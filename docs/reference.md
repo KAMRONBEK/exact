@@ -6596,7 +6596,8 @@ unset`) and holds nothing. The runner decides which elements hold it
 | macOS | an `IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep)` assertion, held while any session's element holds it |
 | Android | `View.setKeepScreenOn` on the reader's view (request kind 8) |
 | Windows | a `PowerRequestDisplayRequired` power request (`PowerCreateRequest`, `PowerSetRequest`), set while any element holds it, whether or not the window is in front; `powercfg /requests` lists it under DISPLAY. A request the system refuses journals `wakelock: unavailable: …` |
-| Linux | none: `wakelock: unavailable: this host keeps no display awake`, journaled once |
+| Linux, in a window | an idle inhibition on the session bus, held while any element holds it, whether or not the window is in front: the Inhibit portal (`org.freedesktop.portal.Inhibit`, flag 8, idle), else `org.freedesktop.ScreenSaver.Inhibit` where no portal serves Inhibit. While held the session neither blanks nor locks the screen for idleness. When neither answers, `wakelock: unavailable: …` names both refusals, and the next change asks again |
+| Linux on a display or over VNC | none: `wakelock: unavailable: this host keeps no display awake`, journaled once |
 
 `state.wakelock` is `{held, by}`: whether any element holds it and their view
 ids, on every host's driver.

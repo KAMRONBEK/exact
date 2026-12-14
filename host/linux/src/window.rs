@@ -22,6 +22,7 @@ mod signals;
 mod spec;
 mod tray;
 mod tray_wire;
+mod wakelock;
 
 use crate::{WindowBackend, X11Refused};
 use exact_painted::app::{boot_presenter, Config, LaunchArgument, LocalPlan};
@@ -219,6 +220,8 @@ struct Session<D: DataSource> {
     caret: caret::Blink,
     fullscreen: fullscreen::WindowFullscreen,
     presented: bool,
+    ///  held on the session bus.
+    wakelock: wakelock::Wakelock,
 }
 
 /// Active window surface and its display-bound helpers.
@@ -469,6 +472,8 @@ impl<D: DataSource + Default> App<'_, D> {
         if let Some(watchdog) = self.x11_watchdog.as_ref() {
             watchdog.set_armed(true);
         }
+        presenter.hold_wakelock_itself();
+        let wakelock_wake = self.proxy.clone();
         self.session = Some(Session {
             presenter,
             title: WindowTitle::default(),
@@ -478,6 +483,9 @@ impl<D: DataSource + Default> App<'_, D> {
                 initial_fullscreen,
             ),
             presented: false,
+            wakelock: wakelock::Wakelock::new(self.app_name.clone(), move || {
+                let _ = wakelock_wake.send_event(Event::Wake);
+            }),
         });
         self.displays
             .update(bounds::snapshot_window(&view.window, self.backend));
@@ -1206,6 +1214,7 @@ impl<D: DataSource + Default> Session<D> {
             hidden,
             D::default,
         ));
+        self.wakelock.apply(&mut self.presenter);
     }
 }
 

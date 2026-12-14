@@ -325,6 +325,8 @@ pub(super) struct State {
     wakelock: Option<bool>,
     wakelock_epoch: Option<u64>,
     wakelock_said: bool,
+    /// The host holds the lock itself (a Linux window), so no journal line.
+    wakelock_host: bool,
     /// The orientation lock the shell was last told and the kernel epoch it
     /// was read at; whether a host with no shell journaled it.
     orientation: Option<Session>,
@@ -940,14 +942,16 @@ impl<D: DataSource> Presenter<D> {
         })
     }
 
-    /// A host with no shell (desktop Linux, a headless run) keeps no display
-    /// awake: the first time an element holds the wake lock, the journal
-    /// says so (LLP 1125 D11). Asked as a loop's turn runs its commands
-    /// (`run_commands`), which Android's reader serves before. The Windows
-    /// host holds the lock itself ([`Presenter::wakelock_held`]).
+    /// A host with no shell (Linux on a display or over VNC, a headless run)
+    /// keeps no display awake: the first time an element holds the wake
+    /// lock, the journal says so (LLP 1125 D11). Asked as a loop's turn runs
+    /// its commands (`run_commands`), which Android's reader serves before.
+    /// The Windows host and a Linux window hold the lock themselves
+    /// ([`Presenter::wakelock_held`], [`Presenter::hold_wakelock_itself`]).
     pub(super) fn wakelock_unavailable(&mut self) {
         if self.requests.shell
             || cfg!(windows)
+            || self.requests.wakelock_host
             || self.requests.wakelock_said
             || self.wakelock_moved() != Some(true)
         {
@@ -994,9 +998,18 @@ impl<D: DataSource> Presenter<D> {
     }
 
     /// Whether a displayed element holds the wake lock, when that changed
-    /// since the last call, for a host that holds it itself (Windows).
+    /// since the last call, for a host that holds it itself (Windows, a
+    /// Linux window).
     pub fn wakelock_held(&mut self) -> Option<bool> {
         self.wakelock_moved()
+    }
+
+    /// This host holds the wake lock itself, reading
+    /// [`Presenter::wakelock_held`] after each turn's commands: a turn
+    /// neither journals it as unavailable nor reads its changes first.
+    /// Windows always does; a Linux window says so as it boots.
+    pub fn hold_wakelock_itself(&mut self) {
+        self.requests.wakelock_host = true;
     }
 
     /// The session's orientation lock when it changed since the last call,

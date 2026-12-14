@@ -130,6 +130,25 @@ fn a_host_that_holds_the_lock_reads_each_change() {
     assert_eq!(p.wakelock_held(), Some(true));
 }
 
+/// A host that says it holds the lock itself (a Linux window) reads every
+/// change after the turn that made it, and the turn journals nothing.
+#[test]
+fn a_host_that_says_it_holds_the_lock_reads_it_after_each_turn() {
+    let mut p = boot();
+    p.hold_wakelock_itself();
+    p.run_commands(|| Nothing);
+    assert_eq!(p.wakelock_held(), Some(true));
+    tap(&mut p, "flip");
+    assert_eq!(p.wakelock_held(), Some(false));
+    tap(&mut p, "hide");
+    assert_eq!(p.wakelock_held(), None, "still released");
+    tap(&mut p, "flip");
+    assert_eq!(p.wakelock_held(), None, "on but hidden");
+    tap(&mut p, "hide");
+    assert_eq!(p.wakelock_held(), Some(true));
+    assert_eq!(unavailable(&p), 0);
+}
+
 fn unavailable(p: &Presenter<Nothing>) -> usize {
     p.host()
         .runner()
