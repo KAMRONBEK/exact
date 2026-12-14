@@ -5468,9 +5468,11 @@ grant beside this one: see [Push](#push).
   immediately as unheard. Replacing its runner releases an action's held
   completion as superseded; a response still awaiting declarations waits for
   the replacement.
-- On Android (LLP 1133.004.000 D5) an action is a button that brings the
-  app forward, with `foreground=false` too: an action boots no session with
-  no view yet, so no handler runs with the app closed. Android shows
+- On Android (LLP 1133.004.000 D5) an action is a button. One with
+  `foreground=false` runs as a background action, as on iOS, without bringing
+  the app forward: a terminated app starts with no view. Android keeps the
+  process until the handler's work has ended or 25 seconds have passed, when
+  the action expires. Android shows
   three actions; a fourth is dropped there and journaled. A chosen action is
   raised only while the app still declares it as the post wrote it: a button
   posted before an update changed or removed it brings the app forward and

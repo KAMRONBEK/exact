@@ -251,7 +251,8 @@ build without Intl; the bake does not warn about a top-level Intl use.
 
 An app that binds `@exact/notifications` can request permission and post local notifications. For
 `showTrigger`, Android uses an inexact alarm to post the notification, even while the app is in the
-background. Tapping an action brings the app to the foreground (LLP 1133.004.000 D4–D5).
+background. Tapping an action with `foreground: true` brings the app to the foreground (LLP 1133.004.000 D4–D5); one
+with `foreground: false` runs where the app is, in a session with no view when the app is not running.
 
 A package that implements a module on Android (`"platform": "android"` in its `exact.json`, with its `class`
 and its Kotlin under `sources.kotlin`) is compiled into the APK when the app binds it (LLP 1133.001 D4):

@@ -10,10 +10,11 @@
 // - A post to a channel the person turned off, or with the app's notifications off, refuses `NotAllowedError`, as
 //   `denied` does: the platform would drop it without a word.
 // - A post with a `showTrigger` in the future is kept and posted then, with no session ([Later]).
-// - Actions (stage 2's declared list) are buttons, three at most, a fourth dropped and journaled. Each starts the
-//   app through its alias, a background action too (LLP 1133.004.000 D5), and writes the action's name and the reply
-//   into the event; the notification closes. `authenticationRequired` asks for the unlock from Android 12; Android
-//   has no destructive style.
+// - Actions (stage 2's declared list) are buttons, three at most, a fourth dropped and journaled. A foreground action
+//   starts the app through its alias; a background one (`foreground: false`) is a broadcast the host runs where the
+//   app is, booting a session with no view if it must ([ExtensionContext.backgroundAction]). Either writes the action's
+//   name and the reply into the event, and the notification closes. `authenticationRequired` asks for the unlock from
+//   Android 12; Android has no destructive style.
 // - The small icon is the app's `monochrome` icon (`exact_notification`), else the platform's generic glyph.
 // - A post's tap is the host's activation ([ExtensionContext.activation]): it opens `navigate` as a link's location,
 //   or raises `notificationclick` with a person's origin, warm or from a cold start.
@@ -74,15 +75,19 @@ class NotificationsModule(context: ExtensionContext) : ExactExtension(context) {
          * 2 and on the actions. */
         fun distinct(intent: Intent, identifier: String, slot: Int): Intent = intent.setIdentifier("$identifier/$slot")
 
-        /** The button of [action], a declared action's record: an activity start through the app's alias, as every
-         * action is on Android (LLP 1133.004.000 D5), mutable only when it has a text field, whose reply the
-         * platform writes into it. */
+        /** The button of [action], a declared action's record: an activity start through the app's alias, or for a
+         * background action a broadcast to the host's receiver; mutable only when it has a text field, whose reply
+         * the platform writes into it. */
         private fun action(app: Context, identifier: String, action: JSONObject, args: JSONArray, slot: Int): Notification.Action {
             val name = action.getString("action")
-            val intent = ExtensionContext.action(app, "notifications", "notificationclick", args, 1, action, identifier, ID)
+            val foreground = action.optBoolean("foreground", true)
+            val intent = if (foreground) ExtensionContext.action(app, "notifications", "notificationclick", args, 1, action, identifier, ID)
+                else ExtensionContext.backgroundAction(app, "notifications", "notificationclick", args, 1, action, identifier, ID)
             val placeholder = if (action.isNull("placeholder")) null else action.optString("placeholder")
             val mutable = if (placeholder == null) PendingIntent.FLAG_IMMUTABLE else if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
-            val pending = PendingIntent.getActivity(app, 2 + slot, distinct(intent, identifier, 2 + slot), PendingIntent.FLAG_UPDATE_CURRENT or mutable)
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or mutable
+            val distinct = distinct(intent, identifier, 2 + slot)
+            val pending = if (foreground) PendingIntent.getActivity(app, 2 + slot, distinct, flags) else PendingIntent.getBroadcast(app, 2 + slot, distinct, flags)
             val button = Notification.Action.Builder(null as Icon?, action.optString("title").ifEmpty { name }, pending)
             if (placeholder != null) button.addRemoteInput(RemoteInput.Builder(ExtensionContext.REPLY).setLabel(placeholder).build())
             if (Build.VERSION.SDK_INT >= 31 && action.optBoolean("authenticationRequired")) button.setAuthenticationRequired(true)

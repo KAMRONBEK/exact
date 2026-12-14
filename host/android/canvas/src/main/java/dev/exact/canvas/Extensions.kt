@@ -591,12 +591,19 @@ class ExtensionContext internal constructor(
         /**
          * The intent a notification's action starts (LLP 1133.004 stage 2): [event] of [extension] with [args], the
          * name of [action] (a declared action's record) and the reply written into `args[chosen]`, raised only while
-         * the plan declares [action]; the notification [tag], [id] is closed. Activities only: Android shows a
-         * background action in the foreground (LLP 1133.004.000 D5). An action with a text field reads its reply
-         * under [Activations.REPLY].
+         * the plan declares [action]; the notification [tag], [id] is closed. It starts the app's activity: a
+         * foreground action's. An action with a text field reads its reply under [Activations.REPLY].
          */
         @JvmStatic fun action(context: Context, extension: String, event: String, args: JSONArray, chosen: Int, action: JSONObject, tag: String, id: Int): android.content.Intent =
             Activations.action(context, extension, event, args, chosen, action, tag, id)
+
+        /**
+         * [action]'s intent for a background action (`foreground: false`), sent as a broadcast
+         * (`PendingIntent.getBroadcast`): the host runs the event where the app is, booting a session with no view if
+         * it must, and does not bring the app forward ([BackgroundActions]).
+         */
+        @JvmStatic fun backgroundAction(context: Context, extension: String, event: String, args: JSONArray, chosen: Int, action: JSONObject, tag: String, id: Int): android.content.Intent =
+            Activations.background(context, extension, event, args, chosen, action, tag, id)
 
         /** The `RemoteInput` key of an action's text field. */
         const val REPLY = Activations.REPLY
@@ -818,6 +825,7 @@ internal object Extensions {
     internal fun installForTests(name: String, extension: ExactExtension?) {
         if (extension == null) made.remove(name) else made[name] = extension
     }
+    internal fun contextForTests(name: String): ExtensionContext? = made[name]?.context
     /** The one session's track table. */
     val tracks = Tracks()
     var credentials = CredentialSheets()
@@ -1109,6 +1117,23 @@ internal object Extensions {
         val value = if (app != null) reader?.read?.invoke(app, request) else null
         val answer = value ?: JSONObject().put("error", "NotSupportedError")
         return "=" + moduleReplyJson(answer)
+    }
+
+    /** Raise [chosen], a notification's background action, as [id] ([BackgroundActions]): [ended] hears its outcome
+     * as a wake's ([ExtensionContext.wake]). False when no extension of its name is bound. */
+    fun raiseAction(chosen: Activations.Chosen, id: String, cold: Boolean, ended: (String) -> Unit): Boolean {
+        val context = extension(chosen.extension)?.context ?: return false
+        context.ended[id] = ended
+        context.changed("exact-action:" + JSONObject().put("extension", chosen.extension).put("event", chosen.event)
+            .put("args", JSONArray(chosen.args)).put("action", chosen.action).put("id", id).put("cold", cold))
+        return true
+    }
+
+    /** The background action [id] of [name] ran out of time: the runner expires it, and its outcome is not heard. */
+    fun expireAction(name: String, id: String) {
+        val context = made[name]?.context ?: return
+        context.ended.remove(id)
+        context.expireWake(id)
     }
 
     private fun extension(name: String): ExactExtension? = made[name]

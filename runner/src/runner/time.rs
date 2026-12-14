@@ -38,10 +38,11 @@ pub(crate) enum Announced {
 const EMITTED_MAX: usize = 256;
 
 /// Control prefixes a native module sends through [`super::Native::changed`].
-const CONTROL_WORDS: [&str; 8] = [
+const CONTROL_WORDS: [&str; 9] = [
     super::modules::EMITTED,
     super::wakes::EXPIRED,
     super::wakes::TOLD,
+    super::wakes::TOLD_ACTION,
     super::modules::CHOSEN,
     super::modules::HYDRATED,
     super::modules::STATED,
@@ -966,6 +967,10 @@ impl<D: DataSource> Runner<D> {
         } else if let Some(wake) = topic.strip_prefix(super::wakes::TOLD) {
             // A wake a bound implementation raised (LLP 1133.017 D8).
             self.raise_told_wake(wake);
+        } else if let Some(action) = topic.strip_prefix(super::wakes::TOLD_ACTION) {
+            // A notification's background action a bound implementation
+            // raised (LLP 1133.004 stage 2).
+            self.raise_told_action(action);
         } else if let Some(entry) = topic.strip_prefix(super::modules::HYDRATED) {
             // A host-reported entry hydrated into a runner-kept list before
             // follow-up wakes or choices arrive (LLP 1133.033 D12).

@@ -50,6 +50,13 @@
 //!   nothing is shown. Its end is read by the host (`actions`, the agent
 //!   op), which then lets the platform suspend the app; when the platform's
 //!   time runs out first the host expires it ([`Runner::expire_action`]).
+//!   A host whose platform hands an action back to a bound implementation
+//!   (Android's broadcast) has it raise the action through its module's
+//!   `changed` ([`TOLD_ACTION`]) with the declared action's record as the
+//!   post carried it. It is raised only while the plan declares that
+//!   record, and the implementation is told its end as a told wake's
+//!   (`woke`), and says the platform's time ran out as one does
+//!   ([`EXPIRED`]).
 
 use super::provenance::{CallOrigin, Cause};
 use super::{CommitReceipt, DataSource, Runner, RunnerError};
@@ -81,6 +88,11 @@ const REFUSED: &[&str] = &[
 /// The prefix of a `changed` topic that is a wake a bound implementation
 /// raises, `{"extension", "event", "args", "id"}` after it (module doc).
 pub(in crate::runner) const TOLD: &str = "exact-wake:";
+
+/// The prefix of a `changed` topic that is a background action a bound
+/// implementation raises (module doc), `{"extension", "event", "args",
+/// "action", "id", "cold"}` after it.
+pub(in crate::runner) const TOLD_ACTION: &str = "exact-action:";
 
 /// A background action's time, iOS's for a notification action's
 /// background launch (about 30 s, which the platform may cut): the most a
@@ -882,13 +894,68 @@ impl<D: DataSource> Runner<D> {
             return self.expire_wake();
         }
         if let Some(at) = w.waiting.iter().position(|q| q.told == told) {
-            w.waiting.remove(at);
+            let wake = w.waiting.remove(at).expect("found above");
             self.log(format!(
-                "{extension}: the platform expired wake {id} before it ran"
+                "{extension}: the platform expired {} {id} before it ran",
+                wake.word()
             ));
             self.tell_woke(extension, id, "expired");
+            if let Some(action) = wake.action {
+                self.action_ended(action, "expired");
+            }
         }
         (Vec::new(), None)
+    }
+
+    /// A background action a bound implementation raised ([`TOLD_ACTION`]):
+    /// `action` is the declared action's record its post carried, and the
+    /// action is raised only while the plan declares it. One the plan does
+    /// not declare, or that no handler hears, ends at once, and the
+    /// implementation is told so.
+    pub(in crate::runner) fn raise_told_action(&mut self, body: &str) {
+        let v: Json = serde_json::from_str(body).unwrap_or_default();
+        let (Some(extension), Some(event), Some(id)) = (
+            v["extension"].as_str(),
+            v["event"].as_str(),
+            v["id"].as_str(),
+        ) else {
+            self.log(format!("a background action raised is unreadable: {body}"));
+            return;
+        };
+        if !self.implemented(extension) {
+            self.log(format!(
+                "{extension}.{event}: a background action raised, but the substitute answers"
+            ));
+            return;
+        }
+        if !self.declares_action(extension, &v["action"]) {
+            let name = v["action"]["action"].as_str().unwrap_or_default();
+            self.log(format!(
+                "{extension}: the action \"{name}\" is not one this version of the app declares, and raised nothing"
+            ));
+            self.tell_woke(extension, id, "refused");
+            return;
+        }
+        let how = WakeHow {
+            id: 0,
+            cold: v["cold"] == true,
+            hidden: self.page.in_background(),
+        };
+        let args = v["args"].to_string();
+        if let Err(e) = self.queue_action(extension, event, &args, how, id, false) {
+            self.log(e);
+            let ended = self.wakes.recent_actions.back();
+            let outcome = ended
+                .filter(|(a, _)| a == id)
+                .map_or("refused", |(_, o)| *o);
+            self.tell_woke(extension, id, outcome);
+            return;
+        }
+        let w = &mut self.wakes;
+        let mine = |wake: &&mut Wake| wake.action.as_ref().is_some_and(|a| a.id == id);
+        if let Some(wake) = w.current.iter_mut().chain(w.waiting.iter_mut()).find(mine) {
+            wake.told = Some((extension.to_owned(), id.to_owned()));
+        }
     }
 
     /// Tell the implementation of `extension` that its wake `id` ended.

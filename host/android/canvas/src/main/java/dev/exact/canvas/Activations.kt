@@ -24,7 +24,8 @@ import org.json.JSONObject
  * declared action's record: the activity writes the action's name and the person's reply into the event argument
  * `chosen`, as Apple's host does, and closes the notification, which Android leaves showing after an action. The
  * runner raises it only while the app's plan still declares that record, so a button an update removed or changed
- * raises nothing.
+ * raises nothing. A background action carries the same extras to [ActionReceiver] instead ([background],
+ * [BackgroundActions]).
  *
  * Raised once the first frame is drawn: a tap that starts the process waits for the session that hears it. Main
  * thread.
@@ -65,6 +66,44 @@ internal object Activations {
         intent(context, extension, event, args, null).putExtra(ACTION, action.toString()).putExtra(CHOSEN, chosen)
             .putExtra(CLOSE_TAG, tag).putExtra(CLOSE_ID, id)
 
+    /** The broadcast a background action's button sends ([BackgroundActions]): what [action] carries, to
+     * [ActionReceiver]. */
+    fun background(context: Context, extension: String, event: String, args: JSONArray, chosen: Int, action: JSONObject, tag: String, id: Int): Intent =
+        Intent(context, ActionReceiver::class.java).putExtra(EXTENSION, extension).putExtra(EVENT, event).putExtra(ARGS, args.toString())
+            .putExtra(ACTION, action.toString()).putExtra(CHOSEN, chosen).putExtra(CLOSE_TAG, tag).putExtra(CLOSE_ID, id)
+
+    /** A chosen action: [args] carry its name and the reply, [action] is its record as the post carried it. */
+    class Chosen(val extension: String, val event: String, val args: String, val action: JSONObject)
+
+    /** The action [intent] carries when it reached [component], the app's own receiver, taken off it, with its
+     * notification closed; null for none. */
+    fun chosen(context: Context, intent: Intent, component: String): Chosen? {
+        val extension = intent.getStringExtra(EXTENSION)
+        val event = intent.getStringExtra(EVENT)
+        val action = intent.getStringExtra(ACTION)?.let { runCatching { JSONObject(it) }.getOrNull() }
+        val taken = Taken(intent)
+        if (intent.component?.className != component || extension == null || event == null || action == null) return null
+        return Chosen(extension, event, taken.choose(context, intent, action), action)
+    }
+
+    /** An action's other extras, taken off its intent. */
+    private class Taken(intent: Intent) {
+        val args = intent.getStringExtra(ARGS) ?: "[]"
+        val chosen = intent.getIntExtra(CHOSEN, -1)
+        val close = intent.getStringExtra(CLOSE_TAG)
+        val id = intent.getIntExtra(CLOSE_ID, 0)
+        init { for (key in listOf(EXTENSION, EVENT, ARGS, ACTION, CHOSEN, CLOSE_TAG, CLOSE_ID)) intent.removeExtra(key) }
+
+        /** Closes the notification, and answers [args] with [action]'s name and the reply written in. */
+        fun choose(context: Context, intent: Intent, action: JSONObject): String {
+            if (close != null) context.getSystemService(NotificationManager::class.java)?.cancel(close, id)
+            // The reply of an action with a text field: what the person typed, "" for nothing; none without one.
+            val reply = if (action.isNull("placeholder")) null
+                else RemoteInput.getResultsFromIntent(intent)?.getCharSequence(REPLY)?.toString() ?: ""
+            return choosing(args, chosen, action.getString("action"), reply)
+        }
+    }
+
     /** Whether [intent] reached the app through the alias. */
     fun aliased(intent: Intent): Boolean = intent.component?.className == ALIAS
 
@@ -75,23 +114,13 @@ internal object Activations {
     fun receive(context: Context, intent: Intent): Boolean {
         val extension = intent.getStringExtra(EXTENSION) ?: return false
         val event = intent.getStringExtra(EVENT)
-        val args = intent.getStringExtra(ARGS) ?: "[]"
         val action = intent.getStringExtra(ACTION)?.let { runCatching { JSONObject(it) }.getOrNull() }
-        val chosen = intent.getIntExtra(CHOSEN, -1)
-        val close = intent.getStringExtra(CLOSE_TAG)
-        val id = intent.getIntExtra(CLOSE_ID, 0)
-        for (key in listOf(EXTENSION, EVENT, ARGS, ACTION, CHOSEN, CLOSE_TAG, CLOSE_ID)) intent.removeExtra(key)
+        val taken = Taken(intent)
         val raised = when {
             !aliased(intent) || event == null ->
                 Held(extension, null, "an activation of $extension that did not come through the app's own notification was dropped")
-            action == null -> Held(extension, event, args)
-            else -> {
-                if (close != null) context.getSystemService(NotificationManager::class.java)?.cancel(close, id)
-                // The reply of an action with a text field: what the person typed, "" for nothing; none without one.
-                val reply = if (action.isNull("placeholder")) null
-                    else RemoteInput.getResultsFromIntent(intent)?.getCharSequence(REPLY)?.toString() ?: ""
-                Held(extension, event, choosing(args, chosen, action.getString("action"), reply), action.toString())
-            }
+            action == null -> Held(extension, event, taken.args)
+            else -> Held(extension, event, taken.choose(context, intent, action), action.toString())
         }
         if (ready) raise(raised) else held.add(raised)
         return true

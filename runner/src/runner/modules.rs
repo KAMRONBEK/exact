@@ -75,6 +75,8 @@ mod spans;
 mod stale;
 #[cfg(test)]
 mod substitute_tests;
+#[cfg(test)]
+mod told_action_tests;
 mod values;
 mod views;
 use super::event::absent_is_none;

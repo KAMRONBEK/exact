@@ -64,6 +64,9 @@
         <!-- What a notification's tap starts (LLP 1133.004.000 D4): the activity under a name no other app may start, so
              an activation is read only from an intent to it, and needs no secret (`Activations.kt`). -->
         <activity-alias android:name=".Notify" android:targetActivity=".MainActivity" android:exported="false" />
+        <!-- What a notification's background action sends (`BackgroundActions.kt`): unexported, so only the app's own
+             notification reaches it. -->
+        <receiver android:name="dev.exact.canvas.ActionReceiver" android:exported="false" />
         <!-- What a control's tile starts to press it from the app in front (LLP 1126.004 D5, `Controls.kt`): unexported,
              and the press it names is a record the tile left in this process. -->
         <activity-alias android:name=".Control" android:targetActivity=".MainActivity" android:exported="false" />
