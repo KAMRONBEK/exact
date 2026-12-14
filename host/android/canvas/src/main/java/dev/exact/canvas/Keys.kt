@@ -169,12 +169,15 @@ class Keys(private val view: ExactView) {
             c == 0 || c and KeyCharacterMap.COMBINING_ACCENT != 0 -> 0
             else -> c
         }
+
+        /** The keys [text] types: its code points, each line break (CRLF, CR or LF) one LF, which is one Enter. */
+        internal fun keys(text: String): IntArray = text.replace("\r\n", "\n").replace('\r', '\n').codePoints().toArray()
     }
 
     /** Text the IME committed as one event (dummy mode, more than one character). */
     fun multiple(e: KeyEvent): Boolean {
         val text = e.characters ?: return false
-        text.codePoints().forEach { Exact.key(if (it == '\r'.code) '\n'.code else it, false) }
+        keys(text).forEach { Exact.key(it, false) }
         return true
     }
 

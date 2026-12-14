@@ -27,6 +27,16 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter
 class KeysTest {
     private fun key(code: Int, meta: Int = 0) = KeyEvent(0, 0, KeyEvent.ACTION_DOWN, code, 0, meta)
 
+    /** Text an IME commits types one Enter for each line break, whichever ending it has. */
+    @Test fun aCommittedLineBreakIsOneEnter() {
+        val lf = '\n'.code
+        assertArrayEquals(intArrayOf('a'.code, lf, 'b'.code), Keys.keys("a\r\nb"))
+        assertArrayEquals(intArrayOf('a'.code, lf, 'b'.code), Keys.keys("a\rb"))
+        assertArrayEquals(intArrayOf(lf, lf, lf), Keys.keys("\n\r\r\n"))
+        assertArrayEquals(intArrayOf(lf, lf), Keys.keys("\n\r"))
+        assertArrayEquals(intArrayOf(0x1F600), Keys.keys("\uD83D\uDE00"))
+    }
+
     /** AOSP's German layout gives Q `ralt: '@'`: AltGr+Q types '@', as an `EditText` does. */
     @Test fun altGrTypesTheLayoutsThirdCharacter() {
         assertEquals('@'.code, Keys.typed('@'.code, 'q'.code, chord = false, alt = true))
