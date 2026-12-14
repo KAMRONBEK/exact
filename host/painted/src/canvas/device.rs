@@ -81,6 +81,31 @@ static CONFIGURED: std::sync::Mutex<Configured> = std::sync::Mutex::new(Configur
 #[cfg(target_os = "android")]
 static WINDOW: std::sync::Mutex<Option<Told>> = std::sync::Mutex::new(None);
 
+/// The reader's sp conversion (`Device.textSizes`): a flat `[sp, dp, …]`
+/// array as `(sp, dp)` pairs; none where the array is absent or odd.
+///
+/// # Safety
+///
+/// `env` is the calling thread's JNI environment and `array` a local
+/// reference to a `float[]` or null.
+#[cfg(target_os = "android")]
+#[allow(unsafe_code)] // FFI: the JNI array read.
+pub unsafe fn text_sizes(
+    env: *mut jni_sys::JNIEnv,
+    array: jni_sys::jfloatArray,
+) -> Vec<(f32, f32)> {
+    if array.is_null() {
+        return Vec::new();
+    }
+    let len = ((**env).GetArrayLength.expect("jni"))(env, array).max(0);
+    if len % 2 != 0 {
+        return Vec::new();
+    }
+    let mut flat = vec![0f32; len as usize];
+    ((**env).GetFloatArrayRegion.expect("jni"))(env, array, 0, len, flat.as_mut_ptr());
+    flat.chunks_exact(2).map(|p| (p[0], p[1])).collect()
+}
+
 /// Keep `device` and `fine_pointer` together for the host that boots or adopts
 /// next (the reader's `configure`, from any thread; a running host is told on
 /// its own by [`CanvasHost::configure`]).

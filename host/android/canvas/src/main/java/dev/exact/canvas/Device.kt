@@ -20,6 +20,9 @@ internal data class Device(
     val fontScale: Float,
     /** Android scales sp nonlinearly from API 34. Keep the 16 sp root in dp separate from the setting. */
     val rootFontSize: Float,
+    /** That conversion at [SP_SAMPLES], `[sp, dp, …]`, which Material's type scale reads (LLP 1115.001 D4); empty where
+     * it is linear. */
+    val textSizes: List<Float>,
     /** The first of the device's locales, a BCP 47 tag, and whether it is laid out right to left. */
     val locale: String,
     val rtl: Boolean,
@@ -53,7 +56,7 @@ internal data class Device(
      * committed without refusal, and records [PointerWatch.lastDevice] only on success. */
     fun tell(finePointer: Int, seq: Long = 0): Boolean {
         val (d, fl) = cachedLocaleInfo(javaLocale, hour24)
-        val accepted = Native.configure(night, fontScale, rootFontSize, locale, rtl, hour24, noAnimations, boldText, highContrast, touch, tv, touchSlop, d, fl, screenReader, orientation, finePointer)
+        val accepted = Native.configure(night, fontScale, rootFontSize, textSizes.toFloatArray(), locale,rtl, hour24, noAnimations, boldText, highContrast, touch, tv, touchSlop, d, fl, screenReader, orientation, finePointer)
         PointerWatch.finishDevice(this, accepted, seq)
         return accepted
     }
@@ -85,6 +88,7 @@ internal data class Device(
                 night = config.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES,
                 fontScale = config.fontScale,
                 rootFontSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16f, metrics) / metrics.density,
+                textSizes = textSizes(metrics, config.fontScale),
                 locale = primaryLocale.toLanguageTag(),
                 rtl = config.layoutDirection == View.LAYOUT_DIRECTION_RTL,
                 hour24 = hour24,
@@ -99,6 +103,21 @@ internal data class Device(
                 screenReader = context.getSystemService(AccessibilityManager::class.java)?.let { if (it.isTouchExplorationEnabled) 2 else 1 } ?: 0,
                 javaLocale = primaryLocale,
             )
+        }
+
+        /**
+         * The sp sizes [textSizes] samples: the keys of Android 14's `FontScaleConverterFactory` tables (8 to 100) and
+         * Material 3's type scale (11 to 57), so a size the kernel reads between two samples is on the line Android
+         * draws between them, and Material's own sizes are Android's exactly.
+         */
+        internal val SP_SAMPLES = floatArrayOf(8f, 10f, 11f, 12f, 14f, 16f, 18f, 20f, 22f, 24f, 28f, 30f, 32f, 36f, 45f, 57f, 100f)
+
+        /** Android's sp conversion at [SP_SAMPLES] in dp, as `[sp, dp, …]` ([TypedValue.applyDimension], whose
+         * `FontScaleConverter` is non-linear from API 34); empty where every sample is its sp times the font scale. */
+        internal fun textSizes(metrics: android.util.DisplayMetrics, fontScale: Float): List<Float> {
+            val dp = SP_SAMPLES.map { TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, it, metrics) / metrics.density }
+            val linear = SP_SAMPLES.indices.all { kotlin.math.abs(dp[it] - SP_SAMPLES[it] * fontScale) < 0.001f }
+            return if (linear) emptyList() else SP_SAMPLES.indices.flatMap { listOf(SP_SAMPLES[it], dp[it]) }
         }
 
         /** Chrome derives the natural orientation from the rotated display bounds, including a logical size override. */

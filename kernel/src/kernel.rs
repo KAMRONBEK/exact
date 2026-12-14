@@ -1023,6 +1023,14 @@ impl Kernel {
         self.arena.root_font_size()
     }
 
+    /// Whether Android's sp conversion ([`crate::style::sp`]) moved since
+    /// this kernel's Material text styles were resolved: its next commit
+    /// resolves them again, so an empty batch is enough.
+    pub fn text_sizes_stale(&self) -> bool {
+        use crate::style::metrics::{column, Column};
+        column() == Column::Material && self.arena.sp_generation != crate::style::sp::generation()
+    }
+
     /// Set the display's scale, device pixels a px (1 by default): what a
     /// hairline (`-exact-hairline`) resolves against. The host's fact, as the
     /// root font size is: UIKit's `displayScale`, AppKit's

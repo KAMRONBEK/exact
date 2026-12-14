@@ -86,6 +86,7 @@ fn prefer(p: &mut Presenter<()>, bold_text: bool) {
         night: false,
         font_scale: 1.,
         root_font_size: 16.0,
+        text_sizes: Vec::new(),
         orientation: None,
         screen_reader: exact_painted::presenter::ScreenReader::Unknown,
         locale: "en-US".into(),

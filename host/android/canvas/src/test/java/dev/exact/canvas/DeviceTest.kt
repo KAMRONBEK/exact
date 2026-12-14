@@ -54,6 +54,25 @@ class DeviceTest {
         }
     }
 
+    /** Each sampled sp size is what a TextView at that size measures, so Material's type scale reads Android's own
+     * non-linear conversion; at a linear scale there is nothing to report. */
+    @Test fun textSizesSampleTheConversionATextViewMeasures() {
+        val app = RuntimeEnvironment.getApplication()
+        for (scale in listOf(1.3f, 1.5f, 2f)) {
+            val context = app.createConfigurationContext(Configuration().apply { fontScale = scale })
+            val sizes = Device.read(context).textSizes
+            assertEquals(Device.SP_SAMPLES.size * 2, sizes.size)
+            for (i in Device.SP_SAMPLES.indices) {
+                val view = android.widget.TextView(context).apply { textSize = Device.SP_SAMPLES[i] }
+                assertEquals(Device.SP_SAMPLES[i], sizes[2 * i], 0f)
+                assertEquals(view.textSize / context.resources.displayMetrics.density, sizes[2 * i + 1], 0.001f)
+            }
+        }
+        val two = Device.read(app.createConfigurationContext(Configuration().apply { fontScale = 2f })).textSizes
+        assertEquals("headline-medium, 28 sp, is 37.3 dp at 2.0, not 56", 37.333f, two[2 * Device.SP_SAMPLES.indexOfFirst { it == 28f } + 1], 0.01f)
+        assertEquals(emptyList<Float>(), Device.read(app.createConfigurationContext(Configuration().apply { fontScale = 1f })).textSizes)
+    }
+
     @Test fun orientationReadsTheContextsOwnDisplay() {
         val app = RuntimeEnvironment.getApplication()
         val id = ShadowDisplayManager.addDisplay("w800dp-h480dp-land-mdpi")

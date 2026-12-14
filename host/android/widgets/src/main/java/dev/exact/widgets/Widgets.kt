@@ -143,6 +143,13 @@ internal object Widgets {
     internal fun approach(instant: Double, now: Double): Double =
         if (instant - now > LAST_LEAD) now + (instant - now) / 2 else instant
 
+    /** The root font size over 16: Android's 16 sp in dp, which is not 16 times the font scale from API 34, whose
+     * conversion is non-linear, over 16. */
+    private fun rootScale(context: Context): Float {
+        val metrics = context.resources.displayMetrics
+        return android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 16f, metrics) / metrics.density / 16f
+    }
+
     /** Render placement [id] from [timeline]'s current entry (the preview without one); when the render next changes
      * by itself (a countdown's instant), or null. */
     private fun render(context: Context, manager: AppWidgetManager, kind: String, id: Int, timeline: Timeline?, now: Double): Double? {
@@ -152,7 +159,7 @@ internal object Widgets {
         val configuration = Store.configuration(context, id) ?: row?.defaults()?.toString()
         val flat = FloatArray(sizes.size * 2) { i -> maxOf(0f, (if (i % 2 == 0) sizes[i / 2].width else sizes[i / 2].height) - 2 * INSET) }
         val answer = JSONObject(Native.render(dir(context), kind.toByteArray(), props?.toByteArray(), configuration?.toByteArray(), flat,
-            now, context.resources.configuration.fontScale).decodeToString())
+            now, rootScale(context)).decodeToString())
         if (answer.has("error")) {
             Log.w(TAG, "widget $kind: render: ${answer.getString("error")}")
             return null

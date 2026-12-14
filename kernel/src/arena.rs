@@ -148,6 +148,9 @@ pub struct NodeArena {
     /// A root font size the host set since the last commit, which that
     /// commit applies (LLP 1069.000 D3).
     pub(crate) root_font_size_next: Option<f32>,
+    /// The generation of Android's sp conversion (`style::sp`) this
+    /// kernel's text styles were last resolved under.
+    pub(crate) sp_generation: u64,
     /// The display's scale, device pixels a px, which a hairline resolves
     /// against (LLP 1115.000 D10.3): 1 until the host says (`None`), and
     /// its next commit applies what it says.
@@ -286,6 +289,7 @@ impl Clone for NodeArena {
             top_layer_slots: self.top_layer_slots.clone(),
             timelines: self.timelines.clone(),
             root_font_size_next: self.root_font_size_next,
+            sp_generation: self.sp_generation,
             display_scale: self.display_scale,
             display_scale_next: self.display_scale_next,
             bold_text: self.bold_text,

@@ -5,9 +5,8 @@
 //! (1.4: `TopAppBar` with `TopAppBarSmallTokens`, `NavigationBar` and
 //! `NavigationBarItem` with `NavigationBarTokens`), using device roles wherever the bar leaves its colours unsaid.
 //!
-//! Lengths are dp, which are this host's points. Type is sp, a point times
-//! the person's font scale, taken linearly, as the top layer's is
-//! (`top/look.rs`).
+//! Lengths are dp, which are this host's points. Type is sp, converted as
+//! the device converts it, as the top layer's is (`top/look.rs`).
 //!
 //! **The top app bar** is 64 tall under the status bar, whose area it
 //! fills with its own colour. The defaults are `surface` and `surfaceContainer` once the
@@ -34,7 +33,7 @@ use crate::paint::look::over;
 use crate::paint::{paint_symbol, Backend, Rect4, Shape};
 use crate::presenter::palette::{material, Material};
 use crate::presenter::top::look::{
-    directed_paragraph, label_x, paragraph, text_rect, Role, Type, LABEL_LARGE, STATE_LAYER,
+    directed_paragraph, label_x, paragraph, sp, text_rect, Role, Type, LABEL_LARGE, STATE_LAYER,
 };
 use crate::text::{Paragraph, RunPaint, TextEngine};
 use exact_kernel::generated::metric;
@@ -60,8 +59,12 @@ pub fn top_height() -> f32 {
 /// (LLP 1115.001 D11): 64 dp (`AppBarSmallTokens.ContainerHeight`), or the
 /// scaled title (and optional subtitle) line heights when larger.
 pub fn top_content_height(font_scale: f32, subtitled: bool) -> f32 {
-    let lines = TITLE_LARGE.1 + if subtitled { LABEL_MEDIUM.1 } else { 0.0 };
-    top_height().max(lines * font_scale)
+    let subtitle = if subtitled {
+        sp(LABEL_MEDIUM.1, font_scale)
+    } else {
+        0.0
+    };
+    top_height().max(sp(TITLE_LARGE.1, font_scale) + subtitle)
 }
 
 /// A badge with text: its least size, its text's inset, and where it sits
@@ -394,7 +397,7 @@ fn line(
 /// `NavigationBarItem` places them).
 pub fn nav_height(font_scale: f32) -> f32 {
     let nav = nav();
-    let content = nav.icon + nav.indicator_padding + nav.label_gap + LABEL_MEDIUM.1 * font_scale;
+    let content = nav.icon + nav.indicator_padding + nav.label_gap + sp(LABEL_MEDIUM.1, font_scale);
     let padding = ((nav.height - content) / 2.0).max(nav.indicator_padding);
     content + 2.0 * padding
 }
@@ -979,7 +982,7 @@ impl Layout {
         };
         let (dark, scale, nav) = (inputs.dark, inputs.font_scale, nav());
         let h = nav_height(scale);
-        let content = nav.icon + nav.indicator_padding + nav.label_gap + LABEL_MEDIUM.1 * scale;
+        let content = nav.icon + nav.indicator_padding + nav.label_gap + sp(LABEL_MEDIUM.1, scale);
         let padding = (h - content) / 2.0;
         // The destinations share what the gaps between them leave (the
         // `Row`'s `Arrangement.spacedBy`, each item's `weight(1f)`).

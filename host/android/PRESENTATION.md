@@ -408,7 +408,8 @@ Material oracle compares each with Compose's.
 
 A destination tapped again while it is selected and its stack is at its root scrolls that route's content to
 its top, as iOS does (in one step: nothing animates it). Above its root the tap is the app's own. At the
-largest font scale (2.0) the label is twice as tall and the 80 dp still hold it; past that the bar would grow,
+largest font scale (2.0) the label is twice as tall (Android's own sp conversion, which from Android 14 makes
+12 sp 24 dp) and the 80 dp still hold it; past that the bar would grow,
 as Compose's does. The bar shows on every route but a sheet's, which comes up over it and dims it with the
 page.
 

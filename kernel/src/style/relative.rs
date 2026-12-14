@@ -207,23 +207,30 @@ pub fn text_style_leading(
         // size (29 / 23). Round only the final product to layout precision.
         return LineHeight::Number(f64::from(pitch) / f64::from(size));
     }
-    style.leadings[column_index(column)]
-        .map_or(LineHeight::Normal, |n| LineHeight::Number(f64::from(n)))
+    let leading = style.leadings[column_index(column)];
+    if let (crate::style::metrics::Column::Material, Some(n)) = (column, leading) {
+        // Material's line height is sp too, converted on its own curve.
+        let size = style.material_size;
+        if let (Some(line), Some(size)) = (
+            super::sp::reported_dp(n * size),
+            super::sp::reported_dp(size),
+        ) {
+            return LineHeight::Number(f64::from(line) / f64::from(size));
+        }
+    }
+    leading.map_or(LineHeight::Normal, |n| LineHeight::Number(f64::from(n)))
 }
 
 /// The size of text style `id` at `root` in the process's metric column.
 /// The schema's ramp interpolates between its body sizes and scales the
-/// nearest row outside them (LLP 1115 D3). Material scales its sp size by
-/// the root over 16 (LLP 1115.001 D4).
+/// nearest row outside them (LLP 1115 D3). Material converts its sp size as
+/// the device does, non-linearly from Android 14 ([`super::sp::scaled`]).
 pub fn text_style_size(id: u8, root: f32) -> f32 {
     use crate::style::metrics::{column, Column};
-    // shortcut: Android scales sp non-linearly above a font scale of 1 since
-    // Android 14; this scales linearly, as the root does, until the host
-    // reports each style's size (LLP 1115.001 D4).
     crate::TEXT_STYLES
         .get(usize::from(id))
         .map_or(root, |style| match column() {
-            Column::Material => (style.material_size / MEDIUM) * root,
+            Column::Material => super::sp::scaled(style.material_size, root),
             _ => ramp(style.sizes, root),
         })
 }

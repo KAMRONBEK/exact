@@ -175,7 +175,8 @@ class HeadlessLaunchTest {
             /** What [configure] answers: whether the report committed without refusal. */
             @Volatile var configureCommits = true
             @JvmStatic @Implementation fun configure(
-                night: Boolean, fontScale: Float, rootFontSize: Float, locale: String, rtl: Boolean, hour24: Boolean, noAnimations: Boolean,
+                night: Boolean, fontScale: Float, rootFontSize: Float, textSizes: FloatArray, locale: String, rtl: Boolean,
+                hour24: Boolean, noAnimations: Boolean,
                 boldText: Boolean, highContrast: Boolean, touch: Boolean, tv: Boolean, touchSlop: Float, dates: String,
                 formatLocale: String, screenReader: Int, orientation: Int, finePointer: Int,
             ): Boolean {

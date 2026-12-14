@@ -156,10 +156,9 @@ macro_rules! canvas_jni {
 
             $crate::canvas_jni_start!();
 
-            /// The device's settings, whole (LLP 1115.001 D3.1): before
-            /// `start`, from any thread, and on the host's thread again
-            /// whenever one changes. A host that runs on the calling thread
-            /// takes them now; one that boots later starts with them.
+            /// The device's settings, whole (LLP 1115.001 D3.1): before `start`, from any thread,
+            /// and on the host's thread again whenever one changes. A host that runs on the
+            /// calling thread takes them now; one that boots later starts with them.
             #[no_mangle]
             pub unsafe extern "system" fn Java_dev_exact_canvas_Native_configure(
                 env: *mut JNIEnv,
@@ -167,6 +166,7 @@ macro_rules! canvas_jni {
                 night: jboolean,
                 font_scale: jfloat,
                 root_font_size: jfloat,
+                text_sizes: $crate::canvas::jni_sys::jfloatArray,
                 locale: jstring,
                 rtl: jboolean,
                 hour24: jboolean,
@@ -186,7 +186,8 @@ macro_rules! canvas_jni {
                     night: night == JNI_TRUE,
                     font_scale,
                     root_font_size,
-                    orientation: $crate::presenter::ScreenOrientation::from_code(orientation as u32),
+                    text_sizes: $crate::canvas::text_sizes(env, text_sizes),
+                    orientation:$crate::presenter::ScreenOrientation::from_code(orientation as u32),
                     screen_reader: $crate::presenter::ScreenReader::from_bits(screen_reader as u32),
                     locale: string(env, locale),
                     rtl: rtl == JNI_TRUE,

@@ -7,9 +7,9 @@
 //! `AlertDialog`, `DropdownMenu`, `DropdownMenuItem`), in the device's
 //! colours.
 //!
-//! Lengths are dp, which are this host's points. Type is sp, a point times
-//! the person's font scale, taken linearly: Android's own scaling is
-//! non-linear above 100%, and comes with the reported type ramp (D4, S2).
+//! Lengths are dp, which are this host's points. Type is sp, converted to
+//! dp as the device converts it ([`sp`]): non-linearly above a font scale
+//! of 1 from Android 14, as Compose's own text is (D4).
 //! An alert uses the platform face unless its own family is written (LLP 1104 D4).
 use super::shape::{Entry, MenuSurface, Plan, Row};
 use crate::paint::{rgba, Backend, Rect4, Shape};
@@ -252,6 +252,14 @@ pub(in crate::presenter) fn directed_paragraph(
     )
 }
 
+/// `size` sp at the person's font scale `scale` (the root font size over
+/// 16), in dp: Android's own conversion where the device reported one
+/// (non-linear from Android 14, `exact_kernel::style::sp`), else `size`
+/// times `scale`.
+pub(in crate::presenter) fn sp(size: f32, scale: f32) -> f32 {
+    exact_kernel::style::sp::scaled(size, 16.0 * scale)
+}
+
 fn family_paragraph(
     engine: &mut TextEngine,
     text: &str,
@@ -261,12 +269,18 @@ fn family_paragraph(
     direction: Direction,
     font_family: Option<u16>,
 ) -> Rc<Paragraph> {
+    let (font_size, line) = (sp(size, scale), sp(line, scale));
     let style = StyleProps::default().with_rows(|rows| {
         rows.font_family = font_family.unwrap_or_default();
-        rows.font_size = size * scale;
+        rows.font_size = font_size;
         rows.font_weight = weight;
-        rows.line_height = exact_kernel::LineHeight::Length(line * scale);
-        rows.letter_spacing = tracking * scale;
+        rows.line_height = exact_kernel::LineHeight::Length(line);
+        // Tracking is sp too, and grows with the size it spaces.
+        rows.letter_spacing = if size > 0.0 {
+            tracking * font_size / size
+        } else {
+            0.0
+        };
         rows.white_space = match width {
             Some(_) => WhiteSpace::Normal,
             None => WhiteSpace::Nowrap,
@@ -276,7 +290,7 @@ fn family_paragraph(
     });
     let mut spec = crate::paint::text_spec(&style, text);
     if font_family.is_some() {
-        let height = Some((line * scale).max(engine.normal_line_height(&spec.strut)));
+        let height = Some(line.max(engine.normal_line_height(&spec.strut)));
         spec.strut.line_height = height;
         for run in &mut spec.runs {
             run.line_height = height;

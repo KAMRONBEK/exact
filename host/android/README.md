@@ -156,7 +156,7 @@ trace](../../game/README.md#android-canvas-draws).
 | `perf` | the runner's table by plan site. `perf frames health`, `report`, `capture` and `live` read the reader's own frames in the Apple host's formats (above, "Frame timing"); `perf frames track` answers unavailable |
 | `fail fetch`, `pass fetch`, a test's `reload` | work (Shelf's tests use them) |
 | `check` | observes the presented boxes, text fit, Material 48 dp targets, overlaps, bars, keyboard, safe area, fold, contrast and cards (`agent android check [light\|dark\|both]`), judged by `scripts/agent-check.mjs` against the device's `screencap` |
-| `verify android` | runs tests, checks each screen light and dark and at largest text size (`fontScale 2.0`, `32 dp`), reads `tree --ax`, reloads each test's end screen on its route and store, and runs the live real-touch scrolling probe (`host/android/feel/`, `ScrollFeel.kt`) on long first-screen lists |
+| `verify android` | runs tests, checks each screen light and dark and at largest text size (`fontScale 2.0`, a `28 dp` body on Android 14 and later), reads `tree --ax`, reloads each test's end screen on its route and store, and runs the live real-touch scrolling probe (`host/android/feel/`, `ScrollFeel.kt`) on long first-screen lists |
 | Launch options | `--plan` selects a local plan and `--url share:?…` claims a share at launch. A test's `at` and a local route URL are the launching intent's data (`am start -d`), which the reader boots at as a link's location (`ExactActivity.launchUrl`). The reader refuses `--world`. It runs at the phone's size, so it refuses `--size` and skips tests that name a size (`--headless` takes one). `resize`, a drag and a wheel were not tried |
 | `tree --ax` | the reader's own answer ("Accessibility", below): what Android has for the window in front, joined to the views |
 
@@ -620,7 +620,10 @@ The software keyboard ends the page at its top, and the field being edited stays
 been painted in the viewport the keyboard left: the boxes a reveal goes by are the last paint's). The
 keyboard's own slide is not followed frame by frame (`WindowInsetsAnimation`).
   - *The device's settings* (D3.1, `Device.kt`, `Native.configure`): night mode, the font scale (the root font
-    size is 16 times it and scales ≥ 1.3 set `accessibilityTextSize`; Material's type ramp is a later stage),
+    size is Android's 16 sp in dp, and scales ≥ 1.3 set `accessibilityTextSize`; from Android 14, whose
+    `FontScaleConverter` scales sp non-linearly, the reader samples that conversion and Material's text styles,
+    bars and menus read their sp through it, so a 28 sp heading at a font scale of 2 is 37.3 dp, as a
+    `TextView`'s is),
     the locale, "remove animations", bold text (Android 12's font weight adjustment, weighting the system
     font), high contrast, whether the screen is a finger's or the device is a television, the touch slop,
     touch exploration as a screen reader proxy, the display orientation, and whether an enabled physical

@@ -13,6 +13,10 @@ pub struct Device {
     pub font_scale: f32,
     /// Android's 16 sp in dp, including the platform's nonlinear scaling.
     pub root_font_size: f32,
+    /// Android's sp conversion at the font scale, as `(sp, dp)` points
+    /// (`exact_kernel::style::sp`), which Material's type scale is read
+    /// through; empty where it is linear or the shell tells none.
+    pub text_sizes: Vec<(f32, f32)>,
     /// Android's touch-exploration reading, a proxy for a screen reader (LLP 1039 D10).
     pub screen_reader: exact_runner::ScreenReader,
     /// Orientation of the display hosting the reader.
@@ -328,7 +332,11 @@ impl<D: DataSource> Presenter<D> {
 
     fn finish_device_settings(&mut self, device: &Device) -> Option<String> {
         let prev_text_scale = self.text_scale;
-        let mut error = None;
+        // Android's sp conversion, which Material's text styles and bars read
+        // (LLP 1115.001 D4): the root font size's commit below applies it,
+        // whether or not the root moved; under a drive's pinned root, the
+        // next commit does.
+        let mut error = exact_kernel::style::sp::set_reported(&device.text_sizes).err();
         if device.root_font_size.is_finite() && device.root_font_size > 0.0 {
             self.text_scale = device.root_font_size / ROOT_FONT_SIZE as f32;
             let font_err = if self

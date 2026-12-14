@@ -12,7 +12,7 @@ internal object Native {
     @JvmStatic external fun assets(manager: android.content.res.AssetManager)
 
     /** Render [kind] at each (width, height) pair of [sizes] in dp, at [now] (ms since the epoch), with [fontScale]
-     * the device's font scale; [props] and [configuration] are JSON, null for the preview and the defaults. */
+     * the root font size over 16 (Android's 16 sp in dp, over 16); [props] and [configuration] are JSON, null for the preview and the defaults. */
     @JvmStatic external fun render(dir: ByteArray, kind: ByteArray, props: ByteArray?, configuration: ByteArray?, sizes: FloatArray, now: Double, fontScale: Float): ByteArray
 
     /** Run [kind]'s refresh at [now] within [budget] ms: its timeline. */

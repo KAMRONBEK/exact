@@ -129,9 +129,11 @@ impl<D: DataSource> Runner<D> {
     /// Set the host's root font size and commit what it moves, in one
     /// commit; the same size again commits nothing, and so does any size
     /// while the app's `setRootFontSize(px)` stands (it is kept for when the
-    /// app hands the size back). Under the app's percentage the root is
-    /// that share of the new size. A size that is not finite and positive,
-    /// or whose share is not, is journaled and refused, changing nothing.
+    /// app hands the size back), unless Android's sp conversion moved
+    /// beside it (`exact_kernel::style::sp`): that commit applies it. Under
+    /// the app's percentage the root is that share of the new size. A size
+    /// that is not finite and positive, or whose share is not, is journaled
+    /// and refused, changing nothing.
     pub fn set_root_font_size(&mut self, px: f64) -> Result<Option<CommitReceipt>, RunnerError> {
         let root = match self.root_font.app {
             Some(app) => app.px(px),
@@ -160,8 +162,12 @@ impl<D: DataSource> Runner<D> {
                 if was == r.accessibility_text_size() {
                     readers.clear();
                 }
+                let unmoved = |r: &mut Self, readers| match r.kernel.text_sizes_stale() {
+                    true => r.commit_again(readers, "text sizes").map(Some),
+                    false => r.recommit(readers, "root font size"),
+                };
                 if let Some(AppSize::Px(_)) = r.root_font.app {
-                    return r.recommit(readers, "root font size");
+                    return unmoved(r, readers);
                 }
                 let previous = r.kernel.root_font_size();
                 if !r
@@ -169,7 +175,7 @@ impl<D: DataSource> Runner<D> {
                     .set_root_font_size(root as f32)
                     .map_err(RunnerError::Kernel)?
                 {
-                    return r.recommit(readers, "root font size");
+                    return unmoved(r, readers);
                 }
                 let result = r.commit_again(readers, "root font size");
                 if result.is_err() {

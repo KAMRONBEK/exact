@@ -61,11 +61,13 @@ pub fn bolder(weight: u16) -> u16 {
 }
 
 impl NodeArena {
-    /// iOS's rows for every text style at the root font size: its weight,
-    /// and its leading read from the pitch ramp there.
+    /// The rows for every text style at the root font size where they move
+    /// with it: iOS's weight and its leading read from the pitch ramp there,
+    /// or Material's under Android's reported sp conversion, whose leading is
+    /// its own line height converted (LLP 1115.001 D4).
     fn ios_text_styles(&self) -> &[StyleProps] {
         self.ios_text_styles.get_or_init(|| {
-            let (column, root) = (metrics::Column::Ios, self.document_style.font_size);
+            let (column, root) = (metrics::column(), self.document_style.font_size);
             crate::TEXT_STYLES
                 .iter()
                 .enumerate()
@@ -81,7 +83,8 @@ impl NodeArena {
 
     fn style_start(&self, id: u8) -> Option<&StyleProps> {
         let column = metrics::column();
-        if column == metrics::Column::Ios {
+        let converted = || crate::style::sp::reported_dp(crate::style::relative::MEDIUM).is_some();
+        if column == metrics::Column::Ios || (column == metrics::Column::Material && converted()) {
             self.ios_text_styles().get(usize::from(id))
         } else {
             Some(&STARTS.get(usize::from(id))?[index(column).saturating_sub(1)])
