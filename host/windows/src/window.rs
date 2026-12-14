@@ -1387,10 +1387,7 @@ impl<D: DataSource + Default + 'static> App<D> {
                         None
                     }
                     MouseButton::Right => {
-                        p.pointer_aux(2, down, x, y, now);
-                        (released && buttons == 0)
-                            .then(|| p.edit_menu_at((x, y)))
-                            .flatten()
+                        edit_menu::secondary_button(p, down, (x, y), now, buttons)
                     }
                     MouseButton::Middle => {
                         p.pointer_aux(4, down, x, y, now);
