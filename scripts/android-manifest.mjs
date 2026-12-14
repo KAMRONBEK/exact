@@ -730,18 +730,25 @@ const viewFilter = (scheme) => [
   '            </intent-filter>',
 ];
 
-/** The handlers an Android build registers (LLP 1038 D8): each custom scheme of `protocol_handlers`, lowercased, as
- * Android matches schemes case-sensitively; a `distribution_only` one only in a production build, as an Apple archive;
- * never `http` and `https`, which make a browser (Android is not one, docs/reference.md). */
-export const androidProtocolHandlers = (manifest, distributed = false) => (manifest?.protocol_handlers ?? [])
-  .filter((h) => !['http', 'https'].includes(h.protocol.toLowerCase()) && (!h.distribution_only || distributed))
+/** The `protocol_handlers` an Android build registers (LLP 1038 D8): each custom scheme, with a `distribution_only` one
+ * only in a production build, as an Apple archive; never `http` and `https`, which make a browser (Android is not one,
+ * docs/reference.md). */
+const registered = (manifest, distributed) => (manifest?.protocol_handlers ?? [])
+  .filter((h) => !['http', 'https'].includes(h.protocol.toLowerCase()) && (!h.distribution_only || distributed));
+
+/** The handlers the reader reads ([registered]), each scheme lowercased: the reader matches a link's scheme to its
+ * handler's without regard to case. */
+export const androidProtocolHandlers = (manifest, distributed = false) => registered(manifest, distributed)
   .map(({ protocol, url }) => ({ protocol: protocol.toLowerCase(), url }));
 
 /** Both declarations register browsable VIEW filters. Only protocol handlers supply templates to the reader.
  * A URL with no template reaches `location_of` directly (LLP 1038 D8). */
 export function withProtocolHandlers(fragment, manifest, distributed = false) {
   const handlers = androidProtocolHandlers(manifest, distributed), urlSchemes = manifest?.host?.android?.urlSchemes ?? [];
-  const schemes = new Set([...handlers.map((h) => h.protocol), ...urlSchemes.flatMap((s) => [s, s.toLowerCase()])]);
+  // Android's intent filters match a scheme as written (`IntentFilter.matchData`): the declared spelling, which a link
+  // carries as its author wrote it (`SSControl:`), and the lowercase one, which a normalized intent carries.
+  const declared = registered(manifest, distributed).map((h) => h.protocol);
+  const schemes = new Set([...declared, ...urlSchemes].flatMap((s) => [s.toLowerCase(), s]));
   if (!schemes.size) return fragment;
   const metadata = handlers.length ? [`        <meta-data android:name="dev.exact.protocol_handlers" android:value="${escape(JSON.stringify(handlers))}" />`] : [];
   return onMainActivity(fragment, [...schemes].flatMap(viewFilter), metadata);

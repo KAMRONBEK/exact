@@ -551,6 +551,9 @@ test('Android registers each custom protocol_handlers scheme on the one activity
   assert.equal((xml.match(/<activity /g) ?? []).length, 1);
   assert.match(xml, /android:launchMode="singleTask"/);
   assert.match(xml, /<category android:name="android.intent.category.BROWSABLE" \/>\n\s*<data android:scheme="sscontrol" \/>/);
+  // An uppercase link reaches the app too: Android's filters match a scheme as written.
+  assert.match(xml, /<category android:name="android.intent.category.BROWSABLE" \/>\n\s*<data android:scheme="SSControl" \/>/);
+  assert.equal((xml.match(/android:scheme="sscontrol"/g) ?? []).length, 1);
   assert.doesNotMatch(xml, /android:scheme="http|packaged/);
   const handlers = xml.match(/dev.exact.protocol_handlers" android:value="([^"]+)"/);
   assert.deepEqual(JSON.parse(handlers?.[1].replaceAll('&quot;', '"')), [{ protocol: 'sscontrol', url: '/open?u=%s' }]);
