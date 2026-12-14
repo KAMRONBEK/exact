@@ -2957,8 +2957,9 @@ processes".
 
 A `tool` line offers a root action to callers outside the app: the agent
 driver, and, through its face in `app.json` `intents.tools`, Siri and
-Shortcuts (App Intents) and a browser's agent
-([WebMCP](https://webmachinelearning.github.io/webmcp/)). Every door
+Shortcuts (App Intents), Android's assistants
+([AppFunctions](https://developer.android.com/ai/appfunctions)) and a
+browser's agent ([WebMCP](https://webmachinelearning.github.io/webmcp/)). Every door
 answers one envelope (LLP 1111 D4), and `state.intents.calls` keeps the
 last twenty with their `door`:
 
@@ -2986,8 +2987,7 @@ cancelling an intent's task, cancels the call (the door sends
 commit has landed and what it started is the app's to finish; its record
 says `cancelled: true`, and the journal that the caller left.
 
-**A face's doors.** `doors` defaults to `apple`, `android` (AppFunctions: not
-built yet) and `web`; a `destroys` tool's is `apple` alone. `mcp` (MCP clients
+**A face's doors.** `doors` defaults to `apple`, `android` and `web`; a `destroys` tool's is `apple` alone. `mcp` (MCP clients
 on the same Mac) is never a default, and a `destroys` tool may name it. A face
 that names `apple`, `android` or `web` takes and returns only strings, numbers,
 bools and enums, else `intents-face-type`; a face that names only `mcp` keeps the
@@ -3037,6 +3037,32 @@ offers to open the app.
   `http://10.0.0.4:<port>`). To try a LAN host, serve it over HTTPS or
   start Chrome with `--unsafely-treat-insecure-origin-as-secure=<origin>`.
 
+**On Android**, from Android 16 (API 36), each faced tool is an app
+function of the APK's generated `AppFunctionService`, which an assistant
+holding `EXECUTE_APP_FUNCTIONS` lists and calls:
+
+- The function's id is `exact.app.ExactAppFunctions#<tool>`, and its description is the face's
+  `title` and the `tool` line's description; a parameter's is its face's
+  `title` and `description`. A `type: integer` number is a `Long`, any
+  other a `Double`.
+- A call runs in the app that runs, or in one booted for it with no
+  window, as a Quick Settings control's press does. The coroutine's
+  cancellation is the caller's.
+- `ok` returns the value. Any other outcome throws the `AppFunctionException`
+  that names it, with the envelope's `message`: `arguments` an invalid
+  argument, `unavailable` disabled, `busy` a limit exceeded, `cancelled`
+  cancelled, and the rest the app's unknown error. A tool that failed (`fails
+  when`) throws its non-empty returned string instead, as Apple speaks it.
+- A function is disabled while its tool's `available when` is false and
+  enabled again when it is true, so an assistant does not offer it.
+- An entity parameter takes a content index entry's id
+  (`@exact/search-index`); a generated `find<Kind>(text)` lists that kind's
+  entries whose title or description contains `text`, at most 100. An id
+  the index does not hold is refused as an invalid argument.
+- `adb shell cmd app_function list-app-functions` lists them on an
+  emulator, and `execute-app-function --package <id> --function <function
+  id> --parameters '<json>'` calls one.
+
 An app may also declare its own `AppIntent` in `modules/apple/*.swift` or a module's
 `apple/launch/*.swift`. Apple builds extract those modules' constants and combine their
 metadata with generated faces in the app's `Metadata.appintents`, even with no faced tools.
@@ -3070,7 +3096,7 @@ The generated action copies the file before calling the tool; only the path cros
 The tool receives an `app:/tmp/picked/…` path, as a file input does. Each file is at most 64 MiB;
 the copy lasts until the next process launch, including after the caller cancels. Read it under
 `fs.read app:/tmp/picked`, or copy it to durable app storage before returning if it must survive.
-WebMCP takes JSON arguments with no file handoff, and AppFunctions' door is not built;
+WebMCP and AppFunctions take their arguments as values, with no file handoff;
 a file face naming either is refused at build time. The call's existing time bounds stay the same.
 
 ### Global shortcuts

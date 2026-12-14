@@ -358,7 +358,7 @@ fn faces(
                     return Err(("intents-file-accept", format!("tool `{name}`: a file parameter needs a non-empty `accept` list of MIME types in scripts/document-utis.json; directories are not files")));
                 }
                 if let Some(door) = doors.iter().find(|d| *d != "apple") {
-                    return Err(("intents-file-door", format!("tool `{name}`: the {door} door has no file handoff (AppFunctions is not built; WebMCP takes JSON arguments); set this face's `doors` to [\"apple\"]")));
+                    return Err(("intents-file-door", format!("tool `{name}`: the {door} door has no file handoff (AppFunctions and WebMCP take their arguments as values); set this face's `doors` to [\"apple\"]")));
                 }
             } else if p.get("accept").is_some() {
                 return Err((
