@@ -1,7 +1,7 @@
 {
   "kind": "interface",
   "name": "@exact/maps",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "substitute": "implementation",
   "agent": { "tiles": "string" },
   "shapes": {
@@ -74,7 +74,8 @@
         "apple.mapType": "option<enum<standard|satellite|hybrid|mutedStandard>>",
         "apple.emphasisStyle": "option<enum<default|muted>>",
         "android.mapType": "option<enum<normal|satellite|hybrid|terrain>>",
-        "android.mapId": "option<string>"
+        "android.mapId": "option<string>",
+        "mapInsetBottom": "option<number>"
       },
       "events": [
         "change",

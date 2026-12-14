@@ -97,6 +97,36 @@ exact-map latitude=37.7946 longitude=-122.404 zoomLevel=15 android.mapType="terr
 - Under the agent (unless bound with `--bind maps`), plain tiles (`MAP_TYPE_NONE`) still win over `android.mapType`.
 - Neither word sets anything on Apple hosts or the web.
 
+## The map's own parts above a card (`mapInsetBottom`)
+
+A card or a sheet laid over the bottom of the map hides what the platform
+draws there: Apple Maps' logo and legal link, Google's logo and the map's
+controls on Android, the zoom buttons and the tiles' attribution on the web.
+`mapInsetBottom: option<number>` lifts them that many CSS px above the map's
+bottom edge:
+
+```contract
+exact-map latitude=37.7946 longitude=-122.404 mapInsetBottom=(selected == "" ? none : some(88)) width="100%" height="100%"
+```
+
+- **iOS and tvOS:** the bottom of the map's
+  [`layoutMargins`](https://developer.apple.com/documentation/uikit/uiview/layoutmargins),
+  which MapKit keeps its logo, legal link and controls inside. The margins
+  count from the safe area (`insetsLayoutMarginsFromSafeArea`), so the value
+  is the room above the home indicator, not above the screen's edge. The
+  margins the map had are restored when the prop goes.
+- **Android:** the map's bottom padding,
+  [`GoogleMap.setPadding`](https://developers.google.com/android/reference/com/google/android/gms/maps/GoogleMap#setPadding(int,%20int,%20int,%20int)),
+  the value in pixels plus the part of the system bars that is under the
+  map's bottom edge, measured again each time the map is laid out. Unsaid,
+  the package never writes the padding; cleared, it writes 0.
+- **Web:** the zoom buttons and the attribution stand above it.
+- **Everywhere but the Mac**, the camera's centre (`latitude`, `longitude`,
+  and what `moveend` reports) is the middle of the area above the inset, as
+  MapKit and the Maps SDK place it.
+- **The Mac** keeps its own placement: AppKit's map has no layout margins.
+- A value that is not a number of zero or more is none, with a log line.
+
 ## Access hatch (`MapsModule.hatch`)
 
 - **Apple:** Authored Apple style words are applied before the first
@@ -111,6 +141,8 @@ exact-map latitude=37.7946 longitude=-122.404 zoomLevel=15 android.mapType="terr
   while `android.mapType` is authored, `MapsModule.hatch` must not also set
   `mapType` on a map that writes `android.mapType`. On a map that writes no
   `android.mapType`, `MapsModule.hatch` still owns `mapType` and `setMapStyle`.
+  Likewise the package owns `setPadding` (Android) and `layoutMargins`
+  (iOS, tvOS) while `mapInsetBottom` is authored.
 
 ## Known differences
 

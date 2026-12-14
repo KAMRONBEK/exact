@@ -18,6 +18,10 @@
 // - Under the agent the tiles are plain, a flat colour with each tile's
 //   edges, so a screenshot is stable and offline (§12); each marker is a
 //   part named by its id (`tap map/ferry`).
+// - `mapInsetBottom` lifts the zoom buttons and the attribution that many CSS
+//   pixels above the map's bottom edge, and the camera's centre to the middle
+//   of the area above it, as MapKit's layout margins and the Maps SDK's
+//   padding do on the platforms.
 
 const TILE = 256;
 const MIN_ZOOM = 1;
@@ -42,10 +46,10 @@ const STYLE = `
 .exact-map .marker.image:focus-visible { outline: 2px solid light-dark(#0a66ff, #60a5fa); outline-offset: 2px; border-radius: 4px; }
 .exact-map .marker.image::after { content: ""; position: absolute; left: 50%; top: 50%; min-width: 44px; min-height: 44px; width: 100%; height: 100%; transform: translate(-50%, -50%); }
 .exact-map .marker.image img { display: block; width: 100%; height: 100%; pointer-events: none; -webkit-user-drag: none; }
-.exact-map .zoom { position: absolute; left: 10px; bottom: 10px; z-index: 1; display: flex; flex-direction: column; border-radius: 8px; overflow: hidden; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+.exact-map .zoom { position: absolute; left: 10px; bottom: calc(10px + var(--exact-map-inset-bottom, 0px)); z-index: 1; display: flex; flex-direction: column; border-radius: 8px; overflow: hidden; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
 .exact-map .zoom button { display: grid; place-items: center; padding: 0; width: 32px; height: 32px; border: 0; background: #fff; font: 600 18px system-ui, sans-serif; color: #15171c; cursor: pointer; }
 .exact-map .zoom button + button { border-top: 1px solid #d5d9de; }
-.exact-map .credit { position: absolute; right: 0; bottom: 0; z-index: 1; font: 11px system-ui, sans-serif; background: rgba(255,255,255,.8); padding: 2px 6px; color: #333; }
+.exact-map .credit { position: absolute; right: 0; bottom: var(--exact-map-inset-bottom, 0px); z-index: 1; font: 11px system-ui, sans-serif; background: rgba(255,255,255,.8); padding: 2px 6px; color: #333; }
 `;
 // The platform-red pin (D2's marker colour), selected darker and larger.
 const pin = () => `<svg viewBox="0 0 28 38" aria-hidden="true"><path d="M14 37C14 37 27 22 27 13.5A13 13 0 0 0 1 13.5C1 22 14 37 14 37Z" stroke="#fff" stroke-width="2"/><circle cx="14" cy="13.5" r="4.5" fill="#fff"/></svg>`;
@@ -288,7 +292,7 @@ class ExactMap {
     element.append(this.map);
     this.element = element;
     this.size = { w: 0, h: 0 };
-    this.centre = [0, 0]; this.zoom = 12; this.markers = []; this.selected = '';
+    this.centre = [0, 0]; this.zoom = 12; this.markers = []; this.selected = ''; this.insetBottom = 0;
     this.images = new Map();
     this.last = {};
     this.resize = new ResizeObserver(() => { const r = this.map.getBoundingClientRect(); this.size = { w: r.width, h: r.height }; this.draw(); });
@@ -449,10 +453,28 @@ class ExactMap {
     }
     if (markersChanged) this.syncUrlState();
     else if (selectedChanged) this.syncImageLoads();
+    if (changed('mapInsetBottom')) this.setInsetBottom(props.mapInsetBottom);
     this.last = { ...props };
     this.draw();
     this.implementation?.propsOf(this.view, this.camera(), this.markers, this.selected, this.urlState);
     if (moved && !first) this.rest();
+  }
+
+  /** `mapInsetBottom`, CSS px: a number of zero or more, else none (0) and a warning. */
+  setInsetBottom(raw) {
+    const n = raw == null || raw === '' ? 0 : Number(raw);
+    const inset = Number.isFinite(n) && n >= 0 ? n : 0;
+    if (inset !== n) this.warn(`mapInsetBottom ${raw} is not a length of zero or more; using none`);
+    this.insetBottom = inset;
+    if (inset) this.map.style.setProperty?.('--exact-map-inset-bottom', `${inset}px`);
+    else this.map.style.removeProperty?.('--exact-map-inset-bottom');
+  }
+
+  /** The camera's centre in the map, px from its top left: the middle of what the inset leaves, the whole map's
+   * middle when it leaves nothing. */
+  centrePoint() {
+    const { w, h } = this.size, inset = this.insetBottom ?? 0;
+    return [w / 2, inset > 0 && inset < h ? (h - inset) / 2 : h / 2];
   }
 
   clamp(z) { return Math.min(this.maxZoom, Math.max(MIN_ZOOM, z)); }
@@ -596,7 +618,8 @@ class ExactMap {
     if (!w || !h) return;
     const z = Math.min(this.maxZoom, Math.max(0, Math.round(this.zoom))), k = 2 ** (this.zoom - z);
     const [cx, cy] = project(this.centre[0], this.centre[1], z);
-    const left = cx - w / 2 / k, top = cy - h / 2 / k, n = 2 ** z, seen = new Set();
+    const [ox, oy] = this.centrePoint();
+    const left = cx - ox / k, top = cy - oy / k, n = 2 ** z, seen = new Set();
     const doc = this.map.ownerDocument;
     for (let ty = Math.floor(top / TILE); ty <= Math.floor((top + h / k) / TILE); ty++) {
       if (ty < 0 || ty >= n) continue;
@@ -703,7 +726,8 @@ class ExactMap {
     m.addEventListener('wheel', ev => {
       ev.preventDefault();
       const r = m.getBoundingClientRect();
-      this.zoomBy(-ev.deltaY * (ev.ctrlKey ? 0.01 : 0.002), ev.clientX - r.left - r.width / 2, ev.clientY - r.top - r.height / 2);
+      const [ox, oy] = this.centrePoint();
+      this.zoomBy(-ev.deltaY * (ev.ctrlKey ? 0.01 : 0.002), ev.clientX - r.left - ox, ev.clientY - r.top - oy);
     }, { passive: false });
     m.addEventListener('keydown', ev => {
       if (ev.target !== m) return;

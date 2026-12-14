@@ -910,3 +910,32 @@ fn lean_omits_declared_package_view_navigation_key_prop() {
         );
     }
 }
+
+/// `mapInsetBottom` (#4214) reaches every provider as its number; `none` and
+/// an unsaid prop leave it out, which each provider reads as no inset.
+#[test]
+fn a_map_inset_reaches_the_view_as_its_number_and_none_leaves_it_out() {
+    let cases = [
+        (" mapInsetBottom=some(88)", Some("88")),
+        (" mapInsetBottom=none", None),
+        ("", None),
+    ];
+    for (i, (extra, expected)) in cases.into_iter().enumerate() {
+        let app = maps_app(&format!("maps-inset-{i}"), &map_src(extra), false);
+        let k = exact_kernel::Kernel::with_monospace();
+        let r = Runner::boot(
+            app.compile().unwrap(),
+            boxed(NoData),
+            k,
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        let p = props(&r);
+        assert_eq!(
+            p.get("mapInsetBottom").and_then(|v| v.as_str()),
+            expected,
+            "{extra}: {p}"
+        );
+    }
+}

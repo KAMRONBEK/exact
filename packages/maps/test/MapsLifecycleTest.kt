@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.view.View
 import com.google.android.gms.maps.*
 import com.google.android.gms.maps.model.*
+import exact.maps.MapInset
 import exact.maps.MapsModule
 import org.json.JSONObject
 import org.junit.After
@@ -21,6 +22,7 @@ import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowLog
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.io.File
+import kotlin.math.roundToInt
 
 /** Run the package and hosted lifecycle; replace only the SDK's remote map with a saved camera. */
 @RunWith(RobolectricTestRunner::class)
@@ -140,6 +142,8 @@ class MapsLifecycleTest {
         val markers = mutableListOf<Marker>()
         val tileOverlays = mutableListOf<TileOverlayOptions>()
         var markerClickListener: GoogleMap.OnMarkerClickListener? = null
+        val paddings = mutableListOf<List<Int>>()
+        @Implementation fun setPadding(left: Int, top: Int, right: Int, bottom: Int) { paddings.add(listOf(left, top, right, bottom)) }
         @Implementation fun getCameraPosition() = camera
         @Implementation fun getMapType() = currentMapType
         @Implementation fun setMapType(type: Int) { currentMapType = type; mapTypeWrites++ }
@@ -283,6 +287,42 @@ class MapsLifecycleTest {
         down.recycle()
         assertTrue(host.keeps)
         f.finish(host)
+    }
+
+    /** `mapInsetBottom` is the map's bottom padding in pixels, given only while it is authored and only when it
+     * changes, and taken back when it goes; a value that is not a length of zero or more is none, and says so. */
+    @Test fun mapInsetBottomPadsTheMapsBottomWhileAuthored() {
+        val f = Fixture()
+        val host = f.host()
+        val density = f.activity.resources.displayMetrics.density
+        f.show(host)
+        val sdk = f.current!!.sdk
+        assertEquals("unsaid: the padding is the hatch's", emptyList<List<Int>>(), sdk.paddings)
+        f.show(host, extra = mapOf("mapInsetBottom" to "120"))
+        assertEquals(listOf(listOf(0, 0, 0, (120 * density).roundToInt())), sdk.paddings)
+        f.show(host, extra = mapOf("mapInsetBottom" to "120"))
+        host.taker(7, 2, 3, 0L)!!.let { it.layout(0, 0, 200, 301); it.layout(0, 0, 200, 300) }
+        assertEquals("the same inset is not given again", 1, sdk.paddings.size)
+        f.show(host, extra = mapOf("mapInsetBottom" to "64.5"))
+        assertEquals(listOf(0, 0, 0, (64.5f * density).roundToInt()), sdk.paddings.last())
+        f.show(host)
+        assertEquals("cleared", listOf(0, 0, 0, 0), sdk.paddings.last())
+        f.show(host, extra = mapOf("mapInsetBottom" to "-8"))
+        assertEquals("refused: none, nothing given", 3, sdk.paddings.size)
+        assertTrue(ShadowLog.getLogs().any { "mapInsetBottom -8 is not a length of zero or more" in it.msg })
+        f.finish(host)
+    }
+
+    /** The system bars count only where they are under the map: a map whose bottom edge is above the navigation bar
+     * pads by the inset alone, an edge-to-edge one by the inset and the bar. */
+    @Test fun mapInsetBottomAddsTheSystemBarsUnderTheMap() {
+        assertEquals(0, MapInset.overlap(mapBottom = 1800, windowHeight = 2000, bars = 120))
+        assertEquals(120, MapInset.overlap(mapBottom = 2000, windowHeight = 2000, bars = 120))
+        assertEquals(40, MapInset.overlap(mapBottom = 1920, windowHeight = 2000, bars = 120))
+        assertEquals(0, MapInset.overlap(mapBottom = 2000, windowHeight = 2000, bars = 0))
+        assertEquals(263 + 120, MapInset.bottom(100f, 2.625f, 120))
+        assertEquals(null, MapInset.parse(JSONObject().put("mapInsetBottom", "NaN")))
+        assertEquals(0f, MapInset.parse(JSONObject().put("mapInsetBottom", 0)))
     }
 
     @Test fun backgroundAndReturnPreserveThePersonsCamera() {

@@ -19,6 +19,9 @@
 //   `android.mapType` validates before creation, applies before `MapsModule.hatch`, and restores its snapshot on clear.
 // - The reader forwards each hosted view's activity lifecycle, including saved state (LLP 1133.021 §9 item 4).
 // - The hatch (D5) is given the `GoogleMap` at `onMapReady`, after the module's own setup.
+// - `mapInsetBottom` (dp) is the map's bottom padding (`GoogleMap.setPadding`), which lifts the Google logo, the
+//   controls and the camera's centre, plus the part of the system bars under the map's bottom edge, measured again
+//   each time the map is laid out. While it is authored the package owns the padding.
 package exact.maps
 
 import android.content.Context
@@ -644,6 +647,36 @@ private class HostedMapView : MapView {
 }
 
 /** One map: its props, its markers, and what it tells the app. */
+/** `mapInsetBottom` as the Maps SDK's bottom padding (`GoogleMap.setPadding`), in pixels. */
+internal object MapInset {
+    /** The authored inset, dp: a finite number of zero or more; null where unsaid or not one. */
+    fun parse(props: JSONObject): Float? {
+        if (!props.has("mapInsetBottom") || props.isNull("mapInsetBottom")) return null
+        return props.optString("mapInsetBottom").toFloatOrNull()?.takeIf { it.isFinite() && it >= 0f }
+    }
+
+    /** Whether the props write a `mapInsetBottom` that [parse] refuses. */
+    fun refused(props: JSONObject): Boolean =
+        props.has("mapInsetBottom") && !props.isNull("mapInsetBottom") && parse(props) == null
+
+    /** The padding: the inset in pixels and the system bars' [barsUnder]. */
+    fun bottom(insetDp: Float, density: Float, barsUnder: Int): Int = (insetDp * density).roundToInt() + barsUnder
+
+    /** How much of the system bars, [bars] pixels tall at the bottom of a window [windowHeight] tall, is under a map
+     * whose bottom edge is at [mapBottom] in the window. */
+    fun overlap(mapBottom: Int, windowHeight: Int, bars: Int): Int = (mapBottom - (windowHeight - bars)).coerceIn(0, max(bars, 0))
+
+    /** [overlap] for [view] as the window has it now. */
+    fun barsUnder(view: View): Int {
+        val insets = view.rootWindowInsets ?: return 0
+        val bars = if (android.os.Build.VERSION.SDK_INT >= 30) insets.getInsets(android.view.WindowInsets.Type.systemBars()).bottom
+            else @Suppress("DEPRECATION") insets.systemWindowInsetBottom
+        val at = IntArray(2)
+        view.getLocationInWindow(at)
+        return overlap(at[1] + view.height, view.rootView.height, bars)
+    }
+}
+
 private class OneMap(
     val id: String, val view: MapView, val plain: Boolean, initialProps: JSONObject,
     private var pendingMapType: Int?, val emit: (String, String) -> Unit, val log: (String) -> Unit,
@@ -661,7 +694,22 @@ private class OneMap(
     private var currentSelected = ""
     private var appliedMapType: Int? = null
     private var savedMapType: Int? = null
-    init { check(pendingMapType == null || pendingMapType in MAP_TYPES.values) }
+    /** The authored `mapInsetBottom`, dp, and the bottom padding last given the map (null: none given). */
+    private var insetBottom: Float? = null
+    private var padding: Int? = null
+    init {
+        check(pendingMapType == null || pendingMapType in MAP_TYPES.values)
+        view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyInset() }
+    }
+
+    /** Give the map the padding `mapInsetBottom` asks for now, or take back what it gave when the prop goes. */
+    fun applyInset() {
+        val m = map ?: return
+        val next = insetBottom?.let { MapInset.bottom(it, view.resources.displayMetrics.density, MapInset.barsUnder(view)) }
+        if (next == padding) return
+        m.setPadding(0, 0, 0, next ?: 0)
+        padding = next
+    }
 
     fun clearCaches() {
         iconCache.evictAll()
@@ -947,6 +995,11 @@ private class OneMap(
             val after = next.optDouble(k)
             (first && restored == null) || if (!before.isNaN() && !after.isNaN()) before != after
                 else next.opt(k)?.toString() != previous.opt(k)?.toString()
+        }
+        if (changed("mapInsetBottom")) {
+            if (MapInset.refused(next)) log("map $id: mapInsetBottom ${next.opt("mapInsetBottom")} is not a length of zero or more; using none")
+            insetBottom = MapInset.parse(next)
+            applyInset()
         }
         val animate = !first
         val latitude = if (cameraChanged("latitude")) next.optDouble("latitude").takeIf { !it.isNaN() } else null

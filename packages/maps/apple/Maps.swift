@@ -1016,6 +1016,29 @@ final class MapView: NSObject, ExactPackageView, MKMapViewDelegate {
     }
 
     var view: ExactPackagePlatformView { map }
+
+    /// The layout margins the map had before `mapInsetBottom` was first written, restored when it goes.
+    #if os(iOS) || os(tvOS)
+    private var savedMargins: UIEdgeInsets?
+    #endif
+
+    /// `mapInsetBottom`, CSS px: the bottom of the map's layout margins, which MapKit's logo, legal link and controls
+    /// and the camera's centre keep above. Measured from the safe area (`insetsLayoutMarginsFromSafeArea`). AppKit's
+    /// map has no layout margins, so the Mac keeps its own.
+    private func applyInset(_ raw: String?) {
+        let inset = raw.flatMap { Double($0) }.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        if let raw, inset == nil { log("map \(id): mapInsetBottom \(raw) is not a length of zero or more; using none") }
+        #if os(iOS) || os(tvOS)
+        if let inset {
+            let saved = savedMargins ?? map.layoutMargins
+            savedMargins = saved
+            map.layoutMargins = UIEdgeInsets(top: saved.top, left: saved.left, bottom: CGFloat(inset), right: saved.right)
+        } else if let saved = savedMargins {
+            map.layoutMargins = saved
+            savedMargins = nil
+        }
+        #endif
+    }
     #if os(iOS) || os(tvOS)
     /// The host clears what is still owed in the map through a controller it contains the map in, so
     /// the map's safe area is what it is to keep clear (LLP 1123 D15)
@@ -1029,6 +1052,7 @@ final class MapView: NSObject, ExactPackageView, MKMapViewDelegate {
         defer { applying = false }
         applyStyle(style)
         let changed = { (k: String) in self.first || next[k] != self.props[k] }
+        if changed("mapInsetBottom") { applyInset(next["mapInsetBottom"]) }
         var centre: CLLocationCoordinate2D?
         if changed("latitude") || changed("longitude"), let lat = Double(next["latitude"] ?? ""), let lon = Double(next["longitude"] ?? "") {
             centre = CLLocationCoordinate2D(latitude: lat, longitude: lon)

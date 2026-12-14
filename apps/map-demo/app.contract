@@ -3,7 +3,9 @@
 // this app names in app.json. The markers are a list prop; the map says
 // which marker the person selected (`change`, its id) and where its camera
 // came to rest (`moveend`). The buttons select a marker through the
-// `selected` prop, the non-gesture way to the same state.
+// `selected` prop, the non-gesture way to the same state. A selected store's
+// card stands over the map's bottom edge, and `mapInsetBottom` lifts the
+// map's logo, controls and centre above it.
 
 use MapBadge, MapBadgeColors, MapCamera, MapMarker from "@exact/maps"
 
@@ -48,7 +50,13 @@ component MapDemo
       row flex-shrink=0 align-items="center" padding-left=16 padding-right=16 padding-top=12 padding-bottom=12
         text "Stores" flex=1 font-size=19 font-weight=600
         text (selected == "" ? "No store selected" : "Selected: " + selected) testId="selected" aria-live="polite" font-size=14 color="light-dark(#4a505c, #a4acb9)"
-      exact-map testId="map" flex=1 min-height=0 width="100%" latitude=37.7946 longitude=-122.404 zoomLevel=zoom selected=selected markers=stores aria-label="Map of stores; the buttons below select a store without the map" change=pick moveend=moved
+      view flex=1 min-height=0 position="relative"
+        exact-map testId="map" width="100%" height="100%" latitude=37.7946 longitude=-122.404 zoomLevel=zoom selected=selected markers=stores mapInsetBottom=(selected == "" ? none : some(88)) aria-label="Map of stores; the buttons below select a store without the map" change=pick moveend=moved
+        if selected != ""
+          row testId="store-card" position="absolute" left=12 right=12 bottom=12 height=64 align-items="center" gap=12 padding-left=16 padding-right=8 border-radius=16 background-color="light-dark(#ffffff, #1d2129)" box-shadow="0 2px 12px rgba(0,0,0,.25)"
+            text (match first(stores.filter(s => s.id == selected)) { case some(s) => (match s.title { case some(t) => t, case none => s.id }), case none => selected }) flex=1 font-size=16 font-weight=600
+            button press=choose("") testId="close-card" aria-label="Close" padding=10 border-radius=8
+              text "Close"
       row flex-shrink=0 gap=8 padding=12 flex-wrap="wrap"
         button press=choose("ferry") testId="pick-ferry" padding=10 border-radius=8 background-color="light-dark(#eef1f6, #242934)"
           text "Ferry Building"

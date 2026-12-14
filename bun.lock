@@ -225,7 +225,7 @@
     },
     "packages/maps": {
       "name": "@exact/maps",
-      "version": "1.4.0",
+      "version": "1.5.0",
     },
     "packages/media-capture": {
       "name": "@exact/media-capture",

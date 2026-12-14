@@ -147,3 +147,18 @@ height=96` with `anchor=some(MapMarkerAnchor(x=0.5, y=0.5))` and a second
    above neighbouring markers.
 3. **Fallback.** Point one marker at a missing `assets/` path: the platform's
    default marker draws in its place, never an empty box.
+
+## The map's own parts above a card (`mapInsetBottom`; web, iPhone, Android)
+
+Map Demo selects a store with its buttons and shows its card over the map's
+bottom edge, with `mapInsetBottom=some(88)` while the card shows:
+
+1. **Lifted.** Press "Ferry Building": the card shows, and Apple's logo and
+   legal link (iPhone), Google's logo (Android) or the zoom buttons and
+   "© OpenStreetMap contributors" (web) stand above it, not under it. The map
+   moves so the camera's centre is the middle of the area above the card.
+2. **Edge to edge.** On an Android phone with gesture navigation and on an
+   iPhone with a home indicator, the parts stand as far above the card as on a
+   device without one.
+3. **Back down.** Press "Close": the card goes and the parts return to the
+   map's bottom edge.
