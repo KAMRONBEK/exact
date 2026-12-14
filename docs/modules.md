@@ -156,7 +156,7 @@ depends on it, as in `if alarmState.available`.
 | Module | What it does |
 | --- | --- |
 | [`@exact/app-icon`](recipes/alternate-app-icons.md) | The app's icon, chosen from the alternate icons the app ships. |
-| `@exact/quick-actions` | The menu on the app's icon. On Android a shortcut's `apple.symbol` is its icon too; one with no `apple.symbol`, or one Android has no glyph for, keeps the launcher's default icon. |
+| `@exact/quick-actions` | The menu on the app's icon. On Android a shortcut's `apple.symbol` is its icon too; one with no `apple.symbol`, or one Android has no glyph for, keeps the launcher's default icon. On Windows the app's list is the taskbar jump list's Tasks after the manifest's, kept across launches until the app sets it again; a task shows the app's icon, `name` and, as its tooltip, `description`. |
 | `@exact/search-index` | The app's content in the system's search. |
 | `@exact/widgets` | The configurations of the widgets that the person placed, on iOS and macOS. |
 

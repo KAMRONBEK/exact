@@ -820,7 +820,10 @@ impl<D: DataSource + Default + 'static> App<D> {
         let logged_at = frame_started.elapsed().as_secs_f64() * 1000.;
         if !self.jump_list_started && p.last_frame_succeeded() {
             self.jump_list_started = true;
-            crate::jump_list::start(self.config.compat.clone());
+            crate::jump_list::start(
+                self.config.compat.clone(),
+                p.host().runner().data_ref().app_id(),
+            );
         }
         apply_title(&mut self.title, p, window, &self.name);
         if let Some(access) = &mut self.accessibility {
