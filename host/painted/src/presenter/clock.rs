@@ -53,7 +53,7 @@ impl<D: DataSource> Presenter<D> {
             || self.group.is_some()
             || self.focus.is_some()
             || self.brush.moving()
-            || self.bars_ripple_moving()
+            || self.bars_moving()
             || self.surface_ripple_moving()
             || self.stage_moving();
         let pass_before = self.host.kernel().layout_stamp().2;

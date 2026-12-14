@@ -595,6 +595,8 @@ mod direction;
 mod disabled;
 #[path = "bars_tests/insets.rs"]
 mod insets;
+#[path = "bars_tests/lift.rs"]
+mod lift;
 #[path = "bars_tests/links.rs"]
 mod links;
 #[path = "bars_tests/scheme.rs"]
@@ -614,6 +616,7 @@ fn the_top_bar_takes_its_on_scroll_colour_and_a_retapped_tab_scrolls_to_the_top(
     // The dark scheme: with no device palette told, the table's light pair
     // has one white for both colours.
     p.set_system_scheme(true);
+    p.clock(1000.);
     p.reader_bars(1.0).unwrap();
     let rest = bar_colour(&pictures);
     assert!(!top(&mut p).scrolled);
@@ -621,6 +624,9 @@ fn the_top_bar_takes_its_on_scroll_colour_and_a_retapped_tab_scrolls_to_the_top(
     assert_eq!(p.scroll_to(list, (0.0, 300.0)), Some((0.0, 300.0)));
     assert!(top(&mut p).scrolled);
     p.reader_bars(1.0).expect("told its new colour");
+    // It moves there (`bars_tests/lift.rs`).
+    p.clock(1500.);
+    p.reader_bars(1.0).expect("at rest");
     let scrolled = bar_colour(&pictures);
     // Sampled in the status bar's area, which is the bar's own colour.
     assert_ne!(rest, scrolled, "surface, then surfaceContainer");
@@ -629,6 +635,8 @@ fn the_top_bar_takes_its_on_scroll_colour_and_a_retapped_tab_scrolls_to_the_top(
     touch(&mut p, BOTTOM, Some("tab-home"));
     assert_eq!(p.scroll_of(list), (0.0, 0.0));
     assert!(!top(&mut p).scrolled);
+    p.reader_bars(1.0).unwrap();
+    p.clock(2000.);
     p.reader_bars(1.0).unwrap();
     assert_eq!(bar_colour(&pictures), rest);
     // Above its root the tap is the app's own (it selects the tab): the

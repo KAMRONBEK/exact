@@ -526,6 +526,11 @@ impl Layout {
         })
     }
 
+    /// The colour it is drawn in.
+    pub(in crate::presenter) fn container(&self) -> [u8; 4] {
+        self.container
+    }
+
     /// Paint the bar into `backend`, its top left at the origin: its
     /// colour over all of it, the target `lit` (a finger's ripple, at a
     /// moment of it, or a TV remote's focus, its state layer), then what it
@@ -543,10 +548,11 @@ impl Layout {
         lit: Option<Lit>,
         title_opacity: TitleOpacity,
     ) {
-        self.paint_bar(backend, engine, lit, None, title_opacity);
+        self.paint_bar(backend, engine, lit, None, title_opacity, None);
     }
 
-    /// Paint the bar with an optional Material hover state layer (8%, LLP 1115.001 D11).
+    /// Paint the bar with an optional Material hover state layer (8%, LLP
+    /// 1115.001 D11), in `container` while its colour moves.
     pub(in crate::presenter) fn paint_bar(
         &self,
         backend: &mut dyn Backend,
@@ -554,10 +560,11 @@ impl Layout {
         lit: Option<Lit>,
         hovered: Option<usize>,
         title_opacity: TitleOpacity,
+        container: Option<[u8; 4]>,
     ) {
         let ts = Transform::identity();
         let all = Shape::rect((0.0, 0.0, self.size.0, self.size.1));
-        backend.fill(&all, self.container, ts);
+        backend.fill(&all, container.unwrap_or(self.container), ts);
         // The indicator and authored badge faces are under the state layer,
         // and symbols/labels above it.
         for item in &self.items {

@@ -40,6 +40,7 @@ use crate::paint::look::over;
 
 mod badge;
 mod hover;
+mod lift;
 pub(super) mod look;
 mod sheet;
 use crate::paint::ripple::Ripple;
@@ -126,6 +127,8 @@ pub(super) struct State {
     /// The scroller the top bar's "on scroll" colour follows.
     scroller: Option<ViewId>,
     top: Option<Shown<Top>>,
+    /// The top bar's colour on its way to or from its "on scroll" colour.
+    lift: Option<lift::Lift>,
     title_opacity: TitleOpacity,
     bottom: Option<Shown<Bottom>>,
     /// The top open modal sheet's projected bar, in window coordinates.
@@ -163,6 +166,7 @@ impl State {
         self.focused = None;
         self.hovered = None;
         self.ripple = None;
+        self.lift = None;
     }
 
     /// A per-view scheme change happens outside the kernel epoch.
@@ -843,6 +847,10 @@ impl<D: DataSource> Presenter<D> {
                 }
             });
         }
+        if repaint_top {
+            let old = old_top.as_ref();
+            self.lift_top_bar(old.map(|s| (s.plan.route, s.plan.scrolled, s.layout.container())));
+        }
         (self.bars.read, self.bars.seen, self.bars.roles_gen) = (Some(read), Some(seen), roles_gen);
         self.bars.pictures = pictures;
         if top_changed || bottom_changed {
@@ -960,6 +968,7 @@ impl<D: DataSource> Presenter<D> {
         self.sync_bars();
         self.sync_bar_focus();
         self.ripple_bars();
+        self.lift_bars();
         // While the stage draws them in the page, the shell shows none.
         let staged = self.stage_draws_bars();
         let told = (self.bars.revision, staged, self.reader_bar_scrolled(staged));
@@ -982,6 +991,7 @@ impl<D: DataSource> Presenter<D> {
         let hovered_for = |which: i32| hovered.filter(|h| h.0 == which).map(|h| h.1);
         let px = |v: f32| (v * scale).round() as i32;
         let title_opacity = self.bars.title_opacity;
+        let lifted = self.lifted_top_bar();
         let painter = self.bars.painter.as_mut()?;
         let mut out = vec![0];
         let shown = [
@@ -1006,6 +1016,7 @@ impl<D: DataSource> Presenter<D> {
                     } else {
                         TitleOpacity::OPAQUE
                     },
+                    lifted.filter(|_| which == TOP),
                 )
             });
             out[0] += 1;
@@ -1048,10 +1059,12 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
-    /// Whether a bar's ripple owes a frame: it moves, or is to be taken away.
-    pub(super) fn bars_ripple_moving(&self) -> bool {
+    /// Whether a bar owes a frame: a ripple moves, or is to be taken away,
+    /// or the top bar's colour moves (`bars/lift.rs`).
+    pub(super) fn bars_moving(&self) -> bool {
         let (now, still) = self.bar_clock();
         (self.bars.ripple).is_some_and(|(_, _, r)| r.moving(now, still) || r.gone(now, still))
+            || self.bars.lift.is_some()
     }
 
     /// The agent's clock: a bar's held ripple is at rest, a released one gone.
