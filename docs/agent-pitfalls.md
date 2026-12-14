@@ -1622,6 +1622,21 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   ancestor must be displayed, enabled and non-inert; all except the target must
   be untransformed. (Signal Clone, build 11: the photo viewer lacked
   `overflow="hidden"` and `box-sizing`.)
+- **iOS: nothing inside a clipped blur material drags.** A blur
+  `backgroundMaterial` (any but `glass` and `glass-clear`) on a box that clips
+  both axes (`overflow="hidden"` or `clip`) holds the box's children in its
+  `UIVisualEffectView`, which takes no input of its own. Taps still reach the
+  children, but every drag that checks its ancestors refuses there: a
+  `heightDragFor` or `transformDragFor` handle, `pan`, a swipe, `reorderFor` and
+  a pinch (`SwipeInput.allows`). A rounded, blurred sheet that clips its
+  content then drags on Android and never on iOS. Clip with the sheet and blur a
+  layer under its content:
+
+  ```contract
+  column id="sheet" height=px box-sizing="border-box" border-radius=24 overflow="hidden"
+    box position="absolute" inset=0 backgroundMaterial="regular" pointer-events="none" aria-hidden=true
+    list heightDragFor="sheet" heightrelease=snap flex=1 min-height=0
+  ```
 
 - **A field normalized while the person types fights the typing.** A `task … when
   people != "${count}"` (or a timer, or an `input` action) that rewrites an
