@@ -20,6 +20,7 @@ import { runInNewContext } from 'node:vm';
 import { HOST_MACOS, installLock } from '../../scripts/filesystem.mjs';
 import { besidePattern } from '../web/beside.mjs';
 import { findMovedInput } from '../web/dev-watch.mjs';
+import { resolveWatchEvent } from './dev-incremental.mjs';
 import { appSources } from '../web/serve.mjs';
 import { loopWebDist } from '../../scripts/web-build.mjs';
 import { digest, lockClosure, workspaceManifest } from '../../scripts/kept.mjs';
@@ -1325,10 +1326,10 @@ test.each([posix.sep, win32.sep])('the JS watcher skips build outputs and keeps 
     writeFileSync(join(dir, 'local-crate/src/lib.rs'), 'pub const MESSAGE: &str = include_str!("messages.err");\n');
     let pending = null, notify, rebuilds = 0;
     const context = {
-      app, OUTPUT, INPUT_TREE, shaderWatchRoots, within, existsSync, dirname, sep, besidePattern,
+      app, OUTPUT, INPUT_TREE, shaderWatchRoots, within, existsSync, dirname, sep, besidePattern, resolveWatchEvent, findMovedInput,
       fsWatch: (_path, _options, listener) => { notify = listener; },
       stopping: false, skipCargoTarget: () => false, compilerInput: path => ['node_modules/used/source.contract', 'frames/shared.contract'].some(name => path === join(dir, name)),
-      backendOf: () => 'current', backendSeen: 'previous',
+      backendOf: () => 'current', backendSeen: 'previous', presentSources: new Set(), frames: { changed() {} },
       temporaryOfSource: () => false, movedSince: () => true, since: Date.now() + 1000,
       resolve, statSync, timer: null, saved: 0, edited: new Set(), residentChild: null,
       starting: { failure: null }, inputs: 0, movedSinceBuild: new Set(), appeared: new Set(),
@@ -1386,12 +1387,10 @@ test('nameless watch overflow events ignore target/output churn, absent sources,
     seed(join(dir, 'app.forma'), '');
     const absentOptional = join(dir, '.cargo/config.toml');
 
-    // Advance past every seeded file's ctime/mtime so `since` cleanly separates pre-build files from writes after it.
-    const markSince = async () => {
-      const floor = Date.now() + 20;
-      while (Date.now() < floor) await Bun.sleep(5);
-      return Date.now();
-    };
+    // Advance past every seeded file's ctime/mtime so `since` cleanly separates pre-build files from writes after it,
+    // then past `since` itself: Linux stamps a write from a coarse clock that can trail Date.now() by a tick (4 ms).
+    const pause = async () => { const floor = Date.now() + 20; while (Date.now() < floor) await Bun.sleep(5); };
+    const markSince = async () => { await pause(); const since = Date.now(); await pause(); return since; };
     const startSince = await markSince();
 
     let backendValue = 'http://127.0.0.1:4000';
@@ -1401,7 +1400,7 @@ test('nameless watch overflow events ignore target/output churn, absent sources,
     const presentSources = new Set([contract, usedPkg, envLocal]);
     const context = {
       app, OUTPUT, INPUT_TREE, shaderWatchRoots, within, existsSync, dirname, relative, sep: posix.sep, besidePattern,
-      findMovedInput, lstatSync, statSync, resolve, compilerSources, presentSources,
+      findMovedInput, resolveWatchEvent, lstatSync, statSync, resolve, compilerSources, presentSources,
       fsWatch: (path, _options, listener) => { handlers.set(path, listener); },
       stopping: false, skipCargoTarget: () => false,
       compilerInput: path => compilerSources.has(path),
