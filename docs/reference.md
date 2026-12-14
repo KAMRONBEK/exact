@@ -1083,10 +1083,12 @@ host says why — no `open-file` field, or the `change` the app refused, and the
 refusal — on stderr and in the journal. `exact uninstall <app>` takes both halves away.
 
 On Windows, pass local files to the executable to open them in the app's
-window. A cold launch and a later launch both deliver a `change` to the one
-mounted field with `testId="open-file"` and a `change` handler, once per file
-in argument order. Relative filenames resolve in the launching process's
-working directory. An app that reads filenames in its Rust startup code can
+window, by path or by local `file:` URL (`file:///C:/Notes/a%20b.md`), and
+folders too when `file_handlers` declare `inode/directory`. A drive's root, a
+share and any other argument are a location. A cold launch and a later launch
+both deliver a `change` to the one mounted field with `testId="open-file"` and
+a `change` handler, once per file in argument order. Relative filenames
+resolve in the launching process's working directory. An app that reads filenames in its Rust startup code can
 move that logic into the handler to receive cold and warm opens once each.
 
 On Linux, a local `file:` URL passed to the executable opens as a document,

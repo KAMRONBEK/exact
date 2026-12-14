@@ -18,6 +18,8 @@ serde_json = "1.0"
 png = "=0.18.1"
 sha2 = "0.10"
 accesskit = "0.25.1"
+# A local `file:` URL on the command line is a document (src/instance.rs).
+url = "2.5"
 
 [dev-dependencies]
 contract = { path = "../../contract/cli" }

@@ -126,7 +126,8 @@ pub(super) fn claim(
 /// The initial location boots the plan. Its document fields exist after
 /// mount, when the same delivery as a subsequent launch can take them.
 pub(super) fn cold_documents(config: &mut Config, compat: &str, args: &[String]) -> Vec<String> {
-    let Handed::Open(items) = crate::instance::handed(args) else {
+    let Handed::Open(items) = crate::instance::handed(args, crate::instance::takes_folders(compat))
+    else {
         return Vec::new();
     };
     let mut documents = Vec::new();
@@ -455,8 +456,9 @@ impl<D: DataSource + Default + 'static> App<D> {
         let Some(launches) = self.instance.as_ref().map(Instance::take) else {
             return;
         };
+        let folders = crate::instance::takes_folders(&self.config.compat);
         for args in launches {
-            match crate::instance::handed(&args) {
+            match crate::instance::handed(&args, folders) {
                 Handed::Nothing => {}
                 Handed::Show => self.bring_forward(),
                 Handed::Open(items) => {

@@ -275,7 +275,7 @@ pub(super) fn run<D: DataSource + Default + 'static, const DEVELOPMENT: bool>(
     {
         config.mark_the_persons_acts();
     }
-    let args = crate::instance::arguments();
+    let args = crate::instance::arguments(crate::instance::takes_folders(compat));
     let instance =
         match lifecycle::claim(frame_limit.is_some() || windowed_agent, compat, name, &args) {
             Ok(instance) => instance,
