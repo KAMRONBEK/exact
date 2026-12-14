@@ -1609,6 +1609,17 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   enabled and non-inert (`kernel/src/motion.rs`). The compiler warns with
   `lower-height-drag-ineligible` when it can prove a requirement fails, naming
   the element and repair. Computed values remain runtime checks.
+- **A sheet's drag never starts from its buttons or its search field.** On
+  iOS and Android, a `press` handler, a text field or a textarea between the
+  touch and a `heightDragFor` handle keeps the touch: the finger taps or edits,
+  and the sheet stays where it is (LLP 1057.001 rule 3). A handle that is itself a
+  vertical `list` or `scroll` is the exception: a drag that starts on one of its
+  pressable rows moves the sheet, and a tap still presses the row. A field inside
+  it still keeps the touch. So a sheet whose handle is a header of buttons and a
+  search field moves only from the header's bare parts. Give the header a part
+  with nothing to press, such as a grabber strip or a summary line, or make the
+  sheet's list the handle ([a list inside a draggable
+  sheet](contract-for-agents.md#a-list-inside-a-draggable-sheet-on-ios)).
 - **A `transformDragFor` handle does nothing.** The binding resolves only for a
   strict shape (`kernel/src/transform.rs`). The compiler warns with
   `lower-transform-drag-ineligible` when it can prove a target, clip or path
