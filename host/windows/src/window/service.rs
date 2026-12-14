@@ -687,6 +687,13 @@ impl<D: DataSource + Default + 'static> App<D> {
         // What the editors reported came before the timers due now.
         self.field_edits(now);
         self.deliver_due_timers(now);
+        let touch_hold = match self.presenter.as_mut() {
+            Some(p) => {
+                let at = p.host().now();
+                self.touches.hold_wait(p, at)
+            }
+            None => None,
+        };
         if let Some(p) = self.presenter.as_mut() {
             p.timer_visibility(self.minimized || self.occluded || self.hidden);
             if !self.config.agent {
@@ -827,6 +834,7 @@ impl<D: DataSource + Default + 'static> App<D> {
             .chain(retirement)
             .chain(pad_poll)
             .chain(caret)
+            .chain(touch_hold.map(|ms| now + Duration::from_secs_f64(ms / 1000.)))
             .chain(following.then(|| now + Duration::from_millis(100)))
             .chain(self.bounds.next_step())
             .min();

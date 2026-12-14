@@ -24,8 +24,34 @@ pub(crate) struct Touches {
     pinch: Option<Pinch>,
     /// Every finger and pen down, the contact's or not, with its device.
     down: Vec<(u64, PointerKind)>,
+    hold: Option<Hold>,
     #[cfg(windows)]
     ends: std::rc::Rc<std::cell::RefCell<NativeEnds>>,
+}
+
+/// Windows' press and hold, measured on Windows 11 (26300, 100% scale)
+/// by holding a synthetic touch on a classic `EDIT` control: a hold of
+/// 480 ms made no `WM_CONTEXTMENU`, one of 500 ms did, and a finger that
+/// moved 12 px made none where one that moved 10 px still did. Windows
+/// publishes neither as a metric (`GestureRecognizer`'s `HoldStartDelay`
+/// and `HoldRadius` read 0, its own default). Win32 controls open the menu
+/// at the lift; WinUI's `Holding` and this host open it at the deadline,
+/// as Android and the Linux window do.
+const HOLD_MS: f64 = 500.;
+const SLOP: f32 = 10.;
+
+/// The primary contact held still since `at`, and the node it went down on.
+struct Hold {
+    id: u64,
+    at: (f32, f32),
+    deadline: f64,
+    target: (u32, u32),
+}
+
+fn target<D: DataSource>(p: &mut Presenter<D>, (x, y): (f32, f32)) -> Option<(u32, u32)> {
+    let hit = p.hit(x, y)?;
+    let key = p.host().kernel().node(hit)?.key;
+    Some((key.index, key.generation))
 }
 
 /// Two fingers on a zoomable scroller: its pinch (LLP 1057.001.000 §5,
@@ -129,6 +155,7 @@ impl Touches {
                 started
             }
             (Phase::Started, Some((first, kind, at))) => {
+                self.hold = None;
                 p.set_pointer_kind(kind);
                 let both = [(first, at), (id, (x, y))];
                 let fingers = kind == PointerKind::Touch && !pen;
@@ -164,14 +191,33 @@ impl Touches {
         };
         // The mouse may have moved since: its events say it is a mouse again.
         p.set_pointer_kind(kind);
+        if self
+            .hold
+            .as_ref()
+            .is_some_and(|h| h.id != id || (h.at.0 - x).abs() > SLOP || (h.at.1 - y).abs() > SLOP)
+        {
+            self.hold = None;
+        }
+        if phase == Phase::Ended {
+            // A lift after the deadline the service turn has not reached yet.
+            self.hold_wait(p, now);
+        }
         let _ = match phase {
-            Phase::Started => p.pointer_down(x, y, now).map(drop),
+            Phase::Started => p.pointer_down(x, y, now).map(|_| {
+                self.hold = target(p, (x, y)).map(|target| Hold {
+                    id,
+                    at: (x, y),
+                    deadline: now + HOLD_MS,
+                    target,
+                });
+            }),
             Phase::Moved => p.pointer_move(x, y, now).map(drop),
             Phase::Ended => p.pointer_up(x, y, now).map(drop),
             Phase::Cancelled => p.pointer_cancel(now),
         };
         if matches!(phase, Phase::Ended | Phase::Cancelled) {
             self.held = None;
+            self.hold = None;
         }
         phase == Phase::Started
     }
@@ -211,6 +257,7 @@ impl Touches {
     /// [`Touches::prune`] finds it up.
     pub(crate) fn forget<D: DataSource>(&mut self, p: &mut Presenter<D>, now: f64) {
         self.held = None;
+        self.hold = None;
         if let Some(pinch) = self.pinch.take() {
             p.zoom_pinch_ended(pinch.container);
         }
@@ -221,6 +268,31 @@ impl Touches {
     /// Whether a finger or a pen is down.
     pub(crate) fn any_down(&self) -> bool {
         !self.down.is_empty()
+    }
+
+    /// A held contact past its deadline is the person's long press
+    /// ([`Presenter::long_press`]): its node's `contextmenu`, then its menu,
+    /// and its lift presses nothing. The milliseconds until the deadline
+    /// while one is held, `None` once there is none. A node replaced under
+    /// the finger since it went down takes nothing.
+    pub(crate) fn hold_wait<D: DataSource>(
+        &mut self,
+        p: &mut Presenter<D>,
+        now: f64,
+    ) -> Option<f64> {
+        let hold = self.hold.as_ref()?;
+        if now < hold.deadline {
+            return Some(hold.deadline - now);
+        }
+        let hold = self.hold.take()?;
+        let (x, y) = self
+            .held
+            .filter(|(held, ..)| *held == hold.id)
+            .map_or(hold.at, |(.., at)| at);
+        if target(p, (x, y)) == Some(hold.target) {
+            p.person(now, |p| p.long_press(x, y, now));
+        }
+        None
     }
 
     /// Handle `WM_MOUSELEAVE` / `WindowEvent::CursorLeft`: leave active mouse drags
@@ -244,6 +316,7 @@ impl Touches {
         self.down.retain(|(id, _)| down(*id));
         p.set_window_contacts(&self.down, self.held.map(|h| h.0));
         if self.down.is_empty() {
+            self.hold = None;
             p.set_touching(false);
             p.touches_released();
         }
@@ -547,6 +620,129 @@ mod tests {
         send(&mut p, &mut t, 14, Phase::Started, (20., 120.), false);
         send(&mut p, &mut t, 14, Phase::Ended, (20., 120.), false);
         assert_eq!(seen(&p), Some(Value::str(" touch pen press press")));
+    }
+
+    #[test]
+    fn a_held_finger_or_pen_opens_the_context_menu_once_instead_of_pressing() {
+        // The look is process-wide and selected before boot, as the window
+        // selects it; the neutral look serves a context menu in the window.
+        const CHILD: &str = "EXACT_WINDOWS_TOUCH_HOLD_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", std::thread::current().name().unwrap()])
+                .env(CHILD, "1")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        exact_painted::app::show_neutral_look();
+        const HELD: &str = "component App
+  state heard = \"\"
+  state swapped = false
+  action menu(e: PointerEvent)
+    heard = `${heard}menu:${e.pointerType}@${e.clientX},${e.clientY};`
+  action hit
+    heard = `${heard}hit;`
+  action swap
+    swapped = true
+  view
+    column width=400 height=300
+      if swapped
+        button \"New\" width=200 height=80 contextmenu=menu press=hit
+      else
+        button \"Hit\" width=200 height=80 contextmenu=menu press=hit
+      button \"Swap\" width=200 height=40 press=swap testId=\"swap\"
+";
+        let plan = contract::compile(HELD).unwrap().encode();
+        let boot = || {
+            let (mut p, warning) = Presenter::boot_with(
+                &plan,
+                (),
+                (400., 300.),
+                1.,
+                Default::default(),
+                PainterChoice::Cpu,
+            )
+            .unwrap();
+            assert!(warning.is_none(), "{warning:?}");
+            p.frame();
+            (p, Touches::default())
+        };
+        let heard = |p: &Presenter<()>| {
+            p.host()
+                .runner()
+                .slot("heard")
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let send = |p: &mut Presenter<()>, t: &mut Touches, id, phase, xy, now, pen: bool| {
+            t.contact(p, (id, phase), xy, now, || pen)
+        };
+
+        // A finger held past the deadline, drifting within the slop: one
+        // `contextmenu` where it is, and its lift presses nothing.
+        for pen in [false, true] {
+            let (mut p, mut t) = boot();
+            send(&mut p, &mut t, 7, Phase::Started, (40., 30.), 10., pen);
+            send(&mut p, &mut t, 7, Phase::Moved, (48., 36.), 200., pen);
+            assert_eq!(t.hold_wait(&mut p, 509.), Some(1.));
+            assert_eq!(heard(&p), "");
+            assert_eq!(t.hold_wait(&mut p, 510.), None);
+            assert_eq!(t.hold_wait(&mut p, 600.), None);
+            send(&mut p, &mut t, 7, Phase::Ended, (48., 36.), 610., pen);
+            let kind = if pen { "pen" } else { "touch" };
+            assert_eq!(heard(&p), format!("menu:{kind}@48,36;"));
+        }
+
+        // A lift after the deadline, before a service turn reached it.
+        let (mut p, mut t) = boot();
+        send(&mut p, &mut t, 7, Phase::Started, (40., 30.), 10., false);
+        send(&mut p, &mut t, 7, Phase::Ended, (40., 30.), 700., false);
+        assert_eq!(heard(&p), "menu:touch@40,30;");
+        assert_eq!(t.hold_wait(&mut p, 800.), None);
+
+        // A short tap presses.
+        let (mut p, mut t) = boot();
+        send(&mut p, &mut t, 7, Phase::Started, (40., 30.), 10., false);
+        send(&mut p, &mut t, 7, Phase::Ended, (40., 30.), 300., false);
+        assert_eq!(heard(&p), "hit;");
+        assert_eq!(t.hold_wait(&mut p, 1000.), None);
+
+        // Moving past the slop, a second finger, losing the window and a
+        // cancel each disarm it.
+        type Stop = fn(&mut Presenter<()>, &mut Touches);
+        let stops: [Stop; 4] = [
+            |p, t| {
+                let _ = t.contact(p, (7, Phase::Moved), (51., 30.), 30., || false);
+            },
+            |p, t| {
+                let _ = t.contact(p, (8, Phase::Started), (100., 30.), 30., || false);
+            },
+            |p, t| t.forget(p, 30.),
+            |p, t| {
+                let _ = t.contact(p, (7, Phase::Cancelled), (40., 30.), 30., || false);
+            },
+        ];
+        for stop in stops {
+            let (mut p, mut t) = boot();
+            send(&mut p, &mut t, 7, Phase::Started, (40., 30.), 10., false);
+            stop(&mut p, &mut t);
+            assert_eq!(t.hold_wait(&mut p, 1000.), None);
+            assert!(!heard(&p).contains("menu:"), "{}", heard(&p));
+        }
+
+        // A node replaced under the finger takes no long press.
+        let (mut p, mut t) = boot();
+        send(&mut p, &mut t, 7, Phase::Started, (40., 30.), 10., false);
+        let k = p.host().kernel();
+        let swap = k.node_by_key(k.find_by_test_id("swap")[0]).unwrap().id;
+        p.tap(swap).unwrap();
+        p.frame();
+        assert_eq!(t.hold_wait(&mut p, 600.), None);
+        assert!(!heard(&p).contains("menu:"), "{}", heard(&p));
     }
 
     #[test]
