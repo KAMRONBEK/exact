@@ -130,14 +130,14 @@ fn a_host_that_holds_the_lock_reads_each_change() {
     assert_eq!(p.wakelock_held(), Some(true));
 }
 
-/// A host that says it holds the lock itself (a Linux window) reads every
-/// change after the turn that made it, and the turn journals nothing.
+/// A host that reads the lock at boot (a Linux window) then reads every
+/// change after the turn that made it, and no turn journals it.
 #[test]
-fn a_host_that_says_it_holds_the_lock_reads_it_after_each_turn() {
+fn a_host_that_reads_the_lock_at_boot_reads_it_after_each_turn() {
     let mut p = boot();
-    p.hold_wakelock_itself();
-    p.run_commands(|| Nothing);
     assert_eq!(p.wakelock_held(), Some(true));
+    p.run_commands(|| Nothing);
+    assert_eq!(p.wakelock_held(), None, "the turn read nothing first");
     tap(&mut p, "flip");
     assert_eq!(p.wakelock_held(), Some(false));
     tap(&mut p, "hide");

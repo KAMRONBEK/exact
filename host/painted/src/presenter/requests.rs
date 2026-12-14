@@ -325,7 +325,6 @@ pub(super) struct State {
     wakelock: Option<bool>,
     wakelock_epoch: Option<u64>,
     wakelock_said: bool,
-    /// The host holds the lock itself (a Linux window), so no journal line.
     wakelock_host: bool,
     /// The orientation lock the shell was last told and the kernel epoch it
     /// was read at; whether a host with no shell journaled it.
@@ -946,8 +945,7 @@ impl<D: DataSource> Presenter<D> {
     /// keeps no display awake: the first time an element holds the wake
     /// lock, the journal says so (LLP 1125 D11). Asked as a loop's turn runs
     /// its commands (`run_commands`), which Android's reader serves before.
-    /// The Windows host and a Linux window hold the lock themselves
-    /// ([`Presenter::wakelock_held`], [`Presenter::hold_wakelock_itself`]).
+    /// Windows and a Linux window hold it ([`Presenter::wakelock_held`]).
     pub(super) fn wakelock_unavailable(&mut self) {
         if self.requests.shell
             || cfg!(windows)
@@ -998,18 +996,11 @@ impl<D: DataSource> Presenter<D> {
     }
 
     /// Whether a displayed element holds the wake lock, when that changed
-    /// since the last call, for a host that holds it itself (Windows, a
-    /// Linux window).
+    /// since the last call, for a host that holds it itself (Windows, a Linux
+    /// window, which reads it at boot): no turn journals it unavailable after.
     pub fn wakelock_held(&mut self) -> Option<bool> {
-        self.wakelock_moved()
-    }
-
-    /// This host holds the wake lock itself, reading
-    /// [`Presenter::wakelock_held`] after each turn's commands: a turn
-    /// neither journals it as unavailable nor reads its changes first.
-    /// Windows always does; a Linux window says so as it boots.
-    pub fn hold_wakelock_itself(&mut self) {
         self.requests.wakelock_host = true;
+        self.wakelock_moved()
     }
 
     /// The session's orientation lock when it changed since the last call,

@@ -472,7 +472,6 @@ impl<D: DataSource + Default> App<'_, D> {
         if let Some(watchdog) = self.x11_watchdog.as_ref() {
             watchdog.set_armed(true);
         }
-        presenter.hold_wakelock_itself();
         let wakelock_wake = self.proxy.clone();
         self.session = Some(Session {
             presenter,
@@ -487,6 +486,10 @@ impl<D: DataSource + Default> App<'_, D> {
                 let _ = wakelock_wake.send_event(Event::Wake);
             }),
         });
+        // Read before the first turn, which then leaves the lock to the window.
+        if let Some(session) = self.session.as_mut() {
+            session.wakelock.apply(&mut session.presenter);
+        }
         self.displays
             .update(bounds::snapshot_window(&view.window, self.backend));
         self.view = Some(view);
