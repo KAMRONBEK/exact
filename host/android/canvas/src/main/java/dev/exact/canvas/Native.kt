@@ -397,6 +397,13 @@ object Native {
     @JvmStatic external fun cancelPress(id: Long)
     /** Whether press [id] still runs uncancelled within its bound. On the host's thread. */
     @JvmStatic external fun pressLive(id: Long): Boolean
+    /** An AppFunctions caller's tool call through the `android` door ([Tools], LLP 1133.023 D7): `{"op":"call"}` answers
+     * the call's id, `{"op":"called","id"}` its envelope once it ends, `{"op":"cancel","id"}` the caller's
+     * cancellation; `{"error"}` otherwise. On the host's thread. */
+    @JvmStatic external fun tool(request: String): String
+    /** The `android` door's tools whose `available when` is false, a JSON array of names, when that changed since the
+     * last ask; else null. On the host's thread, after a turn. */
+    @JvmStatic external fun toolsWithdrawn(): String?
     /** A line for the session's journal. On the host's thread. */
     @JvmStatic external fun journal(line: String)
     /** The extensions the APK carries, one a line ([Extensions]); under the agent, told so unless the drive names them
