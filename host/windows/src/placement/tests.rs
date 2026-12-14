@@ -190,6 +190,30 @@ fn a_hidden_maximized_window_is_described_filling_the_work_area() {
     );
 }
 
+/// A title-bar overlay's client starts at the window's top (`WM_NCCALCSIZE`
+/// in `window/titlebar.rs`), clamped to the work area when maximized: no
+/// stock caption 40 pixels below it.
+#[test]
+fn a_hidden_maximized_overlay_keeps_its_client_at_the_work_areas_top() {
+    let frame = Frame {
+        state: State::Maximized,
+        outer: [-9, -9, 5129, 1389],
+        client: [0, 0, 5120, 1380],
+        margins: [12, 0, 12, 12],
+        ..hidden_at_125()
+    };
+    assert_eq!(
+        shown(&frame, (1., 1.)),
+        Shown {
+            outer: [-12, -12, 5132, 1368],
+            client: Client {
+                origin: [0, 0],
+                dpi: 168
+            },
+        }
+    );
+}
+
 #[test]
 fn multi_dpi_css_and_physical_bounds_round_trip_across_monitors() {
     use crate::displays::{css_rect_to_physical, physical_rect_to_css, screens, Monitor};

@@ -29,7 +29,7 @@ use windows_sys::Win32::{
             WM_ACTIVATE, WM_DPICHANGED, WM_DWMCOMPOSITIONCHANGED, WM_GETTITLEBARINFOEX,
             WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_SIZE,
             WM_STYLECHANGED, WM_THEMECHANGED, WM_WINDOWPOSCHANGING, WS_CAPTION, WS_EX_LAYOUTRTL,
-            WS_EX_NOREDIRECTIONBITMAP,
+            WS_EX_NOREDIRECTIONBITMAP, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
         },
     },
 };
@@ -164,7 +164,9 @@ impl TitleBar {
             }
         }
         bar.fit(window, presenter)?;
-        Ok(bar.frame.enabled.get().then_some(bar))
+        // A frame DWM refused now (`extend_frame`) is asked for again by the
+        // next plan's `fit`, so the bar stays though it is not enabled.
+        Ok(Some(bar))
     }
 
     pub(super) fn fit(
@@ -256,6 +258,10 @@ fn hwnd(window: &Window) -> Option<HWND> {
 }
 
 unsafe fn extend_frame(hwnd: HWND) -> bool {
+    #[cfg(test)]
+    if tests::REFUSE_EXTEND.with(|refuse| refuse.replace(false)) {
+        return false;
+    }
     let dpi = unsafe { GetDpiForWindow(hwnd) };
     let height = unsafe { GetSystemMetricsForDpi(SM_CYCAPTION, dpi) + top_frame(dpi) };
     unsafe {
@@ -280,7 +286,31 @@ struct Geometry {
     area: RECT,
     buttons: Option<[i32; 4]>,
     maximized_buttons: [Option<(RECT, LRESULT)>; 3],
+    /// The caption's slots from its close end: what each answers when
+    /// Windows measured no button there ([`slot_hit`]).
+    slots: Slots,
     dpi: u32,
+}
+
+/// Which buttons a maximized caption has, and on which side its close is.
+#[derive(Clone, Copy, Default)]
+struct Slots {
+    minimize: bool,
+    maximize: bool,
+    /// The caption is on the left (`WS_EX_LAYOUTRTL`), close leftmost.
+    mirrored: bool,
+}
+
+impl Slots {
+    unsafe fn of(hwnd: HWND) -> Self {
+        let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32;
+        let ex_style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
+        Slots {
+            minimize: style & WS_MINIMIZEBOX != 0,
+            maximize: style & WS_MAXIMIZEBOX != 0,
+            mirrored: ex_style & WS_EX_LAYOUTRTL != 0,
+        }
+    }
 }
 
 impl Geometry {
@@ -321,6 +351,7 @@ unsafe fn geometry(hwnd: HWND) -> Option<Geometry> {
     } else {
         [None; 3]
     };
+    let slots = unsafe { Slots::of(hwnd) };
     let mut grouped = RECT::default();
     let grouped = (unsafe {
         IsWindowVisible(hwnd) != 0
@@ -340,7 +371,7 @@ unsafe fn geometry(hwnd: HWND) -> Option<Geometry> {
             resize_top,
             GetSystemMetricsForDpi(SM_CXSIZE, dpi),
             GetSystemMetricsForDpi(SM_CYCAPTION, dpi),
-            GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_LAYOUTRTL != 0,
+            slots.mirrored,
         )
     });
     let bounds = caption_bounds(group, &maximized_buttons)?;
@@ -351,6 +382,7 @@ unsafe fn geometry(hwnd: HWND) -> Option<Geometry> {
         buttons: (left < right && top < bottom).then_some(buttons),
         dpi,
         maximized_buttons,
+        slots,
     })
 }
 
@@ -675,10 +707,40 @@ fn caption_hit(geometry: &Geometry, point: POINT) -> Option<LRESULT> {
     }
     // Keep the whole caption strip out of authored dragging, including
     // buttons whose native hit or exact bounds Windows did not report.
-    geometry
-        .buttons
-        .filter(|bounds| contains(*bounds))
-        .map(|_| HTCLIENT as LRESULT)
+    let bounds = geometry.buttons.filter(|bounds| contains(*bounds))?;
+    Some(slot_hit(geometry, bounds, point.x).unwrap_or(HTCLIENT as LRESULT))
+}
+
+/// What a maximized caption's slot under `x` answers when Windows measured
+/// no button there: the reserved strip ([`caption_fallback`]) holds close,
+/// maximize (Restore, when maximized) and minimize from its close end, each
+/// as wide as the widest measured button. A slot answers its button's hit
+/// only if the window has that button (`WS_MAXIMIZEBOX`, `WS_MINIMIZEBOX`),
+/// so a click on an unmeasured Restore restores the window as Windows' own
+/// caption does; a measured but disabled button stays `HTCLIENT`.
+fn slot_hit(geometry: &Geometry, [left, _, right, _]: [i32; 4], x: i32) -> Option<LRESULT> {
+    let measured = &geometry.maximized_buttons;
+    let width = measured
+        .iter()
+        .flatten()
+        .map(|(rect, _)| rect.right - rect.left)
+        .max()?;
+    if width <= 0 {
+        return None;
+    }
+    let from_close = if geometry.slots.mirrored {
+        x - left
+    } else {
+        right - 1 - x
+    };
+    // Measured order is minimize, maximize, close; slots run from close.
+    let (index, hit, present) = match from_close / width {
+        0 => (2, HTCLOSE, true),
+        1 => (1, HTMAXBUTTON, geometry.slots.maximize),
+        2 => (0, HTMINBUTTON, geometry.slots.minimize),
+        _ => return None,
+    };
+    (measured[index].is_none() && present).then_some(hit as LRESULT)
 }
 
 #[cfg(test)]

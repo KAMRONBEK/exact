@@ -35,7 +35,9 @@ pub(crate) struct Frame {
     /// The client area in screen coordinates.
     pub(crate) client: Rect,
     /// The frame's thickness on each side at `monitor_dpi`
-    /// (`AdjustWindowRectExForDpi`).
+    /// (`AdjustWindowRectExForDpi`), with no top for a title-bar overlay,
+    /// whose client starts at the window's top (`WM_NCCALCSIZE`,
+    /// `window/titlebar.rs`).
     pub(crate) margins: Rect,
     /// That monitor's work area.
     pub(crate) work: Rect,
@@ -72,8 +74,10 @@ pub(crate) fn shown_dpi(on_screen: bool, window: u32, monitor: u32) -> u32 {
 /// (Windows's suggested rectangle keeps it for a scale change in place) and
 /// its client's logical size, rounded as winit rounds it, and is then kept
 /// in the work area as [`fit`] keeps it. A maximized window fills the work
-/// area with its sizing borders beyond it; a fullscreen one keeps its
-/// rectangle. A minimized window is described as it is.
+/// area with its sizing borders beyond it, and a title-bar overlay's client
+/// starts at the work area's top, where `WM_NCCALCSIZE` puts it; a
+/// fullscreen one keeps its rectangle. A minimized window is described as
+/// it is.
 pub(crate) fn shown(frame: &Frame, minimum: (f32, f32)) -> Shown {
     let on_screen = frame.on_screen || frame.state == State::Minimized;
     let dpi = shown_dpi(on_screen, frame.dpi, frame.monitor_dpi);
@@ -97,12 +101,16 @@ pub(crate) fn shown(frame: &Frame, minimum: (f32, f32)) -> Shown {
     let work = frame.work;
     match frame.state {
         State::Maximized => {
-            return place([
+            let mut maximized = place([
                 work[0] - left,
                 work[1] - bottom,
                 work[2] + right,
                 work[3] + bottom,
-            ])
+            ]);
+            // An overlay's client (no top margin) is kept off the frame
+            // above the work area.
+            maximized.client.origin[1] = maximized.client.origin[1].max(work[1]);
+            return maximized;
         }
         State::Fullscreen => return place(frame.outer),
         State::Normal | State::Minimized => {}
@@ -389,12 +397,15 @@ mod os {
             State::Normal
         };
         // A custom frame may already extend the client through its top
-        // margin. Keep that zero inset when predicting a hidden DPI change.
-        let top = if state == State::Normal && origin.y == outer.top {
-            0
-        } else {
-            -margins.top
+        // margin: to the window's top, or when maximized to the work area's
+        // (`window/titlebar.rs`, `WM_NCCALCSIZE`). Keep that zero inset when
+        // predicting a hidden DPI change.
+        let custom_top = match state {
+            State::Normal => origin.y == outer.top,
+            State::Maximized => origin.y == outer.top.max(work[1]),
+            State::Minimized | State::Fullscreen => false,
         };
+        let top = if custom_top { 0 } else { -margins.top };
         Some(Frame {
             on_screen,
             state,
