@@ -32,7 +32,8 @@ class SearchIndexModule(context: ExtensionContext) : ExactExtension(context) {
         reply(JSONObject())
     }
 
-    private fun key(e: JSONObject) = e.optString("kind") + ":" + e.optString("id")
+    /** An entry's identity: its kind and its id, apart, since either may hold any character. */
+    private fun key(e: JSONObject) = e.optString("kind") to e.optString("id")
 
     private fun load(): List<JSONObject> = try {
         val entries = JSONObject(file.readText()).getJSONArray("entries")

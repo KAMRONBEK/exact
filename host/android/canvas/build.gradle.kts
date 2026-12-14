@@ -62,6 +62,7 @@ android {
             "../../../packages/photos/android", "../../../packages/photos/test",
             "../../../packages/push/android", "../../../packages/push/test/android",
             "../../../packages/recording/android", "../../../packages/recording/test",
+            "../../../packages/search-index/android", "../../../packages/search-index/test",
             "../../../packages/speech-recognition/android", "../../../packages/speech-recognition/test",
             "../../../packages/speech-synthesis/android", "../../../packages/speech-synthesis/test",
         ))
