@@ -1786,6 +1786,15 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
 
 ## Driving and testing
 
+- **Timings from an x86_64 Android emulator measure ARM translation.**
+  `bun exact.mjs android` builds for `arm64-v8a` only. An x86_64 emulator image
+  that translates ARM (the Google APIs images do) installs and runs that APK, so
+  the app looks right, but its native code runs translated: frame times and
+  `adb shell dumpsys gfxinfo` there say little about a phone. Before measuring
+  on one, build for its ABI: `bun exact.mjs android --abis x86_64`, or
+  `--abis arm64-v8a,x86_64` for an APK that serves both.
+  `adb shell getprop ro.product.cpu.abi` names the device's ABI.
+
 - **A screen works under `clock data` but, on a device, reads one resource's
   placeholder after another has answered.** Sources answer in no fixed order,
   and a test that waits for all of them never sees the moment between. A view
