@@ -6766,7 +6766,12 @@ outside `app:/tmp/picked/`. `rename` fails natively where `app:/tmp` and
 as it sends the pick (What a data module can use, above). A
 specific `accept` list is limited to media types and types in the app's
 `file_handlers`. The live Linux picker is unavailable;
-its agent substitute accepts any file. Android uses the system photo picker for
+its agent substitute accepts any file. Windows shows the common open dialog with
+a file type for each `accept` token: an extension, a MIME type's registered
+extension, or for `image/*` and `video/*` each extension Windows
+registers under that kind (`HKEY_CLASSES_ROOT\MIME\Database\Content Type`).
+With several, a first type offers them all together; with `*/*`, or none
+Windows knows, it offers every file. Android uses the system photo picker for
 `image/*`, `video/*` or both wildcards on Android 13
 or Android 11 with R extension 2, and `ACTION_OPEN_DOCUMENT` otherwise. `multiple`
 works with either. Files are copied before `change`; the app needs no persistent

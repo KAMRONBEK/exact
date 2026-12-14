@@ -475,3 +475,93 @@ fn overlapping_exports_publish_whole_files_and_keep_the_view_busy() {
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn accept_tokens_are_the_dialogs_types_in_order() {
+    let types = |tokens: &[&str]| {
+        let tokens: Vec<String> = tokens.iter().map(|t| t.to_string()).collect();
+        accept_types(&tokens)
+            .into_iter()
+            .map(|t| (t.suffixes, t.mimes))
+            .collect::<Vec<_>>()
+    };
+    let (none, one) = (Vec::<String>::new(), |s: &str| vec![s.to_owned()]);
+    assert_eq!(
+        types(&["image/*", ".heic", "application/pdf", ".tar.gz"]),
+        [
+            (none.clone(), one("image/*")),
+            (one(".heic"), none.clone()),
+            (none.clone(), one("application/pdf")),
+            (one(".tar.gz"), none.clone()),
+        ]
+    );
+    assert!(types(&[]).is_empty());
+    assert!(
+        types(&["image/png", "*/*"]).is_empty(),
+        "*/* offers every file"
+    );
+    for skipped in [
+        ".",
+        "png",
+        "/png",
+        "image/",
+        "image/p;ng",
+        ".p*g",
+        "*/png",
+        "a/b/c",
+    ] {
+        assert!(types(&[skipped]).is_empty(), "{skipped}");
+    }
+}
+
+#[test]
+fn a_file_inputs_accept_reaches_its_dialog() {
+    let plan = crate::test_plan(
+        r#"component App
+  view
+    column
+      input id="photo" type="file" accept="image/*, VIDEO/MP4"
+      input id="any" type="file" accept="image/png,*/*"
+"#,
+    );
+    let mut p = Presenter::boot_with(
+        &plan,
+        (),
+        (400., 300.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap()
+    .0;
+    p.serve_file_dialogs();
+    // A test build holds every `showPicker` for the agent (`picker::agent`).
+    p.import_dialog("photo");
+    p.import_dialog("any");
+    let dialogs = p.take_file_dialogs();
+    let types: Vec<_> = dialogs
+        .iter()
+        .map(|(_, d, _)| (d.command, d.types.clone()))
+        .collect();
+    assert_eq!(
+        types,
+        [
+            (
+                "picker",
+                vec![
+                    FileType {
+                        name: None,
+                        suffixes: vec![],
+                        mimes: vec!["image/*".into()]
+                    },
+                    FileType {
+                        name: None,
+                        suffixes: vec![],
+                        mimes: vec!["video/mp4".into()]
+                    },
+                ]
+            ),
+            ("picker", vec![]),
+        ]
+    );
+}

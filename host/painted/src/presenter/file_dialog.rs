@@ -29,6 +29,42 @@ pub struct FileType {
     pub mimes: Vec<String>,
 }
 
+/// The file types a file input's `accept` names, one per token in order
+/// (its tokens trimmed and lowercased, `exact_runner::PickerRequest`): an
+/// extension as a suffix, a MIME type, `image/*` included, as itself. With
+/// no token, or `*/*` among them, there are none and the dialog offers every
+/// file, as the Mac's panel does. A token that is neither is skipped
+/// (<https://html.spec.whatwg.org/multipage/input.html#attr-input-accept>).
+pub fn accept_types(accept: &[String]) -> Vec<FileType> {
+    if accept.iter().any(|t| t == "*/*") {
+        return Vec::new();
+    }
+    let usable = |t: &str| !t.contains(['*', '?', ';', '\\', '/', '"', '<', '>', '|', ':']);
+    accept
+        .iter()
+        .filter_map(|token| {
+            let (suffixes, mimes) = match token.split_once('/') {
+                _ if token.len() > 1 && token.starts_with('.') && usable(token) => {
+                    (vec![token.clone()], Vec::new())
+                }
+                Some((kind, sub))
+                    if !kind.is_empty()
+                        && usable(kind)
+                        && (sub == "*" || (!sub.is_empty() && usable(sub))) =>
+                {
+                    (Vec::new(), vec![token.clone()])
+                }
+                _ => return None,
+            };
+            Some(FileType {
+                name: None,
+                suffixes,
+                mimes,
+            })
+        })
+        .collect()
+}
+
 /// The file types in a compatibility record's `inputs.fileHandlers`, in the
 /// manifest's order. A directory declaration is the directory picker's, and a
 /// handler declaring nothing else offers no type. A record without

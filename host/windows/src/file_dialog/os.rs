@@ -174,21 +174,11 @@ fn choose(
         return Outcome::Refused("no window for the file dialog".into());
     }
     let mut unmatched = Vec::new();
-    let filters = super::filters(&request.types, mime_extension, &mut unmatched);
-    if !unmatched.is_empty() {
-        // With none of the declared types to offer, the dialog would offer every file.
-        if filters.is_empty() {
-            return Outcome::Refused(format!(
-                "Windows registers no extension for {}, the only types the app declares",
-                unmatched.join(", ")
-            ));
-        }
-        lines.push(format!(
-            "{}: types: Windows registers no extension for {}, so the dialog cannot offer it",
-            request.command,
-            unmatched.join(", ")
-        ));
-    }
+    let filters = super::filters(&request.types, mime_extensions, &mut unmatched);
+    let filters = match super::offered(request, filters, &unmatched, lines) {
+        Ok(filters) => filters,
+        Err(why) => return Outcome::Refused(why),
+    };
     unsafe {
         if let Err(error) = CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok() {
             return Outcome::Refused(format!("COM did not start for the file dialog ({error})"));
@@ -272,6 +262,67 @@ fn set_file_types(
         }
     }
     Ok(())
+}
+
+/// The extensions Windows registers for a MIME type: its one, or for a
+/// wildcard such as `image/*` each registered type of that kind's, sorted.
+fn mime_extensions(mime: &str) -> Vec<String> {
+    let Some(kind) = mime.strip_suffix("/*") else {
+        return mime_extension(mime).into_iter().collect();
+    };
+    let prefix = format!("{kind}/");
+    let mut extensions: Vec<String> = (content_types().into_iter())
+        .filter(|t| t.len() > prefix.len() && t[..prefix.len()].eq_ignore_ascii_case(&prefix))
+        .filter_map(|t| mime_extension(&t))
+        .collect();
+    extensions.sort();
+    extensions.dedup();
+    extensions
+}
+
+/// The MIME types Windows registers
+/// (`HKEY_CLASSES_ROOT\MIME\Database\Content Type`'s subkeys).
+fn content_types() -> Vec<String> {
+    use windows_sys::Win32::{
+        Foundation::ERROR_SUCCESS,
+        System::Registry::{
+            RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, HKEY, HKEY_CLASSES_ROOT, KEY_READ,
+        },
+    };
+    let path: Vec<u16> = r"MIME\Database\Content Type"
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    let mut key: HKEY = std::ptr::null_mut();
+    if unsafe { RegOpenKeyExW(HKEY_CLASSES_ROOT, path.as_ptr(), 0, KEY_READ, &mut key) }
+        != ERROR_SUCCESS
+    {
+        return Vec::new();
+    }
+    let mut types = Vec::new();
+    for index in 0.. {
+        // A key name is at most 255 characters.
+        let mut name = [0u16; 256];
+        let mut length = name.len() as u32;
+        let status = unsafe {
+            RegEnumKeyExW(
+                key,
+                index,
+                name.as_mut_ptr(),
+                &mut length,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        if status != ERROR_SUCCESS {
+            break;
+        }
+        types.extend(String::from_utf16(&name[..length as usize]).ok());
+    }
+    unsafe { RegCloseKey(key) };
+    types
 }
 
 /// The extension Windows registers for a MIME type
@@ -436,7 +487,7 @@ mod tests {
             suffixes: vec![suffix.into()],
             mimes: Vec::new(),
         });
-        let filters = super::super::filters(&types, |_| None, &mut Vec::new());
+        let filters = super::super::filters(&types, |_| Vec::new(), &mut Vec::new());
         for (suggested, index) in [("Today.MD", 2), ("Bundle.zip", 3), ("Untitled", 1)] {
             let picker = Picker {
                 kind: Kind::Save,
@@ -462,5 +513,119 @@ mod tests {
     fn a_registered_mime_type_names_its_extension() {
         assert_eq!(mime_extension("image/png").as_deref(), Some(".png"));
         assert_eq!(mime_extension("application/x-exact-unregistered"), None);
+        assert_eq!(mime_extensions("image/png"), [".png"]);
+        let images = mime_extensions("image/*");
+        for registered in [".png", ".jpg", ".gif", ".bmp"] {
+            assert!(images.iter().any(|e| e == registered), "{images:?}");
+        }
+        assert!(images.iter().all(|e| !e.contains(['*', ';'])), "{images:?}");
+        assert!(!images.iter().any(|e| e == ".mp4"), "{images:?}");
+        assert!(mime_extensions("application/x-exact-unregistered/*").is_empty());
+    }
+
+    /// The file types the open dialog on this thread lists, read from its
+    /// type box once it shows, after which it is closed.
+    fn listed_types(thread: u32) -> Vec<String> {
+        use windows_sys::Win32::Foundation::{LPARAM, TRUE};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            EnumChildWindows, EnumThreadWindows, GetClassNameW, SendMessageW, CB_GETCOUNT,
+            CB_GETLBTEXT, CB_GETLBTEXTLEN, WM_CLOSE,
+        };
+        unsafe extern "system" fn each(window: RawWindow, found: LPARAM) -> i32 {
+            let mut class = [0u16; 32];
+            let n = unsafe { GetClassNameW(window, class.as_mut_ptr(), 32) } as usize;
+            if String::from_utf16_lossy(&class[..n]) == "ComboBox" {
+                let found = unsafe { &mut *(found as *mut Vec<RawWindow>) };
+                found.push(window);
+            }
+            TRUE
+        }
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let mut boxes: Vec<RawWindow> = Vec::new();
+            let mut dialogs: Vec<RawWindow> = Vec::new();
+            unsafe extern "system" fn top(window: RawWindow, found: LPARAM) -> i32 {
+                unsafe { &mut *(found as *mut Vec<RawWindow>) }.push(window);
+                TRUE
+            }
+            unsafe { EnumThreadWindows(thread, Some(top), &raw mut dialogs as LPARAM) };
+            for dialog in &dialogs {
+                unsafe { EnumChildWindows(*dialog, Some(each), &raw mut boxes as LPARAM) };
+            }
+            for combo in boxes {
+                let items = (0..unsafe { SendMessageW(combo, CB_GETCOUNT, 0, 0) })
+                    .map(|i| {
+                        let n = unsafe { SendMessageW(combo, CB_GETLBTEXTLEN, i as usize, 0) };
+                        let mut text = vec![0u16; n.max(0) as usize + 1];
+                        unsafe {
+                            SendMessageW(
+                                combo,
+                                CB_GETLBTEXT,
+                                i as usize,
+                                text.as_mut_ptr() as LPARAM,
+                            )
+                        };
+                        String::from_utf16_lossy(&text[..n.max(0) as usize])
+                    })
+                    .collect::<Vec<_>>();
+                if items.iter().any(|i| i.contains("*.exactshot")) {
+                    for dialog in &dialogs {
+                        unsafe { PostMessageW(*dialog, WM_CLOSE, 0, 0) };
+                    }
+                    return items;
+                }
+            }
+        }
+        Vec::new()
+    }
+
+    /// The dialog a file input with `accept="image/*,.exactshot"` shows lists
+    /// both together first, then each: read back from the dialog Windows
+    /// shows on this desktop.
+    #[test]
+    #[ignore = "shows the open dialog on this desktop"]
+    fn the_open_dialog_lists_a_file_inputs_accept() {
+        use exact_painted::presenter::file_dialog::accept_types;
+        use exact_runner::file_pickers::Picker;
+        let request = FileDialog {
+            command: "picker",
+            picker: Picker {
+                kind: Kind::Open,
+                id: "photo".into(),
+                multiple: false,
+                suggested_name: String::new(),
+                start_in: None,
+            },
+            types: accept_types(&["image/*".into(), ".exactshot".into()]),
+        };
+        let mut unmatched = Vec::new();
+        let filters = super::super::filters(&request.types, mime_extensions, &mut unmatched);
+        let filters =
+            super::super::offered(&request, filters, &unmatched, &mut Vec::new()).unwrap();
+        let thread = unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() };
+        let reader = std::thread::spawn(move || listed_types(thread));
+        let shown = unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
+            let shown = (|| {
+                let dialog: IFileDialog =
+                    CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+                set_file_types(&dialog, &request.picker, &filters)?;
+                dialog.Show(None)
+            })();
+            CoUninitialize();
+            shown
+        };
+        let listed = reader.join().unwrap();
+        assert_eq!(shown.unwrap_err().code(), ERROR_CANCELLED.to_hresult());
+        let expected: Vec<String> = filters.iter().map(|f| f.label.clone()).collect();
+        println!("LISTED {listed:#?}");
+        assert_eq!(listed, expected);
+        assert!(
+            listed[0].contains("*.png") && listed[0].ends_with(";*.exactshot"),
+            "{listed:?}"
+        );
+        assert_eq!(listed[2], "*.exactshot");
+        assert_eq!(listed.len(), 3);
     }
 }
