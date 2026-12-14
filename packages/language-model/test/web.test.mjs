@@ -251,6 +251,21 @@ test('a rebuild for an admitted input replays every turn its admission kept', as
   expect(created[1].initialPrompts.filter(m => m.role === 'user').map(m => m.content[0])).toEqual(['2', '3', '4']);
 });
 
+test('a create evicts the oldest turns its browser session cannot replay', async () => {
+  const { impl, created } = browser(async function* () { yield 'ok'; }, undefined, (_, { initialPrompts }) => {
+    const usage = initialPrompts.reduce((sum, { content }) => sum + 4 + Math.ceil(content.length / 4), 0);
+    if (usage > 4096) throw new DOMException('The transcript exceeds the context window', 'QuotaExceededError');
+  });
+  // The system message costs 7 tokens, and each 8,000-byte input 2,004 and its reply 5: two exchanges fit 4,096, three do not.
+  const exchange = n => [{ role: 'user', content: `${n}`.repeat(8000) }, { role: 'assistant', content: 'ok' }];
+  const made = await impl.createLanguageModel({ initialPrompts: [{ role: 'system', content: 'Be brief.' }, ...[1, 2, 3].flatMap(exchange)] }, app);
+  expect(made).toMatchObject({ contextUsage: 4025, overflowed: true });
+  expect(created.map(c => c.initialPrompts.map(m => m.role === 'user' ? m.content[0] : m.role))).toEqual([['system', '2', 'assistant', '3', 'assistant']]);
+  // The browser session holds the transcript, so a caller that cannot rebuild prompts it.
+  expect(await impl.prompt({ session: made.id, input: 'Next' }, tool)).toMatchObject({ text: 'ok', overflowed: false });
+  expect(created).toHaveLength(1);
+});
+
 test('a rebuild announces an absent model and fails whole and streaming prompts', async () => {
   let available = 'downloadable';
   const announced = [];

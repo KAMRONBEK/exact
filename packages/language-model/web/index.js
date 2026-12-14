@@ -222,14 +222,19 @@ export function implementation({ changed, agent, now, foreground, log, invoke })
     return creating;
   }
 
-  function makeSession(args, platformSession = null) {
+  /** A session for `args`, not yet trimmed or kept. */
+  function draftOf(args) {
     const { system, turns } = turnsOf(args.initialPrompts ?? []);
     const tools = (args.tools ?? []).map(t => ({ name: t.name, description: t.description, inputSchema: typeof t.inputSchema === 'string' ? JSON.parse(t.inputSchema) : t.inputSchema }));
-    const s = {
+    return {
       id: `session-${++serial}`, system, turns, tools, toolCost: tools.length ? schemaCost(tools) : 0, overflowed: false,
       window: WINDOW, queue: [], responding: null, ended: [], count: 0, platform: null, stale: false, creating: null, trimmed: false,
       options: { expectedInputs: args.expectedInputs, expectedOutputs: tools.length ? [...(args.expectedOutputs ?? [{ type: 'text' }]), { type: 'tool-call' }] : args.expectedOutputs },
     };
+  }
+
+  function makeSession(s, platformSession = null) {
+    const { tools } = s;
     if (platformSession) adoptPlatform(s, platformSession);
     // A create trims as a prompt evicts, and fails only when the system message and the newest turn do not fit (D6).
     if (!fit(s, 0)) return { error: 'QuotaExceededError' };
@@ -516,27 +521,24 @@ export function implementation({ changed, agent, now, foreground, log, invoke })
           const failed = await new Promise(resolve => waiting.push(resolve));
           if (failed) return failed;
         }
-        try { return createdOr(makeSession(args)); } catch (e) { return errorOf(e, 'TypeError'); }
+        try { return createdOr(makeSession(draftOf(args))); } catch (e) { return errorOf(e, 'TypeError'); }
       }
       if (!Browser) return { error: 'NotSupportedError' };
       // Admission saw the page shown; a call that waited for this module to load may find it hidden (D5).
       if (!foreground()) { say('create: refused, not in the foreground'); return { error: 'NotAllowedError' }; }
       // The browser's create runs here, inside the press's dispatch when it came from one, so its activation holds (D15 item 5).
-      let made;
+      let draft, made;
+      try { draft = draftOf(args); } catch (e) { return errorOf(e, 'TypeError'); }
+      // The browser refuses a create that replays more than its quota, so the history is held to the
+      // window first, evicting its oldest turns as a prompt would (D6).
+      if (!trim(draft, 0)) return { error: 'QuotaExceededError' };
       try {
-        const { system, turns } = turnsOf(args.initialPrompts ?? []);
-        const draft = { system, turns, tools: args.tools ?? [] };
-        const options = {
-          expectedInputs: args.expectedInputs,
-          expectedOutputs: draft.tools.length ? [...(args.expectedOutputs ?? [{ type: 'text' }]), { type: 'tool-call' }] : args.expectedOutputs,
-          initialPrompts: messagesOf({ ...draft, turns: draft.turns }),
-        };
-        made = await createBrowser(options);
+        made = await createBrowser({ ...draft.options, initialPrompts: messagesOf(draft) });
       } catch (e) {
         say(`create: ${e?.name ?? 'failed'}: ${e?.message ?? e}`);
         return errorOf(e, 'NotSupportedError');
       }
-      try { return createdOr(makeSession(args, made)); } catch (e) { made.destroy?.(); return errorOf(e, 'TypeError'); }
+      try { return createdOr(makeSession(draft, made)); } catch (e) { made.destroy?.(); return errorOf(e, 'TypeError'); }
     },
     async prompt(args, how) {
       const s = lookup(args.session);
