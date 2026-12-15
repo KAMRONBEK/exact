@@ -454,7 +454,7 @@ test('tinted app icons match the recorded actool catalog and preserve any-only b
   const root = mkdtempSync(resolve(tmpdir(), 'exact-tinted-car-'));
   try {
     const red = solidIconPng([220, 40, 40, 255]), blue = solidIconPng([40, 40, 200, 255]), tinted = solidIconPng([128, 128, 128, 255]);
-    // An icon set without dark or tinted variants produces the exact bytes of origin/main.
+    // An icon set without dark or tinted variants produces these exact bytes (opaque, LZFSE icon renditions, as actool writes them).
     const anyCatalog = writeCatalogFiles(root, 'AnyOnly', {
       'AppIcon.appiconset/icon.png': red,
       'AppIcon.appiconset/Contents.json': JSON.stringify({
@@ -465,8 +465,8 @@ test('tinted app icons match the recorded actool catalog and preserve any-only b
     compileCatalogCommand([anyCatalog, '--platform', 'iphoneos', '--compile', anyOut, '--minimum-deployment-target', '17.0',
       '--target-device', 'iphone', '--target-device', 'ipad', '--app-icon', 'AppIcon', '--output-partial-info-plist', resolve(root, 'any.plist')]);
     const anyBytes = readFileSync(resolve(anyOut, 'Assets.car'));
-    expect(anyBytes.length).toBe(8407515);
-    expect(createHash('sha256').update(anyBytes).digest('hex')).toBe('44a1b6c09c445aa839bd3e8212ebfb2f147e67e6f64426d8349fb0153b067d4d');
+    expect(anyBytes.length).toBe(93795);
+    expect(createHash('sha256').update(anyBytes).digest('hex')).toBe('a9a99a10b8051637ea470fe21d7abea6863526ebbfc8fd41d32d8ad69aa22b5b');
 
     const makeSet = (label, dark, hasTinted) => {
       const images = [
@@ -584,7 +584,7 @@ test('tinted app icons classify premultiplied grayscale vs color and pair with I
         const row = rows.find(r => r.Appearance === 'ISAppearanceTintable' && r.Idiom === idiom);
         expect({ Encoding: row.Encoding, ColorModel: row.ColorModel, Colorspace: row.Colorspace, Compression: row.Compression, Opaque: row.Opaque }).toEqual(expected);
         const untinted = rows.find(r => !r.Appearance && r.AssetType === 'Icon Image' && r.Idiom === idiom);
-        expect({ Compression: untinted.Compression, Opaque: untinted.Opaque }).toEqual({ Compression: undefined, Opaque: false });
+        expect({ Compression: untinted.Compression, Opaque: untinted.Opaque }).toEqual({ Compression: 'lzfse', Opaque: true });
       }
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
