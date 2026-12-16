@@ -259,12 +259,13 @@ if [ -n "$kotlin_compiler_jar" ]; then
         kotlin_compiler_cp="$kotlin_compiler_cp:$extra"
     done
 fi
-# Each step that needs a tool checks for it first and names its install, rather than failing
-# later at a path that does not exist.
+# Packaging always needs these three tools. A host DEX built without R8 also needs d8.
 require_build_tools() {
-    [ -x "$build_tools/aapt2" ] && return
-    echo "Android SDK build-tools are missing from $sdk/build-tools; run sdkmanager 'build-tools;37.0.0'" >&2
-    exit 2
+    for sdk_tool in aapt2 zipalign apksigner "$@"; do
+        [ -x "$build_tools/$sdk_tool" ] && continue
+        echo "Missing $sdk_tool in $sdk/build-tools. Run sdkmanager 'build-tools;37.0.0'" >&2
+        exit 2
+    done
 }
 require_ndk() {
     [ -x "$clang" ] && return
@@ -1010,6 +1011,7 @@ if host_dex load; then
     echo "Reusing verified host DEX."
     rm "$stage/dex-key"
 else
+    [ -f "$r8_jar" ] || require_build_tools d8
     if [ "$has_native_views$has_local_calls" != "00" ] && host_product classes load; then
         echo "Reusing verified Android host classes and provider API."
         rm "$stage/classes-key"
