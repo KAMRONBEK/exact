@@ -624,6 +624,63 @@ for profile in release web; do test "$(args)" = "$plain"; done
 }
 
 #[test]
+fn missing_android_tools_are_refused_with_their_install_command() {
+    let script = include_str!("../build.sh");
+    let start = script.find("require_build_tools() {").expect("tool checks");
+    let end = start + script[start..].find("\nrequire_build_tools\n").unwrap();
+    let checks = &script[start..end];
+    let tmp = std::env::temp_dir().join(format!("exact-hybrid-tools-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    // The paths an empty SDK and a machine without Android Studio resolve to.
+    let probe = format!(
+        r#"set -eu
+root=$PWD
+sdk="$root/sdk"
+api_level=29
+build_tools=""
+clang="/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
+kotlinc="/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc/bin/kotlinc"
+kotlin_compiler_jar=""
+kotlin_stdlib="/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc/lib/kotlin-stdlib.jar"
+{checks}
+refused() {{
+    if ("$1") 2> err; then exit 1; else test $? = 2; fi
+    grep -qF "$2" err
+}}
+refused require_build_tools "sdkmanager 'build-tools;37.0.0'"
+refused require_ndk "sdkmanager 'ndk;27.1.12297006'"
+refused require_kotlin "put kotlinc on PATH"
+mkdir tools
+for tool in aapt2 clang kotlinc; do printf '#!/bin/sh\n' > "tools/$tool"; chmod +x "tools/$tool"; done
+touch stdlib.jar compiler.jar
+build_tools="$root/tools"
+clang="$root/tools/clang"
+kotlinc="$root/tools/kotlinc"
+refused require_kotlin "set KOTLINC and KOTLIN_STDLIB"
+kotlin_stdlib="$root/stdlib.jar"
+require_build_tools
+require_ndk
+require_kotlin
+kotlinc=/missing
+kotlin_compiler_jar="$root/compiler.jar"
+require_kotlin
+"#
+    );
+    let result = std::process::Command::new("/bin/sh")
+        .args(["-c", &probe])
+        .current_dir(&tmp)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(tmp);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[test]
 fn seeded_hybrid_host_classes_reject_stale_or_damaged_products() {
     let script = include_str!("../build.sh");
     let start = script
