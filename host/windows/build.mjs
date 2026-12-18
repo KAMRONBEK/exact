@@ -90,6 +90,31 @@ export function closeOpened(executable) {
   rmSync(resolve(dirname(executable), 'opened.json'), { force: true });
 }
 
+/** PowerShell for the window a desktop launch presents. */
+export const desktopWindow = `Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class ExactDesktop {
+  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr window, out Rect rect);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int cx, int cy, uint flags);
+  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out Rect rect, int size);
+}
+'@
+function Wait-ExactWindow($app) {
+  $deadline = (Get-Date).AddSeconds(30)
+  # The event loop can show a window with an empty client area before the app opens.
+  $rect = New-Object ExactDesktop+Rect
+  while (-not $app.HasExited -and (Get-Date) -lt $deadline) {
+    $app.Refresh()
+    $w = $app.MainWindowHandle
+    if ($w -ne 0 -and [ExactDesktop]::GetClientRect($w, [ref]$rect) -and $rect.Right -gt 0 -and $rect.Bottom -gt 0) { return $w }
+    Start-Sleep -Milliseconds 100
+  }
+  return [IntPtr]::Zero
+}`;
+
 /** Opens `executable` on the console session's desktop, from its directory, and waits (at most 30 s) for its window.
  * With `shot`, the window's frame as the screen shows it (DWM's extended frame bounds: the title bar, Mica and the
  * content, no shadow) is written there as a PNG after `settle` ms, and the app is closed. Otherwise it keeps running
@@ -100,24 +125,13 @@ export async function openOnDesktop(executable, { shot = null, settle = 1500 } =
   const script = `$ErrorActionPreference = 'Stop'
 try {
   Add-Type -AssemblyName System.Drawing
-  Add-Type -TypeDefinition @'
-using System; using System.Runtime.InteropServices;
-public static class ExactDesktop {
-  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
-  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
-  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
-  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int cx, int cy, uint flags);
-  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out Rect rect, int size);
-}
-'@
+  ${desktopWindow}
   [void][ExactDesktop]::SetProcessDPIAware()
   $p = Start-Process -FilePath ${quote(executable)} -WorkingDirectory ${quote(dir)} -RedirectStandardError ${quote(log)} -PassThru
-  $deadline = (Get-Date).AddSeconds(30)
-  while ($p.MainWindowHandle -eq 0 -and -not $p.HasExited -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100; $p.Refresh() }
-  if ($p.MainWindowHandle -eq 0) { throw "no window in 30 s$(if ($p.HasExited) { " (it exited: $((Get-Content ${quote(log)} -Tail 2) -join ' '))" })" }
+  $w = Wait-ExactWindow $p
+  if ($w -eq 0) { throw "no window in 30 s$(if ($p.HasExited) { " (it exited: $((Get-Content ${quote(log)} -Tail 2) -join ' '))" })" }
   $out = @{ pid = $p.Id }
-  ${shot ? `$w = $p.MainWindowHandle
-  [void][ExactDesktop]::SetWindowPos($w, [IntPtr](-1), 0, 0, 0, 0, 3)
+  ${shot ? `[void][ExactDesktop]::SetWindowPos($w, [IntPtr](-1), 0, 0, 0, 0, 3)
   $out.foreground = [ExactDesktop]::SetForegroundWindow($w)
   Start-Sleep -Milliseconds ${Number(settle)}
   $r = New-Object ExactDesktop+Rect
