@@ -114,6 +114,7 @@ function mint(r, d, fragment) { const id = r[2]; r[2] = id + 1; return entry(id,
 const arrive = (e, fragment) => e[5] === fragment ? e : [...e.slice(0, 5), fragment];
 const sel = r => r[1].findIndex(t => t[0] === r[0] && t[1].length);
 const copy = r => [r[0], r[1].map(t => [t[0], t[1].slice()]), r[2]];
+const entryLocation = e => e[5] ? `${e[2]}#${e[5]}` : e[2];
 const Launched = new WeakMap();
 const mapLaunched = list => list;
 /** A launch: the location's chain, else, when no route matches it and no `notfound` route absorbs it (an app with no
@@ -137,7 +138,7 @@ export function launch(location, before = launchVisits()) {
     if (!chain(v).length) { entries.push(null); continue; }
     r = r ? follow_(r, v) : open_(["", [], 0], v);
     const s = stack_(r), top = s.at(-1), frag = fragmentOf(v);
-    entries.push({ id: top[0], url: frag ? `${top[2]}#${frag}` : top[2], tab: r[0], beneath: s.slice(0, -1).map(e => e[0]), under: s.slice(0, -1).map(e => e[2]) });
+    entries.push({ id: top[0], url: frag ? `${top[2]}#${frag}` : top[2], tab: r[0], beneath: s.slice(0, -1).map(e => e[0]), under: s.slice(0, -1).map(entryLocation) });
   }
   const out = r ? follow_(r, location) : open_(["", [], 0], location);
   if (entries.some(e => e)) Launched.set(out, entries);
@@ -261,13 +262,19 @@ function traverse_(r, t, dest) {
   } else {
     const s = out[1].find(x => x[0] === t.tab)?.[1];
     if (!s) return null;
+    const beneath = t.beneath;
     let held = 0;
-    while (held < t.beneath.length && s[held]?.[0] === t.beneath[held][0]) held++;
+    while (held < beneath.length && s[held]?.[0] === beneath[held][0]) {
+      // A jump can skip a fragment change on a visit still held.
+      const u = beneath[held][1], e = s[held];
+      if (u != null && u.split("#", 1)[0] === e[2]) s[held] = arrive(e, fragmentOf(u));
+      held++;
+    }
     s.length = held;
-    for (const [id, u] of [...t.beneath.slice(held), [t.visit, url]]) {
+    for (const [id, u] of [...beneath.slice(held), [t.visit, url]]) {
       const d = u != null && place(t.tab, canonical(u));
       if (!d) return null;
-      const e = mint(out, d, id === t.visit && u === url ? fragment : "");
+      const e = mint(out, d, id === t.visit ? fragment : fragmentOf(u));
       rebound.push([id, e[0]]);
       s.push(e);
     }
@@ -372,10 +379,11 @@ function wantScroll(op) {
   Due = { visit: op.top, fragment: op.fragment, activation: op.activation }; Scheduled = null;
   fragments().then(f => f.arm(pageRoot(), op, History)); queueMicrotask(fragmentDue);
 }
+const historyVisit = e => [e[0], entryLocation(e)];
 // `made`: the value the commit assigned, which names the delivery that made it and its receipt. `previous`: the visit
 // `shown` before the change, where it still stands, at its whole location, which a push over a `replace` moves its
 // entry to (navigation/history.js)
-const changeOf = (r, top, scroll, removed = [], made = r, shown) => ({ top: top[0], url: top[5] ? `${top[2]}#${top[5]}` : top[2], fragment: top[5], scroll, removed, previous: (e => e && [e[0], e[5] ? `${e[2]}#${e[5]}` : e[2]])(r[1].flatMap(t => t[1]).find(e => e[0] === shown)), visits: r[1].flatMap(t => t[1].map(e => [e[0], e[2]])), roots: r[1].flatMap(t => t[1].slice(0, 1).map(e => e[0])), tab: r[0], chain: chain(top[2]).map(d => [d.url, d.tab]), traversed: Traversed.get(made), delivery: Delivered.get(made)?.delivery });
+const changeOf = (r, top, scroll, removed = [], made = r, shown) => ({ top: top[0], url: top[5] ? `${top[2]}#${top[5]}` : top[2], fragment: top[5], scroll, removed, previous: (e => e && historyVisit(e))(r[1].flatMap(t => t[1]).find(e => e[0] === shown)), visits: r[1].flatMap(t => t[1].map(historyVisit)), roots: r[1].flatMap(t => t[1].slice(0, 1).map(e => e[0])), tab: r[0], chain: chain(top[2]).map(d => [d.url, d.tab]), traversed: Traversed.get(made), delivery: Delivered.get(made)?.delivery });
 /** Tells page scrolling the visit on top of `r` and its location, which a tree update has shown (document-scroll.js
  * `showing`): the launched router's, then each commit's that changed it. */
 let Projecting;

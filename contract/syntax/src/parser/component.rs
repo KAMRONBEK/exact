@@ -183,7 +183,7 @@ impl Parser {
                         "view" => {
                             self.next();
                             self.newline()?;
-                            c.view = self.block(|p| p.node())?;
+                            c.view = self.block(Self::node)?;
                             // `part=` is the anatomy's, never a node's (LLP 1139 D2).
                             c.anatomy.marks = crate::anatomy::take_marks(&mut c.view);
                         }

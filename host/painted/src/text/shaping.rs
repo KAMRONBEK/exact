@@ -1383,23 +1383,22 @@ impl<'a> Runs<'a> {
 impl<'a> Iterator for Runs<'a> {
     type Item = LayoutRun<'a>;
     fn next(&mut self) -> Option<Self::Item> {
-        let p = self.paragraph;
-        let record = p.layouts();
-        let line = record.lines.get(self.index)?;
-        let i = self.index;
+        let run = self.paragraph.layout_run(self.index)?;
         self.index += 1;
-        let hard = &p.source.data.lines[line.hard as usize];
-        let (line_top, line_y, line_height) =
-            if let Some(flow) = p.flow.as_ref().filter(|f| !f.incomplete) {
-                (flow.fragments[i].y, p.baselines[i], flow.line_height)
-            } else {
-                let top = if i == 0 { 0.0 } else { p.bottoms[i - 1] };
-                (top, p.baselines[i], p.bottoms[i] - top)
-            };
+        Some(run)
+    }
+}
+
+impl Paragraph {
+    pub(super) fn layout_run(&self, i: usize) -> Option<LayoutRun<'_>> {
+        let record = self.layouts();
+        let line = record.lines.get(i)?;
+        let hard = &self.source.data.lines[line.hard as usize];
+        let (line_top, line_y, line_height) = self.line_band(i);
         Some(LayoutRun {
             run_base: line.run_base,
             line_i: line.hard as usize,
-            text: p
+            text: self
                 .flow
                 .as_ref()
                 .filter(|f| !f.incomplete)

@@ -736,7 +736,8 @@ impl<D: DataSource> Host<D> {
             if style::effective_overflow(&live) != (Overflow::Visible, Overflow::Visible) {
                 // Preserve the ordinary native overflow computation while current;
                 // it cannot run against live B for an old selected A.
-                n.mirror.content = Some(content_extent(&live, kernel));
+                n.mirror.content =
+                    Some((content_extent(&live, kernel), kernel.content_fits(live.key)));
             }
         }
         let region = slot_region(&self.content_region).unwrap();
@@ -894,8 +895,8 @@ impl<D: DataSource> Host<D> {
                 );
             }
             if self.layout_withheld || old.is_none_or(|m| m.content != node.mirror.content) {
-                if let Some(c) = node.mirror.content {
-                    staged.content_at(node.header.id, c, None);
+                if let Some((c, fits)) = node.mirror.content {
+                    staged.content_at(node.header.id, c, None, Some(fits));
                 }
             }
         }

@@ -176,6 +176,19 @@ impl Target {
     }
 }
 
+/// What a translucent menu with a `backdrop-filter` blur stands on: the
+/// blur its window gives what is behind it, a standard deviation in points,
+/// and the opaque ground the shell puts under it where the window cannot
+/// blur (before Android 12, or with the system's cross-window blur off), so
+/// the menu then looks as it does without the blur.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Backdrop {
+    /// The blur's standard deviation, points.
+    pub blur: f32,
+    /// The ground under the container without the blur: `SurfaceContainer`.
+    pub ground: [u8; 4],
+}
+
 /// A surface measured: its size, its container and what it draws.
 pub struct Layout {
     /// Width and height, points.
@@ -198,6 +211,9 @@ pub struct Layout {
     symbol_weight: u16,
     /// Authored non-uniform or elliptical `border-radius` fell back to 4 dp.
     pub(in crate::presenter) non_uniform_radius: bool,
+    /// A translucent Android menu's `backdrop-filter` blur and the ground
+    /// under it where its window cannot blur; none for every other surface.
+    pub backdrop: Option<Backdrop>,
 }
 
 pub(in crate::presenter) fn paragraph(
@@ -688,6 +704,7 @@ fn alert(
         symbols: SymbolSet::Material,
         symbol_weight: 400,
         non_uniform_radius: false,
+        backdrop: None,
     }
 }
 
@@ -980,6 +997,7 @@ fn menu(
         },
         symbol_weight: weight(400, inputs.bold_text && !desktop),
         non_uniform_radius,
+        backdrop: palette.backdrop,
     }
 }
 

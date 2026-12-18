@@ -206,6 +206,17 @@ fn kitty_key(number: u16, mods: u16) -> Option<Key> {
     Some(with_mods(name, mods))
 }
 
+/// The terminal may send CR, LF or CRLF. Fold pairs only once the
+/// whole paste is available, since a read can end between CR and LF.
+pub(crate) fn paste_chars(text: &str) -> impl Iterator<Item = char> + '_ {
+    let mut after_cr = false;
+    text.chars().filter_map(move |c| {
+        let paired = after_cr && c == '\n';
+        after_cr = c == '\r';
+        (!paired).then_some(if after_cr { '\n' } else { c })
+    })
+}
+
 impl Perform for Decoder {
     fn print(&mut self, c: char) {
         match &mut self.paste {
@@ -216,10 +227,8 @@ impl Perform for Decoder {
 
     fn execute(&mut self, byte: u8) {
         if let Some(p) = &mut self.paste {
-            match byte {
-                b'\n' | b'\r' => p.push('\n'),
-                b'\t' => p.push('\t'),
-                _ => {}
+            if matches!(byte, b'\n' | b'\r' | b'\t') {
+                p.push(char::from(byte));
             }
             return;
         }
@@ -248,6 +257,11 @@ impl Perform for Decoder {
             if first == 200 {
                 self.paste = Some(String::new());
             } else if let Some(text) = self.paste.take() {
+                let text = if text.contains('\r') {
+                    paste_chars(&text).collect()
+                } else {
+                    text
+                };
                 self.out.push(Input::Paste(text));
             }
             return;
@@ -1116,6 +1130,11 @@ mod tests {
         assert_eq!(
             decode(&mut p, &mut d, b"q\x7fline two\x1b[201~", 0.0),
             vec![Input::Paste("line one\nqline two".into())]
+        );
+        assert!(decode(&mut p, &mut d, b"\x1b[200~a\r", 0.0).is_empty());
+        assert_eq!(
+            decode(&mut p, &mut d, b"\nb\rc\n\n\x1b[201~", 0.0),
+            vec![Input::Paste("a\nb\nc\n\n".into())]
         );
     }
 }

@@ -220,6 +220,8 @@ pub struct Host<D: DataSource> {
     pub(crate) colors: Option<crate::color::ColorDepth>,
     pub(crate) focus: Option<ViewId>,
     pub(crate) caret: usize,
+    /// The column to return to after crossing a short textarea row.
+    pub(crate) goal_column: Option<usize>,
     pub(crate) drafts: HashMap<ViewId, (NodeKey, String, String)>,
     pub(crate) scroll: HashMap<ViewId, f32>,
     pub(crate) collections: crate::collection::Collections,
@@ -346,6 +348,7 @@ impl<D: DataSource> Host<D> {
             colors: None,
             focus: None,
             caret: 0,
+            goal_column: None,
             drafts: HashMap::new(),
             scroll: HashMap::new(),
             collections: crate::collection::Collections::default(),
@@ -580,6 +583,7 @@ impl<D: DataSource> Host<D> {
         // or a click away) is spent, never refilling an empty focus later.
         let fresh = self.autofocus();
         if self.focus.is_none() {
+            self.goal_column = None;
             self.focus = fresh;
             if let Some(f) = self.focus {
                 self.caret = self.value(f).graphemes(true).count();
@@ -688,6 +692,7 @@ impl<D: DataSource> Host<D> {
         if (cols, rows) == (self.cols, self.rows) {
             return;
         }
+        self.goal_column = None;
         (self.cols, self.rows) = (cols, rows);
         let _ = self
             .runner

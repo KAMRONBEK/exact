@@ -1083,18 +1083,20 @@ component App
             })));
         r.set_module_target(target);
 
+        let expected = if supported {
+            vec![("sealed".into(), serde_json::Value::Null)]
+        } else {
+            vec![]
+        };
         r.act_from(CallOrigin::Tool, "go", Vec::new()).unwrap();
+        assert_eq!(r.declared_state(), expected, "{target}");
         r.bind_extensions(&["presence"], &[]);
         r.act_from(CallOrigin::Tool, "go", Vec::new()).unwrap();
+        assert_eq!(r.declared_state(), expected, "{target}");
 
         assert_eq!(
             asked.load(std::sync::atomic::Ordering::SeqCst),
             0,
-            "{target}"
-        );
-        assert_eq!(
-            r.declared_state(),
-            vec![("sealed".into(), serde_json::Value::Null)],
             "{target}"
         );
         let logs = exact_runner::agent::handle(&r, r#"{"op":"logs"}"#);

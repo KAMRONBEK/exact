@@ -3,6 +3,7 @@
 //! neither changes the other's process environment.
 
 mod accent;
+mod access_scroll;
 mod animation;
 mod arrange;
 mod box_filter;

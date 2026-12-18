@@ -1185,53 +1185,18 @@ impl Parser {
     // ---- view -------------------------------------------------------------
 
     fn node(&mut self) -> R<Node> {
-        // Refuse before constructing an AST deeper than `MAX_SITE_DEPTH`: later
-        // compiler passes and runtime realization walk this tree recursively.
-        if self.view_depth >= crate::MAX_SITE_DEPTH {
-            return self.err(
-                "syntax-view-depth",
-                format!(
-                    "views nest {} sites deep, over the limit of {}",
-                    self.view_depth + 1,
-                    crate::MAX_SITE_DEPTH
-                ),
-            );
-        }
+        let (head, span) = self.view_head()?;
         self.view_depth += 1;
-        let result = self.node_inner();
+        let result = match head {
+            view::Head::Children => self.newline().map(|()| Node::Children { span }),
+            view::Head::If => self.node_if(span),
+            view::Head::For => self.node_for(span),
+            view::Head::Match => self.node_match(span),
+            view::Head::Use(name) => self.node_use(name, span),
+            view::Head::Element(tag) => self.node_element(tag, span),
+        };
         self.view_depth -= 1;
         result
-    }
-
-    fn node_inner(&mut self) -> R<Node> {
-        let (word, span) = self.node_word()?;
-        match word.as_str() {
-            "children" => {
-                self.next();
-                self.newline()?;
-                Ok(Node::Children { span })
-            }
-            "if" => self.node_if(span),
-            "for" => self.node_for(span),
-            // @ref LLP 1116.015 D1 — the view's former words, refused with the edit.
-            "when" => {
-                self.retired_view(span, "if");
-                self.node_if(span)
-            }
-            "each" => {
-                self.retired_view(span, "for");
-                self.node_for(span)
-            }
-            "match" => self.node_match(span),
-            _ => {
-                self.refuse_view_word(&word)?;
-                if word.chars().next().is_some_and(char::is_uppercase) {
-                    self.node_use(word, span)
-                } else {
-                    self.node_element(word, span)
-                }
-            }
-        }
     }
 
     /// Whether the line begins `name=`: an element's continued attributes.

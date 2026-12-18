@@ -29,6 +29,12 @@ class AgentDriveTest {
         }
     }
 
+    @Test fun onlyTheScreenProbeReadsTheActivity() {
+        assertEquals(CarrierRoute.Screen, carrierRoute("""{"op":"layout","androidScreen":true}""", false).first)
+        assertEquals(CarrierRoute.Agent, carrierRoute("""{"op":"layout"}""", false).first)
+        assertEquals(CarrierRoute.Agent, carrierRoute("""{"op":"tree","androidScreen":true}""", false).first)
+    }
+
     @Test fun nonSourceOperationsKeepExistingKotlinDispatchAndMatchFirstMemberRules() {
         val axLines = listOf(
             """{"op":"tree","ax":true}""",

@@ -56,26 +56,27 @@ final class FrameHealthChartTests: XCTestCase {
             XCTAssertGreaterThan(glide.preferredFrameRateRange.minimum, 0)
         }
 
-        // Feed 2 seconds of 60 Hz frames: live gliding batches repaints to half-second intervals (~4 per chart)
-        // instead of repainting ten times a second (~20 per chart), while preserving every 0.1 s column.
+        // Feed two seconds of 60 Hz frames and present on the card's half-second cadence
         paints = 0
         for step in 1...120 {
             let t = start + Double(step) / 60.0
             chart.screenFrame(at: t, work: 0.002, budget: 1 / 60.0)
-            chart.present()
-            for layer in lines { layer.displayIfNeeded() }
+            if step.isMultiple(of: 30) {
+                chart.tick(at: t)
+                chart.drawNow()
+            }
         }
         XCTAssertGreaterThanOrEqual(paints, 6, "charts still update during sustained frames")
         XCTAssertLessThanOrEqual(paints, 12, "live gliding batches repaints to ~2 Hz per chart instead of 10 Hz: \(paints)")
         let populated = chart.columns.filter { $0.index >= Int64((start / 0.1).rounded(.down)) && $0.fps > 0 }
         XCTAssertGreaterThanOrEqual(populated.count, 18, "all 0.1 s columns stay populated at full resolution")
 
-        // An explicit flush paints pending columns immediately without waiting for the next half-second boundary.
+        // A read paints newly dirty tiles even within the last painted column
         paints = 0
-        chart.screenFrame(at: start + 2.15, work: 0.002, budget: 1 / 60.0)
-        chart.present(flush: true)
-        for layer in lines { layer.displayIfNeeded() }
-        XCTAssertEqual(paints, 2, "flush repaints both plots at once")
+        chart.screenFrame(at: start + 2.01, work: 0.004, budget: 1 / 60.0)
+        chart.tick(at: start + 2.01)
+        chart.drawNow()
+        XCTAssertEqual(paints, 2, "the card's read repaints both changed plots")
 
         // Hiding the plots (minimize, Table or Details) removes the glide animations and releases all tile layers.
         chart.configure([], scale: 1, contentsScale: 3, palette: Self.palette)

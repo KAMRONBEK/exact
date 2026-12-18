@@ -161,8 +161,9 @@ function unboxed(v) {
 // What `JSON.stringify` writes for `v` under `key` (a name, or an array's index): its `toJSON`'s value,
 // a wrapper's primitive, null for a non-finite number, 0 for -0, and undefined for what it leaves out.
 function json(v, key) {
-  if ((v !== null && typeof v === 'object') || typeof v === 'bigint') {
-    if (typeof v.toJSON === 'function') v = v.toJSON(String(key));
+  if ((v !== null && typeof v === 'object') || typeof v === 'function' || typeof v === 'bigint') {
+    const hook = v.toJSON;
+    if (typeof hook === 'function') v = Reflect.apply(hook, v, [String(key)]);
     if (v !== null && typeof v === 'object' && Object.getPrototypeOf(v) !== Object.prototype && !Array.isArray(v)) v = unboxed(v);
   }
   if (typeof v === 'number') return isFinite(v) ? v + 0 : null;
@@ -211,7 +212,7 @@ function written(v, t) {
 // The answer as a native host receives it, the text `JSON.stringify` writes (js/src/binary.js), checked as
 // js/value's `decode_tree` checks it. Revalidate every answer: freezing a proxy does not freeze its serialization behavior.
 const checked = (name, v, t) => {
-  const w = written(json(v, '') ?? null, t);
+  const w = written(json(v, 'value') ?? null, t);
   if (w === OUT) throw Object.assign(new Error(`\`${name}\` answered outside its shape: ${fault}`), { kind: 'Unavailable', [Shaped]: true });
   return w;
 };
@@ -478,8 +479,8 @@ function compressLimits(from, to, options) {
 const optionsRefusal = (...args) => { const out = imageOptions(...args); return out instanceof Error ? out : null; };
 const isDocument = args => args.slice(0, 2).some(p => typeof p === 'string' && p.startsWith('doc:/'));
 // A write's `expect` (LLP 1069.010.000 D2a) is the glue's, documents only.
-const expecting = (m, args) => ['writeFile', 'atomicWriteFile', 'appendFile'].includes(m) && args[2]?.expect;
-const expectRefusal = (m, args) => expecting(m, args) && !isDocument(args) ? new TypeError(`storage.fs.${m}(): expect is for doc:/ paths`) : null;
+const writesBytes = m => ['writeFile', 'atomicWriteFile', 'appendFile'].includes(m);
+const expectRefusal = (m, args) => writesBytes(m) && args[2]?.expect && !isDocument(args) ? new TypeError(`storage.fs.${m}(): expect is for doc:/ paths`) : null;
 const READ_BYTES = 12_582_900;
 const RESULT_LIMIT = 'storage result exceeds its byte limit';
 // Stateless bounded range-read arguments (#3640), checked and snapshotted once before queueing.
@@ -678,7 +679,10 @@ function storageOf(grants) {
         }
         const wrongExpect = expectRefusal(m, args);
         if (wrongExpect) return Promise.reject(wrongExpect);
-        const captured = structuredClone(args);
+        const data = args[1];
+        const captured = writesBytes(m) && args.length === 2 && typeof args[0] === 'string' && ArrayBuffer.isView(data)
+          ? [args[0], new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice()]
+          : structuredClone(args);
         if (captured.slice(0, /^(rename|copyFile)$/.test(m) ? 2 : 1).some(knownFolderPath)) {
           return Promise.reject(Object.assign(new Error('NotSupportedError: well-known folders are unavailable on this host'), { name: 'NotSupportedError', code: 'failed' })).catch(refused);
         }

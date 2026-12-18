@@ -538,11 +538,8 @@ impl<'a> Resolver<'a> {
                 .graph
                 .define("enum", &e.name, names.name(e.span), None, None);
             if !self.left_out.contains(&e.span) {
-                if let Some(values) = self.types.shapes.enums.get(&e.name) {
-                    let ty = contract_types::Ty::Enum(contract_types::EnumTy::named(
-                        e.name.clone(),
-                        values.clone(),
-                    ));
+                if let Some(decl) = self.types.shapes.enums.get(&e.name) {
+                    let ty = contract_types::Ty::Enum(decl.clone());
                     self.graph.definitions[at].ty = self.typescript(&ty, None);
                 }
             }

@@ -275,10 +275,10 @@ impl CachedTy {
 
     fn decode(&self) -> Ty {
         match self {
-            CachedTy::Enum { name, values } => Ty::Enum(EnumTy {
+            CachedTy::Enum { name, values } => Ty::Enum(std::sync::Arc::new(EnumTy {
                 name: name.clone(),
                 values: values.clone(),
-            }),
+            })),
             CachedTy::Number => Ty::Number,
             CachedTy::String => Ty::String,
             CachedTy::Bool => Ty::Bool,

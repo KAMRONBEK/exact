@@ -108,7 +108,7 @@ request POST "/items" {…} as grace expect 409
 size 390x844, at "/item/7#moves", epoch, time-zone, locale, seed, before data
 
 ops:
-tree [<target>|--ax] · logs · layout|perf [<target>] · resize <w>x<h> · rotate <orientation> (iOS simulator) · close · back
+tree [<target>|--ax] · logs · layout|perf [<target>] · resize <w>x<h> · rotate <orientation> · background <ms> · close · back
 state [<name>] [--full]  a state, resource or field, dotted: groceries.0.done; >8 KB: sizes
 tap <target> [contextmenu|hover|drag <dx> <dy>|down|…] · tap up (testId, exact text or label)
 type <target> <text>|key <Name>  (a select, date or checkbox: its value)

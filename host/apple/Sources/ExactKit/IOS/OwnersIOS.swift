@@ -61,6 +61,15 @@ extension Presenter {
         return !logicallyWithin(target, dialog)
     }
 
+    #if EXACT_AGENT
+    package func acceptsNativeText(_ owner: NodeView) -> Bool {
+        owner.presenter === self && views[owner.id] === owner &&
+            !owner.cssVisibilityHidden && owner.props["editable"] != "false" &&
+            !navigation.holdsAgentTargets && !navigation.isInactiveRoute(containing: owner) &&
+            !inertUnderModalDialog(owner) && surface(containing: owner, includingRetiring: false) != nil
+    }
+    #endif
+
     /// Whether `view` is mounted in this session: in its document, or in a
     /// presentation beside it.
     func mounts(_ view: UIView) -> Bool {
@@ -504,7 +513,7 @@ package final class OwnerBlocks {
     private func reports(_ session: ExactSession) -> Data {
         guard samplesOwners else { return Data() }
         let updates = takeUpdates().sorted { $0.key < $1.key }.map { ($0.key, $0.value.encode()) }
-        let wire = session.view.map { presenter.sessionUpdate(of: $0) }
+        let wire = session.isGuest ? nil : session.view.map { presenter.sessionUpdate(of: $0) } // a guest fills its node
         let changed = wire != nil && wire != toldSession
         if changed { toldSession = wire }
         #if os(iOS)
@@ -712,7 +721,7 @@ package final class OwnerBlocks {
                 guard passes < 8 else {
                     presenter.session?.log("scroll terms: \(termsCame) still asked for after 8 passes; they are written with the next batch")
                     syncCovers()
-                    for id in termsCame { if let v = presenter.views[id], let sv = v.scrollView, sv.frame != v.scrollFrame { sv.frame = v.scrollFrame } }
+                    for id in termsCame { if let v = presenter.views[id], let sv = v.scrollView, sv.frame != v.scrollFrame { v.movePortFirst(sv); sv.frame = v.scrollFrame; v.scrollPortChanged() } }
                     return true
                 }
                 passes += 1
@@ -831,6 +840,9 @@ package final class OwnerBlocks {
         let oldTerms = v.extras?.scrollTerms
         let nextTerms = ScrollTerms(reply: op.payload)
         v.more.scrollTerms = nextTerms
+        // An additive reservation keeps the scroll view at the border box (`NodeView.paddingBoxInset`)
+        let additive = { (terms: ScrollTerms?) in terms?.bandExtra.contains { $0 != nil } == true }
+        if additive(oldTerms) != additive(nextTerms) { v.scrollPortChanged() }
         if v.scrollView != nil { write(op.id) }
         if oldTerms?.pinnedDepth != nextTerms?.pinnedDepth { termsChanged.insert(op.id) }
     }

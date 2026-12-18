@@ -242,7 +242,7 @@ fn authored_table_row_numbers_and_set_positions_override_mounted_counts() {
         button "Slide 4" role="tab" aria-posinset=4 aria-setsize=12
         button "Slide 5" role="tab" aria-posinset=5 aria-setsize=12
       column role="listbox" aria-label="Fruits"
-        text "Apple" role="option" aria-posinset=5 aria-setsize=100
+        text "Apple" role="option" aria-selected=true aria-posinset=5 aria-setsize=100
         text "Banana" role="option" aria-posinset=6 aria-setsize=100
       column role="listbox" aria-label="Stream"
         text "Live 3" role="option" aria-posinset=3 aria-setsize=-1
@@ -251,7 +251,7 @@ fn authored_table_row_numbers_and_set_positions_override_mounted_counts() {
         text "Unknown" role="option" aria-setsize=-1
 "#;
     let mut p = boot(source, (360., 600.), 0);
-    let nodes = read(&mut p);
+    let nodes = statement(&mut p).nodes;
     let holder = |name: &str| {
         let parent = named(&nodes, name).parent;
         nodes.iter().find(|n| n.id == parent).unwrap()
@@ -276,7 +276,9 @@ fn authored_table_row_numbers_and_set_positions_override_mounted_counts() {
 
     let fruits = named(&nodes, "Fruits");
     assert_eq!(fruits.set, (0, 100));
-    assert_eq!(named(&nodes, "Apple").set, (5, 100));
+    let apple = named(&nodes, "Apple");
+    assert_eq!((apple.role, apple.flags), (role::OPTION, flag::SELECTED));
+    assert_eq!(apple.set, (5, 100));
     assert_eq!(named(&nodes, "Banana").set, (6, 100));
 
     let stream = named(&nodes, "Stream");

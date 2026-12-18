@@ -650,10 +650,10 @@ pub enum Step {
         /// Where.
         span: Span,
     },
-    /// Compare a painted pixel at an offset from a node's top-left corner.
+    /// Compare a painted pixel relative to a node or the viewport.
     ExpectSample {
-        /// The node's testId.
-        target: String,
+        /// The node's testId, or None for the screen's top-left origin.
+        target: Option<String>,
         /// Viewport points from the left.
         x: f64,
         /// Viewport points from the top.

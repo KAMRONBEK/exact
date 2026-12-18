@@ -11,7 +11,7 @@ export function registerSidebarShadowTests({ visit, withPage }) {
       && getComputedStyle(document.querySelector('[data-testid="tab-reference"]').parentElement).boxShadow !== 'none' === shadow, [scrolled, shadow]);
     const scrollList = top => page.evaluate(top => { document.querySelector('[data-testid="sidebar-list"]').scrollTop = top; }, top);
 
-    await visit(page, '/');
+    await visit(page, '/docs');
     expect(await read()).toEqual({ scrolled: false, shadow: false });
     await scrollList(120);
     await until(true, true);

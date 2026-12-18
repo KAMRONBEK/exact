@@ -328,8 +328,12 @@ impl<D: DataSource> Presenter<D> {
                 self.access_emit(b, &scope, &node, role, flags, range, || Some(words));
                 return;
             }
-            if self.access_pressable(&node) {
-                let (role, flags) = self.access_pressed(&node);
+            let pressable = self.access_pressable(&node);
+            if pressable || (!scope.inside && aria == Some("option")) {
+                let (role, mut flags) = self.access_widget(&node);
+                if pressable {
+                    flags |= flag::CLICK;
+                }
                 let name = || Some((self.access_name(&node), String::new()));
                 let Some(own) = self.access_emit(b, &scope, &node, role, flags, [0.0; 3], name)
                 else {
@@ -563,15 +567,11 @@ impl<D: DataSource> Presenter<D> {
                         scope.shift.1 += was.1 - s.offset.1;
                     }
                     scope.parent = own;
-                } else if let Some((role, flags)) = match aria {
-                    Some(
-                        "checkbox" | "menuitemcheckbox" | "switch" | "radio" | "menuitemradio",
-                    ) => {
-                        let (r, f) = self.access_pressed(&node);
-                        Some((r, f & !flag::CLICK))
-                    }
-                    _ => None,
-                } {
+                } else if matches!(
+                    aria,
+                    Some("checkbox" | "menuitemcheckbox" | "switch" | "radio" | "menuitemradio")
+                ) {
+                    let (role, flags) = self.access_widget(&node);
                     let words = (self.access_name(&node), String::new());
                     if let Some(own) =
                         self.access_emit(b, &scope, &node, role, flags, [0.0; 3], || Some(words))
@@ -728,8 +728,7 @@ impl<D: DataSource> Presenter<D> {
             || (self.host.runner().handlers_of(node.id)).contains(&EventKind::Press)
     }
 
-    /// A pressable's role and state, by its ARIA role.
-    pub(super) fn access_pressed(&self, node: &NodeRef<'_>) -> (i32, i32) {
+    fn access_widget(&self, node: &NodeRef<'_>) -> (i32, i32) {
         let aria = node.props.str(PropId::AccessibilityRole);
         let checked = node.props.str(PropId::AccessibilityChecked);
         let check = |mixed: bool| {
@@ -746,6 +745,7 @@ impl<D: DataSource> Presenter<D> {
             Some("switch") => (role::SWITCH, check(false)),
             Some("radio" | "menuitemradio") => (role::RADIO, check(false)),
             Some("tab") => (role::TAB, 0),
+            Some("option") => (role::OPTION, 0),
             Some("link") => (role::LINK, 0),
             Some("article" | "group") => (role::GROUP, 0),
             None | Some("button") if matches!(pressed, Some("true" | "false" | "mixed")) => {
@@ -759,7 +759,6 @@ impl<D: DataSource> Presenter<D> {
             _ if node.props.link().is_some() => (role::LINK, 0),
             _ => (role::BUTTON, 0),
         };
-        flags |= flag::CLICK;
         if node.props.bool(PropId::AccessibilitySelected) == Some(true) {
             flags |= flag::SELECTED;
         }
@@ -913,7 +912,7 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
-    /// Each `tablist`'s tabs, `list`'s items and description list's terms are
+    /// Tabs, list items, listbox options and description list terms are
     /// counted when the author left them unsaid; authored `aria-posinset` and
     /// `aria-setsize` win over mounted counts and propagate a shared size to
     /// the container for AccessKit and Android. Each table's size and each
@@ -930,6 +929,7 @@ impl<D: DataSource> Presenter<D> {
         let lists: Vec<(i32, i32)> = (nodes.iter())
             .filter_map(|n| match n.role {
                 role::TABLIST => Some((n.id, role::TAB)),
+                role::LIST_BOX => Some((n.id, role::OPTION)),
                 role::DESCRIPTION_LIST => Some((n.id, role::TERM)),
                 role::LIST => Some((n.id, role::LIST_ITEM)),
                 _ => None,

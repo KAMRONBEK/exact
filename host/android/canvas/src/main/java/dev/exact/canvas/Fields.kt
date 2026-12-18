@@ -96,7 +96,7 @@ internal class Fields(context: Context) : FrameLayout(context) {
 
     /** One hosted field: exact2's node [id], its view, and the node its drawing is recorded into. */
     class Field(val id: Int, val port: Port, val text: FieldText, val node: RenderNode) {
-        var generation = 0
+        var generation by text::generation
         /** Bit 0: it was painted and has a place; bit 1: it takes no touch and no focus. */
         var flags = 0
         /** The scroller whose rows it was painted among (0: none): its view moves as they do. */
@@ -281,6 +281,7 @@ internal class Fields(context: Context) : FrameLayout(context) {
             val (features, end) = string(w, afterAxes)
             seen.add(id)
             var f = fields[id]
+            val created = f == null
             // A view made for a field exact2 already knows (the activity was made again) starts at exact2's count
             // of its edits, and so takes the value told with it.
             if (f == null) f = make(id, generation).also { it.edits = w[i + 12]; it.answered = it.edits }
@@ -305,12 +306,16 @@ internal class Fields(context: Context) : FrameLayout(context) {
                 quiet = true
                 try { style(f, w, look, placeholder, autocomplete, family, axes, features) } finally { quiet = false }
             }
+            // DynamicLayout splits the initial text into drawing blocks. Filling an empty
+            // layout afterward makes one block that the first edit redraws in full.
+            val initialText = created && f.multiline && value.isNotEmpty()
+            if (initialText) replace(f, value, false)
             if (sized || (f.w > 0 && f.h > 0 && f.text.layout == null)) size(f) else if (shown) f.dirty = true
             position(f)
             // The value answers the field's newest edit, or it is older than what the person has typed since.
             val current = w[i + 12] == f.edits
             if (current) {
-                if (value != f.text.text.toString()) replace(f, value, f.answered != f.edits)
+                if (!initialText && value != f.text.text.toString()) replace(f, value, f.answered != f.edits)
                 if (!f.composing) f.answered = f.edits
             }
             val rev = w[look + 15]
@@ -384,6 +389,8 @@ internal class Fields(context: Context) : FrameLayout(context) {
                 return@setOnFocusChangeListener
             }
             if (!away) finish(f)
+            // The port a covered field kept for its focus ([position]) is emptied once the platform is done moving it.
+            post { if (fields[f.id] === f && !f.text.isFocused) position(f) }
             if (focused === f) {
                 focused = null
                 // Told once the turn is over, and only when no other field took the focus: a tap from one field to
@@ -557,6 +564,7 @@ internal class Fields(context: Context) : FrameLayout(context) {
     }
 
     private fun release(f: Field) {
+        f.text.inert = true
         fields.remove(f.id)
         byView.remove(f.text)
         ranges.remove(f.id)
@@ -844,12 +852,17 @@ internal class Fields(context: Context) : FrameLayout(context) {
                 right = min(right, f.clipX + f.clipW); bottom = min(bottom, f.clipY + f.clipH)
             }
         }
-        val px = left.roundToInt()
-        val py = top.roundToInt()
-        // A field clipped away whole has an empty port, which no drag finds
-        val whole = right > left && bottom > top
-        val pw = if (whole) (right - left).roundToInt() else 0
-        val ph = if (whole) (bottom - top).roundToInt() else 0
+        val width = (right - left).roundToInt()
+        val height = (bottom - top).roundToInt()
+        val visible = width > 0 && height > 0
+        // Android takes focus away when the port has no size. While the field is completely covered, keep
+        // a focused port one pixel wide and high outside the reader, where it cannot draw or receive a drag.
+        // The text's translation below still places its cursor at the field. Clear the port on blur.
+        val retained = if (f.text.isFocused) 1 else 0
+        val px = if (visible) left.roundToInt() else -retained
+        val py = if (visible) top.roundToInt() else -retained
+        val pw = if (visible) width else retained
+        val ph = if (visible) height else retained
         val lp = f.port.layoutParams
         if (lp.width != pw || lp.height != ph || f.port.right != pw || f.port.bottom != ph) {
             // Update the clip port's bounds directly so scroll-edge clipping does not trigger ViewRootImpl layout.
@@ -1099,6 +1112,12 @@ internal class Fields(context: Context) : FrameLayout(context) {
         val own = MotionEvent.obtain(e)
         intoField(f)
         own.transform(readerToField)
+        // An up after scrolling can focus the field, reveal its old caret and open the keyboard.
+        // Let EditText measure the drag and cancel only the tap that would end it.
+        if (own.actionMasked == MotionEvent.ACTION_UP && f.multiline && !f.text.isFocused && !keeps) {
+            val start = android.text.method.Touch.getInitialScrollY(f.text, f.text.text)
+            if (start >= 0 && start != f.text.scrollY) own.action = MotionEvent.ACTION_CANCEL
+        }
         f.text.dispatchTouchEvent(own)
         own.recycle()
     }

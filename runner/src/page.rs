@@ -382,6 +382,17 @@ impl Default for Page {
 }
 
 impl Page {
+    /// Putting a desktop window away under `keepRunning` persists the page.
+    /// Minimizing it changes visibility alone.
+    pub fn set_window_persisted(&mut self, persisted: bool) {
+        if self.persisted && !persisted {
+            self.restores = self.restores.wrapping_add(1);
+        }
+        self.persisted = persisted;
+        self.hidden = persisted;
+        self.background = Some(false);
+    }
+
     /// The hosts' wire form: bit 0 hidden, bit 1 offline, bit 2 can share,
     /// bit 3 can open files, bit 4 without focus, bits 5–6 the navigation
     /// type, bit 7 frozen, bit 8 shares files, bit 9 shares

@@ -616,12 +616,13 @@ mod tests {
             let app = format!(
                 r#"component App
   state open = false
-  state position = "{position}"
-  action toggle
+  state position = "center"
+  action toggle(value: string)
+    position = value
     open = not open
   view
     column
-      button "Toggle" press=toggle testId="toggle"
+      button "Toggle" press=toggle("{position}") testId="toggle"
       if open
         image "" sharedElement="photo" testId="photo" width=160 height=80 font-size=20 object-fit="none" object-position=position -exact-layout-transition="1s linear"
       else

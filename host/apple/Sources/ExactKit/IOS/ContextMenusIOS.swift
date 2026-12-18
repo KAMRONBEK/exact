@@ -16,6 +16,8 @@
 import UIKit
 
 final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditMenuInteractionDelegate {
+    /// A `painted` lift's fill loan, on the configuration UIKit holds (`FillLoan`)
+    private static var fillLoanKey: UInt8 = 0
     private weak var presenter: Presenter?
     weak var menus: MenuHost?
     private var projected: [ObjectIdentifier: UIContextMenuInteraction] = [:]
@@ -92,8 +94,8 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         /// finger lands: its picture and path stay the same from the lift to the
         /// dismissal.
         var runPreview: UITargetedPreview?
-        /// The paragraph's ink with the run's words cut out while its picture is lifted (`hideRun`).
-        var hiddenInk: CALayer?
+        /// The paragraph's ink and the cutout of the run's words it shows while their picture is lifted (`hideRun`).
+        var hiddenRun: (ink: CALayer, cutout: CALayer)?
         /// Whether the preview was tapped, and whether its press navigated.
         var committed = false, navigated = false
         /// Whether UIKit shows the menu: from its display until it starts to close.
@@ -404,6 +406,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         // UIKit's row menu wins over text selection. An authored menu
         // nearer the hit still belongs to that node (LLP 1115.000 D11.6).
         if view is NodeView ? NodeView.nativeEditor(hit, below: view) : NodeView.nativeInputOwns(hit, below: view) { return nil }
+        if NodeView.inGuest(hit, below: view) { return nil } // a guest app's long press is its own
         if let hit = hit as? NodeView,
            let nearest = hit.contextMenuSource(at: hit.convert(location, from: view)), nearest !== source { return nil }
         let pop = link == nil ? popover(named: name) : nil
@@ -556,8 +559,8 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         menus?.kept.end(owner.keptPresentation)
         if markSyncOwed { menus?.kept.syncOwed = true }
         menus?.coverClosed()
-        if let coverage = owner.hiddenInk as? CoverageLayer { coverage.clearExternalMask() } else { owner.hiddenInk?.mask = nil }
-        owner.hiddenInk = nil
+        if let hidden = owner.hiddenRun, hidden.ink.mask === hidden.cutout { hidden.ink.mask = nil }
+        owner.hiddenRun = nil
         owner.runPreview?.view.removeFromSuperview()
         owner.runPreview = nil
         endToggle(owner)
@@ -639,6 +642,14 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         }
         // A painted list's row shows its press's ground inside it while UIKit's preview stands in for it
         if shown === source { presenter?.rowCells.lifting(source) }
+        // A `painted` lift's copy draws the node's own fill in its shape (`NodeView.lendFill`), under a loan its
+        // configuration holds, which UIKit holds until its return is done; a row that lifts as its cell keeps its fill
+        // to ground the cell
+        if shown === source, presenter?.rowCells.liftCell(of: source) == nil,
+           let configuration = owner.configuration, objc_getAssociatedObject(configuration, &Self.fillLoanKey) == nil,
+           let loan = LiftTarget.lendFill(forLifting: source) {
+            objc_setAssociatedObject(configuration, &Self.fillLoanKey, loan, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        }
         let parameters = liftParameters(of: shown, source: source)
         // In its parent, which moves, fades and clips it as it is (over the controller's view where a box already cuts
         // it, `LiftTarget.target`), unless a box that clips would cut it as UIKit grows it (a strip as tall as its
@@ -709,16 +720,16 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
     /// showed beside their picture as the picture grew (filmed, iOS 27.1).
     private func hideRun(_ owner: Open, _ lines: RunLines) {
         // A placed canvas child's ink is not what the screen shows: its surface's copy is.
-        guard owner.hiddenInk == nil, owner.source?.placedAncestor == nil, let ink = owner.source?.textRasterLayer,
-              (ink as? CoverageLayer).map({ !$0.hasExternalMask }) ?? (ink.mask == nil) else { return }
+        guard owner.hiddenRun == nil, owner.source?.placedAncestor == nil, let ink = owner.source?.textRasterLayer,
+              ink.mask == nil else { return }
         let path = UIBezierPath(rect: ink.bounds)
         for box in lines.boxes { path.append(UIBezierPath(rect: lines.container.layer.convert(box, to: ink))) }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let cut = ClipPath.mask(path.cgPath, .evenOdd)
-        if let coverage = ink as? CoverageLayer { if let cut { coverage.installExternalMask(cut) } } else { ink.mask = cut }
-        CATransaction.commit()
-        owner.hiddenInk = ink
+        defer { CATransaction.commit() }
+        guard let cutout = ClipPath.mask(path.cgPath, .evenOdd) else { return }
+        ink.mask = cutout
+        owner.hiddenRun = (ink, cutout)
     }
 
     /// Open Link, Copy Link and Share. Actions that use `owner` retain it because UIKit
@@ -733,7 +744,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
                 AgentPasteboard.copy(url.absoluteString, to: session.agentPasteboard, log: session.log)
             }
         ]
-        if let share = ShareLink.installed {
+        if presenter?.session?.isGuest != true, let share = ShareLink.installed { // a guest app shares nothing (LLP 1217 G2)
             items.append(UIAction(title: "Share…", image: UIImage(systemName: "square.and.arrow.up")) { [weak self, owner] _ in
                 guard let self, let source = owner.source, self.live(source), let session = self.presenter?.session else { return }
                 let rect = owner.inlineID.flatMap { self.presenter?.inlineText($0) }.flatMap { source.inlineRects($0).first } ?? source.bounds
@@ -926,18 +937,17 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
     /// show the paragraph's own ink (`textRasterLayer`) cut to the run, which
     /// the render server composites as it does the paragraph, at the opacity
     /// and in the dynamic range it shows them in. Pixels are shared, not
-    /// copied; template coverage is colorized into temporary profiled pixels under the run. Nil where the paragraph shows its words
+    /// copied; coverage is painted into a picture under the run. Nil where the paragraph shows its words
     /// otherwise (a shadow, an HDR shadow's cast, vibrancy, rolling numerals,
     /// a drawing of its own), clips them during a resize, or draws them at
     /// an angle in the container. The caller then takes the screen's picture.
     private static func words(_ lines: RunLines, in runArea: CGRect, of source: NodeView) -> CALayer? {
         let space = lines.container.layer
-        guard source.layer.contents == nil, source.vibrancyView == nil, source.textBoxLayer?.lines?.masksToBounds != true,
+        guard source.layer.contents == nil, source.vibrancyView == nil, source.textBoxLayer?.isClippingOrDissolving != true,
               let ink = source.textRasterLayer, ink.superlayer != nil, ink.textCast == nil,
               ink.shadowOpacity == 0, ink.sublayers?.isEmpty ?? true,
               ink.filters == nil, ink.compositingFilter == nil, ink.contentsRect == CGRect(x: 0, y: 0, width: 1, height: 1), !ink.bounds.isEmpty else { return nil }
-        guard (ink as? CoverageLayer)?.coverage != nil || ink.contents != nil,
-              !transitioning(ink) else { return nil }
+        guard !transitioning(ink) else { return nil }
         // Upright: the ink's axes land on the container's
         let o = ink.convert(CGPoint.zero, to: space), x = ink.convert(CGPoint(x: 1, y: 0), to: space), y = ink.convert(CGPoint(x: 0, y: 1), to: space)
         guard abs(x.y - o.y) < 0.001, abs(y.x - o.x) < 0.001 else { return nil }
@@ -1087,7 +1097,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
 
     /// A copy of `layer` without what it holds (`valueCopy`), with its
     /// `zPosition`, dynamic range and mask, which the render server composites
-    /// as it does the original: bitmaps are shared; template coverage is colorized for the copy. The paragraph is copied by its fill alone. Speed
+    /// as it does the original: bitmaps are shared; a coverage layer's copy draws its coverage again. The paragraph is copied by its fill alone. Speed
     /// before fidelity: what a layer draws some other way is left out.
     private static func replica(of layer: CALayer, paragraph: CALayer?) -> CALayer {
         if layer === paragraph {
@@ -1182,7 +1192,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         func visit(_ layer: CALayer, around: CGRect, opacity: Float) -> Bool {
             guard !layer.isHidden, layer.shownOpacity > 0 else { return true }
             if transitioning(layer) { return false }
-            if (layer as? TextBoxLayer)?.lines?.masksToBounds == true { return false }
+            if (layer as? TextBoxLayer)?.isClippingOrDissolving == true { return false }
             let alpha = opacity * layer.opacity, inside = layer.frame.intersects(around)
             // An effect view: only what it holds walked, a material shown live (`padding`)
             if let view = layer.delegate as? UIVisualEffectView {
@@ -1225,12 +1235,12 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
     }
 
     /// Whether a copy may share `layer`'s contents and its mask's: each none
-    /// or a bitmap; a template's copy colorizes its coverage. A
+    /// or a bitmap, or drawn again by the copy (`DrawnContents`). A
     /// view's backing store is neither, and a copy on screen must not share
     /// one: on macOS, a committed copy sharing one left the view blank
     /// (`PaintCapture.swift`, `PressLookMac.swift`).
     private static func shareable(_ layer: CALayer) -> Bool {
-        (layer is CoverageLayer || isBitmap(layer.contents)) && (layer.mask.map(bitmapsOnly) ?? true)
+        (layer is DrawnContents || isBitmap(layer.contents)) && (layer.mask.map(bitmapsOnly) ?? true)
     }
 
     /// Whether `layer`, its mask and all they hold have no contents but bitmaps
@@ -1385,6 +1395,9 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
 
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration, animator: UIContextMenuInteractionAnimating?) {
         track(animator)
+        // Its lift's fill loan goes as the return is done, should UIKit hold the configuration longer
+        let returned = { objc_setAssociatedObject(configuration, &Self.fillLoanKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
+        if let animator { animator.addCompletion(returned) } else { returned() }
         // Its lift answers UIKit's return until the end's animation completes
         if let lift = lift(for: configuration) {
             let key = ObjectIdentifier(configuration)

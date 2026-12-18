@@ -908,7 +908,23 @@ impl Backend for Gpu {
             return;
         }
         let a = self.affine(ts) * Affine::translate((origin.0 as f64, origin.1 as f64));
-        for run in text.glyph_runs(paragraph, palette) {
+        // A retained row can replay elsewhere. Only cull glyphs drawn directly
+        // into this frame, before Vello expands their outlines into the scene.
+        let clip = self.rows.capture.is_empty().then(|| {
+            let scale = self.scale;
+            let transform = Transform::from_scale(scale, scale)
+                .pre_concat(ts)
+                .pre_scale(1. / scale, 1. / scale);
+            (transform, [0., 0., self.width * scale, self.height * scale])
+        });
+        for run in text.clipped_glyph_runs(
+            paragraph,
+            palette,
+            origin,
+            self.scale,
+            clip,
+            |g, baseline| (g.x, baseline + g.y),
+        ) {
             if run.paint.color[3] == 0 {
                 continue;
             }
@@ -1101,6 +1117,66 @@ impl Backend for Gpu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scrolled_text_matches_a_complete_row_without_encoding_the_whole_field() {
+        let Some(mut gpu) = crate::test_device(Gpu::new()) else {
+            return;
+        };
+        let mut text = crate::text::fixtures::engine();
+        let palette = [RunPaint {
+            color: [0, 0, 0, 255],
+            source: 1,
+        }];
+        for (value, width) in [
+            ("abc אבג é W ".repeat(800), None),
+            ("abc אבג é W\n".repeat(800), Some(200.)),
+        ] {
+            let spec = crate::paint::text_spec(&Default::default(), &value);
+            let paragraph = text.paragraph(&spec, width);
+            let mut draw = |origin, keep| {
+                gpu.begin(200., 64., 1.25);
+                if keep {
+                    gpu.record_row(1, (0., 0.));
+                }
+                gpu.text(
+                    &mut text,
+                    &paragraph,
+                    &palette,
+                    origin,
+                    Transform::identity(),
+                );
+                if keep {
+                    let row = gpu.keep_row();
+                    gpu.draw_row(row, (0., 0.));
+                }
+                let count = gpu.scene.encoding().resources.glyphs.len();
+                (count, gpu.finish().unwrap())
+            };
+            for offset in [0., 0.5, 1.] {
+                let origin = if width.is_some() {
+                    (3., 0.25 - (paragraph.height - 64.) * offset)
+                } else {
+                    (0.25 - (paragraph.width - 200.) * offset, 5.)
+                };
+                let (full, expected) = draw(origin, true);
+                let (visible, actual) = draw(origin, false);
+                assert!(
+                    visible > 0 && visible < full / 10,
+                    "encoded {visible}/{full} glyphs"
+                );
+                assert!(actual.pixels().iter().any(|p| p.red() < 200));
+                assert!(
+                    actual
+                        .data()
+                        .iter()
+                        .zip(expected.data())
+                        .all(|(a, b)| a.abs_diff(*b) <= 1),
+                    "pixels differ at {origin:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn weak_adapter_limits_preserve_vello_compute_or_name_the_missing_capacity() {

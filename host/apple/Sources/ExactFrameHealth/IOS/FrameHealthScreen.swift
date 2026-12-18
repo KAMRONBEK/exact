@@ -28,9 +28,6 @@ final class FrameHealthScreen {
     let health = FrameHealth(policy: .always, source: FrameHealth.screenSource)
     /// The card's charts, which take each frame and each long spell
     weak var chart: FrameHealthChart?
-    /// Runs in each update after its `CADisplayLink` callbacks, where an animation makes its changes, and before UIKit
-    /// lays out, draws and commits them, so what the card changes goes out with the app's frame
-    var willDraw: (() -> Void)?
     /// The app session's workload flags (`FrameHealth.workload`), which each frame records as its update is scheduled
     var workload: (() -> UInt64)?
     /// A diagnostic recorder consumes numeric boundaries without a card or a frame-rate request; `card` is the seconds of
@@ -60,10 +57,10 @@ final class FrameHealthScreen {
         var committed: (at: Double, phases: Double, layouts: Int, card: Double)?
     }
     private var update: Update?
+    /// The latest card refresh requested during a measured update, released on the run loop after its recorded end
+    private var pendingPresentation: (() -> Void)?
     /// When the main thread began waiting, zero while it works
     private var slept = 0.0
-    /// When UIKit expects the newest frame on screen
-    private var newest = 0.0
     /// When the main thread last woke, zero while it waits
     private var woke = 0.0
     /// Seconds of this spell the card worked on its own, which are not the app's work
@@ -72,9 +69,6 @@ final class FrameHealthScreen {
     private var cardDepth = 0
     private var main = MainThread()
 
-    /// Seconds, one chart column: the app draws while its newest frame is due on screen within this long of now
-    static let idle = 0.1
-
     /// Observe `scene`, from a new generation; before iOS 18, nothing.
     func start(_ scene: UIWindowScene) {
         guard #available(iOS 18.0, *), !running, health.enabled else { return }
@@ -82,7 +76,7 @@ final class FrameHealthScreen {
         self.scene = scene
         refresh = 1 / Double(max(1, scene.screen.maximumFramesPerSecond))
         health.reset()
-        (update, newest, cardTime, slept, main) = (nil, 0, 0, 0, MainThread())
+        (update, cardTime, slept, main) = (nil, 0, 0, MainThread())
         woke = CACurrentMediaTime()
         // A late frame's work is split between Exact's host phases, the card and the rest
         HostPhases.shared.hold(true)
@@ -90,7 +84,6 @@ final class FrameHealthScreen {
         link.addAction(to: .afterUpdateScheduled) { [weak self] _, info in
             self?.scheduled(presented: info.estimatedPresentationTime, deadline: info.completionDeadlineTime)
         }
-        link.addAction(to: .afterCADisplayLinkDispatch) { [weak self] _, _ in self?.willDraw?() }
         for phase in [UIUpdateActionPhase.beforeCATransactionCommit, .beforeLowLatencyCATransactionCommit] {
             link.addAction(to: phase) { [weak self] _, _ in self?.update?.beforeCommit = CACurrentMediaTime() }
         }
@@ -119,6 +112,7 @@ final class FrameHealthScreen {
         for observer in observers { CFRunLoopObserverInvalidate(observer) }
         observers = []
         update = nil
+        pendingPresentation = nil
         health.stop()
         HostPhases.shared.hold(false)
     }
@@ -127,12 +121,21 @@ final class FrameHealthScreen {
 
     func clear() {
         health.clear()
-        (update, newest, cardTime, slept, main) = (nil, 0, 0, 0, MainThread())
+        (update, pendingPresentation, cardTime, slept, main) = (nil, nil, 0, 0, MainThread())
         woke = CACurrentMediaTime()
     }
 
-    /// Whether the app draws now: its newest frame is due on screen within a tenth of a second of now.
-    var drawing: Bool { running && newest > 0 && CACurrentMediaTime() - newest < Self.idle }
+    /// Present the latest card state between updates. A newer refresh supersedes an older one.
+    func presentBetweenUpdates(_ present: @escaping () -> Void) {
+        pendingPresentation = present
+        presentWaiting()
+    }
+
+    private func presentWaiting() {
+        guard update == nil, let present = pendingPresentation else { return }
+        pendingPresentation = nil
+        present()
+    }
 
     /// Do the card's own work, whose time is then no part of the main thread's work the card gives, so the card
     /// cannot plot itself or keep its charts moving with it, while app work in the same spell still counts.
@@ -191,8 +194,11 @@ final class FrameHealthScreen {
             flags: health.captureID == 0 ? 0 : health.environmentFlags | update.flags)
         completedUpdate?(update.start, start, update.deadline, update.beforeCommit, finished, update.waited, end.card)
         chart?.screenFrame(at: presented, work: finished - start, budget: update.deadline - start)
-        newest = max(newest, presented)
         health.maintain(at: now)
+        if pendingPresentation != nil {
+            // Open the card's transaction on the run loop, outside the phase that ends measurement
+            RunLoop.main.perform(inModes: [.common]) { [weak self] in self?.presentWaiting() }
+        }
     }
 
     /// What asked for an update as it was scheduled: the app session's `workload`, and, from bit 40, each of Exact's

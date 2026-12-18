@@ -1,6 +1,6 @@
 // Declared `aria-keyshortcuts` matching, layer selection, and WAI-ARIA radio-group keyboard handling for input-glue.js.
 // Tree-shaken when `SHORTCUTS` or `RADIO_GROUPS` is rewritten false on the JS target (left-out.test.mjs).
-import { clickFromInput, inertAncestor, knowsPopoverOpen, menuRowFocusable, openLayers, openPopover, shortcutKeyboard, viewChildren, viewParent } from "./navigation.js";
+import { clickFromInput, inertAncestor, live, knowsPopoverOpen, menuRowFocusable, openLayers, openPopover, shortcutKeyboard, viewChildren, viewParent } from "./navigation.js";
 
 const shortcutKeys = /* @__PURE__ */ new Set([
   "Enter", "Tab", "Escape", "Backspace", "Delete", "Insert",
@@ -164,7 +164,7 @@ export function replayShortcuts(keys, root, inertAncestor, backButton) {
  * checked eligible radio or else its first eligible one on entry, set as Tab goes down, before the browser moves the
  * focus; and the arrows move the choice, to the next or previous radio, wrapping and past
  * disabled ones (Left and Right mirrored right to left), focused and pressed. */
-const radiosOf = group => viewChildren(group).filter(el => el.getAttribute?.("role") === "radio");
+export const radiosOf = group => viewChildren(group).filter(el => el.getAttribute?.("role") === "radio");
 // Eligible as LLP 1166.000 D1 has it; the box test stands where a browser has no `checkVisibility`.
 export const radioUsable = el => !el.disabled && !el.matches?.(":disabled") && el.getAttribute("aria-disabled") !== "true" && !el.closest("[inert]")
   && el.checkVisibility?.({ visibilityProperty: true }) !== false && el.getClientRects().length > 0;
@@ -182,10 +182,14 @@ export function radioStops(root) {
     rove(all, all.includes(at) ? at : live.find(r => r.getAttribute("aria-checked") === "true") ?? live[0]);
   }
 }
+export function radioGroup(el) {
+  const parent = el?.getAttribute?.("role") === "radio" && viewParent(el);
+  return parent?.getAttribute?.("role") === "radiogroup" ? parent : null;
+}
 /** An arrow on a radio group's radio moves its choice; whether it did. */
 export function radioArrow(root, event) {
-  const el = event.target, group = viewParent(el);
-  if (el?.getAttribute?.("role") !== "radio" || group?.getAttribute?.("role") !== "radiogroup" || !root.contains(group)) return false;
+  const el = event.target, group = radioGroup(el);
+  if (!group || !root.contains(group)) return false;
   const rtl = getComputedStyle(group).direction === "rtl";
   const step = { ArrowDown: 1, ArrowUp: -1, ArrowRight: rtl ? -1 : 1, ArrowLeft: rtl ? 1 : -1 }[event.key];
   if (!step) return false;
@@ -194,6 +198,48 @@ export function radioArrow(root, event) {
   const next = live[(live.indexOf(el) + step + live.length) % live.length];
   if (next !== el) { rove(all, next); next.focus(); clickFromInput(next, event.isTrusted); }
   return true;
+}
+
+/** LLP 1166.000 D6, as Kernel::role_recovery_order and role_recover. A disappearing
+ * member can no longer tell us its neighbours. Keep the order across this update
+ * only, and check the surviving group and members again after host commands. */
+export function removalRecovery(root, groupOf) {
+  let intent = 0, watchedId;
+  // A focus handler can commit again, even leaving the body focused by the
+  // time the outer commit resumes. An explicit blur of the removed node wins too.
+  // A target can blur itself during focus, before the browser delivers focusin.
+  document.addEventListener("focus", () => intent++, true);
+  return {
+    focusIntent(name, args) {
+      if (name === "focus" || (name === "blur" && (args?.[0] == null || args[0] === watchedId))) intent++;
+    },
+    watchRemoval() {
+      const from = document.activeElement;
+      if (!root.contains(from)) return;
+      const [group, members] = groupOf(from);
+      if (!group || !root.contains(group) || !live(from)) return;
+      const role = group.getAttribute("role"), all = members(group), at = all.indexOf(from);
+      if (at < 0) return;
+      const eligible = el => live(el) && radioUsable(el);
+      const order = all.slice(at + 1).concat(all.slice(0, at).reverse()).filter(eligible);
+      if (!order.length) return;
+      const before = intent;
+      watchedId = from.id;
+      return () => {
+        if (before !== intent || (root.contains(from) && live(from))) return;
+        if (document.activeElement !== document.body && document.activeElement !== from) return;
+        if (!root.contains(group) || group.getAttribute("role") !== role || !live(group)) return;
+        const { modal } = openLayers();
+        if (modal && !modal.contains(group)) return;
+        const current = new Set(members(group));
+        for (const el of order) {
+          if (!current.has(el) || !eligible(el) || !menuRowFocusable(el)) continue;
+          el.focus();
+          if (before !== intent || document.activeElement !== document.body) break;
+        }
+      };
+    },
+  };
 }
 
 const MENUS = '[role="menu"], [data-exact-chooser]';

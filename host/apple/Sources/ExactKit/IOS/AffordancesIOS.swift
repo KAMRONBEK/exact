@@ -136,8 +136,7 @@ enum NumeralRoll {
         let last = objc_getAssociatedObject(ink, &key) as? String
         node.textMore.hasNumeralRoll = true
         objc_setAssociatedObject(ink, &key, text, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        let ready = (ink as? CoverageLayer).map(\.hasDisplayedCoverage) ?? (ink.contents != nil)
-        guard let last, last != text, ready, !UIAccessibility.isReduceMotionEnabled else { return nil }
+        guard let last, last != text, ink.contents != nil, !UIAccessibility.isReduceMotionEnabled else { return nil }
         let roll = CATransition()
         roll.type = .push
         let down = mode == "numeric-countdown" || leadingNumber(text) < leadingNumber(last)

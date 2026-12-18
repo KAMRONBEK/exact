@@ -832,25 +832,36 @@ extension NodeView {
             drewFallbackText = false
             setNeedsDisplay()
         }
-        if (coverage != nil) != (textRasterLayer is CoverageLayer), let old = textRasterLayer {
-            old.dropTextCast()
-            (old as? CoverageLayer)?.clear()
-            old.removeFromSuperlayer()
+        let previousInk = textRasterLayer
+        let changesFormat = (coverage != nil) != (previousInk is CoverageLayer)
+        let reusableInk = changesFormat ? nil : previousInk
+        // Place reusable ink first because it can create the resizing box
+        if let reusableInk { hostText(reusableInk) }
+        let sameWords = textBoxLayer?.isResizingOrDissolving == true && shownSpec.map { $0.sameWords(as: key.spec) } == true
+        let outgoingInk: CoverageLayer?
+        if sameWords, let shownCoverage = previousInk as? CoverageLayer,
+           textBoxLayer?.canDissolveFromInk(shownCoverage) == true {
+            outgoingInk = shownCoverage
+        } else {
+            outgoingInk = nil
+        }
+        if changesFormat, let previousInk, outgoingInk == nil {
+            previousInk.dropTextCast()
+            (previousInk as? CoverageLayer)?.clear()
+            previousInk.removeFromSuperlayer()
             textRasterLayer = nil
-            if coverage != nil, textBoxLayer != nil, (style["content_transition"]?.string ?? "none") == "none" {
+            if coverage != nil, let box = textBoxLayer, !box.isResizingOrDissolving,
+               (style["content_transition"]?.string ?? "none") == "none" {
                 removeTextBox()
             }
         }
-        let createdInk = textRasterLayer == nil
         let ink: CALayer
-        let coverageLayer: CoverageLayer?
-        if coverage != nil {
-            let layer = (textRasterLayer as? CoverageLayer) ?? CoverageLayer()
-            coverageLayer = layer; ink = layer
+        if let reusableInk, outgoingInk == nil {
+            ink = reusableInk
         } else {
-            coverageLayer = nil; ink = textRasterLayer ?? InkLayer()
+            ink = coverage != nil ? CoverageLayer() : InkLayer()
+            hostText(ink)
         }
-        hostText(ink)
         // `placeTextRaster` places bare ink and updates the clip for a boxed
         // raster. A boxed raster's local frame changes with its ink and cast.
         let needsFrame = textBoxLayer != nil && ink.frame != result.frame
@@ -863,18 +874,17 @@ extension NodeView {
         }
         let hadShadow = ink.shadowOpacity != 0
         let layerShadow = key.spec.hdrShadow == nil ? key.spec.shadow : nil
-        let hasLayerShadow = layerShadow.map(TextEngine.isShadow) == true
         let roll = NumeralRoll.roll(ink, node: self)
         let publishInk = {
-            if let coverage, let coverageLayer {
-                coverageLayer.show(coverage, scale: key.scale, painted: hasLayerShadow || self.hasContentTransition)
+            if let coverage, let ink = ink as? CoverageLayer {
+                ink.show(coverage)
             } else if case .pixels(let pixels) = result.content { ink.contents = pixels }
         }
         if Presenter.animationMayBeOpen { UIView.performWithoutAnimation(publishInk) } else { publishInk() }
         if hadShadow || layerShadow != nil { TextShadowLayer.apply(layerShadow, to: ink) }
         let hadCast = ink.textCast != nil
         let limit = style["dynamic_range_limit"]?.string
-        if createdInk || result.headroom > 0 || specs?.hasStoredTextHeadroom == true || hadShadow || ink.shadowOpacity != 0 || hadCast || limit != nil {
+        if reusableInk == nil || outgoingInk != nil || result.headroom > 0 || specs?.hasStoredTextHeadroom == true || hadShadow || ink.shadowOpacity != 0 || hadCast || limit != nil {
             ink.applyTextRange(headroom: result.headroom, limit: limit, skipZeroKVC: specs?.hasStoredTextHeadroom != true)
             if result.headroom > 0 || specs?.hasStoredTextHeadroom == true { textMore.hasStoredTextHeadroom = result.headroom > 0 }
         }
@@ -885,7 +895,7 @@ extension NodeView {
         // After the box is placed, so that a resize this paint starts is on it.
         // A numeral roll still running is the change shown, not a fade.
         let rolling = ink.animation(forKey: kCATransition) != nil
-        textBoxLayer?.showNewPixels(sameWords: !rolling && shownSpec.map { $0.sameWords(as: key.spec) } == true)
+        textBoxLayer?.showNewPixels(sameWords: !rolling && sameWords, outgoingInk: outgoingInk)
         presenter?.boxFilters?.changed(self)
         switch result.content {
         case .pixels(let pixels):
@@ -940,8 +950,9 @@ extension NodeView {
             ink.applyTextRange(headroom: 0, limit: nil, skipZeroKVC: specs?.hasStoredTextHeadroom != true)
             specs?.hasStoredTextHeadroom = false
         }
+        // A context menu's cutout does not pass to the paragraph that takes the layer
+        if ink.mask != nil { ink.mask = nil }
         if let coverageLayer {
-            if coverageLayer.hasExternalMask { coverageLayer.clearExternalMask() }
             if let presenter, presenter.applying {
                 coverageLayer.needsDeferredClear = true
                 presenter.pool.notePendingClear(coverageLayer)
@@ -962,8 +973,7 @@ extension NodeView {
 
     /// Single-colour pixels mount as a bare `CoverageLayer` directly on this view's
     /// layer with no child `UIView` (LLP 1171 D7, expo/exact#3312). Multi-colour
-    /// pixels, a numeral roll, UIKit resize and vibrancy need a text box. Its inner
-    /// layer clips the ink and cast together during a resize.
+    /// pixels, a numeral roll, UIKit resize and vibrancy need a text box.
     func hostText(_ ink: CALayer) {
         // A box made here, a vibrancy view's too, takes its place at once.
         let made = textBoxLayer == nil
@@ -984,15 +994,13 @@ extension NodeView {
         if made { CATransaction.begin(); CATransaction.setDisableActions(true) }
         defer { if made { CATransaction.commit() } }
         let box = textBoxLayer ?? makeTextBox()
-        if let inks = box.inks, ink.superlayer !== inks { inks.addSublayer(ink) }
+        if let paint = box.paintLayer, ink.superlayer !== paint { paint.addSublayer(ink) }
         textRasterLayer = ink
         if box.superlayer == nil, syncVibrancy() == nil { mountTextBox() }
         placeTextRaster()
     }
 
-    /// The box, placed and sized as the paragraph's content box, moving and
-    /// resizing in UIKit's animation (`BoxPartLayer`). The lines layer clips
-    /// the ink and cast together during a resize.
+    /// The paragraph's content box follows UIKit's position and size animations (`BoxPartLayer`).
     private func makeTextBox() -> TextBoxLayer {
         let view = TextBoxView(), box = view.box
         textMore.rasterView = view
@@ -1024,7 +1032,7 @@ extension NodeView {
             box.position = specs.placedAt
             box.bounds = CGRect(origin: .zero, size: specs.placedSize)
             box.placeLines(around: specs.rasterReach, paintedFor: specs.paintedSize)
-            specs.rasterView?.inks.addSublayer(ink)
+            box.paintLayer?.addSublayer(ink)
             ink.frame = specs.inkFrame
             if let cast {
                 ink.superlayer?.insertSublayer(cast, below: ink)

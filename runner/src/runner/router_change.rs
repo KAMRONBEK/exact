@@ -12,7 +12,7 @@ pub struct LaunchedEntry {
     pub tab: String,
     /// Visit ids beneath `id` in `tab`, root first.
     pub beneath: Vec<u64>,
-    /// Canonical URLs (without fragment) matching `beneath`, root first.
+    /// Whole locations, including fragments, matching `beneath`, root first.
     pub under: Vec<String>,
 }
 
@@ -42,7 +42,7 @@ pub struct RouterChange {
     pub activation: u64,
     /// Removed ids, in the old value's tab/stack order.
     pub removed: Vec<u64>,
-    /// Every retained visit's canonical location, in tab/stack order.
+    /// Every retained visit's whole location, including its fragment, in tab/stack order.
     pub visits: Vec<(u64, String)>,
     /// Each tab's root visit, in tab order: a tab switch from a step in one.
     pub roots: Vec<u64>,
@@ -116,10 +116,7 @@ impl RouterChange {
 /// Visit `id` in `r`, at its whole location: [`RouterChange::previous`].
 pub(super) fn previous(r: &exact_route::Router, id: Option<u64>) -> Option<(u64, String)> {
     let e = (r.tabs.iter().flat_map(|t| &t.stack)).find(|e| Some(e.id) == id)?;
-    Some(match e.fragment.as_str() {
-        "" => (e.id, e.url.clone()),
-        f => (e.id, format!("{}#{f}", e.url)),
-    })
+    Some((e.id, e.location()))
 }
 
 /// Each tab's root visit, in tab order: [`RouterChange::roots`].

@@ -56,7 +56,7 @@ mod doc_watch;
 pub mod documents;
 pub mod executor;
 /// The frame-health reducer, shared with the Android host (LLP 1079.000 §5.1).
-pub use exact_runner::{frame_health, frame_health_exports};
+pub use exact_runner::{frame_health, frame_health_exports, HostedSource};
 pub mod geometry;
 pub mod gradient;
 pub mod host;

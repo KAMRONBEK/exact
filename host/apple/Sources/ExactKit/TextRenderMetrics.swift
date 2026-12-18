@@ -6,7 +6,7 @@ import QuartzCore
 package final class TextRenderMetrics {
     package static let shared = TextRenderMetrics()
     enum Kind: Int, CaseIterable {
-        case coveragePaint, prepareGlyphs, preparePixels, prepareFailed, publishSingleColor, publishPixels, workerWait, prepareCoverage
+        case coveragePaint, prepareGlyphs, preparePixels, prepareFailed, publishSingleColor, publishPixels, workerWait, prepareCoverage, capturePaint
     }
     struct Stamp { let capture: UInt64; let start: Double }
     struct Event {
@@ -70,7 +70,7 @@ package final class TextRenderMetrics {
         lock.unlock()
         return ["capacity": capacity, "written": count, "overwritten": max(0, count - capacity),
             "columns": ["start_us", "end_us", "kind", "node", "main_thread", "width_px", "height_px", "image_bytes", "detail"],
-            "kinds": ["coveragePaint", "prepareGlyphs", "preparePixels", "prepareFailed", "publishSingleColor", "publishPixels", "workerWait", "prepareCoverage"],
+            "kinds": ["coveragePaint", "prepareGlyphs", "preparePixels", "prepareFailed", "publishSingleColor", "publishPixels", "workerWait", "prepareCoverage", "capturePaint"],
             "rows": kept.map { e -> [Any] in
                 [Int(((e.start - origin) * 1e6).rounded()), Int(((e.end - origin) * 1e6).rounded()), e.kind.rawValue,
                  e.node, e.main, e.width, e.height, e.bytes, e.detail]

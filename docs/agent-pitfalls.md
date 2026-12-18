@@ -111,6 +111,14 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
 
   (Web split metadata fixtures, `lower-zero-size`, 2026-10-14.)
 
+- **A Mac menu command can leave a focus ring behind a page.** `-exact-menu="about"`
+  adds a menu item and keeps the page button. For a Mac-only command, use
+  `aria-label` for the title and `tabindex=-1` to skip the button when tabbing.
+  Give the empty button one pixel in each dimension to pass the first-frame
+  size check. Absolute positioning keeps it out of flow and `pointer-events="none"`
+  passes clicks through. See the
+  [binary updates recipe](recipes/mac-binary-updates.md).
+
 - **`bake-zero-size` skips a zero-area button that no person can reach at the first frame:**
   a button is exempt if it or an ancestor is `display="none"`, a closed `dialog`, or `inert`,
   or if its computed `visibility` is not `visible` (`aria-hidden`, `pointer-events="none"`, and
@@ -772,14 +780,14 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   first op, or `prefer prefers-color-scheme dark` before a test's first
   observation. A later `prefer prefers-color-scheme light` switches back.
   (LLP 1116.002 D1.)
-- **A card is white on a white page in light mode.** Cause:
-  `-exact-secondary-grouped-background` (white in light) on a plain page (white), as
-  start-here once suggested; two round-5 apps' cards vanished so. Fix: surfaces in
-  pairs. A card on a plain page is `-exact-secondary-background` (light grey, dark
-  grey); on a `-exact-grouped-background` page (light grey, black) it is
-  `-exact-secondary-grouped-background` (white, dark grey); a surface inside a card is
-  the tertiary role of its pair (`-exact-tertiary-background`,
-  `-exact-tertiary-grouped-background`). (LLP 1116.003 D3.3.)
+- **A card disappears on a white page.** In light mode on iOS and the web,
+  `-exact-secondary-grouped-background` is white. Use `-exact-secondary-background`
+  on a plain page and `-exact-secondary-grouped-background` on a
+  `-exact-grouped-background` page. For a surface inside the card, use the
+  matching `-exact-tertiary-background` or `-exact-tertiary-grouped-background`.
+  On the Mac, both card roles use AppKit's under-page grey. For a lighter inset
+  surface, set the card's `background-color` to a custom token with light and
+  dark variants. (LLP 1116.003 D3.3.)
 - **The agent's screenshots and tree don't show the native bars.** Under
   `scripts/agent.mjs` the navigation bar, tab bar, `UIMenu`s and header search are
   not presented; the authored header, tablist and popover paint instead, by default.
@@ -1601,6 +1609,17 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   enabled and non-inert (`kernel/src/motion.rs`). The compiler warns with
   `lower-height-drag-ineligible` when it can prove a requirement fails, naming
   the element and repair. Computed values remain runtime checks.
+- **A sheet's drag never starts from its buttons or its search field.** On
+  iOS and Android, a `press` handler, a text field or a textarea between the
+  touch and a `heightDragFor` handle keeps the touch: the finger taps or edits,
+  and the sheet stays where it is (LLP 1057.001 rule 3). A handle that is itself a
+  vertical `list` or `scroll` is the exception: a drag that starts on one of its
+  pressable rows moves the sheet, and a tap still presses the row. A field inside
+  it still keeps the touch. So a sheet whose handle is a header of buttons and a
+  search field moves only from the header's bare parts. Give the header a part
+  with nothing to press, such as a grabber strip or a summary line, or make the
+  sheet's list the handle ([a list inside a draggable
+  sheet](contract-for-agents.md#a-list-inside-a-draggable-sheet-on-ios)).
 - **A `transformDragFor` handle does nothing.** The binding resolves only for a
   strict shape (`kernel/src/transform.rs`). The compiler warns with
   `lower-transform-drag-ineligible` when it can prove a target, clip or path
@@ -1614,6 +1633,21 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   ancestor must be displayed, enabled and non-inert; all except the target must
   be untransformed. (Signal Clone, build 11: the photo viewer lacked
   `overflow="hidden"` and `box-sizing`.)
+- **iOS: nothing inside a clipped blur material drags.** A blur
+  `backgroundMaterial` (any but `glass` and `glass-clear`) on a box that clips
+  both axes (`overflow="hidden"` or `clip`) holds the box's children in its
+  `UIVisualEffectView`, which takes no input of its own. Taps still reach the
+  children, but every drag that checks its ancestors refuses there: a
+  `heightDragFor` or `transformDragFor` handle, `pan`, a swipe, `reorderFor` and
+  a pinch (`SwipeInput.allows`). A rounded, blurred sheet that clips its
+  content then drags on Android and never on iOS. Clip with the sheet and blur a
+  layer under its content:
+
+  ```contract
+  column id="sheet" height=px box-sizing="border-box" border-radius=24 overflow="hidden"
+    box position="absolute" inset=0 backgroundMaterial="regular" pointer-events="none" aria-hidden=true
+    list heightDragFor="sheet" heightrelease=snap flex=1 min-height=0
+  ```
 
 - **A field normalized while the person types fights the typing.** A `task … when
   people != "${count}"` (or a timer, or an `input` action) that rewrites an
@@ -1777,6 +1811,15 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   (Authoring bench, LLP 1087, t2-todo on iOS: about 20 minutes, 2026-10-05.)
 
 ## Driving and testing
+
+- **Timings from an x86_64 Android emulator measure ARM translation.**
+  `bun exact.mjs android` builds for `arm64-v8a` only. An x86_64 emulator image
+  that translates ARM (the Google APIs images do) installs and runs that APK, so
+  the app looks right, but its native code runs translated: frame times and
+  `adb shell dumpsys gfxinfo` there say little about a phone. Before measuring
+  on one, build for its ABI: `bun exact.mjs android --abis x86_64`, or
+  `--abis arm64-v8a,x86_64` for an APK that serves both.
+  `adb shell getprop ro.product.cpu.abi` names the device's ABI.
 
 - **A screen works under `clock data` but, on a device, reads one resource's
   placeholder after another has answered.** Sources answer in no fixed order,

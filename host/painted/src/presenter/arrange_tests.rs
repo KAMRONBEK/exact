@@ -1482,9 +1482,6 @@ fn reorder_ghost_paints_above_open_dialog_surface() {
     );
 }
 
-/// Android sends a batch's points before its last to `record_pan_sample`. A
-/// reorder's drop spring reads the velocity of every point it moved
-/// through, so it refuses them and takes each as a move.
 #[test]
 fn a_reorder_takes_each_batched_point_as_a_move() {
     let velocity = |batched: bool| {

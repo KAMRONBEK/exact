@@ -952,6 +952,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false, recor
     }),
     { unrun: () => withEvent(null, null, () => unrun('its tree update never ran')) },
   );
+  let recover;
   // the tree update; inside a view transition when it may hand on a shared element's name (LLP 1013.000 D7)
   const update = () => {
     if (Poisoned) {
@@ -959,12 +960,14 @@ export function commit(f, what = 'commit', finished, presenceSnap = false, recor
       return false;
     }
     for (const f of Before) f();
+    // Only a region or list update can remove a focused member. Share the scan with presence.
+    const regions = (Pres || Input?.watchRemoval) && Queue.some(n => !n.gone && (n.$r || n.$listRows));
+    if (regions) recover = Input?.watchRemoval?.();
     // presence measures what it tracks, and what may gain the row, before the tree changes (LLP 1063); when the flush
     // will run no effect it writes nothing, and presence measures nothing (`still`)
     if (Pres) {
       const ops = Probes?.gains() ?? [], still = !due();
-      const regions = !still && Queue.some(n => !n.gone && (n.$r || n.$listRows));
-      Pres.before({ ops, still, presenceSnap }, Views, regions ? Probes?.departures?.() : undefined);
+      Pres.before({ ops, still, presenceSnap }, Views, !still && regions ? Probes?.departures?.() : undefined);
     }
     const prevActions = globalThis.__exactCommitTraps !== false ? UpdateActions : null;
     if (globalThis.__exactCommitTraps !== false) UpdateActions = attempt.actions ?? null;
@@ -1046,6 +1049,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false, recor
     if (!Booting) {
       autofocus();
       Input?.arrive();
+      recover?.();
     }
     Sched?.scan(true, Sched?.changed(queued) ?? changed); // a free queue's waiting send is due (LLP 1092 D3)
     // The next answer can be synchronous. Dispatch this answer's storage
@@ -1240,11 +1244,23 @@ export function act(fn, types, skip = 0, names, name) {
   };
   return a;
 }
-/** The emitter registers actions in table order. */
-export function namedActions(table) {
+/** The emitter registers actions in table order, skipping the `!` of one it dropped; one declared outside the entry
+ * (a lazy module's) names its `row`, which the order then skips, and is marked `^` so the order skips it before then. A release build's bodies carry no trap label: one
+ * marked `*` is labelled here by `label` (budget.js `$E`), a component's (`#`) by its row in place of its owner
+ * (actions.rs). */
+export function namedActions(table, label) {
   const names = table.split(' ');
   let i = 0;
-  return (fn, types, skip, labels) => act(fn, types, skip, labels, names[i++]);
+  return (fn, types, skip, labels, row) => {
+    if (row === undefined) while (i < names.length && (names[i] === '!' || names[i][0] === '^')) i++;
+    const k = row ?? i++;
+    if (!(k < names.length) || names[k] === '!') throw new Error(`namedActions: row ${k} is ${k < names.length ? 'taken' : 'past the table'}`);
+    const [, name, owned, trapping] = /^\^?([^#*]*)(#?)(\*?)$/.exec(names[k]);
+    names[k] = '!';
+    const said = `action ${JSON.stringify(owned ? name + '#' + k : name)}`;
+    const body = trapping ? (...a) => { try { fn(...a); } catch (x) { label(x, said, 0); } } : fn;
+    return act(body, types, skip, labels, name);
+  };
 }
 const STORE_WRITES = true;
 const LISTS = true, SCROLL_COMMANDS = true, FULLSCREEN_COMMAND = true;
@@ -1315,6 +1331,7 @@ function command(name, args, from) {
   if (Sounds.own.has(name)) return;
   if (Origin.refused?.(name, cause, args)) return;
   if (!f) { say(`refused: ${name} is not a command this runtime carries`); return; }
+  Input?.focusIntent?.(name, args);
   Hooks.adoptCommand?.(name, args);
   Origin.as(cause, () => (f.cause ? f(cause, ...args) : f.origin ? f(cause.origin, ...args) : f(...args)));
 }

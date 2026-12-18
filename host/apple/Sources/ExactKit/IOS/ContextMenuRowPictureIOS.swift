@@ -127,7 +127,7 @@ extension ContextMenuHost {
     func reapAbandoned(_ owner: Open) {
         guard open === owner, isOwnerAbandoned(owner) else { return }
         open = nil
-        let hadArtifacts = owner.toggled || owner.preview != nil || owner.runPreview != nil || owner.hiddenInk != nil
+        let hadArtifacts = owner.toggled || owner.preview != nil || owner.runPreview != nil || owner.hiddenRun != nil
         restore(owner, markSyncOwed: hadArtifacts)
     }
 

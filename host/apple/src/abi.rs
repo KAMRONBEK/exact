@@ -57,6 +57,8 @@ pub struct Bridge<D: DataSource> {
     /// The session's wake, which an archive with no executor calls itself.
     wake: Option<(crate::executor::WakeFn, *mut c_void)>,
     no_io_waker: Option<without_io::NoIoWaker>,
+    /// A guest app's runtime, whose requests go to its page as calls of the capabilities it was passed
+    guest: bool,
     launch: Option<String>,
     /// The manifest's `start_url` (`set_launch_location`): where a boot opens
     /// when no link or window gave a location and the routes' `launch=`
@@ -139,6 +141,7 @@ impl<D: DataSource> Bridge<D> {
             parked: std::collections::BTreeMap::new(),
             wake: None,
             no_io_waker: None,
+            guest: false,
             launch: None,
             start: None,
             start_on_frame: false,
@@ -284,12 +287,13 @@ impl<D: DataSource> Bridge<D> {
             parked,
             wake,
             links,
+            guest,
             ..
         } = self;
         // A widget's entry starts its own executor when the archive links
         // I/O (`entry_timeline`): only an archive without I/O refuses.
         if let (Some(h), None) = (host.as_mut(), links.io) {
-            Self::emit_without_io(h, *wake, s);
+            Self::emit_without_io(h, *wake, s, *guest);
         }
         if let (Some(h), Some(x)) = (host.as_mut(), executor.as_deref()) {
             if !h.runner_mut().intersect_due().is_empty() {
@@ -415,6 +419,7 @@ impl<D: DataSource> Bridge<D> {
                 let captured = host.turn.canvas.expect("linked").captured;
                 captured(host, ticket, &body, self.links.io.map(|io| io.write_file))
             }
+            9 if self.guest => guest::capability_response(&body),
             2..=4 => Outcome::Failed {
                 kind: match kind {
                     2 => FailureKind::Refused,
@@ -645,7 +650,7 @@ impl<D: DataSource> Bridge<D> {
             .checked_add(receipt_len)
             .and_then(|n| n.checked_add(module_len));
         if total != Some(self.input.len())
-            || plan_len > 32 * 1024 * 1024
+            || plan_len > 64 * 1024 * 1024
             || receipt_len > 1024 * 1024
             || module_len > 32 * 1024 * 1024
         {
@@ -1435,6 +1440,7 @@ pub type Cell<D> = RefCell<Bridge<D>>;
 
 mod answers;
 mod boot;
+mod guest;
 pub use boot::asset_root_from_bytes;
 mod canvas_performance;
 use boot::PreparedHost;

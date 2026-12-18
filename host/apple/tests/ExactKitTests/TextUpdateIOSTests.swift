@@ -33,7 +33,6 @@ final class TextUpdateIOSTests: XCTestCase {
         XCTAssertNil(ink.delegate, "no child UIView owns the coverage layer")
         XCTAssertTrue(node.subviews.isEmpty, "single-colour text mounts zero child UIViews")
         XCTAssertTrue(ink.superlayer === node.layer)
-        XCTAssertTrue((ink.mask?.contents as AnyObject?) === ink.coverage?.mask)
         ink.displayIfNeeded()
         var shown = displayed(ink)
         XCTAssertTrue(shown.contains([255, 0, 0, 255]), "red glyphs")

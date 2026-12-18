@@ -11,7 +11,7 @@ export { webHostFiles } from '../host/web-js/glue.mjs';
 import { appLock, buildScriptOutput, cargoLockPaths, compilerPaths, unitDepInfo, lockReadingUnits, cargoBakeInputs, cargoLibraryTarget, bakeSourceInputs, pendingSourceInputs, inputProducts, inputHashes, sourcePath, packageDirectories, directoryInputNames, buildInputCollector, binarySourceInputs, swiftTargetInputs, watchOutput, refreshCargoRustBindings, usesWasmGetrandom } from './cargo-dep-info.mjs';
 import { notificationServiceBuildInventory, notificationServiceInputChanges, notificationServiceSourceRoot } from './notification-service.mjs';
 export { compilerPaths, unitDepInfo } from './cargo-dep-info.mjs';
-import { LIBRARY_CACHE, directDependencies, prepareLibrary, addedSwiftPackageInputs, swiftPackageInventories, swiftPackageInputChanged } from './package-libraries.mjs';
+import { LIBRARY_CACHE, directDependencies, prepareLibrary, windowsLibraryProducts, addedSwiftPackageInputs, swiftPackageInventories, swiftPackageInputChanged } from './package-libraries.mjs';
 import { webLockInputChanged, webLockInventory } from './web-lock.mjs';
 import { ensureBun } from './bun.mjs';
 import { nativeResourceMappings, nativeResourceInventory, appleAssetCatalogInventory, launchImageInventory } from '../host/apple/assets.mjs';
@@ -1119,14 +1119,14 @@ export function completeBuild(app, platform, target, graph, messages, roots, env
     }
     builders.push({package:pkg.name,role,cfgs:m.cfgs,environment:orderedBuild(environment),libraries:m.linked_libs,env:m.env.filter(([key])=>!key.startsWith('EXACT_')).map(normalizeEnv)});
   }
-  // A linked-plan bake (`take_linked`, bake/src/link.rs) keeps its directives in `<baked>/rust-output.txt` and strips
-  // non-warning lines from Cargo's stdout on Apple (and `bakeOutside` updates only that file on manifest edits).
+  // A linked Rust bake forwards only warnings to Cargo on Apple. `bakeOutside` refreshes its own stdout on edits.
   const bakedOutput = resolve(baked) !== rootOutput && resolve(baked, 'rust-output.txt');
   if (bakedOutput && existsSync(bakedOutput)) {
     let base = dirname(graph.root.manifest_path);
-    const registry = resolve(baked, 'rust-baker.json');
+    const registry = resolve(baked, 'rust-baker.json'), output = readFileSync(bakedOutput, 'utf8');
+    if (dataCrate) captureBake?.(baked, output, compat.embedded?.plan?.sha256);
     if (existsSync(registry)) try { base = JSON.parse(readFileSync(registry, 'utf8')).cwd || base; } catch { /* fall back to root manifest dir */ }
-    for (const line of readFileSync(bakedOutput, 'utf8').split(/\r?\n/)) {
+    for (const line of output.split(/\r?\n/)) {
       const match = /^cargo::?metadata=exact-compat-input=(.*)$/.exec(line);
       if (!match) continue;
       const path = resolve(base, match[1]);
@@ -1292,7 +1292,7 @@ export function buildBake(app, platform, target, options = {}) {
   if(app.manifest.game)env=gameCargoEnv(env);if(options.analysis && env.EXACT_UPDATE_TRUST==='production')env.EXACT_BAKE_ANALYSIS='1';else delete env.EXACT_BAKE_ANALYSIS;
   if(platform==='web'&&options.check)env.EXACT_BAKE_SNAPSHOT='1';else delete env.EXACT_BAKE_SNAPSHOT;
   mkdirSync(env.EXACT_BAKE_OUTPUT,{recursive:true});
-  if(platform!=='web')prepareLibrary(app.dir,target); // a package's library, fetched and checked before Cargo links it (LLP 1154 D3)
+  const library = platform === 'web' ? null : prepareLibrary(app.dir, target); // a package's library, fetched and checked before Cargo links it (LLP 1154 D3)
   const rustBundle=prepareRustBundle(app,platform,target,env);if(rustBundle)env.EXACT_RUST_BUNDLE=rustBundle;
   const native=platform==='web'?null:nativeSource(app,env); // what the binary compiles its Rust from (Swappable::with_native)
   if(native)env.EXACT_NATIVE_SOURCE=native;else delete env.EXACT_NATIVE_SOURCE;
@@ -1303,7 +1303,7 @@ export function buildBake(app, platform, target, options = {}) {
   // logic to determinism lints; the gpu-dev loop runs them in its preceding check.
   if(app.manifest.game&&(options.profile??'')!=='gpu-dev')lintGame(app.dir,app.manifest.game,{env});
   const gpuPackage=(pkg)=>pkg.id===graph.surface?.id||graph.modules.some((m)=>m.id===pkg.id), moduleProducts={}, preparedProducts=new Map();
-  let generatedInputs = {products:[], watchedDirectories:[]}, archiveStderr = '';
+  let generatedInputs = {products:windowsLibraryProducts(library), watchedDirectories:[]}, archiveStderr = '';
   delete env.EXACT_GPU_PRODUCT; delete env.EXACT_GPU_MODULES; delete env.EXACT_GPU_WEB_PRODUCTS; delete env.EXACT_BAKE_INPUTS; delete env.EXACT_BAKE_WHOLE_LOCK; delete env.EXACT_UPDATE_TRUST_GATE;
   if (options.part && !bindGpuProduct(options.profile, env.EXACT_UPDATE_TRUST) && graph.surface) {
     const extension = target.includes('apple') ? 'dylib' : target.includes('windows') ? 'dll' : 'so';
@@ -1337,7 +1337,7 @@ export function buildBake(app, platform, target, options = {}) {
     // bundling its whole dependency graph into a 700 MB archive nobody reads. The archive the
     // app links is asked for here, where it is built to be launched.
     const archive=apple&&pkg.id===graph.root.id, at=graph.workspaces.get(pkg.id)??(gpuPackage(pkg)?gpuView(app):app);
-    const whole=wholeProgram(kind,options.profile??'release');
+    const whole=wholeProgram(kind,options.profile??'release',env);
     const args=[archive?'rustc':options.check?'check':'build',...(archive?['--crate-type','staticlib']:[]),...cargoReproducibilityFlags(at),...injectedProfiles(at),...whole,...(sized||watch?WEB_STD:[]),...(target==='wasm32-unknown-unknown'?wasmRemapFlags(at,sized?WEB_TOOLCHAIN:null,!at.manifest?.game&&usesWasmGetrandom(graph.metadata,pkg.id)?['--cfg','getrandom_backend="custom"']:[]):[]),'-p',pkg.name,'--target',target,'--profile',profile,...(['linux','windows'].includes(kind)&&pkg.id===graph.root.id?['--bin',unit.name]:['--lib']),...(gpuPackage(pkg)?['--config',`profile.${profile}.strip=false`]:[]),'--message-format=json-render-diagnostics'];
     const outputs = buildOutputs(app,graph,env);
     if (archive && app.generated) generatedInputs = inputProducts([pkg.manifest_path, ...pkg.targets.map(t => t.src_path), ...generatedPin(app.dir)], app.workspace, outputs); // a generated workspace's host crate and the generated pin beside app.json, which this build may have written after its start, are bound by their bytes before Cargo reads them
@@ -1433,6 +1433,8 @@ export function classifyArtifacts(candidate, cohort, signingKey = null, delivery
       for(const [name,arities] of Object.entries(need)) for(const arity of arities) if(!cohort.surfaceCalls?.[name]?.includes(arity)) fail(`.${name}/${arity} (not demanded by the installed plan)`);
     } else if(key==='gpuSurfaces') {
       for(const surface of need) if(!have.gpuSurfaces?.some(s=>canonicalBuild(s)===canonicalBuild(surface))) fail(`.${surface.name} (interface ${surface.interface})`);
+    } else if(key==='openUrlSchemes') {
+      for(const scheme of need) if(!have.capabilities?.openUrlSchemes?.includes(scheme)) fail(`.${scheme} (not declared by the installed binary)`);
     } else if(key==='appleRasterIcons') {
       for(const [svg, rendition] of Object.entries(need)) if(canonicalBuild(have[key]?.[svg]??null)!==canonicalBuild(rendition)) fail(`.${svg} (requires the installed SVG rendition)`);
     } else if(key==='executors'||key==='hatches') { for(const item of need) if(!have[key]?.includes(item)) fail(key==='hatches'?`.${item} (handled by this platform's module, not by the installed one)`:`.${item}`); // hatches: LLP 1075.003.000.001 §4.3, a cohort from before the capability handles none

@@ -405,10 +405,10 @@ public final class ClipboardModule: ExactPackage {
         var files: [URL] = []
         do {
             let want = textOnly ? ReadSelection(text: true, image: false) : try Self.readSelection(args)
-            let items = try readItems()
             if !want.text && !want.image {
                 return (["exact:answer": [[String: String]]()], [])
             }
+            let items = try readItems()
             if textOnly {
                 for item in items {
                     if let text = try plainText(item) { return (["exact:answer": text], []) }

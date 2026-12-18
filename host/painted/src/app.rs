@@ -50,7 +50,9 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 mod launch;
+mod local_plan;
 pub use launch::LaunchArgument;
+pub use local_plan::LocalPlan;
 
 /// The first non-flag path or scheme argument. @ref LLP 1038 D8
 pub fn launch_location(args: impl IntoIterator<Item = String>, compat: &str) -> String {
@@ -1135,6 +1137,7 @@ pub fn run_headless<D: DataSource + Default>(
     config: &mut Config,
     started: Instant,
     clipboard: Option<Box<dyn crate::presenter::clipboard::Clipboard>>,
+    keep_running: bool,
 ) -> i32 {
     let t_boot = Instant::now();
     let size = config.size;
@@ -1145,6 +1148,7 @@ pub fn run_headless<D: DataSource + Default>(
             return 1;
         }
     };
+    p.headless_keep_running = config.agent && keep_running;
     if let Some(clipboard) = clipboard {
         p.set_clipboard(clipboard);
     }

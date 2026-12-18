@@ -61,6 +61,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     private var syncYieldReported = false
     /// A pop UIKit committed with no call Exact heard is followed in the next turn (`followPopsNextTurn`).
     var followOwed = false
+    var dispatchingPops: [RouteController] = []
     /// What UIKit reported while it moved a split, for the pass after the move (LLP 1127 D23).
     let splitRest = SplitRest()
     /// A navigation-bar Back tap queued via `UINavigationItem.backAction` awaits its deferred turn.
@@ -272,17 +273,17 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     var stackWritesOwed: Bool { !stackWriteRefusals.isEmpty }
     /// A refused setter has a retry pending or running (`retryStackWrite`).
     var stackWriteRetry = false
-    /// A tab resync, yielded projection or refused-write retry is scheduled.
-    var syncScheduled: Bool { resyncOwed || syncContinuation != nil || stackWriteRetry }
+    /// A resync, yielded projection or retry is queued, or UIKit still owes the tab handoff an appearance callback.
+    var syncScheduled: Bool { resyncOwed || syncContinuation != nil || stackWriteRetry || tabAppearancePending }
     /// The press whose commit a deferred sync still owes (PressHandoffIOS).
     private weak var pendingPress: PressHandoff?
     private var transitionUnsettled: Bool {
         syncing || resyncOwed || tapping != nil || presenter.modalHost.inTransition
             || routerStacks.contains(where: routesInFlight) || restDifference != nil
     }
-    /// A deferred projection, removed owner, active transition, or post-transition stack mismatch still owes a sync.
+    /// A deferred projection, owner change, tab appearance or post-transition stack mismatch still owes a sync.
     var syncOwed: Bool {
-        heldSync != nil || pendingSync || modalWaiting || tabsHeld || stackWritesOwed || hasSelectedRouteInFlight
+        heldSync != nil || pendingSync || modalWaiting || tabsHeld || tabAppearancePending || stackWritesOwed || hasSelectedRouteInFlight
             || holdsAgentTargets || windowless || nativeMove == .ownerRemoved || !settled || splitAskOwed
             || primaryNavigation?.transitionCoordinator != nil || split?.inTransition == true
             || presentedNavigations.contains(where: { $0.transitionCoordinator != nil })
@@ -1220,7 +1221,9 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         // Run a sync this stack's transition held at its end, whichever stack navigation follows by then, after the
         // end of a swipe this call follows (below), whose Back comes first: a nested stack (a collapsed split's detail
         // column) has no coordinator left in its transition's completion, so the held sync would write the stack first
-        defer { navigationController.transitionCoordinator?.animate(alongsideTransition: nil) { [weak self, weak presenter = presenterRef] _ in if presenter != nil { self?.runHeldSync() } } }
+        defer { navigationController.transitionCoordinator?.animate(alongsideTransition: nil) { [weak self, weak presenter = presenterRef] _ in
+            DispatchQueue.main.async { [weak self, weak presenter] in if let presenter, presenter.session?.state != .destroyed { self?.runHeldSync() } }
+        } }
         guard follows(navigationController) else { return }
         HostLog.note(presenter.session, {
             let by = navigationController.transitionCoordinator?.isInteractive == true ? "the edge swipe" : "UIKit or the app"
@@ -1311,7 +1314,8 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         guard follows(navigationController), navigationController.topViewController === viewController else {
             // Run the sync a transition held when a stack navigation does not follow reports its end: More's pop to
             // its list, or a stack shown again after its pop ended off screen (LLP 1075.003 §9.16)
-            runHeldSync()
+            if animated { DispatchQueue.main.async { [weak self, weak presenter = presenterRef] in if let presenter, presenter.session?.state != .destroyed { self?.runHeldSync() } } }
+            else { runHeldSync() }
             return
         }
         HostLog.note(presenter.session, "navigation: didShow \((viewController as? RouteController)?.key ?? "?")")
@@ -1359,11 +1363,8 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
             presenter.owners.publish()
         }
         defer {
-            // Tree updates during UIKit's transition retain their latest
-            // intent. Apply it once the native stack is available again.
-            runHeldSync()
             #if os(iOS)
-            if !syncing { reconcileBackHistory(in: navigationController) }
+            if !syncing { reconcileBackHistory(in: navigationController, settling: true) }
             #endif
             let left = leaveToTabsChange {
                 $0.fit = true
@@ -1381,12 +1382,12 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
             #if os(iOS)
             presenter.syncScrollsToTop() // the route now on top owns the status-bar tap
             #endif
-            // Settled on a stack's root: once UIKit has finished the
-            // transition (its own bar restoration included), a root whose
-            // arrival no projection has handled yet reconciles the bar with
-            // its tablist (§3.7).
+            // Apply any sync held during the transition on the next turn so UIKit finishes tearing down its
+            // coordinator (e.g. `.zoom` pushes) before a new stack write runs, then settle the bar (§3.7).
+            let shouldRunHeld = !syncing
             DispatchQueue.main.async { [weak self, weak presenter = presenterRef, weak navigationController] in
                 guard let self, let presenter, presenter.session?.state != .destroyed else { return }
+                if shouldRunHeld { runHeldSync() }
                 if let navigationController { settleTablist(navigationController) }
                 settleSearches()
                 presenter.menus.resumeAfterRouteDismissal()
@@ -1423,9 +1424,8 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
             followPops()
             return
         }
-        for route in poppedByUIKit() where pops(route, on: navigationController) { route.held = false }
-        lastTransition = "completed"
-        goBackFromTop(inspecting: poppingInspectorKey, holdOnRefusal: true)
+        let popped = poppedByUIKit().filter { pops($0, on: navigationController) }
+        dispatchBack(for: popped) { goBackFromTop(inspecting: poppingInspectorKey, holdOnRefusal: true) }
     }
 
     func reset(clearFocus: Bool = true) {

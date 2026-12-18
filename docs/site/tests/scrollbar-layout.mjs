@@ -45,7 +45,7 @@ export function registerScrollbarLayoutTests({ visit }) {
       const page = await chrome.newPage();
       for (const width of [1440, 641]) {
         await page.setViewportSize({ width, height: 900 });
-        await visit(page, '/');
+        await visit(page, '/docs');
         const strip = await page.evaluate(() => {
           const tablist = document.querySelector('[data-testid="setup"] [role="tablist"]');
           const bottom = element => element.getBoundingClientRect().bottom;
@@ -68,7 +68,7 @@ export function registerScrollbarLayoutTests({ visit }) {
       }
       for (const [width, expectMarkdownLabel] of [[640, true], [375, true], [374, false], [320, false]]) {
         await page.setViewportSize({ width, height: 900 });
-        await visit(page, '/');
+        await visit(page, '/docs');
         const picker = await page.evaluate(() => {
           const select = document.querySelector('[data-testid="setup-select"]');
           const style = getComputedStyle(select);

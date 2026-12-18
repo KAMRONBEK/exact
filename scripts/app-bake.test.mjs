@@ -10,7 +10,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, relative, resolve } from 'node:path';
-import { classifyArtifacts, buildBake, bakeOutput, bakeTarget, pendingBuildInputs } from './app.mjs';
+import { classifyArtifacts, buildBake, bakeOutput, bakeTarget, compilerPaths, pendingBuildInputs, unitDepInfo } from './app.mjs';
 import { pinned } from './test-workspace.mjs';
 import { fileURLToPath } from 'node:url';
 import { packageStaticTrees } from '../host/web/serve.mjs';
@@ -334,6 +334,15 @@ test('runner-owned sources never warn that native app code is retained', () => {
   }
 });
 
+test('a bundle needs an installed declaration for every outgoing scheme', () => {
+  const candidate = { binary: { sha256: 'app' }, graph: { artifacts: [{ name: 'app.plan', requires: { openUrlSchemes: ['editor'] } }] } };
+  const check = (capabilities) => classifyArtifacts(candidate, { binary: 'app', sources: {}, compat: { inputs: { capabilities } } });
+  const missing = check({ urlSchemes: ['editor'] });
+  assert.equal(missing.bundle, false);
+  assert.deepEqual(missing.needsBinary, ['app.plan: openUrlSchemes.editor (not declared by the installed binary)']);
+  assert.equal(check({ openUrlSchemes: ['editor', 'other'] }).bundle, true);
+});
+
 // Opt in because this exercises three real Cargo bakes, not a mocked driver.
 test.skipIf(!process.env.EXACT_ASSET_BAKE_TEST)('creating optional asset roots rebakes once and then stays fresh', async () => {
   const { buildBake, readManifest } = await import('./app.mjs');
@@ -503,36 +512,36 @@ test.skipIf(!process.env.EXACT_BAKE_CACHE_TEST)('native bakes stay fresh and ret
   } finally { rmSync(dir, {recursive:true, force:true}); }
 }, 180000);
 
-test.each(['rlib', 'staticlib', 'wasm', 'cdylib', 'dylib', 'windows-cdylib', 'executable', 'windows-executable'].flatMap(kind => [null, 'intermediate', 'output/intermediate', '.'].map(split => [kind, split])))('copied %s with build directory %s requires unique compiler evidence', async (kind, split) => {
-  const { compilerPaths, unitDepInfo } = await import('./app.mjs');
+test.each(['rlib', 'staticlib', 'watch', 'wasm', 'cdylib', 'dylib', 'windows-cdylib', 'executable', 'windows-executable'].flatMap(kind => [null, 'intermediate', 'output/intermediate', '.'].map(split => [kind, split])))('copied %s with build directory %s requires unique compiler evidence', (kind, split) => {
   const root = mkdtempSync(resolve(tmpdir(), 'exact-copied-dep-'));
   try {
     const metadata = {target_directory:resolve(root, 'output'), build_directory:resolve(root, split ?? 'output'),
       packages:[{id:'game-id', name:'game-gpu'}]};
-    const executable = kind.endsWith('executable'), extension = {rlib:'.rlib', staticlib:'.a', wasm:'.wasm', cdylib:'.so', dylib:'.dylib', 'windows-cdylib':'.dll', 'windows-executable':'.exe'}[kind] ?? '';
-    const folder = {wasm:'wasm32-unknown-unknown/web', cdylib:'aarch64-linux-android/release', dylib:'aarch64-apple-darwin/release', 'windows-cdylib':'x86_64-pc-windows-msvc/release'}[kind] ?? 'release', name = (['rlib', 'staticlib', 'cdylib', 'dylib'].includes(kind) ? 'libgame_gpu' : 'game_gpu') + extension;
+    const executable = kind.endsWith('executable'), extension = {rlib:'.rlib', staticlib:'.a', watch:'.a', wasm:'.wasm', cdylib:'.so', dylib:'.dylib', 'windows-cdylib':'.dll', 'windows-executable':'.exe'}[kind] ?? '';
+    const folder = {watch:'aarch64-apple-watchos-sim/host-dev', wasm:'wasm32-unknown-unknown/web', cdylib:'aarch64-linux-android/release', dylib:'aarch64-apple-darwin/release', 'windows-cdylib':'x86_64-pc-windows-msvc/release'}[kind] ?? 'release', name = (['rlib', 'staticlib', 'watch', 'cdylib', 'dylib'].includes(kind) ? 'libgame_gpu' : 'game_gpu') + extension;
     const dir = resolve(metadata.target_directory, folder), src = resolve(root, executable ? 'gpu/src/main.rs' : 'gpu/src/lib.rs');
     mkdirSync(dir, {recursive:true});
     const artifact = resolve(dir, executable ? 'game-gpu' + extension : name);
     const selectedTime = 1_700_000_000;
-    writeFileSync(artifact, 'selected product');
+    const prefix = kind === 'watch' ? 'a'.repeat(1024 * 1024) : '';
+    writeFileSync(artifact, prefix + 'selected product');
     utimesSync(artifact, selectedTime, selectedTime);
     const message = {package_id:'game-id', filenames:[artifact], executable:executable ? artifact : null, target:{name:executable ? 'game-gpu' : 'game_gpu', src_path:src}};
     const unit = (hash, bytes, source = src, mtime = selectedTime) => {
       const out = resolve(metadata.build_directory, folder, 'build/game-gpu', hash, 'out');
       mkdirSync(out, {recursive:true});
-      const product = resolve(out, name);
-      writeFileSync(product, bytes);
+      const suffix = kind === 'watch' ? '-' + hash : '';
+      const product = resolve(out, suffix ? `libgame_gpu${suffix}.a` : name);
+      writeFileSync(product, prefix + bytes);
       utimesSync(product, mtime, mtime);
-      const dep = resolve(out, 'game_gpu.d');
+      const dep = resolve(out, `game_gpu${suffix}.d`);
       writeFileSync(dep, `${dep}: ${source} ${root}/gpu/src/nested.rs\n# env-dep:EXACT_GAME_PARANOID=0\n`);
       return dep;
     };
-    unit('deadbeef00000000', 'another product');
+    unit('deadbeef00000000', 'selected producX');
     assert.throws(() => unitDepInfo(message, root, metadata), /no matching rustc unit/);
     const expected = unit('a11ce00000000000', 'selected product', resolve(root, 'old/lib.rs'));
     assert.throws(() => unitDepInfo(message, root, metadata), /no matching rustc unit/);
-    unit('a11ce00000000000', 'selected product');
     writeFileSync(expected, `${artifact}: ${src}\n`);
     assert.throws(() => unitDepInfo(message, root, metadata), /no matching rustc unit/);
     unit('a11ce00000000000', 'selected product');
@@ -546,29 +555,7 @@ test.each(['rlib', 'staticlib', 'wasm', 'cdylib', 'dylib', 'windows-cdylib', 'ex
   } finally { rmSync(root, {recursive:true, force:true}); }
 });
 
-test('a copied Watch archive resolves a hashed unit with matching bytes', async () => {
-  const { unitDepInfo } = await import('./app.mjs');
-  const root = mkdtempSync(resolve(tmpdir(), 'exact-watch-dep-'));
-  try {
-    const directory = resolve(root, 'aarch64-apple-watchos-sim/host-dev');
-    const out = resolve(directory, 'build/caltrain-apple/a11ce00000000000/out');
-    mkdirSync(out, { recursive: true });
-    const file = resolve(directory, 'libcaltrain_apple.a'), unit = resolve(out, 'libcaltrain_apple-a11ce00000000000.a');
-    const dep = resolve(out, 'caltrain_apple-a11ce00000000000.d'), src = resolve(root, 'lib.rs');
-    const metadata = { target_directory: root, build_directory: root, packages: [{ id: 'caltrain', name: 'caltrain-apple' }] };
-    const message = { package_id: 'caltrain', filenames: [file], target: { name: 'caltrain_apple', src_path: src } };
-    writeFileSync(file, 'selected archive'); writeFileSync(unit, 'different bytes');
-    writeFileSync(dep, `${dep}: ${src}\n`);
-    assert.throws(() => unitDepInfo(message, root, metadata), /no matching rustc unit/);
-    writeFileSync(unit, 'selected archive');
-    assert.equal(unitDepInfo(message, root, metadata), dep);
-    writeFileSync(dep, `${dep}: ${root}/wrong.rs\n`);
-    assert.throws(() => unitDepInfo(message, root, metadata), /no matching rustc unit/);
-  } finally { rmSync(root, { recursive: true, force: true }); }
-});
-
-test('rustc unit dep-info written under another spelling of the same directory still matches', async () => {
-  const { unitDepInfo } = await import('./app.mjs');
+test('rustc unit dep-info written under another spelling of the same directory still matches', () => {
   const root = mkdtempSync(resolve(tmpdir(), 'exact-spelled-dep-')), alias = root + '-alias';
   try {
     // Cargo wrote the unit through one spelling (macOS's /private/tmp); the build asks through another (/tmp).
@@ -587,8 +574,7 @@ test('rustc unit dep-info written under another spelling of the same directory s
   } finally { rmSync(alias, { force: true }); rmSync(root, { recursive: true, force: true }); }
 });
 
-test('a target directory copied from another checkout names where it was built', async () => {
-  const { unitDepInfo } = await import('./app.mjs');
+test('a target directory copied from another checkout names where it was built', () => {
   const root = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-moved-dep-')));
   try {
     const first = resolve(root, 'first/target'), second = resolve(root, 'second/target'), src = resolve(root, 'registry/leaf/src/lib.rs');
@@ -605,9 +591,7 @@ test('a target directory copied from another checkout names where it was built',
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test.each([null, 'intermediate', 'output/intermediate'])('rustc unit dep-info accepts spaces and build directory %s', async split => {
-  const { unitDepInfo } = await import('./app.mjs');
-  const { spawnSync } = await import('node:child_process');
+test.each([null, 'intermediate', 'output/intermediate'])('rustc unit dep-info accepts spaces and build directory %s', split => {
   const root = mkdtempSync(resolve(tmpdir(), 'exact unit dep '));
   try {
     const metadata = {target_directory:resolve(root, 'output'), build_directory:resolve(root, split ?? 'output')};
@@ -791,10 +775,15 @@ test('E11 partial bakes select only their graph and production retains GPU bindi
   assert.equal(bindGpuProduct('release','development'),true);
 });
 
-test('production native bakes for Apple and Android link with fat LTO; developer builds and other hosts keep the profile', async () => {
+test('production Apple and Android bakes default to fat LTO and honor Cargo’s explicit choice', async () => {
   const {wholeProgram} = await import('./app.mjs');
   const fat = ['--config', 'profile.release.lto="fat"'];
-  for (const kind of ['apple', 'ios', 'macos', 'tvos', 'android']) assert.deepEqual(wholeProgram(kind, 'release'), fat, kind);
+  for (const kind of ['apple', 'ios', 'macos', 'tvos', 'android']) {
+    assert.deepEqual(wholeProgram(kind, 'release', {}), fat, kind);
+    for (const lto of ['false', 'off', 'thin']) {
+      assert.deepEqual(wholeProgram(kind, 'release', { CARGO_PROFILE_RELEASE_LTO: lto }), [], `${kind} with ${lto}`);
+    }
+  }
   for (const [kind, profile] of [['android', 'host-dev'], ['ios', 'host-dev'], ['android', 'size'], ['linux', 'release'], ['windows', 'release'], ['web', 'web']])
     assert.deepEqual(wholeProgram(kind, profile), [], `${kind} at ${profile}`);
 });

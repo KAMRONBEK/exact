@@ -469,21 +469,9 @@ fn tv_window() -> Window {
 
 fn device(tv: bool) -> Device {
     Device {
-        night: false,
-        font_scale: 1.0,
-        orientation: None,
-        screen_reader: exact_runner::ScreenReader::Unknown,
-        locale: "en-US".into(),
-        rtl: false,
-        hour24: false,
-        reduced_motion: false,
-        bold_text: false,
-        high_contrast: false,
         touch: !tv,
         tv,
-        touch_slop: 8.0,
-        dates: String::new(),
-        format_locale: String::new(),
+        ..Device::phone()
     }
 }
 

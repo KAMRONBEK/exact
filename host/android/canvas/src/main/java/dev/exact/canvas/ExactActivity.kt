@@ -325,9 +325,15 @@ open class ExactActivity : Activity() {
         return axReply(surface ?: root.access, limit, surface != null, hosted, { id -> hatchReader?.word(id) }, scope = scope)
     }
 
-    /** Whether the tree [ax] reads is older than what exact2 last published: a stream the reader holds back for a
-     * native view's copy ([Natives.prepare]) holds the statements of the tree and its fields that came with it. */
-    internal fun axBehind(): Boolean = view.owner?.queue?.any { it.access != null || it.fields != null } == true
+    /** The window named by the last access statement. Zero is the page (even with no nodes);
+     * null means we have yet to hear a tree since enabling accessibility. */
+    private var axSurface: Int? = null
+
+    /** The tree and the window request can arrive in either order. Until they agree, or while
+     * [Natives.prepare] holds a stream with tree or field changes, the driver must read again. */
+    internal fun axBehind(): Boolean =
+        axSurface != (requests.surfaces?.frontSerial ?: 0) ||
+            view.owner?.queue?.any { it.access != null || it.fields != null } == true
 
     /** The accessibility tree in front: the open surface's, or the page's. */
     internal val access: Access get() = requests.surfaces?.answers ?: root.access
@@ -340,6 +346,7 @@ open class ExactActivity : Activity() {
         if (!reads() || !::view.isInitialized) return
         if (!on && asked) return
         if (on == root.accessible && !on) return
+        if (on != root.accessible) axSurface = null
         root.accessible = on
         view.natives?.accessible(on)
         if (!on) { root.access.clear(); requests.surfaces?.access(null) }
@@ -351,6 +358,7 @@ open class ExactActivity : Activity() {
      * that surface's window, and the page under an open surface then has nothing that can be reached. */
     private fun accessTold(words: IntArray) {
         val told = Access.Told(words)
+        axSurface = told.surface
         if (told.surface == 0) { requests.surfaces?.access(null); root.access.told(told) }
         else { root.access.clear(); requests.surfaces?.access(told) }
     }

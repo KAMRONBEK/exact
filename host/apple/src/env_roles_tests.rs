@@ -3,27 +3,20 @@
 use super::*;
 use crate::content_region::ContentRegionRegistration;
 use exact_kernel::{MonospaceMeasurer, Rect};
-use exact_runner::{DataError, DataSource, Event, Value};
+use exact_runner::{Event, Value};
 use serde_json::{json, Value as Json};
 use std::rc::Rc;
-
-struct NoData;
-impl DataSource for NoData {
-    fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, DataError> {
-        Err(DataError::UnknownSource(name.into()))
-    }
-}
 
 fn compile(src: &str) -> Vec<u8> {
     contract::compile(src).unwrap().encode()
 }
 
-fn boot(src: &str, w: f32, h: f32) -> (Host<NoData>, String) {
+fn boot(src: &str, w: f32, h: f32) -> (Host<()>, String) {
     let plan = compile(src);
-    Host::boot(&plan, NoData, Box::new(MonospaceMeasurer::default()), w, h).unwrap()
+    Host::boot(&plan, (), Box::new(MonospaceMeasurer::default()), w, h).unwrap()
 }
 
-fn boot_native(src: &str, w: f32, h: f32) -> (Host<NoData>, String) {
+fn boot_native(src: &str, w: f32, h: f32) -> (Host<()>, String) {
     let plan = compile(src);
     let reg = ContentRegionRegistration {
         activate: None,
@@ -33,7 +26,7 @@ fn boot_native(src: &str, w: f32, h: f32) -> (Host<NoData>, String) {
     };
     Host::boot_native_region(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         w,
         h,
@@ -44,7 +37,7 @@ fn boot_native(src: &str, w: f32, h: f32) -> (Host<NoData>, String) {
     .unwrap()
 }
 
-fn settle_region(host: &mut Host<NoData>) -> String {
+fn settle_region(host: &mut Host<()>) -> String {
     let mut last = String::from(r#"{"ops":[]}"#);
     for _ in 0..16 {
         let Some((id, req)) = host.pending_region_request() else {
@@ -57,7 +50,7 @@ fn settle_region(host: &mut Host<NoData>) -> String {
     last
 }
 
-fn id(host: &Host<NoData>, test_id: &str) -> ViewId {
+fn id(host: &Host<()>, test_id: &str) -> ViewId {
     let k = host.runner.kernel();
     k.node_by_key(k.find_by_test_id(test_id)[0]).unwrap().id
 }
@@ -173,7 +166,7 @@ fn screen_only_height_change_starts_viewport_length_transition_at_sample() {
     assert_eq!(host.now_ms, 500.);
     assert_eq!(host.runner.slot("ticked"), Some(&Value::Bool(true)));
     assert_eq!(host.runner.slot("lit"), Some(&Value::Bool(true)));
-    let opacity = |h: &Host<NoData>| {
+    let opacity = |h: &Host<()>| {
         h.engine
             .value(motion_node(fade_key), Property::Opacity)
             .unwrap()

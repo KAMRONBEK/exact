@@ -45,21 +45,8 @@ fn item_for(obs: &Value, id: u32) -> &Value {
 
 fn phone_device() -> Device {
     Device {
-        night: false,
-        font_scale: 1.0,
         screen_reader: exact_runner::ScreenReader::Off,
-        orientation: None,
-        locale: "en-US".into(),
-        rtl: false,
-        hour24: false,
-        reduced_motion: false,
-        bold_text: false,
-        high_contrast: false,
-        touch: true,
-        tv: false,
-        touch_slop: 8.0,
-        dates: String::new(),
-        format_locale: String::new(),
+        ..Device::phone()
     }
 }
 

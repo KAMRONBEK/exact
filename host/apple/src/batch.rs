@@ -1293,15 +1293,22 @@ impl Batch {
     /// Scrollable extent, with an independent natural height for a fitted
     /// detent. The presenter applies its client-size minimum to the extent.
     pub fn content(&mut self, id: u32, w: f32, h: f32, fit_height: Option<f32>) {
-        self.content_at(id, (0.0, 0.0, w, h), fit_height);
+        self.content_at(id, (0.0, 0.0, w, h), fit_height, None);
     }
-    pub(crate) fn content_at(&mut self, id: u32, e: (f32, f32, f32, f32), fit: Option<f32>) {
+    /// A content op for `e`, `(x, y, w, h)`, with the kernel's decision of whether it fits each axis when there is one.
+    pub(crate) fn content_at(
+        &mut self,
+        id: u32,
+        e: (f32, f32, f32, f32),
+        fit: Option<f32>,
+        fits: Option<[bool; 2]>,
+    ) {
         if let OpsBuf::Binary(b) = &mut self.ops {
-            b.op_content(id, e.0, e.1, e.2, e.3, fit);
+            b.op_content(id, e, fit, fits);
             return;
         }
         self.ops.write_with(|s| {
-            crate::host::layout::scroll_overflow::push_content_op(s, id, e.0, e.1, e.2, e.3, fit);
+            crate::host::layout::scroll_overflow::push_content_op(s, id, e, fit, fits);
         });
     }
 

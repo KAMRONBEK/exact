@@ -548,6 +548,38 @@ macro_rules! data_source_self {
     };
 }
 
+// One method of `HostedSource<D>`'s source: the app's own, or a guest's. `replacement` rebuilds the app's own source for a
+// reload, which a guest does not take. A guest names no app, so its host gives it no storage (LLP 1217 G1).
+macro_rules! data_source_hosted {
+    (replacement(&$receiver:ident $($this:ident)? $(, $arg:ident: $arg_type:ty)*) $(-> $result:ty)?) => {
+        fn replacement(&$receiver $($this)?, $($arg: $arg_type),*) -> Result<Self, DataError>
+        where
+            Self: Sized,
+        {
+            match data_source_self!($receiver $($this)?) {
+                HostedSource::App(data) => <D as DataSource>::replacement(data, $($arg),*).map(HostedSource::App),
+                HostedSource::Guest(_) => Err(DataError::Unavailable("a guest app takes no replacement".into())),
+            }
+        }
+    };
+    (app_id(&$receiver:ident) $(-> $result:ty)?) => {
+        fn app_id(&$receiver) -> &str {
+            match $receiver {
+                HostedSource::App(data) => <D as DataSource>::app_id(data),
+                HostedSource::Guest(_) => "",
+            }
+        }
+    };
+    ($name:ident(&$receiver:ident $($this:ident)? $(, $arg:ident: $arg_type:ty)*) $(-> $result:ty)?) => {
+        fn $name(&$receiver $($this)?, $($arg: $arg_type),*) $(-> $result)? {
+            match data_source_self!($receiver $($this)?) {
+                HostedSource::App(data) => <D as DataSource>::$name(data, $($arg),*),
+                HostedSource::Guest(data) => <Box<dyn DataSource> as DataSource>::$name(data, $($arg),*),
+            }
+        }
+    };
+}
+
 macro_rules! data_source {
     (
         required {
@@ -617,6 +649,23 @@ macro_rules! data_source {
                 $(#[$doc])*
                 fn $name(&$receiver $($this)?, $($arg: $arg_type),*) $(-> $result)?
                     $(where Self: $bound,)?;
+            )*
+        }
+
+        impl<D: DataSource> DataSourceWrapper for HostedSource<D> {
+            $(
+                fn $new(&mut $new_self, $($new_arg: $new_type),*) -> $new_result {
+                    match $new_self {
+                        HostedSource::App(data) => <D as DataSource>::$new(data, $($new_arg),*),
+                        HostedSource::Guest(data) => <Box<dyn DataSource> as DataSource>::$new(data, $($new_arg),*),
+                    }
+                }
+            )*
+            $(
+                data_source_hosted!($required(&$r_receiver $($r_self)? $(, $r_arg: $r_type)*) -> $r_result);
+            )*
+            $(
+                data_source_hosted!($name(&$receiver $($this)? $(, $arg: $arg_type)*) $(-> $result)?);
             )*
         }
 
@@ -1377,6 +1426,22 @@ impl std::fmt::Display for DataError {
 mod boxed;
 #[cfg(test)]
 mod tests;
+
+/// A runtime's source: the app's own, or that of a guest app a page hosts in a sandbox (LLP 1217), in one registry
+/// of the app's type. A Contract guest's is `()`; one with TypeScript, what [`GUEST_LOGIC`] makes.
+pub enum HostedSource<D> {
+    /// The app's own source
+    App(D),
+    /// A guest app's
+    Guest(Box<dyn DataSource>),
+}
+
+/// Makes a guest app's TypeScript source from its plan, its bake's module receipt and its bytecode (LLP 1217
+/// G1). The JavaScript executor sets it where it is linked, so an app without TypeScript hosts no guest logic.
+pub type GuestLogic = fn(&[u8], &str, Vec<u8>) -> Result<Box<dyn DataSource>, DataError>;
+
+/// The [`GuestLogic`] of this process, when it links the JavaScript executor
+pub static GUEST_LOGIC: std::sync::OnceLock<GuestLogic> = std::sync::OnceLock::new();
 
 /// A data source that answers no application queries, carrying only an app's
 /// identity and grants. Used by production embedded builds whose `app.ts`

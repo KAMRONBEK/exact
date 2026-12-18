@@ -665,6 +665,11 @@ component Plain
     )
     .unwrap();
     let dup_boot = dup.take_router_change().unwrap();
+    assert_eq!(dup_boot.visits[1], (1, "/a#notes".to_owned()));
+    assert_eq!(
+        dup_boot.launched[3].as_ref().unwrap().under,
+        ["/", "/a#notes"]
+    );
     let pairs: Vec<(u64, &str)> = dup_boot
         .launched
         .iter()

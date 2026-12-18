@@ -529,6 +529,9 @@ package struct BinaryBatchReader {
             if cflags & 1 != 0 {
                 op.fitHeight = try f32()
             }
+            if cflags & 4 != 0 {
+                op.fitsX = cflags & 8 != 0; op.fitsY = cflags & 16 != 0
+            }
             return op
 
         case 0x0D: // fieldContent

@@ -172,7 +172,7 @@ final class FrameHealthIOSTests: XCTestCase {
         XCTAssertEqual(health.snapshot().generation, generation)
     }
 
-    private final class CardTouch: UITouch {
+    final class CardTouch: UITouch {
         var point: CGPoint
         var time: TimeInterval = 1
         init(_ point: CGPoint) { self.point = point; super.init() }
@@ -805,7 +805,7 @@ final class FrameHealthIOSTests: XCTestCase {
             RunLoop.main.run(until: Date().addingTimeInterval(0.3))
         }
         XCTAssertEqual(overlay.screenFrames, 6)
-        // Under the app's sustained updates, the card's reads and Details' changing rows go out with them, adding none
+        // The app's sustained updates are still the only frames, even while the card changes its Details rows
         func sustained() -> (ticks: Int, frames: Int) {
             let ticker = Ticker {
                 dot.position.x += 1

@@ -91,6 +91,7 @@ internal class FieldText(context: Context) : EditText(unadjusted(context)) {
 
     /** The node the field is ([Fields.make]). */
     var node = 0
+    var generation = 0
     /** Whether its own node takes drops, as exact2 last told it: its `EditText` then marks no drop place under a drag. */
     var ownsDrops = false
     /** Whether it takes no touch and no focus (disabled, or covered), as exact2 last told it. */
@@ -354,9 +355,16 @@ internal class FieldText(context: Context) : EditText(unadjusted(context)) {
             }
         }
     }
+
+    private val takesEdits: Boolean get() = isEnabled && !inert && keyListener != null
+
+    @android.annotation.TargetApi(31)
+    override fun onReceiveContent(payload: android.view.ContentInfo): android.view.ContentInfo? =
+        if (takesEdits) super.onReceiveContent(payload) else payload
+
     override fun performAccessibilityAction(action: Int, arguments: android.os.Bundle?): Boolean {
         if (stand?.node?.performCustom(action) == true) return true
-        if (keyListener == null && action == android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT) return false
+        if (!takesEdits && action == android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT) return false
         if (AgentClipboard.active && action == android.view.accessibility.AccessibilityNodeInfo.ACTION_PASTE) {
             return onTextContextMenuItem(android.R.id.paste)
         }
@@ -365,7 +373,7 @@ internal class FieldText(context: Context) : EditText(unadjusted(context)) {
 
     override fun onInitializeAccessibilityNodeInfo(info: android.view.accessibility.AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
-        if (keyListener == null) {
+        if (!takesEdits) {
             info.isEditable = false
             info.removeAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT)
         } else if (AgentClipboard.active && (AgentClipboard.clip != null || AgentClipboard.text != null)) {
@@ -375,10 +383,10 @@ internal class FieldText(context: Context) : EditText(unadjusted(context)) {
     }
 
     override fun getAutofillType(): Int =
-        if (keyListener == null) AUTOFILL_TYPE_NONE else super.getAutofillType()
+        if (!takesEdits) AUTOFILL_TYPE_NONE else super.getAutofillType()
 
     override fun autofill(value: android.view.autofill.AutofillValue?) {
-        if (keyListener == null) return
+        if (!takesEdits) return
         super.autofill(value)
     }
 
@@ -437,7 +445,7 @@ internal class FieldText(context: Context) : EditText(unadjusted(context)) {
     }
 
     override fun onTextContextMenuItem(id: Int): Boolean {
-        if (keyListener == null && (id == android.R.id.cut || id == android.R.id.paste ||
+        if (!takesEdits && (id == android.R.id.cut || id == android.R.id.paste ||
                 id == android.R.id.pasteAsPlainText || id == android.R.id.replaceText ||
                 id == android.R.id.undo || id == android.R.id.redo)) return false
         if (AgentClipboard.active) {
@@ -499,35 +507,59 @@ internal class FieldText(context: Context) : EditText(unadjusted(context)) {
     }
 
     override fun onCreateInputConnection(info: EditorInfo): InputConnection? {
+        if (!takesEdits) return null
         val own = super.onCreateInputConnection(info) ?: return null
         // The framework gives every multi-line field a new-line key; a textarea with an action (its `enterkeyhint`)
         // shows that action instead, as a Compose text field with an `ImeAction` does.
         if ((info.imeOptions and EditorInfo.IME_MASK_ACTION) > EditorInfo.IME_ACTION_NONE)
             info.imeOptions = info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION.inv()
         imeInputType?.let { info.inputType = it }
-        val say = { what: String -> heard?.invoke(what) }
-        val done = { did: Boolean -> asked?.invoke(); did }
-        val edit = { marks: Boolean -> editing?.invoke(marks) }
-        // The wrapper hands each overload to the same overload of `own`: API 33's `TextAttribute` ones and API 34's
-        // `replaceText` would reach the field without these.
+        // An EditText connection resolves the buffer at each call. A queued edit can otherwise
+        // reach a different row even though the presenter checks the generation on every event.
+        val row = generation
         return object : InputConnectionWrapper(own, false) {
-            override fun setComposingText(text: CharSequence?, at: Int): Boolean { say("setComposingText \"$text\""); edit(true); return done(super.setComposingText(text, at)) }
-            @android.annotation.TargetApi(33)
-            override fun setComposingText(text: CharSequence, at: Int, attribute: TextAttribute?): Boolean { say("setComposingText \"$text\""); edit(true); return done(super.setComposingText(text, at, attribute)) }
-            override fun setComposingRegion(start: Int, end: Int): Boolean { say("setComposingRegion $start..$end"); edit(true); return done(super.setComposingRegion(start, end)) }
-            @android.annotation.TargetApi(33)
-            override fun setComposingRegion(start: Int, end: Int, attribute: TextAttribute?): Boolean { say("setComposingRegion $start..$end"); edit(true); return done(super.setComposingRegion(start, end, attribute)) }
-            override fun commitText(text: CharSequence?, at: Int): Boolean { say("commitText \"$text\""); edit(false); return done(super.commitText(text, at)) }
-            @android.annotation.TargetApi(33)
-            override fun commitText(text: CharSequence, at: Int, attribute: TextAttribute?): Boolean { say("commitText \"$text\""); edit(false); return done(super.commitText(text, at, attribute)) }
-            @android.annotation.TargetApi(34)
-            override fun replaceText(start: Int, end: Int, text: CharSequence, at: Int, attribute: TextAttribute?): Boolean {
-                say("replaceText $start..$end \"$text\""); edit(false); return done(super.replaceText(start, end, text, at, attribute))
+            private fun current() = row == generation && takesEdits
+
+            private inline fun edit(marks: Boolean, description: () -> String, change: () -> Boolean): Boolean {
+                if (!current()) return false
+                heard?.invoke(description())
+                editing?.invoke(marks)
+                val did = change()
+                asked?.invoke()
+                return did
             }
-            override fun finishComposingText(): Boolean { say("finishComposingText"); edit(false); return done(super.finishComposingText()) }
-            override fun deleteSurroundingText(before: Int, after: Int): Boolean { say("deleteSurroundingText $before, $after"); edit(false); return done(super.deleteSurroundingText(before, after)) }
-            override fun deleteSurroundingTextInCodePoints(before: Int, after: Int): Boolean { say("deleteSurroundingTextInCodePoints $before, $after"); edit(false); return done(super.deleteSurroundingTextInCodePoints(before, after)) }
+
+            override fun setSelection(start: Int, end: Int) = current() && own.setSelection(start, end)
+            override fun performEditorAction(action: Int) = current() && own.performEditorAction(action)
+            override fun performContextMenuAction(id: Int) = current() && own.performContextMenuAction(id)
+            override fun sendKeyEvent(event: KeyEvent) = current() && own.sendKeyEvent(event)
+
+            override fun setComposingText(text: CharSequence?, at: Int) =
+                edit(true, { "setComposingText \"$text\"" }) { own.setComposingText(text, at) }
+            @android.annotation.TargetApi(33)
+            override fun setComposingText(text: CharSequence, at: Int, attribute: TextAttribute?) =
+                edit(true, { "setComposingText \"$text\"" }) { own.setComposingText(text, at, attribute) }
+            override fun setComposingRegion(start: Int, end: Int) =
+                edit(true, { "setComposingRegion $start..$end" }) { own.setComposingRegion(start, end) }
+            @android.annotation.TargetApi(33)
+            override fun setComposingRegion(start: Int, end: Int, attribute: TextAttribute?) =
+                edit(true, { "setComposingRegion $start..$end" }) { own.setComposingRegion(start, end, attribute) }
+            override fun commitText(text: CharSequence?, at: Int) =
+                edit(false, { "commitText \"$text\"" }) { own.commitText(text, at) }
+            @android.annotation.TargetApi(33)
+            override fun commitText(text: CharSequence, at: Int, attribute: TextAttribute?) =
+                edit(false, { "commitText \"$text\"" }) { own.commitText(text, at, attribute) }
+            @android.annotation.TargetApi(34)
+            override fun replaceText(start: Int, end: Int, text: CharSequence, at: Int, attribute: TextAttribute?) =
+                edit(false, { "replaceText $start..$end \"$text\"" }) { own.replaceText(start, end, text, at, attribute) }
+            override fun finishComposingText() =
+                edit(false, { "finishComposingText" }) { own.finishComposingText() }
+            override fun deleteSurroundingText(before: Int, after: Int) =
+                edit(false, { "deleteSurroundingText $before, $after" }) { own.deleteSurroundingText(before, after) }
+            override fun deleteSurroundingTextInCodePoints(before: Int, after: Int) =
+                edit(false, { "deleteSurroundingTextInCodePoints $before, $after" }) {
+                    own.deleteSurroundingTextInCodePoints(before, after)
+                }
         }
     }
 }
-

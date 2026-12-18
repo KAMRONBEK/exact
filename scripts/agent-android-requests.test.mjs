@@ -2,7 +2,7 @@ import { test, expect } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { adbInstallError, adbOutput, dropPushes, pushDrops, readerReply, readerScreenshotReply } from './agent-android-requests.mjs';
+import { adbInstallError, adbOutput, androidScreen, dropPushes, pushDrops, readerReply, readerScreenshotReply } from './agent-android-requests.mjs';
 import { compareBox, samplePoints } from './agent-compare.mjs';
 import { encodePng } from './png.mjs';
 
@@ -155,4 +155,70 @@ test('adbInstallError adds a hint for INSTALL_FAILED_USER_RESTRICTED and INSTALL
   expect(downgrade).toContain('adb uninstall dev.exact.fixture');
   expect(adbInstallError('Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]'))
     .toBe('adb install: Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]');
+});
+
+function screenDrive(states, rotation = 'free', user = '2', restored = []) {
+  const commands = [];
+  const screen = androidScreen('dev.exact.sample', `${rotation}\n${user}`, (...args) => {
+    const cmd = args.join(' ');
+    commands.push(cmd);
+    if (cmd === 'wm user-rotation') return restored.shift() ?? rotation;
+    if (cmd === 'settings get system user_rotation') return user;
+    return '';
+  }, async ms => { commands.push(`wait ${ms}`); });
+  const ask = async request => {
+    expect(request).toEqual({ op: 'layout', androidScreen: true });
+    if (!states.length) throw new Error('unexpected read');
+    return states.shift();
+  };
+  return { screen, ask, commands };
+}
+
+const portrait = { orientation: 'portrait', turns: 0 };
+const left = { orientation: 'landscapeLeft', turns: 3 };
+
+test('rotate confirms the app before and after landing and restores the original free rotation once', async () => {
+  const { screen, ask, commands } = screenDrive([portrait, portrait, left, left, left, portrait, portrait]);
+  const land = async r => { commands.push('land'); return r; };
+  expect(await screen.rotate('landscapeLeft', ask, land)).toEqual({ orientation: 'landscapeLeft' });
+  await screen.rotate('portrait', ask, land);
+  screen.restore();
+  screen.restore();
+  expect(commands).toEqual(['wm user-rotation lock 3', 'wait 100', 'land', 'wm user-rotation lock 0', 'land',
+    'wm user-rotation lock 2', 'wm user-rotation free', 'wm user-rotation', 'settings get system user_rotation']);
+});
+
+test('rotate reads a landscape panel’s natural quarter turn and restores a locked setting after failure', async () => {
+  const { screen, ask, commands } = screenDrive([{ orientation: 'landscapeRight', turns: 0 }, { error: 'gone' }], 'lock 1', '1', ['lock 0']);
+  await expect(screen.rotate('portrait', ask, () => {})).rejects.toThrow('gone');
+  screen.restore();
+  expect(commands).toEqual(['wm user-rotation lock 3', 'wm user-rotation lock 1', 'wm user-rotation',
+    'wm user-rotation lock 1', 'wm user-rotation', 'settings get system user_rotation']);
+});
+
+test('an old reader or unreadable rotation setting cannot change the phone', async () => {
+  const { screen, ask, commands } = screenDrive([{}, {}, portrait], 'free', 'null');
+  await expect(screen.rotate('portrait', ask)).rejects.toThrow('rebuild');
+  await expect(screen.background(500, ask, {})).rejects.toThrow('rebuild');
+  await expect(screen.rotate('portrait', ask)).rejects.toThrow('rotation');
+  screen.restore();
+  expect(commands).toEqual([]);
+});
+
+const front = { started: true, resumed: true };
+const away = { started: false, resumed: false };
+
+test('background starts its interval at stop and waits for the same activity to resume', async () => {
+  const { screen, ask, commands } = screenDrive([front, front, away, away, { started: true, resumed: false }, front]);
+  expect(await screen.background(500, ask, {})).toEqual({ backgroundMs: 500, foreground: true });
+  expect(commands).toEqual(['input keyevent KEYCODE_HOME', 'wait 100', 'wait 500',
+    'am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n dev.exact.sample/dev.exact.app.MainActivity', 'wait 100']);
+});
+
+test('background rejects an early return and never relaunches a lost session', async () => {
+  const early = screenDrive([front, away, front, front]);
+  await expect(early.screen.background(0, early.ask, {})).rejects.toThrow('returned');
+  const lost = screenDrive([front, away]);
+  await expect(lost.screen.background(1, lost.ask, { failure: new Error('app exited') })).rejects.toThrow('app exited');
+  expect(lost.commands.some(cmd => cmd.startsWith('am start'))).toBe(false);
 });

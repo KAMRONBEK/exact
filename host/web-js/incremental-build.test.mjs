@@ -6,13 +6,13 @@
 import { afterEach, expect, test } from 'bun:test';
 import {
   existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
-  rmSync, writeFileSync,
+  renameSync, rmSync, utimesSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runBuild } from './build.mjs';
-import { createBuildCache } from './build-cache.mjs';
+import { compilerFingerprint, createBuildCache } from './build-cache.mjs';
 import { build as devBuild } from './dev.mjs';
 import { createCargoWatcher, stopBuildWorker } from './dev-incremental.mjs';
 import { resolveApp } from '../../scripts/app.mjs';
@@ -638,3 +638,66 @@ test('repeated component uses and multi-file leaf edits keep byte-for-byte parit
     }
   }
 }, 120_000);
+
+test('a table added during compile cannot validate the old plan', () => {
+  const appDir = makeTemp('exact-table-'), gen = join(appDir, 'gen'), source = join(appDir, 'app.contract');
+  const cache = createBuildCache(ROOT, { EXACT_WEB_CACHE_DIR: join(appDir, 'cache') });
+  const key = () => cache.planKey({ source, appDir });
+  mkdirSync(gen);
+  writeFileSync(source, 'component App\n  view\n    text t("hello")\n');
+  mkdirSync(join(appDir, 'strings'));
+  writeFileSync(join(appDir, 'strings/en.json'), '{"hello":"Hello"}');
+  const before = key();
+  writeFileSync(join(gen, 'plan-sources.json'), '[]');
+  writeFileSync(join(appDir, 'strings/fr.json'), '{"hello":"Bonjour"}');
+  cache.savePlan(before, { gen, appDir });
+  expect(cache.restorePlan(key(), join(appDir, 'restored'))).toBeNull();
+});
+
+test.each(['app.forma', 'leaf.contract'])('a change to %s during compile invalidates the plan', file => {
+  const appDir = makeTemp('exact-input-'), gen = join(appDir, 'gen'), path = join(appDir, file);
+  const cache = createBuildCache(ROOT, { EXACT_WEB_CACHE_DIR: join(appDir, 'cache') });
+  const key = () => cache.planKey({ source: join(appDir, 'app.contract'), appDir });
+  mkdirSync(gen);
+  const design = file === 'app.forma';
+  if (!design) writeFileSync(path, 'component Leaf\n  view\n    text "Hi"\n');
+  const before = key();
+  writeFileSync(join(gen, 'plan-sources.json'), JSON.stringify(design ? [] : [[path, Bun.SHA256.hash(readFileSync(path), 'hex')]]));
+  if (design) writeFileSync(path, 'forma demo\n'); else rmSync(path);
+  cache.savePlan(before, { gen, appDir });
+  expect(cache.restorePlan(key(), join(appDir, 'restored'))).toBeNull();
+});
+
+test('a replacement compiler with the same size and mtime changes the fingerprint', () => {
+  const cmd = join(makeTemp('web-compiler-'), 'compiler');
+  const bytes = Buffer.alloc(256 * 1024 + 1);
+  for (const version of [1, 2]) {
+    bytes[bytes.length - 1] = version;
+    writeFileSync(cmd + '.next', bytes);
+    utimesSync(cmd + '.next', 1700000000, 1700000000);
+    renameSync(cmd + '.next', cmd);
+    expect(compilerFingerprint({ cmd })).toBe(Bun.SHA256.hash(bytes, 'hex'));
+  }
+});
+
+test('cargo run can rebuild the compiler without changing the command', () => {
+  const appDir = makeTemp('exact-cargo-'), source = join(appDir, 'app.contract');
+  const cache = createBuildCache(ROOT, { EXACT_WEB_CACHE_DIR: join(appDir, 'cache') });
+  const compiler = launch('cargo', ['run', '-p', 'exact-web-js', '--']);
+  const compile = version => cache.normalizeGrants(compiler, '', () => ({ version }));
+  expect(compile(1).version).toBe(1);
+  expect(compile(2).version).toBe(2);
+  expect(cache.planKey({ compiler, source, appDir })).toBeNull();
+});
+
+test.each([false, true])('source receipts skip built-ins and detect a missed design (present=%p)', present => {
+  const appDir = makeTemp('exact-receipt-'), gen = join(appDir, 'gen'), design = join(appDir, 'app.forma');
+  const cache = createBuildCache(ROOT, { EXACT_WEB_CACHE_DIR: join(appDir, 'cache') });
+  mkdirSync(gen);
+  if (present) writeFileSync(design, 'forma demo\n');
+  const key = cache.planKey({ source: join(appDir, 'app.contract'), appDir });
+  // A save may move the design aside during compilation and restore it before this scan.
+  writeFileSync(join(gen, 'plan-sources.json'), JSON.stringify(present ? [] : [['exact:motion', 'a'.repeat(64)]]));
+  cache.savePlan(key, { gen, appDir });
+  expect(cache.restorePlan(key, join(appDir, 'restored')) !== null).toBe(!present);
+});

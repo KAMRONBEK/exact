@@ -335,6 +335,7 @@ fn build(options: &Options) -> ExitCode {
     } else {
         contract_lower::MAX_WARNINGS
     };
+    let ambient = crate::ambient::start(Path::new(input));
     let contract::Advised {
         compiled: (compiled, mut warnings),
         omitted,
@@ -351,7 +352,9 @@ fn build(options: &Options) -> ExitCode {
             .cloned()
             .collect(),
     };
-    refused.extend(crate::ambient::check(Path::new(input)));
+    if let Some(check) = ambient {
+        refused.extend(crate::ambient::finish(check));
+    }
     let mut words = 0;
     if let Err(errors) = &compiled {
         // Undeclared `data-*` words lead `compiled` (`Refused::join`) and stay

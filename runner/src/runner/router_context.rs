@@ -353,7 +353,7 @@ impl RouterContext {
                     url,
                     tab: next.tab.clone(),
                     beneath: beneath.iter().map(|e| e.id).collect(),
-                    under: beneath.iter().map(|e| e.url.clone()).collect(),
+                    under: beneath.iter().map(exact_route::Entry::location).collect(),
                 }));
                 replayed = Some(next);
             }
@@ -443,7 +443,7 @@ impl RouterContext {
                 .tabs
                 .iter()
                 .flat_map(|t| &t.stack)
-                .map(|e| (e.id, e.url.clone()))
+                .map(|e| (e.id, e.location()))
                 .collect(),
             roots: change::roots(&r),
             previous: change::previous(&r, shown),

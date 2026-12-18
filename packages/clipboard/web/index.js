@@ -199,6 +199,7 @@ export function implementation({ agent, log, files, clipboard = { item: null } }
       if (!agent && !navigator.clipboard?.read) return { error: 'NotSupportedError' };
       const allowed = parseReadTypes(args);
       if (allowed.error) return allowed;
+      if (!allowed.length) return [];
       const own = clipboard.item;
       const items = agent ? (own ? [{ types: Object.keys(own), getType: type => own[type] }] : []) : await navigator.clipboard.read();
       const records = [], copies = [];

@@ -412,7 +412,7 @@ extension NodeView {
     package func applyTransform() {
         if flightLook == nil, translatePx == .zero, translatePercent == .zero, rotate == 0,
            scale == CGPoint(x: 1, y: 1), pressModelFactor == 1, press.easedAbout == nil,
-           layoutOffset == .zero, stickyOffset == .zero, keyboardLift == 0,
+           layoutOffset == .zero, stickyOffset == .zero, keyboardLift == 0, controlBarPull == 0,
            contextTransform.isIdentity, zoomFactor == 1, zoomShift == .zero, style["transform"] == nil,
            !standsInSpace, !isNativeButton, pressPaint.shift.from == 0, pressPaint.shift.to == 0, !pressPaint.shift.moves,
            presenter?.boxAnimations.tracks(id) != true,
@@ -486,10 +486,10 @@ extension NodeView {
     }
     /// Where the host moves the box beyond its layout and its own CSS
     /// transform: a layout transition's offset, a sticky box's scroll offset
-    /// (LLP 1083), a keyboard toolbar's lift and a context preview's projection.
+    /// (LLP 1083), a keyboard toolbar's lift, a top control bar's pull and a context preview's projection.
     var hostPlacement: CGAffineTransform {
         let tx = layoutOffset.x + stickyOffset.x
-        let ty = layoutOffset.y - keyboardLift + stickyOffset.y
+        let ty = layoutOffset.y - keyboardLift + stickyOffset.y + controlBarPull
         let placed = (tx == 0 && ty == 0) ? contextTransform
             : (contextTransform.isIdentity ? CGAffineTransform(translationX: tx, y: ty) : CGAffineTransform(translationX: tx, y: ty).concatenating(contextTransform))
         // A zoomable scroller's child, scaled about its box's top left and

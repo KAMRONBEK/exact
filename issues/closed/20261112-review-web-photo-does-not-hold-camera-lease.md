@@ -1,6 +1,11 @@
 # Hiding the web viewfinder stops a photo already being captured
 
-**Status:** Open
+**Status:** Closed
+
+Each photo keeps its source until storage finishes. Once the last app
+viewfinder leaves, a tool or wake can neither take a new photo nor
+reopen the camera.
+
 **Systems:** packages/camera/web, packages/media-capture/web
 **Author:** Codex
 **Date:** 2026-11-12

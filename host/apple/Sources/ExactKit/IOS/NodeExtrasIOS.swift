@@ -94,6 +94,7 @@ final class NodeAside {
     var rotationAxis: [Double] = [0, 0, 0]
     var content = CGSize.zero
     var contentOrigin = CGPoint.zero
+    var contentFits: (x: Bool?, y: Bool?) = (nil, nil)
     package var fitContentHeight: CGFloat?
     var image: UIImage?
     var raster: (any ImageLease)?
@@ -135,6 +136,7 @@ final class NodePaintExtras {
 }
 
 final class NodeExtras {
+    var textAX: (paragraph: ParagraphAccessibility, links: [UInt32: InlineAccessibility])?
     var storedAccessibilityTraits: UIAccessibilityTraits = []
     /// The scroll view that scrolls its overflow other than its own: the page's, a route's page or a dialog's sheet
     /// (`KeyboardDrag.bind`).
@@ -155,6 +157,7 @@ final class NodeExtras {
     var layoutOffset: CGPoint = .zero
     /// How far its scroller's scroll moves a sticky box (LLP 1083, `Sticky.swift`).
     var stickyOffset: CGPoint = .zero
+    var controlBarPull: CGFloat = 0
     /// A zoomable scroller's zoom, and the scale and shift its zoom draws its child at (`ScrollZoomIOS.swift`).
     var zoom: ScrollZoom?
     var zoomFactor: CGFloat = 1
@@ -273,9 +276,10 @@ final class NodeExtras {
     var placementHidden = false
     var disclosureHidden = false
     var materialView: UIVisualEffectView?
-    /// While a pull-down's menu has this invoker (`MenuButton`), its fill is
-    /// painted here, which UIKit's stand-in draws, instead of on its layer.
+    /// While a copy UIKit makes of the view holds it (a pull-down's stand-in, a `painted` lift), its fill is painted
+    /// here, which the copy draws, instead of on its layer (`NodeView.lendFill`), for as many holds as lent it.
     var lentFill: CAShapeLayer?
+    var lentFillHolds = 0
     /// The box's extension (`setExtension`, LLP 1123 D13), while its picture is mirrored past its border box.
     var boxExtension: BoxExtension?
     /// An image's mirror blurs (`MirrorBlurStore`), kept across its extension views while it holds its picture.
@@ -423,6 +427,9 @@ extension NodeView {
     package var content: CGSize { get { aside?.content ?? .zero } set { if newValue != .zero || aside != nil { asideMade.content = newValue } } }
     /// Scrollable overflow origin before the node's own origin (`content` op `x`, `y`, <= 0).
     package var contentOrigin: CGPoint { get { aside?.contentOrigin ?? .zero } set { if newValue != .zero || aside != nil { asideMade.contentOrigin = newValue } } }
+    /// Whether the content fits each axis as the kernel judged it (`content` op `fitsX`, `fitsY`), nil where the op
+    /// carries no decision.
+    var contentFits: (x: Bool?, y: Bool?) { get { aside?.contentFits ?? (nil, nil) } set { if newValue != (nil, nil) || aside != nil { asideMade.contentFits = newValue } } }
     package var fitContentHeight: CGFloat? { get { aside?.fitContentHeight } set { if newValue != nil || aside != nil { asideMade.fitContentHeight = newValue } } }
     /// An image node's picture, once loaded (decoded off the main thread),
     /// the source it came from, and which load is current: a completion
@@ -485,6 +492,7 @@ extension NodeView {
     package var clipBox: PlainView? { get { extras?.clipBox } set { if newValue != nil || extras != nil { more.clipBox = newValue } } }
     var layoutOffset: CGPoint { get { extras?.layoutOffset ?? .zero } set { if newValue != .zero || extras != nil { more.layoutOffset = newValue } } }
     package var stickyOffset: CGPoint { get { extras?.stickyOffset ?? .zero } set { if newValue != .zero || extras != nil { more.stickyOffset = newValue } } }
+    var controlBarPull: CGFloat { extras?.controlBarPull ?? 0 }
     var zoomFactor: CGFloat { get { extras?.zoomFactor ?? 1 } set { if newValue != 1 || extras != nil { more.zoomFactor = newValue } } }
     var zoomShift: CGPoint { get { extras?.zoomShift ?? .zero } set { if newValue != .zero || extras != nil { more.zoomShift = newValue } } }
     package var authoredAccentTint: UIColor? { get { extras?.authoredAccentTint } set { if newValue != nil || extras != nil { more.authoredAccentTint = newValue } } }
@@ -812,11 +820,18 @@ extension NodeView {
             : point.y >= box.minY + widths[0] && point.y <= box.maxY - widths[2]
     }
     /// Its scroll view's frame: its laid-out box outset by `scrollOutset` on the pixel grid, so a
-    /// covered scroll view fills `bounds` exactly without sub-pixel `f32` drift.
+    /// covered scroll view fills `bounds` exactly without sub-pixel `f32` drift; with no reach, the box less the borders
+    /// its scroll view leaves out (`ScrollView.portInset`). That inset changes only with the frame, in `syncScrollPort`,
+    /// so a writer that places the frame never moves it between its border box and its padding box.
     package var scrollFrame: CGRect {
         let o = scrollOutset
         guard o != .zero, let place = grid, let presenter else {
-            return laidOutBox.inset(by: UIEdgeInsets(top: -o.top, left: -o.left, bottom: -o.bottom, right: -o.right))
+            let box = laidOutBox, port = o == .zero ? scroll?.portInset ?? .zero : .zero
+            guard port == .zero else {
+                return CGRect(x: box.minX + port.left, y: box.minY + port.top, width: max(0, box.width - port.left - port.right),
+                              height: max(0, box.height - port.top - port.bottom))
+            }
+            return box.inset(by: UIEdgeInsets(top: -o.top, left: -o.left, bottom: -o.bottom, right: -o.right))
         }
         let origin = presenter.gridOrigin(above: self)
         let outset = UIEdgeInsets(top: -o.top, left: -o.left, bottom: -o.bottom, right: -o.right)
@@ -886,16 +901,26 @@ extension NodeView {
     }
     /// Along one axis of `sv`: the content's length on the pixel grid from this box's place (`raw`), the box's length
     /// (`box`), how far content the layout flowed from the end lies before the start (`shift`, as `contentShift`), and
-    /// whether the content fits the box as layout placed it, where the kernel gives the axis no range (`scroll_max`,
-    /// `kernel/src/scroll_extent.rs`).
+    /// whether the content fits the box as layout placed it, within half a point, as the kernel's cross-axis check
+    /// counts an overflow of half a point or less as none (`cross_axis_x_eligible`). Content that fits an axis a person
+    /// does not scroll has no shift: it rests with its start edge where layout put it, as the kernel has it, whatever
+    /// pixel the grid draws its overflow on.
     package func contentFit(_ sv: UIScrollView, vertical: Bool) -> (raw: CGFloat, box: CGFloat, shift: CGFloat, fits: Bool) {
         let s = presenter?.gridScale ?? 1, o = contentGridOrigin, outset = scrollOutset
         let box = vertical ? max(0, sv.bounds.height - outset.top - outset.bottom) : max(0, sv.bounds.width - outset.left - outset.right)
         let origin = vertical ? contentOrigin.y : contentOrigin.x
         let shift = origin < 0 ? max(0, -PixelGrid.length(origin, from: o, vertical: vertical, scale: s)) : 0
         let size = zoomExtent ?? content, laid = grid?.layout.size ?? laidOutBox.size
-        let raw = PixelGrid.length(vertical ? size.height : size.width, from: o, vertical: vertical, scale: s)
-        return (raw, box, shift, (vertical ? size.height - laid.height : size.width - laid.width) <= 0.5 && shift == 0)
+        // At the padding box the borders leave the extent, which the kernel measures from the border box; a zoomed
+        // extent is measured from the padding edge already (`scrollContentFrame`) and leaves out the end border.
+        let port = (sv as? ScrollView)?.portInset ?? .zero, borders = zoomExtent != nil ? 0 : vertical ? port.top + port.bottom : port.left + port.right
+        let raw = PixelGrid.length(vertical ? size.height : size.width, from: o, vertical: vertical, scale: s) - borders
+        // The kernel's decision where the batch carries one: lengths rounded for the batch cannot tell overflow a hair
+        // past half a point from half a point. A content op without one, as a test writes it, is judged from its lengths:
+        // content that flows from the end by how far its origin lies before the start, which the batch carries as one value
+        let overflow = origin < 0 ? -origin : vertical ? size.height - laid.height : size.width - laid.width
+        let fits = (vertical ? contentFits.y : contentFits.x) ?? (overflow <= 0.5)
+        return (raw, box, fits && !(vertical ? sv.allowsVerticalScroll : sv.allowsHorizontalScroll) ? 0 : shift, fits)
     }
 }
 extension UIColor {

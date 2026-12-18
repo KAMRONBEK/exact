@@ -97,9 +97,9 @@ mod source;
 mod tabs;
 pub use source::{
     names_app, Announce, BackgroundState, Changed, DataError, DataSource, DataSourceWrapper,
-    GrantsData, InFlight, Interrupt, Native, NativeCall, NativeHandler, Overlaid, PreloadWake,
-    QueuedSendReplacer, RenderWeb, Report, Reporter, ResourceChange, SnapshotModule, Target, Write,
-    BACKGROUND, RENDER_CREDENTIALS_REFUSAL,
+    GrantsData, GuestLogic, HostedSource, InFlight, Interrupt, Native, NativeCall, NativeHandler,
+    Overlaid, PreloadWake, QueuedSendReplacer, RenderWeb, Report, Reporter, ResourceChange,
+    SnapshotModule, Target, Write, BACKGROUND, GUEST_LOGIC, RENDER_CREDENTIALS_REFUSAL,
 };
 mod delivery;
 mod links;

@@ -20,7 +20,7 @@ export { containsFixed, drawnBox, knowsPopoverOpen, openPopover, topLayer, withO
 export { appRootFontSize, readRootFontSize, fitText, noteFit, refitTexts, flushFits, installFits } from "./navigation/type.js";
 export { noteSymbolEffect, playSymbolEffects, installSymbolEffects } from "./navigation/symbol.js";
 export { storeInPage, pageStore } from "./navigation/store.js";
-export { suppressPointerClick, capturePointer, recapturePointer, holdsPointerCapture, releaseCapturedPointer, reconcileCapturedClick, valuedControl, settleValue, typedControl, textField, sourceField, editMenu, fieldSelection, settleRadios, fieldText, replaceFieldText, setFieldSelection, setFieldRangeText, controlEvent, compositionSession } from "./navigation/controls.js";
+export { suppressPointerClick, capturePointer, recapturePointer, holdsPointerCapture, releaseCapturedPointer, reconcileCapturedClick, valuedControl, settleValue, typedControl, textField, sourceField, editMenu, fieldSelection, settleRadios, fieldText, replaceFieldText, setFieldSelection, setFieldRangeText, controlEvent, emojiInput, compositionSession } from "./navigation/controls.js";
 export { grantOrigins } from "./navigation/grant-origins.js";
 export { isCloudMetadata, isLocalNetwork, isLoopback } from "./grant-admission.js";
 export { bundledAsset, socketProtocols, timeoutRefusal, keepaliveRefusal, createGrantSet, grantError, trimGrant, grantWords, rawGrantText, hasGrant, sameGrantDeclaration, scopedGrantSet, unionGrantSets, admittingGrant, admitsFetchHop, isSelfGrant, sameOriginRequest, fetchConnectSrc, selfWithoutPage, admitsNetwork, admitsSecret, coversPath, knownFolderPath } from "./grant-admission.js";

@@ -130,9 +130,12 @@ extension NavigationHost: NavigationHosting {
         syncScrollOrigin(of: c)
     }
 
-    /// Whether `sv` is pulled past its resting top (`origin`, or `0` on a barless route with no top inset,
-    /// or past its live `adjustedContentInset.top` before `origin` is re-seeded after a configuration change).
+    /// Whether `sv` is pulled past its top. iOS 27 adjusts the content inset when the title opens and leaves it
+    /// in place during a pull. The last resting origin can still be the collapsed inset after a split or rotation.
     private static func isStretched(_ sv: UIScrollView, origin: CGFloat, allowZero: Bool) -> Bool {
+        #if os(iOS)
+        if #available(iOS 27.0, *) { return sv.contentOffset.y < -sv.adjustedContentInset.top - 0.5 }
+        #endif
         if origin > 0 { return sv.contentOffset.y < -origin - 0.5 }
         return (allowZero && sv.adjustedContentInset.top <= 0.5 && sv.contentOffset.y < -0.5)
             || sv.contentOffset.y < -sv.adjustedContentInset.top - 0.5
@@ -251,15 +254,20 @@ extension NavigationHost: NavigationHosting {
         }
         let topEffect = update.contributions.reduce(CGFloat(0)) { $0 + $1.effect.top }
         let incomingTop = max(0, rawTop - topEffect)
-        let stretched = Self.isStretched(sv, origin: node.scrollOrigin, allowZero: barless)
+        var stretched = Self.isStretched(sv, origin: node.scrollOrigin, allowZero: barless)
+        #if os(iOS)
+        // UIKit 27 reports the title's ordinary band during a pull. A drag can open the title and already
+        // be past its adjusted inset in the same sample. Take the new band even when the offset is bouncing.
+        if #available(iOS 27.0, *), sv.scrollsItself { stretched = false }
+        #endif
         let regionTop = update.barRegions.first.flatMap { $0?.distance }
         if !stretched && !refreshing {
             guard commit, settled else { return }
-            if Self.restsAtTop(sv) || owner.restingIncomingTop?.config != config {
+            if let resting = owner.restingIncomingTop, resting.config == config, !Self.restsAtTop(sv) {
+                let bestRegion = regionTop.map { max(resting.regionTop ?? $0, $0) } ?? resting.regionTop
+                owner.restingIncomingTop = (config, max(resting.top, incomingTop), bestRegion)
+            } else {
                 owner.restingIncomingTop = (config, incomingTop, regionTop)
-            } else if let existing = owner.restingIncomingTop, existing.config == config {
-                let bestRegion = regionTop.map { r in existing.regionTop.map { max($0, r) } ?? r } ?? existing.regionTop
-                owner.restingIncomingTop = (config, max(existing.top, incomingTop), bestRegion)
             }
             return
         }
@@ -431,7 +439,7 @@ extension NavigationHost: NavigationHosting {
     }
     func pairedFallback(in view: UIView) -> (bottom: CGFloat, field: CGRect?)? {
         #if os(iOS)
-        guard let route = ViewPresentation.controller(for: view) as? RouteController,
+        guard let route = ViewPresentation.controller(for: view, layout: true) as? RouteController,
               let (bottom, occupancy) = pairedFallbackOccupancy(for: route, in: view) else { return nil }
         let field = occupancy.bar.isNull || route.node.props["keyboardAvoidance"] == "none" ? nil : occupancy.bar
         return (bottom, field)
@@ -714,6 +722,9 @@ extension NavigationHost: NavigationHosting {
             if #available(iOS 26.0, *), route.navigationItem.searchController === search.controller {
                 out.append((id, route.navigationItem.searchBarPlacementBarButtonItem))
             }
+            // The button a bar collapses the field into, as a folded iPhone Duo's floating bar does: UIKit links it to
+            // neither the field nor the placement item
+            if let collapsed = collapsedSearch(field) { out.append((id, collapsed.view)) }
         }
         return out
     }

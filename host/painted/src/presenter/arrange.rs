@@ -494,6 +494,7 @@ impl<D: DataSource> Presenter<D> {
             || self.field_drag_edge().is_some()
             || self.brush.moving()
             || self.bars_ripple_moving()
+            || self.subtitle_moving()
             || self.surface_ripple_moving()
             || self.surfaces.owes_records()
             || self.stage_moving()

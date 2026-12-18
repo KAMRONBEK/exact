@@ -2,10 +2,11 @@
 //! 2026-12-02; LLP 1015 §7). Pure Rust so the state machine, receipt parsing, token expiry,
 //! and presenter page-visibility transitions are unit-tested on macOS too.
 
-use crate::event_loop::LocalPlan;
-use exact_painted::app::LaunchArgument;
+use exact_painted::app::{LaunchArgument, LocalPlan};
+use exact_painted::presenter::SubmittedFrame;
 use exact_painted::Presenter;
 use exact_runner::DataSource;
+use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
 /// Activation tokens received from a panel (`ProvideXdgActivationToken`) or
@@ -314,9 +315,7 @@ pub(crate) fn apply_initial_desktop_page<D: DataSource>(
 /// matching `host/windows/src/window/lifecycle.rs`.
 pub(crate) fn apply_hide_page<D: DataSource>(presenter: &mut Presenter<D>) -> Option<String> {
     let mut page = presenter.host().runner().page();
-    page.hidden = true;
-    page.persisted = true;
-    page.background = Some(false);
+    page.set_window_persisted(true);
     let error = presenter.set_page(page);
     presenter.timer_visibility(true);
     presenter.surface_lifecycle(true, true);
@@ -360,11 +359,26 @@ fn deliver_settled_launch_documents<D: DataSource>(
     }
 }
 
+/// Size the surface from the submitted pixels. During a resize the window can
+/// already report the next extent. Present and acknowledge this frame before
+/// the resize event requests the next one.
+pub(crate) fn next_visible_frame<D: DataSource>(
+    presenter: &mut Presenter<D>,
+) -> Result<(SubmittedFrame, NonZeroU32, NonZeroU32), String> {
+    let frame = presenter
+        .display_frame()
+        .ok_or("a frame is already pending")?;
+    let pixels = frame.as_ref();
+    let width = NonZeroU32::new(pixels.width()).ok_or("painted frame has no width")?;
+    let height = NonZeroU32::new(pixels.height()).ok_or("painted frame has no height")?;
+    Ok((frame, width, height))
+}
+
 /// Complete a visible desktop frame, report its presentation instant, and settle
 /// same-turn runnable work before opening any queued launch document.
 pub(crate) fn complete_visible_frame<D: DataSource>(
     presenter: &mut Presenter<D>,
-    frame: &exact_painted::presenter::SubmittedFrame,
+    frame: &SubmittedFrame,
     presented_ms: f64,
     data: impl Fn() -> D,
 ) -> (bool, Option<String>) {
@@ -461,11 +475,7 @@ pub(crate) fn apply_show_page<D: DataSource>(
     focused: bool,
 ) -> Option<String> {
     let mut page = presenter.host().runner().page();
-    page.hidden = false;
-    if std::mem::take(&mut page.persisted) {
-        page.restores = page.restores.wrapping_add(1);
-    }
-    page.background = Some(false);
+    page.set_window_persisted(false);
     presenter.timer_visibility(false);
     let error = presenter.set_page(page);
     presenter.surface_lifecycle(false, !focused);

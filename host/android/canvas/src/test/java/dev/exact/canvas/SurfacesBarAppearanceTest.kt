@@ -31,6 +31,10 @@ class SurfacesBarAppearanceTest {
         val activity = Robolectric.buildActivity(ExactActivity::class.java).get()
         val root = Root(activity)
         activity.setContentView(root)
+        ExactActivity::class.java.getDeclaredField("root").apply {
+            isAccessible = true
+            set(activity, root)
+        }
         val surfaces = Surfaces(activity, root)
         val requests = Requests(activity).also { it.surfaces = surfaces }
         ExactActivity::class.java.getDeclaredField("requests").apply {
@@ -64,6 +68,40 @@ class SurfacesBarAppearanceTest {
 
     private fun closeDialog(surfaces: Surfaces) {
         surfaces.told(intArrayOf(1, Surfaces.CLOSED, 0, 0, 0, 0, 0, 0, 0, 0), 0)
+    }
+
+    @Test
+    @Config(sdk = [33], manifest = Config.NONE)
+    fun axWaitsForTheFrontWindowInEitherDeliveryOrder() {
+        val (activity, surfaces) = makeActivity()
+        val tell = ExactActivity::class.java.getDeclaredMethod("accessTold", IntArray::class.java).apply { isAccessible = true }
+        fun publish(serial: Int) {
+            tell.invoke(activity, AccessTest.statement(emptyList(), surface = serial))
+        }
+        fun close() = surfaces.told(intArrayOf(1, Surfaces.CLOSED, 0, 0, 0, 0, 0, 0, 0), 0)
+
+        assertTrue("waiting for the first tree", activity.axBehind())
+        publish(0)
+        assertFalse("an empty page is a complete answer", activity.axBehind())
+        publish(1)
+        assertTrue("the dialog has not opened", activity.axBehind())
+        openDialog(surfaces)
+        assertFalse(activity.axBehind())
+        publish(0)
+        assertTrue("the page arrived before CLOSED", activity.axBehind())
+        close()
+        assertFalse(activity.axBehind())
+
+        openDialog(surfaces)
+        assertTrue("the dialog opened before its tree", activity.axBehind())
+        publish(2)
+        assertTrue("a different dialog's tree cannot answer", activity.axBehind())
+        publish(1)
+        assertFalse(activity.axBehind())
+        close()
+        assertTrue("CLOSED arrived before the page", activity.axBehind())
+        publish(0)
+        assertFalse(activity.axBehind())
     }
 
     @Test

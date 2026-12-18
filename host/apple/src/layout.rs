@@ -212,7 +212,7 @@ impl<D: DataSource> Host<D> {
             !receipt.updated.is_empty() || !receipt.flow_changed.is_empty();
         self.pending_layout
             .extend(receipt.updated.iter().chain(&receipt.flow_changed).copied());
-        self.queue_transformed_scrollers(receipt.updated.iter().copied());
+        self.queue_overflow_ancestors(receipt.updated.iter().chain(&receipt.restyled).copied());
         self.pending_restyle
             .extend(receipt.restyled.iter().copied());
         self.svg
@@ -517,7 +517,7 @@ impl<D: DataSource> Host<D> {
                 && node.props.str(PropId::Popover).is_none()
                 && emits_document_extent(overflow);
             let content = (!root_extent && overflow != (Overflow::Visible, Overflow::Visible))
-                .then(|| content_extent(&node, kernel));
+                .then(|| (content_extent(&node, kernel), kernel.content_fits(key)));
             if node.node_type == NodeType::TextInput {
                 for (name, hint) in [
                     ("spellcheck", node.spellcheck()),
@@ -620,7 +620,7 @@ impl<D: DataSource> Host<D> {
             if let Some(c) = content {
                 if self.layout_withheld || m.content != Some(c) {
                     m.content = Some(c);
-                    batch.content_at(id, c, None);
+                    batch.content_at(id, c.0, None, Some(c.1));
                 }
             }
             // @ref LLP 1063 — a moved box plays from where it was.
@@ -793,14 +793,20 @@ impl<D: DataSource> Host<D> {
                     && n.props.str(PropId::Popover).is_none()
                     && emits_document_extent(style::effective_overflow(n))
             })
-            .map(|n| (n.id, document_extent(&n, kernel)))
+            .map(|n| {
+                (
+                    n.id,
+                    document_extent(&n, kernel),
+                    kernel.content_fits(n.key),
+                )
+            })
             .collect();
-        for (id, [x0, y0, x1, y1]) in extents {
-            let c = (x0, y0, x1 - x0, y1 - y0);
+        for (id, [x0, y0, x1, y1], fits) in extents {
+            let c = ((x0, y0, x1 - x0, y1 - y0), fits);
             let m = self.mirror.entry(id).or_default();
             if self.layout_withheld || m.content != Some(c) {
                 m.content = Some(c);
-                batch.content_at(id, c, None);
+                batch.content_at(id, c.0, None, Some(fits));
             }
         }
     }

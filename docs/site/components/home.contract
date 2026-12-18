@@ -67,7 +67,7 @@ style Prompt
 
 style AgentPill
   display="flex" align-items="center" justify-content="center" gap=8
-  min-height=48 max-width="100%" box-sizing="border-box" padding="8px 16px" text-align="left"
+  min-height=48 max-width="100%" box-sizing="border-box" padding="8px 16px" text-align="start"
   border="0.5px solid var(--color-border-default)" border-radius="var(--radius-full)"
   background-color="var(--color-background-subtle)" color="var(--color-icon-default)" cursor="pointer"
   transition="background-color 140ms ease, border-color 140ms ease, color 140ms ease"
@@ -86,13 +86,13 @@ style AgentPillBody
   min-width=0 font-family="var(--font-mono)" font-size="var(--text-xs)" line-height=1.35 color="var(--color-text-secondary)"
 
 style SetupTab
-  padding="11px 0" border-bottom="2px solid transparent"
+  padding="11px 2px" border-bottom="2px solid transparent"
   color="var(--color-text-secondary)" transition="color 120ms ease"
   :hover
     color="var(--color-text-default)"
 
 style SetupTabActive
-  padding="11px 0" border-bottom="2px solid var(--color-text-default)"
+  padding="11px 2px" border-bottom="2px solid var(--color-text-default)"
   color="var(--color-text-default)"
   :hover
     color="var(--color-text-default)"
@@ -127,7 +127,7 @@ style CmdComment
     background-color="var(--color-background-element)"
 
 style NextHomeCard
-  display="flex" flex-direction="column" align-items="flex-end" gap=4 padding="20px 24px"
+  display="flex" flex-direction="column" align-items="flex-end" gap=6 padding="20px 24px"
   min-width="min(100%, 22rem)" box-sizing="border-box"
   border="0.5px solid var(--color-border-default)" border-radius="var(--radius-lg)"
   background-color="var(--color-background-default)"
@@ -135,6 +135,8 @@ style NextHomeCard
   :hover
     background-color="var(--color-background-subtle)"
     border-color="var(--color-border-hover)"
+  :active
+    background-color="var(--color-background-element)"
 
 component Avatar
   props
@@ -258,7 +260,7 @@ component Setup
             option "Agent prompt" value="prompt"
             option "CLI" value="cli"
             option "Web & native" value="platforms"
-          row role="tablist" aria-label="Set up Exact" gap=18 min-width=0 margin-bottom=-1 overflow-x="auto" overflow-y="hidden" scrollbar-width="none"
+          row role="tablist" aria-label="Set up Exact" gap=14 min-width=0 margin-bottom=-1 overflow-x="auto" overflow-y="hidden" scrollbar-width="none"
             @media (max-width: 640px)
               display="none"
             button id="setup-tab-prompt" press=pickPrompt key=tabKey appearance="none" role="tab" aria-selected=(tab == "prompt") class=(tab == "prompt" ? SetupTabActive : SetupTab) testId="setup-tab-prompt"
@@ -369,5 +371,5 @@ component Home
         link href="/docs/start" class=NextHomeCard testId="home-next"
           row gap=4 align-items="center"
             text "Next" text-transform="uppercase" font-family="var(--font-mono)" font-size="var(--text-xs)" font-weight=500 line-height=1 letter-spacing="-0.25px" color="var(--color-text-secondary)"
-            image "symbol:icon.chevronright" aria-hidden=true width=14 height=14 color="var(--color-icon-tertiary)"
+            image "symbol:icon.chevronright" aria-hidden=true width="0.95rem" height="0.95rem" color="var(--color-icon-tertiary)"
           text "Start here: building an app with Exact" font-size="var(--text-sm)" font-weight=500 line-height=1.4 color="var(--color-text-default)"

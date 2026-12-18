@@ -33,6 +33,7 @@ component App
         reduced_motion: true,
         night: true,
         font_scale: 1.5,
+        root_font_size: 24.0,
         ..base.clone()
     };
     assert!(p.set_device(&reduced_dark).is_some());

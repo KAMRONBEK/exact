@@ -359,8 +359,8 @@ test.each([false, true])('a saved scheme waits beneath a grid copy pin (wasm: %s
   const boot = glueDeclarations(source('../web/wasm/boot.js'), ['restoreStore', 'bootNow', 'reportColors']);
   const client = glueNode(source('./dev.mjs'), n => n.type === 'VariableDeclarator' && n.id.name === 'client' && n.init);
   const boundary = glueNode(source('./dev.mjs'), n => n.type === 'FunctionDeclaration' && n.id.name === 'replacementBoundary' && n);
-  const script = new Function('INSPECT_EVENTS', 'replacementBoundary', 'engagement', 'agentParameters', 'editQuery', 'whenRendered',
-    `return (${client})(0, null, {epoch: 'fixture'})`)([], boundary, engagement, agentParameters, editQuery, whenRendered)
+  const script = new Function('app', 'INSPECT_EVENTS', 'replacementBoundary', 'engagement', 'agentParameters', 'editQuery', 'whenRendered',
+    `return (${client})(0, null, {epoch: 'fixture'})`)({ id: 'fixture' }, [], boundary, engagement, agentParameters, editQuery, whenRendered)
     .replace(/^<script>|<\/script>$/g, '');
   const pin = glueNode(wasm ? source('../web/dev.js') : script, n => n.type === 'VariableDeclarator' && n.id.name === 'pin' && n.init);
   const server = Bun.serve({ port: 0, fetch(request) {
@@ -490,7 +490,7 @@ component App
     } else if (wasm) {
       // The retained target's document composer, with its own origin-scoped runner key, built from this checkout and run
       // as host/web/build.mjs runs it.
-      const rendered = spawnSync('cargo', ['run', '-q', '-p', 'caltrain-linux', '--bin', 'caltrain-render', '--', '--plan', resolve(dist, 'app.plan'),
+      const rendered = spawnSync('cargo', ['run', '-q', '-p', 'caltrain-web', '--bin', 'caltrain-render', '--', '--plan', resolve(dist, 'app.plan'),
         '--shell', resolve(root, 'host/web/index.html'), '--build'], { cwd: root, env: { ...process.env, BUN: process.execPath, EXACT_UPDATE_TRUST: 'development' }, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
       expect(rendered.status, rendered.stdout + rendered.stderr).toBe(0);
       const document = JSON.parse(rendered.stdout.trim());

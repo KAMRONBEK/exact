@@ -192,3 +192,72 @@ export async function relaySession({
     say(JSON.stringify(reply));
   }
 }
+
+const orientations = ['portrait', 'landscapeRight', 'portraitUpsideDown', 'landscapeLeft'];
+
+/** Only the APK has an activity. Read it through the drive's socket so a new process cannot
+ * stand in for the app the test sent home. */
+export function androidScreen(id, rotation, shell, sleep = Bun.sleep) {
+  const [mode, setting] = rotation.split(/\r?\n/);
+  const turns = mode === 'free' ? setting : /^lock ([0-3])$/.exec(mode)?.[1];
+  let rotated = false;
+  const lock = turns => shell('wm', 'user-rotation', 'lock', String(turns));
+  const read = async ask => {
+    const state = await ask({ op: 'layout', androidScreen: true });
+    if (state.error) throw new Error(state.error);
+    if (!state.orientation && state.started == null) throw new Error('rebuild the Android APK for rotate and background');
+    return state;
+  };
+  const until = async (ask, ready, failure) => {
+    const deadline = performance.now() + 10000;
+    for (;;) {
+      const state = await read(ask);
+      if (ready(state)) return;
+      if (performance.now() >= deadline) throw new Error(failure(state));
+      await sleep(100);
+    }
+  };
+  return {
+    async rotate(orientation, ask, land) {
+      const current = await read(ask);
+      const from = orientations.indexOf(current.orientation);
+      if (from < 0) throw new Error('rotate: Android has no display orientation');
+      if (!/^[0-3]$/.test(turns)) throw new Error('rotate: cannot read the Android user rotation');
+      rotated = true;
+      // A naturally landscape display starts at landscapeRight instead of portrait.
+      lock((current.turns + orientations.indexOf(orientation) - from + 4) % 4);
+      const confirm = () => until(ask, s => s.orientation === orientation,
+        s => `rotate ${orientation}: scene stayed ${s.orientation} after 10 s`);
+      await confirm();
+      const result = await land({ orientation });
+      await confirm();
+      return result;
+    },
+    restore() {
+      if (!rotated) return;
+      rotated = false;
+      // Home can replace the angle again as the task goes away. Read back both settings.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try { lock(turns); }
+        finally { if (mode === 'free') shell('wm', 'user-rotation', 'free'); }
+        if (shell('wm', 'user-rotation') === mode && shell('settings', 'get', 'system', 'user_rotation') === turns) return;
+      }
+      throw new Error(`rotate: Android did not restore ${mode} (user rotation ${turns})`);
+    },
+    async background(ms, ask, lines) {
+      if (!(await read(ask)).resumed) throw new Error('background: the Android app is not in front');
+      try {
+        shell('input', 'keyevent', 'KEYCODE_HOME');
+        await until(ask, s => !s.started, () => 'background: the Android app did not stop');
+        await sleep(ms);
+        if (!lines.failure && (await read(ask)).started) throw new Error('background: the app returned before the requested interval ended');
+      } finally {
+        if (lines.failure) throw lines.failure;
+        shell('am', 'start', '-W', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER',
+          '-n', `${id}/dev.exact.app.MainActivity`);
+        await until(ask, s => s.resumed, () => 'background: the original Android app did not resume');
+      }
+      return { backgroundMs: ms, foreground: true };
+    },
+  };
+}

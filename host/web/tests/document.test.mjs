@@ -15,6 +15,7 @@ import { dirname, resolve } from 'node:path';
 import { open, assertWebDistApp } from '../../../scripts/agent.mjs';
 import { cdpBrowser, chromium, DESKTOP_INPUT, refuseStale, webChanges } from '../../../scripts/agent-launch.mjs';
 import { hermesBundle, hermesTarget, resolveApp } from '../../../scripts/app.mjs';
+import { webRendererHost } from '../../../scripts/app-shells.mjs';
 import { jsTargetBuild, serveStatic } from '../serve.mjs';
 import { withLook } from '../look.mjs';
 import { need, notApplicable } from '../../../scripts/coverage.mjs';
@@ -73,7 +74,7 @@ function shellInLook() {
 /** The rendered page: the shell with the renderer's head, the document in
  * `#exact-root` and its checkpoint, as the build writes it. */
 function renderedPage(location) {
-  const render = spawnSync('cargo', ['run', '-q', '-p', 'caltrain-linux', '--bin', 'caltrain-render', '--',
+  const render = spawnSync('cargo', ['run', '-q', '-p', 'caltrain-web', '--bin', 'caltrain-render', '--',
     '--plan', resolve(dist, 'app.plan'), '--viewport', `${width}x${height}`, '--shell', shellInLook(), location],
   { cwd: ROOT, encoding: 'utf8', env: { ...process.env, EXACT_UPDATE_TRUST: process.env.EXACT_UPDATE_TRUST ?? 'development' } });
   if (render.status !== 0) throw new Error(`caltrain-render: ${render.stderr}${render.stdout}`);
@@ -467,7 +468,8 @@ check(`Back from the bfcache downloads the runtime a link stopped`, async () => 
 /** An app's render server (LLP 1048.000 D10) over its dist, on loopback —
  * Caltrain's over dist/ unless told; `stop` ends the one process it started. */
 async function renderServer({ app = 'caltrain', dir = dist, name = 'Caltrain' } = {}) {
-  const child = spawn('cargo', ['run', '-q', '-p', `${app}-linux`, '--bin', `${app}-render`, '--', '--serve', dir, '--name', name],
+  const bin = `${app}-render`, host = webRendererHost(resolve(ROOT, 'apps', app), bin);
+  const child = spawn('cargo', ['run', '-q', '-p', `${app}-${host}`, '--bin', bin, '--', '--serve', dir, '--name', name],
     { cwd: ROOT, env: { ...process.env, EXACT_UPDATE_TRUST: process.env.EXACT_UPDATE_TRUST ?? 'development' }, stdio: ['ignore', 'pipe', 'pipe'] });
   const lines = [];
   const origin = await new Promise((ok, fail) => {

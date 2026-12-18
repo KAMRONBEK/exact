@@ -19,13 +19,12 @@ mod instance;
 mod open_url;
 mod pointing;
 mod signals;
-mod spec;
+pub(super) mod spec;
 mod tray;
 mod tray_wire;
 
-use crate::event_loop::LocalPlan;
 use crate::{WindowBackend, X11Refused};
-use exact_painted::app::{boot_presenter, Config, LaunchArgument};
+use exact_painted::app::{boot_presenter, Config, LaunchArgument, LocalPlan};
 use exact_painted::desktop::WindowSettings;
 use exact_painted::presenter::top::StatusMenuAction;
 use exact_painted::presenter::{wall_since, Presenter};
@@ -34,7 +33,6 @@ use exact_runner::DataSource;
 use smithay_client_toolkit::reexports::client::backend::ObjectData;
 use std::cell::Cell;
 use std::io::Write;
-use std::num::NonZeroU32;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -521,6 +519,7 @@ impl<D: DataSource + Default> App<'_, D> {
         };
         if let Some(session) = self.session.as_mut() {
             session.presenter.set_lifter(None);
+            warn(view.input.cancel_touches(&mut session.presenter).err());
         }
         view.drops = None;
         drop(view);
@@ -763,6 +762,9 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
             wait = Some(0.);
         }
         if let Some(view) = self.view.as_mut() {
+            if let Some(delay) = view.input.touch_wait(&mut session.presenter, &view.window) {
+                wait = Some(wait.unwrap_or(delay).min(delay));
+            }
             view.input.update_ime(&mut session.presenter, &view.window);
             let caret = session.caret.update(
                 &mut session.presenter,
@@ -1234,8 +1236,7 @@ fn draw_frame<D: DataSource + Default>(
         return Ok(());
     }
     let size = view.window.inner_size();
-    let (Some(width), Some(height)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
-    else {
+    if size.width == 0 || size.height == 0 {
         if !session.presented {
             if let Some(watchdog) = x11_watchdog.as_deref() {
                 watchdog.set_armed(true);
@@ -1251,17 +1252,8 @@ fn draw_frame<D: DataSource + Default>(
     if p.needs_animation_frame() {
         p.tick(now);
     }
-    let frame = p.display_frame().ok_or("a frame is already pending")?;
+    let (frame, width, height) = spec::next_visible_frame(p)?;
     let pixels = frame.as_ref();
-    if (pixels.width(), pixels.height()) != (size.width, size.height) {
-        return Err(format!(
-            "painted frame is {}x{} for a {}x{} window",
-            pixels.width(),
-            pixels.height(),
-            width,
-            height,
-        ));
-    }
     if !session.presented {
         if let Some(watchdog) = x11_watchdog.as_deref() {
             watchdog.set_armed(true);

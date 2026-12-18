@@ -10,7 +10,7 @@ export function registerAgentPillTests({ visit, withPage }) {
           value: { writeText: text => { window.clipboardWrites.push(text); return Promise.resolve(); } },
         });
       });
-      await visit(page, '/');
+      await visit(page, '/docs');
       const pill = page.getByTestId('agent-pill');
       const read = () => pill.evaluate(el => {
         const cs = getComputedStyle(el);
@@ -92,7 +92,7 @@ export function registerAgentPillTests({ visit, withPage }) {
       [390, 844, '9999px'],
       [320, 568, '9999px'],
     ]) await withPage({ viewport: { width, height } }, async page => {
-      await visit(page, '/');
+      await visit(page, '/docs');
       const layout = await page.evaluate(() => {
         const pill = document.querySelector('[data-testid="agent-pill"]');
         const path = document.querySelector('[data-testid="agent-pill-path"]');

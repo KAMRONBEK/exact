@@ -3,8 +3,9 @@
 //! `for` key is.
 
 use super::{infer, Scope, Shapes, Sink, Ty, TypeError};
+use crate::component::first_free;
 use contract_syntax::{Component, Expanded, Expr, Owner};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) mod sequences;
 
@@ -33,42 +34,65 @@ pub(crate) fn child_owns(root: &str, child: &Component) -> String {
 /// or through a derive (LLP 1035.005.004 D2): an initializer runs once, when
 /// the instance is made, before its requests are asked.
 pub(crate) fn reads_own_request(child: &Component) -> Option<TypeError> {
-    let requests: Vec<&str> = child
-        .resources
-        .iter()
-        .filter(|r| !contract_syntax::inline::reads_device(r))
-        .map(|r| r.name.as_str())
-        .collect();
-    if requests.is_empty() {
+    if child.resources.is_empty() {
         return None;
     }
-    // Every name that reads a request: the requests, and the derives that
-    // read one, to a fixed point.
-    let mut reading: Vec<&str> = requests.clone();
-    loop {
-        let more: Vec<&str> = child
-            .derives
-            .iter()
-            .filter(|d| !reading.contains(&d.name.as_str()))
-            .filter(|d| reading.iter().any(|n| reads_free(&d.expr, n)))
-            .map(|d| d.name.as_str())
-            .collect();
-        if more.is_empty() {
-            break;
-        }
-        reading.extend(more);
-    }
+    // A literal initializer needs no index. Build it once on the first free read.
+    let rank = std::cell::LazyCell::new(|| request_ranks(child));
     child.states.iter().find_map(|st| {
-        let name = reading.iter().find(|n| reads_free(&st.expr, n))?;
-        let request = requests
-            .iter()
-            .find(|r| *r == name)
-            .map_or_else(|| format!("`{name}`, which reads a resource"), |r| format!("its resource `{r}`"));
+        let mut best = None;
+        first_free(&st.expr, &|_| false, &mut |name| {
+            if let Some(&key) = rank.get(name) {
+                if best.is_none_or(|old| key < old) {
+                    best = Some(key);
+                }
+            }
+            false
+        });
+        let (depth, _, name) = best?;
+        let request = if depth == 0 {
+            format!("its resource `{name}`")
+        } else {
+            format!("`{name}`, which reads a resource")
+        };
         Some(TypeError::rejected("type-state-reads-request", format!(
                 "`state {}` in `{}` reads {request}: a state's initializer runs once, when the instance is made, before its resources are asked, so it would see only the placeholder. Read it in a `derive` or in the view, or set the state from an action that runs once the answer is there",
                 st.name, declared_name(child)
             ), st.span))
     })
+}
+
+fn request_ranks(child: &Component) -> BTreeMap<&str, (usize, usize, &str)> {
+    let mut pending: BTreeSet<_> = child
+        .resources
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| !contract_syntax::inline::reads_device(r))
+        .map(|(i, r)| (0, i, r.name.as_str()))
+        .collect();
+    if pending.is_empty() {
+        return BTreeMap::new();
+    }
+    let mut readers = BTreeMap::<String, Vec<usize>>::new();
+    for (i, d) in child.derives.iter().enumerate() {
+        first_free(&d.expr, &|_| false, &mut |name| {
+            readers.entry(name.to_owned()).or_default().push(i);
+            false
+        });
+    }
+    // A state can read several requests. Prefer the shortest path to one,
+    // then declaration order, regardless of the order of reads in the state.
+    let mut rank = BTreeMap::new();
+    while let Some((depth, i, name)) = pending.pop_first() {
+        rank.entry(name).or_insert((depth, i, name));
+        if let Some(next) = readers.remove(name) {
+            pending.extend(
+                next.into_iter()
+                    .map(|j| (depth + 1, j, child.derives[j].name.as_str())),
+            );
+        }
+    }
+    rank
 }
 
 /// A child's state initializer that reads, through a prop, a resource or a
@@ -291,13 +315,6 @@ fn first_send<'a>(
         }
         _ => None,
     })
-}
-
-/// Whether `e` reads `name` free.
-fn reads_free(e: &Expr, name: &str) -> bool {
-    matches!(e, Expr::Ident(n, _) if n == name)
-        || e.scoped_operands()
-            .any(|(child, binds)| !binds.contains(name) && reads_free(child, name))
 }
 
 /// `s` with its first letter lowercased: a feature's prefix.

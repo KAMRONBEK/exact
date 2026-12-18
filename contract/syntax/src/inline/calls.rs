@@ -25,7 +25,7 @@
 //! Cycles are refused (D4), and so is a body that grows past [`LIMIT`]
 //! statements, as soon as it does.
 
-use super::subst::{subst_stmts, Subst};
+use super::subst::rename_stmts;
 use crate::ast::{Action, Component, Expr, File, Stmt};
 use crate::parser::SyntaxError;
 use crate::{Span, HOST_COMMANDS};
@@ -181,15 +181,19 @@ pub(super) fn resolve(
         curried_args.clear();
         return;
     }
-    let originals: Vec<Action> = actions.to_vec();
-    let mut cx = Cx::for_actions(&originals, None, records, ('t', 'u'));
-    for (i, action) in actions.iter_mut().enumerate() {
+    // Each caller reads the original bodies, even when its callee also calls a prop.
+    let mut cx = Cx::for_actions(actions, None, records, ('t', 'u'));
+    let mut resolved = Vec::new();
+    for (i, action) in actions.iter().enumerate() {
         if any_call(&action.body, &marked) {
-            action.body = cx.action(i);
+            resolved.push((i, cx.action(i)));
         }
     }
     curried_args.retain(|name, _| cx.curried_args.contains(name));
     let mut found = cx.errors;
+    for (i, body) in resolved {
+        actions[i].body = body;
+    }
     dedup(&mut found);
     errors.extend(found);
 }
@@ -206,7 +210,8 @@ pub(super) fn resolve(
 pub fn hygiene(actions: &mut [Action], records: &BTreeSet<String>) {
     let mut fresh = 0;
     for action in actions.iter_mut() {
-        if !any_call(&action.body, &|s| matches!(s, Stmt::Call { .. })) {
+        let (locals, calls) = name_counts(&action.body);
+        if calls == 0 {
             continue;
         }
         fresh += 1;
@@ -217,181 +222,46 @@ pub fn hygiene(actions: &mut [Action], records: &BTreeSet<String>) {
             map.insert(p.name.clone(), Expr::Ident(renamed.clone(), p.span));
             p.name = renamed;
         }
-        let body = subst_stmts(
-            &action.body,
-            &mut Subst::values(&map, records),
-            &BTreeMap::new(),
-        );
-        action.body = apart(&body, 'b', records, &mut fresh);
-        fresh += drawn(&action.body);
+        if locals != 0 || !map.is_empty() {
+            action.body = rename_stmts(&action.body, &map, records, 'b', &mut fresh);
+        }
+        fresh += calls;
     }
 }
 
-/// The names LLP 1017 §11's resolver drew for the calls in `body`: one for
-/// each call's parameters, one for each binder of its body, and its own
-/// calls' in turn.
-fn drawn(body: &[Stmt]) -> u32 {
-    fn binders(body: &[Stmt]) -> u32 {
-        let mut count = 0;
-        let mut stack = vec![body];
-        while let Some(stmts) = stack.pop() {
-            for s in stmts {
-                match s {
-                    Stmt::Let { .. } => count += 1,
-                    Stmt::If {
-                        then, otherwise, ..
-                    } => {
-                        if !otherwise.is_empty() {
-                            stack.push(otherwise);
-                        }
-                        if !then.is_empty() {
-                            stack.push(then);
-                        }
-                    }
-                    Stmt::Match { some, none, .. } => {
-                        count += 1;
-                        if !none.is_empty() {
-                            stack.push(none);
-                        }
-                        if !some.1.is_empty() {
-                            stack.push(&some.1);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        count
-    }
-    let mut count = 0;
-    let mut stack = vec![body];
-    while let Some(stmts) = stack.pop() {
-        for s in stmts {
-            match s {
+/// Count the caller's local bindings and the names its calls draw (LLP 1017 §11).
+/// Even a caller with nothing to rename advances the counter for later actions.
+fn name_counts(body: &[Stmt]) -> (u32, u32) {
+    let (mut locals, mut calls) = (0, 0);
+    let mut stack: Vec<(&[Stmt], bool)> = Vec::new();
+    let mut next = Some((body, false));
+    while let Some((block, nested)) = next {
+        for stmt in block {
+            let names = if nested { &mut calls } else { &mut locals };
+            match stmt {
+                Stmt::Let { .. } => *names += 1,
                 Stmt::If {
                     then, otherwise, ..
                 } => {
-                    if !otherwise.is_empty() {
-                        stack.push(otherwise);
-                    }
-                    if !then.is_empty() {
-                        stack.push(then);
-                    }
+                    stack.push((then, nested));
+                    stack.push((otherwise, nested));
                 }
                 Stmt::Match { some, none, .. } => {
-                    if !none.is_empty() {
-                        stack.push(none);
-                    }
-                    if !some.1.is_empty() {
-                        stack.push(&some.1);
-                    }
+                    *names += 1;
+                    stack.push((&some.1, nested));
+                    stack.push((none, nested));
                 }
                 Stmt::Call { args, body, .. } => {
-                    let own = &body[args.len().min(body.len())..];
-                    count += 1 + binders(own);
-                    if !own.is_empty() {
-                        stack.push(own);
-                    }
+                    // One name for the call's parameters. Skip their leading `let`s.
+                    calls += 1;
+                    stack.push((&body[args.len().min(body.len())..], true));
                 }
                 _ => {}
             }
         }
+        next = stack.pop();
     }
-    count
-}
-
-/// Every `let` and `match` binding in `body` renamed to a name no author
-/// can write, its reads with it; a call's body is its own and is left as it
-/// is, its arguments and parameters' `let`s renamed with the rest.
-fn apart(body: &[Stmt], tag: char, records: &BTreeSet<String>, fresh: &mut u32) -> Vec<Stmt> {
-    let mut out = Vec::new();
-    let mut rest = body.to_vec();
-    while !rest.is_empty() {
-        let mut stmt = rest.remove(0);
-        match &mut stmt {
-            Stmt::Let { name, expr, span } => {
-                *fresh += 1;
-                let old = std::mem::take(name);
-                let renamed = format!("{old}@{tag}{fresh}");
-                let map = BTreeMap::from([(old, Expr::Ident(renamed.clone(), *span))]);
-                rest = subst_stmts(&rest, &mut Subst::values(&map, records), &BTreeMap::new());
-                out.push(Stmt::Let {
-                    name: renamed,
-                    expr: std::mem::replace(expr, Expr::None(*span)),
-                    span: *span,
-                });
-            }
-            Stmt::If {
-                cond,
-                then,
-                otherwise,
-                span,
-            } => {
-                let mut links = Vec::new();
-                let mut cur_cond = std::mem::replace(cond, Expr::None(*span));
-                let mut cur_then = std::mem::take(then);
-                let mut cur_other = std::mem::take(otherwise);
-                let mut cur_span = *span;
-                let tail = loop {
-                    links.push((cur_cond, apart(&cur_then, tag, records, fresh), cur_span));
-                    if cur_other.len() == 1 && matches!(cur_other[0], Stmt::If { .. }) {
-                        let mut next = cur_other.remove(0);
-                        let Stmt::If {
-                            cond: nc,
-                            then: nt,
-                            otherwise: no,
-                            span: nsp,
-                        } = &mut next
-                        else {
-                            unreachable!()
-                        };
-                        cur_cond = std::mem::replace(nc, Expr::None(*nsp));
-                        cur_then = std::mem::take(nt);
-                        cur_other = std::mem::take(no);
-                        cur_span = *nsp;
-                    } else {
-                        break apart(&cur_other, tag, records, fresh);
-                    }
-                };
-                let mut iter = links.into_iter().rev();
-                let (last_c, last_t, last_sp) = iter.next().expect("at least one link");
-                out.push(iter.fold(
-                    Stmt::If {
-                        cond: last_c,
-                        then: last_t,
-                        otherwise: tail,
-                        span: last_sp,
-                    },
-                    |next, (cond, then, span)| Stmt::If {
-                        cond,
-                        then,
-                        otherwise: vec![next],
-                        span,
-                    },
-                ));
-            }
-            Stmt::Match {
-                subject,
-                some,
-                none,
-                span,
-            } => {
-                *fresh += 1;
-                let renamed = format!("{}@{tag}{fresh}", some.0);
-                let map = BTreeMap::from([(some.0.clone(), Expr::Ident(renamed.clone(), *span))]);
-                let body =
-                    subst_stmts(&some.1, &mut Subst::values(&map, records), &BTreeMap::new());
-                out.push(Stmt::Match {
-                    subject: std::mem::replace(subject, Expr::None(*span)),
-                    some: (renamed, apart(&body, tag, records, fresh)),
-                    none: apart(none, tag, records, fresh),
-                    span: *span,
-                });
-            }
-            _ => out.push(stmt),
-        }
-    }
-    out
+    (locals, calls)
 }
 
 /// Keep one refusal per place: a cycle met from each action on it is one
@@ -413,7 +283,7 @@ struct Cx<'a> {
     /// each step its own, so a name one step draws never spells another's.
     tags: (char, char),
     /// The actions on the way to this call, the caller first.
-    path: Vec<String>,
+    path: Way,
     fresh: u32,
     /// The statements the action being expanded holds so far.
     size: usize,
@@ -450,7 +320,7 @@ impl<'a> Cx<'a> {
             component,
             records,
             tags,
-            path: Vec::new(),
+            path: Way::default(),
             fresh: 0,
             size: 0,
             over: false,
@@ -463,6 +333,10 @@ impl<'a> Cx<'a> {
         }
     }
 
+    fn calls_local(&self, name: &str) -> bool {
+        self.component.is_some() && !HOST_COMMANDS.contains(&name) && self.named.contains_key(name)
+    }
+
     /// The action `name` calls, as expansion and a refusal both read it.
     fn callee(&self, name: &str) -> Option<&'a Action> {
         self.named.get(name).copied()
@@ -472,10 +346,16 @@ impl<'a> Cx<'a> {
     fn action(&mut self, root: usize) -> Vec<Stmt> {
         let action = &self.actions[root];
         self.root = root;
-        self.path = vec![action.name.clone()];
         self.size = size(&action.body);
         self.over = false;
-        self.block(&action.body)
+        self.expand_action(&action.name, &action.body)
+    }
+
+    fn expand_action(&mut self, name: &str, body: &[Stmt]) -> Vec<Stmt> {
+        self.path.step_on(name);
+        let body = self.block(body);
+        self.path.step_off();
+        body
     }
 
     fn refuse(&mut self, id: &'static str, message: String, span: Span) {
@@ -550,9 +430,7 @@ impl<'a> Cx<'a> {
                 none: self.block(none),
                 span: *span,
             },
-            Stmt::Command { name, args, span }
-                if self.component.is_some_and(|c| calls_own(c, name)) =>
-            {
+            Stmt::Command { name, args, span } if self.calls_local(name) => {
                 self.call(name, args.clone(), args.len(), None, *span)
             }
             Stmt::Call {
@@ -578,9 +456,9 @@ impl<'a> Cx<'a> {
                 binding,
                 span,
             } if self.component.is_none() => {
-                self.path.push(action.clone());
+                self.path.step_on(action);
                 let body = self.block(body);
-                self.path.pop();
+                self.path.step_off();
                 Stmt::Call {
                     action: action.clone(),
                     args: args.clone(),
@@ -655,8 +533,8 @@ impl<'a> Cx<'a> {
         if self.over {
             return Vec::new();
         }
-        if self.path.iter().any(|p| p == target) {
-            let mut way: Vec<&str> = self.path.iter().map(|p| shown(p)).collect();
+        if self.path.on_way(target) {
+            let mut way: Vec<&str> = self.path.names.iter().map(|p| shown(p)).collect();
             way.push(shown(target));
             let message = format!(
                 "calling `{}` comes back to an action already on the way: {}; an action never calls itself, directly or through others",
@@ -678,6 +556,9 @@ impl<'a> Cx<'a> {
             return Vec::new();
         }
         self.fresh += 1;
+        if callee.params.is_empty() && name_counts(&callee.body).0 == 0 {
+            return self.expand_action(target, &callee.body);
+        }
         let k = self.fresh;
         let tag = self.tags.0;
         let renamed = |p: &str| format!("{p}@{tag}{k}");
@@ -686,15 +567,14 @@ impl<'a> Cx<'a> {
             .iter()
             .map(|p| (p.name.clone(), Expr::Ident(renamed(&p.name), p.span)))
             .collect();
-        let own = subst_stmts(
+        let own = rename_stmts(
             &callee.body,
-            &mut Subst::values(&map, self.records),
-            &BTreeMap::new(),
+            &map,
+            self.records,
+            self.tags.1,
+            &mut self.fresh,
         );
-        let own = apart(&own, self.tags.1, self.records, &mut self.fresh);
-        self.path.push(target.to_string());
-        let inner = self.block(&own);
-        self.path.pop();
+        let inner = self.expand_action(target, &own);
         let mut body: Vec<Stmt> = callee
             .params
             .iter()
@@ -726,8 +606,9 @@ struct Measured {
     calls: Vec<(String, u128, Span)>,
 }
 
-/// The actions on the way to a call, as expansion's [`Cx::path`] holds
-/// them, with a count of each for a lookup that does not walk them all.
+/// Expansion and size diagnostics need the ordered path for errors and
+/// a count for cycle checks, including when a lifted call repeats a name.
+#[derive(Default)]
 struct Way {
     names: Vec<String>,
     count: BTreeMap<String, usize>,
@@ -735,17 +616,18 @@ struct Way {
 
 impl Way {
     fn from_root(root: &str) -> Self {
-        let mut way = Way {
-            names: Vec::new(),
-            count: BTreeMap::new(),
-        };
+        let mut way = Way::default();
         way.step_on(root);
         way
     }
 
     fn step_on(&mut self, name: &str) {
         self.names.push(name.to_string());
-        *self.count.entry(name.to_string()).or_default() += 1;
+        if let Some(n) = self.count.get_mut(name) {
+            *n += 1;
+        } else {
+            self.count.insert(name.to_string(), 1);
+        }
     }
 
     fn step_off(&mut self) {
@@ -976,12 +858,7 @@ impl<'a> Cx<'a> {
                     }
                     continue;
                 }
-                // [`calls_own`], by the index.
-                Stmt::Command { name, args, span }
-                    if self.component.is_some()
-                        && !HOST_COMMANDS.contains(&name.as_str())
-                        && self.callee(name).is_some() =>
-                {
+                Stmt::Command { name, args, span } if self.calls_local(name) => {
                     (name.as_str(), args.len(), *span)
                 }
                 Stmt::Call {

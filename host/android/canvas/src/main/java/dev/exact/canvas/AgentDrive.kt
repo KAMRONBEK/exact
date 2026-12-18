@@ -85,6 +85,17 @@ class AgentDrive(name: String, private val waitSeed: Boolean = false) : Drive {
                 val held = finger
                 when (route) {
                     CarrierRoute.SourceHold -> say(Exact.agent(line))
+                    CarrierRoute.Screen -> say(main {
+                        val activity = Exact.reader?.get() ?: return@main problem("the reader has no activity")
+                        val state = JSONObject().put("started", activity.nativeStarted).put("resumed", activity.nativeResumed)
+                        // Use the reading the app received, including the natural orientation of a tablet.
+                        val code = PointerWatch.currentDevice()?.orientation ?: 0
+                        if (code and 16 != 0) {
+                            val scenes = arrayOf("portrait", "landscapeRight", "portraitUpsideDown", "landscapeLeft")
+                            state.put("orientation", scenes[code and 3]).put("turns", (code shr 2) and 3)
+                        }
+                        state
+                    }.toString())
                     CarrierRoute.CleanStore -> {
                         val req = request!!
                         val appId = req.optString("appId")
@@ -263,7 +274,7 @@ class AgentDrive(name: String, private val waitSeed: Boolean = false) : Drive {
 }
 
 internal enum class CarrierRoute {
-    SourceHold, CleanStore, ModuleMotion, FingerTap, Ax, KeyboardAwait, ScrollDragProbe, Feel, Agent
+    SourceHold, CleanStore, Screen, ModuleMotion, FingerTap, Ax, KeyboardAwait, ScrollDragProbe, Feel, Agent
 }
 
 /** A request for the platform's accessibility tree: `{"op":"tree","ax":true,…}`. */
@@ -274,6 +285,7 @@ internal fun carrierRoute(line: String, hasFinger: Boolean): Pair<CarrierRoute, 
     val request = runCatching { JSONObject(line) }.getOrNull()
     val route = when {
         request?.optString("op") == "clean_store" -> CarrierRoute.CleanStore
+        request?.optString("op") == "layout" && request.optBoolean("androidScreen") -> CarrierRoute.Screen
         request?.optString("op") == "moduleMotion" -> CarrierRoute.ModuleMotion
         request?.optString("op") == "tap" && hasFinger -> CarrierRoute.FingerTap
         AGENT_AX.containsMatchIn(line) -> CarrierRoute.Ax

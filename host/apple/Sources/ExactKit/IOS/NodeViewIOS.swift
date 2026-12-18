@@ -24,6 +24,9 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     var paintGhost = false
     /// The box is `draw(_:)`'s to paint: Core Animation cannot say it (`applyBoxLayer`).
     var boxDrawn = false
+    /// Whether the box has paint, a fill, a background image or gradient, or a border, wherever `applyBoxLayer` puts it:
+    /// on the layer, drawn, or on a layout transition's surface. The Mac host's counts no border.
+    var hasBoxPaint = false
     /// The key is set and paints the whole paragraph (not a band of it).
     private(set) var textRasterWhole = false
     var textRasterReady = false { didSet { if oldValue != textRasterReady { presenter?.noteOwedText(self) } } }
@@ -277,7 +280,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         }
         if let reorder = presenter?.reorders.shouldBegin(self, gesture) { return reorder }
         if let drag = DragLink.installed?.shouldBegin(self, gesture) { return drag }
-        if gesture === discreteSwipe { return SwipeInput.allows(self) }
+        if gesture === discreteSwipe { return SwipeInput.allows(self) && !NodeView.inGuest(window?.hitTest(gesture.location(in: window), with: nil), below: self) }
         if gesture === swipeRecognizer, let pan = gesture as? UIPanGestureRecognizer {
             let velocity = pan.velocity(in: window)
             // Where the finger landed: the translation leaves out the travel
@@ -293,13 +296,15 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         if CanvasInputs.owns(touch.view) { return false }
         if let passing = passingReceive(gestureRecognizer, touch) { return passing }
         if gestureRecognizer === swipeRecognizer, gestureRecognizer.numberOfTouches == 0 { swipeDownX = touch.location(in: window).x }
-        if stopsAtPress(gestureRecognizer), pressBoundary(touch, presses: gestureRecognizer !== layoutPanRecognizer) { return false } // LLP 1057.001 rule 3
+        if stopsAtPress(gestureRecognizer), pressBoundary(touch, presses: !passesPress(gestureRecognizer)) { return false } // LLP 1057.001 rule 3
         #if os(iOS)
         if gestureRecognizer === contextRecognizer, !hearsLongPress(on: touch.view, at: touch.location(in: self)) { return false }
         #endif
         if hitsNativeEditor(touch.view) { return false }
         var hit = touch.view
         while let current = hit, current !== self {
+            // A guest app's touches are its own: the page's gestures around it (a swipe to reply) let them be
+            if let guest = current as? ExactView, guest.embedded { return false }
             #if os(iOS)
             if gestureRecognizer === heightRecognizer, let scroll = current as? UIScrollView,
                let sheet = gestureRecognizer as? SheetScrollGesture {
@@ -455,7 +460,9 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             guard kind == "native" else { return accessibilityExposed && (super.isAccessibilityElement || isReorderAccessibilityButton || isTableCellElement) }
             // A native module's box (LLP 1024): the module's own elements
             // when its view has some; else the box, named by the Contract.
+            // A guest app's elements speak for it, as a native view's do
             return accessibilityExposed && (super.isAccessibilityElement || authoredLabel != nil) && presenter?.session?.natives.speaksForItself(self) != true
+                && presenter?.session?.guests.owns(self) != true
         }
         set {
             super.isAccessibilityElement = newValue
@@ -661,6 +668,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         if let previousHeight = heightHold { heightHold = nil; DispatchQueue.main.async { previousHeight.cancel() } }
         if swipeHold != nil || swipeHandoffTarget != nil { cancelSwipeAndHandoff() }
         if let prior = panSwipeHold { panSwipeHold = nil; panSwipeTarget = nil; panSwipeArmed = false; DispatchQueue.main.async { prior.cancel() } }
+        extras?.textAX = nil
         presenter?.forgetParagraph(self)
         if let p = presenter, !p.oneAxisClips.isEmpty { p.oneAxisClips.remove(ObjectIdentifier(self)) }
         cancelSurfaceControls()
@@ -823,6 +831,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         #endif
         if scrollView.scrollsItself { dropCarriedScroll() }
         (scrollView as? ScrollView)?.judgeEnd()
+        ControlBars.scrolled(scrollView)
         let post = Presenter.signpostLog.signpostsEnabled ? Presenter.beginScrollSignpost() : nil
         #if DEBUG
         if post != nil { presenter.scrollSignpostIntervals += 1 }
@@ -981,6 +990,8 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
                     guard holder !== self, holder === child || holder.isDescendant(of: child) else { return nil }
                     let chain = sequence(first: holder, next: { $0 === child ? nil : $0.superview })
                     guard !chain.contains(where: { $0.isHidden || !$0.isUserInteractionEnabled }) else { return nil }
+                    // A scroller's children only inside its padding edge, as its own walk admits them
+                    if let sv = child as? ScrollView, !sv.reachesContent(at: self.convert(point, to: sv)) { return nil }
                     return NodeView.hitChildren(in: holder, at: self.convert(point, to: holder), with: event, visit: {
                         ($0 as? NodeView)?.hitTest(self.convert(point, to: $0), with: event)
                     })
@@ -1239,7 +1250,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         if extras?.scrollportHolder != nil { ScrollportBars.raise(in: self) }
         if scrolls && scroll == nil && !scrollWaits && !groupedOwner {
             if reach != .zero { setReach(.zero) } // the box's own reach, or a native list's, goes as the scroll view comes
-            let sv = ScrollView(frame: laidOutBox)
+            let sv = ScrollView(frame: scrollFrame)
             sv.holdChildren()
             sv.backgroundColor = .clear
             sv.contentInsetAdjustmentBehavior = .never
@@ -1359,7 +1370,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         presenter?.videoVisibility?.changed()
         layoutField()
         video?.layout()
-        if kind == "native" { presenter?.session?.natives.laidOut(self) }
+        if kind == "native" { presenter?.session?.natives.laidOut(self); presenter?.session?.guests.laidOut(self) }
         layoutTextArea()
         layoutSymbol()
         layoutContent()

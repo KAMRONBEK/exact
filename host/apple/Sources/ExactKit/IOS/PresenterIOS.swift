@@ -119,7 +119,7 @@ package final class Presenter {
     var decoratedNodeCount = 0, highlightAccentCount = 0, extensionsRefreshPending = false, pendingFlowDecorationRoots: Set<UInt32> = []
     /// Each scroller's offset, held while the scene is in the background (`holdScrollPlaces`)
     var snapshotPlaces: [UInt32: SnapshotPlace] = [:]
-    var pendingScrolls: Set<UInt32> = [], scrollFitOwed: Set<UInt32> = []; package var scrollAskCount: UInt64 = 0 // every ask of a scroller to move (`NodeView.lastScrollAsk`)
+    var pendingScrolls: Set<UInt32> = [], scrollFitOwed: Set<UInt32> = [], scrollPortOwed: Set<UInt32> = []; package var scrollAskCount: UInt64 = 0 // every ask of a scroller to move (`NodeView.lastScrollAsk`)
     var snapOwed: Set<UInt32> = [] // scrollers that may owe a re-snap (`settleOwedSnaps`)
     /// The CSS `scrollLeft` of each scroller whose frame took a new size (`placeScrollFrame`), until the scroller's next fit
     /// or the end of the next `flushScrollFits`, whichever comes first
@@ -259,7 +259,10 @@ package final class Presenter {
     package var keyboardPolicy: String { interactiveWidget ?? "resizes-content" }
     /// The keyboard guide's top in window coordinates for this session's current layout.
     package var keyboardTop: CGFloat?
-    /// Latest shown keyboard end frame in screen coordinates, used as a fallback until `keyboardLayoutGuide` populates (#2308).
+    /// UIKit's keyboard end frame in screen coordinates. It supplies the position before the guide
+    /// populates (#2308). When the guide is stale, `KeyboardSampleIOS.sample` uses this frame
+    /// to check whether the keys span the window.
+    /// A will-hide notification clears it. A later frame can still lie beside the window.
     package var keyboardEndFrame: CGRect?
     /// A reveal of the focused editor an interactive keyboard drag held (`payOwedReveal`).
     var revealOwed = false
@@ -1392,6 +1395,7 @@ package final class Presenter {
         case .content:
             v.content = CGSize(width: op.w, height: op.h)
             v.contentOrigin = CGPoint(x: op.x, y: op.y)
+            v.contentFits = (op.fitsX, op.fitsY)
             v.fitContentHeight = op.fitHeight.map { CGFloat($0) }
             if applying { scrollFitOwed.insert(id) } else { v.fitScroll() }
             if v.props["navigationDetent"] != nil || v.props["navigationSizing"] == "fitted" { modals.contentChanged(v) }
@@ -1439,7 +1443,8 @@ package final class Presenter {
         guard key != canvasKey else { return }
         canvasKey = key
         // A root without a background shows the platform's (LLP 1115 D2).
-        let color = first?.color("background_color", .platformBackground(in: root)) ?? .platformBackground(in: root)
+        let ground: UIColor = session?.isGuest == true ? .clear : .platformBackground(in: root) // a guest's page shows through
+        let color = first?.color("background_color", ground) ?? ground
         if viewport.backgroundColor != color { viewport.backgroundColor = color; onCanvasColor?(color) }
     }
     /// An op touched a node (LLP 1014 D4 a): every canvas it is painted

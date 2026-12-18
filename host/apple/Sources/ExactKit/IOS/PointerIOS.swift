@@ -55,7 +55,7 @@ extension Presenter {
     /// pointer handlers so a scroll view's delayed content touch cannot arm or
     /// press a pooled replacement row when the hit row changes before delivery.
     private static let touchDownHits = NSMapTable<UITouch, TouchDownHit>.weakToStrongObjects()
-    package static func noteTouchDown(_ touch: UITouch) {
+    @MainActor package static func noteTouchDown(_ touch: UITouch) {
         guard touchDownHits.object(forKey: touch) == nil, let raw = touch.view else { return }
         #if os(iOS)
         let source = (raw as? any SharedSelectionSurface).flatMap { $0.paragraph(under: touch) } ?? raw
@@ -230,7 +230,7 @@ final class PointerRecognizer: UIGestureRecognizer {
             let source = Self.source(t)
             // A pointer callback can retire a hit before the view receives this touch.
             let layoutHit = source.flatMap { LayoutHits.touched($0, at: t.location(in: nil)) }
-            let resolved: NodeView?
+            var resolved: NodeView?
             if let selection {
                 resolved = selection.paragraph(under: t).flatMap { paragraph in
                     guard let owner = selection.owner else { return nil }
@@ -244,6 +244,8 @@ final class PointerRecognizer: UIGestureRecognizer {
             } else {
                 resolved = node
             }
+            // A touch in a guest app is the guest's: a page's node around it hears none of it
+            if let node = resolved, let source, NodeView.inGuest(source, below: node) { resolved = nil }
             // A contact going down ends a live press's handoff before its `pointerdown` runs.
             resolved?.presenter?.supersedePress()
             let targetAllowed = resolved.map {
@@ -356,8 +358,8 @@ final class PointerRecognizer: UIGestureRecognizer {
         }
     }
     private static func source(_ touch: UITouch) -> UIView? {
-        guard let surface = touch.view as? any SharedSelectionSurface else { return touch.view }
-        return surface.paragraph(under: touch) ?? surface
+        let view = touch.view
+        return (view as? any SharedSelectionSurface)?.paragraph(under: touch) ?? view
     }
     /// One bubbling dispatch to `nodes`, innermost first, each still the
     /// tree's when its turn comes, until a handler calls `stopPropagation()`.
@@ -592,7 +594,7 @@ extension Presenter {
     package func authoredNodes(from view: UIView) -> [NodeView] {
         var nodes: [NodeView] = []
         var next: UIView? = view
-        while let at = next {
+        while let at = next, !(at is ExactView) { // a guest app's events stop at its view
             if let node = at as? NodeView { nodes.append(node) }
             next = pointerParent(of: at) ?? at.superview
         }
@@ -1153,7 +1155,7 @@ extension NodeView {
             guard !inert else { return false }
             // Keyboard activation has no hit test; menu overlays own only touches.
             var target: NodeView?, at: UIView? = self, declared = false
-            while let view = at {
+            while let view = at, !(view is ExactView) {
                 if let n = view as? NodeView {
                     // Past a declaration, inertness is the shown tree's (LLP 1013.002 D1).
                     if n.disabled || !declared && n.authoredInert { break }
@@ -1199,7 +1201,7 @@ extension NodeView {
         guard !inert else { return nil }
         if !takesPress, controlTakesTouch(at: windowPoint) { return nil }
         var v: UIView? = self, declared = false
-        while let cur = v {
+        while let cur = v, !(cur is ExactView) {
             // Past a declaration, inertness is the shown tree's, which the hit read (LLP 1013.002 D1).
             if let n = cur as? NodeView, n.disabled || !declared && n.authoredInert { return nil }
             if let n = cur as? NodeView {
@@ -1285,7 +1287,8 @@ extension NodeView {
             }
             at = presenter.layoutParent(of: view)
         }
-        guard presenter.hasKeyboardEditor else { return handoff }
+        // A guest's keys are its page's: a press there ends or keeps their editing as one on the page would
+        guard (presenter.revealOwner ?? presenter).hasKeyboardEditor || (presenter.session?.isGuest == true && presenter.editing != nil) else { return handoff }
         // A button keeps the keyboard and its field, as a `UIButton` leaves
         // the first responder alone: what was typed is committed (`change`),
         // as the web's blur commits it, and the field is not blurred. Ground
@@ -1303,7 +1306,7 @@ extension NodeView {
             }
             return handoff
         }
-        presenter.endEditing(pressed: presents ? nil : self)
+        presenter.endEditingForPress(presents ? nil : self)
         return handoff
     }
     /// A finger's touch bubbling from this node reaches a node it pressed

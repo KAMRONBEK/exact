@@ -799,6 +799,7 @@ for (const [name, deviceType, only, failure, expected] of [
     await iosTestRuns({ ...options, env: { TEST_RUNNER_EXACT_HAS_HINGE: 'inherited' }, only, deviceType, hingeFactory: udid => {
       expect(udid).toBe(options.udid);
       return (command, degrees) => {
+        if (command === 'angle') return '0';
         expect(command).toBe('fold');
         events.push(degrees);
         if (failure === (degrees === 180 ? 'open' : 'test and close')) throw foldFailure;
@@ -842,14 +843,80 @@ for (const [name, deviceType, only, failure, expected] of [
   else expect(reported).toBe({ open: foldFailure, busy, boot: bootFailure }[failure]);
 }));
 
-for (const deviceType of ['iPhone-Duo', 'iPhone-18-Pro']) test(`a test that says missing("hinge", …) with missing("touch", …) is refused on an ${deviceType}`, () => iosRunsFixture(async ({ options }) => {
+for (const [deviceType, hasHinge] of [['iPhone-Duo', true], ['iPhone-18-Pro', false]]) test(`a test that needs a hinge and touches on ${deviceType}`, () => iosRunsFixture(async ({ opening, options }) => {
   writeFileSync(resolve(options.pkg, 'tests/ExactKitTests/BothTests.swift'), `class BothTests: XCTestCase {
     func testBoth() {
       throw missing("touch", "a drag")
       throw missing("hinge", "two panes")
     }
   }`);
-  await expect(iosTestRuns({ ...options, deviceType, runApple: () => {} })).rejects.toThrow('BothTests/testBoth: missing("hinge", …) with missing("touch", …)');
+  const events = [];
+  opening.mockImplementation(async ({ foldable }) => {
+    expect(foldable).toBe(hasHinge ? true : undefined);
+    events.push('open runner');
+    return { kept: false, handoff: () => ({ port: 1234, token: 'fixture-token' }), end: async () => { events.push('end runner'); } };
+  });
+  const hingeFactory = () => (command, degrees) => {
+    if (command === 'angle') return '0';
+    events.push(degrees);
+  };
+  await iosTestRuns({ ...options, deviceType, only: ['BothTests'], hingeFactory, runApple: (_, args, { env } = {}) => {
+    const test = 'ExactKitTests/BothTests/testBoth';
+    if (args[0] !== 'test-without-building' || !args.includes(`-only-testing:${test}`)) return;
+    expect(args[args.indexOf('-parallel-testing-enabled') + 1]).toBe('NO');
+    expect(env.TEST_RUNNER_EXACT_TOUCH_PORT).toBe('1234');
+    expect(env.TEST_RUNNER_EXACT_HINGE).toBe(hasHinge ? '180' : undefined);
+    expect(env.TEST_RUNNER_EXACT_REQUIRED).toBe(hasHinge ? '1' : undefined);
+    events.push('test');
+  } });
+  expect(events).toEqual(hasHinge ? [180, 'open runner', 'test', 'end runner', 0] : ['open runner', 'test', 'end runner']);
+}));
+
+test('an unfolded touch run restores the starting angle before a competing fold after a test failure', () => iosRunsFixture(async ({ opening, options }) => {
+  const { simulatorDisplay, simulatorDisplayLockPath } = await import('../../scripts/agent-launch.mjs');
+  const { withAccessibilityLock } = await import('./touches.mjs');
+  const { udid } = options;
+  const lock = simulatorDisplayLockPath(udid);
+  const events = [], failure = new Error('hosted touch test failed');
+  const startingAngle = 125, competingAngle = 45;
+  const selection = '-only-testing:ExactKitTests/BothTests/testBoth';
+  let angle = startingAngle, competingFold;
+  writeFileSync(resolve(options.pkg, 'tests/ExactKitTests/BothTests.swift'), `class BothTests: XCTestCase {
+    func testBoth() {
+      throw missing("touch", "a drag")
+      throw missing("hinge", "two panes")
+    }
+  }`);
+  opening.mockImplementation(() => withAccessibilityLock(udid, () => ({
+    kept: false,
+    handoff: () => ({ port: 1234, token: 'fixture-token' }),
+    end: () => withAccessibilityLock(udid, () => { events.push(['end runner', angle]); }),
+  })));
+  try {
+    await expect(iosTestRuns({ ...options, deviceType: 'iPhone-Duo', only: ['BothTests'], hingeFactory: () => (command, degrees) => {
+      if (command === 'angle') {
+        events.push(['read', angle, lockHeld(lock)]);
+        return String(angle);
+      }
+      angle = degrees;
+      events.push(['fold', angle, lockHeld(lock)]);
+    }, runApple: (_, args) => {
+      if (!args.includes(selection)) return;
+      events.push(['test', angle, lockHeld(lock)]);
+      competingFold = simulatorDisplay(udid, () => {
+        events.push(['competing fold', angle]);
+        angle = competingAngle;
+      }, { timeout: 3000 });
+      throw failure;
+    } })).rejects.toBe(failure);
+  } finally {
+    await competingFold;
+  }
+  expect(events).toEqual([
+    ['read', startingAngle, true], ['fold', 180, true], ['test', 180, true],
+    ['end runner', 180], ['fold', startingAngle, true], ['competing fold', startingAngle],
+  ]);
+  expect(angle).toBe(competingAngle);
 }));
 
 for (const kept of [false, true]) test(`hosted touches keep device ownership through the test and ${kept ? 'leave a reused runner' : 'end their own runner'}`, () => iosRunsFixture(async ({ opening, options }) => {

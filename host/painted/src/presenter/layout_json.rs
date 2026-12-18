@@ -172,23 +172,32 @@ impl<D: DataSource> Presenter<D> {
         }
         // @ref LLP 1038 D6; LLP 1035.002 D1 — hidden rows remain in
         // the kernel, but have no painted box and refuse input.
-        let (route_hidden, inert) = self.host.route_visibility(id);
-        let painted = self.box_of(id);
-        let empty = !route_hidden
+        // The page hides projected controls. Only a live bar target
+        // represents them, in the same page coordinates as a menu anchor.
+        let bar = self.bar_anchor_rect(id);
+        let (route_hidden, inert) = if bar.is_some() {
+            self.host.authored_visibility(id)
+        } else {
+            self.host.route_visibility(id)
+        };
+        let painted = if bar.is_none() { self.box_of(id) } else { None };
+        let empty = bar.is_none()
+            && !route_hidden
             && (self.placement_hidden(id) || painted.is_none() && self.laid_out_display_none(id));
         let hidden = route_hidden || empty;
         let _ = write!(
             detail,
             ",\"visible\":{{\"hidden\":{hidden},\"inert\":{inert}}}"
         );
-        match painted {
-            Some(b) => {
-                let local = if self.host.kernel().node(id).is_some_and(|node| node.is_inline_run()) {
-                    self.inline_block(id).and_then(|owner| self.brush.inline_text.get(&owner)?.local_baseline(id))
-                } else {
-                    b.baseline
-                };
-                let baseline = local.and_then(|(x, y)| {
+        match bar.or_else(|| painted.as_ref().map(|b| b.rect)) {
+            Some((x, y, w, h)) => {
+                let baseline = painted.as_ref().and_then(|b| {
+                    let local = if self.host.kernel().node(id).is_some_and(|node| node.is_inline_run()) {
+                        self.inline_block(id).and_then(|owner| self.brush.inline_text.get(&owner)?.local_baseline(id))
+                    } else {
+                        b.baseline
+                    };
+                    let (x, y) = local?;
                     let y = crate::placement::map(&b.scroll_mapping()?, x, y).1;
                     y.is_finite().then_some(y)
                 }).map_or_else(String::new, |y| {
@@ -197,10 +206,10 @@ impl<D: DataSource> Presenter<D> {
                 let _ = write!(
                     detail,
                     ",\"space\":{{\"viewport\":{{\"x\":{},\"y\":{},\"w\":{},\"h\":{}}}{baseline},\"capture\":{{\"scale\":1}}}}",
-                    num(r2(b.rect.0)),
-                    num(r2(b.rect.1)),
-                    num(r2(b.rect.2)),
-                    num(r2(b.rect.3))
+                    num(r2(x)),
+                    num(r2(y)),
+                    num(r2(w)),
+                    num(r2(h))
                 );
             }
             None if empty => detail.push_str(",\"space\":{\"viewport\":{\"x\":0,\"y\":0,\"w\":0,\"h\":0},\"capture\":{\"scale\":1}}"),

@@ -298,29 +298,22 @@ fn a_hosted_field_is_measured_by_the_shell_during_layout() {
     assert_eq!((w, h), (160.0 + 32.0, 56.0));
     let (_, _, w, h) = p.rect_of(id(&p, "notes")).unwrap();
     assert_eq!((w, h), (160.0 + 32.0, 60.0 + 32.0));
-    // The device's font scale is the field's own font's too: 16 by 1.5.
-    let device = Device {
-        night: false,
-        font_scale: 1.5,
-        orientation: None,
-        screen_reader: exact_runner::ScreenReader::Unknown,
-        locale: "en-US".into(),
-        rtl: false,
-        hour24: false,
-        reduced_motion: false,
-        bold_text: false,
-        high_contrast: false,
-        touch: true,
-        tv: false,
-        touch_slop: 8.0,
-        dates: String::new(),
-        format_locale: String::new(),
-    };
-    assert_eq!(p.set_device(&device), None);
-    settle(&mut p);
-    let (_, _, w, h) = p.rect_of(id(&p, "name")).unwrap();
-    assert_eq!((w, h), (240.0 + 32.0, 30.0 + 32.0));
-    assert_eq!(told(&mut p)[0].look[11], 24f32.to_bits() as i32);
+    // The shell uses the platform's 16 sp size for both measurement and display.
+    for (font_scale, root_font_size) in [(1.5, 24.0), (2.0, 28.0)] {
+        let device = Device {
+            font_scale,
+            root_font_size,
+            ..Device::phone()
+        };
+        assert_eq!(p.set_device(&device), None);
+        settle(&mut p);
+        let (_, _, w, h) = p.rect_of(id(&p, "name")).unwrap();
+        assert_eq!(
+            (w, h),
+            (10.0 * root_font_size + 32.0, 1.25 * root_font_size + 32.0)
+        );
+        assert_eq!(told(&mut p)[0].look[11], root_font_size.to_bits() as i32);
+    }
 }
 
 #[test]

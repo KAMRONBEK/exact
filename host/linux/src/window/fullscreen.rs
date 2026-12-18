@@ -463,6 +463,36 @@ mod tests {
         presenter
     }
 
+    #[test]
+    fn a_resize_between_layout_and_submission_finishes_both_frames() {
+        #[cfg(target_os = "linux")]
+        use super::super::spec;
+        #[cfg(not(target_os = "linux"))]
+        use crate::window_spec as spec;
+
+        let mut p = boot("component App\n  view\n    text \"Size\"\n");
+        let window = FakeWindow::new(false);
+        let mut fs = WindowFullscreen::new((800, 600, 1.0), false);
+        let mut native = window.frame();
+        native.pixel_size = (163, 1512);
+        native.scale = 2.0;
+        window.frame.set(native);
+        assert_eq!(fs.publish_draw(&window, &mut p, 1.), DrawFit::Ready);
+
+        // The X11 window advances before the first frame reaches the surface.
+        native.pixel_size = (170, 1511);
+        window.frame.set(native);
+        let (first, w, h) = spec::next_visible_frame(&mut p).unwrap();
+        assert_eq!((w.get(), h.get()), (163, 1512));
+        assert!(spec::complete_visible_frame(&mut p, &first, 2., || ()).0);
+
+        fs.sync(&window, &mut p, 3., UpdateSource::External);
+        assert_eq!(fs.publish_draw(&window, &mut p, 4.), DrawFit::Ready);
+        let (second, w, h) = spec::next_visible_frame(&mut p).unwrap();
+        assert_eq!((w.get(), h.get()), native.pixel_size);
+        assert!(spec::complete_visible_frame(&mut p, &second, 5., || ()).0);
+    }
+
     fn text(p: &Presenter<()>, test_id: &str) -> String {
         let k = p.host().kernel();
         let node = k.node_by_key(k.find_by_test_id(test_id)[0]).unwrap();

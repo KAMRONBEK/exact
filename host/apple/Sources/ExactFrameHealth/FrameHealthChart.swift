@@ -8,11 +8,10 @@ import QuartzCore
 /// time and work, or, measuring the screen, the main thread's long spells of work (§7.4), kept as 30
 /// seconds of tenth-of-a-second columns. Each plot's gridlines and lines are one layer, wider than the
 /// plot by five seconds of axis, whose opaque tiles, about four seconds of axis each, render themselves
-/// as independent images. The frame hooks only store each frame; `present()`, after them, moves the
-/// layers left by whole device pixels, and draws the tiles frames changed once a column has ended
-/// (or once half a second has ended while gliding). As a layer nears the end of its reach, its tiles'
-/// pictures move left by whole tiles, and only the tiles that come in are drawn: the plots scroll
-/// rather than draw again, keeping both CPU drawing and render-server layer count small (LLP 1079.000
+/// as independent images. The frame hooks store each frame. For Exact's frames, `present()` moves
+/// the layers left by whole device pixels and repaints dirty tiles when a column ends. The screen's
+/// plots repaint with the card's half-second read. As a layer nears the end of its reach, it shifts
+/// the existing pictures left by whole tiles and paints the entering and dirty tiles (LLP 1079.000
 /// §7.4). While the card follows the time, the layers move with it between frames too, until 30 seconds
 /// pass without one; measuring the screen, they glide via Core Animation at a low frame rate (10 Hz,
 /// about one column per step) so the card neither triggers app updates nor contends with a 60/120 Hz
@@ -56,8 +55,6 @@ final class FrameHealthChart {
     var glides = false
     /// Whether the layers glide now
     private(set) var gliding = false
-    /// Runs after each move between frames that changed the layers, a change of the card's own
-    var moved: (() -> Void)?
     /// Whether the layers keep the picture they showed as the card paused
     private(set) var held = false
     /// This run's frame timestamps over the last half second, a ring of `count` from `first`, oldest
@@ -104,9 +101,6 @@ final class FrameHealthChart {
     /// Each tile is about four seconds of axis, keeping layer count low over live GPU canvases while
     /// advancing one whole tile every four seconds.
     private static let tileSeconds = 4.0
-    /// Tenth-of-a-second columns batched per live repaint while gliding (0.5 s, matching the card's
-    /// figure reads), reducing render-server texture uploads without losing per-column resolution.
-    private static let glideRepaintColumns: Int64 = 5
     private let windows = [CALayer(), CALayer()], lines = [Lines(), Lines()]
     /// Runs each plot's drawing, which Core Animation asks for as it commits, so the card can count it as its own work
     var drawing: ((() -> Void) -> Void)?
@@ -282,7 +276,6 @@ final class FrameHealthChart {
         head = now
         if counting { recount(at: now) }
         let changed = present(flush: true)
-        if changed { moved?() }
         if now - latest >= Self.span { clock?.invalidate(); clock = nil }
         return changed
     }
@@ -306,7 +299,13 @@ final class FrameHealthChart {
         guard latest > 0, !plots.isEmpty, !held else { return false }
         guard now - latest < Self.span else { return freeze() }
         if counting, now - latest >= Self.columnSeconds { recount(at: now) }
-        return present(flush: true)
+        head = max(head, now)
+        if !gliding || plots.keys.allSatisfy({ needsAdvance($0, at: now) })
+            || plots.keys.contains(where: { now - bases[$0] >= Self.reach - 0.5 }) { advance(); return true }
+        guard pending else { return false }
+        takeChanges()
+        for (chart, _) in plots { paintLater(chart) }
+        return true
     }
 
     /// Glide from the present to the end of the layers' reach, linearly in time.
@@ -388,11 +387,10 @@ final class FrameHealthChart {
     /// whole device pixels, so its lines stay as sharp as they were drawn, and draw the tiles frames
     /// changed once a column has ended since they were drawn, or at `flush`, as the plots follow the
     /// time. Once a layer has moved the five seconds it reaches, move its pictures back by whole tiles.
-    /// Called after the frame hooks, and as the plots follow the time. Returns whether it changed the layers.
+    /// Called after non-gliding frame hooks and as those plots follow the time. Returns whether it changed the layers.
     @discardableResult
     func present(flush: Bool = false) -> Bool {
-        guard !held, !plots.isEmpty else { return false }
-        if glides { return presentGliding(flush: flush) }
+        guard !glides, !held, !plots.isEmpty else { return false }
         let draw = pending && (flush || Self.index(latest) > drawnThrough)
         guard draw || head != shown else { return false }
         shown = head
@@ -412,20 +410,6 @@ final class FrameHealthChart {
         let r = rate(chart)
         let step = r > 0 ? max(Self.reach - 1, Double(tiling(chart).width) / Double(r)) : Self.reach - 1
         return now - bases[chart] >= step
-    }
-
-    /// Gliding, the layers move on their own: draw the tiles frames changed once half a second of
-    /// columns has ended since they were drawn, or at `flush`, and move the pictures back once the
-    /// layers have glided a whole tile past their base, or when they stand still.
-    private func presentGliding(flush: Bool) -> Bool {
-        let now = CACurrentMediaTime()
-        head = max(head, now)
-        if latest > 0, !gliding || plots.keys.allSatisfy({ needsAdvance($0, at: now) })
-            || plots.keys.contains(where: { now - bases[$0] >= Self.reach - 0.5 }) { advance(); return true }
-        guard pending, flush || Self.index(latest) >= drawnThrough + Self.glideRepaintColumns else { return false }
-        takeChanges()
-        for (chart, _) in plots { paintLater(chart) }
-        return true
     }
 
     /// Draw now the plots whose layers need it.

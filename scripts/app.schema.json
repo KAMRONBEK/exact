@@ -1260,6 +1260,10 @@
             "cspReportOnly": {
               "description": "A policy sent as Content-Security-Policy-Report-Only by the render server, to try one before it is enforced: the same shape as `csp`, over a copy of Exact's policy. Absent or false, none is sent.",
               "anyOf": [{ "const": false }, { "$ref": "#/$defs/webCsp" }]
+            },
+            "fontDisplay": {
+              "enum": ["swap", "fallback", "block", "auto"],
+              "description": "The `font-display` of the faces the app declares, in place of `optional`. With `optional`, a font that arrives after its short block period is not used for that page view; `swap` and `fallback` show it once it arrives."
             }
           }
         }

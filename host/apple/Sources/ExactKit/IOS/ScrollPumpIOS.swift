@@ -251,6 +251,7 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
         schedule()
     }
     package func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        ControlBars.scrolled(scrollView)
         presenter?.onScrolled?(nil, Double(scrollView.contentOffset.x), Double(scrollView.contentOffset.y))
         presenter?.tipsScrolled()
         FrameSampler.scrolled(scrollView, in: presenter?.session, person: false)

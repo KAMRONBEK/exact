@@ -938,6 +938,10 @@ fn one_sync_drains_1025_refusals_and_full_queue_does_not_mark_logged() {
             images.pause_wait(rev, Duration::from_millis(20));
         }
     }
+    assert!(
+        images.pending(),
+        "the view has not consumed the failed decode"
+    );
     assert!(images.take_journal().is_empty());
 
     // Now move view 2 offscreen while assigning SUBSCRIPTIONS missing `app:/` files

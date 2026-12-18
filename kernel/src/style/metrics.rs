@@ -36,6 +36,32 @@ use crate::generated::{Metric, MetricKind, MetricValue, StyleCodec, StyleId, MET
 use crate::style::{roles, StyleValue};
 use std::sync::atomic::{AtomicU8, Ordering};
 
+/// Android's dp values for 0 through 36 sp, the largest Material text style.
+pub type MaterialSp = std::sync::Arc<[f32; 37]>;
+
+/// Apply the device's measurements only at its own root font size.
+pub(crate) fn material_font_size(
+    spec: &super::relative::LengthSpec,
+    root: f32,
+    env: &crate::Env,
+) -> Option<f32> {
+    use super::relative::{LengthSpec, Unit, MEDIUM};
+    let sp = env.material_sp.as_ref()?;
+    if root != sp[MEDIUM as usize] || column() != Column::Material {
+        return None;
+    }
+    let size = |id: u8| {
+        crate::TEXT_STYLES
+            .get(usize::from(id))
+            .map(|s| sp[s.material_size as usize])
+    };
+    match *spec {
+        LengthSpec::Scaled(Unit::TextStyle(id), n) => Some(size(id)? * n),
+        LengthSpec::Scaled(Unit::TextStyleAtMost(id), cap) => Some(size(id)?.min(cap)),
+        _ => None,
+    }
+}
+
 /// The metric table's columns: a platform or a look whose shapes Exact draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Column {
@@ -292,7 +318,8 @@ mod tests {
             assert_eq!(value(m, Column::Mac), mac, "{name} on the Mac");
         }
         // iOS's grouped row minimum heights follow UIKit's Dynamic Type ramp (LLP 1084 §2).
-        for name in ["grouped-row-min-height", "grouped-stack-min-height"] {
+        let dynamic_heights = ["grouped-row-min-height", "grouped-stack-min-height"];
+        for name in dynamic_heights {
             let m = metric(name);
             assert_eq!(
                 value(m, Column::Ios),
@@ -329,8 +356,8 @@ mod tests {
         assert_eq!(card.resolve(false), crate::style::Color(0xf9f9_f9ff));
         assert_eq!(card.resolve(true), crate::style::Color(0x2727_27ff));
         assert!(matches!(card, crate::ColorValue::Platform(_)));
-        // The first web look keeps iOS's metrics except title-heading
-        // emphasis, which native text styles supply themselves.
+        // Apart from the row heights above, the web differs from iOS only
+        // in heading weights, which native text styles supply
         for m in METRICS {
             let emphasis = match m.name {
                 "heading-title-weight" => Some(700.0),
@@ -350,7 +377,7 @@ mod tests {
                     "{}",
                     m.name
                 );
-            } else {
+            } else if !dynamic_heights.contains(&m.name) {
                 assert_eq!(m.web(), m.ios(), "{}", m.name);
             }
         }

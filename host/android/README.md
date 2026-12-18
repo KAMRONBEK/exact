@@ -160,6 +160,11 @@ trace](../../game/README.md#android-canvas-draws).
 | Launch options | `--plan` selects a local plan and `--url share:?…` claims a share at launch. A test's `at` and a local route URL are the launching intent's data (`am start -d`), which the reader boots at as a link's location (`ExactActivity.launchUrl`). The reader refuses `--world`. It runs at the phone's size, so it refuses `--size` and skips tests that name a size (`--headless` takes one). `resize`, a drag and a wheel were not tried |
 | `tree --ax` | the reader's own answer ("Accessibility", below): what Android has for the window in front, joined to the views |
 
+On the emulator, `background 500` presses Home and sends the launcher intent 500 ms after the activity
+stops. It waits for the same app to resume. `rotate landscapeLeft` uses `wm user-rotation` and checks the
+orientation the reader reported before and after pending work lands. The drive restores the initial user
+rotation and auto-rotate mode on close. Both steps need the APK.
+
 Shelf's own tests (`apps/shelf/app.test.contract`, eleven) pass on the reader. They found three things on the
 way, each fixed where it was: a value the app sets that a field's keyboard would not admit ("12.5" in a number
 field) crashed the reader (below, "Text fields"); the driver's `reveal` before a tap refused a row of an open

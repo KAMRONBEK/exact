@@ -146,6 +146,14 @@ impl WindowTree {
             {
                 node.set_selected(false);
             }
+            if source.role == role::OPTION
+                && props.is_some_and(|p| {
+                    p.str(PropId::SemanticTag) != Some("option")
+                        && p.bool(PropId::AccessibilitySelected).is_none()
+                })
+            {
+                node.clear_selected();
+            }
             let field = matches!(source.role, role::EDIT | role::FIELD) && !password;
             let selection = if field {
                 p.access_editor(source).map(|(value, selection)| {

@@ -1,5 +1,16 @@
+test "the root placeholder says Exact and links to the docs"
+  size 1440x900
+  at "/"
+  expect tree has "root-placeholder"
+  expect tree missing "sidebar-shown"
+  expect tree has "placeholder-docs-link"
+  tap "placeholder-docs-link"
+  expect tree has "home-page"
+  expect tree has "sidebar-shown"
+
 test "the home page has the hero, the agent prompt, the three principles, the setup prompt and a card for each section"
   size 1440x900
+  at "/docs"
   expect tree has "home-page"
   expect tree has "agent-pill"
   tap "agent-pill"
@@ -23,6 +34,7 @@ test "the home page has the hero, the agent prompt, the three principles, the se
 
 test "the home page's agent section opens the agent resources page"
   size 1440x900
+  at "/docs"
   expect tree has "for-agents"
   expect tree has "agent-row-/docs/agents#markdown-pages"
   tap "all-agent-resources"
@@ -52,6 +64,7 @@ test "the recipe page renders"
 
 test "a link in the sidebar opens its page in place"
   size 1440x900
+  at "/docs"
   tap "nav-recipeWebsite"
   expect tree has "h-a-deep-link"
   expect tree missing "nav-contractForHumans"
@@ -64,6 +77,7 @@ test "a link in the sidebar opens its page in place"
 
 test "on a phone the menu opens the sidebar and a link opens its page"
   size 390x844
+  at "/docs"
   tap "menu"
   expect tree has "site-menu"
   expect tree has "menu-tab-reference"
@@ -160,19 +174,25 @@ test "a redirect says where the reader came from"
 
 test "the theme choice survives a reload"
   size 1440x900
+  at "/docs"
   tap "theme-dark"
   reload
   expect state theme == "dark"
 
-test "a guide's sections open and close only by its chevron"
+test "a guide row opens its dropdown with Overview and its sections"
   size 1440x900
   at "/docs/learn/contract-for-humans/run-an-app"
+  expect tree missing "nav-open-contractForHumans"
   expect tree missing "nav-open-docsLearnContractForHumansValuesAndTypes"
   tap "nav-toggle-contractForHumans"
+  clock settle
+  expect tree has "nav-open-contractForHumans"
   expect tree has "nav-open-docsLearnContractForHumansValuesAndTypes"
-  tap "nav-contractForAgents"
+  tap "nav-contractForHumans"
+  expect state page.slug == "contractForHumans"
   expect tree has "nav-open-docsLearnContractForHumansValuesAndTypes"
   tap "nav-toggle-contractForHumans"
+  expect tree missing "nav-open-contractForHumans"
   expect tree missing "nav-open-docsLearnContractForHumansValuesAndTypes"
 
 test "content tabs show the first tab, then the one picked"
@@ -258,6 +278,7 @@ test "Start here's prompt copies, and shows its text on request"
 
 test "Search opens from the sidebar with suggested pages, hints after one letter, and Enter then opens nothing"
   size 1440x900
+  at "/docs"
   tap "search-open"
   clock settle
   expect tree has "search-input"
@@ -272,6 +293,7 @@ test "Search opens from the sidebar with suggested pages, hints after one letter
 
 test "on a phone Search opens from the top bar"
   size 390x844
+  at "/docs"
   tap "search-bar"
   clock settle
   expect tree has "search-input"

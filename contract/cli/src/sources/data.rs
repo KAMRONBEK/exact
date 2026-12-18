@@ -15,20 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 impl Loader<'_> {
-    /// Reserve data calls before implicit module declarations take their names.
-    pub(super) fn data_sources(&self) -> BTreeSet<String> {
-        self.units
-            .iter()
-            .enumerate()
-            .flat_map(|(index, unit)| {
-                contract_syntax::scope::sources(&mut unit.file.clone())
-                    .into_iter()
-                    .filter(move |name| !self.names_module(index, name))
-            })
-            .collect()
-    }
-
-    fn names_module(&self, index: usize, name: &str) -> bool {
+    pub(super) fn names_module(&self, index: usize, name: &str) -> bool {
         let unit = &self.units[index];
         unit.file.modules.iter().any(|m| m.name == name)
             || unit
@@ -49,7 +36,7 @@ impl Loader<'_> {
     /// import that is not a module declaration (a library, a component package)
     /// is left to the bake; an entry in `rust.data.packages` must resolve to a
     /// module package.
-    pub(super) fn load_data_packages(&mut self) -> Result<(), Vec<crate::CompileError>> {
+    fn load_data_packages(&mut self) -> Result<(), Vec<crate::CompileError>> {
         if self
             .root
             .given
@@ -59,21 +46,6 @@ impl Loader<'_> {
             return Ok(());
         }
         self.load_packages(imported(self.app_root), true, None)?;
-        self.load_rust_data_packages()
-    }
-
-    /// Load packages declared in `app.json`'s `rust.data.packages` and record
-    /// `app.json` in `consulted` so `source_graph` and Cargo rebuild triggers
-    /// notice edits to the list.
-    pub(super) fn load_rust_data_packages(&mut self) -> Result<(), Vec<crate::CompileError>> {
-        if self
-            .root
-            .given
-            .file_name()
-            .is_none_or(|n| n != "app.contract")
-        {
-            return Ok(());
-        }
         let Some(manifest_path) = crate::Manifest::file_in(self.app_root) else {
             return Ok(());
         };
@@ -120,9 +92,9 @@ impl Loader<'_> {
         Ok(())
     }
 
-    /// Read view packages' declarations without marking their names used:
-    /// lowering decides which views the expanded root actually places.
-    pub(super) fn load_view_packages(&mut self) -> Result<(), Vec<crate::CompileError>> {
+    pub(super) fn load_implicit_packages(&mut self) -> Result<(), Vec<crate::CompileError>> {
+        self.load_data_packages()?;
+        // Lowering decides which views the expanded root actually places.
         let tags: BTreeSet<String> = self
             .units
             .iter()

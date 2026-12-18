@@ -188,6 +188,8 @@ mod events_tests;
 #[cfg(test)]
 mod kept_rows_tests;
 #[cfg(test)]
+mod kept_split_rows_tests;
+#[cfg(test)]
 mod longpoll_tests;
 #[cfg(test)]
 mod module_events_tests;
@@ -345,6 +347,7 @@ pub struct Presenter<D: DataSource> {
     window_fullscreen: Option<commands::WindowFullscreen>,
     window_bounds: Option<commands::WindowBoundsSetter>,
     window_aspect_ratio: Option<commands::WindowAspectRatioSetter>,
+    pub(crate) headless_keep_running: bool,
     headless_aspect_ratio: Option<f64>,
     /// The desktop portal's answers to document pickers (`portal.rs`).
     pub(crate) portal: crate::portal::Inbox,
@@ -756,6 +759,7 @@ impl<D: DataSource> Presenter<D> {
             window_fullscreen: None,
             window_bounds: None,
             window_aspect_ratio: None,
+            headless_keep_running: false,
             headless_aspect_ratio: None,
             portal: Default::default(),
             held: 0,
@@ -1018,6 +1022,7 @@ impl<D: DataSource> Presenter<D> {
         let geometry = self.refresh_transform_geometry();
         self.sync_surface();
         self.host.acts.sync_dispatch -= 1;
+        self.commit_passed();
         error.or(refined).or(geometry)
     }
     // Collection feedback calls this directly: never recurse through refinement.
@@ -1477,4 +1482,4 @@ fn attached(kernel: &exact_kernel::Kernel, id: ViewId) -> bool {
 }
 
 #[cfg(test)]
-mod fixtures;
+pub(crate) mod fixtures;

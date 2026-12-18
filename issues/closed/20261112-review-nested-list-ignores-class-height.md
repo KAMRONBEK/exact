@@ -1,6 +1,9 @@
 # A nested virtualized list ignores the height supplied by its class
 
-**Status:** Open
+**Status:** Closed
+
+Nested lists read class bounds and the layout axis with the same inline precedence as other lists.
+
 **Systems:** contract/lower/src/collection.rs, contract/cli
 **Severity:** P2
 **Author:** Codex, from the 2026-11-12 project review

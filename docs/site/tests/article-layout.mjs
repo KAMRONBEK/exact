@@ -37,7 +37,7 @@ export function registerArticleLayoutTests({ visit, withPage }) {
       const crumbs = [...nav.firstElementChild.children].filter(element => element.dataset.testid !== 'crumb-current');
       const homeIcon = nav.querySelector('img').getBoundingClientRect();
       return {
-        homeIconOpensHome: document.elementFromPoint(homeIcon.left + homeIcon.width / 2, homeIcon.top + homeIcon.height / 2).closest('a')?.getAttribute('href') === '/',
+        homeIconOpensHome: document.elementFromPoint(homeIcon.left + homeIcon.width / 2, homeIcon.top + homeIcon.height / 2).closest('a')?.getAttribute('href') === '/docs',
         wraps: nav.getBoundingClientRect().height > 40,
         overflows: nav.firstElementChild.scrollWidth > nav.firstElementChild.clientWidth,
         separators: crumbs.map(crumb => {
@@ -106,7 +106,7 @@ export function registerArticleLayoutTests({ visit, withPage }) {
         value: { writeText: text => { window.clipboardWrites.push(text); return Promise.resolve(); } },
       });
     });
-    await visit(page, '/');
+    await visit(page, '/docs');
     const cliTab = page.getByTestId('setup-tab-cli');
     await cliTab.focus();
     await page.keyboard.press('Enter');
@@ -185,7 +185,7 @@ export function registerArticleLayoutTests({ visit, withPage }) {
   }));
 
   test('prerendered home illustrations respect prefers-reduced-motion without JavaScript', () => withPage({ reducedMotion: 'reduce', javaScriptEnabled: false }, async page => {
-    await visit(page, '/', false);
+    await visit(page, '/docs', false);
     const animated = await page.evaluate(() =>
       [...document.querySelectorAll('[data-testid="hero-grid"] *, [data-testid="principles"] svg *')]
         .map(el => getComputedStyle(el).animationName)

@@ -662,14 +662,14 @@ impl<D: DataSource + Default + 'static> App<D> {
         }
         self.unshown_first_pixel();
         self.maybe_start_agent::<DEVELOPMENT>(events);
-        self.wait(events, before_sleep, |p| {
+        self.wait::<DEVELOPMENT>(events, before_sleep, |p| {
             (p.painter_retry_deadline(), p.painter_present_deadline())
         });
         self.queue_file_dialogs();
         self.tray_sync();
     }
 
-    pub(super) fn wait(
+    pub(super) fn wait<const DEVELOPMENT: bool>(
         &mut self,
         events: &ActiveEventLoop,
         before_sleep: bool,
@@ -706,6 +706,13 @@ impl<D: DataSource + Default + 'static> App<D> {
                 eprintln!("exact-windows: {e}");
             }
             p.run_commands(D::default);
+            if DEVELOPMENT {
+                if let Some(plan) = &mut self.local_plan {
+                    plan.poll(p, D::default);
+                } else if self.config.dev_url.is_some() {
+                    p.poll_development(D::default);
+                }
+            }
             if let Some(window) = &self.window {
                 self.tooltip.update(
                     p,
@@ -811,6 +818,8 @@ impl<D: DataSource + Default + 'static> App<D> {
             .flatten();
         let instant = |ms: f64| self.started + Duration::from_secs_f64((ms / 1000.).max(0.));
         let live_due = (!self.config.agent).then(|| p.wake_due_ms()).flatten();
+        // An idle window can sleep indefinitely between edits.
+        let following = DEVELOPMENT && (self.local_plan.is_some() || self.config.dev_url.is_some());
         self.service_wake = live_due
             .map(instant)
             .into_iter()
@@ -818,6 +827,7 @@ impl<D: DataSource + Default + 'static> App<D> {
             .chain(retirement)
             .chain(pad_poll)
             .chain(caret)
+            .chain(following.then(|| now + Duration::from_millis(100)))
             .chain(self.bounds.next_step())
             .min();
         if redraw.is_some_and(|due| now >= due) {

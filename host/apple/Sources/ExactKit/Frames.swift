@@ -244,9 +244,10 @@ package final class Frames: NSObject {
         if draining || session?.clock != nil {
             liveCommitPending = false; liveCommitWork = 0; liveCommitUntil = 0
         }
-        let wanted = wanted && !draining
+        let paused = session?.pausedAsGuest == true // a kept guest away from its node (`GuestHost`)
+        let wanted = wanted && !draining && !paused
         if wanted, session?.clock != nil { requestCanvas() }
-        let on = (wanted || (!draining && hatches)) && session?.clock == nil
+        let on = (wanted || (!draining && !paused && hatches)) && session?.clock == nil
         if !on, !ticking { session?.frameHealth.stop() }
         #if canImport(UIKit)
         guard on else { FrameClock.shared.drop(self); return }

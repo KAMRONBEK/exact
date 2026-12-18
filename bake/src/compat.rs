@@ -854,10 +854,12 @@ fn compatibility_with_trust_host(
     }
     let share_target = manifest.share_target_on(module_platform)?;
     let raw_share_target = manifest.json.get("share_target").filter(|t| !t.is_null());
-    if platform == "android" {
+    if matches!(module_platform, "android" | "ios" | "tvos" | "macos") {
         if let Some(schemes) = manifest.json.pointer("/open_url/schemes") {
             inputs["capabilities"]["openUrlSchemes"] = schemes.clone();
         }
+    }
+    if platform == "android" {
         // @ref LLP 1163 D6 — an explicit adaptive launcher icon plate colour is
         // baked into the APK's resources; absent otherwise so no other app's id moves.
         if let Some(colour) = host.get("iconBackgroundColor").and_then(Value::as_str) {
@@ -877,16 +879,8 @@ fn compatibility_with_trust_host(
         inputs["variant"] = variant.clone();
     }
     if matches!(platform, "macos" | "ios") {
-        // Absent `shareTarget` keeps origin/main's meaning on every target (none on Apple,
-        // default registration on Android): `hosts` changes compatibility only when it excludes
-        // `ios`/`macos` (dropping `shareTarget`) or `android` (recording `shareTarget: false`),
-        // and leaves `tvos`/`watchos` on their base encoding (LLP 1133.024 D1).
-        let effective = if matches!(module_platform, "ios" | "macos") {
-            share_target
-        } else {
-            raw_share_target
-        };
-        if let Some(target) = effective {
+        // tvOS and watchOS bake as iOS but package no share extension (LLP 1133.024 D4).
+        if let Some(target) = share_target {
             inputs["shareTarget"] = Value::Bool(true);
             if target.get("claim").and_then(Value::as_str) == Some("acknowledged") {
                 inputs["shareTargetClaim"] = Value::String("acknowledged".into());

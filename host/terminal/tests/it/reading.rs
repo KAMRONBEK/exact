@@ -11,6 +11,25 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+#[test]
+fn an_intrinsic_line_reserves_a_cell_for_a_clamped_hard_break() {
+    let source = r#"component App
+  view
+    column align-items="start"
+      text "ab界\nx" white-space="pre" line-clamp=1
+      button "ab界\nx" white-space="pre" line-clamp=1
+      text "\nx" white-space="pre" line-clamp=1
+      text "ab界\nx" white-space="pre" line-clamp=2
+      text "ab界\nx" white-space="pre" line-clamp=1 width="4ch"
+"#;
+    let plan = contract::compile_terminal(source).unwrap();
+    let mut host = Host::boot(plan, (), Mode::Fullscreen, 20, 8).unwrap();
+    let mut vt = Vt::new(&mut host);
+    vt.render(&mut host);
+    assert_eq!(vt.text(false).trim_end(), "ab界…\n ab界…\n…\nab界\nx\nab…");
+    assert_eq!(vt.text(false), host.frame().grid.text());
+}
+
 /// The host work these tests hand out (LLP 1047.001 D12).
 struct TestWork;
 impl exact_runner::HostWork for TestWork {}

@@ -311,7 +311,15 @@ fn style_json_rows_into(
                 true
             }
             // `auto` is the node's own outline, which needs no row (LLP 1077 D20)
-            RowValue::LiftShape(s) => s.shape().map(|p| clip_json(p, out)).is_some(),
+            RowValue::LiftShape(exact_kernel::clip::LiftShape::Auto) => false,
+            RowValue::LiftShape(exact_kernel::clip::LiftShape::Painted) => {
+                out.push_str("\"painted\"");
+                true
+            }
+            RowValue::LiftShape(exact_kernel::clip::LiftShape::Shape(p)) => {
+                clip_json(p, out);
+                true
+            }
             // @ref LLP 1077 D2 — a mask is a gradient, as the background's.
             RowValue::MaskImage(g) => match g.gradient().map(gradient_json) {
                 Some(json) if !json.is_empty() => {

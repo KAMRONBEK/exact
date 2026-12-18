@@ -13,6 +13,9 @@ use winit::{
     window::{CursorIcon, Window},
 };
 
+#[path = "touch.rs"]
+mod touch;
+
 pub(super) const SCROLL_LINE: f32 = 48.;
 /// The left button's Linux code (`BTN_LEFT`).
 const LEFT: u32 = 0x110;
@@ -23,6 +26,7 @@ const DOUBLE_CLICK_MS: u32 = 400;
 pub(super) struct Input {
     pointer: Option<(f32, f32)>,
     buttons: u32,
+    touches: touch::Touches,
     /// Whether the drag listener hands the window its whole pointer, each
     /// event with its seat and a button with its serial, which winit's lack,
     /// so winit's pointer is not heard (Wayland drags; LLP 1094.000 D13).
@@ -113,6 +117,9 @@ impl Input {
         self.seats.clear();
         self.previous_click = None;
         self.release_all();
+        if self.touches.active() {
+            return Ok(());
+        }
         presenter.pointer_lost(now_ms)
     }
 
@@ -186,6 +193,7 @@ impl Input {
                 self.wheel(presenter, window, (x * line, y * line), touchpad, now_ms);
                 Ok(())
             }
+            Pointed::Lost if self.touches.active() => Ok(()),
             Pointed::Lost => presenter.pointer_lost(now_ms),
         }
     }
@@ -243,7 +251,7 @@ impl Input {
             } => {
                 let bit = bit_of(button);
                 let heard = &mut self.seats.entry(seat).or_default().heard;
-                if bit == 0 || !pressed && *heard & bit == 0 {
+                if self.touches.active() || bit == 0 || !pressed && *heard & bit == 0 {
                     self.sync_held();
                     return None;
                 }
@@ -330,7 +338,9 @@ impl Input {
         presenter.pointer_released();
         if !self.inside && self.buttons == 0 {
             self.pointer = None;
-            presenter.pointer_lost(now_ms)?;
+            if !self.touches.active() {
+                presenter.pointer_lost(now_ms)?;
+            }
         }
         Ok(())
     }
@@ -343,6 +353,10 @@ impl Input {
         now_ms: f64,
     ) -> Result<(), String> {
         match event {
+            WindowEvent::Touch(touch) => {
+                let mapped = pointer_mapped(presenter, window);
+                self.touch(presenter, touch, window.scale_factor(), mapped, now_ms)?;
+            }
             WindowEvent::Focused(focused) => self.window_focused(presenter, focused, now_ms)?,
             WindowEvent::Occluded(occluded) => {
                 self.occluded = occluded;
@@ -456,6 +470,7 @@ impl Input {
         self.previous_click = None;
         if !focused {
             self.finish_ime_events(presenter);
+            self.touches.clear(presenter);
             presenter.pointer_lost(now_ms)?;
             self.release_all();
             self.session = None;
@@ -567,7 +582,7 @@ impl Input {
             self.previous_click = None;
         }
         self.pointer = Some(point);
-        if !pointer_mapped(presenter, window) {
+        if self.touches.active() || !pointer_mapped(presenter, window) {
             return Ok(());
         }
         presenter.set_pointer_kind(PointerKind::Mouse);
@@ -598,7 +613,9 @@ impl Input {
         window.set_cursor(CursorIcon::Default);
         if self.buttons == 0 {
             self.pointer = None;
-            presenter.pointer_lost(now_ms)?;
+            if !self.touches.active() {
+                presenter.pointer_lost(now_ms)?;
+            }
         }
         Ok(())
     }
@@ -613,7 +630,7 @@ impl Input {
         now_ms: f64,
     ) {
         self.previous_click = None;
-        if !pointer_mapped(presenter, window) {
+        if self.touches.active() || !pointer_mapped(presenter, window) {
             return;
         }
         self.deliver_wheel(presenter, delta, touchpad, now_ms);
@@ -664,6 +681,11 @@ impl Input {
         now_ms: f64,
         event_time: Option<u32>,
     ) -> Result<(), String> {
+        // A button pressed during a touch cannot take over its gesture.
+        // Its release may arrive after the last finger has lifted.
+        if self.touches.active() || (!down && self.buttons & bit == 0) {
+            return Ok(());
+        }
         let Some((x, y)) = self.pointer else {
             return Ok(());
         };
@@ -1458,3 +1480,7 @@ mod tests {
         assert_eq!(presenter.scroll_of(pager).1, 400.);
     }
 }
+
+#[cfg(test)]
+#[path = "touch_tests.rs"]
+mod touch_tests;

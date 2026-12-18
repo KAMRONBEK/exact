@@ -234,6 +234,12 @@ pub(super) struct State {
     /// Counts `Presenter::sync_owners` passes so `set_window` can sync owners when `fit_window`
     /// completes without an intervening sync.
     pub(super) owner_syncs: u64,
+    /// The kernel's layout stamp (`Kernel::layout_stamp`) the last `sync_reach` from `sync_owners`
+    /// read; `None` once a reach, extension or claim was set directly.
+    pub(super) reach_stamp: Option<(u64, u64, u64)>,
+    /// How many times `sync_reach` ran.
+    #[cfg(test)]
+    pub(super) reach_syncs: usize,
     /// The field to keep in view once the page has been painted in the
     /// viewport a keyboard left it ([`Presenter::reveal_owed`]).
     reveal: Option<ViewId>,

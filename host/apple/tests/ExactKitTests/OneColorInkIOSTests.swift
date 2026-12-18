@@ -119,9 +119,9 @@ final class OneColorInkIOSTests: XCTestCase {
         }
     }
 
-    /// On screen, Core Animation keeps a one-colour paragraph's layer in a store of one byte a pixel,
-    /// as it keeps a `UILabel`'s, and the layer has no mask
-    func testOnScreenTheParagraphsStoreIsOneByteAPixelWithNoMask() throws {
+    /// On screen, a one-colour paragraph's layer is drawn into a store whose format Core Animation chooses for
+    /// the drawing, and has no mask. The store's depth is the scroll render bench's to record.
+    func testOnScreenTheParagraphIsDrawnIntoAnAutomaticStoreWithNoMask() throws {
         guard let scene = hostedWindowScene() else {
             throw missing("scene", "Core Animation displays a layer only in a scene's window")
         }
@@ -144,8 +144,10 @@ final class OneColorInkIOSTests: XCTestCase {
         XCTAssertTrue(node.subviews.isEmpty, "zero child UIViews on a plain text node")
         XCTAssertEqual(ink.contentsScale, window.screen.scale, "at the screen's pixels")
         ink.displayIfNeeded()
-        XCTAssertEqual(ink.coverage?.mask.bitsPerPixel, 8, "displayed coverage is one byte per pixel")
-        XCTAssertTrue((ink.mask?.contents as AnyObject?) === ink.coverage?.mask)
+        XCTAssertEqual(ink.coverage?.mask.bitsPerPixel, 8, "its coverage is one byte a pixel")
+        XCTAssertNil(ink.mask, "drawn, not masked")
+        XCTAssertEqual(ink.contentsFormat, .automatic)
+        XCTAssertNotNil(ink.contents, "drawn into its store")
 
     }
 
@@ -160,7 +162,8 @@ final class OneColorInkIOSTests: XCTestCase {
         let layer = CoverageLayer()
         layer.frame = CGRect(x: 0, y: 0, width: 40, height: 40)
         let drawing = TextDrawing("HH", size: 12, color: UIColor.black.cgColor, baseline: 11, frame: layer.bounds, scale: window.screen.scale)
-        layer.show(try XCTUnwrap(drawing.coverage()), scale: window.screen.scale)
+        layer.contentsScale = window.screen.scale
+        layer.show(try XCTUnwrap(drawing.coverage()))
         window.rootViewController!.view.layer.addSublayer(layer)
         defer { layer.removeFromSuperlayer() }
         layer.displayIfNeeded()
@@ -275,9 +278,8 @@ final class OneColorInkIOSTests: XCTestCase {
         XCTAssertGreaterThan(area.filter { abs(Int($0) - ground) > 40 }.count, 100, "the words show on the material")
     }
 
-    /// Each colour shows as it is: one sRGB colour at half its opacity is drawn by its layer and blends
-    /// with what is under it, and a wide colour, which Core Animation's one-byte store was seen to narrow,
-    /// is pixels in Display P3
+    /// Each colour shows as it is: one sRGB colour at half its opacity blends with what is under it, and
+    /// a Display P3 colour is drawn from the same one-byte coverage
     func testEachColourShowsAsItIs() throws {
         guard let scene = hostedWindowScene() else {
             throw missing("scene", "Core Animation displays a layer only in a scene's window")

@@ -131,7 +131,7 @@ extension ExactSession {
         if let measurer = text.measurer { Owner.shared.sync { measurer.invalidatePreferences() } }
         apply(runtime.setPreferences(preferenceBits()))
         // Increased Contrast changes what every platform colour resolves to; the build channel reports it (LLP 1122 D4).
-        reportColors(); app.buildFactsMoved()
+        reportColors(); if !isGuest { app.buildFactsMoved() }
         controlTextChanged()
     }
 
@@ -155,7 +155,7 @@ extension ExactSession {
             calls.append { $0.reportColors(tint: tint) }
         }
         tellSoon(calls)
-        app.buildFactsMoved()
+        if !isGuest { app.buildFactsMoved() }
         controlTextChanged()
     }
 
@@ -268,7 +268,7 @@ extension ExactSession {
         }
         taken(!refused)
         let kbRefused = refused || batch.error != nil
-        if let fold, batch.error == nil { presenter.fold = fold }
+        if let fold, !refused && batch.error == nil { presenter.fold = fold }
         #if os(iOS) || os(tvOS)
         let blocksOnly = change.screen == nil && change.insets == nil && change.regions == nil
             && change.size == nil && change.segments == nil && change.keyboard == nil && change.aspectFit == nil

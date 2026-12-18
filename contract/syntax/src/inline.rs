@@ -20,6 +20,7 @@ use crate::ast::{
 };
 use crate::notfound::{implicit_notfound, implicit_notfound_view};
 use crate::parser::{Related, SyntaxError};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -525,6 +526,8 @@ fn expand_with_sites(
     });
     let mut ctx = Ctx {
         file,
+        child_derives: BTreeMap::new(),
+        clock_readers: OnceCell::new(),
         records: &records,
         discarded_slots: &discarded_slots,
         counter: &mut counter,
@@ -683,9 +686,13 @@ fn expand_with_sites(
     (expanded, errors)
 }
 
+type ChildDerives<'a> = Result<Vec<(&'a Binding, Expr)>, SyntaxError>;
+
 /// What inlining carries down the tree besides the substitution.
 struct Ctx<'a> {
     file: &'a File,
+    child_derives: BTreeMap<&'a str, ChildDerives<'a>>,
+    clock_readers: OnceCell<BTreeSet<use_node::Reader<'a>>>,
     /// The file's record constructors (`record_constructors`).
     records: &'a BTreeSet<String>,
     /// Slot components whose views cannot reach their supplied fill.
@@ -782,7 +789,10 @@ struct Fill {
     nodes: Vec<Node>,
     subst: BTreeMap<String, Expr>,
     value_only: BTreeSet<String>,
-    provides: Vec<Provided>,
+    /// The caller's providers stay at the base of the stack while the
+    /// slot component adds its own. Only its slot bindings enter the fill.
+    caller_depth: usize,
+    exposes: Vec<Provided>,
     outer: Option<Rc<Fill>>,
     instance: u32,
     group: Option<u32>,
@@ -895,6 +905,39 @@ impl Ctx<'_> {
     }
 }
 
+/// Keep the caller's slot bindings off each recursive view frame.
+#[inline(never)]
+fn inline_fill(span: crate::Span, ctx: &mut Ctx<'_>) -> Result<Vec<Node>, SyntaxError> {
+    let Some(fill) = ctx.fill.clone() else {
+        ctx.refuse(
+            "syntax-children-without-slot",
+            "`children` belongs in a component that declares `slot`",
+            span,
+        );
+        return Ok(Vec::new());
+    };
+    // The use site's scope, providers, fill and instance;
+    // the region arms (and depth) are this node's.
+    let outer_slot = ctx.slot.replace(ctx.slots.len() as u32);
+    ctx.slots.push((outer_slot, ctx.instance, span));
+    let provides = ctx.provides.split_off(fill.caller_depth);
+    ctx.provides.extend_from_slice(&fill.exposes);
+    let outer_fill = std::mem::replace(&mut ctx.fill, fill.outer.clone());
+    let outer_instance = std::mem::replace(&mut ctx.instance, fill.instance);
+    let outer_group = std::mem::replace(&mut ctx.group, fill.group);
+    let outer_path = std::mem::replace(&mut ctx.path, fill.path.clone());
+    let mut site = Subst::new(&fill.subst, ctx.records).with_value_only(&fill.value_only);
+    let nodes = inline_nodes(&fill.nodes, &mut site, ctx, None);
+    ctx.slot = outer_slot;
+    ctx.provides.truncate(fill.caller_depth);
+    ctx.provides.extend(provides);
+    ctx.fill = outer_fill;
+    ctx.instance = outer_instance;
+    ctx.group = outer_group;
+    ctx.path = outer_path;
+    nodes
+}
+
 fn inline_nodes(
     nodes: &[Node],
     subst: &mut Subst<'_, Expr>,
@@ -935,34 +978,7 @@ fn inline_nodes(
         };
         match n {
             Node::Use { .. } => out.extend(use_node::inline_use(n, subst, ctx)?),
-            Node::Children { span } => match ctx.fill.clone() {
-                Some(fill) => {
-                    // The use site's scope, providers, fill and instance;
-                    // the region arms (and depth) are this node's.
-                    let outer_slot = ctx.slot.replace(ctx.slots.len() as u32);
-                    ctx.slots.push((outer_slot, ctx.instance, *span));
-                    let provides = std::mem::replace(&mut ctx.provides, fill.provides.clone());
-                    let outer_fill = std::mem::replace(&mut ctx.fill, fill.outer.clone());
-                    let outer_instance = std::mem::replace(&mut ctx.instance, fill.instance);
-                    let outer_group = std::mem::replace(&mut ctx.group, fill.group);
-                    let outer_path = std::mem::replace(&mut ctx.path, fill.path.clone());
-                    let mut site =
-                        Subst::new(&fill.subst, ctx.records).with_value_only(&fill.value_only);
-                    let nodes = inline_nodes(&fill.nodes, &mut site, ctx, None);
-                    ctx.slot = outer_slot;
-                    ctx.provides = provides;
-                    ctx.fill = outer_fill;
-                    ctx.instance = outer_instance;
-                    ctx.group = outer_group;
-                    ctx.path = outer_path;
-                    out.extend(nodes?);
-                }
-                None => ctx.refuse(
-                    "syntax-children-without-slot",
-                    "`children` belongs in a component that declares `slot`",
-                    *span,
-                ),
-            },
+            Node::Children { span } => out.extend(inline_fill(*span, ctx)?),
             Node::Element {
                 tag,
                 positional,
@@ -1023,6 +1039,8 @@ fn inline_nodes(
                             span: *span,
                         }]
                     })
+                } else if children.is_empty() {
+                    Ok(Vec::new())
                 } else {
                     inline_nodes(children, subst, ctx, None)
                 };
@@ -1044,25 +1062,14 @@ fn inline_nodes(
                     panel: None,
                 })
             }
-            Node::When {
-                cond,
-                then,
-                otherwise,
-                span,
-                ..
-            } => {
+            Node::When { cond, .. } | Node::Match { subject: cond, .. } => {
                 let tag = ctx.tag();
+                let [then, otherwise] = n.child_lists();
                 let then = ctx.in_arm(tag, 0, |ctx| inline_nodes(then, subst, ctx, Some(siblings)));
                 let otherwise = ctx.in_arm(tag, 1, |ctx| {
                     inline_nodes(otherwise, subst, ctx, Some(siblings))
                 });
-                out.push(Node::When {
-                    tag,
-                    cond: subst_expr(cond, subst),
-                    then: then?,
-                    otherwise: otherwise?,
-                    span: *span,
-                })
+                push_choice(&mut out, n, tag, subst_expr(cond, subst), then?, otherwise?);
             }
             Node::Each {
                 var,
@@ -1101,32 +1108,43 @@ fn inline_nodes(
                     span: *span,
                 })
             }
-            Node::Match {
-                subject,
-                some,
-                none,
-                span,
-                ..
-            } => {
-                let tag = ctx.tag();
-                let body = ctx.in_arm(tag, 0, |ctx| {
-                    inline_nodes(&some.1, subst, ctx, Some(siblings))
-                });
-                let none = ctx.in_arm(tag, 1, |ctx| inline_nodes(none, subst, ctx, Some(siblings)));
-                out.push(Node::Match {
-                    tag,
-                    subject: subst_expr(subject, subst),
-                    some: (some.0.clone(), body?),
-                    none: none?,
-                    span: *span,
-                })
-            }
         }
         ctx.outer_step = outer;
         ctx.place.truncate(parent);
         ctx.site_depth -= usize::from(is_site);
     }
     Ok(out)
+}
+
+/// Construct the branch after both arms return so the two large node
+/// variants do not take space in every recursive frame.
+#[inline(never)]
+fn push_choice(
+    out: &mut Vec<Node>,
+    source: &Node,
+    tag: u32,
+    value: Expr,
+    then: Vec<Node>,
+    otherwise: Vec<Node>,
+) {
+    let span = source.span();
+    out.push(if let Node::Match { some, .. } = source {
+        Node::Match {
+            tag,
+            subject: value,
+            some: (some.0.clone(), then),
+            none: otherwise,
+            span,
+        }
+    } else {
+        Node::When {
+            tag,
+            cond: value,
+            then,
+            otherwise,
+            span,
+        }
+    });
 }
 
 /// Whether a `for` over `list` makes the router's rows: `Some(true)` for its

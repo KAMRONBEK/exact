@@ -229,11 +229,13 @@ once `RECIPE_TITLE_NAMES` in `tools/gen.ts` lists it. `bun run build` stops on a
 
 The page route's `head` in `app.contract` gives the title, description, share image and canonical
 link, and the runtime keeps their tags in step when a link opens another page. `tools/postbuild.ts`
-writes the other tags into each page's HTML: the page's Markdown link and JSON-LD, and `llms-txt`,
-`og:locale` and `twitter:site` on every page. The runtime never changes those, so postbuild also
-writes each page's Markdown link and JSON-LD to `assets/head/<path>.json` (`assets/head.json` for
-the home page), and `assets/page-head.js`, which `host.web.head` loads, puts that file's tags in the
-head once the path changes. A new tag that differs by page needs the same. `tests/browser.test.mjs`
+writes the other tags into each page's HTML: the page's Markdown link and JSON-LD, `llms-txt`,
+`og:locale` and `twitter:site` on every page, and `og:site_name` (`exact.expo.dev` on `/` and
+`Exact Documentation` on `/docs` and `/docs/*`). The runtime never changes those (and keeps the
+first-loaded page's `og:site_name` across client-side navigations), so postbuild also writes each
+page's Markdown link, JSON-LD and `og:site_name` to `assets/head/<path>.json` (`assets/head.json`
+for the root page), and `assets/page-head.js`, which `host.web.head` loads, updates those tags once
+the path changes. A new tag that differs by page needs the same. `tests/browser.test.mjs`
 compares every head tag but the style sheets, after a link and after Back, with a direct load of the
 page. Postbuild also writes `scrollbar.css` into every page's head as a `<style>`, so no style sheet
 request holds back the first paint.
@@ -261,8 +263,9 @@ a live endpoint, or anything else that someone must keep running, only to earn a
 
 ## Versioned docs and major-version cutover
 
-Latest docs always build from top-level `docs/` to `/docs/...` (`/` and `/docs` are the home landing
-pages, and `/docs/latest` plus `/docs/latest/*` 301 redirect to `/docs` and `/docs/:splat`).
+Latest docs always build from top-level `docs/` to `/docs/...` (`/docs` is the docs home page, `/`
+is a minimal placeholder linking to it, and `/docs/latest` plus `/docs/latest/*` 301 redirect to
+`/docs` and `/docs/:splat`).
 Archived versions live under `docs/versions/<id>/` and are registered in `constants/versions.ts`,
 which also records `CURRENT_DOCS_VERSION`. `tools/gen.ts` fails whenever root `package.json`'s
 `"name"` differs from `CURRENT_DOCS_VERSION`, whether or not earlier versions are archived, so a

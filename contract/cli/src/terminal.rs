@@ -588,7 +588,14 @@ pub(super) fn check(file: &File) -> Result<(), Vec<CompileError>> {
                 }
                 let folded = folder.fold_attrs(attrs);
                 let attrs = folded.as_ref();
-                let unseen = own_unseen(file, attrs);
+                // Only class arms need the element's style rows expanded again
+                // to decide which declarations they override.
+                let has_class = attrs.iter().any(|a| a.name == "class");
+                let unseen = if has_class {
+                    own_unseen(file, attrs)
+                } else {
+                    Unseen::new(attrs, &[attrs])
+                };
                 check_attrs(
                     tag,
                     attrs,
@@ -599,7 +606,9 @@ pub(super) fn check(file: &File) -> Result<(), Vec<CompileError>> {
                     &unseen,
                     &mut errors,
                 );
-                classes(file, attrs, &mut errors);
+                if has_class {
+                    classes(file, attrs, &mut errors);
+                }
             }
         };
         match contract_syntax::inline::expand(file) {

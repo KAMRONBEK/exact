@@ -304,6 +304,9 @@ async function openIOSOwned({ a, bundle, id, dev, plan, size, extra, session, ho
           throw new Error(why);
         },
       );
+    const alive = name => {
+      if (socket.destroyed || launch.done) throw crashed(`${name}: the app's agent socket is gone`);
+    };
     let helper, lastFold, useCoreDevice;
     let canvasContact = false;
     return {
@@ -372,12 +375,18 @@ async function openIOSOwned({ a, bundle, id, dev, plan, size, extra, session, ho
           }
         }
       }) : undefined,
-      background: ms => backgroundIOS(lines, ms, id, bundle => activateIOS(['simctl', 'launch', dev.udid], bundle)),
-      springboard: request =>
-        springboard(touches, request, name => {
-          if (socket.destroyed || launch.done)
-            throw crashed(`${name}: the app's agent socket is gone; the archive comparison lost its app session`);
-        }),
+      async background(ms) {
+        const activate = bundle => activateIOS(['simctl', 'launch', dev.udid], bundle);
+        if (!(dev.type || dev.name).startsWith('iPad')) return backgroundIOS(lines, ms, id, activate);
+        // Windowed Apps can keep the scene in front beside Settings. Home hides both windows.
+        const runner = touches ?? await openTouches({ udid: dev.udid, appId: id, foldable: false });
+        try {
+          return await backgroundIOS(lines, ms, id, activate, () => springboard(runner, { action: 'home' }, alive));
+        } finally {
+          if (!touches) await runner.close();
+        }
+      },
+      springboard: request => springboard(touches, request, alive),
       ask,
       reveal: id => ask({ op: 'reveal', id }),
       async input(id, kind, opts) {

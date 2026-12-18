@@ -894,23 +894,7 @@ component App
   view
     text `${media.pointer} ${media.anyPointer.includes("fine")} ${media.anyHover}` testId="facts"
 "#;
-        let phone = crate::presenter::Device {
-            night: false,
-            font_scale: 1.0,
-            orientation: None,
-            screen_reader: exact_runner::ScreenReader::Unknown,
-            locale: "en-US".into(),
-            rtl: false,
-            hour24: false,
-            reduced_motion: false,
-            bold_text: false,
-            high_contrast: false,
-            touch: true,
-            tv: false,
-            touch_slop: 8.0,
-            dates: String::new(),
-            format_locale: String::new(),
-        };
+        let phone = crate::presenter::Device::phone();
         let tv = crate::presenter::Device {
             tv: true,
             touch: false,

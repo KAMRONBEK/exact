@@ -267,7 +267,7 @@ impl<D: DataSource> Bridge<D> {
             .checked_add(receipt)
             .and_then(|n| n.checked_add(module))
             != Some(self.input.len())
-            || plan > 32 << 20
+            || plan > 64 << 20
             || receipt > 1 << 20
             || module > 32 << 20
         {

@@ -195,6 +195,12 @@ impl<D: DataSource> Host<D> {
             self.note_receipts_for_order(receipts);
             self.prepare_flat(batch);
         }
+        self.queue_overflow_ancestors(
+            receipts
+                .iter()
+                .filter(|t| t.receipt.layout_invalidated)
+                .flat_map(|t| t.receipt.touched.iter().copied()),
+        );
         let mut repaint = Vec::new();
         let mut omitted_gone = IdSet::default();
         let mut omitted_owners = IdSet::default();

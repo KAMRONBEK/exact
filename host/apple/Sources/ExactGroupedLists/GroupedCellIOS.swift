@@ -29,9 +29,29 @@ final class GroupedCell: UICollectionViewListCell {
         updateGripActions()
         #endif
         guard bounds != activeBounds else { return }
+        #if os(iOS)
+        if #available(iOS 27.1, *), bounds.width != activeBounds.width, contentConfiguration is UIListContentConfiguration {
+            Self.redrawWrappingLabels(in: contentView)
+        }
+        #endif
         activeBounds = bounds
         if refreshActiveOnLayout { setNeedsUpdateConfiguration() }
     }
+    #if os(iOS)
+    private static func redrawWrappingLabels(in view: UIView) {
+        for child in view.subviews where !child.isHidden {
+            if let label = child as? UILabel {
+                guard label.numberOfLines != 1 else { continue }
+                // Draw the new wrap before UIKit animates the narrower cell over the old text
+                if label.contentMode != .redraw { label.contentMode = .redraw }
+                label.setNeedsDisplay()
+                label.layer.displayIfNeeded()
+            } else {
+                redrawWrappingLabels(in: child)
+            }
+        }
+    }
+    #endif
     override func layoutMarginsDidChange() {
         super.layoutMarginsDidChange()
         (superview as? GroupedCollectionView)?.marginsChanged()

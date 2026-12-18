@@ -258,21 +258,8 @@ fn reader_crossing_survives_density_rounding_and_yields_permitted_moves() {
         );
         assert!(p
             .set_device(&crate::presenter::Device {
-                touch: true,
-                touch_slop: 8.,
-                night: false,
-                font_scale: 1.,
                 screen_reader: exact_runner::ScreenReader::Off,
-                orientation: None,
-                locale: "en-US".into(),
-                rtl: false,
-                hour24: false,
-                reduced_motion: false,
-                bold_text: false,
-                high_contrast: false,
-                tv: false,
-                dates: String::new(),
-                format_locale: String::new(),
+                ..crate::presenter::Device::phone()
             })
             .is_none());
         assert!(67. / scale - 88. / scale < -8.0_f32);

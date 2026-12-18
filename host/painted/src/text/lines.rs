@@ -18,6 +18,15 @@ use parley::FontData;
 use std::sync::Arc;
 
 impl super::Paragraph {
+    pub(super) fn line_band(&self, i: usize) -> (f32, f32, f32) {
+        if let Some(flow) = self.flow.as_ref().filter(|f| !f.incomplete) {
+            (flow.fragments[i].y, self.baselines[i], flow.line_height)
+        } else {
+            let top = if i == 0 { 0. } else { self.bottoms[i - 1] };
+            (top, self.baselines[i], self.bottoms[i] - top)
+        }
+    }
+
     pub(crate) fn baseline_at(&self, origin: (f32, f32)) -> Option<(f32, f32)> {
         let lines = self.lines();
         lines
@@ -184,6 +193,12 @@ pub struct LayoutLine {
     pub max_descent: f32,
     /// See `max_ascent`.
     pub line_height: Option<f32>,
+}
+
+impl LayoutLine {
+    pub(super) fn glyph_count(&self) -> usize {
+        (self.glyphs.1 - self.glyphs.0) as usize
+    }
 }
 
 /// An image's box in a line (LLP 1011.002): where its run's box went.
@@ -439,7 +454,10 @@ fn place(order: &[Placed], ends: &[usize], rooms: &[Room], rtl: bool) -> Vec<(us
 }
 
 #[cfg(test)]
-thread_local! { pub(super) static EXTRACTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+thread_local! {
+    pub(super) static GLYPH_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(super) static EXTRACTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// Where alignment placed a Parley line's left edge, `shift` added: the pen
 /// of its first visual cluster.

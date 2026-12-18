@@ -102,11 +102,18 @@ let lastSources = [];
 function devPackages(stage) {
   try {
     const sources = JSON.parse(readFileSync(resolve(stage, '.gen', 'dev-sources.json'), 'utf8'));
-    const files = sources.sources ?? [], packages = sources.packages ?? [];
+    const rawFiles = sources.sources ?? [], packages = (sources.packages ?? []).map(d => resolve(d));
+    const files = [...new Set(rawFiles.map(p => resolve(p)))];
     const packageFiles = files.filter(path => packages.some(dir => within(dir, path)));
-    return { trees: sources.trees ?? [], sources: files, shallow: [
-      ...(sources.shallow ?? []), ...packageFiles.map(path => [dirname(path), basename(path)]),
-    ] };
+    const shallowPairs = [...(sources.shallow ?? []).map(([d, n]) => [resolve(d), n])];
+    const seen = new Set(shallowPairs.map(([d, n]) => d + '\0' + n));
+    const addShallow = (d, n) => { const k = d + '\0' + n; if (!seen.has(k)) { seen.add(k); shallowPairs.push([d, n]); } };
+    for (const path of packageFiles) {
+      addShallow(dirname(path), basename(path));
+      // Linked packages (e.g. symlinked workspace deps) are edited at their realpath; watch that too.
+      try { const real = realpathSync(path); if (real !== path) addShallow(dirname(real), basename(real)); } catch { /* gone */ }
+    }
+    return { trees: sources.trees ?? [], sources: files, shallow: shallowPairs };
   } catch { return { trees: [], shallow: [], sources: [] }; }
 }
 
@@ -1142,6 +1149,8 @@ for(;;){
   const residentMaps = residentPlanMaps(port);
   // Serialize lock and listener handover across deletion, recreation and manifest changes.
   function mountForma(path) {
+    // contract forma serve refuses designs outside the app directory (e.g. a linked workspace package's theme).
+    if (path) { try { if (!within(realpathSync(app.dir), realpathSync(path))) path = null; } catch { /* absent design handled by formaServer */ } }
     if (wanted === path && !forma?.down) return changing;
     wanted = path;
     changing = changing.catch(() => {}).then(async () => {

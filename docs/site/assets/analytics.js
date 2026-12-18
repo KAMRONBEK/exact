@@ -66,7 +66,7 @@
     }, ...options);
   }
 
-  const isHome = () => location.pathname === '/' || location.pathname === '/docs';
+  const isHome = () => location.pathname === '/docs';
   const linkText = control => control.getAttribute('aria-label') ?? control.innerText.trim().split('\n')[0];
   const homeSection = control =>
     control.closest('[data-home-section]')?.dataset.homeSection ?? control.closest('header, main, footer')?.localName ?? 'sidebar';

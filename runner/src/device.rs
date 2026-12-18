@@ -485,6 +485,21 @@ pub const DEVICES: &[Device] = &[
         keeps_no_answers: true,
         ..ROW
     },
+    // HealthKit background delivery, for an app's own Swift module
+    // (expo/exact#5190): nothing is asked beyond Health's own prompt, so the
+    // line names no purpose and writes no key. The entitlement is a Boolean
+    // (Apple, "com.apple.developer.healthkit.background-delivery") that
+    // holds only beside HealthKit's own, which the read line signs. Nothing
+    // on a Mac, where neither is signed; not on tvOS.
+    Device {
+        name: "health-background",
+        sandbox: Some(HEALTH),
+        purpose: false,
+        needs: Some("health-read"),
+        ios_entitlements: &["com.apple.developer.healthkit.background-delivery"],
+        tvos: false,
+        ..ROW
+    },
     // The person's address book, `@exact/contacts` (LLP 1133.018 D11): a
     // deviation, the web has no store. Choosing contacts needs no line (D4).
     // An app reading it keeps no answers (D8).

@@ -162,6 +162,27 @@ test('a fragment scrolls for a navigation a landed commit assigns the router, on
   } finally { if (page === undefined) delete globalThis.document; else globalThis.document = page; }
 });
 
+test('Forward restores each fragment beneath the destination, including a visit still on the stack', async () => {
+  const runDir = mkdtempSync(resolve(dir, 'forward-'));
+  stageRuntime(runDir, [...REAL, 'document.js', 'document-scroll.js'], { 'navigation.js': { pageSaid: '() => []' } });
+  const rt = await import(resolve(runDir, 'rt.js'));
+  rt.routes([['home', '/', null, true, false], ['item', '/item/:id', 0, false, false]]);
+  // From /item/1#first, jump over #second on the same visit and over /item/2 to /item/3.
+  const r = rt.launch('/item/1#first', []);
+  const forward = {
+    delivery: 1, from: 1, visit: 3, tab: 'home', url: '/item/3#top',
+    beneath: [[0, '/'], [1, '/item/1#second'], [2, '/item/2?q=1#notes%20here']],
+  };
+  let result;
+  rt.withTraversal(forward, rt.act(() => { result = rt.x_go(r, forward.url); }));
+  const stack = rt.x_stack(result);
+  expect(stack.map(e => [e[2], rt.x_fragment(e)])).toEqual([
+    ['/', ''], ['/item/1', 'second'], ['/item/2?q=1', 'notes%20here'], ['/item/3', 'top'],
+  ]);
+  expect(stack[1][0]).toBe(1);
+  expect(rt.x_fragment(rt.x_top(r))).toBe('first');
+});
+
 // The route corpus's launches (route/tests/corpus.json), as exact-route spends their ids: a query on a root location
 // spends none, so a document rendered at `/?agent=1` is one the runtime at `/` adopts.
 test('a launch spends the ids the route corpus says', async () => {

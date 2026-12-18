@@ -24,6 +24,12 @@ impl<'a> crate::NodeRef<'a> {
         self.arena.content_reversed(self.slot)
     }
 
+    /// Whether this node carries a transform the kernel considers when it measures its scrollers' overflow: a
+    /// `transform` list, `translate`, `rotate`, `scale` or `translate_z`, an identity one included.
+    pub fn has_transform(&self) -> bool {
+        crate::scroll_extent::has_transform(self.arena.node_type(self.slot), self.style)
+    }
+
     /// This node's CSS transform reference box `(rx, ry, rw, rh)` in border-box space
     /// (content box for `content-box`/`fill-box`, border box otherwise; CSS Transforms 1 §5).
     pub fn transform_reference_box(&self, w: f32, h: f32) -> (f32, f32, f32, f32) {
@@ -123,6 +129,15 @@ impl Kernel {
             return None;
         }
         self.arena.scrollport(self.arena.resolve(key)?)
+    }
+
+    /// Whether `key`'s content fits its scrollport on each axis, x then y, from its overflow as the kernel measured
+    /// it (`scroll_max`), before any host rounds its lengths for the wire.
+    pub fn content_fits(&self, key: NodeKey) -> [bool; 2] {
+        let Some(slot) = self.arena.resolve(key) else {
+            return [true; 2];
+        };
+        [true, false].map(|x| self.arena.observations.fits(self, slot, x))
     }
 
     /// Where layout put a node, as last laid out: its published border box in
@@ -496,23 +511,11 @@ impl Kernel {
         Some(item)
     }
 
-    /// Whether a descendant can transform scrollable overflow: a `translate`,
-    /// `rotate`, `scale` or box `transform` list.
+    /// Whether a descendant can transform scrollable overflow: a `translate`, `rotate`, `scale`, `translate_z` or box
+    /// `transform` list. The answer is a lookup in a set the arena keeps until a transform or a parent link changes.
     pub fn has_scroll_transform_descendant(&self, key: NodeKey) -> bool {
-        self.has_matching_descendant(key, self.arena.translated_or_rotated.iter())
-            || self.has_matching_descendant(key, self.arena.scaled.iter())
-    }
-    fn has_matching_descendant(&self, key: NodeKey, mut slots: impl Iterator<Item = u32>) -> bool {
-        slots.any(|slot| {
-            let mut parent = self.arena.parent(slot);
-            while let Some(at) = parent {
-                if self.arena.key(at) == key {
-                    return true;
-                }
-                parent = self.arena.parent(at);
-            }
-            false
-        })
+        self.arena
+            .with_transform_holders(|holders| holders.contains(&key))
     }
 
     /// The CSS padding the last layout resolved, in points: left, top,

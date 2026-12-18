@@ -233,9 +233,10 @@ test('planOverride does not reuse an override baked with an empty env value afte
   });
 });
 
-test('build-linux names launch omissions in development and clears them in production', async () => {
+test('build-linux omits launch settings and takes kept crates only in development', async () => {
   const { copyFileSync, mkdirSync, readFileSync, writeFileSync: write } = await import('node:fs');
   const { delimiter } = await import('node:path');
+  const { keptStoreDir } = await import('./kept-crates.mjs');
   const exactRoot = resolve(import.meta.dir, '..');
   withApp([launch('API_TOKEN')], dir => {
     mkdirSync(resolve(dir, 'linux/src'), { recursive: true });
@@ -247,20 +248,33 @@ test('build-linux names launch omissions in development and clears them in produ
     copyFileSync(resolve(exactRoot, 'rust-toolchain.toml'), resolve(dir, 'rust-toolchain.toml'));
     const tools = resolve(dir, 'bin'), record = resolve(dir, 'cargo-env.json');
     mkdirSync(tools);
+    const home = resolve(dir, 'home'), profile = 'host-dev';
+    const store = keptStoreDir({ env: { HOME: home }, channel: 'fixture', profile });
+    const unit = 'build/cfg-if/0123456789abcdef/fingerprint/lib-cfg_if';
+    const seed = resolve(store, 'app/gen-1', profile, unit);
+    mkdirSync(resolve(seed, '..'), { recursive: true });
+    write(seed, 'kept');
     write(resolve(tools, 'cargo'), `#!${process.execPath}
-import { writeFileSync } from 'node:fs';
-if (process.argv[2] === 'metadata') { console.log(JSON.stringify({ packages: [] })); process.exit(0); }
-writeFileSync(${JSON.stringify(record)}, JSON.stringify({ EXACT_LAUNCH_OMIT: process.env.EXACT_LAUNCH_OMIT ?? null, API_TOKEN: process.env.API_TOKEN ?? null }));
+import { writeFileSync, existsSync } from 'node:fs';
+const kept = existsSync(process.env.CARGO_TARGET_DIR + '/host-dev/' + ${JSON.stringify(unit)});
+if (process.argv[2] === 'metadata') {
+  if (process.env.EXACT_TEST_MISSING_DEPS && !process.argv.includes('--locked') && !process.argv.includes('--no-deps')) process.exit(1);
+  console.log(JSON.stringify({ packages: [], workspace_members: [] }));
+  process.exit(0);
+}
+writeFileSync(${JSON.stringify(record)}, JSON.stringify({ kept, bindings: process.env.EXACT_RUST_BINDINGS ?? null, EXACT_LAUNCH_OMIT: process.env.EXACT_LAUNCH_OMIT ?? null, API_TOKEN: process.env.API_TOKEN ?? null }));
 process.exit(1);
 `, { mode: 0o755 });
     const runLinux = extra => spawnSync(process.execPath, ['scripts/build-linux.mjs', dir], {
       cwd: exactRoot, encoding: 'utf8',
-      env: { ...process.env, PATH: tools + delimiter + process.env.PATH, EXACT_APP_DIR: dir, CARGO_TARGET_DIR: resolve(dir, 'target'), EXACT_BUN_LOADED: '', API_TOKEN: 'from-shell', ...extra },
+      env: { ...process.env, PATH: tools + delimiter + process.env.PATH, EXACT_APP_DIR: dir, CARGO_TARGET_DIR: resolve(dir, extra.EXACT_UPDATE_TRUST),
+        HOME: home, CARGO_BUILD_BUILD_DIR: '', CARGO_BUILD_TARGET: 'x86_64-unknown-linux-gnu', RUSTUP_TOOLCHAIN: 'fixture',
+        EXACT_KEPT_CRATES: '1', EXACT_TEST_MISSING_DEPS: '', EXACT_BUN_LOADED: '', API_TOKEN: 'from-shell', ...extra },
     });
     runLinux({ EXACT_UPDATE_TRUST: 'development' });
-    assert.deepEqual(JSON.parse(readFileSync(record, 'utf8')), { EXACT_LAUNCH_OMIT: 'API_TOKEN', API_TOKEN: 'from-shell' });
-    runLinux({ EXACT_UPDATE_TRUST: 'production', EXACT_LAUNCH_OMIT: 'API_TOKEN' });
-    assert.deepEqual(JSON.parse(readFileSync(record, 'utf8')), { EXACT_LAUNCH_OMIT: null, API_TOKEN: 'from-shell' });
+    assert.deepEqual(JSON.parse(readFileSync(record, 'utf8')), { kept: true, bindings: '1', EXACT_LAUNCH_OMIT: 'API_TOKEN', API_TOKEN: 'from-shell' });
+    runLinux({ EXACT_UPDATE_TRUST: 'production', EXACT_LAUNCH_OMIT: 'API_TOKEN', EXACT_TEST_MISSING_DEPS: '1' });
+    assert.deepEqual(JSON.parse(readFileSync(record, 'utf8')), { kept: false, bindings: null, EXACT_LAUNCH_OMIT: null, API_TOKEN: 'from-shell' });
   });
 });
 

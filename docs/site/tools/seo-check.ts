@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { site } from '../constants/site.ts';
+import { ogSiteName, ogTitle, site } from '../constants/site.ts';
 import { LATEST_VERSION } from '../constants/versions.ts';
 
 // Checks what tools/postbuild.ts wrote into dist against schema.org's types and Google's structured-data
@@ -12,7 +12,7 @@ const DIST = resolve(SITE, process.argv[2] ?? 'dist');
 const ORIGIN = site.origin;
 const SHARE_IMAGE = site.shareImage;
 const ICONS = ['favicon.svg', 'favicon-48x48.png', 'favicon-32x32.png', 'favicon-16x16.png', 'apple-touch-icon.png'].map(f => `/assets/favicons/${f}`);
-type Page = { version?: string; path: string; title: string; description: string; updated: string };
+type Page = { version?: string; path: string; title: string; headTitle: string; description: string; updated: string };
 const SEARCH_TITLE_MAX_PX = 600;
 const ARIAL_20PX_WIDTHS: [number, string][] = [
   [3.818, "'"],
@@ -130,7 +130,7 @@ const breadcrumbProblems = (path: string, html: string, nodes: Node[]): string[]
   const problems: string[] = [];
   if (JSON.stringify(actual) !== JSON.stringify(expected)) problems.push(`BreadcrumbList is ${show(actual)}, not the page's linked breadcrumbs and the page: ${show(expected)}`);
   for (const url of new Set(expected.map(i => i.item))) if (expected.filter(i => i.item === url).length > 1) problems.push(`two breadcrumbs link ${url}`);
-  if (crumbs[0]?.href !== '/') problems.push(`breadcrumbs start with ${crumbs[0]?.name}, not a link to the home page`);
+  if (crumbs[0]?.href !== '/docs') problems.push(`breadcrumbs start with ${crumbs[0]?.name}, not a link to the docs home page`);
   return problems;
 };
 
@@ -168,6 +168,17 @@ for (const p of pages) {
   if (p.path !== '/' && p.path !== '/docs' && shown !== p.title) fail(p.path, `headline ${JSON.stringify(shown)} is not the page title`);
   for (const href of ICONS) if (!html.includes(` href="${href}"`)) fail(p.path, `no link to ${href}`);
   if (!html.includes(`<meta property="og:locale" content="${site.locale}">`)) fail(p.path, 'no og:locale');
+  const expectedSiteName = ogSiteName(p.path);
+  const ogSiteNames = [...html.matchAll(/<meta property="og:site_name" content="([^"]*)"/g)].map(m => unescapeHtml(m[1]));
+  if (ogSiteNames.length !== 1 || ogSiteNames[0] !== expectedSiteName) fail(p.path, `og:site_name is ${JSON.stringify(ogSiteNames)}, not one ${JSON.stringify(expectedSiteName)}`);
+  const expectedShareTitle = ogTitle(p.path, p.headTitle);
+  for (const tag of ['property="og:title"', 'name="twitter:title"']) {
+    const values = [...html.matchAll(new RegExp(`<meta ${tag} content="([^"]*)"`, 'g'))].map(m => unescapeHtml(m[1]));
+    if (values.length !== 1 || values[0] !== expectedShareTitle) fail(p.path, `${tag} is ${JSON.stringify(values)}, not one ${JSON.stringify(expectedShareTitle)}`);
+  }
+  const headJsonPath = join(DIST, p.path === '/' ? 'assets/head.json' : `assets/head${p.path}.json`);
+  if (!existsSync(headJsonPath)) fail(p.path, 'no assets/head JSON');
+  else if (JSON.parse(readFileSync(headJsonPath, 'utf8')).siteName !== expectedSiteName) fail(p.path, `assets/head JSON siteName is not ${JSON.stringify(expectedSiteName)}`);
   const ogUrls = [...html.matchAll(/<meta property="og:url" content="([^"]*)"/g)].map(m => m[1]);
   if (ORIGIN && (ogUrls.length !== 1 || ogUrls[0] !== ORIGIN + p.path)) fail(p.path, `og:url is ${JSON.stringify(ogUrls)}, not one ${ORIGIN + p.path}`);
   const title = unescapeHtml(html.match(/<title[^>]*>([^<]*)<\/title>/)?.[1] ?? '');

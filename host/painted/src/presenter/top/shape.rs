@@ -82,6 +82,9 @@ pub struct MenuSurface {
     pub accent: Option<exact_kernel::ColorValue>,
     /// Explicitly written `border-radius` corners and resolution environment.
     pub radii: Option<([exact_kernel::Dimension; 4], exact_kernel::Env)>,
+    /// The `blur()` of an explicitly written `backdrop-filter`, a Gaussian
+    /// standard deviation in points; none for no blur or a zero one.
+    pub blur: Option<f32>,
 }
 
 impl MenuSurface {
@@ -111,13 +114,20 @@ impl MenuSurface {
             .map(|d| d.resolve(&env));
             (corners, env)
         });
-        if background.is_none() && radii.is_none() {
+        let blur = (pop.style.backdrop_filter.0.iter())
+            .filter(|_| written.has(StyleId::BackdropFilter))
+            .find_map(|op| match *op {
+                exact_kernel::style::BackdropOp::Blur(n) if n.is_finite() && n > 0.0 => Some(n),
+                _ => None,
+            });
+        if background.is_none() && radii.is_none() && blur.is_none() {
             return None;
         }
         Some(Self {
             background,
             accent: crate::paint::accent_of(pop),
             radii,
+            blur,
         })
     }
 }

@@ -44,7 +44,7 @@ final class FrameHealthOverlay: UIView {
     private var sharing = false
     /// While paused, the request, display and source the readers were read under
     private var frozen: (rates: FrameHealthCardText.Rates, display: FrameHealthCardText.Display, source: FrameHealthCardText.Source)?
-    /// A change waits for the app's next frame, to go out with it
+    /// A read the face has yet to show, including while the card is dragged
     private var needsShow = false
     /// While the card measures the screen, it reads twice a second in place of the collectors' publications, so its
     /// figures follow the time while the app is idle; paused or not, it stops reading once the card cannot be seen
@@ -76,11 +76,15 @@ final class FrameHealthOverlay: UIView {
         card.released = { [weak self] velocity in
             guard let self else { return }
             self.dragged(false)
-            if let velocity { settle(velocity: velocity); render() } else { rest() }
+            if let velocity {
+                settle(velocity: velocity)
+                if observing { presentReading() } else { render() }
+            } else {
+                rest()
+            }
             if snap == nil { fast(false) }
         }
         card.activate = { [weak self] control in self?.asCard { self?.activate(control) } }
-        card.chart.moved = { [weak self] in self?.asCard { self?.showWaiting() } }
         card.expandedChanged = { [weak self] in self?.render() }
         card.accessibilityMove = { [weak self] edge in self?.move(toward: edge) ?? false }
         // The card grows with the text size
@@ -123,8 +127,8 @@ final class FrameHealthOverlay: UIView {
     }
 
     func setVisible(_ visible: Bool) {
-        if !visible { card.cancelDrag() }
         desiredVisible = visible
+        if !visible { card.cancelDrag() }
         // The card shows in a change of its own, which takes none of the app's frames (`alone`)
         CATransaction.begin()
         isHidden = !visible
@@ -163,8 +167,7 @@ final class FrameHealthOverlay: UIView {
     /// A collector published: read it, unless the card reads twice a second anyway (`follow`).
     private func published() { if reading == nil { refresh() } }
 
-    /// Sample, as a collector publishes or the card's state changes. A pause keeps what the card shows, so the face,
-    /// accessibility and Share all describe the same samples; a drag only defers drawing.
+    /// Read when a collector publishes or the card changes state. A drag defers the face's presentation.
     func refresh(now: Double = CACurrentMediaTime()) { asCard { read(now: now) } }
 
     private func read(now: Double) {
@@ -182,7 +185,6 @@ final class FrameHealthOverlay: UIView {
         } else if !paused {
             sample(now: now)
         }
-        guard !dragging else { return }
         show()
     }
 
@@ -195,14 +197,13 @@ final class FrameHealthOverlay: UIView {
             let screen = self.screen ?? FrameHealthScreen()
             self.screen = screen
             screen.chart = card.chart
-            screen.willDraw = { [weak self] in self?.drawWithUpdate() }
             screen.workload = { [weak self] in
                 guard let session = self?.session else { return 0 }
                 // An update the scroll pump's link asked UIKit for carries the bit its frames from the app's clock do
                 let pump: UInt64 = session.presenter.scrollPump.requestsUpdates ? 1 << UInt64(40 + FrameClock.Order.scroll.rawValue) : 0
                 return FrameHealth.workload(session.frames, session: session) | pump
             }
-            // The face and the plots draw as Core Animation commits: the card's work, not the app's
+            // Count any drawing UIKit does for the card during a commit, such as a change of appearance
             let drawing = { [weak screen] (draw: () -> Void) in if let screen { screen.card(draw) } else { draw() } }
             (card.drawing, card.chart.drawing) = (drawing, drawing)
             screen.start(scene)
@@ -233,16 +234,9 @@ final class FrameHealthOverlay: UIView {
             // Hidden though nothing of its own changed, as under a hidden ancestor, the card stops reading
             guard self.canBeSeen else { self.refresh(); return }
             guard !self.paused else { return }
-            asCard {
-                let now = CACurrentMediaTime()
-                if self.sample(now: now) { self.needsShow = true }
-                // While the app draws, the charts' changes wait for its next frame too (`drawWithUpdate`)
-                guard self.screen?.drawing != true, !self.dragging else { return }
-                self.alone {
-                    self.card.chart.tick(at: now)
-                    self.showWaiting()
-                    self.card.chart.present()
-                }
+            self.asCard {
+                if self.sample(now: CACurrentMediaTime()) { self.needsShow = true }
+                self.presentReading()
             }
         }
         timer.tolerance = 0.1
@@ -285,16 +279,30 @@ final class FrameHealthOverlay: UIView {
         return read
     }
 
-    /// Show what changed. While the app draws, the change waits for its next frame, to go out with it; otherwise it goes
-    /// out now, alone.
+    /// Show what changed. The screen's card presents its readings between UIKit updates.
     private func show() {
-        // Paused, the card shows what it showed
         guard !paused else { return }
-        if let screen, screen.running, screen.drawing { needsShow = true; return }
-        needsShow = false
-        alone {
+        if observing {
+            needsShow = true
+            presentReading()
+        } else if !dragging {
             render()
             card.chart.present()
+        }
+    }
+
+    private func presentReading() {
+        screen?.presentBetweenUpdates { [weak self] in
+            guard let self, self.canBeSeen, !self.paused else { return }
+            self.asCard {
+                self.alone {
+                    self.card.chart.tick(at: CACurrentMediaTime())
+                    if self.needsShow, !self.dragging {
+                        self.needsShow = false
+                        self.render()
+                    }
+                }
+            }
         }
     }
 
@@ -311,24 +319,9 @@ final class FrameHealthOverlay: UIView {
         CATransaction.commit()
     }
 
-    /// Within an update, as an animation's changes are: the card's waiting change and the charts' new frames go out with
-    /// it.
-    private func drawWithUpdate() {
-        asCard {
-            showWaiting()
-            card.chart.present()
-        }
-    }
-
     /// Do the card's own work, whose time is no part of the main thread's work it measures.
     private func asCard(_ work: () -> Void) {
         if let screen { screen.card(work) } else { work() }
-    }
-
-    private func showWaiting() {
-        guard needsShow, !dragging, !paused else { return }
-        needsShow = false
-        render()
     }
 
     private var rates: FrameHealthCardText.Rates {

@@ -31,6 +31,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { readBox } from './agent-inspect.mjs';
 import { decodePng } from './png.mjs';
+import { contractTool } from './tools.mjs';
 
 const ROOT = resolve(import.meta.dir, '..');
 /** The corner's rows read, below the box's top edge. */
@@ -377,13 +378,19 @@ export function drive(host, plan, png, steps = [], app = null) {
   return Object.assign(JSON.parse(line), { earlier: layouts.slice(0, -1).map(l => JSON.parse(l)) });
 }
 
+function contract(...args) {
+  const tool = contractTool({ targetDir: process.env.CARGO_TARGET_DIR, preferDebug: true });
+  if (!tool) throw new Error('The Contract compiler is unavailable');
+  return spawnSync(tool.cmd, [...tool.pre, ...args], { cwd: ROOT, env: tool.env, encoding: 'utf8', timeout: 900_000 });
+}
+
 /** `source` compiled for the terminal into `out`: the terminal host runs
  * only a plan whose header says `terminal` (LLP 1101.003 D9), so a GUI
  * source is measured there by its terminal lowering (`--surface terminal`,
  * which reports what a terminal entry refuses as warnings). Throws with the
  * compiler's output when it fails. */
 export function terminalPlan(source, out) {
-  const r = spawnSync('cargo', ['run', '-q', '-p', 'contract', '--', 'build', source, '-o', out, '--surface', 'terminal', '--errors-only'], { cwd: ROOT, encoding: 'utf8', timeout: 900_000 });
+  const r = contract('build', source, '-o', out, '--surface', 'terminal', '--errors-only');
   if (r.error || r.status !== 0) throw new Error(`${source} did not compile for the terminal${r.error ? ` (${r.error.message})` : ''}\n${r.stdout ?? ''}${r.stderr ?? ''}`);
   return out;
 }
@@ -430,13 +437,13 @@ if (import.meta.main) {
   if (typeof opts === 'string') { console.error(`${opts}\nusage: bun scripts/scale-check.mjs <plan.contract> <expect.json> [--host <h> …] [--app <name>] [--out <dir>] [--json]`); process.exit(2); }
   mkdirSync(opts.out, { recursive: true });
   const plan = join(opts.out, 'scale.plan');
-  const built = spawnSync('cargo', ['run', '-q', '-p', 'contract', '--', 'build', opts.source, '-o', plan, '--errors-only'], { cwd: ROOT, encoding: 'utf8', timeout: 900_000 });
+  const built = contract('build', opts.source, '-o', plan, '--errors-only');
   if (built.error || built.status !== 0) { console.error(`${built.error?.message ?? ''}${built.stdout}${built.stderr}`); process.exit(1); }
   const expect = JSON.parse(readFileSync(opts.expect, 'utf8'));
   // A length named is read from the kernel's table and the plan's own design,
   // as the compiler reads it, never a copy.
   const schema = JSON.parse(readFileSync(join(ROOT, 'kernel/tables/schema.json'), 'utf8'));
-  const ir = spawnSync('cargo', ['run', '-q', '-p', 'contract', '--', 'forma', 'ir', opts.source], { cwd: ROOT, encoding: 'utf8', timeout: 900_000 });
+  const ir = contract('forma', 'ir', opts.source);
   let overrides = {};
   try {
     // (A plan with no design has none of its own.)

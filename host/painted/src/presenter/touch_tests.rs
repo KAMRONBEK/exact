@@ -289,23 +289,7 @@ fn a_press_leaves_no_focus_ring_and_a_key_shows_it() {
 
 #[test]
 fn a_tap_that_drifts_inside_the_systems_slop_still_presses() {
-    let phone = Device {
-        night: false,
-        font_scale: 1.0,
-        orientation: None,
-        screen_reader: exact_runner::ScreenReader::Unknown,
-        locale: "en-US".into(),
-        rtl: false,
-        hour24: false,
-        reduced_motion: false,
-        bold_text: false,
-        high_contrast: false,
-        touch: true,
-        tv: false,
-        touch_slop: 8.0,
-        dates: String::new(),
-        format_locale: String::new(),
-    };
+    let phone = Device::phone();
     let drift = |p: &mut Presenter<()>, by: f32, at: f64| {
         let (x, y) = middle(p, "bare");
         p.pointer_down(x, y, at).unwrap();

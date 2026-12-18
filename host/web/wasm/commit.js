@@ -97,8 +97,7 @@ function apply(batch) {
   if (batch.hatchWords) host.hatchWords = batch.hatchWords;
   // Hidden movers this batch makes: to the holder once it has made them.
   const hiddenLater = [];
-  let declarations;
-  let virtualRows;
+  let declarations, virtualRows, recover;
   const rowChanged = (el) => {
     if (!el || (!lists.size && !el.$listPosition)) return;
     const wrapper = virtualRowFor(el);
@@ -112,6 +111,7 @@ function apply(batch) {
       holdMovers(op, hiddenLater, rowChanged);
     }
     if (op.op === "destroy") {
+      if (recover === undefined) recover = host.inputHandlers?.watchRemoval?.() ?? null;
       const el = views.get(op.id);
       if (el) {
         retiredViews.add(el);
@@ -803,11 +803,8 @@ function apply(batch) {
     }
   }
   pendingScrolls.clear();
-  if (collectionOp) {
-    collections.commit(collectionOp.items);
-  } else {
-    collections.restyled();
-  }
+  if (collectionOp) collections.commit(collectionOp.items);
+  else collections.restyled();
   function applyJumps() {
     for (const [view, offset, name] of jumps) collections.jump(view, offset, name);
     jumps.length = 0;
@@ -843,6 +840,7 @@ function apply(batch) {
   if (!host.drainingCommands) {
     focusAutofocus();
     host.inputHandlers?.arrive();
+    recover?.();
   }
   // then the focus follows the route, unless either set it (input-glue.js; LLP 1115.000 D4.2)
   positionContexts();
@@ -947,6 +945,7 @@ function runCommand(op, openingOffsets) {
   } else if (["showPopover", "hidePopover", "togglePopover"].includes(op.name)) {
     popoverCommand(op.name, op.args?.[0], op.args?.[1], log);
   } else if (focusCommands.has(op.name)) {
+    host.inputHandlers?.focusIntent?.(op.name, op.args);
     runFocusCommands([op], { root, ready: host.inputReady, inertAncestor, log, aim: host.page?.aim });
   } else if (op.name === "preventDefault") {
     host.keyEvent?.preventDefault?.();

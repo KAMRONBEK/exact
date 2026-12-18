@@ -8,6 +8,7 @@ use exact_kernel::{
     style::{metrics::Column, scale::COLUMNS, theme, window_margin},
     StyleMask, StyleValue,
 };
+use std::borrow::Cow;
 use std::sync::Arc;
 
 fn literal<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a Attr> {
@@ -417,7 +418,7 @@ impl Lowerer<'_> {
         let row_scope = inner.as_deref().unwrap_or(scope);
         let constant =
             |e: &Expr, string_only| self.constants(row_scope).template_constant(e, string_only);
-        let mut row_attrs = std::borrow::Cow::Owned(self.with_class_rows(attrs));
+        let mut row_attrs = self.with_class_rows(attrs);
         super::values::fold_attr_templates(&mut row_attrs, &constant);
         self.collection_flow(&row_attrs, attrs.len(), None, [Some(var), index.as_deref()])?;
         if reorder.is_some() {
@@ -430,10 +431,12 @@ impl Lowerer<'_> {
 
     /// An element's attributes followed by its class's rows. An unknown
     /// class is the element's own refusal; here it has no rows.
-    fn with_class_rows(&self, attrs: &[Attr]) -> Vec<Attr> {
-        let mut expanded = attrs.to_vec();
-        if let Some((_, rows)) = self.class_rows(attrs).ok().flatten() {
-            expanded.extend(rows);
+    fn with_class_rows<'a>(&self, attrs: &'a [Attr]) -> Cow<'a, [Attr]> {
+        let mut expanded = Cow::Borrowed(attrs);
+        if let Ok(Some((_, rows))) = self.class_rows(attrs) {
+            if !rows.is_empty() {
+                expanded.to_mut().extend(rows);
+            }
         }
         expanded
     }
@@ -937,7 +940,7 @@ impl Lowerer<'_> {
         if literal(&expanded, "display").and_then(string) == Some("contents") {
             return Ok(());
         }
-        for a in &expanded {
+        for a in expanded.iter() {
             let allowed = match a.name.as_str() {
                 "position" => matches!(string(a), Some("static" | "relative")),
                 "margin"
@@ -992,11 +995,12 @@ impl Lowerer<'_> {
                         if let Some(reorder) = attrs.iter().find(|a| a.name == "reorderdrop") {
                             return err("lower-collection-reorder", "reordering is not built for a virtualized list in another's row (LLP 1070 §4.7)", reorder.span);
                         }
-                        let bounded = attrs.iter().any(|a| {
+                        let resolved = self.with_class_rows(attrs);
+                        let bounded = resolved.iter().any(|a| {
                             matches!(a.name.as_str(), "height" | "max-height")
                                 && numeric_literal(&a.value).is_some_and(|n| n > 0.0)
                         });
-                        if !row_list(attrs) && !bounded {
+                        if !row_list(&resolved) && !bounded {
                             return err("lower-collection-unbounded", "a virtualized list in a virtualized list's row needs a literal `height` or `max-height`: the row's height is its content's, so `flex` bounds nothing there", *span);
                         }
                         self.check_nested(children, true)?;

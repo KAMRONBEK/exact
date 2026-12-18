@@ -79,8 +79,11 @@ impl<D: DataSource> Presenter<D> {
             .ok_or_else(|| format!("no view {id} on screen"))?;
         let from = middle(&b);
         let (vw, vh) = self.display.viewport().unwrap_or(self.viewport);
+        let bars = self.between_bars(vh);
+        let (top, bottom) = bars.unwrap_or((0., vh));
         // Offsets can move before an attached display acknowledges their new boxes.
-        let scrolled = if inside(from, (0.0, 0.0, vw, vh)) && b.clip.is_none_or(|c| inside(from, c))
+        let scrolled = if inside(from, (0.0, top, vw, bottom - top))
+            && b.clip.is_none_or(|c| inside(from, c))
         {
             // In view, but perhaps under a sticky box of its own scroller: scrolled clear of it, as a person would.
             if !self.clear_of_sticky(id, from) {
@@ -88,7 +91,16 @@ impl<D: DataSource> Presenter<D> {
             }
             true
         } else {
-            let moved = self.scroll_into(id, false, true, delta);
+            let moved = self.scroll_into_with(
+                id,
+                false,
+                true,
+                ScrollApply::Immediate,
+                false,
+                Geometry::Presented,
+                bars,
+                delta,
+            );
             let at = self.box_of(id).map_or(from, |b| middle(&b));
             self.clear_of_sticky(id, at) || moved
         };
@@ -704,6 +716,7 @@ impl<D: DataSource> Presenter<D> {
             ScrollApply::Immediate,
             true,
             Geometry::Presented,
+            None,
             |t, p| {
                 (
                     if keep_x {
@@ -734,6 +747,7 @@ impl<D: DataSource> Presenter<D> {
             ScrollApply::Immediate,
             false,
             Geometry::Presented,
+            None,
             by,
         )
     }
@@ -749,6 +763,7 @@ impl<D: DataSource> Presenter<D> {
         apply: ScrollApply,
         clear_pinned: bool,
         geometry: Geometry,
+        bars: Option<(f32, f32)>,
         by: impl Fn(Rect4, Rect4) -> (f32, f32),
     ) -> bool {
         self.restore_scroll_anchors();
@@ -895,6 +910,23 @@ impl<D: DataSource> Presenter<D> {
             } else {
                 (target, port)
             };
+            // Agent taps need the intersection with the live bar clearance,
+            // even for a route that draws underneath a bar. Intersect in the
+            // scroller's plane so an existing inset is never charged twice.
+            let port = if let Some((top, bottom)) = bars {
+                let x = crate::placement::map(&port_map, area.0 + area.2 / 2., area.1).0;
+                let y1 = crate::placement::map(&to_port, x, top).1;
+                let y2 = crate::placement::map(&to_port, x, bottom).1;
+                let start = port.1.max(y1.min(y2));
+                let end = (port.1 + port.3).min(y1.max(y2));
+                if end > start {
+                    (port.0, start, port.2, end - start)
+                } else {
+                    port
+                }
+            } else {
+                port
+            };
             let (dx, dy) = by(area, port);
             let next = (
                 if sx {
@@ -958,7 +990,8 @@ impl<D: DataSource> Presenter<D> {
             } else {
                 target
             };
-            let (dx, dy) = by(target, (0.0, 0.0, vw, vh));
+            let (top, bottom) = bars.unwrap_or((0., vh));
+            let (dx, dy) = by(target, (0., top, vw, bottom - top));
             let page_off = if staged { self.model_page() } else { self.page };
             let next = (
                 (page_off.0 + dx).clamp(0.0, max.0),

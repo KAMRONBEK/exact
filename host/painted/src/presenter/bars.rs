@@ -42,6 +42,7 @@ mod badge;
 mod hover;
 pub(super) mod look;
 mod sheet;
+mod subtitle;
 use crate::paint::ripple::Ripple;
 pub use look::{Badge, BadgePicture, Bottom, Button, Tab, Target, Top, What};
 use look::{BarColors, BarInk, Inputs, Layout, Lit, TitleOpacity};
@@ -127,6 +128,7 @@ pub(super) struct State {
     scroller: Option<ViewId>,
     top: Option<Shown<Top>>,
     title_opacity: TitleOpacity,
+    single_heading: Option<subtitle::Heading>,
     bottom: Option<Shown<Bottom>>,
     /// The top open modal sheet's projected bar, in window coordinates.
     sheet_top: Option<(ViewId, Shown<Top>)>,
@@ -145,8 +147,8 @@ pub(super) struct State {
     /// Moved on whenever a bar's picture or frame changes.
     revision: u32,
     /// The revision the shell was last told, whether the bars were the
-    /// stage's (`stage.rs`), and whether the content had scrolled.
-    told: Option<(u32, bool, bool)>,
+    /// stage's (`stage.rs`), whether the content had scrolled and the subtitle's paint.
+    told: Option<(u32, bool, bool, Option<subtitle::Reveal>)>,
 }
 
 impl State {
@@ -157,6 +159,7 @@ impl State {
         self.pictures.clear();
         self.scroller = None;
         self.title_opacity = TitleOpacity::OPAQUE;
+        self.single_heading = None;
         self.sheet_top = None;
         self.sheet_key = None;
         self.pressed = None;
@@ -225,6 +228,7 @@ impl<D: DataSource> Presenter<D> {
     /// The shell was made again: it is told its bars anew.
     pub(super) fn bars_reset(&mut self) {
         self.bars.told = None;
+        self.bars.single_heading = None;
     }
 
     /// The window, the system's bars at its top and bottom, and its safe
@@ -449,7 +453,7 @@ impl<D: DataSource> Presenter<D> {
     pub(crate) fn bar_scroll_changed(&self) -> bool {
         let staged = self.stage_draws_bars();
         self.bars.painter.is_some()
-            && (self.bars.told.map(|(_, _, scrolled)| scrolled)
+            && (self.bars.told.map(|(_, _, scrolled, _)| scrolled)
                 != Some(self.reader_bar_scrolled(staged))
                 || (!staged && self.bars.title_opacity != self.current_top_title_opacity()))
     }
@@ -962,7 +966,21 @@ impl<D: DataSource> Presenter<D> {
         self.ripple_bars();
         // While the stage draws them in the page, the shell shows none.
         let staged = self.stage_draws_bars();
-        let told = (self.bars.revision, staged, self.reader_bar_scrolled(staged));
+        let (now, still) = self.bar_clock();
+        // Only a heading sent to the reader can start a reveal. Measuring a
+        // route or drawing it during navigation does not put it on screen.
+        let reveal = subtitle::Heading::sample(
+            &mut self.bars.single_heading,
+            self.bars.top.as_ref().filter(|_| !staged),
+            now,
+            still,
+        );
+        let told = (
+            self.bars.revision,
+            staged,
+            self.reader_bar_scrolled(staged),
+            reveal,
+        );
         if self.bars.told == Some(told) {
             return None;
         }
@@ -971,7 +989,6 @@ impl<D: DataSource> Presenter<D> {
             return Some(vec![0]);
         }
         let text = self.text.clone();
-        let (now, still) = self.bar_clock();
         let (ripple, focused, hovered) = (self.bars.ripple, self.bars.focused, self.bars.hovered);
         let lit = |which: i32| -> Option<Lit> {
             match ripple.filter(|r| r.0 == which) {
@@ -1006,6 +1023,7 @@ impl<D: DataSource> Presenter<D> {
                     } else {
                         TitleOpacity::OPAQUE
                     },
+                    reveal,
                 )
             });
             out[0] += 1;
@@ -1022,7 +1040,14 @@ impl<D: DataSource> Presenter<D> {
         Some(out)
     }
 
-    /// The host's clock, and whether motion is removed, for a bar's ripple.
+    pub(super) fn subtitle_moving(&self) -> bool {
+        self.bars
+            .single_heading
+            .as_ref()
+            .is_some_and(subtitle::Heading::moving)
+    }
+
+    /// The host's clock and motion preference for the bars.
     fn bar_clock(&self) -> (f64, bool) {
         let still = self.host.runner().viewport().preferences.reduced_motion;
         (self.host.now(), still)
@@ -1295,6 +1320,23 @@ impl<D: DataSource> Presenter<D> {
     pub(crate) fn bar_node(&mut self, id: ViewId) -> bool {
         self.sync_bars();
         self.bar_target(id).is_some()
+    }
+
+    /// The part of the page between the active shell bars (LLP 1115.001
+    /// D11). Called after bar_node has synced their window frames.
+    pub(super) fn between_bars(&self, height: f32) -> Option<(f32, f32)> {
+        let origin = self.page_origin().1;
+        let (mut top, mut bottom) = (0.0_f32, height);
+        for &which in self.bar_channels() {
+            if let Some((_, [_, y, _, h])) = self.bar_targets(which) {
+                if which == BOTTOM {
+                    bottom = bottom.min(y - origin);
+                } else {
+                    top = top.max(y + h - origin);
+                }
+            }
+        }
+        (top < bottom && (top > 0.0 || bottom < height)).then_some((top, bottom))
     }
 
     /// The box in the window, points, of the bar's target that stands for

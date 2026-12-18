@@ -1,7 +1,7 @@
 // The web implementation's write order (LLP 1133.006 D2): a write that reads an app file is superseded from before
 // that read, so a later write, `cancel` or `destroy` that comes while the file is read ends it. Under the agent, the
 // browser's decoder and canvas stood in for, since only the order is tested here.
-import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { afterAll, beforeAll, expect, mock, test } from 'bun:test';
 import { implementation } from '../web/index.js';
 
 // A 1×1 PNG's signature and IHDR: what `pngSize` reads.
@@ -173,7 +173,7 @@ test('read({ types }) skips unrequested representations in browser and agent mod
   const badPng = new Blob(['not a png'], { type: 'image/png' });
   let mode = 'big-text';
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
-    read: async () => [{
+    read: mock(async () => [{
       types: ['text/plain', 'image/png', 'text/html'],
       getType: async type => {
         fetched.push(type);
@@ -181,7 +181,7 @@ test('read({ types }) skips unrequested representations in browser and agent mod
         if (type === 'image/png') return mode === 'big-text' ? pngBlob : badPng;
         throw new Error(`unexpected getType(${type})`);
       },
-    }],
+    }]),
   } });
   let putCount = 0;
   try {
@@ -200,11 +200,10 @@ test('read({ types }) skips unrequested representations in browser and agent mod
     expect(fetched).toEqual(['text/plain']);
     expect(textOnly).toEqual([{ 'text/plain': 'hello' }]);
     expect(putCount).toBe(1);
-    // Requesting no supported types fetches zero representations.
-    fetched.length = 0;
+    // Neither call should ask the browser for paste permission.
     expect(await clip.read({ types: [] })).toEqual([]);
     expect(await clip.read({ types: ['text/html'] })).toEqual([]);
-    expect(fetched).toEqual([]);
+    expect(navigator.clipboard.read).toHaveBeenCalledTimes(2);
     // Omitted types reads all supported types; bad options reject with TypeError.
     expect((await clip.read({ types: undefined })).error).toBe('DataError');
     for (const bad of ['image/png', [], { types: null }, { types: 'image/png' }, { types: [123] }, { types: [null] }]) {

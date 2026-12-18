@@ -3,16 +3,7 @@
 //! which the presenter draws and hit-tests as the box's own.
 use super::*;
 use exact_kernel::MonospaceMeasurer;
-use exact_plan::Value;
-use exact_runner::{DataError, Event};
-
-#[derive(Clone, Default)]
-struct NoData;
-impl DataSource for NoData {
-    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
-        Err(DataError::UnknownSource(source.into()))
-    }
-}
+use exact_runner::Event;
 
 const APP: &str = r##"component A
   state grown = true
@@ -25,7 +16,7 @@ const APP: &str = r##"component A
       box testId="balloon" width=120 height=48 background-color="#0088ff" clip-path=(grown ? "path('M0 0H120V40H0ZM104 40L120 40L120 48Z')" : "path('M0 0H120V40H0ZM104 40L120 40L120 40Z')") transition="clip-path 1s linear"
 "##;
 
-fn id(host: &Host<NoData>, test_id: &str) -> u32 {
+fn id(host: &Host<()>, test_id: &str) -> u32 {
     let k = host.runner.kernel();
     k.node_by_key(k.find_by_test_id(test_id)[0]).unwrap().id
 }
@@ -54,7 +45,7 @@ fn each_frame_of_a_clip_transition_sends_the_presented_clip_and_the_end_the_row(
     let plan = contract::compile(APP).unwrap().encode();
     let mut host = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         390.0,
         844.0,
@@ -105,11 +96,11 @@ const HIDING: &str = r##"component A
           text "Hi"
 "##;
 
-fn booted(app: &str) -> Host<NoData> {
+fn booted(app: &str) -> Host<()> {
     let plan = contract::compile(app).unwrap().encode();
     Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         390.0,
         844.0,
@@ -309,13 +300,13 @@ component App
     .encode();
     let (mut host, _) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         390.,
         844.,
     )
     .unwrap();
-    let id_of = |h: &Host<NoData>, tid: &str| {
+    let id_of = |h: &Host<()>, tid: &str| {
         let k = h.runner.kernel();
         k.node_by_key(k.find_by_test_id(tid)[0]).unwrap().id
     };

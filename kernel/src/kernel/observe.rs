@@ -229,6 +229,12 @@ impl Observations {
         v
     }
 
+    /// Whether `slot`'s content fits its scrollport on the axis: overflow within half a point counts as none, the
+    /// rule every host's fit and the cross-axis check share.
+    pub(super) fn fits(&self, kernel: &super::Kernel, slot: u32, x: bool) -> bool {
+        self.scroll_max(kernel, slot, x) <= 0.5
+    }
+
     pub(crate) fn band(&self, owner: u32) -> Option<[f32; 4]> {
         self.bands.get(&owner).copied().flatten()
     }

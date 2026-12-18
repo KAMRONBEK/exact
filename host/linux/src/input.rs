@@ -21,6 +21,7 @@ pub use pad::MAX_PADS;
 mod event;
 pub use event::InputEvent;
 
+pub(crate) mod function;
 mod keyboard;
 pub(crate) use keyboard::{key, Keyboard};
 
@@ -1050,6 +1051,8 @@ mod tests {
         assert_eq!(key(59, false), Some(("F1", "F1")));
         assert_eq!(key(87, false), Some(("F11", "F11")));
         assert_eq!(key(88, false), Some(("F12", "F12")));
+        assert_eq!(key(KeyCode::KEY_F13.0, false), Some(("F13", "F13")));
+        assert_eq!(key(KeyCode::KEY_F24.0, true), Some(("F24", "F24")));
         // KEY_BACK is a key like any other, named as the web names it.
         assert_eq!(
             keyboard.event(158, 1, None),

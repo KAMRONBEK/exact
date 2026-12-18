@@ -882,7 +882,7 @@ pub(super) fn cross_axis_x_eligible(
         || s.rare.scroll_inset_adjustment == crate::generated::ScrollInsetAdjustment::Always
         || s.mask.has(StyleId::MinZoom)
         || s.mask.has(StyleId::MaxZoom)
-        || arena.observations.scroll_max(kernel, slot, true) > 0.5
+        || !arena.observations.fits(kernel, slot, true)
     {
         return false;
     }

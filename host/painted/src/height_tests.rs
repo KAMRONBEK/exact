@@ -3,27 +3,20 @@ use exact_kernel::{
     Dimension, MonospaceMeasurer, Op, StyleId, StyleProps, TextMeasureRequest, TextMetrics,
 };
 use exact_motion::{HoldEnd, Value};
-use exact_runner::{DataError, Value as DataValue};
 use std::{cell::Cell, rc::Rc};
 
-struct Empty;
-impl DataSource for Empty {
-    fn query(&mut self, name: &str, _: &[DataValue]) -> Result<DataValue, DataError> {
-        Err(DataError::UnknownSource(name.into()))
-    }
-}
-fn boot(measurer: Box<dyn TextMeasurer>) -> Host<Empty> {
-    let mut h = Host::boot(&contract::compile("component App\n  view\n    box width=400 height=300\n      box testId=\"panel\" width=300 height=180 box-sizing=\"border-box\" transition=\"height -exact-spring(300,30,1), translate -exact-spring(300,30,1)\"\n        text \"words wrapping in the panel\"\n").unwrap().encode(), Empty, measurer, 400., 300.).unwrap().0;
+fn boot(measurer: Box<dyn TextMeasurer>) -> Host<()> {
+    let mut h = Host::boot(&contract::compile("component App\n  view\n    box width=400 height=300\n      box testId=\"panel\" width=300 height=180 box-sizing=\"border-box\" transition=\"height -exact-spring(300,30,1), translate -exact-spring(300,30,1)\"\n        text \"words wrapping in the panel\"\n").unwrap().encode(), (), measurer, 400., 300.).unwrap().0;
     h.pin_lowering(false);
     h
 }
-fn panel(h: &Host<Empty>) -> ViewId {
+fn panel(h: &Host<()>) -> ViewId {
     h.kernel()
         .node_by_key(h.kernel().find_by_test_id("panel")[0])
         .unwrap()
         .id
 }
-fn style(h: &mut Host<Empty>, patch: StyleProps) -> Option<String> {
+fn style(h: &mut Host<()>, patch: StyleProps) -> Option<String> {
     let id = panel(h);
     let root = h.roots()[0];
     let receipt = h
@@ -354,7 +347,7 @@ fn viewport_translate_basis_before_commit_mounts_at_new_size_coalesces_equal_tar
     let src = "component App\n  view\n    box width=\"100%\" height=\"100%\"\n      box testId=\"panel\" width=40 height=40 transition=\"translate 1s linear\"\n";
     let mut h = Host::boot(
         &crate::test_plan(src),
-        Empty,
+        (),
         Box::new(MonospaceMeasurer::default()),
         400.,
         800.,
@@ -426,7 +419,7 @@ fn viewport_translate_basis_before_commit_mounts_at_new_size_coalesces_equal_tar
     let guard_src = "shape Viewport\n  width: number\n  height: number\ncomponent App\n  resource v = exactViewport() as shape Viewport\n  derive guard = 1 / (v.height - 500)\n  view\n    box width=\"100%\" height=\"100%\"\n      box testId=\"panel\" width=40 height=40\n      text `${guard}`\n";
     let mut guarded = Host::boot(
         &crate::test_plan(guard_src),
-        Empty,
+        (),
         Box::new(MonospaceMeasurer::default()),
         400.,
         200.,
@@ -464,7 +457,7 @@ fn viewport_translate_restates_lowered_android_animation_base() {
     let src = "keyframes slide\n  from translate=\"0 0\"\ncomponent App\n  state go = false\n  action start\n    go = true\n  view\n    box width=400 height=200\n      button \"Go\" testId=\"go\" press=start width=20 height=20\n      box testId=\"panel\" width=40 height=40 animation=(go ? \"slide 1s linear both\" : \"none\")\n";
     let mut h = Host::boot(
         &crate::test_plan(src),
-        Empty,
+        (),
         Box::new(MonospaceMeasurer::default()),
         400.,
         200.,
@@ -765,25 +758,25 @@ component App
 "#;
     let mut h = Host::boot(
         &crate::test_plan(src),
-        Empty,
+        (),
         Box::new(MonospaceMeasurer::default()),
         300.,
         440.,
     )
     .unwrap()
     .0;
-    let id_of = |h: &Host<Empty>, name: &str| {
+    let id_of = |h: &Host<()>, name: &str| {
         let k = h.kernel();
         k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id
     };
-    let slack_id = |h: &Host<Empty>, list: ViewId| -> Option<ViewId> {
+    let slack_id = |h: &Host<()>, list: ViewId| -> Option<ViewId> {
         let k = h.kernel();
         k.node(list)?
             .children()
             .into_iter()
             .find(|&v| k.is_collection_slack(v))
     };
-    let frame_of = |h: &Host<Empty>, name: &str| {
+    let frame_of = |h: &Host<()>, name: &str| {
         let k = h.kernel();
         k.node_by_key(k.find_by_test_id(name)[0]).unwrap().frame
     };
@@ -901,25 +894,25 @@ fn nested_align_content_end_list_settles_inner_spacer_before_measuring_enclosing
 "#;
     let mut h = Host::boot(
         &crate::test_plan(src),
-        Empty,
+        (),
         Box::new(MonospaceMeasurer::default()),
         300.,
         460.,
     )
     .unwrap()
     .0;
-    let id_of = |h: &Host<Empty>, name: &str| {
+    let id_of = |h: &Host<()>, name: &str| {
         let k = h.kernel();
         k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id
     };
-    let slack_id = |h: &Host<Empty>, list: ViewId| -> Option<ViewId> {
+    let slack_id = |h: &Host<()>, list: ViewId| -> Option<ViewId> {
         let k = h.kernel();
         k.node(list)?
             .children()
             .into_iter()
             .find(|&v| k.is_collection_slack(v))
     };
-    let send_port = |h: &mut Host<Empty>, view: ViewId, port_main: f64, seq: u64| {
+    let send_port = |h: &mut Host<()>, view: ViewId, port_main: f64, seq: u64| {
         let rev = h
             .collections()
             .into_iter()
@@ -993,7 +986,7 @@ fn receipt_free_resize_creating_slack_spacer_preserves_viewport_translate_restat
 "#;
     let mut h = Host::boot(
         &crate::test_plan(src),
-        Empty,
+        (),
         Box::new(MonospaceMeasurer::default()),
         400.,
         400.,
@@ -1006,7 +999,7 @@ fn receipt_free_resize_creating_slack_spacer_preserves_viewport_translate_restat
             .unwrap()
             .id
     };
-    let slack_id = |h: &Host<Empty>| {
+    let slack_id = |h: &Host<()>| {
         let k = h.kernel();
         k.node(list)?
             .children()

@@ -464,7 +464,12 @@ impl Engine {
             play.clocked = false;
             // The source owns its time: nothing waits for a frame.
             play.pending = None;
-            moved |= play.hold.replace(local).map(f64::to_bits) != Some(local.to_bits());
+            // Keep the real time for a later timeline switch. While a fill
+            // holds the same sample, scrolling need not repaint it.
+            moved |= play.hold.replace(local).is_none_or(|old| {
+                old.to_bits() != local.to_bits()
+                    && play.animation.sample_time(old) != play.animation.sample_time(local)
+            });
         }
         self.schedule_animations(node);
         if !moved {

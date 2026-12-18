@@ -433,6 +433,28 @@ pub trait Hooks: Default {
     fn drawable(&self) -> bool {
         true
     }
+    /// Skip the engine's stock fullscreen sky pass when the hook draws its own sky.
+    /// `frame.inverse_view_proj` remains populated while hooks are enabled.
+    fn skip_sky(&self) -> bool {
+        false
+    }
+    /// Whether every pixel left in the output has alpha one, matching
+    /// [`exact_gpu::Surface::opaque`] so a host can present the canvas without
+    /// alpha compositing over its window.
+    ///
+    /// The engine reads this after each frame's callbacks, and the host applies
+    /// it from the next frame, reconfiguring the swapchain when it changes:
+    /// return `false` at least one frame before writing alpha below one, and
+    /// prefer a stable value.
+    fn opaque_output(&self) -> bool {
+        false
+    }
+    /// Whether hook shaders read `frame.irradiance` from [`FRAME_WGSL`].
+    /// Return `false` to skip SH9 projection on frames with no engine geometry
+    /// consuming it; on those frames `frame.irradiance` is zero.
+    fn reads_irradiance(&self) -> bool {
+        true
+    }
     /// Entity histories retained at tick boundaries. New registrations prime current/current.
     fn entities(&self) -> &[Entity] {
         &[]

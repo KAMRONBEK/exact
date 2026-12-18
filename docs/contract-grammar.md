@@ -19,10 +19,16 @@ in their respective contexts; reserved-word handling differs by context.
 - [Views](#views)
 - [Expressions and types](#expressions-and-types)
 - [Authored tests](#authored-tests)
+- [Test sessions, fixtures, and answers](#test-sessions-fixtures-and-answers)
 - [Standard functions and intrinsics](#standard-functions-and-intrinsics)
 - [Built-in tags](#built-in-tags)
 - [Events](#events)
+- [Pointer](#pointer)
+- [Clipboard](#clipboard)
+- [Keys](#keys)
 - [Host commands](#host-commands)
+- [Files, scrolling, popovers, and media commands](#files-scrolling-popovers-and-media-commands)
+- [Popover `position-area`](#popover-position-area)
 - [Semantic restrictions](#semantic-restrictions)
 
 ## Lexical rules
@@ -625,7 +631,8 @@ one action after the first active commit, a changed key or a reopened gate. Pend
 changes coalesce, a closed gate cancels them, and a refused action waits for another
 key change or activation. The host applies each preceding commit before the action
 runs; the virtual clock need not move. Cycles through change actions and their
-trigger inputs are refused (`analyze-change-cycle`).
+trigger inputs are refused (`analyze-change-cycle`). See how to
+[finish a pending request once](recipes/pending-request.md).
 
 A `sequence` (LLP 1125 D2) declares what should play, as a value, and the
 runner plays it: the gate is a task's, and its body is exactly one
@@ -1388,7 +1395,14 @@ host's tree marks it (`[focused]` in `agent <host> tree`): after a key moves the
 dialog returns it.
 
 `expect sample "badge" at 4 5 == "#1280e0" within 2` reads a painted pixel
-four points from the left and five from the top of the badge. Colors are
+four points from the left and five from the top of the badge. The point must
+lie inside its border box. To check a shadow outside the box, use
+`expect sample screen at 22 45.5 == "#ddd2fa"`. This measures from the
+top-left of the visible viewport in points, even where no node covers the
+pixel. The point must lie inside the viewport. Quoted `"screen"` still
+names a node with that testId.
+
+Colors are
 sRGB `#rrggbb` (opaque) or `#rrggbbaa`. The optional tolerance is the
 largest allowed difference in each 8-bit channel, from 0 through 255.
 On Apple this includes the last frame of a GPU canvas and hosted `iframe`
@@ -1460,12 +1474,18 @@ portrait, the step fails and names the observed device and scene orientations.
 The driver logs up to two reissues after a fold. On the iOS 27.1 Duo, one of
 100 turns immediately after closing still missed and all 100 after reopening succeeded.
 The Android APK runs at the device's size and skips tests with `size`. Its
-`--headless` mode accepts an initial size.
+`--headless` mode accepts an initial size. The APK also accepts `rotate` and
+`background`. A turn waits for the app's display orientation and fails if
+a lock keeps it in another orientation. The driver restores the previous
+user rotation when it closes. `background 500` presses Home, waits 500 ms
+from the activity's stop and resumes the same app.
 
 To assert that a route stays locked through a turn, use a scripted drive. Catch
 the rejection from `session.rotate("landscapeLeft")`, check that its message
 reports `device turned landscapeRight, scene stayed portrait` on an ordinary
 iPhone, then check `(await session.layout()).screen.orientation === "portrait"`.
+
+## Test sessions, fixtures, and answers
 
 Each test is a session of its own, opened with its
 launch lines: `size 1200x800`, `epoch "2026-09-21T12:00:00Z"`, `time-zone
@@ -2538,7 +2558,10 @@ browser fetches lazy rows at the page's first layout, not while it parses the do
 and the rest as they come near. Web targets pass the authored `decoding` word (defaulting
 to `"async"`) and set both `decoding` and `loading` before `src`. Native hosts decode
 displayed pictures as they arrive, whatever the word: a frame shows the pixels already
-decoded for it, and a picture still decoding shows in a later frame (LLP 1145 D6).
+decoded for it, and a picture still decoding shows in a later frame (LLP 1145 D6). On
+iOS and tvOS, and in a Mac view an embedder places in a window, a session's first frame
+waits at most 100 ms for decodes already running for pictures inside the window (not an
+SVG's), so a picture nearly ready shows with the first screen (LLP 1011 §4).
 
 A `button` is the platform's own control by default (LLP
 1104 D1). Your bare box
@@ -3360,7 +3383,7 @@ bindings observe alongside one-finger scrolling and pointer events. On iOS and i
 UIKit delivers both bindings; other hosts accept them and stay silent
 ([reporting a pinch](reference.md#reporting-a-pinch)).
 
-### Pointer
+## Pointer
 
 `pointerdown`, `pointerup`, `pointercancel` and `pointermove` are DOM's, on every host. A
 touch or a button going down (any: `buttons` says which, 2 for a right-click)
@@ -3847,7 +3870,7 @@ The painted hosts' accessibility (UI Automation on Windows, TalkBack on Android)
 reads it as the element's description where it is not its name, and as its name
 where nothing else names it (an icon-only button), as HTML-AAM has it.
 
-### Clipboard
+## Clipboard
 
 `copy`, `cut` and `paste` are DOM's, on every host: ⌘C, ⌘X and ⌘V (Control on
 Windows and Linux keyboards, the Edit menu, an iPad's hardware keyboard) with
@@ -4227,7 +4250,7 @@ action jump(line: number)
 textarea id="editor" value=source input=edited select=selected
 ```
 
-### Keys
+## Keys
 
 `focusin` and `focusout` bubble from the element that gains or loses focus to
 each ancestor handler. A wrapper with either handler gains no Tab stop. Both
@@ -4428,7 +4451,10 @@ action compose(k: string, e: KeyboardEvent)
 `textarea value=draft input=write key=compose`. A shortcut reads the modifier
 the platform's users press: `(e.metaKey or e.ctrlKey) and k == "s"` saves on a
 Mac and elsewhere. The driver presses chords in Playwright's spelling (`type
-"composer" key "Shift+Enter"`, `key "Meta+s"`).
+"composer" key "Shift+Enter"`, `key "Meta+s"`). Use `key "Mod+K"` to press
+the same shortcut as `aria-keyshortcuts="Mod+K"` on the host under test.
+`Mod` means Command on Apple platforms and Control elsewhere. It can
+combine with Shift or Alt. Use it once, without an explicit Meta or Control.
 
 Hints while ⌘ is held, and a held ⌘W that closes one panel, not one per
 repeat, by the physical key whatever the layout types. Held modifiers are
@@ -4772,6 +4798,11 @@ argument validation. Use the working implementation when selecting arguments:
 | `setBounds(bounds[, animate])`, `setAspectRatio(ratio)`: the session's window takes the outer frame a `DOMRect` gives, in one step or, with `true`, animated (`type-window-bounds`), and keeps its content to a width-to-height ratio, which 0 unlocks (`type-window-aspect`). Supported on macOS, Windows and desktop Linux (Wayland resizes and journals a positioning refusal); every other host refuses them in the journal | [window bounds recipe](recipes/window-bounds.md), [window command tests](../contract/cli/tests/it/window_commands.rs) |
 | `hideWindow()`: the session's window put away with the app still running, as Electron's `BrowserWindow.hide`, for a menu-bar utility whose window goes once its work is done. On the Mac it is what the person's ⌘W does under `host.macos.window.keepRunning` or while a status item is placed: the window is ordered out, its session kept, `exactPage().visibilityState` reads `hidden` and `persisted` `true`, and the next bare `focus()`, Dock click or status-item press shows it as a restore (`restores`). Where the app would end without its window (neither, or a `navigate-new` app), it is refused in the journal and the window stays; `close()` still closes the window and ends the app. On Windows and Linux desktop windows (Wayland, and X11 checked under Xvfb) it is what the close button does under `host.windows.window.keepRunning` / `host.linux.window.keepRunning`, and refused in the journal without it. iOS, Android, DRM/headless Linux, and the web refuse it in the journal (LLP 1133.025 D4) | [window command tests](../contract/cli/tests/it/window_commands.rs), [`WindowCommandsMacTests`](../host/apple/tests/ExactKitTests/WindowCommandsMacTests.swift) |
 | `startViewTransition()`: the action's commit cross-fades the whole window from how it looked before, as the web's `document.startViewTransition()` with the root's default animation, over 0.25 s. It takes no argument (`type-view-transition`). For a change that replaces most of the screen with no route of its own, such as a switch of the app's whole data set. The commit's own pushes and pops land without their own animation; a sheet or dialog it opens presents with its own. iOS runs `UIView.transition(with: window, options: .transitionCrossDissolve)`; a sheet the commit closes, or a dialog it closes with `close(id)`, slides out while what is beneath it cross-fades, and one that stays fades with the window. The Mac fades the window's content. iOS and the Mac fade under reduced motion too. The web (exact-web-js) runs the commit's tree update inside `document.startViewTransition`. It cuts under reduced motion or when a cancellable event is waiting for a mutation's `then` to run. The painted hosts (Linux, Android, Windows) draw the window's last frame over the commit and fade it out with CSS `ease`, the old look's share and the new look's adding up as the web's two images do; there the commit's own push or pop lands at once, a sheet keeps its own motion under the fade, and a plan that names `startViewTransition` keeps a drawing of each frame it shows to fade from. They cut under reduced motion, with a journal line, as the web does. The wasm web host cuts, with a journal line (LLP 1013.003) | [window command tests](../contract/cli/tests/it/window_commands.rs), [`ViewTransitionIOSTests`](../host/apple/tests/ExactKitTests/ViewTransitionIOSTests.swift), [`ViewTransitionMacTests`](../host/apple/tests/ExactKitTests/ViewTransitionMacTests.swift), [window transition test](../host/web-js/window-transition.test.mjs) |
+
+## Files, scrolling, popovers, and media commands
+
+| Operation | Starting point |
+| --- | --- |
 | `share(title=, text=, url=, files=)`: the system share sheet by the Web Share API's names, at least one of `text`, `url` and `files`, each its own item of the sheet (pass a picture alone to share only it, as a Share Card button does; `contract vocab share`); `url` absolute `http(s)`. `files=` lists `app:/` files, each behind the app's `fs.read` grant (on Apple a regular file of at most 64 MB, reached through no symbolic link), and `"#id"` entries: a PNG of that element as it is drawn now, at the display's scale, named by the share's `title` (else by the id) (iOS and macOS; the web refuses it, `share: refused: a picture of an element is not available on the web`, and Android refuses it, though it shares `app:/` files; Linux refuses files). A literal `#id` no element carries is refused here (`lower-share-picture`), a missing one at run time in the journal. Offer it where `exactPage()`'s `canShareFiles` and `canSharePictures` hold (LLP 1125 D12). The outcome is a journal line. A file the app opens as a database is not one to share: on Apple and Android the host opens and closes the file, which drops SQLite's locks on it ([How To Corrupt An SQLite Database File, §2.2](https://sqlite.org/howtocorrupt.html#_posix_advisory_locks_canceled_by_a_separate_thread_doing_close_)); share a copy made with `storage.fs` while the database is closed, or an export of its rows | [share corpus](../contract/corpus/share.contract), [Metronome](../apps/metronome/app.contract) |
 | `showPicker(id)`, export `saveFile(id, from, suggestedName)`: the host copies the `app:/` file `from` to where the person chooses; `change` at `id` carries the chosen name, `cancel` a dismissal. As for `share`, a file the app opens as a database is not one to save: on Apple the copy's open and close drop SQLite's locks on it. `saveFile(id, text=…, suggestedName=…)` saves the text itself (UTF-8), no file written first and no grant, so "export what's on screen" is one press | [picker tests](../contract/cli/tests/it/picker.rs), [Fieldnotes](../apps/fieldnotes/app.contract), [Linux's save tests](../host/painted/src/presenter/save_tests.rs) |
 | `showFile(path, title=)`: opens an `app:/` file, behind the app's `fs.read` grant, in the platform's file viewer; `title=` is optional and defaults to the file's name. `contract vocab showFile` says what each host opens it in, which types can open in a tab on the web, where the rest download, and which hosts refuse it (LLP 1069.012) | [compiler tests](../contract/cli/tests/it/show_file.rs) |
@@ -4870,7 +4901,7 @@ through the target's `change` event; cancellation uses `cancel`. Permissions,
 accepted file types, app identity, and platform support remain part of the app
 integration. A recognized command name alone does not prove those prerequisites.
 
-### Popover `position-area`
+## Popover `position-area`
 
 On an element with `popover`, `position-area` places the popover against its
 implicit anchor (the invoker that opened it; `anchor-name` and `position-anchor`

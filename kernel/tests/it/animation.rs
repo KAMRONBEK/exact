@@ -532,6 +532,74 @@ fn scale_presence_follows_row_changes_removal_and_reset() {
     assert!(!k.has_scale());
 }
 
+/// A subtree holding a translated node that moves to another parent moves the answer with it, though no transform
+/// changed: the set of nodes holding one follows the parent links.
+#[test]
+fn a_moved_subtree_takes_its_transformed_descendant_with_it() {
+    let mut k = Kernel::with_monospace();
+    let view = |id| Op::CreateView {
+        id,
+        node_type: NodeType::View,
+    };
+    k.apply(
+        0,
+        1,
+        &[
+            view(1),
+            view(2),
+            view(3),
+            view(4),
+            view(5),
+            Op::SetChildren {
+                id: 1,
+                children: vec![2, 3],
+            },
+            Op::SetChildren {
+                id: 2,
+                children: vec![4],
+            },
+            Op::SetChildren {
+                id: 4,
+                children: vec![5],
+            },
+            Op::AttachRoot { id: 1 },
+        ],
+    )
+    .unwrap();
+    let mut patch = StyleProps::default();
+    patch
+        .set_dynamic(StyleId::Translate, &StyleValue::Text("1px 0".into()))
+        .unwrap();
+    k.apply(
+        0,
+        2,
+        &[Op::SetStyle {
+            id: 5,
+            patch: Box::new(patch),
+        }],
+    )
+    .unwrap();
+    let held =
+        |k: &Kernel| [2, 3].map(|id| k.has_scroll_transform_descendant(k.node(id).unwrap().key));
+    assert_eq!(held(&k), [true, false]);
+    k.apply(
+        0,
+        3,
+        &[
+            Op::SetChildren {
+                id: 2,
+                children: vec![],
+            },
+            Op::SetChildren {
+                id: 3,
+                children: vec![4],
+            },
+        ],
+    )
+    .unwrap();
+    assert_eq!(held(&k), [false, true]);
+}
+
 /// A box's and an outer `svg`'s `transform` list makes it a transformed descendant, as a scale
 /// does; inner SVG elements' (`is_svg_element()`) belong to their SVG scene and do not (LLP 1055.000 D5).
 #[test]

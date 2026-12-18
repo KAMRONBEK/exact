@@ -1242,8 +1242,7 @@ final class TextSelectionIOSTests: XCTestCase {
         XCTAssertEqual(observedChecked, true, "toggled value is captured before selectionchange runs")
         XCTAssertFalse(p2.textSelection.hasActiveSelection)
 
-        // 4. Nonrectangular clip-path masks the shared surface, clips rects to the shape,
-        // and changing the clip path with fixed paragraph frame invalidates geometryChanged().
+        // 4. Nonrectangular clips mask the shared surface and changing them invalidates its geometry
         let p3 = mounted([
             box(1, style: ["user_select": "text"]),
             text(2, "First line"),
@@ -1270,7 +1269,10 @@ final class TextSelectionIOSTests: XCTestCase {
         XCTAssertTrue(doc.geometryChanged(), "changing clip path with fixed paragraph frame invalidates geometry")
         let fullRects = doc.rects(doc.parts[1].range)
         XCTAssertTrue(fullRects.contains { $0.rect.width > 0 }, "expanding circle admits highlight rects")
-        _ = second
+        let touchPoint = second.convert(CGPoint(x: 50, y: 10), to: doc.surface)
+        XCTAssertTrue(doc.paragraph(at: touchPoint) === second)
+        clipBox.clipPath = CGPath(ellipseIn: CGRect(x: 30, y: 30, width: 40, height: 40), transform: nil)
+        XCTAssertNil(doc.paragraph(at: touchPoint), "the authored clip takes precedence over the layer mask")
     }
 
     /// A box that clips with its layer's radius over its top corners alone cuts the shared selection surface at

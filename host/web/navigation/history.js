@@ -82,10 +82,7 @@ const fullCanonical = (url) => { const i = url.indexOf("#"); return i < 0 || i =
 const matchesReconstructed = (entry, key, state, url) =>
   !!entry?.reconstructed && !!key && entry.key === key && typeof entry.tab === "string" && state?.tab === entry.tab && entry.url === fullCanonical(url);
 // `under`: the locations of the visits beneath, which a Forward makes again with the visit when the router dropped them
-const stamp = (index, op) => {
-  const place = placeOf(op), under = place.beneath?.split(",").map((id) => op.visits.find(([v]) => String(v) === id)?.[1] ?? null);
-  return { exact: index, id: op.top, url: op.url, ...place, ...under && { under } };
-};
+const stamp = (index, op) => ({ exact: index, id: op.top, url: op.url, ...placeOf(op, true) });
 
 /** A delivery of the Back or Forward to the entry `stamp` names (LLP 1038 D7): the visit shown, and the visit the entry
  * holds, its tab and location, and the visits beneath it, each id as it stands now. A target that holds the delivery

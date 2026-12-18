@@ -106,7 +106,9 @@ fn app_forma_cell_aliases_compile_and_keep_numeric_forma_length_in_terminal_colu
         "style Box\n  padding = \"box.pad\"\n  margin = \"calc(1lh) indent\"\n\ncomponent A\n  view\n    column class=Box width=\"calc(100% - box.pad)\"\n      text \"hi\"\n",
     )
     .unwrap();
+    crate::sources::LOADS.with(|loads| loads.set(0));
     let plan = crate::compile_path_terminal(&ok_entry).expect("Forma cell aliases compile");
+    assert_eq!(crate::sources::LOADS.with(|loads| loads.get()), 1);
     let token = plan
         .theme
         .iter()

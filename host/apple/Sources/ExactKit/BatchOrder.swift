@@ -12,7 +12,9 @@ extension ExactSession {
         order(PendingBatch(batch: batch, landed: onLanded, dropped: onDropped))
     }
     #if os(macOS)
-    func applyAppKitEvent(_ batch: Batch) { order(PendingBatch(batch: batch, presentation: .appKitEvent)) }
+    func applyAppKitEvent(_ batch: Batch, scrolled: Bool = false) {
+        order(PendingBatch(batch: batch, presentation: .appKitEvent, scrolled: scrolled))
+    }
     #endif
     /// `apply` for a batch that may change nothing (`applyUnlessEmptyNow`).
     func applyUnlessEmpty(_ batch: Batch, scrolled: Bool = false, resized: Bool = false) {

@@ -1,6 +1,6 @@
 //! Authored menu container overrides and WCAG-legible ink resolution for
 //! Android's projected Material 3 dropdown menus (LLP 1115.001 D10, #1956).
-use super::Role;
+use super::{Backdrop, Role};
 use crate::paint::look::{contrast_ratio, ink_on, over};
 use crate::presenter::top::shape::MenuSurface;
 
@@ -25,6 +25,7 @@ fn readable(
 /// Resolved container and row inks for a projected menu.
 pub(super) struct MenuPalette {
     pub container: [u8; 4],
+    pub backdrop: Option<Backdrop>,
     pub on_surface: [u8; 4],
     pub on_surface_variant: [u8; 4],
     pub icon_variant: [u8; 4],
@@ -37,7 +38,9 @@ pub(super) struct MenuPalette {
 
 impl MenuPalette {
     /// Resolve Material or WinUI menu colors, honoring an explicitly written
-    /// Android `background-color` composited opaquely over `SurfaceContainer`.
+    /// Android `background-color` composited opaquely over `SurfaceContainer`,
+    /// or, under a written `backdrop-filter` blur, kept translucent over the
+    /// blurred backdrop with its inks chosen as for the opaque composite.
     pub(super) fn resolve(surface: Option<&MenuSurface>, dark: bool, desktop: bool) -> Self {
         let default = |scheme: bool| Self {
             container: if desktop {
@@ -45,6 +48,7 @@ impl MenuPalette {
             } else {
                 Role::SurfaceContainer.color(scheme)
             },
+            backdrop: None,
             on_surface: Role::OnSurface.color(scheme),
             on_surface_variant: Role::OnSurfaceVariant.color(scheme),
             icon_variant: Role::OnSurfaceVariant.color(scheme),
@@ -73,10 +77,14 @@ impl MenuPalette {
             let _accent = exact_kernel::style::roles::authored_accent(surface.accent);
             crate::paint::rgba(bg.resolve(dark))
         };
-        if paint[3] == 0 {
+        let base = Role::SurfaceContainer.color(dark);
+        // An opaque container hides its backdrop, so it gets no blur.
+        let backdrop = (surface.blur)
+            .filter(|_| paint[3] < 255)
+            .map(|blur| Backdrop { blur, ground: base });
+        if paint[3] == 0 && backdrop.is_none() {
             return default(dark);
         }
-        let base = Role::SurfaceContainer.color(dark);
         let container = if paint[3] == 255 {
             paint
         } else {
@@ -146,7 +154,8 @@ impl MenuPalette {
             [plain[0], plain[1], plain[2], 38]
         };
         Self {
-            container,
+            container: if backdrop.is_some() { paint } else { container },
+            backdrop,
             on_surface,
             on_surface_variant,
             icon_variant,

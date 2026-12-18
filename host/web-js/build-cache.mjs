@@ -11,6 +11,8 @@ import {
 } from 'node:fs';
 import { basename, dirname, relative, resolve, sep } from 'node:path';
 import { appSourceFiles } from '../../scripts/app-imports.mjs';
+import { sha256 } from '../../scripts/cargo-dep-info.mjs';
+import { contractReadReceipt } from '../../scripts/web-build.mjs';
 import { applySiteBase, HOST_WEB_GLUE, localImports, writeFalse } from './glue.mjs';
 
 const SCHEMA_VERSION = 1;
@@ -70,19 +72,17 @@ const sha = (...parts) => {
   return h.digest('hex');
 };
 
-function fileSha(path, useStatCache = false) {
+function fileSha(path, cache) {
   try {
     const st = statSync(path);
     if (!st.isFile()) return null;
-    if (useStatCache && Date.now() - st.mtimeMs >= 2000) {
-      const stamp = `${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.ino}`;
-      const hit = memGet(sharedMem.fileSha, path);
-      if (hit && hit.stamp === stamp) return hit.digest;
-      const digest = createHash('sha256').update(readFileSync(path)).digest('hex');
-      memSet(sharedMem.fileSha, path, { stamp, digest });
-      return digest;
-    }
-    return createHash('sha256').update(readFileSync(path)).digest('hex');
+    if (!cache || (cache === sharedMem.fileSha && Date.now() - st.mtimeMs < 2000)) return sha256(path, st.size);
+    const stamp = `${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+    const hit = memGet(cache, path);
+    if (hit?.stamp === stamp) return hit.digest;
+    const digest = sha256(path, st.size);
+    memSet(cache, path, { stamp, digest });
+    return digest;
   } catch { return null; }
 }
 
@@ -117,25 +117,9 @@ function pruneBucket(dir, maxEntries) {
   } catch { /* best-effort pruning */ }
 }
 
-/** Stable content digest of an executable/file, cached in memory by (path, size, mtimeMs). */
 export function compilerFingerprint(compiler) {
   if (!compiler?.cmd) return 'none';
-  if (compiler.pre?.length) {
-    return sha('pre', compiler.cmd, JSON.stringify(compiler.pre));
-  }
-  try {
-    const real = realpathSync.native(compiler.cmd);
-    const st = statSync(real);
-    const tag = `${real}:${st.size}:${st.mtimeMs}`;
-    let digest = memGet(sharedMem.compilerHash, tag);
-    if (!digest) {
-      digest = createHash('sha256').update(readFileSync(real)).digest('hex');
-      memSet(sharedMem.compilerHash, tag, digest);
-    }
-    return digest;
-  } catch {
-    return sha('raw', compiler.cmd);
-  }
+  return fileSha(compiler.cmd, sharedMem.compilerHash) ?? sha('raw', compiler.cmd);
 }
 
 function hashPaths(paths, useStatCache = false) {
@@ -143,7 +127,7 @@ function hashPaths(paths, useStatCache = false) {
   for (const p of paths) {
     h.update(p);
     h.update('\0');
-    const d = useStatCache ? fileSha(p, true) : null;
+    const d = useStatCache ? fileSha(p, sharedMem.fileSha) : null;
     if (d !== null) {
       h.update(d);
     } else {
@@ -268,7 +252,7 @@ function snapshotPathStat(path, knownSha = null) {
     const ls = lstatSync(path);
     const link = ls.isSymbolicLink() ? readlinkSync(path) : null;
     if (ls.isFile() || (ls.isSymbolicLink() && statSync(path).isFile())) {
-      return { exists: true, kind: 'file', link, sha256: knownSha ?? fileSha(path, true) };
+      return { exists: true, kind: 'file', link, sha256: knownSha ?? fileSha(path, sharedMem.fileSha) };
     }
     return { exists: true, kind: 'other', link, sha256: null };
   } catch {
@@ -416,7 +400,7 @@ export function createVirtualGen(root, here, gen, useCache = true) {
       return readFileSync(id, 'utf8');
     },
     plugin() {
-      const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const esc = dir => dir.split(sep).map(RegExp.escape).join('[\\\\/]');
       const loadIdRe = new RegExp(`^(?:${[...new Set([gen, realGen])].map(esc).join('|')})[\\\\/][^\\\\/]+$`);
       return {
         name: 'exact-virtual-gen',
@@ -541,9 +525,9 @@ export function createBuildCache(root, env = process.env) {
       return code;
     },
 
-    /** Cache `normalize-grants` JSON by compiler binary identity + grant spec. */
+    /** Cache by binary and spec. The same Cargo command can build different binaries. */
     normalizeGrants(compiler, spec, compute) {
-      if (disabled) return compute();
+      if (disabled || compiler?.pre?.length) return compute();
       const fp = compilerFingerprint(compiler);
       const key = sha(SCHEMA_VERSION, 'grants', fp, spec);
       const hitMem = memGet(mem.grants, key);
@@ -780,7 +764,7 @@ export function createBuildCache(root, env = process.env) {
 
     /** Compute the lookup key for a Contract `compilePlan` invocation. */
     planKey({ compiler, manifest, source, appDir, frame, writeTypes, production, devReload, checkOnly, webTarget, gpuSurfaces, undrawn, answers }) {
-      if (disabled || source.endsWith('.plan')) return null;
+      if (disabled || compiler?.pre?.length || source.endsWith('.plan')) return null;
       if (manifest?.watch?.source) return null;
       const realSource = existsSync(source) ? realpathSync.native(source) : resolve(source);
       const realApp = existsSync(appDir) ? realpathSync.native(appDir) : resolve(appDir);
@@ -791,6 +775,9 @@ export function createBuildCache(root, env = process.env) {
         realSource,
         fileSha(realSource) ?? '<missing>',
         realApp,
+        // A table or the optional design can arrive while the compiler runs, before savePlan records the directory.
+        JSON.stringify(snapshotStringsDir(realApp)),
+        String(existsSync(resolve(realApp, 'app.forma'))),
         fileSha(resolve(realApp, 'app.json')) ?? '<missing>',
         frame ? resolve(frame) : '',
         frame ? (fileSha(frame) ?? '<missing>') : '',
@@ -839,39 +826,28 @@ export function createBuildCache(root, env = process.env) {
       const tmpDir = `${entryDir}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
       try {
         const realApp = realpathSync.native(appDir);
-        const depSet = new Set();
-        const knownDigests = new Map();
+        const knownDigests = contractReadReceipt(gen);
+        const depSet = new Set(Object.keys(knownDigests));
         const addPath = p => { if (typeof p === 'string' && p.length > 0) depSet.add(p); };
-        const planSources = readJsonSafe(resolve(gen, 'plan-sources.json'));
-        if (Array.isArray(planSources)) {
-          for (const entry of planSources) {
-            if (Array.isArray(entry) && typeof entry[0] === 'string') {
-              addPath(entry[0]);
-              if (typeof entry[1] === 'string') knownDigests.set(entry[0], entry[1]);
-            }
-          }
-        } else {
-          const map = readJsonSafe(resolve(gen, 'app.plan.map.json'));
-          if (!map) return; // Require source map so every Contract/design source is tracked.
-          for (const s of map.sources ?? []) {
-            addPath(s.file);
-            if (typeof s.sha256 === 'string') knownDigests.set(s.file, s.sha256);
-          }
-        }
         const lookups = readJsonSafe(resolve(gen, 'contract-lookups.json'));
         for (const p of lookups ?? []) addPath(p);
         const devSources = readJsonSafe(resolve(gen, 'dev-sources.json'));
         for (const p of devSources?.sources ?? []) addPath(p);
         // Manifest-level files that affect compilation even when absent.
         addPath(resolve(realApp, 'app.json'));
-        addPath(resolve(realApp, 'app.forma'));
+        const design = resolve(realApp, 'app.forma');
+        addPath(design);
         if (typeof manifest?.forma === 'string') addPath(resolve(realApp, manifest.forma));
         addPath(resolve(realApp, 'app.ts'));
         addPath(resolve(realApp, 'data/Cargo.toml'));
         addPath(resolve(realApp, '.exact/surfaces.json'));
         // Snapshot every tracked path (and its symlink status / absence), reusing
         // compiler-verified digests for source files already read during this compile.
-        const deps = [...depSet].sort().map(p => [p, snapshotPathStat(p, knownDigests.get(p) ?? null)]);
+        const deps = [...depSet].sort().map(p => [p, snapshotPathStat(p, knownDigests[p] ?? null)]);
+        // A source the compiler read must not be recorded as absent if it disappeared before this scan.
+        if (deps.some(([path, snap]) => snap.kind !== 'file' && Object.hasOwn(knownDigests, path))) return;
+        // A save can move the default design aside while the compiler reads its sources.
+        if (!manifest?.forma && !knownDigests[design] && deps.some(([p, snap]) => p === design && snap.kind === 'file')) return;
         const strings = snapshotStringsDir(realApp);
         // Copy & hash outputs produced by exact-web-js in one pass (avoiding a
         // redundant full-tree read after copying).

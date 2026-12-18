@@ -1,6 +1,9 @@
 # Forma bindings cannot be generated from a package-only app's Contract path
 
-**Status:** Open
+**Status:** Closed
+
+Directory and entry paths now use the same package designs.
+
 **Systems:** contract/cli/src/forma_gen_cli.rs
 **Severity:** P3
 **Author:** Codex, from the 2026-11-12 project review

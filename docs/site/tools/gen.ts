@@ -406,7 +406,7 @@ for (const declared of versionInputs) {
     const entry = section.pages.find(n => n.source === page.source)!;
     const label = (title: string) => ({ title, path: '', icon: '' });
     return [
-      { title: homeTab.title, path: '/', icon: homeTab.icon },
+      { title: homeTab.title, path: '/docs', icon: homeTab.icon },
       ...(input.archived ? [label(input.label)] : []),
       ...(tab === homeTab ? [] : [label(tab.title)]),
       ...(section.title === tab.title ? [] : [label(section.title)]),
@@ -683,7 +683,7 @@ for (const built of builtVersions) {
     const markdownPath = page.path === '/' ? '/index.md' : `${page.path}.md`;
     const markdownUrl = ORIGIN ? ORIGIN + markdownPath : GITHUB_DOCS + page.repoSource;
     const markdown = pageMarkdown(page.tokens, raw => rewriteMarkdown(raw, page.source), page.part ? page.title : undefined);
-    const body = `${markdown}\n${page.landing ? homeMarkdown() : ''}`;
+    const body = `${markdown}\n${page.route === 'docs' ? homeMarkdown() : ''}`;
     writeFileSync(join(MARKDOWN, `${page.route}.md`), body);
     if (!page.hidden) {
       const { route, path, title, description } = page;
@@ -745,7 +745,7 @@ const homePrinciples = (tokens: Token[]) => {
   }
   return items.length ? { heading, items } : { heading: '', items: [] };
 };
-const principles = homePrinciples(latestBuilt.pages.find(p => p.route === 'home')?.tokens ?? []);
+const principles = homePrinciples(latestBuilt.pages.find(p => p.route === 'docs')?.tokens ?? latestBuilt.pages.find(p => p.route === 'home')?.tokens ?? []);
 
 const archivedNavs = builtVersions.slice(1).map(built => ({
   id: built.input.id,

@@ -185,6 +185,7 @@ fn draw(
     let device = Device {
         night: scheme == "dark",
         font_scale: 1.0,
+        root_font_size: 16.0,
         orientation: None,
         screen_reader: exact_painted::presenter::ScreenReader::Unknown,
         locale: "en-US".into(),

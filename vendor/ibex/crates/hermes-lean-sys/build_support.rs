@@ -13,7 +13,7 @@ use std::path::{Component, Path, PathBuf};
 mod receipt_schema;
 
 pub(crate) const RELEASE_TAG: &str = "hermes-vanilla-d412d3bd8512-v7";
-const DEFAULT_RELEASE_BASE_URL: &str = "https://github.com/expo/ibex/releases/download";
+const DEFAULT_RELEASE_BASE_URL: &str = "https://github.com/expo/ibex2/releases/download";
 pub(crate) const CACHE_ARCHIVE: &str = ".hermes-lean-sys-bundle.tar.gz";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

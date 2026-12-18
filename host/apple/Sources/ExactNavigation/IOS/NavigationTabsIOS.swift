@@ -263,6 +263,7 @@ extension NavigationHost {
                     guard stillInstalling() else { return nil }
                 }
                 let drawn = DrawnTabContainer()
+                drawn.host = self
                 drawn.setViewControllers(navs, selected: p.at)
                 guard stillInstalling() else {
                     drawn.setViewControllers([], selected: 0)
@@ -317,7 +318,10 @@ extension NavigationHost {
                 guard let self, presenter != nil else { return }
                 let now = tabs.traitCollection
                 // (Only an iPad's bar changes with the width, between floating and not)
-                if previous.horizontalSizeClass != now.horizontalSizeClass, now.userInterfaceIdiom == .pad { refollowTabBarWish() }
+                if previous.horizontalSizeClass != now.horizontalSizeClass, now.userInterfaceIdiom == .pad {
+                    if tabs.hasKnownSizeClassChange(from: previous) { tabBarWishRoute = nil }
+                    refollowTabBarWish()
+                }
                 // Skip the change UIKit reports as the container enters or leaves a window, from or to unspecified
                 if tabs.hasKnownSizeClassChange(from: previous) { syncNextTurn() }
             }
@@ -426,6 +430,12 @@ extension NavigationHost {
             if abortIfStale() { return }
         }
         holder.didMove(toParent: parent)
+        #if os(iOS)
+        // UIKit can ask the parent for its vertical bar preference before the tabs are attached
+        if #available(iOS 27.1, *) {
+            parent.setNeedsUpdateOfVerticalBarConfiguration()
+        }
+        #endif
         if isAppContainer {
             let items = offeredStacks.compactMap(\.tabBarItem)
             if !stale() {
@@ -672,6 +682,8 @@ extension NavigationHost {
     /// `app:/`, read through no link (`AppFiles.open`), else a bundled asset
     /// of the session's resolver.
     private func raster(_ source: String) -> UIImage? {
+        // A guest app reads none of the app's files or assets (LLP 1217 D3)
+        if presenter.session?.isGuest == true { return nil }
         if source.hasPrefix("app:/") { return AppFiles.open(source).flatMap { try? $0.readToEnd() }.flatMap { UIImage(data: $0) } }
         return presenter.session?.app.resolver?.url(source, maximumBytes: 4 << 20).flatMap { UIImage(contentsOfFile: $0.path) }
     }
@@ -732,15 +744,16 @@ extension NavigationHost {
             // the same way, as a hand-built bar takes a custom image.
             let image = face.base.flatMap { FaceSymbol.image($0, points: FaceSymbol.tabBarPoints(traits)) }
                 ?? face.raster.flatMap { raster($0) }.flatMap { TabFace.rasterImage($0, points: FaceSymbol.tabBarPoints(traits), original: face.rasterOriginal) }
-            // UIKit's own tab bar draws the `.fill` variant selected or not.
-            let glyph = face.base.flatMap(TabFace.filled) ?? image
+            // The symbol as written while unselected, its `.fill` variant while selected, as UIKit's own bars draw them.
+            let glyph = image ?? face.base.flatMap(TabFace.filled)
             // A raster may name the picture its tab draws while selected, which UIKit
             // cross-fades to as the person selects, drags or hovers; without one, the glyph.
             // A base picture that did not load leaves no selected one either: an item with
             // nothing to cross-fade from draws its name instead.
             let selected = glyph.flatMap { fallback in
                 face.selectedRaster.flatMap { raster($0) }
-                    .flatMap { TabFace.rasterImage($0, points: FaceSymbol.tabBarPoints(traits), original: face.rasterOriginal) } ?? fallback
+                    .flatMap { TabFace.rasterImage($0, points: FaceSymbol.tabBarPoints(traits), original: face.rasterOriginal) }
+                    ?? face.base.flatMap(TabFace.filled) ?? fallback
             }
             // Title both the item (refreshed in place on standalone `UITabBar`s without offscreen anchor churn)
             // and the controller (so More's bar shows a plain tab's title when More pushes it). An image-only

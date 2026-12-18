@@ -73,6 +73,7 @@ component App
     let night = Device {
         night: true,
         font_scale: 1.3,
+        root_font_size: 20.8,
         ..phone()
     };
     assert!(p.set_device(&night).is_none());

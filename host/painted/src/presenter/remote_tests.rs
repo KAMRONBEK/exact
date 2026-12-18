@@ -44,21 +44,9 @@ fn boot(tv: bool) -> Presenter<()> {
     .unwrap();
     assert!(error.is_none(), "{error:?}");
     let device = Device {
-        night: false,
-        font_scale: 1.0,
-        orientation: None,
-        screen_reader: exact_runner::ScreenReader::Unknown,
-        locale: "en-US".into(),
-        rtl: false,
-        hour24: false,
-        reduced_motion: false,
-        bold_text: false,
-        high_contrast: false,
         touch: !tv,
         tv,
-        touch_slop: 8.0,
-        dates: String::new(),
-        format_locale: String::new(),
+        ..Device::phone()
     };
     assert!(p.set_device(&device).is_none());
     p.advance(16.);

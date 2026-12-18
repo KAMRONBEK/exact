@@ -76,7 +76,7 @@ use std::sync::Arc;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ty {
     /// A finite vocabulary of strings, optionally named by top-level `enum`.
-    Enum(EnumTy),
+    Enum(Arc<EnumTy>),
     /// `number`
     Number,
     /// `string`
@@ -204,7 +204,7 @@ pub struct Shapes {
     /// Shape name → fields in order.
     pub map: BTreeMap<String, Vec<(String, Ty)>>,
     /// Declared named `enum`s → allowed string members in order (#2290).
-    pub enums: BTreeMap<String, Vec<String>>,
+    pub enums: BTreeMap<String, Arc<EnumTy>>,
     /// The shapes the app declares, which `Shape(field=…)` builds
     /// (LLP 1035.005.000 D3); the compiler's own are left out.
     pub declared: std::collections::BTreeSet<String>,
@@ -650,6 +650,8 @@ pub(crate) fn fits(
 const MAX_EXPR_DEPTH: u32 = 192;
 
 thread_local! {
+    #[cfg(test)]
+    static INFER_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static INFER_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
@@ -682,6 +684,8 @@ impl Drop for InferDepthGuard {
 /// cross every target ([`Shapes::bounded`]): `some`, `map` and the roster's
 /// options and lists are where an inferred type grows.
 pub fn infer(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeError> {
+    #[cfg(test)]
+    INFER_CALLS.set(INFER_CALLS.get() + 1);
     let _guard = InferDepthGuard::enter(e.span())?;
     let t = infer_unbounded(e, scope, shapes)?;
     shapes.bounded(&t, e.span())?;

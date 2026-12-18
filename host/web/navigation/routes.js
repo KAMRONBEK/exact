@@ -1,4 +1,4 @@
-import { childrenOf, getAttr, hasAttr, leaving, live, liveChildren, viewChildren, viewParent } from "./lists.js";
+import { childrenOf, getAttr, hasAttr, leaving, live, liveChildren, parentEl, viewChildren, viewParent } from "./lists.js";
 import { placeTabBar, inFlow } from "./tab-bar.js";
 import { fold, launched, onFold, launchLocation, launchVisits } from "./environment.js";
 import { contentScroller, offerPage, projected } from "./page-scroll.js";
@@ -207,14 +207,57 @@ export function holdRoutes(beneath, arriving) {
 export const sheetLeaves = (el) => SHEETS && slideAway(el);
 // @ref LLP 1115.000 D4.8 — a sheet the look draws (fixed to the window) slides back down as it closes, as it slid up (neutral.css), unless the person asks for less motion. A runtime asks this before it removes a modal route (glue.js's `destroy`; rt.js's `clear`, `each` and presence's `Leave`); a sheet that leaves stays whole until it is off the window, from where it stands, out of input, accessibility and the routes as presence-glue.js's leaving views are (LLP 1063), the focus leaving it as a removed one's would (input-glue.js's `arrive` takes one a blur does not reach). One holding media or a field whose decorations the browser paints closes at once, as its runtime empties those with the commit, and so does one holding an open dialog or popover, or a popover still shown for its exit (dismissal.js), which the top layer would leave frozen on the window; a native view slides, showing what its module left in it. It keeps its ids for what it draws, though a command by id passes over it (`liveById`), and its stack's projection ends it on showing a sheet that was not beneath it, which may share them (compared as elements: a replace keeps its key).
 // @ref LLP 1075.003 §3.7 — tabs name their kept panels with aria-controls; each panel holds a route stack.
-// Attribute and parent walks also work in the server renderer's DOM, which has no selector engine.
+// In browsers with a live MutationObserver, look up `role="tablist"` candidates via watch.js's attribute index and
+// verify ownership by walking up to `nav`, caching the result per navigation root keyed on the relevant attribute
+// generations (`role`, `aria-controls`, `id`, `navigationKey`, `data-exiting`). This avoids both the O(descendants)
+// JS walk on every projection/head pass (critical when a root has non-route chrome or dialogs without `navigationKey`)
+// and redundant `compareDocumentPosition` sorts when nothing structural changed. Attribute and parent walks remain as
+// the fallback for the server renderer's DOM, which has no selector engine or MutationObserver.
+const tabsCache = new WeakMap();
 const tabsOf = (nav) => {
-  if (!TABS) {
+  if (!TABS || !nav) {
     return [null, []];
   }
-  // The root's own elements, in tree order: each whose nearest route or root above it is this root, with no leaving
-  // element on the way. The walk enters no route, so a long route's rows cost a projection nothing. It reads through
-  // the DOM's prototypes, since a form's controls can shadow the form's own properties (lists.js).
+  if (globalThis.MutationObserver?.prototype.takeRecords) {
+    const watch = treeWatch(nav);
+    const gen = watch.generation("role", "aria-controls", "id", "navigationKey", "data-exiting", "data-exact-list-item");
+    const cached = tabsCache.get(nav);
+    if (cached && cached.gen === gen) {
+      return cached.result;
+    }
+    const isOwned = (el) => {
+      if (!el || el === nav) return false;
+      for (let cur = el; cur && cur !== nav; cur = parentEl(cur)) {
+        if (leaving(cur)) return false;
+        if (cur !== el && hasAttr(cur, "navigationKey")) return false;
+        if (parentEl(cur) === nav) return true;
+      }
+      return false;
+    };
+    const lists = watch.carrying("role");
+    let result = [null, []];
+    for (let i = 0; i < lists.length; i++) {
+      const list = lists[i];
+      if (getAttr(list, "role") !== "tablist" || !isOwned(list)) continue;
+      const panels = [];
+      for (const tab of viewChildren(list)) {
+        if (getAttr(tab, "role") !== "tab") continue;
+        const controls = getAttr(tab, "aria-controls");
+        if (!controls || !isOwned(tab)) continue;
+        const panel = descendantsWithId(nav, controls)[0];
+        if (panel && getAttr(panel, "role") === "tabpanel" && isOwned(panel)) {
+          panels.push(panel);
+        }
+      }
+      if (panels.length) {
+        result = [list, panels];
+        break;
+      }
+    }
+    tabsCache.set(nav, { gen, result });
+    return result;
+  }
+  // Server renderer / unobserved DOM fallback (no MutationObserver or selector engine).
   const owned = [];
   const walk = (parent) => {
     for (const el of childrenOf(parent)) {
@@ -227,16 +270,9 @@ const tabsOf = (nav) => {
       }
     }
   };
-  nav && walk(nav);
+  walk(nav);
   const owns = new Set(owned);
-  // Look up each tab's `aria-controls` id across all descendants of `nav` (even inside routes) before checking
-  // ownership and `role="tabpanel"`, so an earlier element with the same id inside a route still shadows a later panel
-  // (answers.rs). In browsers, `descendantsWithId` reads watch.js's id index without walking route rows; in the server
-  // renderer's DOM (no MutationObserver or selector engine), walk children in tree order stopping at the first match.
   const firstWithId = (id) => {
-    if (globalThis.MutationObserver?.prototype.takeRecords) {
-      return descendantsWithId(nav, id)[0];
-    }
     const find = (parent) => {
       for (const el of childrenOf(parent)) {
         if (getAttr(el, "id") === id) return el;
@@ -244,7 +280,7 @@ const tabsOf = (nav) => {
         if (hit) return hit;
       }
     };
-    return nav ? find(nav) : undefined;
+    return find(nav);
   };
   for (const list of owned.filter((el) => getAttr(el, "role") === "tablist")) {
     const panels = viewChildren(list)
@@ -272,6 +308,8 @@ const WIDE_WIDTH = 840, WIDE = `(min-width: ${WIDE_WIDTH}px)`, wide = () => {
 };
 // Base wide navigation on the space within each horizontal segment
 let visits = new Map(), hasTripleSplit = false;
+// History restores fragments, but route identity and Back links compare only the path and query.
+const visitURLs = op => new Map((op?.visits ?? []).map(([id, location]) => [String(id), location.split("#", 1)[0]]));
 const afterProject = new Set();
 const activationRequired = new WeakSet(), activated = new WeakSet();
 // @ref LLP 1123 D7 — a popover route is a presentation, the web's sheet until it presents popovers of its own
@@ -882,8 +920,7 @@ function appBarBack(nav, routes, index, shown, headerFact, bar) {
   const headerShown = !!headerFact, route = routes[index], { header, pushed, control, inShownHeader } = bar;
   // A header iOS makes no bar of draws Back where its Back control does not show, as the settled marks leave it (iOS draws it either way)
   const items = bar.items !== undefined ? bar.items : headerShown && shown ? barItems(route, header) : null;
-  const drawn = pushed && !(inShownHeader && header.contains(control.closest(authored))) && (!inShownHeader || !!items || !control.checkVisibility({ visibilityProperty: true }));
-  // a control its author wrote `appearance: none` on, or an item holding it, is their Back, with no bar's beside it (iOS's `authoredBack`)
+  const drawn = pushed && (!inShownHeader || !!items || !control.checkVisibility({ visibilityProperty: true }));
   if (shown) {
     header.toggleAttribute("data-exact-bar", !!items);
   }
@@ -947,8 +984,10 @@ function settleBar(nav, routes, index, found, headerShown) {
   // Any column standing right beside its predecessor draws no Back (LLP 1116.004 D1, LLP 1127 D1): the column beside it is its way back. In 2-column middle+detail mode (`leadingStart = 1`), the middle column keeps Back to reach the hidden root; a deeper detail a row pushed has no bar Back either, keeping its authored control.
   const split = found.width > 0;
   const besidePredecessor = split && index > found.leadingStart && index <= found.leadingEnd + 1;
-  const first = barred && besidePredecessor, pushed = barred && !(besidePredecessor || (split && index > found.leadingEnd && SPLITS && hasRowOwner(route)));
-  const control = pushed || first ? backControl(nav, route) : null, inShownHeader = headerShown && !!control && header.contains(control) && !header.contains(control.closest("[popover], dialog"));
+  const first = barred && besidePredecessor, above = barred && !(besidePredecessor || (split && index > found.leadingEnd && SPLITS && hasRowOwner(route)));
+  const control = above || first ? backControl(nav, route) : null, inShownHeader = headerShown && !!control && header.contains(control) && !header.contains(control.closest("[popover], dialog"));
+  // On a pushed route, `appearance: none` on Back or its item leaves the author in charge of drawing it.
+  const pushed = above && !(inShownHeader && header.contains(control.closest(authored)));
   const items = inShownHeader ? barItems(route, header) : undefined, held = !!items?.includes(control);
   // The bar's Back stands for a held control where the header has that Back or a shadow root free to hold it
   const drawable = !!header.shadowRoot?.querySelector("button[part=\"back\"]") || !header.shadowRoot && !!header.attachShadow;
@@ -1203,7 +1242,7 @@ export const navigation = {
     pressedLink = heldLink = null;
     reportedLinkPop = false;
     duplicateIds = new WeakMap();
-    visits = new Map((op?.visits ?? []).map(([id, url]) => [String(id), url]));
+    visits = visitURLs(op);
     if (op && carries(op)) {
       return;
     }
@@ -1218,7 +1257,7 @@ export const navigation = {
       reportedLinkPop = true;
       log(`navigation: link ${JSON.stringify(link.url)} popped the stack to a retained visit`);
     }
-    [op.held, visits] = [visits, new Map((op.visits ?? []).map(([id, url]) => [String(id), url]))]; // `held`: those before it
+    [op.held, visits] = [visits, visitURLs(op)]; // `held`: those before it
     if (SPLITS) applySplitRow(op);
     last = op;
     applied(op);

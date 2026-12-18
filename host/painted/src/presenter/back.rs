@@ -872,21 +872,9 @@ component App
 "#,
         );
         let device = Device {
-            night: false,
-            font_scale: 1.0,
-            orientation: None,
-            screen_reader: exact_runner::ScreenReader::Unknown,
-            locale: "en-US".into(),
-            rtl: false,
-            hour24: false,
-            reduced_motion: false,
-            bold_text: false,
-            high_contrast: false,
             touch: false,
             tv: true,
-            touch_slop: 8.0,
-            dates: String::new(),
-            format_locale: String::new(),
+            ..Device::phone()
         };
         assert!(p.set_device(&device).is_none());
         p.boxes();

@@ -543,17 +543,18 @@ impl Layout {
         lit: Option<Lit>,
         title_opacity: TitleOpacity,
     ) {
-        self.paint_bar(backend, engine, lit, None, title_opacity);
+        self.paint_bar(backend, engine, lit, None, title_opacity, None);
     }
 
     /// Paint the bar with an optional Material hover state layer (8%, LLP 1115.001 D11).
-    pub(in crate::presenter) fn paint_bar(
+    pub(super) fn paint_bar(
         &self,
         backend: &mut dyn Backend,
         engine: &mut TextEngine,
         lit: Option<Lit>,
         hovered: Option<usize>,
         title_opacity: TitleOpacity,
+        reveal: Option<super::subtitle::Reveal>,
     ) {
         let ts = Transform::identity();
         let all = Shape::rect((0.0, 0.0, self.size.0, self.size.1));
@@ -639,10 +640,14 @@ impl Layout {
                 let Item::Text(paragraph, at, color, source, clip) = item else {
                     continue;
                 };
+                let mut at = *at;
                 let own = if title_opacity.heading == Some(*source) {
+                    if let Some(reveal) = reveal {
+                        at.1 = reveal.title_y;
+                    }
                     title_opacity.title
                 } else if title_opacity.subtitle_node == Some(*source) {
-                    title_opacity.subtitle
+                    title_opacity.subtitle * reveal.map_or(1.0, |r| r.opacity)
                 } else {
                     continue;
                 };
@@ -653,7 +658,7 @@ impl Layout {
                 if own_layer {
                     backend.push_opacity(own);
                 }
-                draw_text(backend, engine, paragraph, *at, *color, *source, *clip);
+                draw_text(backend, engine, paragraph, at, *color, *source, *clip);
                 if own_layer {
                     backend.pop_opacity();
                 }

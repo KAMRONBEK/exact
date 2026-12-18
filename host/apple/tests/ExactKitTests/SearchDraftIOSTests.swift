@@ -81,6 +81,47 @@ extension SearchLevelsIOSTests {
         try checkDraft(fixture, bar: "", binding: "newer", heard: "xyzに")
     }
 
+    func testAKeptQueryStaysInTheSearchFieldAsItCloses() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a window scene") }
+        let fixture = try boot(regular: true, detailSearch: true)
+        try fixture.openQuery("Fuji")
+        XCTAssertEqual(textDrawnDuringCancel(in: fixture), ["Fuji"], "the visible field keeps its query throughout dismissal")
+        XCTAssertEqual(fixture.search.controller.searchBar.text, "Fuji")
+        XCTAssertEqual(fixture.count("cancelCount"), 1)
+        XCTAssertEqual(fixture.count("emptyEdits"), 0)
+    }
+
+    func testPairedCancelShowsTheMarkedDraftThroughDismissalBeforeClearingIt() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a window scene") }
+        let fixture = try draftFixture(detail: true)
+        try fixture.navigate("/take-query")
+        let editor = fixture.search.bindEditor()
+        editor.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0))
+        waitFor("the app hears the marked text") { self.draftSlots(fixture)["heard"] as? String == "xyzに" }
+        XCTAssertTrue(fixture.session.navigate("/new-query"))
+        try checkDraft(fixture, bar: "xyzに", binding: "newer", heard: "xyzに")
+        XCTAssertNotNil(editor.markedTextRange)
+
+        XCTAssertEqual(textDrawnDuringCancel(in: fixture), ["xyzに"], "the visible field keeps the draft throughout dismissal")
+        XCTAssertFalse(fixture.search.controller.isActive)
+        try checkDraft(fixture, bar: "", binding: "newer", heard: "", empties: 1, cancels: 1)
+    }
+
+    private func textDrawnDuringCancel(in fixture: Fixture) -> Set<String> {
+        let search = fixture.search, controller = search.controller, bar = controller.searchBar
+        var drawnText: Set<String> = []
+        let sampler = SearchFrameSampler {
+            let field = bar.searchTextField
+            guard controller.isBeingDismissed, field.window != nil, !field.isHidden,
+                  let drawn = field.layer.presentation(), drawn.opacity > 0, drawn.bounds.width > 48 else { return }
+            drawnText.insert(field.text ?? "")
+        }
+        search.searchBarCancelButtonClicked(bar)
+        fixture.settle("the search closes")
+        sampler.stop()
+        return drawnText
+    }
+
     func testPairedCancelThatFocusesTheFieldReopensTheSearchWithItsDraft() throws {
         guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a window scene") }
         let fixture = try draftFixture()

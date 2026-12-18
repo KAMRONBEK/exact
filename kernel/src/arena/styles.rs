@@ -56,15 +56,16 @@ fn plain_dimensions(held: &StyleProps, patch: &StyleProps) -> bool {
     })
 }
 
-fn track_translation_and_rotation(slots: &mut SlotSet, slot: u32, style: &StyleProps) {
+/// Whether `slot`'s membership in `slots` changed.
+fn track_translation_and_rotation(slots: &mut SlotSet, slot: u32, style: &StyleProps) -> bool {
     if style.translate != crate::style::Vec2::default()
         || style.translate_percent != crate::style::Vec2::default()
         || style.rotate != 0.
         || style.translate_z != 0.
     {
-        slots.insert(slot);
+        slots.insert(slot)
     } else {
-        slots.remove(slot);
+        slots.remove(slot)
     }
 }
 
@@ -126,7 +127,9 @@ impl NodeArena {
         ));
         debug_assert!(self.relative.translates.contains(slot));
         self.shared.unshared.remove(slot);
-        track_translation_and_rotation(&mut self.translated_or_rotated, slot, &style);
+        if track_translation_and_rotation(&mut self.translated_or_rotated, slot, &style) {
+            self.transform_holders_moved();
+        }
         self.styles[slot as usize] = self.shared.intern(style);
     }
 
@@ -152,17 +155,20 @@ impl NodeArena {
         {
             let style = Rc::make_mut(&mut self.styles[slot as usize]);
             style.apply_patch(patch);
-            if tracks_transform(self.node_types[slot as usize], style) {
-                self.scaled.insert(slot);
+            let scaled = if tracks_transform(self.node_types[slot as usize], style) {
+                self.scaled.insert(slot)
             } else {
-                self.scaled.remove(slot);
-            }
+                self.scaled.remove(slot)
+            };
             if style.translate_z != 0. {
                 self.translated_z.insert(slot);
             } else {
                 self.translated_z.remove(slot);
             }
-            track_translation_and_rotation(&mut self.translated_or_rotated, slot, style);
+            if track_translation_and_rotation(&mut self.translated_or_rotated, slot, style) | scaled
+            {
+                self.transform_holders_moved();
+            }
             self.shared.unshared.insert(slot);
             return;
         }
@@ -201,11 +207,13 @@ impl NodeArena {
         }
         let looks_relative = self.looks_have_relative(slot);
         self.relative.update(slot, &style.relative, looks_relative);
-        track_translation_and_rotation(&mut self.translated_or_rotated, slot, &style);
-        if tracks_transform(self.node_types[slot as usize], &style) {
-            self.scaled.insert(slot);
+        let scaled = if tracks_transform(self.node_types[slot as usize], &style) {
+            self.scaled.insert(slot)
         } else {
-            self.scaled.remove(slot);
+            self.scaled.remove(slot)
+        };
+        if track_translation_and_rotation(&mut self.translated_or_rotated, slot, &style) | scaled {
+            self.transform_holders_moved();
         }
         if style.translate_z != 0. {
             self.translated_z.insert(slot);

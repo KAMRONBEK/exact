@@ -552,7 +552,9 @@ mod tests {
             "watch.contract",
             "component Root\n  view\n    text \"hi\"\n",
         )]);
+        crate::sources::LOADS.with(|loads| loads.set(0));
         assert_eq!(app.compile("Root"), Vec::<String>::new());
+        assert_eq!(crate::sources::LOADS.with(|loads| loads.get()), 1);
         assert_eq!(app.compile("Other"), ["watch-component"]);
     }
 

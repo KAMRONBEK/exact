@@ -24,6 +24,7 @@ import {
   keyboardInset,
   onKeyboard,
   compositionSession,
+  emojiInput,
   moveDialogExitLast,
 } from './navigation.js';
 import { Owner, onEnd, onMount, Origin, Media, inflight, Sounds, Flushing, Publishing, FocusQueue, Mut, commit, Writes, Finishes, deferForReplacement, DEVELOPMENT_STORE, Poisoned, Reporting, say, withTraversal } from './rt.js';
@@ -313,6 +314,10 @@ export const onValue = (e, kind, f, l) => {
     else run(v, rec, box, radio);
   });
 };
+// A bound picker can switch back to ordinary editing. A pick carries the same
+// record as the runner's Event::Input, with its caret after the selected text.
+export const onEmojiInput = (e, kind, f, l) => onValue(e, kind, f, (_, edit) =>
+  emojiInput(e, l, v => f(v, [v, false, v.length, v.length, 'none', '', null, false, false]), edit));
 // Check the reads before settlement can switch a conditional to another arm. `control` says the node is a control
 // that shows a `value` (tree.js `controlValue`); any other input is checked only while its type holds text.
 export function filterInput(e, action, control) {

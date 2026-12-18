@@ -219,7 +219,8 @@ pub(crate) struct Mirror {
     paragraph: Option<Box<exact_kernel::ParagraphStamp>>,
     children: Box<[ViewId]>,
     frame: Option<(f32, f32, f32, f32)>,
-    content: Option<(f32, f32, f32, f32)>,
+    /// The content op last sent: its extent and the kernel's per-axis fit.
+    content: Option<((f32, f32, f32, f32), [bool; 2])>,
     flow: Box<[exact_kernel::FlowShape]>,
     /// Boxed: only a text field has one, and inline it was a quarter of the mirror.
     field_content: Option<Box<crate::batch::ContentBox>>,

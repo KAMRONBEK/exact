@@ -1290,7 +1290,7 @@ fn a_send_held_behind_a_refused_background_round_runs_on_the_wake() {
         )
         .unwrap()
         .encode(),
-        source,
+        crate::test_source(source),
         (200., 200.),
         1.,
         PathBuf::new(),
@@ -1384,7 +1384,7 @@ fn re_asks_past_their_window_settle_on_the_wake_alone() {
     src += "  view\n    column width=200 height=200\n      text \"waiting\"\n";
     let (mut p, error) = Presenter::boot_with(
         &crate::test_plan(&src),
-        source,
+        crate::test_source(source),
         (200., 200.),
         1.,
         PathBuf::new(),

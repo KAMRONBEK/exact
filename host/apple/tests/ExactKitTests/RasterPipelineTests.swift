@@ -132,6 +132,92 @@ final class RasterPipelineTests: XCTestCase {
         XCTAssertEqual(f.loader.testAnnounced.map(\.failure), [nil])
     }
 
+    func testResizeKeepsPendingAndLandedPixelsWhenTheDecodePlanMatches() throws {
+        let f = try makeFixture()
+        let entered = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        let lock = NSLock()
+        var starts = 0
+        defer { release.signal(); f.tearDown() }
+        f.loader.testBackend.testBeforeDecode = {
+            let first = lock.withLock { starts += 1; return starts == 1 }
+            if first {
+                entered.signal()
+                _ = release.wait(timeout: .now() + 5)
+            }
+        }
+        try makePNG(width: 160, height: 80).write(to: f.root.appendingPathComponent("sized.png"))
+        f.node.frame.size = CGSize(width: 280, height: 140)
+        f.node.loadGeneration = 1
+        XCTAssertTrue(f.loader.load(f.node, source: "sized.png", resolver: f.resolver))
+        guard entered.wait(timeout: .now() + 5) == .success else { return XCTFail("The worker never reached decode") }
+        XCTAssertNil(f.node.raster)
+
+        f.node.frame.size = CGSize(width: 208, height: 104)
+        f.loader.resized(f.node)
+        release.signal()
+        waitFor("the view paints the full source", cap: 5) { f.node.raster?.image.image.width == 160 }
+        let full = try XCTUnwrap(f.node.raster)
+        XCTAssertEqual(lock.withLock { starts }, 1, "The same pixels take one worker decode")
+
+        f.node.frame.size = CGSize(width: 280, height: 140)
+        f.loader.resized(f.node)
+        f.loader.reconcile(.wake)
+        XCTAssertTrue(f.node.raster === full, "A landed picture keeps the same lease")
+
+        f.node.frame.size = CGSize(width: 20, height: 10)
+        f.loader.resized(f.node)
+        XCTAssertTrue(f.node.raster === full, "A resize keeps the old pixels while its new decode runs")
+        waitFor("the view paints the smaller decode", cap: 5) { f.node.raster?.image.image.width == 64 }
+        XCTAssertEqual(lock.withLock { starts }, 2, "Only the real plan change starts another decode")
+    }
+
+    func testResizeReplansABudgetLimitedDecodeWhileAnotherPictureHoldsRoom() throws {
+        let f = try makeFixture()
+        let holder = NodeView(id: 2, kind: "image", presenter: f.presenter)
+        holder.frame = CGRect(x: 100, y: 0, width: 40, height: 40)
+        holder.applyStyle(["image_rendering": .string("pixelated")])
+        f.presenter.views[holder.id] = holder
+        f.presenter.viewport.addSubview(holder)
+        defer { f.tearDown(); holder.raster = nil }
+
+        try makePNG(width: 1024, height: 1024).write(to: f.root.appendingPathComponent("holder.png"))
+        try makePNG(width: 4096, height: 4096).write(to: f.root.appendingPathComponent("large.png"))
+        holder.loadGeneration = 1
+        XCTAssertTrue(f.loader.load(holder, source: "holder.png", resolver: f.resolver))
+        waitFor("the other visible picture pins its decode") { holder.raster?.image.image.width == 1024 }
+        let held = try XCTUnwrap(holder.raster)
+        XCTAssertEqual(f.loader.available(), 28 * 1024 * 1024)
+
+        let entered = XCTestExpectation(description: "the worker reaches the budget-limited decode")
+        let release = DispatchSemaphore(value: 0)
+        let lock = NSLock()
+        var starts = 0
+        defer { release.signal() }
+        f.loader.testBackend.testBeforeDecode = {
+            let first = lock.withLock { starts += 1; return starts == 1 }
+            if first {
+                entered.fulfill()
+                if release.wait(timeout: .now() + 5) == .timedOut {
+                    XCTFail("The budget-limited decode was not released")
+                }
+            }
+        }
+        let scale = RasterLoader.displayScale(f.node)
+        f.node.frame.size = CGSize(width: 3000 / scale, height: 3000 / scale)
+        f.node.loadGeneration = 1
+        XCTAssertTrue(f.loader.load(f.node, source: "large.png", resolver: f.resolver))
+        guard XCTWaiter.wait(for: [entered], timeout: 5) == .completed else { return XCTFail("The worker never reached decode") }
+        XCTAssertNil(f.node.raster)
+
+        // The new full offer matches the admitted pixels, but the running request was budget-reduced
+        f.node.frame.size = CGSize(width: 1164 / scale, height: 1164 / scale)
+        f.loader.resized(f.node)
+        release.signal()
+        waitFor("the replanned decode lands", cap: 5) { f.node.raster?.image.image.width == 1164 }
+        XCTAssertEqual(lock.withLock { starts }, 2, "The budget-limited request follows the ordinary replan")
+        XCTAssertTrue(holder.raster === held, "The other visible picture keeps its pixels")
+    }
+
     /// Cancelling a view before its header arrives kills its `Want` so the
     /// worker neither leaks a subscription nor keeps a live request.
     func testWantCancelsCleanlyWhenViewLeavesBeforeHeaderArrives() throws {

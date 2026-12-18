@@ -84,6 +84,7 @@ impl<D: DataSource> Presenter<D> {
                 ScrollApply::Immediate,
                 clear_pinned,
                 Geometry::Current,
+                None,
                 |t, p| {
                     (
                         aligned("nearest", t.0, t.0 + t.2, p.0, p.2) - p.0,
@@ -208,7 +209,7 @@ impl<D: DataSource> Presenter<D> {
         geometry: Geometry,
     ) {
         let (block, inline) = (block.as_str(), inline.as_str());
-        self.scroll_into_with(id, true, true, apply, false, geometry, |t, p| {
+        self.scroll_into_with(id, true, true, apply, false, geometry, None, |t, p| {
             (
                 aligned(inline, t.0, t.0 + t.2, p.0, p.2) - p.0,
                 aligned(block, t.1, t.1 + t.3, p.1, p.3) - p.1,

@@ -141,7 +141,7 @@ extension GroupedCell {
         }
         let retains = list.host.presenter.retainsFocus(node, through: { list.host.logicalParent(of: $0) ?? list.host.presenter.eventParent(of: $0) })
         if !retains {
-            list.host.presenter.endEditing(pressed: list.collection)
+            list.host.presenter.endEditingForPress(list.collection)
             guard stillEligible() else { undoProvisionalSelection(); return }
         }
         let screen = list.screen

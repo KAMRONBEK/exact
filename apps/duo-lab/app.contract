@@ -382,7 +382,7 @@ component DuoLab
                         button press=checkOpen("/keyboard/form") testId="keyboard-open-form"
                           text "Open the long form"
                         row
-                          text "Tap the first field, then Focus last. The last field and Done should appear above the keyboard. Use First to jump back, and repeat."
+                          text "Use Focus last and First to jump between the fields. The keyboard stays up."
                   if entry.name == "keyboard-editor"
                     scroll id=`keyboard-scroll-${entry.id}` flex=1 min-height=0 width="100%" box-sizing="border-box" testId="keyboard-editor-scroll"
                       column class=ReadingBody gap=16
@@ -395,7 +395,7 @@ component DuoLab
                     list id=`keyboard-scroll-${entry.id}` flex=1 min-height=0 appearance="auto" listStyle="inset-grouped" testId="keyboard-long-form"
                       section
                         row
-                          input id="keyboard-first" hatch="keyboard-field" value=checkFirst input=checkWriteFirst placeholder="First field" aria-label="First field" testId="keyboard-first" flex=1
+                          input id="keyboard-first" hatch="keyboard-field" value=checkFirst input=checkWriteFirst autofocus=(page.platform == "ios") placeholder="First field" aria-label="First field" testId="keyboard-first" flex=1
                         button press=checkFocusLast retainFocus=true testId="keyboard-focus-last"
                           text "Focus last"
                       section
@@ -472,7 +472,7 @@ component DuoLab
               if t.name == "arrangement"
                 ArrangementView(routeKey=`${entry.id}`, depth=(match parseNumber(entry.params.depth) { case some(n) => n, case none => i + 1 }), native=paneSupport.available, seed=arrangementSeed, openNext=openArrangement)
               if t.name == "safe-areas"
-                SafeAreaRoute(routeKey=`${entry.id}`, name=entry.name, screen=(entry.name == "safe-areas" ? "" : entry.params.screen), step=(entry.name == "safe-area-step" or entry.name == "safe-area-over" ? entry.params.step : ""), over=(entry.name == "safe-area-over" ? entry.params.over : ""), native=paneSupport.available, open=navigate, back=back)
+                SafeAreaRoute(routeKey=`${entry.id}`, name=entry.name, screen=(entry.name == "safe-areas" ? "" : entry.params.screen), step=(entry.name == "safe-area-step" or entry.name == "safe-area-over" ? entry.params.step : ""), over=(entry.name == "safe-area-over" ? entry.params.over : ""), native=paneSupport.available, autoEdit=(page.platform == "ios"), open=navigate, back=back)
               if entry.name == "fold" or entry.name == "note"
                 column navigationKey=`${entry.id}` navigationBar="none" -exact-safe-area-ignore="container" class=Screen testId=`screen-${entry.name}` --route-safe-top="max(var(--exact-safe-area-corners-inset-top, var(--exact-safe-area-inset-top)), var(--exact-safe-area-inset-top))" --route-safe-right="max(var(--exact-safe-area-corners-inset-right, var(--exact-safe-area-inset-right)), var(--exact-safe-area-inset-right))" --route-safe-bottom="var(--exact-safe-area-inset-bottom)" --route-safe-left="max(var(--exact-safe-area-corners-inset-left, var(--exact-safe-area-inset-left)), var(--exact-safe-area-inset-left))"
                   // Back's history names each screen by its tab's label, or the note's

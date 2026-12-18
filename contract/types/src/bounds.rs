@@ -23,7 +23,7 @@ impl Shapes {
             shapes
                 .enums
                 .entry(e.name.clone())
-                .or_insert_with(|| e.values.iter().map(|(v, _)| v.clone()).collect());
+                .or_insert_with(|| crate::EnumTy::named(e));
         }
         for s in &file.shapes {
             if !shapes.map.contains_key(&s.name) {
@@ -88,10 +88,7 @@ impl Shapes {
                         "bool" => Ty::Bool,
                         "unit" => Ty::Unit,
                         other if self.map.contains_key(other) => Ty::Record(other.to_string()),
-                        other if self.enums.contains_key(other) => Ty::Enum(crate::EnumTy::named(
-                            other.to_string(),
-                            self.enums[other].clone(),
-                        )),
+                        other if let Some(ty) = self.enums.get(other) => Ty::Enum(ty.clone()),
                         // Bare `action` is an action prop of inferred arity (LLP 1006 §2).
                         // Near-prefix names are ordinary unknown types.
                         "action" => Ty::Action(Vec::new()),

@@ -809,14 +809,16 @@ fn build_reports_all_reachable_ambient_apis_before_bake() {
         "helper.ts",
         "export const value = requestAnimationFrame(() => {});\n",
     );
+    let plan = fixture.0.join("out.plan");
     let output = Command::new(env!("CARGO_BIN_EXE_contract"))
-        .args(["build", "app.contract", "--json"])
+        .args(["build", "app.contract", "--json", "-o", "out.plan"])
         .current_dir(&fixture.0)
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let found: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(found.len(), 2, "{found:?}");
+    assert!(!plan.exists());
     assert!(found.iter().all(|d| d["id"] == "analyze-ambient-api"));
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(text.contains("setInterval()"), "{text}");
@@ -829,12 +831,13 @@ fn build_reports_all_reachable_ambient_apis_before_bake() {
     );
     fixture.write("helper.ts", "export const value = Math.random();\n");
     let output = Command::new(env!("CARGO_BIN_EXE_contract"))
-        .args(["build", "app.contract", "--json"])
+        .args(["build", "app.contract", "--json", "-o", "out.plan"])
         .current_dir(&fixture.0)
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     assert_eq!(output.stdout, b"[]\n");
+    assert!(plan.is_file());
 }
 
 /// An import of a file git ignores (Expose's `./local`, which its hosts'

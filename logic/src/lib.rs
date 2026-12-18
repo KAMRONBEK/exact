@@ -768,7 +768,7 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Swappable<D> {
     }
     fn replacement(&self, plan: &[u8], receipt: &str, module: Vec<u8>) -> Result<Self, DataError> {
         let build = || -> Result<Self, String> {
-            if receipt.len() > 1 << 20 || plan.len() > 32 << 20 || module.len() > MAX_MODULE {
+            if receipt.len() > 1 << 20 || plan.len() > 64 << 20 || module.len() > MAX_MODULE {
                 return Err("Rust candidate exceeds artifact size limit".into());
             }
             let meta: serde_json::Value =

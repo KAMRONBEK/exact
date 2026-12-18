@@ -15,6 +15,7 @@ use crate::host::{After, Host, Key};
 use exact_kernel::{NodeRef, NodeType, PropId, ViewId};
 use exact_plan::EventKind;
 use exact_runner::{ControlValue, DataSource, Event};
+use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
 /// Whether `node`'s bound `value` still shows the same text as `at`, the bound
@@ -104,6 +105,7 @@ impl<D: DataSource> Host<D> {
             self.settle_collections();
             return;
         }
+        self.goal_column = None;
         self.focus = to;
         if let Some(new) = to {
             self.caret = self.value(new).graphemes(true).count();
@@ -127,7 +129,11 @@ impl<D: DataSource> Host<D> {
 
     pub(crate) fn clamp_caret(&mut self) {
         if let Some(f) = self.focus.filter(|f| self.is_field(*f)) {
-            self.caret = self.caret.min(self.value(f).graphemes(true).count());
+            let len = self.value(f).graphemes(true).count();
+            if self.caret > len {
+                self.goal_column = None;
+                self.caret = len;
+            }
         }
     }
 
@@ -159,7 +165,27 @@ impl<D: DataSource> Host<D> {
         )
     }
 
-    fn edit(&mut self, id: ViewId, change: impl FnOnce(&mut Vec<String>, &mut usize)) {
+    fn delete(&mut self, id: ViewId, range: impl FnOnce(&[&str], usize) -> Range<usize>) {
+        let previous = self.value(id);
+        let clusters: Vec<_> = previous.graphemes(true).collect();
+        let cut = range(&clusters, self.caret.min(clusters.len()));
+        let mut next = clusters[..cut.start].concat();
+        let byte = next.len();
+        next.extend(clusters[cut.end..].iter().copied());
+        self.edit(id, next, byte);
+    }
+
+    fn insert(&mut self, id: ViewId, text: &str) {
+        let mut next = self.value(id);
+        let byte = next
+            .grapheme_indices(true)
+            .nth(self.caret)
+            .map_or(next.len(), |(i, _)| i);
+        next.insert_str(byte, text);
+        self.edit(id, next, byte + text.len());
+    }
+
+    fn edit(&mut self, id: ViewId, next: String, byte: usize) {
         let Some((key, bound)) = self
             .kernel()
             .node(id)
@@ -167,20 +193,16 @@ impl<D: DataSource> Host<D> {
         else {
             return;
         };
-        let previous = self.value(id);
-        let mut clusters: Vec<String> = previous.graphemes(true).map(str::to_string).collect();
-        let mut caret = self.caret.min(clusters.len());
-        change(&mut clusters, &mut caret);
-        let next = clusters.concat();
+        self.goal_column = None;
         self.drafts.insert(id, (key, next.clone(), bound));
-        self.caret = caret;
+        // An inserted combining mark can join the preceding grapheme.
+        self.caret = next[..byte].graphemes(true).count();
         // `input=` hears every keystroke; `change=` hears the commit (Enter, blur).
         let receipt = self.runner.dispatch(
             id,
             Event::Input(ControlValue::Text(next.clone())).acted(self.act),
         );
-        let reconciled = receipt.is_ok_and(|r| r.reconcile_field == Some(key));
-        if reconciled {
+        if receipt.is_ok_and(|r| r.reconcile_field == Some(key)) {
             self.drafts.remove(&id);
         }
         self.after_commit();
@@ -197,11 +219,9 @@ impl<D: DataSource> Host<D> {
         }
         let accepted = self.value(id);
         if self.focus == Some(id) && accepted != next {
-            let carried = exact_runner::FieldSelection::at_end(
-                &next[..clusters[..caret].iter().map(String::len).sum()],
-            )
-            .through_rewrite(&next, &accepted)
-            .end as usize;
+            let carried = exact_runner::FieldSelection::at_end(&next[..byte])
+                .through_rewrite(&next, &accepted)
+                .end as usize;
             let mut units = 0;
             self.caret = accepted
                 .graphemes(true)
@@ -215,16 +235,6 @@ impl<D: DataSource> Host<D> {
         }
     }
 
-    fn insert(&mut self, id: ViewId, text: &str) {
-        let pieces: Vec<String> = text.graphemes(true).map(str::to_string).collect();
-        self.edit(id, |v, at| {
-            for (i, p) in pieces.iter().enumerate() {
-                v.insert(*at + i, p.clone());
-            }
-            *at += pieces.len();
-        });
-    }
-
     /// A paste: text for the focused field, never keys (a pasted letter
     /// must not fire a shortcut). A single-line field takes line breaks as
     /// spaces.
@@ -233,11 +243,10 @@ impl<D: DataSource> Host<D> {
         let Some(f) = self.focus.filter(|f| self.is_field(*f) && self.armed(*f)) else {
             return;
         };
-        let text: String = text
-            .chars()
+        let multiline = self.is_textarea(f);
+        let text: String = crate::term::paste_chars(text)
             .filter_map(|c| match c {
-                '\r' => None,
-                '\n' if !self.is_textarea(f) => Some(' '),
+                '\n' if !multiline => Some(' '),
                 '\t' => Some(' '),
                 c if c.is_control() && c != '\n' => None,
                 c => Some(c),
@@ -264,38 +273,24 @@ impl<D: DataSource> Host<D> {
 
     /// Field editing; `true` when the key was the field's.
     fn field_key(&mut self, f: ViewId, key: &Key) -> bool {
+        let previous_goal = self.goal_column.take();
         let count = |h: &Self| h.value(f).graphemes(true).count();
         match key {
-            Key::Char(c) => {
-                self.insert(f, &c.to_string());
-            }
-            Key::Named("Backspace") => self.edit(f, |v, at| {
-                if *at > 0 {
-                    v.remove(*at - 1);
-                    *at -= 1;
-                }
-            }),
+            Key::Char(c) => self.insert(f, &c.to_string()),
+            Key::Named("Backspace") => self.delete(f, |_, at| at.saturating_sub(1)..at),
             Key::Named("Delete") | Key::Ctrl('d') if !self.value(f).is_empty() => {
-                self.edit(f, |v, at| {
-                    if *at < v.len() {
-                        v.remove(*at);
-                    }
-                })
+                self.delete(f, |v, at| at..(at + 1).min(v.len()))
             }
-            Key::Ctrl('u') => self.edit(f, |v, at| {
-                v.drain(..*at);
-                *at = 0;
-            }),
-            Key::Ctrl('w') => self.edit(f, |v, at| {
-                let mut start = *at;
+            Key::Ctrl('u') => self.delete(f, |_, at| 0..at),
+            Key::Ctrl('w') => self.delete(f, |v, at| {
+                let mut start = at;
                 while start > 0 && v[start - 1].trim().is_empty() {
                     start -= 1;
                 }
                 while start > 0 && !v[start - 1].trim().is_empty() {
                     start -= 1;
                 }
-                v.drain(start..*at);
-                *at = start;
+                start..at
             }),
             Key::Named("ArrowLeft") | Key::Ctrl('b') => {
                 self.caret = self.caret.min(count(self)).saturating_sub(1);
@@ -317,22 +312,29 @@ impl<D: DataSource> Host<D> {
                         .max(1) as usize
                 });
                 let value = self.value(f);
-                let lines = visual_lines(&value, width);
-                let caret = self.caret.min(lines.last().map_or(0, |l| l.1));
-                let at = lines
-                    .iter()
-                    .rposition(|(start, _)| *start <= caret)
-                    .unwrap_or(0);
-                let column = caret - lines[at].0;
+                let stops = crate::paint::field_stops(&crate::paint::clusters(&value), Some(width));
+                let (row, col) = stops[self.caret.min(stops.len() - 1)];
+                let goal = previous_goal.unwrap_or(col);
+                self.goal_column = Some(goal);
                 let target = if up {
-                    at.checked_sub(1)
+                    row.checked_sub(1)
                 } else {
-                    (at + 1 < lines.len()).then_some(at + 1)
+                    Some(row + 1)
                 };
-                if let Some(t) = target {
-                    let (start, end) = lines[t];
-                    self.caret = (start + column).min(end);
-                    self.changed();
+                if let Some(target) = target {
+                    // Keep the nearest cell boundary, preferring the start
+                    // of a wide glyph when the column bisects it.
+                    let first = stops.partition_point(|&(r, _)| r < target);
+                    if let Some((offset, _)) = stops[first..]
+                        .iter()
+                        .copied()
+                        .take_while(|&(r, _)| r == target)
+                        .enumerate()
+                        .min_by_key(|&(_, (_, c))| c.abs_diff(goal))
+                    {
+                        self.caret = first + offset;
+                        self.changed();
+                    }
                 }
             }
             Key::Named("Home") | Key::Ctrl('a') => {
@@ -468,36 +470,21 @@ fn same_chord(declared: &str, chord: &str) -> bool {
     exact_plan::shortcut::resolve(declared, primary).is_some_and(|d| split(&d) == split(chord))
 }
 
-/// A textarea's visual lines as (first cluster, end cluster) pairs, broken
-/// at newlines and at `width` columns, as the painter lays them out.
-fn visual_lines(value: &str, width: usize) -> Vec<(usize, usize)> {
-    let mut lines = vec![(0, 0)];
-    let mut col = 0;
-    for (i, (g, w)) in crate::paint::clusters(value).into_iter().enumerate() {
-        if g == "\n" {
-            lines.last_mut().expect("a line").1 = i;
-            lines.push((i + 1, i + 1));
-            col = 0;
-            continue;
-        }
-        if crate::paint::wraps_before(col, w, width) {
-            lines.last_mut().expect("a line").1 = i;
-            lines.push((i, i));
-            col = 0;
-        }
-        col += w;
-        lines.last_mut().expect("a line").1 = i + 1;
-    }
-    lines
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
     fn visual_lines_break_at_newlines_and_width() {
-        assert_eq!(super::visual_lines("ab\ncd", 10), vec![(0, 2), (3, 5)]);
-        assert_eq!(super::visual_lines("abcdef", 4), vec![(0, 4), (4, 6)]);
-        assert_eq!(super::visual_lines("", 4), vec![(0, 0)]);
+        use crate::paint::{clusters, field_stops};
+        let stops = |value: &str, width| field_stops(&clusters(value), Some(width));
+        assert_eq!(
+            stops("ab\ncd", 10),
+            [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)]
+        );
+        assert_eq!(
+            stops("abcdef", 4),
+            [(0, 0), (0, 1), (0, 2), (0, 3), (1, 0), (1, 1), (1, 2)]
+        );
+        assert_eq!(stops("", 4), [(0, 0)]);
     }
 
     /// ArrowUp and ArrowDown move through the lines the screen shows: a

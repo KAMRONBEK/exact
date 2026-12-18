@@ -47,6 +47,8 @@ test('device properties see boot, typing and clock changes, and reset stays betw
     textValue = v
   view
     column
+      box width=40 height=16
+        box testId="screen" width=40 height=10 background-color="#1280e0" box-shadow="0px 3px 0px #ddd2fa"
       button testId="toggle" press=toggle
         text "Toggle"
       input testId="field" value=textValue input=edit
@@ -126,6 +128,8 @@ test "boot only"
   expect layout "small" baseline >= layout "small" top
   expect layout "small" baseline <= layout "small" bottom
   expect sample "inset" at 5 10 == "#1381dfff" within 1
+  expect sample "screen" at 5 5 == "#1280e0"
+  expect sample screen at 5 11.5 == "#ddd2fa"
   expect screenshot "inset" matches "inset.png"
   reload
   expect layout "inset" height == 34
@@ -140,6 +144,8 @@ test "wrong lower bound"
   expect layout "inset" height == 0
   expect state n >= 1
 test "wrong paint"
+  expect sample "screen" at 5 11.5 == "#ddd2fa"
+  expect sample screen at 5 11.5 == "#ffffff"
   expect layout "inset" baseline >= 0
   prefer safe-area "0 0 34 0"
   expect sample "inset" at 5 10 == "#1381df"
@@ -150,6 +156,8 @@ test "wrong paint"
     expect([bounds.passed, bounds.failed]).toEqual([1, 2]);
     const paintErrors = bounds.results[2].failures.join('\n');
     expect(paintErrors).toContain('the host reports no text baseline');
+    expect(paintErrors).toContain('sample (5, 11.5) is outside "screen"');
+    expect(paintErrors).toContain('screen at (5, 11.5) is #ddd2faff');
     expect(paintErrors).toContain('#1280e0ff');
     expect(paintErrors).toContain('1360 of 1360 points differ');
     expect(bounds.results[1].failures.join('\n')).toContain('n is 0, expected >= 1');
@@ -412,7 +420,7 @@ component App
       });
     };
     if (how === 'rust') {
-      const child = Bun.spawn(['cargo', 'build', '--profile', 'host-dev', '-p', 'caltrain-linux', '--bin', 'caltrain-render'], {cwd: root, env: cargoEnvironment(), stdout: 'pipe', stderr: 'pipe'});
+      const child = Bun.spawn(['cargo', 'build', '--profile', 'host-dev', '-p', 'caltrain-web', '--bin', 'caltrain-render'], {cwd: root, env: cargoEnvironment(), stdout: 'pipe', stderr: 'pipe'});
       const [status, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
       expect(status, stdout + stderr).toBe(0);
     }

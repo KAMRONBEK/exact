@@ -26,21 +26,34 @@ capabilities.
   - [Compound parts and copied components](#compound-parts-and-copied-components)
 - [Data requests and side effects](#data-requests-and-side-effects)
   - [A TypeScript package for the data module](#a-typescript-package-for-the-data-module)
+- [Sign-in providers (`@exact/oauth`)](#sign-in-providers-exactoauth)
   - [Native sign-in](#native-sign-in-exactsign-in)
+- [Supabase](#supabase)
   - [Tools: what a call answers](#tools-what-a-call-answers)
 - [Views, layout, and interaction](#views-layout-and-interaction)
   - [Tabular numbers](#tabular-numbers)
-  - [Composite widgets](#composite-widgets)
+- [Menus, dialogs, and popovers](#menus-dialogs-and-popovers)
+- [Route scrolling, header bars, and images](#route-scrolling-header-bars-and-images)
+- [Composite widgets](#composite-widgets)
   - [Announcing a change](#announcing-a-change)
-  - [Sound, MIDI and media](#sound-midi-and-media)
+- [Sound, MIDI and media](#sound-midi-and-media)
+- [Native views: touch input](#native-views-touch-input)
+- [Native SDK dependencies](#native-sdk-dependencies)
 - [Routes and web documents](#routes-and-web-documents)
 - [Tabs and stacks](#tabs-and-stacks)
+- [Head tags on the web](#head-tags-on-the-web)
 - [Time, motion, graphics, and platform facts](#time-motion-graphics-and-platform-facts)
+- [Motion that follows a scroll](#motion-that-follows-a-scroll)
+- [Geometry reads and native extensions](#geometry-reads-and-native-extensions)
+- [Viewport, page lifecycle, and surfaces](#viewport-page-lifecycle-and-surfaces)
 - [Inspection and testing](#inspection-and-testing)
+- [The driver's operations](#the-drivers-operations)
 - [Repair common mistakes](#repair-common-mistakes)
 - [Completion criteria](#completion-criteria)
 - [CSS layout and painting](#css-layout-and-painting)
-  - [Importing a shadcn or Tailwind theme](#importing-a-shadcn-or-tailwind-theme)
+- [Text layout and typography](#text-layout-and-typography)
+- [Colours and type](#colours-and-type)
+- [Importing a shadcn or Tailwind theme](#importing-a-shadcn-or-tailwind-theme)
 
 ## Orient and choose the right layer
 
@@ -1975,8 +1988,9 @@ cleartext `http` reaches only a local host, and only with `app.json`'s
 `host.ios.localNetworking` set, unless ATS is off (below); a device on the local
 network the person names or the app finds is `net.fetch local-network` with
 `device.local-network purpose.<key>`, whose text is the platform's prompt on macOS
-and iOS ([recipe](recipes/local-network.md)); `net.fetch local-network` never admits a
-cloud metadata address (169.254.169.254, its IPv4-mapped form or `[fd00:ec2::254]`);
+and iOS ([recipe](recipes/local-network.md)); `net.fetch local-network`, `net.fetch
+http:` and `net.fetch https:` never admit a literal cloud metadata address
+(169.254.169.254, its IPv4-mapped form or `[fd00:ec2::254]`);
 the app's own `http` to any other
 host, such as a server the person types in, needs each Apple platform's
 `appTransportSecurity` (`host.macos`, `host.ios`) set to
@@ -2098,7 +2112,7 @@ waits until the data source is ready`). Live requests run after that under host 
 or authenticated network session is available while baking. See
 [the data-module reference](reference.md#generate-typescript-data-source-types).
 
-### Sign-in providers (`@exact/oauth`)
+## Sign-in providers (`@exact/oauth`)
 
 The `oauth` recipe is the code; this is each provider's configuration, as its
 documentation requires (LLP 1146; the IDs are `packages/oauth/test/PROVIDERS.md`'s).
@@ -2374,7 +2388,7 @@ first bearer, for example `"token":"reader-2-test"`. The fixture refuses a
 value it already issued until reset. To exercise the sign-in button and the
 callback itself, start signed out, tap the button and use `authorize`.
 
-#### HTTPS callbacks
+### HTTPS callbacks
 
 For a backend that accepts only HTTPS return URLs, declare
 `auth.callback https://app.example/auth/return` instead of the custom-scheme
@@ -2712,12 +2726,12 @@ signOut: async (_a, store) => {
   answers 501. The [HTTPS callback setup](#https-callbacks) describes the
   signing identities and association files.
 
-### Supabase
+## Supabase
 
 The `supabase` recipe wires the session and a table; this is the rest. It was
 tried against a loopback stand-in for Supabase's APIs, not a live project.
 
-#### Supabase session
+### Supabase session
 
 Copy `supabase.ts` whole, this section's code and the next one's. The origin and the publishable key are settings:
 `"env": ["SUPABASE_URL", "SUPABASE_KEY"]` in app.json, their values in
@@ -2822,7 +2836,7 @@ export async function supabase(store: Store, now?: number, user?: string) {
 }
 ```
 
-#### Supabase sign-out and Apple sign-in
+### Supabase sign-out and Apple sign-in
 
 The rest of `supabase.ts`:
 
@@ -2858,7 +2872,7 @@ export async function sha256(text: string) {
 }
 ```
 
-#### Supabase accounts
+### Supabase accounts
 
 - **The project:** enable anonymous sign-ins; give each table a `user_id uuid
   default auth.uid()` column and row-level security policies on it for the
@@ -2901,7 +2915,7 @@ export async function sha256(text: string) {
   the exchange behind your server and an HttpOnly cookie ([web
   sessions](recipes/web-sessions.md)).
 
-#### Supabase Storage and Functions
+### Supabase Storage and Functions
 
 From a test app's sources, after `const { db, storage, functions, user,
 headers } = await supabase(store, now, owner)` and `images =
@@ -2924,7 +2938,7 @@ const res = await fetch(`${PROJECT}/storage/v1/object/images/${user.id}/photo.jp
 if (!res.ok) throw new Error((await res.json()).message);
 ```
 
-#### Supabase limits
+### Supabase limits
 
 - **`@supabase/auth-js`, and so `@supabase/supabase-js`.** The build refuses
   both for their uses of the DOM's and Node's globals: the Auth client reads
@@ -3036,6 +3050,13 @@ offers to open the app.
   (Chrome 157 with `--enable-features=WebMCP`: none at
   `http://10.0.0.4:<port>`). To try a LAN host, serve it over HTTPS or
   start Chrome with `--unsafely-treat-insecure-origin-as-secure=<origin>`.
+- The web build writes each web-door tool's registration as a literal
+  `registerTool({ name, title, description, inputSchema, outputSchema,
+  annotations, execute }, { signal })` call on `document.modelContext`, in
+  its own `webmcp-<hash>.js` script. Every page except a rendered
+  `activate=interaction` page links it via `<link rel="modulepreload">`, so
+  a scanner that reads the page's scripts without running them finds every
+  tool's schemas and annotations there.
 
 An app may also declare its own `AppIntent` in `modules/apple/*.swift` or a module's
 `apple/launch/*.swift`. Apple builds extract those modules' constants and combine their
@@ -3083,6 +3104,15 @@ can take a second argument of type `GlobalShortcutEvent` with `id` and
 `keys`. Check `globalShortcutStatus().releaseEvents` for hold actions.
 macOS delivers both events. Windows supports presses only. Linux currently
 has no global shortcut registration.
+
+On macOS a session whose window is hidden while another app has focus is still
+in the foreground, so a shortcut press can call `getUserMedia(audio=true)` from
+`@exact/media-capture` and pass the audio track to `@exact/speech-recognition`.
+A background wake cannot start either. A drive's `prefer visibility-state hidden` stands
+for the app leaving the foreground, refusing starts and aborting active
+recognition; to test this flow, hide the window itself. The
+[hold-to-dictate steps](../packages/global-shortcuts/README.md#hold-to-dictate-on-macos)
+cover the permissions, the track, the release and cleanup.
 
 On Windows a held chord fires once per press. `windows.repeat=true` on the resource
 (`globalShortcut(id="fade", keys="Control+Alt+F", windows.repeat=true)`) asks for a press
@@ -3573,6 +3603,8 @@ dialog or popover with `commandfor` and `command="show-modal"`,
 bound, and an empty target is no target. `href`, `action` and swipe attributes
 remain refused. `-exact-enabled` transitions are not available.
 
+## Menus, dialogs, and popovers
+
 **Exact's menu rule** (LLP 1021): a row of a menu (`popover role="menu"`)
 whose `popovertarget` (or `commandfor` with `command="show-popover"` or `"toggle-popover"`) names a
 popover that is no menu opens it as if by the menu's own invoker (the button
@@ -3800,7 +3832,7 @@ lists any literal colour, font size or weight an app's `.contract` files still w
 | `select` of `option`s (no wider than what holds it, however long its options) | a pop-up button with its menu |
 | `progress value=done max=goal` (a goal, an upload; as wide as what holds it) | `UIProgressView`, tinted by `accent-color` (LLP 1116 D8); never a drawn track and fill |
 | `progress` (no `value`) | `UIActivityIndicatorView`, `.large` from a 37-point box (LLP 1069.001); on Android Material's circular indicator, turning (LLP 1115.001 D9) |
-| `popover="auto" role="menu"` of `button`s, opened by `popovertarget` (optional leading plain `text` or `aria-labelledby` child titles the menu; a row whose `popovertarget` names another menu: its submenu; one naming any other popover opens it from the menu's own invoker, Exact's menu rule; a `role="group"` box of rows with an `aria-label`: a titled section; other non-menu rows warn `lower-menu-shape` and fall back to a painted popover on Apple hosts) | `UIMenu`, nested; a section an inline `UIMenu(title:)` (LLP 1021). On Android's Material 3 dropdown menu, an explicitly written `background-color` (composited opaquely over the menu surface, with legible ink derived from its luminance) and a uniform circular `border-radius` (clamped to half the menu's shorter side) are honored on the popover container; `border`, `color`, `box-shadow`, `padding` and width stay Material's (LLP 1115.001 D10). A Material menu taller than its window is held to the window less 48 dp above and below (more where the system bars or a display cutout are taller) and scrolls: a drag past the touch slop scrolls the rows and chooses none, a tap chooses, and the arrow keys bring the focused row into view |
+| `popover="auto" role="menu"` of `button`s, opened by `popovertarget` (optional leading plain `text` or `aria-labelledby` child titles the menu; a row whose `popovertarget` names another menu: its submenu; one naming any other popover opens it from the menu's own invoker, Exact's menu rule; a `role="group"` box of rows with an `aria-label`: a titled section; other non-menu rows warn `lower-menu-shape` and fall back to a painted popover on Apple hosts) | `UIMenu`, nested; a section an inline `UIMenu(title:)` (LLP 1021). On Android's Material 3 dropdown menu, an explicitly written `background-color` (composited opaquely over the menu surface, with legible ink derived from its luminance) and a uniform circular `border-radius` (clamped to half the menu's shorter side) are honored on the popover container; with a `backdrop-filter` `blur()` beside a translucent `background-color`, the fill stays translucent and the menu's window blurs what is behind it (`Window.setBackgroundBlurRadius`, Android 12 and later; before that, or while the system's cross-window blur is off, as in battery saver, the fill is composited over the menu surface as without the blur; `saturate()` is not applied); `border`, `color`, `box-shadow`, `padding` and width stay Material's (LLP 1115.001 D10). A Material menu taller than its window is held to the window less 48 dp above and below (more where the system bars or a display cutout are taller) and scrolls: a drag past the touch slop scrolls the rows and chooses none, a tap chooses, and the arrow keys bring the focused row into view |
 | `dialog role="alertdialog" aria-label="Remove book?"` of a `text`, its action(s) and one Cancel; two actions and no Cancel; or a `text` and one closing button alone | `UIAlertController(.alert)`: the label its title, the text its message; the one-button alert when it has no action (LLP 1115 D6; recipe [below](#a-confirmation)) |
 | a `dialog` whose own `background-color` or `background-image` you write (your panel, your colours), of any rows | HTML's top layer (LLP 1035.001 D11): presented full screen over whatever is up, a sheet included, with no transition of UIKit's, laid out as written and centred in the window, over UIKit's 20% dimming (a `::backdrop` block's `background-color` in its place, below). Its `animation` is its entrance; removed by an `if`, it stays until its `-exact-exit-animation` ends. `closedby="any"` closes it on a tap outside its box, Escape and VoiceOver's escape are its close request, and a field in it is centred above the keyboard. A dialog held to its `max-height` scrolls to what overflows it, including what its descendants show past their own boxes, and a tap on a control in that overflow is never the backdrop's under `closedby="any"`. The dialog takes its session's theme and tint, and a live theme edit retints it and keeps the dimming. A box in the page with `z-index` stays under every sheet: use this |
 | any other `dialog` (a field, Save, Cancel), opened by `showModal(id)` or a button's `command="show-modal"` | a sheet as tall as its content, up to the large detent, its content laid out as written and centred across it. The `dialog` has `fit-content` width, as in HTML. Put `width="100%" box-sizing="border-box"` on the `dialog` itself to fill the sheet between its side insets; a percentage width on a child alone resolves against the dialog's width. `close(id)`, its `command="close"` button or a swipe down closes it. `closedby="none"` refuses the swipe, `"any"` also takes a tap on the page behind, and a dismissal the person made fires `cancel` (LLP 1115.000 D11.5). A `header` as its first child is the sheet's bar, below |
@@ -3874,7 +3906,11 @@ stop in both modes. Their native control owns focus and editing keys;
 Disabled, inert and hidden controls stay out of the loop; `tabindex=-1` allows
 explicit focus while excluding sequential focus.
 
-`contract vocab <name>` lists each one's props. A route does not scroll by
+`contract vocab <name>` lists each one's props.
+
+## Route scrolling, header bars, and images
+
+A route does not scroll by
 itself: its content goes in a `scroll`, `list` or `overflow-y="auto"` box, which is
 the bar's scroller with nothing written (`navigationScroll` names another; "Routes
 and web documents"). On Apple, `logs` journals `route-overflow` when the active
@@ -4196,8 +4232,9 @@ graphical host draws PNG, JPEG, GIF and WebP. Apple also draws HEIF and AVIF thr
 ImageIO; Android draws HEIF (Android 10, API 29, and later) and AVIF (Android 12, API 31,
 and later) through Android's platform decoder (`AImageDecoder` on API 30+, `ImageDecoder`
 on API 29), which supplies natural dimensions, orientation, scaling and primary-item
-selection; Windows also draws BMP and ICO; Linux and Windows do not decode HEIF or AVIF. Apple
-and Linux also draw SVG images, with scripts, external references and animation dropped.
+selection. Windows also draws BMP and ICO. It draws HEIF and AVIF when the installed
+Windows Imaging Component codecs can decode the image. Linux does not decode HEIF or
+AVIF. Apple and Linux also draw SVG images, with scripts, external references and animation dropped.
 The compiler checks literal `assets/…svg` and `deck/…svg` image sources with that parser:
 a dropped construct warns at the source; a refused file fails a build that ships a native
 target. Editing or creating a named file rebuilds the plan. Raster bytes keep their format
@@ -4210,7 +4247,7 @@ beneath its own directory, an absolute path or a `data:` URL, a regular file of 
 source is an `error` there. A drive sees both after `clock +<ms>
 real`; `clock settle` can return just before them.
 
-### Composite widgets
+## Composite widgets
 
 A composite widget's focus and keys come from its structure — a built-in tag or an ARIA
 `role` — rather than focus-behaviour attributes or traversal commands (LLP 1115,
@@ -4234,7 +4271,7 @@ lowercase role written alone.
 | Combobox or command palette | `input role="combobox"` (`aria-controls`, `aria-activedescendant`) with `role="listbox"` of `role="option"` (`tabindex=-1`, `retainFocus=true`) | Recipe | [Combobox](recipes/combobox.md). `aria-controls` suppresses `lower-role-keys` when the compiler can match the listbox's `id` statically (a literal `id` it resolves from `aria-controls`, or the same expression on both); `aria-activedescendant` is read only by the web today. On the web, a command palette is the same recipe in a `dialog`: guard its `Escape` branch with `and open and hits.length > 0` so Escape closes open options and the next Escape dismisses the dialog. |
 | In-page `toolbar` (and unprojected `toolbarPlacement`), focusable `listbox` (including multi-select), `tree`, `treegrid`, `grid`, in-window `menubar` | Element with that `role` and a `key` action | App `key` action | [A hand-painted group](#a-hand-painted-group). On a literal composite `role` without built-in keys (including another spelling of `radiogroup`, `tablist` or `menu`), the compiler warns with `lower-role-keys` unless the group or a descendant has `key` or `keycapture`, another element's `aria-controls` matches its `id` statically, or a `toolbar` sets `toolbarPlacement` (which silences the warning even where the bar is not projected). Members keep their ordinary focusability: use a focusable control as each cell (such as `button role="gridcell"` in a `grid`). For the macOS menu bar, place buttons with `-exact-menu` rather than `role="menubar"`. |
 
-#### A hand-painted group
+### A hand-painted group
 
 Put `key=` on the member controls (a wrapper box with `key=` adds a Tab stop on the web
 and Linux; [keys](contract-grammar.md#keys)), give each mounted instance a unique `id`
@@ -4244,7 +4281,7 @@ separately from the remembered stop so unfocused removal does not steal focus, a
 `focus(id)` on a surviving neighbour — or a fallback control outside the group — when the
 focused item is removed. That removal `focus(id)` is for groups with no row in the `roles`
 table (and for hosts without built-in removal recovery yet): for a painted `radiogroup`,
-`tablist` or `menu` on Linux, Windows and Android, the host moves the focus to the next
+`tablist` or `menu` on the web, Linux, Windows and Android, the host moves the focus to the next
 eligible member, else the nearest preceding one, when a surviving group's focused member is
 removed, unless the commit's own `focus(id)`, `blur()` or another surface takes it
 (LLP 1166.000 D6). Roving `tabindex` keeps the group to one Tab stop on the web, macOS,
@@ -4372,7 +4409,7 @@ something to say, and change its text ([recipe](recipes/announce.md)):
 | Linux on Wayland | AccessKit sends an AT-SPI `Object:Announcement` when a live name changes or arrives, with the text and its polite or assertive priority. Orca speaks it. Headless, KMS and VNC have no desktop publisher. |
 | watchOS | nothing: the watch entry refuses `aria-live`, and its SwiftUI driver posts no announcement for a `status` or `alert` |
 
-### Sound, MIDI and media
+## Sound, MIDI and media
 
 A sound effect is a declared WAV that an action plays (LLP
 1096): `sound "assets/…wav"` at the
@@ -4936,7 +4973,7 @@ scrolling a strip of choices to one moves the sheet's form too. `block="nearest"
 scroller that already shows it alone and `inline` places it across the strip:
 ``scrollIntoView(`icon-${i}`, block="nearest", inline="start", behavior="instant")``.
 
-### Native views: touch input
+## Native views: touch input
 
 On Android, a hosted module's `View` receives `dispatchTouchEvent` in its own
 coordinates. Returning `true` for `ACTION_DOWN` accepts delivery. A drag past
@@ -5222,7 +5259,7 @@ focusable hotspots. Linux has no screen-reader bridge. Android, Windows and
 physical-phone behaviour remain unqualified; watchOS and the terminal have
 no GPU surface.
 
-### Native SDK dependencies
+## Native SDK dependencies
 
 An Apple implementation names Swift Package Manager products in its
 `apple/exact.json` (LLP 1133.001 D9, expo/exact#751):
@@ -6470,7 +6507,12 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   or pops a route, waits up to two seconds for UIKit to finish it, its answer's
   `then` included. A reply with `settled: false, reason: "transition"` says the
   transition had not ended, or Exact had not followed it yet. `--timing platform`
-  leaves that to `clock settle`.
+  leaves that to `clock settle`. Use `text role="heading" aria-level=2` in the
+  route's `header` for a title that stays inline as the sheet scrolls.
+- On iOS, point-valued `width` and `height` on a `navigationPresentation="popover"`
+  route request UIKit's presentation size. Exact lays out the route in the space
+  UIKit grants inside the popover's safe area. Use `scroll flex=1 min-height=0`
+  beneath the header when the content can be taller than that space.
 - A full-screen route (`navigationPresentation="fullscreen"`) that paints nothing
   stands on the platform's background. One whose author wrote a `background-color`
   (`transparent` included) or a `background-image` stands on nothing else: the page it
@@ -6601,7 +6643,7 @@ policy belongs to the site's renderer/build pipeline; follow
 LLP 1048.003. Do not claim SEO,
 streaming, or deployment correctness from a client-only screenshot.
 
-### Head tags on the web
+## Head tags on the web
 
 `app.json`'s `host.web.head` lists tags the web build writes into the `<head>` of every
 document: the shell, each page rendered at build or per request, and the 404 page. It is
@@ -6946,7 +6988,7 @@ prefetched row's animations until the row first overlaps its list's port.
 `"none"` starts them on insertion. Reveal preserves authored pauses; leaving
 and returning to the port replays only if the row was retired and mounted again.
 
-### Motion that follows a scroll
+## Motion that follows a scroll
 
 A value that follows a scroller is a scroll-driven animation, CSS's own, not a `scroll` action
 that writes state (that runs a round trip behind the scroll):
@@ -7168,7 +7210,7 @@ item's menu is drawn by the desktop and closes at every pick.
 The web already keeps a menu open until a row hides it. macOS, tvOS and Windows close the
 menu at every pick, and it shows the new checks when it opens again.
 
-#### Ask Siri
+### Ask Siri
 
 On iOS 27, where the new Siri is available, UIKit adds its Ask Siri item to a
 context menu that a draggable node's own view opens, and Siri takes what the drag
@@ -7180,7 +7222,7 @@ removes it (LLP 1094.000 D4). The simulator never offers it: a drive shows it th
 with `prefer ask-siri available` under `--touch platform`, which presents UIKit's own
 menus.
 
-#### A lift's outline and ground
+### A lift's outline and ground
 
 On iOS and iPadOS, UIKit lifts a node in its own outline for a drag and for its context menu:
 its `border-radius`, else its `clip-path` cut to the node's box (on the node's own fill, or
@@ -7204,12 +7246,33 @@ mode) where it has none; `-exact-lift-background` sets it, `transparent` for non
 testing and accessibility don't change, and other hosts draw no platter. The compiler refuses
 both inside a grouped list's section and on an inline run (LLP 1094.000 D4, LLP 1077 D20).
 
+`-exact-lift-shape="painted"` lifts a node in the outline of what it and what it holds draw, for
+a node that draws nothing around its parts: a chat balloon whose body and tail are boxes of
+their own lifts as the two together, not as its rectangle. Fills, borders, shapes, pictures,
+text, videos, materials and glass each add their own outline, with their corners as drawn,
+`clip-path` and transforms; text and pictures add their whole boxes, and a border its whole box.
+A parent's clip or mask cuts what it holds. Keep the parts inside the node's own box, as the
+outer box's `padding-bottom` does for the tail below, since UIKit's copy is not known to show
+what lies past it; a box that `-exact-safe-area-extend` mirrors past its border box adds no fill
+or picture of its own. The ground is the one a node with no fill lifts on, UIKit's in the menu
+and clear in the drag, so text or a picture outside any fill lifts on UIKit's ground (white, or
+black in dark mode) in the menu; the node's own fill draws in its own shape. UIKit shows the
+view's rectangle on that ground for the first frames of a lift whose outline is not one rounded
+rectangle; `-exact-lift-background="transparent"` avoids both. A `box-shadow` does not lift.
+
+```
+box position="relative" padding-bottom=6 margin-bottom=-6 -exact-lift-shape="painted" contextmenu=aim contextPopover="message-menu"
+  box position="absolute" left=0 bottom=0 width=24 height=28 background-color="#e9e9eb" clip-path="polygon(0 0, 100% 0, 0 100%)" scale="-1 1"
+  box border-radius=18 padding="8px 14px" background-color="#e9e9eb"
+    text body
+```
+
 A drag's `url` (`DataTransfer(url=…)`) must be a web link: it starts with `http://` or
 `https://` (in any letter case), has a host, and holds no space or control character
 (write a space as `%20`). The runner refuses and journals (`drag: refused: …`) a `url`
 that is not one; the journal line gives the reason and not the URL.
 
-#### Tips
+### Tips
 
 `tip="<title>"` on an element is a tip that teaches it (LLP 1035.006.000), with
 `tipMessage` under the title and `tipImage` a symbol beside it (`symbol:<role>` or
@@ -7226,7 +7289,7 @@ A plan that binds `tip` links the `tips` capability (TipKit and SwiftUI on Apple
 driver's `state.tips` lists each tip's TipKit status, whether it shows and what it points
 at. Recipe: `tips`.
 
-#### Changing a grid's columns
+### Changing a grid's columns
 
 Pocket Lab groups frames into fixed-height rows keyed by row number. Give
 each cell its frame's stable id (`frame-0`, `frame-1`, …). Before changing
@@ -7264,7 +7327,7 @@ component Grid
             box id=`frame-${r * columns + c}` width=`${100 / columns}%` height=80
 ```
 
-#### A list inside a draggable sheet on iOS
+### A list inside a draggable sheet on iOS
 
 Put `heightDragFor` on the list and give its ancestor the named `id`. One
 contact expands the sheet, then scrolls the list. On the way down it takes
@@ -7300,7 +7363,7 @@ cutoff only approximates its flick decisions across release heights.
 UIKit's inset sheet and an unscaled in-page box can reach different heights
 on the same finger stroke.
 
-#### Swipe to reply
+### Swipe to reply
 
 An element takes one `swipe=action` and, beside it, exactly one of `swipe-follow`, a swipe
 the node follows, or `swipe-flick`, the platform's flick (below). `swipe-follow="right"`
@@ -7356,7 +7419,7 @@ gesture, and `clock settle` after it, so the spring back has ended when the scre
 Drive a node that follows with `drag`, not `swipe`, whose flick also carries it past 64
 points on iOS.
 
-#### A flick that puts the keys away
+### A flick that puts the keys away
 
 `swipe=action` with `swipe-flick="down"` is the platform's discrete swipe: nothing
 follows the finger, and the action runs once when iOS recognizes a quick flick down on the
@@ -7385,7 +7448,7 @@ the target and the viewport, which UIKit's recognizer reads. Without real touche
 refused, since nothing else reaches the recognizer. The reply says the touch was
 delivered, not that UIKit recognized it, so read the action's effect (the keyboard here).
 
-#### A confirmation
+### A confirmation
 
 "Remove book?" with a message, Cancel and a destructive Remove (React Native's
 `Alert.alert`) is a `dialog role="alertdialog"`: its `aria-label` is the
@@ -7612,6 +7675,38 @@ app still running under `keepRunning`. A one-window macOS app with a placed stat
 hide its window. The host logs a refusal where the app cannot hide its
 window. The agent lists the items as `state.statusItems` and `state.dockMenu`.
 
+With `host.macos.activationPolicy` set to `"accessory"`, the first window
+starts hidden. Selecting a route or sizing the window leaves it hidden.
+In a Mac test, tap the status item that shows the window before tapping
+a page control. For example, give the status button a test ID and call
+bare `focus()` from its action.
+
+```contract
+component App
+  state checked = false
+  action check
+    checked = true
+  action showWindow
+    focus()
+  view
+    main
+      button "Show" -exact-menu="status" press=showWindow testId="show"
+      button "Check" press=check testId="check"
+```
+
+```contract-test
+test "show the accessory window"
+  tap "show"
+  tap "check"
+  expect state checked == true
+```
+
+On the default test clock the window stays behind other apps and the
+Mac host does not activate the app. Omit the first tap when testing
+hidden launch.
+
+
+## Geometry reads and native extensions
 
 `frame(id)` and `measure("literal-id")` are action-only geometry reads returning
 `Geometry` (`x`, `y`, `width`, `height`, `provisional`, `unavailable`). Handle `unavailable` and `provisional`.
@@ -7916,8 +8011,10 @@ font-size }` (LLP 1069.000 D3). Size what should scale in `rem` (text, control
 heights, paddings) and what should not in `px`; an action calling
 `setRootFontSize(size)` re-lays every `rem` out in its own commit, on every host.
 The app's size stands over the host's (the browser's setting, iOS Dynamic Type's
-body, 13 on macOS, 16 on Linux, and 16 times Windows' Text size factor), as an author's `html { font-size: 20px }` stands over a
-browser's font-size setting; `setRootFontSize("medium")` hands it back, so a
+body, 13 on macOS, 16 scaled by Dynamic Type on tvOS, Android's 16 sp scaled
+nonlinearly from Android 14, 16 on Linux, and 16 times Windows' Text size
+factor), as an author's `html { font-size: 20px }` stands over a browser's
+font-size setting; `setRootFontSize("medium")` hands it back, so a
 "Default" choice that follows Dynamic Type calls that. Smaller and Larger that
 should scale Dynamic Type instead of replacing it are percentages:
 `setRootFontSize("87.5%")`, `("125%")`, CSS's percentage of `medium`, so the root
@@ -8043,6 +8140,8 @@ installed cohort (dropping or reordering fields is admitted, while reading a
 field or type absent from the installed binary is refused and requires a new
 binary).
 
+## Viewport, page lifecycle, and surfaces
+
 `exactViewport().displayMode` reads the current CSS display mode on the web.
 macOS, Windows and desktop Linux windows report `fullscreen` while the window
 is in full screen. When not in full screen, macOS and Windows report
@@ -8130,7 +8229,9 @@ its field has the focus, whatever the root says; on the page, `overlays-content`
 lifts the toolbar onto them and `resizes-content` ends the page there. Because it lifts
 the authored row without painting a full-width strip of its own, author a floating glass
 capsule directly inside it (for example a transparent toolbar holding a pill with
-`backgroundMaterial="glass"` and `border-radius`).
+`backgroundMaterial="glass"` and `border-radius`). Use `scrollFollowEnd=true` on
+the transcript to keep its newest message in view as the keyboard opens if the
+reader was already at the end.
 On iOS and Android a scroller's `-exact-keyboard-dismiss-padding: <length>` starts the keyboard
 following a finger that drags the scroller in an interactive `keyboardDismissMode`
 that far above the keys: give a transcript its composer's height, and the keyboard
@@ -8500,7 +8601,7 @@ move a full stop (Markdown text keeps the layout direction). Because the Apple
 binary lists its languages, adding or dropping a table other than an app's only
 one is a new binary there; editing a translation still ships as an update.
 
-#### Folds on iOS
+### Folds on iOS
 
 `exactViewport().devicePosture` and the viewport segments are the web's
 ([foldables](recipes/foldables.md)). On the iOS 27.1 simulator UIKit moves an alert
@@ -8633,7 +8734,8 @@ shows. `projectId` is the app's EAS project ID, the ID that
 `extra.eas.projectId` holds for EAS builds. Observe has parts for Apple
 platforms, Android, Linux and the web, and none for Windows: an app that
 declares Windows or builds for it stops with `app.json launch: observe has no
-windows launch part`. These settings are optional:
+windows launch part`. The watch app configured by `app.json`'s `watch` field
+links no launch parts, so it sends no Observe data. These settings are optional:
 
 - `endpoint`: the server that receives the data. The default is
   `https://o.expo.dev`.
@@ -8698,8 +8800,9 @@ An action sends the app's own data with these commands:
   the attributes before it. The severity is `trace`, `debug`, `info` (the
   default), `warn`, `error` or `fatal`.
 - `observeAttributes(Attributes(...))` sets the attributes that each later
-  event, feedback and metric carries. Each call replaces the whole set; it
-  does not add to it.
+  event, feedback and metric carries. On Apple platforms,
+  `expo.updates.download_time` omits these attributes. Each call replaces
+  the whole set.
 - `observeError(message, type)` reports an error. Only the message is
   necessary. An error does not carry the attributes that `observeAttributes`
   set.
@@ -9134,7 +9237,7 @@ the accepted generation it describes. The driver can connect layout to the
 original declaration, component call sites, and winning style attribute.
 Production artifacts do not need a development source map.
 
-### The driver's operations
+## The driver's operations
 
 The driver has ten operations: `tree`, `screenshot`, `tap`, `type`, `state`,
 `layout`, `logs`, `clock`, `prefer`, and `perf`. Variations are arguments, not new
@@ -9329,7 +9432,7 @@ again if nothing changed; `touch.dispatched` less `touch.ended` says how late
 the down was, and an app that blocks its main thread that long loses a
 person's tap too.
 
-#### Drags on iOS
+### Drags on iOS
 
 A wheel (`tap <scroller> wheel 0 300`) and, without `--touch platform`, a drag on
 the scroll or list it starts on (`tap <scroller> drag 0 -300`, past the screen
@@ -9750,18 +9853,20 @@ textarea's breaks the line), `"Space"` presses a button, `"r"` reaches an
 `aria-keyshortcuts="r"` button — then releases it through the `keyup`
 handlers at the focus. A chord holds its modifiers for the key, in
 Playwright's spelling: `"Shift+Enter"`, `"Meta+s"`, `"Control+Alt+ArrowLeft"`
-([keys](contract-grammar.md#keys)). As a keyboard does, on every host, each
-modifier is its own key first: a `key` handler hears `Shift`, then `Enter`
-(with its `shiftKey`), so a handler that treats any key as typing must skip
-`Shift`, `Control`, `Alt` and `Meta`. A paste is the same (`Control` or `Meta`,
-then `v`), and so is a click or a wheel with `tap … modifiers` on Chrome,
-Firefox, WebKit and Linux, and a right or double click with modifiers on Chrome.
-Each modifier comes up after the key, in reverse, without its own bit, so a
-`keyup` handler hears it too. Still flags only, with no modifier key of their
-own: Apple's taps, a drag's phased `tap … down`/`move`/`up` (Chrome and Apple;
-other carriers refuse modifiers there), and a key a canvas world takes on Apple.
-Not every interactive
-driver operation is a test-file statement. `contract test` parses and prints JSON;
+([keys](contract-grammar.md#keys)). `"Mod+K"` presses the same chord as
+`aria-keyshortcuts="Mod+K"`: Command on Apple platforms and in a browser running
+on one, Control elsewhere. Use `Mod` only as a modifier, once, and not with
+`Meta` or `Control`. As a keyboard does, on every host, each modifier is its own
+key first: a `key` handler hears `Shift`, then `Enter` (with its `shiftKey`), so
+a handler that treats any key as typing must skip `Shift`, `Control`, `Alt` and
+`Meta`. A paste is the same (`Control` or `Meta`, then `v`), and so is a click
+or a wheel with `tap … modifiers` on Chrome, Firefox, WebKit and Linux, and a
+right or double click with modifiers on Chrome. Each modifier comes up after the
+key, in reverse, without its own bit, so a `keyup` handler hears it too. Still
+flags only, with no modifier key of their own: Apple's taps, a drag's phased
+`tap … down`/`move`/`up` (Chrome and Apple; other carriers refuse modifiers
+there), and a key a canvas world takes on Apple. Not every interactive driver
+operation is a test-file statement. `contract test` parses and prints JSON;
 `agent.mjs <host> --test <file>` actually drives the app.
 
 Test the behavior being changed: a filter retaining row identity, a text edit
@@ -10350,7 +10455,7 @@ Call `preventDefault()` to reject a cancelable edit; composition events
 are noncancelable. See the [form controls](contract-grammar.md#form-controls-radio-inputevent-setselectionrange)
 section for host limits.
 
-### Text layout and typography
+## Text layout and typography
 
 Book typography is CSS's on every host. `text-align="justify"` fills all but
 a paragraph's last line. `text-indent` is a length (`text-indent="1.5em"`,
@@ -10733,7 +10838,7 @@ On tvOS, `text` and `all` leave their content unselected. `contain` is refused b
 name: no native host has it. These rows take literals
 or choices of literals, so unsupported runtime values cannot bypass the check.
 
-### Colours and type
+## Colours and type
 
 **Colours: say a role, not a value.** Leave a colour unsaid where you can (text,
 tint, page and sheet backgrounds, separators and controls are the platform's).
@@ -11020,9 +11125,14 @@ under a loaded library or unparsed package namespace keep their own diagnostics.
 A component's argument may hold a token among other words
 (`Card(shadow="0 1px 3px var(--ink)")`, where `Card` writes
 `box-shadow=shadow`): the row reads it as the same value written in the row,
-and a text that shows `shadow` shows it as written. The build reads a `var()`
-only where it finds the row: one among other words that a state or a `fn`
-carries there is not read.
+and a text that shows `shadow` shows it as written. A `state`, a `derive` or a
+`fn`'s result that a style row reads carries its `var()`s the same way
+(`state shadow = "0 1px 3px var(--ink)"`, and an action's assignment to it).
+When a `derive` or `fn` holding a `var()` among other words is also read
+outside a style value (for example in text, a comparison, a condition, or a
+non-style attribute or argument), those reads keep the value as written. A
+`state` also read outside a style value is not carried: its row gets the
+`var()` as written, and the build does not check the name.
 A package that is `"private": true` and ships a design is a library (LLP
 1139): each component its entry declares or re-exports is held to its rules.
 Its spacing, corner and colour rows (a shorthand's each side; `border`'s
@@ -11251,7 +11361,7 @@ On Linux and Windows, ArrowUp and ArrowDown step the field as `stepUp()` and `st
 do, and typed, pasted or driven text keeps only what Chrome's number editor takes. On
 Android the field is the platform's number `EditText` instead.
 
-### Importing a shadcn or Tailwind theme
+## Importing a shadcn or Tailwind theme
 
 Before importing a shadcn or Tailwind stylesheet or copying a component's
 tokens, move any inline `theme` entries from `app.contract` to a `theme` block

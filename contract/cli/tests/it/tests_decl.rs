@@ -1483,3 +1483,17 @@ component App
         "{diagnostic}"
     );
 }
+
+#[test]
+fn sample_screen_is_distinct_from_a_node_named_screen() {
+    let src = r##"test "shadow"
+  expect sample screen at 22 45.5 == "#ddd2fa" within 2
+  expect sample "screen" at 22 1 == "#ffffff"
+"##;
+    let tests = contract::tests(src).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&contract::tests_json(&tests)).unwrap();
+    let steps = &json[0]["steps"];
+    assert_eq!(steps[0]["target"], serde_json::Value::Null);
+    assert_eq!(steps[0]["y"], 45.5);
+    assert_eq!(steps[1]["target"], "screen");
+}

@@ -16,13 +16,13 @@ final class NavigationBackIOSTests: XCTestCase {
         super.tearDown()
     }
 
-    private func until(_ what: String, _ seconds: Double = 8, file: StaticString = #filePath, line: UInt = #line, _ done: () -> Bool) {
+    func until(_ what: String, _ seconds: Double = 8, file: StaticString = #filePath, line: UInt = #line, _ done: () -> Bool) {
         let deadline = Date().addingTimeInterval(seconds)
         while !done(), Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
         XCTAssertTrue(done(), what, file: file, line: line)
     }
 
-    private func node(_ testId: String) -> NodeView? {
+    func node(_ testId: String) -> NodeView? {
         session?.presenter.views.values.first { $0.props["testId"] == testId }
     }
 
@@ -33,7 +33,7 @@ final class NavigationBackIOSTests: XCTestCase {
         return values[name] as? Int
     }
 
-    private func boot(_ fixture: String, in scene: UIWindowScene, compact: Bool = false, natives: (any NativeModuleHosting)? = nil) throws -> ExactSession {
+    func boot(_ fixture: String, in scene: UIWindowScene, compact: Bool = false, natives: (any NativeModuleHosting)? = nil) throws -> ExactSession {
         let plan = try fixturePlan(fixture)
         let previousMake = NativeModuleLink.make
         defer { NativeModuleLink.make = previousMake }
@@ -56,7 +56,7 @@ final class NavigationBackIOSTests: XCTestCase {
         return session
     }
 
-    private func fixture(_ scene: UIWindowScene, natives: (any NativeModuleHosting)? = nil) throws -> (ExactSession, UITabBarController, UINavigationController) {
+    func fixture(_ scene: UIWindowScene, natives: (any NativeModuleHosting)? = nil) throws -> (ExactSession, UITabBarController, UINavigationController) {
         let session = try boot("NAV_BACK_GUARD", in: scene, natives: natives)
         let tabs = try XCTUnwrap(session.presenter.navigationHost.tabController)
         session.presenter.press(try XCTUnwrap(node("tab-sessions")).id)
@@ -69,7 +69,7 @@ final class NavigationBackIOSTests: XCTestCase {
         return (session, tabs, nav)
     }
 
-    private func pushRoute(_ testId: String, in nav: UINavigationController) throws {
+    func pushRoute(_ testId: String, in nav: UINavigationController) throws {
         let session = try XCTUnwrap(self.session)
         let button = try XCTUnwrap(node(testId))
         session.presenter.press(button.id)
@@ -82,7 +82,7 @@ final class NavigationBackIOSTests: XCTestCase {
 
     /// Presses UIKit's rendered navigation-bar Back control (`drawnBackControl`) through
     /// UIKit's real control dispatch so both `backAction` and any native pop behavior run.
-    private func pressRenderedBackControl(on nav: UINavigationController, file: StaticString = #filePath, line: UInt = #line) throws {
+    func pressRenderedBackControl(on nav: UINavigationController, file: StaticString = #filePath, line: UInt = #line) throws {
         nav.navigationBar.layoutIfNeeded()
         let control = try XCTUnwrap(nav.navigationBar.drawnBackControl(), "navigation bar must render a Back control", file: file, line: line)
         let events: UIControl.Event = control.allControlEvents.contains(.primaryActionTriggered) ? .primaryActionTriggered : .touchUpInside

@@ -1429,7 +1429,7 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
     }
 
     fn replacement(&self, plan: &[u8], receipt: &str, module: Vec<u8>) -> Result<Self, DataError> {
-        if receipt.len() > 1 << 20 || module.len() > 32 << 20 || plan.len() > 32 << 20 {
+        if receipt.len() > 1 << 20 || module.len() > 32 << 20 || plan.len() > 64 << 20 {
             return Err(unavailable("mixed replacement exceeds its byte limit"));
         }
         let metadata: Json = serde_json::from_str(receipt)

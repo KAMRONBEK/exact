@@ -119,6 +119,155 @@ final class AgentScrollRangeIOSTests: XCTestCase {
         }
     }
 
+    /// Content within half a point of its box as layout placed them fits, as the kernel's cross-axis check counts it
+    /// (`cross_axis_x_eligible`), however the pixel grid draws the two: side insets then add no range, though the drawn
+    /// content runs more than half a point past the scroll view.
+    func testContentWithinHalfAPointOfItsBoxFitsHoweverTheGridDrawsIt() throws {
+        let (agent, p) = mounted([
+            ["op": "create", "id": 1, "kind": "view"], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+        ])
+        // The scroller starts 0.6 of a device pixel past a pixel's edge and is 0.6 of a device pixel wider than 400 points,
+        // so the grid draws it 400 points wide, 0.6 of a device pixel narrower than its box, at any scale
+        let px = 0.6 / Double(p.gridScale)
+        p.apply(wireBatch([
+            ["op": "create", "id": 2, "kind": "view", "style": ["overflow_x": "hidden", "overflow_y": "scroll"]],
+            ["op": "create", "id": 3, "kind": "view"],
+            ["op": "children", "id": 1, "ids": [2]], ["op": "children", "id": 2, "ids": [3]],
+            ["op": "frame", "id": 2, "x": px, "y": 0.0, "w": 400.0 + px, "h": 600.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 400.45 + px, "h": 1200.0],
+        ]))
+        p.viewport.layoutIfNeeded()
+        let sv = try XCTUnwrap(p.views[2]?.scroll), child = try XCTUnwrap(p.views[3])
+        sv.contentInset = UIEdgeInsets(top: 0, left: 42, bottom: 0, right: 42)
+        p.apply(wireBatch([["op": "content", "id": 2, "w": 400.45 + px, "h": 1200.0]]))
+        let drawn = child.convert(child.bounds, to: sv).width
+        XCTAssertGreaterThan(drawn, sv.bounds.width + 0.5, "the content is drawn more than half a point past the scroller: \(drawn), \(sv.bounds.width)")
+        let scroller = try node(agent.layout(), 2)
+        XCTAssertEqual(scroller["rx"] as? Double, 0, "the side insets are no sideways range: \(scroller)")
+    }
+
+    /// Content that flows from the end and runs half a point past its box fits too, though the grid can draw that overflow
+    /// as a pixel and the batch's 32-bit widths put their difference a hair over half a point: side insets add no range,
+    /// and the content rests where layout put it, its overflow before its origin, not shifted into view. The kernel's
+    /// decision, which the batch carries, outranks the lengths: content it measured a hair past half a point keeps the
+    /// range a script scrolls, though its origin arrives as −0.5 too.
+    func testContentThatFlowsFromTheEndWithinHalfAPointFits() throws {
+        // Lengths as the batch carries them, whose difference is 0.5000076 points
+        let box = Double(Float(127.6)), wide = Double(Float(128.1))
+        let (agent, p) = mounted([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "view", "style": ["overflow_x": "hidden", "overflow_y": "scroll"]],
+            ["op": "create", "id": 3, "kind": "view", "style": ["overflow_x": "hidden", "overflow_y": "scroll"]],
+            ["op": "create", "id": 4, "kind": "view"],
+            ["op": "create", "id": 5, "kind": "view", "style": ["overflow_x": "hidden", "overflow_y": "scroll"]],
+            ["op": "create", "id": 6, "kind": "view", "style": ["overflow_x": "scroll", "overflow_y": "hidden"]],
+            ["op": "children", "id": 1, "ids": [2, 3, 5, 6]], ["op": "children", "id": 3, "ids": [4]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": box, "h": 300.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 300.0, "w": 400.0, "h": 300.0],
+            ["op": "frame", "id": 4, "x": -0.5, "y": 0.0, "w": 400.5, "h": 600.0],
+            ["op": "frame", "id": 5, "x": 0.0, "y": 600.0, "w": box, "h": 200.0],
+            ["op": "frame", "id": 6, "x": 200.0, "y": 600.0, "w": 200.0, "h": box],
+        ])
+        for id in [2, 3, 5] { try XCTUnwrap(p.views[UInt32(id)]?.scroll).contentInset = UIEdgeInsets(top: 0, left: 84, bottom: 0, right: 0) }
+        try XCTUnwrap(p.views[6]?.scroll).contentInset = UIEdgeInsets(top: 0, left: 0, bottom: 84, right: 0)
+        let sv = try XCTUnwrap(p.views[3]?.scroll), child = try XCTUnwrap(p.views[4])
+        let placed = child.convert(child.bounds, to: sv).minX
+        p.apply(wireBatch([
+            ["op": "content", "id": 2, "x": -0.5, "y": 0.0, "w": wide, "h": 600.0],
+            ["op": "content", "id": 3, "x": -0.5, "y": 0.0, "w": 400.5, "h": 600.0],
+            ["op": "content", "id": 5, "x": -0.5, "y": 0.0, "w": wide, "h": 600.0, "fitsX": false, "fitsY": false],
+            ["op": "content", "id": 6, "w": 600.0, "h": wide, "fitsX": false, "fitsY": true],
+        ]))
+        let layout = try agent.layout()
+        for id in [2, 3] {
+            let scroller = try node(layout, id)
+            XCTAssertEqual(scroller["rx"] as? Double, 0, "node \(id)'s side inset is no sideways range: \(scroller)")
+        }
+        let measured = try node(layout, 5)
+        XCTAssertGreaterThanOrEqual(measured["rx"] as? Double ?? 0, 84, "the kernel's overflow keeps its range: \(measured)")
+        // Each axis reads its own decision: a row the kernel fits down has no range there, though its heights come out a
+        // hair over half a point apart
+        let row = try node(layout, 6)
+        XCTAssertEqual(row["ry"] as? Double, 0, "the bottom inset is no range down: \(row)")
+        XCTAssertEqual(child.convert(child.bounds, to: sv).minX, placed, "the overflow lies before the content's origin, where layout put it")
+    }
+
+    /// A route's page viewport over a row list keeps its own size as its insets refit: the refit sizes only its node's
+    /// own scroll view, and the viewport scrolls the node's document.
+    func testARefitSizesOnlyItsNodesOwnScrollView() throws {
+        let (_, p) = mounted([
+            ["op": "collections", "items": [["view": 2, "axis": "x", "revision": 1, "scrollSequence": 0, "count": 20, "totalExtent": 2000,
+                "rows": [["view": 3, "root": 3, "epoch": 1]], "correction": NSNull()]]],
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "list", "style": ["overflow_x": "scroll", "overflow_y": "hidden"]],
+            ["op": "create", "id": 3, "kind": "view"],
+            ["op": "children", "id": 1, "ids": [2]], ["op": "children", "id": 2, "ids": [3]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 600.0, "w": 400.0, "h": 200.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 100.0, "h": 200.0],
+            ["op": "content", "id": 2, "w": 2000.0, "h": 200.0],
+        ])
+        let list = try XCTUnwrap(p.views[2]), viewport = Viewport(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
+        viewport.documentNode = list
+        viewport.contentSize = CGSize(width: 400, height: 900)
+        viewport.contentInset.bottom = 34
+        viewport.refitContentSize(for: list, force: true)
+        XCTAssertEqual(viewport.contentSize, CGSize(width: 400, height: 900), "the viewport keeps its size, not the list's")
+    }
+
+    /// A size held back for a scroll to the top is the one the insets' refit keeps, so the list takes it as the scroll
+    /// lands at the top, not the size it showed meanwhile.
+    func testARefitKeepsTheSizeAScrollToTheTopHolds() throws {
+        let (_, p) = mounted([
+            ["op": "collections", "items": [["view": 2, "axis": "y", "revision": 1, "scrollSequence": 0, "count": 20, "totalExtent": 1200,
+                "rows": [["view": 3, "root": 3, "epoch": 1]], "correction": NSNull()]]],
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "list", "style": ["overflow_x": "hidden", "overflow_y": "scroll"]],
+            ["op": "create", "id": 3, "kind": "view"],
+            ["op": "children", "id": 1, "ids": [2]], ["op": "children", "id": 2, "ids": [3]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 400.0, "h": 600.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 400.0, "h": 60.0],
+            ["op": "content", "id": 2, "w": 400.0, "h": 1200.0],
+        ])
+        let list = try XCTUnwrap(p.views[2]), sv = try XCTUnwrap(list.scroll)
+        XCTAssertTrue(p.collections.owns(2))
+        // Above the top in a scroll to it, showing 1,200 points while 1,300 wait
+        sv.contentSize = CGSize(width: sv.bounds.width, height: 1200)
+        list.toTopBegan = CACurrentMediaTime()
+        list.heldSize = CGSize(width: sv.bounds.width, height: 1300)
+        sv.contentOffset.y = -sv.adjustedContentInset.top - 40
+        sv.refitContentSize(for: list)
+        XCTAssertEqual(sv.contentSize.height, 1200, accuracy: 0.5, "UIKit shows 1,200 points while the scroll holds the size")
+        sv.contentOffset.y = -sv.adjustedContentInset.top
+        list.releaseSize()
+        XCTAssertEqual(sv.contentSize.height, 1300, accuracy: 0.5, "the list takes the held height as it lands at the top")
+    }
+
+    /// A plain scroller's refit compares the width a scroll to the top holds back, not the one UIKit shows, so the
+    /// scroller lands with the width its port needs.
+    func testAPlainScrollersRefitComparesTheHeldWidth() throws {
+        let (_, p) = mounted([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "view", "style": ["overflow_x": "hidden", "overflow_y": "scroll"]],
+            ["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 400.0, "h": 600.0],
+            ["op": "content", "id": 2, "w": 400.0, "h": 1200.0],
+        ])
+        let node = try XCTUnwrap(p.views[2]), sv = try XCTUnwrap(node.scroll)
+        // Above the top in a scroll to it, showing the 400 points the port needs while a stale 360 wait
+        node.toTopBegan = CACurrentMediaTime()
+        node.heldSize = CGSize(width: 360, height: sv.contentSize.height)
+        sv.contentOffset.y = -sv.adjustedContentInset.top - 40
+        sv.refitContentSize(for: node)
+        sv.contentOffset.y = -sv.adjustedContentInset.top
+        node.releaseSize()
+        XCTAssertEqual(sv.contentSize.width, 400, accuracy: 0.5, "the scroller lands with the width its port needs")
+    }
+
     /// A row list whose rows fit its height, which it does not scroll, has no range down under a bottom inset: its
     /// content ends with the port the inset leaves, whatever height it had before.
     func testARowListHasNoRangeDownUnderABottomInset() throws {
@@ -134,12 +283,17 @@ final class AgentScrollRangeIOSTests: XCTestCase {
             ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 100.0, "h": 200.0],
             ["op": "content", "id": 2, "w": 2000.0, "h": 200.0],
         ])
-        let sv = try XCTUnwrap(p.views[2]?.scroll)
+        let sv = try XCTUnwrap(p.views[2]?.scroll), host = try XCTUnwrap(p.collections as? CollectionHost)
         XCTAssertTrue(p.collections.owns(2))
+        // From a height that fills the list, the refit as the inset arrives, then a row correction with it in place
         sv.contentSize.height = sv.bounds.height
         sv.contentInset.bottom = 34
-        let list = try node(agent.layout(), 2)
+        var list = try node(agent.layout(), 2)
         XCTAssertEqual(list["ry"] as? Double, 0, "the bottom inset is no range down: \(list)")
+        sv.contentSize.height = sv.bounds.height
+        host.correct(2, top: 0, extent: 2000)
+        list = try node(agent.layout(), 2)
+        XCTAssertEqual(list["ry"] as? Double, 0, "nor after a row correction: \(list)")
     }
 
     /// A horizontal collection whose vertical axis also scrolls holds its size during a scroll to the top,

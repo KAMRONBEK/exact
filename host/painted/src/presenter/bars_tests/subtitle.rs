@@ -68,21 +68,9 @@ component App
 
 fn device_at(font_scale: f32) -> Device {
     Device {
-        night: false,
         font_scale,
-        orientation: None,
-        screen_reader: exact_runner::ScreenReader::Unknown,
-        locale: "en-US".into(),
-        rtl: false,
-        hour24: false,
-        reduced_motion: false,
-        bold_text: false,
-        high_contrast: false,
-        touch: true,
-        tv: false,
-        touch_slop: 8.0,
-        dates: String::new(),
-        format_locale: String::new(),
+        root_font_size: 16.0 * font_scale,
+        ..Device::phone()
     }
 }
 
@@ -1408,3 +1396,6 @@ fn sheet_scrim_pushed_route_scheme_flip_and_same_rgba_role_override() {
         "explicit override matching fallback RGBA must repaint top bar off Material baseline"
     );
 }
+
+#[path = "subtitle_motion.rs"]
+mod motion;

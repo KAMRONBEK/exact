@@ -12,7 +12,7 @@ import { listItem, unwrapListItem } from '../web/navigation/lists.js';
 import { renderedPages } from './rendered-pages.mjs';
 import { engineTests } from '../../scripts/coverage.mjs';
 
-const engineTest = await engineTests(['chromium', 'webkit']);
+const engineTest = await engineTests(['chromium', 'webkit', 'firefox']);
 const targetDir = root => resolve(root, process.env.CARGO_TARGET_DIR || 'target');
 const webJsBin = root => resolve(targetDir(root), `debug/exact-web-js${EXE}`);
 
@@ -773,4 +773,70 @@ component Repro
       } finally { await cdp.detach(); }
     } finally { await browser.close(); server.close(); }
   }, {}, {}, 'js');
+}, 60000);
+
+for (const engine of ['chromium', 'webkit', 'firefox']) engineTest[engine](`removing a focused tab or radio keeps keyboard navigation in its group on ${engine}`, async () => {
+  const source = `routes nav
+  home "/" render=build
+
+component App
+  state open = true
+  state lastKey = ""
+  state choices = ["A", "B", "C"]
+  state presses = 0
+  action drop(label: string)
+    choices = choices.filter(c => c != label)
+    presses = presses + 1
+  action count
+    presses = presses + 1
+  action close(k: string)
+    if k == "Delete" or k == "Escape" or k == "End" or k == "Backspace" or k == "Home"
+      preventDefault()
+      lastKey = k
+      open = false
+      if k == "Escape"
+        blur()
+      if k == "End"
+        focus("after")
+  view
+    column
+      row role=(lastKey == "Home" ? "group" : "tablist") aria-label="Documents"
+        button "First" role="tab" aria-selected=true press=count id="first"
+        if open
+          button "Second" role="tab" key=close press=count id="second"
+        button "Third" role="tab" disabled=(lastKey == "Backspace") press=count id="third"
+      button "After" press=count id="after"
+      row role="radiogroup" aria-label="Choices"
+        for c in choices key=c
+          button c id=c role="radio" aria-checked=(c == "A") press=drop(c)
+      text \`Presses: \${presses}\` testId="count"
+`;
+  await renderedPages(source, async (_, _html, dist) => {
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
+      return new Response(Bun.file(resolve(dist, new URL(req.url).pathname.slice(1) || 'index.html')));
+    } });
+    const browser = await suiteBrowser(engine);
+    try {
+      const page = await browser.newPage();
+      for (const [key, target] of [['Delete', 'third'], ['Escape', ''], ['End', 'after'], ['Backspace', 'first'], ['Home', '']]) {
+        await page.goto(server.url.href);
+        await page.waitForFunction(() => globalThis.exact?.ready === true);
+        await page.locator('#first').focus();
+        await page.keyboard.press('ArrowRight');
+        expect(await page.evaluate(() => document.activeElement.id)).toBe('second');
+        await page.keyboard.press(key);
+        expect(await page.locator('#second').count()).toBe(0);
+        expect(await page.evaluate(() => document.activeElement.id)).toBe(target);
+        expect(await page.getByTestId('count').textContent()).toBe('Presses: 0');
+        if (key === 'Delete') {
+          await page.keyboard.press('Tab');
+          expect(await page.evaluate(() => document.activeElement.id)).toBe('after');
+        }
+      }
+      await page.locator('#B').focus();
+      await page.keyboard.press('Enter');
+      expect(await page.evaluate(() => document.activeElement.id)).toBe('C');
+      expect(await page.getByTestId('count').textContent()).toBe('Presses: 1');
+    } finally { await browser.close(); server.stop(true); }
+  });
 }, 60000);

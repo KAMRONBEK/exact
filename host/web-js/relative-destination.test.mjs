@@ -607,7 +607,7 @@ describe('JS target', () => {
   }, 600_000);
 
   test('the JS and Rust renderers write identical anchor link attributes', async () => {
-    expect(existsSync(renderBin), 'build the renderer with cargo build --profile host-dev -p caltrain-linux --bin caltrain-render').toBe(true);
+    expect(existsSync(renderBin), 'build the renderer with cargo build --profile host-dev -p caltrain-web --bin caltrain-render').toBe(true);
     const { status, stdout, stderr } = await run(renderBin, [
       '--plan', join(rootDist, 'app.plan'), '--shell', join(rootDist, 'shell.html'), '--origin', 'https://site.invalid', '/guide/3',
     ]);
@@ -623,7 +623,7 @@ describe('JS target', () => {
   }, 600_000);
 
   test('the JS and Rust renderers write identical page-relative anchor attributes', async () => {
-    expect(existsSync(renderBin), 'build the renderer with cargo build --profile host-dev -p caltrain-linux --bin caltrain-render').toBe(true);
+    expect(existsSync(renderBin), 'build the renderer with cargo build --profile host-dev -p caltrain-web --bin caltrain-render').toBe(true);
     const location = '/guide/a|b?tab=a';
     const guide = '/guide/3?tab=a';
     const emptyQuery = '/guide/7?';

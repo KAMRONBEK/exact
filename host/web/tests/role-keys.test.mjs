@@ -1,5 +1,5 @@
-import { hostFixtureFile as readFileSync, hostFixtureModule } from './glue-fixture.mjs';
-// LLP 1166.000 D2 in a real browser: the cases the kernel's `role_step` and `role_tab_stop` answer
+import { hostFixtureFile as readFileSync, serveFixture, fixturePage } from './glue-fixture.mjs';
+// LLP 1166.000 D2 and D6 in a real browser: the cases the kernel answers for keys, Tab stops and removals
 // (kernel/tables/role-key-cases.json, which kernel/tests/it/role_keys.rs runs) put to the web's own
 // implementation, the input piece both web targets load (input-glue.js). Each case's tree is plain DOM under the
 // root the piece watches, as radio-group.test.mjs mounts its group, and the keys are real ones (CDP key events), so
@@ -16,7 +16,6 @@ import { cdpBrowser, chromium } from '../../../scripts/agent-launch.mjs';
 import { withLook } from '../look.mjs';
 import { serveBuildTree } from '../serve.mjs';
 import { need } from '../../../scripts/coverage.mjs';
-import { readyPage } from './page.mjs';
 import { fileURLToPath } from 'node:url';
 
 const WEB = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -62,29 +61,16 @@ const page = withLook(readFileSync(resolve(WEB, 'index.html'), 'utf8')).match(/<
     root.replaceChildren(button('before'), holder, button('after'));
     pressed.length = 0;
   };
-  createInputHandlers({ root, views: new Map(), retiredViews: new Set(), ready: () => true, inertAncestor: el => el.closest('[inert]'), dispatch() {} });
+  window.handlers = createInputHandlers({ root, views: new Map(), retiredViews: new Set(), ready: () => true, inertAncestor: el => el.closest('[inert]'), dispatch() {} });
   window.ready = true;
 </script>`;
 
 /** The page in headless Chrome: `test(evaluate, key)`, where `key(name, shift)` presses a real key, Shift held when `shift`. */
 async function inChrome(test) {
-  const server = createServer((req, res) => {
-    if (req.url === '/') { res.writeHead(200, { 'content-type': 'text/html' }); res.end(page); return; }
-    const module = hostFixtureModule(req.url.slice(1));
-    if (module === null) { res.writeHead(404); res.end(); return; }
-    res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(module);
-  });
-  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
-  const suite = await cdpBrowser({ args: ['--window-size=600,400'] }), { cdp } = suite;
+  const server = await serveFixture(page);
+  const suite = await cdpBrowser({ args: ['--window-size=600,400'] });
   try {
-    const { sessionId } = await suite.page();
-    const call = (method, params) => cdp.send(method, params, sessionId);
-    const evaluate = async (expression) => {
-      const reply = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
-      if (reply.exceptionDetails) throw new Error(reply.exceptionDetails.exception?.description ?? reply.exceptionDetails.text);
-      return reply.result.value;
-    };
-    await readyPage(cdp, sessionId, `http://127.0.0.1:${server.address().port}/`);
+    const { evaluate, call } = await fixturePage(suite, server);
     const key = async (name, shift = false) => {
       for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: CODES[name], modifiers: shift ? 8 : 0 });
     };
@@ -99,7 +85,7 @@ const CODES = { Tab: 9, End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRigh
 const ids = node => [node.id, ...(node.children ?? []).flatMap(ids)];
 const nodes = node => [node, ...(node.children ?? []).flatMap(nodes)];
 // The attributes kernel/tests/it/role_keys.rs maps; it refuses any other, and so does this.
-const ATTRIBUTES = ['disabled', 'aria-disabled', 'aria-checked', 'aria-selected', 'aria-orientation', 'tabindex', 'inert', 'href', 'hidden'];
+const ATTRIBUTES = ['disabled', 'aria-label', 'aria-disabled', 'aria-checked', 'aria-selected', 'aria-orientation', 'tabindex', 'inert', 'href', 'hidden'];
 const mount = c => {
   if (c.axis !== undefined && c.axis !== 'vertical') throw new Error(`${c.name}: unknown orientation override ${c.axis}`);
   const unknown = nodes(c.tree).flatMap(n => Object.keys(n.attrs ?? {})).filter(name => !ATTRIBUTES.includes(name));
@@ -170,6 +156,32 @@ check('each Tab-stop case stops where the kernel answers', () => inChrome(async 
   expect(differ).toEqual([]);
 }), 120000);
 
+check('each removal case recovers focus without a press as the kernel answers', () => inChrome(async evaluate => {
+  const differ = [], removals = cases.filter(c => c.remove);
+  expect(removals.length).toBeGreaterThan(0);
+  for (const c of removals) {
+    await focus(evaluate, c);
+    const got = await evaluate(`(() => {
+      const recover = handlers.watchRemoval?.();
+      for (const id of ${JSON.stringify(c.remove)}) document.getElementById(id)?.remove();
+      recover?.();
+      return [document.activeElement.id || null, ...pressed];
+    })()`);
+    if (!Bun.deepEquals(got, [c.recovered])) differ.push([c.name, got, c.recovered]);
+  }
+  expect(differ).toEqual([]);
+}), 60000);
+
+check('a recovered member can immediately give up focus without advancing again', () => inChrome(async evaluate => {
+  await evaluate(`mount({ id: 'm', role: 'menu', children: ['a', 'b', 'c'].map(id => ({ id, tag: 'button' })) });
+    document.getElementById('b').addEventListener('focus', e => e.target.blur());
+    document.getElementById('a').focus();
+    const recover = handlers.watchRemoval();
+    document.getElementById('a').remove();
+    recover();`);
+  expect(await evaluate('document.activeElement === document.body')).toBe(true);
+}), 60000);
+
 // #550: a letter in a menu moves the focus to the next item whose label starts with what was typed in the last half
 // second, as the WAI-ARIA menu pattern's type-ahead does: the same letter again goes on, wrapping, past a disabled item,
 // and more letters refine the match. A letter no item starts is left to the page, and Space presses as before.
@@ -182,9 +194,7 @@ check('a letter in a menu moves the focus to the item it starts', () => inChrome
     await key(name);
     return evaluate('[document.activeElement.id, consumed, pressed.splice(0).length]');
   };
-  expect(await typed('d')).toEqual(['Data', true, 0]);
-  expect(await typed('d')).toEqual(['Dora', true, 0]);
-  expect(await typed('d')).toEqual(['Data', true, 0]);
+  for (const id of ['Data', 'Dora', 'Data']) expect(await typed('d')).toEqual([id, true, 0]);
   expect(await typed('a', 600)).toEqual(['Ada', true, 0]);
   expect(await typed('D', 600)).toEqual(['Data', true, 0]);
   expect(await typed('o')).toEqual(['Dora', true, 0]);
@@ -224,7 +234,7 @@ check('a letter in a menu moves the focus to the item it starts', () => inChrome
       return m;
     };
     const outer = makeMenu('outer', ['Alpha', 'Bravo']);
-    const sub = makeMenu('sub', ['Apple', 'Banana', 'Cherry']);
+    const sub = makeMenu('sub', ['Apple', 'Banana', 'Cherry', '🍎Red', '🍎Green']);
     outer.exactOpened = 1; sub.exactOpened = 2;
     root.replaceChildren(outer, sub);
     document.getElementById('outer-Alpha').focus();
@@ -242,6 +252,8 @@ check('a letter in a menu moves the focus to the item it starts', () => inChrome
   expect(await typed('b')).toEqual(['sub-Banana', true, 0]);
   await evaluate(`document.getElementById('sub').exactOpened = 3; document.getElementById('sub-Cherry').focus()`);
   expect(await typed('a')).toEqual(['sub-Apple', true, 0]);
+  expect(await typed('🍎', 600)).toEqual(['sub-🍎Red', true, 0]);
+  expect(await typed('🍎')).toEqual(['sub-🍎Green', true, 0]);
 }), 60000);
 
 // #3621: on the web JS target, ArrowDown and ArrowUp on a focused menu button open a closed `role="menu"` popover
@@ -1346,24 +1358,11 @@ check('ArrowUp on a menu button acts once input-glue.js is installed even while 
   createInputHandlers({ root, views: new Map(), retiredViews: new Set(), ready: () => true, inertAncestor: el => el.closest('[inert]'), dispatch() {} });
   window.ready = true;
 </script>`;
-  const server = createServer((req, res) => {
-    if (req.url === '/') { res.writeHead(200, { 'content-type': 'text/html' }); res.end(html); return; }
-    const module = hostFixtureModule(req.url.slice(1));
-    if (module === null) { res.writeHead(404); res.end(); return; }
-    res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(module);
-  });
-  await new Promise(ok => server.listen(0, '127.0.0.1', ok));
-  const suite = await cdpBrowser({ args: ['--window-size=600,400'] }), { cdp } = suite;
+  const server = await serveFixture(html);
+  const suite = await cdpBrowser({ args: ['--window-size=600,400'] });
   try {
     const runPage = async fn => {
-      const { sessionId } = await suite.page();
-      const call = (method, params) => cdp.send(method, params, sessionId);
-      const evaluate = async expression => {
-        const reply = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
-        if (reply.exceptionDetails) throw new Error(reply.exceptionDetails.exception?.description ?? reply.exceptionDetails.text);
-        return reply.result.value;
-      };
-      await readyPage(cdp, sessionId, `http://127.0.0.1:${server.address().port}/`);
+      const { evaluate, call } = await fixturePage(suite, server);
       const pressKey = async (name, extra = {}) => {
         const code = { Enter: 13, ...CODES }[name];
         await evaluate('window.lastKey = null');

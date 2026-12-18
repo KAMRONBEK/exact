@@ -69,6 +69,7 @@ extension Presenter {
             session?.canvases.reset()
 
             for id in Array(leaving.keys) { _ = endExit(id) }
+            if let session, !session.isGuest { session.guests.destroyAll() } // a reload's guests end, kept ones too
             views.values.forEach { $0.forget() }
             root.subviews.forEach { $0.removeFromSuperview() }
             chrome = ChromeIndex(); documentRoot = nil; revealOwed = false
@@ -77,7 +78,7 @@ extension Presenter {
             stickies.reset(); fixedOverlay.reset(); tableGrid.reset(); svgFocus.reset(); svg?.reset(); boxAnimations.reset(); boxFilters?.reset(); canvas2d.reset(); glassGroups.reset()
             popoverEvents.reset(); anchorChanges.reset()
 
-            scrollers.removeAll(); pendingScrolls.removeAll(); scrollFitOwed.removeAll(); leftBeforeFrame.removeAll(); snapOwed.removeAll(); materialNodes.removeAll(); oneAxisClips.removeAll(); contextNodes.removeAll(); contextAnchors.removeAll()
+            scrollers.removeAll(); pendingScrolls.removeAll(); scrollFitOwed.removeAll(); scrollPortOwed.removeAll(); leftBeforeFrame.removeAll(); snapOwed.removeAll(); materialNodes.removeAll(); oneAxisClips.removeAll(); contextNodes.removeAll(); contextAnchors.removeAll()
             for entry in awaitingFrame { entry.view?.awaitingShown = false }
             geometryApplied.removeAll(); placedAnew.removeAll(); gridMoved.removeAll(); awaitingFrame.removeAll()
             offWindowTextRasters.removeAll(); windowMoveNoted = 0; hasHeldElementScrolls = false
@@ -162,6 +163,7 @@ extension Presenter {
         glassGroups.reconcile()
         if !contextNodes.isEmpty { positionContexts() }
         if owners.needsScrollerWrite { owners.writeScrollers() }
+        settleScrollPorts()
         applying = false
         if spatial, !fixedGradients.allObjects.isEmpty { reaimFixedGradients() }
         if let boxFilters, !boxFilters.isEmpty { boxFilters.render() }
@@ -181,12 +183,23 @@ extension Presenter {
         return true
     }
 
-    /// Fits each plain scroll view whose frame or content changed in the batch once all frames,
-    /// content extents, and reaches stand, so `fitScroll` never sees torn geometry mid-batch.
+    /// Settles each scroller's port and clip a pass moved (`NodeView.scrollPortChanged`), a batch's or a present-only
+    /// one's, on the frames its writers left.
+    func settleScrollPorts() {
+        guard !scrollPortOwed.isEmpty else { return }
+        let ids = scrollPortOwed
+        scrollPortOwed.removeAll(keepingCapacity: true)
+        for id in ids { views[id]?.syncScrollCorner(settling: true) }
+    }
+
+    /// Settles the batch's ports (`settleScrollPorts`), then fits each plain scroll view whose frame or content changed
+    /// in the batch once all frames, content extents, and reaches stand, so `fitScroll` never sees torn geometry
+    /// mid-batch.
     func flushScrollFits() {
         // Drops the places still kept, so each lasts until its scroller's next fit or the end of the next pass. One
         // whose fit has not come leaves UIKit's clamp
         defer { leftBeforeFrame.removeAll(keepingCapacity: true) }
+        settleScrollPorts()
         guard !scrollFitOwed.isEmpty else { return }
         let ids = scrollFitOwed
         scrollFitOwed.removeAll(keepingCapacity: true)

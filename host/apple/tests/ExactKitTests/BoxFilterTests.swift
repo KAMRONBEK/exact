@@ -465,6 +465,26 @@ final class BoxFilterTests: XCTestCase {
         XCTAssertEqual(try pixel(picture(box), x: 20, y: 20), [0, 255, 0, 255])
     }
 
+    #if os(iOS)
+    /// One colour's text inside the box (`CoverageLayer`) is drawn from its
+    /// coverage, whose mask and colour stand for its store: a new chain draws
+    /// nothing of it again, and a new colour does.
+    func testOneColoursTextInsideIsDrawnAgainForANewColourAlone() throws {
+        try card(inner: "text", ["font_size": 20.0], props: ["text": "Ink"])
+        let text = try XCTUnwrap(p.views[2])
+        let key = TextRasterKey(spec: text.paragraphSpec(), size: text.bounds.size, box: text.paragraphBox(), scale: 1)
+        text.textRasterKey = key; text.textRasterReady = false
+        text.showTextRaster(TextRasterImage(TextDrawing("Ink", color: UIColor.red.cgColor, baseline: 16, frame: text.bounds),
+            covered: text.bounds), for: key)
+        let ink = try XCTUnwrap(text.textRasterLayer as? CoverageLayer, "one colour's coverage")
+        let coverage = try XCTUnwrap(ink.coverage)
+        let first = try refilter(1, red: 1)
+        XCTAssertTrue(try refilter(1, red: 0.5) === first, "a new chain draws nothing of it again")
+        ink.show(TextCoverage(coverage.mask, color: UIColor.blue.cgColor))
+        XCTAssertFalse(try refilter(1, red: 1) === first, "the same coverage in a new colour draws it again")
+    }
+    #endif
+
     /// An animated image's frames change with no batch: each shows in the
     /// picture the next time the box's chain changes. The agent's clock
     /// picks the frame (`AnimatedRasters`).

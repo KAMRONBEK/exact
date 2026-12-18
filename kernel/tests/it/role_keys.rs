@@ -189,7 +189,13 @@ fn shared_role_key_cases() {
                                 "vertical" => RoleAxis::Vertical,
                                 _ => panic!("unknown orientation override {a}"),
                             });
-                            let answer = kernel.role_step(focused.unwrap(), key, axis, |_| true);
+                            let view = focused.unwrap();
+                            let answer =
+                                kernel.role_step(view, key, axis, |_| true).or_else(|| {
+                                    let mut typed = TypeAhead::default();
+                                    let step = kernel.role_type_ahead(view, key, 0., &mut typed)?;
+                                    step.order.first().map(|&id| (id, step.press))
+                                });
                             let want = case.expected.as_ref().unwrap();
                             let expected = want.target.as_ref().map(|id| (ids[id], want.press));
                             (answer != expected).then(|| {

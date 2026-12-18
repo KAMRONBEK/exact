@@ -245,7 +245,7 @@ describe('page guard', () => {
     });
     const [code, out, err] = await Promise.all([buildWasm.exited, new Response(buildWasm.stdout).text(), new Response(buildWasm.stderr).text()]);
     expect(code, out + err).toBe(0);
-    const render = Bun.spawn(['cargo', 'run', '-q', '--profile', 'host-dev', '-p', 'caltrain-linux', '--bin', 'caltrain-render',
+    const render = Bun.spawn(['cargo', 'run', '-q', '--profile', 'host-dev', '-p', 'caltrain-web', '--bin', 'caltrain-render',
       '--', '--plan', resolve(wasmDist, 'app.plan'), '--viewport', '1280x720', '--shell', resolve(wasmDist, 'index.html'), '/'],
     { cwd: root, stdout: 'pipe', stderr: 'pipe' });
     const [rendered, page, diagnostics] = await Promise.all([render.exited, new Response(render.stdout).text(), new Response(render.stderr).text()]);

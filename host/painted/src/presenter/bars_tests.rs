@@ -689,21 +689,9 @@ fn a_keyboard_covers_the_navigation_bar_and_the_page_ends_at_the_keyboard() {
 fn the_largest_font_scale_clips_neither_bar() {
     let (mut p, _) = barred(APP);
     let device = Device {
-        night: false,
         font_scale: 2.0,
-        orientation: None,
-        screen_reader: exact_runner::ScreenReader::Unknown,
-        locale: "en-US".into(),
-        rtl: false,
-        hour24: false,
-        reduced_motion: false,
-        bold_text: false,
-        high_contrast: false,
-        touch: true,
-        tv: false,
-        touch_slop: 8.0,
-        dates: String::new(),
-        format_locale: String::new(),
+        root_font_size: 32.0,
+        ..Device::phone()
     };
     assert_eq!(p.set_device(&device), None);
     assert_eq!(p.fit_window(), None);
@@ -796,21 +784,10 @@ fn a_host_with_no_such_shell_paints_the_header_and_the_tablist_in_the_page() {
 /// A TV's device facts: no pointer (LLP 1115.001.003 D2).
 fn tv() -> Device {
     Device {
-        night: false,
-        font_scale: 1.0,
-        orientation: None,
-        screen_reader: exact_runner::ScreenReader::Unknown,
-        locale: "en-US".into(),
-        rtl: false,
-        hour24: false,
-        reduced_motion: false,
-        bold_text: false,
-        high_contrast: false,
         touch: false,
         tv: true,
         touch_slop: 0.0,
-        dates: String::new(),
-        format_locale: String::new(),
+        ..Device::phone()
     }
 }
 

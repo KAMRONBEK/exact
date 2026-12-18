@@ -48,6 +48,13 @@ classes instead of the published Android AAR and call
 `transport::initialize_android` before TLS; an uninitialized consumer receives
 an error.
 
+## Native roots
+
+The portable transports use the same `rustls-native-certs` 0.8 as the platform
+verifier. Keep the roots the loader read even if another source failed. Fall
+back to the compiled-in roots only if none are usable. Replay the mixed store
+test in `transport/trust_tests.rs` on refresh.
+
 ## Distrusted emSign keys
 
 Off Android, the portable transports trust what `webpki-roots` compiles in when
@@ -492,7 +499,8 @@ with no trailing modifier. `local-network` admits a host the URL writes as an
 RFC 1918, link-local or unique-local address (an IPv4-mapped IPv6 address by
 its IPv4), a link-local IPv6 address, or a `.local` name; never a name that
 merely resolves to one, and never the cloud metadata service, 169.254.169.254
-(its IPv4-mapped spelling included) or `fd00:ec2::254`. `loopback` admits
+(its IPv4-mapped spelling included) or `fd00:ec2::254`. Scheme-wide fetch grants
+exclude the same literals. `loopback` admits
 `http:`/`https:` or `ws:`/`wss:` at any port on `is_loopback`: `127.0.0.0/8`,
 `[::1]`, IPv4-mapped IPv6 carrying `127.0.0.0/8`, or exact `localhost`
 (case-insensitive, at most one trailing dot). exact2's `grants` crate holds the
@@ -1562,3 +1570,13 @@ pragmas never enter the statement cache.
 and `tests::noop_ddl_whitespace_variants_and_nul_bytes_stay_accurate` cover
 empty/comment/multi-statement rejection, no-op DDL, trimmed cache keys, NUL
 rejection, cache eviction, and authorizer enforcement. Replay on a refresh.
+
+## Local patch 64, Hermes release downloads come from `expo/ibex2`
+
+`crates/hermes-lean-sys/build_support.rs` sets `DEFAULT_RELEASE_BASE_URL` to
+`https://github.com/expo/ibex2/releases/download`. The `hermes-vanilla-*`
+releases live in `expo/ibex2`; upstream still names `expo/ibex`, which is now a
+different repository whose releases do not include them, so the download returns
+404. The pinned digests in `PINNED_BUNDLES` are unchanged, so the installer
+accepts the same archives. `HERMES_LEAN_SYS_MIRROR` still overrides the base.
+Replay on a refresh until upstream names `expo/ibex2`.

@@ -369,6 +369,10 @@ defaults.
 | Buttons | the header's, leading before the heading and trailing after it, 4 dp from the side: a 24 dp symbol in a 48 dp target (`onSurfaceVariant`) for a symbol button; a constrained badge face (a single filled box child holding a picture, initial text or symbol, matching Apple's `BadgeFace`) at 36 dp inside a 48 dp target with authored fill, corners, `object-fit` and fallback; else a text button (label-large, `primary`, 12 dp padding, at least 58 dp wide) | icon buttons, avatar buttons and text buttons, the same metrics |
 | Held | the ripple (above), in a 40 dp circle on an icon, a pill on a text button | the ripple, bounded by the icon button's 40 dp circle |
 
+When a visible title gains a subtitle, the title moves up as the subtitle fades in over 250 ms.
+Both lines appear immediately when a route opens or Remove animations is on. Replacing the subtitle
+keeps the title in place.
+
 A level-1 heading is the same small bar: Material's medium and large bars, which collapse as the content
 scrolls, are S3's, and so is the change of colour as a transition (it switches in one frame here; Compose
 animates it). The Up arrow goes Back in Back's own order (D6, `Presenter::system_back`), so it presses the
@@ -600,9 +604,11 @@ accessibility, has a node provider, or has such a descendant (`viewExposedForAx`
 failing closed). A request that names a `target`, as `expect name` and `tree --ax <target>` do, keeps only the
 target's ancestors and descendants (`axTargetScope`) before the eight-entry cap; the walk stays whole.
 
-The reader replies `spanned` when the tree it holds is older than the stamp: a stream held back for a native
-view's copy (`Natives.prepare`) holds the accessibility and field statements that came with it
-(`ExactActivity.axBehind`). The driver then reads again, at most twice. It also reads `state` before and after
+The reader replies `spanned` until the first accessibility statement arrives and whenever its window serial
+differs from the window in front. This includes a page statement arriving before a surface closes and a close
+arriving before the page statement. An empty tree for the matching window is a complete answer.
+A stream held back for a native view's copy (`Natives.prepare`) also holds its accessibility and field
+statements and triggers `spanned` (`ExactActivity.axBehind`). The driver then reads again, at most twice. It also reads `state` before and after
 the walk and reads again when the surface or the top sheet moved between them, and it checks a surface
 window's walk against `state.surface`: the window, an alert's root, and the rows the window shows. The reader
 reports no in-page modality, so the driver takes it from `state`: an open modal dialog

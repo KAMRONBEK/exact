@@ -56,12 +56,16 @@ package enum IntoView {
 }
 
 extension NodeView {
-    /// The insets from the border box to the snapport on one axis. CSS Scroll Snap §4.2
-    /// resolves both percentages against the padding box before platform insets.
+    /// The insets from the scroll view's bounds to the snapport on one axis: the borders inside them and
+    /// `scroll-padding`. CSS Scroll Snap §4.2 resolves both percentages against the padding box before platform insets.
     func snapportInsets(_ size: CGFloat, vertical: Bool) -> (CGFloat, CGFloat) {
         let (first, last) = vertical ? ("top", "bottom") : ("left", "right")
+        #if os(iOS) || os(tvOS)
+        let border = portBorder, before = vertical ? border.top : border.left, after = vertical ? border.bottom : border.right
+        #else
         let uniform = number("border_width")
         let before = number("border_width_\(first)", uniform), after = number("border_width_\(last)", uniform)
+        #endif
         let basis = max(0, size - before - after)
         func padding(_ side: String) -> CGFloat { max(0, style["scroll_padding_\(side)"]?.length(basis: basis) ?? 0) }
         return (before + padding(first), after + padding(last))
@@ -479,7 +483,7 @@ extension Presenter {
     }
 
     private func wakeScrollers(above target: NodeView) {
-        for case let node as NodeView in sequence(first: target.superview, next: { $0?.superview }) {
+        for case let node as NodeView in sequence(first: target.superview, next: { $0 is ExactView ? nil : $0?.superview }) {
             #if os(iOS) || os(tvOS)
             if node.scrollDormant { node.needScroll() }
             #endif
@@ -514,7 +518,8 @@ extension Presenter {
         // UIKit's `scrollToRow` lands on the row: estimated rows on the way would not.
         if let grouped { groupedLists?.measure(toward: target, in: grouped) }
         var scrollers: [UIScrollView] = []
-        for view in sequence(first: target.superview, next: { $0?.superview }).compactMap({ $0 }) {
+        // A guest's scroll stays inside its view
+        for view in sequence(first: target.superview, next: { $0 is ExactView ? nil : $0?.superview }).compactMap({ $0 }) {
             if let sv = view as? UIScrollView, sv.isScrollEnabled { scrollers.append(sv) }
             // A standard cell's authored original is a sibling of the native
             // collection. Insert that port at its owner, after any nested one.

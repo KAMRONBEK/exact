@@ -602,6 +602,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         guard loadGeneration == generation, let presenter, presenter.views[id] === self else { return nil }
         // A redisplay doesn't re-ask the image layer for a replaced bitmap.
         raster = lease; ImageLink.animated?.attach(self); applyImageLayer()
+        presenter.statusItems.imageChanged(self)
         self.needsDisplay = true
         if let c = canvasAbove { c.needsCapture = true; canvases?.scheduleCapture() }
         presenter.boxFilters?.changed(self)
@@ -613,6 +614,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     /// player, filters and canvas capture follow, as they follow an accepted one.
     package func withdrawRaster() {
         raster = nil; ImageLink.animated?.attach(self); applyImageLayer(); needsDisplay = true
+        presenter?.statusItems.imageChanged(self)
         if let c = canvasAbove { c.needsCapture = true; canvases?.scheduleCapture() }
         presenter?.boxFilters?.changed(self)
     }

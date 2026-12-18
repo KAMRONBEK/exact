@@ -26,6 +26,8 @@ extension CALayer {
 }
 
 final class NodeLayer: CALayer {
+    /// The node whose layer this is
+    var node: NodeView? { delegate as? NodeView }
     /// A canvas child its surface places and draws (LLP 1014 D5): Core
     /// Animation draws nothing of it, its descendants and shadow included,
     /// through an empty mask, and its opacity stays 1. Below a view at alpha
@@ -60,7 +62,7 @@ final class NodeLayer: CALayer {
             let was = keptOpacity
             keptOpacity = newValue
             if !drawnElsewhere { super.opacity = newValue }
-            if !passingWrites, (was < 0.01) != (newValue < 0.01) { (delegate as? NodeView)?.transparencyChanged() }
+            if !passingWrites, (was < 0.01) != (newValue < 0.01) { node?.transparencyChanged() }
         }
     }
     private var passingWrites = false
@@ -88,7 +90,7 @@ final class NodeLayer: CALayer {
     /// redraw by this count.
     var displayGeneration: UInt64 = 0
     override func display() {
-        guard let node = delegate as? NodeView else { super.display(); displayGeneration &+= 1; return }
+        guard let node else { super.display(); displayGeneration &+= 1; return }
         // Give a child left alone at depth 0 its depth back once a box layer joins, after Core Animation's layout
         defer { node.settleAlone() }
         node.applyBoxLayer()
@@ -529,6 +531,7 @@ extension NodeView {
            vibrancyView == nil, flightLook == nil,
            layer.backgroundColor == nil, layer.borderWidth == 0, layer.cornerRadius == 0 {
             boxDrawn = false
+            hasBoxPaint = false
             boxResizeDisplay = false
             if style["mask_image"] != nil || clipPath != nil || materialView != nil || hasBoxFilter || ownMask != nil || BoxMaskState.existing(self) != nil {
                 syncEllipticalClip()
@@ -626,7 +629,8 @@ extension NodeView {
         // content painted there, or it covers the image or text.
         let paintsContent = (kind == "image" && !hasSymbol && raster != nil) || (isParagraph && !canRasterText)
             || (Capture.drawsCanvases && kind == "canvas") || (Capture.capturing && Capture.web[id] != nil)
-        boxDrawn = !away && ((shapedRadii && paintsContent) || patterned || !((oneBorder || edges) && (oneRadius || shapedRadii) && (shape == nil || continuous)) || gradientDraws || backgroundClip != "border-box") && (fill != nil || gradient || anyBorder)
+        hasBoxPaint = fill != nil || gradient || anyBorder
+        boxDrawn = !away && ((shapedRadii && paintsContent) || patterned || !((oneBorder || edges) && (oneRadius || shapedRadii) && (shape == nil || continuous)) || gradientDraws || backgroundClip != "border-box") && hasBoxPaint
         let onLayer = !boxDrawn
         var cornerRadius = onLayer && oneRadius && !shapedRadii && (shape == nil || continuous) ? radius : 0
         // The design's Field under a field's own bezel: on the bezel's corners.
@@ -668,9 +672,13 @@ extension NodeView {
             if picture?.backgroundColor != nil { picture?.backgroundColor = nil }
             #if os(iOS)
             lent.frame = paintBox
-            lent.path = (LiftTarget.rounded(self) ?? UIBezierPath(rect: lent.bounds)).cgPath
+            // In the shape the box draws, Core Animation's where it draws the corners, as a `painted` lift's outline
+            // reads it; a pull-down's stand-in cuts it to its own
+            let local = CGRect(origin: .zero, size: paintBox.size)
+            lent.path = cornerRadius > 0 ? LiftTarget.coreAnimationOutline(local, radius: cornerRadius, corners: corners, curve: curve) : roundedPath(in: local).cgPath
             #endif
-            if lent.fillColor != plainFill { lent.fillColor = plainFill }
+            // Whatever its radii, since the lent layer draws the box's own shape
+            if lent.fillColor != bg { lent.fillColor = bg }
         } else if let picture {
             // Mirrored past the border box (LLP 1123 D13): the fill is the picture's, which the extension mirrors
             if layer.backgroundColor != nil { layer.backgroundColor = nil }

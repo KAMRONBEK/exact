@@ -168,21 +168,43 @@ export function controlEvent(el, kind, on, dispatch) {
       settleValue(el, true);
     });
   }
-  on("input", (e) => {
+  emojiInput(el, on, value => dispatch(23, value), e => {
     const value = el.value;
-    if (el.getAttribute("emojiPicker") === "true") {
-      if (e.isComposing) {
-        return;
-      }
-      el.value = "";
-      const clusters = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(value)];
-      if (clusters.length !== 1 || !(/\p{Emoji_Presentation}/u.test(value) || /[\uFE0F\u20E3]/u.test(value) && /\p{Emoji}/u.test(value))) {
-        return;
-      }
-      return void dispatch(23, value);
-    }
     dispatch(sourceField(el) ? 54 : 23, sourceField(el) ? inputPayload(el, e) : value);
     settleValue(el, true);
+  });
+}
+// LLP 1008 §9: a picker emits a single emoji cluster, never ordinary typing
+// or the keyboard's search text. Check the binding again on every edit.
+export function emojiInput(el, on, pick, edit) {
+  if (!isInput(el) && !isTextArea(el)) return on("input", edit);
+  const enabled = () => el.getAttribute("emojiPicker") === "true";
+  let segmenter, marked = false, committed;
+  const take = ended => {
+    const value = el.value;
+    el.value = "";
+    if (!(/\p{Emoji_Presentation}/u.test(value) || /[\uFE0F\u20E3]/u.test(value) && /\p{Emoji}/u.test(value))) return;
+    segmenter ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
+    if (segmenter.segment(value).containing(0)?.segment !== value) return;
+    if (ended) committed = value;
+    pick(value);
+  };
+  // Chromium's committing input is still marked. Firefox and WebKit can
+  // follow the end with the same edit, sometimes deleting the draft first.
+  on("compositionend", e => {
+    if (!marked) return;
+    marked = false;
+    if (enabled() && e.data && el.value === e.data) take(true);
+  });
+  return on("input", e => {
+    const previous = committed;
+    if (e.inputType !== "deleteCompositionText") committed = undefined;
+    marked = false;
+    if (!enabled()) return edit(e);
+    if (e.isComposing) marked = true;
+    else if (previous === el.value && (e.inputType === "insertCompositionText" || e.inputType === "insertFromComposition")) {
+      el.value = "";
+    } else take(false);
   });
 }
 // Composition session events on plain text fields (LLP 1005): start at DOM compositionstart, end (capture,

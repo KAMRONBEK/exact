@@ -119,9 +119,9 @@ pub mod role {
     pub const TERM: i32 = 26;
     /// A `dd`: ARIA's `definition`.
     pub const DEFINITION: i32 = 27;
-    /// An open `select`'s menu: ARIA's `listbox`, under its dropdown.
+    /// A `listbox`, including an open `select`'s menu.
     pub const LIST_BOX: i32 = 28;
-    /// A row of an open `select`'s menu: ARIA's `option`.
+    /// An `option` in a listbox.
     pub const OPTION: i32 = 29;
     /// A drawn `spinbutton`: a number a person steps up and down.
     pub const SPIN_BUTTON: i32 = 30;
@@ -1267,7 +1267,18 @@ impl<D: DataSource> Presenter<D> {
         };
         match (action, node.role) {
             (act::CLICK, role::UP) => self.system_back(now_ms),
-            (act::CLICK, role::OPTION) => self.access_choose(node.view),
+            // An authored role="option" takes its own press. Only an HTML option
+            // chooses a value in a select menu.
+            (act::CLICK, role::OPTION)
+                if self
+                    .host
+                    .kernel()
+                    .node(node.view)
+                    .as_ref()
+                    .is_some_and(exact_kernel::control::is_option) =>
+            {
+                self.access_choose(node.view)
+            }
             (act::FORWARD | act::BACKWARD, role::LIST_BOX) => {
                 self.access_menu_scroll(action == act::FORWARD)
             }

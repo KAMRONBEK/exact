@@ -409,34 +409,30 @@ final class DialogTopLayerIOSTests: XCTestCase {
         XCTAssertNil(ask.superview)
     }
 
-    /// D14's writer claims `DialogSheetController.scroller` in both the
-    /// sheet branch (including native `additionalSafeAreaInsets` and a large title)
-    /// and the top-layer branch (including keyboard `covered > 0` -> `0` transitions), with zero
-    /// foreign inset writes.
-    func testBothDialogBranchesUseD14Writer() throws {
+    /// UIKit insets a native dialog sheet. D14's writer applies keyboard clearance to a top-layer dialog.
+    func testNativeDialogSheetsUseUIKitInsetsAndTopLayerDialogsUseTheWriter() throws {
         guard let scene else { throw missing("scene", "a presentation completes only in a scene's window") }
         #if EXACT_INSPECT
         ScrollInsetsIOS.foreignWrites.removeAll()
         #endif
         let session = try boot(scene), p = session.presenter
 
-        // 1. Sheet branch with `additionalSafeAreaInsets` beyond the device band.
         p.dialogCommand("showModal", "responsive")
         spin { !p.menus.inTransition }
         let sheet = try XCTUnwrap(window?.rootViewController?.presentedViewController as? DialogSheetController)
         XCTAssertFalse(sheet.topLayer)
-        sheet.additionalSafeAreaInsets = UIEdgeInsets(top: 64, left: 0, bottom: 20, right: 0)
+        sheet.additionalSafeAreaInsets = UIEdgeInsets(top: 64, left: 24, bottom: 20, right: 0)
         sheet.view.setNeedsLayout()
         sheet.view.layoutIfNeeded()
-        XCTAssertTrue(sheet.scroller.writtenWhole, "sheet scroller claimed by D14 writer")
+        XCTAssertFalse(sheet.scroller.writtenWhole)
         XCTAssertEqual(sheet.scroller.contentInsetAdjustmentBehavior, .always)
         XCTAssertTrue(sheet.scroller.automaticallyAdjustsScrollIndicatorInsets)
-        XCTAssertEqual(sheet.scroller.adjustedContentInset.top, sheet.view.safeAreaInsets.top, accuracy: 0.5)
-        XCTAssertEqual(sheet.scroller.adjustedContentInset.bottom, sheet.view.safeAreaInsets.bottom, accuracy: 0.5)
+        XCTAssertEqual(sheet.scroller.contentInset, .zero)
+        XCTAssertGreaterThanOrEqual(sheet.scroller.adjustedContentInset.left, 24)
+        XCTAssertEqual(sheet.scroller.adjustedContentInset, sheet.view.safeAreaInsets)
         XCTAssertEqual(sheet.scroller.verticalScrollIndicatorInsets, .zero)
         XCTAssertEqual(sheet.scroller.horizontalScrollIndicatorInsets, .zero)
 
-        // 2. Top-layer branch: keyboard `covered > 0` -> `0` transitions driven through D14's writer.
         p.dialogCommand("showModal", "painted-point")
         spin { !p.menus.inTransition }
         let top = try XCTUnwrap(sheet.presentedViewController as? DialogSheetController)
@@ -466,7 +462,7 @@ final class DialogTopLayerIOSTests: XCTestCase {
         XCTAssertEqual(top.scroller.verticalScrollIndicatorInsets.bottom, 0, accuracy: 0.5)
         XCTAssertEqual(top.scroller.horizontalScrollIndicatorInsets.bottom, 0, accuracy: 0.5)
 
-        // 3. UIKit owns a barred sheet's indicators even with a large title and extra safe area
+        // UIKit also owns the inset when the sheet has a large title and extra safe area
         p.dialogCommand("close", "painted-point")
         spin { sheet.presentedViewController == nil && !p.menus.inTransition }
         p.dialogCommand("close", "responsive")
@@ -494,11 +490,13 @@ final class DialogTopLayerIOSTests: XCTestCase {
         nav.view.layoutIfNeeded()
         barred.view.setNeedsLayout()
         barred.view.layoutIfNeeded()
-        XCTAssertTrue(barred.scroller.writtenWhole)
+        XCTAssertFalse(barred.scroller.writtenWhole)
+        XCTAssertEqual(barred.scroller.contentInset, .zero)
+        XCTAssertEqual(barred.scroller.adjustedContentInset.top, barred.view.safeAreaInsets.top, accuracy: 0.5)
         XCTAssertTrue(barred.scroller.automaticallyAdjustsScrollIndicatorInsets)
         XCTAssertEqual(barred.scroller.verticalScrollIndicatorInsets, .zero)
         #if EXACT_INSPECT
-        XCTAssertEqual(ScrollInsetsIOS.foreignWrites, [], "no writer outside D14 touched the dialog scrollers")
+        XCTAssertEqual(ScrollInsetsIOS.foreignWrites, [], "D14's claim is respected")
         #endif
     }
 

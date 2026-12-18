@@ -1010,7 +1010,7 @@ export async function open({
     close: carrier.close,
     async rotate(orientation) {
       if (!simulatorOrientation(orientation)) throw new MalformedOperation('rotate takes portrait, portraitUpsideDown, landscapeLeft or landscapeRight');
-      if (!carrier.rotate) throw new Error('rotate needs agent ios on an iOS simulator');
+      if (!carrier.rotate) throw new Error('rotate needs an iOS simulator or the Android APK');
       if (s.held) throw new Error(`a drag's finger is down (${s.held}): only reads and the clock until it lifts`);
       return carrier.rotate(orientation, result => s.landed({ ...result, carrier: host }));
     },
@@ -1033,7 +1033,7 @@ export async function open({
     },
     background(ms) {
       if (!Number.isInteger(ms) || ms < 0 || ms > 2147483647) throw new MalformedOperation('background takes a whole number of milliseconds from 0 through 2147483647');
-      if (!carrier.background) throw new Error('background needs the iOS simulator or a connected iPhone');
+      if (!carrier.background) throw new Error('background needs iOS or the Android APK');
       return carrier.background(ms);
     },
     springboard: carrier.springboard,

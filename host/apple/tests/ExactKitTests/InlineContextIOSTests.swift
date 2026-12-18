@@ -159,8 +159,9 @@ final class InlineContextIOSTests: XCTestCase {
         node.openContext(gesture)
         XCTAssertEqual(heard, [2])
         let tag = try XCTUnwrap(node.inlineRects(try XCTUnwrap(p.inlineText(10))).first)
-        _ = try XCTUnwrap(p.menus.context.contextMenuInteraction(interaction, configurationForMenuAtLocation: CGPoint(x: tag.midX, y: tag.midY)))
-        _ = p.menus.context.menu(try XCTUnwrap(p.menus.context.open))
+        // UIKit holds the configuration from the press until its menu ends; one it lets go unshown ends its record (`trackConfiguration`)
+        let pressing = try XCTUnwrap(p.menus.context.contextMenuInteraction(interaction, configurationForMenuAtLocation: CGPoint(x: tag.midX, y: tag.midY)))
+        try withExtendedLifetime(pressing) { _ = p.menus.context.menu(try XCTUnwrap(p.menus.context.open)) }
         XCTAssertEqual(heard, [2, 10])
     }
 
@@ -247,6 +248,8 @@ final class InlineContextIOSTests: XCTestCase {
         let preview = try XCTUnwrap(p.menus.context.contextMenuInteraction(interaction, configuration: config, highlightPreviewForItemWithIdentifier: config.identifier))
         let (outline, area) = textLines(rects, in: node)
         XCTAssertTrue(preview.view === landed, "the picture the finger landed on")
+        let paragraphInk = try XCTUnwrap(node.textRasterLayer)
+        XCTAssertNotNil(paragraphInk.mask, "the run cut out of its paragraph while its picture is lifted")
         XCTAssertEqual(preview.parameters.visiblePath?.cgPath, outline.cgPath, "outlined as UIKit outlines text lines, with its padding")
         XCTAssertEqual(preview.view.bounds.size, area.size, "a picture of the run's area: UIKit would hide all of a paragraph it lifted")
         XCTAssertEqual((preview.view.layer.mask as? CAShapeLayer)?.path, preview.parameters.visiblePath?.cgPath, "the picture cut to its outline")
@@ -282,6 +285,7 @@ final class InlineContextIOSTests: XCTestCase {
         XCTAssertEqual(pixel(home, at: CGPoint(x: area.width / 2, y: 4)).last, 0, "it lands without its padding, which would cover the text beside the run")
         animator.completions.forEach { $0() }
         XCTAssertNil(returned.view.superview, "off the screen once the menu has ended")
+        XCTAssertNil(paragraphInk.mask, "the menu removes its cutout")
     }
 
     /// Another paragraph's words under the run, which their layer draws
@@ -297,19 +301,36 @@ final class InlineContextIOSTests: XCTestCase {
             ["op": "frame", "id": 5, "x": 20, "y": 100, "w": 300, "h": 30],
         ]))
         let node = try XCTUnwrap(p.views[2]), under = try XCTUnwrap(p.views[5])
-        waitFor("both paragraphs are drawn") { ((under.textRasterLayer as? CoverageLayer)?.hasDisplayedCoverage == true || under.textRasterLayer?.contents != nil) && node.snapshotView(afterScreenUpdates: false) != nil }
+        waitFor("both paragraphs are drawn") { under.textRasterLayer?.contents != nil && node.snapshotView(afterScreenUpdates: false) != nil }
         let coverage = try XCTUnwrap((under.textRasterLayer as? CoverageLayer)?.coverage)
         let rects = node.inlineRects(try XCTUnwrap(p.inlineText(10)))
-        let preview = try lift(p, node, at: try XCTUnwrap(rects.first))
+        let rect = try XCTUnwrap(rects.first)
+        let interaction = try XCTUnwrap(node.interactions.compactMap { $0 as? UIContextMenuInteraction }.first)
+        let config = try XCTUnwrap(p.menus.context.contextMenuInteraction(interaction, configurationForMenuAtLocation: CGPoint(x: rect.midX, y: rect.midY)))
+        let preview = try XCTUnwrap(p.menus.context.contextMenuInteraction(interaction, configuration: config, highlightPreviewForItemWithIdentifier: config.identifier))
         XCTAssertFalse(preview.view.subviews.contains { $0.isScreens }, "no snapshot of the screen")
         func layers(_ layer: CALayer) -> [CALayer] { [layer] + (layer.sublayers ?? []).flatMap(layers) }
         XCTAssertTrue(layers(preview.view.layer).contains { layer in
             guard let contents = layer.contents, CFGetTypeID(contents as CFTypeRef) == CGImage.typeID else { return false }
-            return (contents as! CGImage).bitsPerPixel > 8
-        }, "the preview carries colorized pixels")
-        let store = coverage.mask as AnyObject
+            let image = contents as! CGImage
+            return image.bitsPerComponent == 16 && image.bitmapInfo.contains(.floatComponents)
+                && image.colorSpace?.name == CGColorSpace.extendedLinearSRGB
+        }, "the run's words painted in half float, extended linear sRGB")
+        let copies = layers(preview.view.layer).compactMap { $0 as? CoverageLayer }
+        XCTAssertTrue(copies.contains { $0.coverage === coverage }, "the words under the run drawn again from their coverage")
+        let store = try XCTUnwrap(under.textRasterLayer?.contents) as AnyObject
         XCTAssertFalse(layers(preview.view.layer).contains { ($0.contents as AnyObject?) === store }, "sharing no store")
         XCTAssertLessThan(difference(preview, over: rects, of: node), 8, "the run's words and the words under them as the window shows them")
+        // A mask that took the cutout's place, as when the ink parks and shows another paragraph, is not the menu's
+        let ink = try XCTUnwrap(node.textRasterLayer)
+        XCTAssertNotNil(ink.mask, "the run cut out of its paragraph")
+        let replacement = CALayer()
+        ink.mask = replacement
+        let animator = Animator()
+        p.menus.context.contextMenuInteraction(interaction, willEndFor: config, animator: animator)
+        animator.animations.forEach { $0() }
+        animator.completions.forEach { $0() }
+        XCTAssertTrue(ink.mask === replacement, "the menu removes only its own cutout")
     }
 
     /// A numeral roll under way under the run shows two numbers at once, which a copy of its layer cannot:
@@ -349,15 +370,16 @@ final class InlineContextIOSTests: XCTestCase {
         try XCTUnwrap(node.superview).layer.removeAllAnimations()
     }
 
-    /// A lifted run from a resizing paragraph takes its words from the
-    /// screen so the preview respects the travelling clip.
-    func testARunInAResizingParagraphTakesTheScreen() throws {
+    /// A lifted run takes both pictures from the screen during a dissolve.
+    func testARunInADissolvingParagraphTakesItsWordsFromTheScreen() throws {
         guard hostedWindowScene() != nil else { throw missing("scene", "the preview's picture and the window are drawn only in a scene's window") }
         let p = try presenter()
         defer { p.menus.reset(); window.isHidden = true }
         let node = try XCTUnwrap(p.views[2])
         waitFor("the paragraph is drawn") { node.textRasterSettled && node.shown == .showed }
-        try narrowForPreview(node, in: p)
+        let box = try narrowForPreview(node, in: p)
+        XCTAssertTrue(box.isClippingOrDissolving)
+        XCTAssertFalse(try XCTUnwrap(box.lines).masksToBounds)
         let rect = try XCTUnwrap(node.inlineRects(try XCTUnwrap(p.inlineText(10))).first)
         let preview = try lift(p, node, at: rect)
         XCTAssertFalse(try XCTUnwrap(preview.view.subviews.first).isScreens, "the padding can still use copies")
@@ -377,14 +399,18 @@ final class InlineContextIOSTests: XCTestCase {
         ]))
         let node = try XCTUnwrap(p.views[2]), under = try XCTUnwrap(p.views[5])
         waitFor("both paragraphs are drawn") { node.textRasterSettled && under.textRasterSettled && under.shown == .showed }
-        try narrowForPreview(under, in: p)
+        let box = try narrowForPreview(under, in: p)
+        box.showNewPixels(sameWords: false)
+        UIView.animate(withDuration: 1) { box.bounds.size.width = 12 }
+        CATransaction.flush()
+        waitFor("the travelling clip holds the old paint") { box.lines?.presentation()?.masksToBounds == true }
         let rect = try XCTUnwrap(node.inlineRects(try XCTUnwrap(p.inlineText(10))).first)
         let preview = try lift(p, node, at: rect)
         XCTAssertTrue(try XCTUnwrap(preview.view.subviews.first).isScreens)
     }
 
-    /// Stop the paragraph at a narrowing's clipped frame while a preview lifts.
-    private func narrowForPreview(_ node: NodeView, in p: Presenter) throws {
+    /// Stop the paragraph near the end of a narrowing while a preview lifts.
+    private func narrowForPreview(_ node: NodeView, in p: Presenter) throws -> TextBoxLayer {
         p.viewport.layer.speed = 0
         p.viewport.layer.timeOffset = CACurrentMediaTime()
         CATransaction.flush()
@@ -397,10 +423,7 @@ final class InlineContextIOSTests: XCTestCase {
         let resize = try XCTUnwrap(box.animation(forKey: "bounds.size"))
         p.viewport.layer.timeOffset = resize.beginTime + resize.duration * 0.97
         CATransaction.flush()
-        let clip = try XCTUnwrap(box.lines?.presentation())
-        let ink = try XCTUnwrap(node.textRasterLayer)
-        XCTAssertTrue(clip.masksToBounds)
-        XCTAssertLessThan(clip.frame.maxX, ink.frame.maxX)
+        return box
     }
 
     func testATranslucentParagraphsRunLiftsItsWordsTranslucent() throws {
@@ -926,8 +949,8 @@ final class InlineContextIOSTests: XCTestCase {
         var sample: [Substring] = []
         p.onClipboard = { _, kind, line in if kind == 10 { sample = line.split(separator: ",", omittingEmptySubsequences: false) } }
         let interaction = try XCTUnwrap(node.interactions.compactMap { $0 as? UIContextMenuInteraction }.first)
-        _ = try XCTUnwrap(p.menus.context.contextMenuInteraction(interaction, configurationForMenuAtLocation: point))
-        _ = p.menus.context.menu(try XCTUnwrap(p.menus.context.open))
+        let pressing = try XCTUnwrap(p.menus.context.contextMenuInteraction(interaction, configurationForMenuAtLocation: point))
+        try withExtendedLifetime(pressing) { _ = p.menus.context.menu(try XCTUnwrap(p.menus.context.open)) }
         XCTAssertEqual(sample.count, 11)
         guard sample.count == 11 else { return }
         XCTAssertEqual(sample[10], "false")

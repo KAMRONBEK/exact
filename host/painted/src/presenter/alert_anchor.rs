@@ -59,7 +59,7 @@ impl<D: DataSource> Presenter<D> {
     }
 
     /// Projected navigation or sheet-header bar box for `id` in page coordinates.
-    pub(super) fn bar_anchor_rect(&mut self, id: ViewId) -> Option<Rect4> {
+    pub(in crate::presenter) fn bar_anchor_rect(&mut self, id: ViewId) -> Option<Rect4> {
         let (x, y, w, h) = self.bar_box(id)?;
         let page = self.page_origin();
         Some((x - page.0, y - page.1, w, h))

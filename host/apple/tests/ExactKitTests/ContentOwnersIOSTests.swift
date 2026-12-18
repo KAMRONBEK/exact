@@ -464,6 +464,12 @@ final class ContentOwnersIOSTests: XCTestCase {
         return CGSize(width: width.doubleValue, height: height.doubleValue)
     }
 
+    /// The kernel receives UIKit sizes as Float, including fractions of a point on 3× displays.
+    private func contentSize(_ view: UIView) -> CGSize {
+        let size = view.bounds.inset(by: view.safeAreaInsets).size
+        return CGSize(width: CGFloat(Float(size.width)), height: CGFloat(Float(size.height)))
+    }
+
     /// Where the runner is told a presented `route` is shown, if it is.
     private func shown(_ session: ExactSession, _ route: NodeView) -> CGRect? {
         session.presenter.openTopLayerFrames.first { $0.0 == route.id }?.1
@@ -509,7 +515,7 @@ final class ContentOwnersIOSTests: XCTestCase {
         let p = session.presenter
         let home = try node(session, "route-home")
         let homeView = try XCTUnwrap(p.navigationHost.controllers[home.id]?.view)
-        XCTAssertEqual(laidOut(session, home.id), homeView.bounds.inset(by: homeView.safeAreaInsets).size)
+        XCTAssertEqual(laidOut(session, home.id), contentSize(homeView))
         XCTAssertEqual(placed(session, home), local(session, homeView), "the stack's root is placed where it is shown")
         XCTAssertNil(shown(session, home), "and keeps its place among its siblings")
         // Its parent's own transform is the runner's to apply, not the placement's
@@ -527,7 +533,7 @@ final class ContentOwnersIOSTests: XCTestCase {
         let detailView = try XCTUnwrap(p.navigationHost.controllers[detail.id]?.view)
         XCTAssertEqual(placed(session, detail), local(session, detailView))
         XCTAssertNil(shown(session, detail))
-        XCTAssertEqual(laidOut(session, detail.id), detailView.bounds.inset(by: detailView.safeAreaInsets).size)
+        XCTAssertEqual(laidOut(session, detail.id), contentSize(detailView))
         p.press(try node(session, "back").id)
         until("back on the stack's root") { p.navigationHost.activeRoute?.node === home && !p.navigationHost.transitioning }
         XCTAssertEqual(placed(session, home), local(session, homeView))
@@ -538,7 +544,7 @@ final class ContentOwnersIOSTests: XCTestCase {
         let controller = try mountSheet()
         let sheetView = try XCTUnwrap(p.navigationHost.controllers[sheet.id]?.view)
         until("the sheet's route takes its controller's content root") {
-            self.laidOut(session, sheet.id) == sheetView.bounds.inset(by: sheetView.safeAreaInsets).size
+            self.laidOut(session, sheet.id) == self.contentSize(sheetView)
         }
         XCTAssertEqual(shown(session, sheet), seen(session, sheetView), "the sheet's route is a top-layer box where it is shown")
         XCTAssertNil(placed(session, sheet), "with no placement")
@@ -645,7 +651,7 @@ final class ContentOwnersIOSTests: XCTestCase {
         let sheetView = try XCTUnwrap(p.navigationHost.controllers[sheet.id]?.view)
         XCTAssertEqual(sheetView.bounds.width, 653, "the sheet's route controller fills the sheet")
         until("the sheet's route takes the sheet's content root") {
-            self.laidOut(session, sheet.id) == sheetView.bounds.inset(by: sheetView.safeAreaInsets).size
+            self.laidOut(session, sheet.id) == self.contentSize(sheetView)
         }
         XCTAssertEqual(laidOut(session, try node(session, "sheet-body").id)?.width, 653, "its content takes the sheet's width")
         XCTAssertTrue(sheet.isDescendant(of: controller.view), "the sheet mounts its own route")
@@ -759,7 +765,7 @@ final class ContentOwnersIOSTests: XCTestCase {
         let controller = try mountSheet()
         let sheetView = try XCTUnwrap(p.navigationHost.controllers[sheet.id]?.view)
         until("the sheet's route takes the sheet's content root") {
-            self.laidOut(session, sheet.id) == sheetView.bounds.inset(by: sheetView.safeAreaInsets).size
+            self.laidOut(session, sheet.id) == self.contentSize(sheetView)
         }
         XCTAssertTrue(try XCTUnwrap(try node(session, "sheet-field-a").field).becomeFirstResponder())
         controller.view.setNeedsLayout()
@@ -805,12 +811,8 @@ final class ContentOwnersIOSTests: XCTestCase {
         let route = try node(session, routeID)
         let controller = try XCTUnwrap(p.navigationHost.controllers[route.id], file: file, line: line)
         let sheetView = try XCTUnwrap(controller.view, file: file, line: line)
-        // The route is laid out in its content root, the sheet less its safe area (LLP 1123 D3). Layout crosses the host
-        // ABI as f32; compare UIKit's bounds at that precision.
-        let root = { sheetView.bounds.inset(by: sheetView.safeAreaInsets).size }
-        until("the sheet's route takes its content root: kernel \(String(describing: self.laidOut(session, route.id))), UIKit \(root())") {
-            let size = CGSize(width: CGFloat(Float(root().width)), height: CGFloat(Float(root().height)))
-            return self.laidOut(session, route.id) == size
+        until("the sheet's route takes its content root: kernel \(String(describing: self.laidOut(session, route.id))), UIKit \(self.contentSize(sheetView))") {
+            self.laidOut(session, route.id) == self.contentSize(sheetView)
         }
         let form = try node(session, scroller), sv = try XCTUnwrap(form.scroll, file: file, line: line)
         XCTAssertTrue(controller.edgeScroll === form, "the scroller ends the route", file: file, line: line)

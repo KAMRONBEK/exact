@@ -68,6 +68,8 @@ export async function layoutExpectation(s, nodes, st) {
 }
 
 async function paintExpectation(s, st, file) {
+  if (st.op === 'expect-sample' && st.target === null)
+    return compareSample(s, st, 'screen', st.x, st.y);
   const nodes = (await s.tree()).nodes, node = targetNode(nodes, st.target);
   if (!node) return `no view carries testId "${st.target}"${unopenedHint(nodes)}`;
   if (node.unshown) return `testId "${st.target}" is in the tree, but ${node.unshown}`;
@@ -78,11 +80,15 @@ async function paintExpectation(s, st, file) {
   if (st.op === 'expect-screenshot') return compareBox(s, box, resolve(dirname(file), st.reference));
   if (!(st.x >= 0 && st.x < box.w && st.y >= 0 && st.y < box.h))
     return `sample (${st.x}, ${st.y}) is outside "${st.target}" (${box.w}×${box.h})`;
-  const sampled = await samplePoints(s, [[box.x + st.x, box.y + st.y]], true);
+  return compareSample(s, st, `"${st.target}"`, box.x + st.x, box.y + st.y);
+}
+
+async function compareSample(s, st, origin, x, y) {
+  const sampled = await samplePoints(s, [[x, y]], true);
   if (sampled.error) return sampled.error;
   const rgba = sampled.values?.[0];
   if (!['extended-linear-srgb', 'srgb'].includes(sampled.space) || rgba?.length !== 4 || !rgba.every(Number.isFinite))
-    return `the host returned no sRGB pixel for "${st.target}"`;
+    return `the host returned no sRGB pixel for ${origin}`;
   const bytes = rgba.map((v, i) => {
     if (i < 3 && sampled.space === 'extended-linear-srgb') v = v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055;
     return Math.round(Math.max(0, Math.min(1, v)) * 255);
@@ -91,7 +97,7 @@ async function paintExpectation(s, st, file) {
   if (expected.length === 3) expected.push(255);
   if (bytes.every((v, i) => Math.abs(v - expected[i]) <= st.tolerance)) return null;
   const actual = '#' + bytes.map(b => b.toString(16).padStart(2, '0')).join('');
-  return `"${st.target}" at (${st.x}, ${st.y}) is ${actual}, expected ${st.color} within ${st.tolerance} per channel`;
+  return `${origin} at (${st.x}, ${st.y}) is ${actual}, expected ${st.color} within ${st.tolerance} per channel`;
 }
 
 /** Touch mode for an iOS authored test: drags, swipes, and apps with Apple native views open XCTest (`drag`) before launch so native-view taps route through real touches without switching presentation mode (#2722). */

@@ -6,6 +6,9 @@ shape Display
   colorGamut: string
   dynamicRange: string
   keyboardHeight: number
+  width: number
+  height: number
+  devicePosture: string
 
 shape NativeFeatures
   reference: bool
@@ -142,6 +145,8 @@ component GalleryDemo
     toggleMoved: action
     toggleText: action
     pickLift: action
+  derive hasRangeBar = section != "hdr" and section != "menus" and section != "drag" and section != "safe-areas" and (host != "web" or section == "images" or section == "media") and (section != "media" or nativeFeatures.video)
+  derive unfoldedPortraitDuo = host == "ios" and dragDevice == "duo-open" and display.devicePosture == "continuous" and display.width < display.height
   view
     column navigationKey=navigationId navigationBar=(authoredHeader ? "none" : "auto") dynamic-range-limit=limit navigationScroll=`gallery-${section}` position="absolute" inset=0 display="flex" flex-direction="column"
       // On the web the header is written as the list's "UI Gallery" header is, its padding and its title's type unsaid,
@@ -157,21 +162,19 @@ component GalleryDemo
           text sectionTitle(section) role="heading" aria-level=1 font-size=22 font-weight=600
         if sectionTitle(section) != "" and not authoredHeader
           text sectionTitle(section) role="heading" aria-level=1
-      if section != "hdr" and section != "menus" and section != "drag" and section != "safe-areas" and (host != "web" or section == "images" or section == "media") and (section != "media" or nativeFeatures.video)
+      if hasRangeBar
         // Keep it as tall as the list column's inline navigation bar at least, while the split is expanded, so
         // both columns' headers end level once scrolled and the page's bar hides (the Duo, iOS 27.1); a wrapped
         // label or a larger text size makes it taller.
         column id="range-bar" hatch="sticky-limit" -exact-safe-area-bar="top edge-effect" position="relative" z-index=1 flex-shrink=0 box-sizing="border-box" min-height=sidebarBarHeight justify-content="center" padding-top=8 padding-bottom=12 padding-left="calc(var(--exact-safe-area-inset-left) + 16px)" padding-right="calc(var(--exact-safe-area-inset-right) + 16px)" testId=`range-bar-${section}`
           column testId=`range-card-${section}`
             LimitControl(section=section, limit=limit, choose=choose)
-      // Name the hard scroll edge effect at the top, which UIKit's automatic style draws under the range bar
-      // and which, unlike that style, holds while the range control's selection slides (iOS 27). The other
-      // edges keep UIKit's automatic style: hard at the bottom, with no bar there, is an opaque band over the
-      // home indicator.
+      // Keep the top effect during range selection. On the unfolded Duo in portrait, UIKit's hard effect can blur
+      // the large title as it returns, so the range bar uses UIKit's automatic style there.
       if section == "safe-areas"
         SafeAreasIndex(host=os, open=openSafe)
       if section != "safe-areas"
-        scroll id=`gallery-${section}` testId="gallery" position="relative" z-index=0 flex=1 min-height=0 width="100%" overflow-x="hidden" overflow-y="scroll" -exact-scroll-edge-effect-style="top hard" box-sizing="border-box" padding-left="var(--exact-safe-area-inset-left)" padding-right="var(--exact-safe-area-inset-right)"
+        scroll id=`gallery-${section}` testId="gallery" position="relative" z-index=0 flex=1 min-height=0 width="100%" overflow-x="hidden" overflow-y="scroll" -exact-scroll-edge-effect-style=(hasRangeBar and unfoldedPortraitDuo ? "top automatic" : "top hard") box-sizing="border-box" padding-left="var(--exact-safe-area-inset-left)" padding-right="var(--exact-safe-area-inset-right)"
           column class=Page padding-top=12 padding-bottom="calc(var(--exact-safe-area-inset-bottom) + 12px)" testId=`page-${section}`
             if section == "typography"
               text "Sizes, weights, scripts, decorations and changing text." font="-exact-subheadline" color="-exact-secondary-label" padding-bottom=8 testId=`intro-${section}`

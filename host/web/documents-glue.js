@@ -300,7 +300,7 @@ const STAT_DIR = { size: 0, isFile: false, isDirectory: true, modifiedMs: 0 };
  * refused (a native desktop answers `realpath`), and `copyFile` refused
  * except into an app file (`copyFile` below). A Rust source reaches it through storage-request.js, a
  * TypeScript one through `files`. */
-async function operate(op, path, bytes, scope, expect = null, range = null) {
+async function operate(op, path, bytes, scope, expect = null, range = null, readLimit = Infinity) {
   const spec = op === 'readRange' ? parseReadRange(range?.position, range?.length, expect != null ? { expect } : undefined) : null;
   if (op === 'copyFile') throw failure('fs.copyFile copies a document only into an app:/ path');
   if (op === 'rename') throw failure('fs.rename is not available on a document; read its bytes and write them');
@@ -322,7 +322,9 @@ async function operate(op, path, bytes, scope, expect = null, range = null) {
       case 'readFile': {
         const h = await entry(found);
         if (h.kind === 'directory') throw failure(`fs.readFile ${path}: it is a folder`, 'EISDIR');
-        return await (await h.getFile()).arrayBuffer();
+        const file = await h.getFile();
+        if (file.size > readLimit) throw failure(RESULT_LIMIT);
+        return await file.arrayBuffer();
       }
       case 'readRange': {
         const h = await entry(found);
@@ -358,6 +360,7 @@ async function operate(op, path, bytes, scope, expect = null, range = null) {
           if (now.lastModified !== expect.modifiedMs || now.size !== expect.size) throw failure(`document ECHANGED: ${path} changed on disk since it was read`, 'ECHANGED');
         }
         const h = found.entry ?? await found.folder.getFileHandle(found.name, { create: true });
+        if (h[commit]) return h[commit](bytes, op === 'appendFile');
         const w = await h.createWritable({ keepExistingData: op === 'appendFile' });
         try {
           if (op === 'appendFile') await w.seek((await h.getFile()).size);
@@ -411,14 +414,22 @@ async function documentFile(op, from) {
   } catch (e) { throw failed(op, from, e, true); }
 }
 
-function base64(bytes) { let text = ''; for (let i = 0; i < bytes.length; i += 16384) text += String.fromCharCode(...bytes.subarray(i, i + 16384)); return btoa(text); }
+/** A Rust read must fit the reply envelope before we encode it. */
+export function readReply(buffer) {
+  if (buffer.byteLength > READ_BYTES) throw failure(RESULT_LIMIT);
+  const bytes = new Uint8Array(buffer);
+  if (bytes.toBase64) return { base64: bytes.toBase64() };
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 16384) text += String.fromCharCode(...bytes.subarray(i, i + 16384));
+  return { base64: btoa(text) };
+}
 
 /** A storage request's operation (storage-request.js, a Rust source's). */
 async function run(op, args, bytes, scope) {
   const name = op.replace(/^fs\./, '');
   const range = name === 'readRange' ? { position: args.position, length: args.length } : null;
-  const value = await operate(name, args.path, bytes, scope, args.expect ?? null, range);
-  return value instanceof ArrayBuffer ? { base64: base64(new Uint8Array(value)) } : value;
+  const value = await operate(name, args.path, bytes, scope, args.expect ?? null, range, READ_BYTES);
+  return value instanceof ArrayBuffer ? readReply(value) : value;
 }
 
 /** `storage.fs` over documents for a TypeScript source under `scope`:
@@ -464,15 +475,19 @@ async function observe(path, recursive, scope, changed) {
 // can't be removed (InvalidModificationError). A file's `lastModified` changes
 // only when a write closes, later than the one it replaces, so a write that
 // expects what was read (`ECHANGED`) compares with something stable.
-function memoryFile(name, data = new Uint8Array()) {
-  let modified = Date.now(), snapshot = new File([data], name, { lastModified: modified });
+const commit = Symbol();
+function memoryFile(name, data = new Uint8Array(), download = false) {
+  let snapshot = new File([data], name, { lastModified: Date.now() });
   return { kind: 'file', name, async getFile() { return snapshot; },
-    async createWritable({ keepExistingData = false } = {}) {
-      let at = 0, next = keepExistingData ? new Uint8Array(await snapshot.arrayBuffer()) : new Uint8Array();
-      return { async seek(n) { at = n; }, async write(d) {
-        const b = new Uint8Array(await new Blob([d]).arrayBuffer()), out = new Uint8Array(Math.max(next.length, at + b.length));
-        out.set(next); out.set(b, at); next = out; at += b.length;
-      }, async close() { modified = Math.max(Date.now(), modified + 1); snapshot = new File([next], name, { lastModified: modified }); }, async abort() { next = new Uint8Array(); } };
+    [commit](bytes, append) {
+      const lastModified = Math.max(Date.now(), snapshot.lastModified + 1);
+      snapshot = new File(append ? [snapshot, bytes] : [bytes], name, { lastModified });
+      if (download) {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(snapshot); a.download = name; a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+      }
+      return null;
     },
     async queryPermission() { return 'granted'; } };
 }
@@ -501,16 +516,6 @@ function memoryFolder(name, files) {
     },
     async *entries() { for (const e of [...children]) yield e; },
     async queryPermission() { return 'granted'; } };
-}
-// A save where the browser has no picker (D2's "else D3's download"): a
-// handle whose every write, once closed, downloads under its name.
-function downloadFile(name) {
-  const file = memoryFile(name), writable = file.createWritable;
-  file.createWritable = async (options) => {
-    const w = await writable(options);
-    return { ...w, async close() { await w.close(); const a = document.createElement('a'); a.href = URL.createObjectURL(await file.getFile()); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60_000); } };
-  };
-  return file;
 }
 const bytesOf = (b64) => { const raw = atob(b64 ?? ''), out = new Uint8Array(raw.length); for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i); return out; };
 // The driver's files and folders (`{ name, bytes }`, `{ name, files: [{ path, bytes }] }`) as handles.
@@ -1257,7 +1262,7 @@ globalThis.exact.documents = {
       async show(r, name) {
         const dispatch = since();
         if (!r.present) return dispatch(r.view, 27, '');
-        if (name === 'showSaveFilePicker' && typeof globalThis.showSaveFilePicker !== 'function') return chosen(dispatch, r.view, name, [downloadFile(r.suggestedName)]);
+        if (name === 'showSaveFilePicker' && typeof globalThis.showSaveFilePicker !== 'function') return chosen(dispatch, r.view, name, [memoryFile(r.suggestedName, undefined, true)]);
         const options = name === 'showSaveFilePicker' ? { suggestedName: r.suggestedName } : name === 'showOpenFilePicker' ? { multiple: r.multiple } : {};
         try {
           // Only the declared types, with no "All files" choice beside them, as the other hosts offer.

@@ -263,11 +263,15 @@ fn show_context_menu_request_dispatches_bare_contextmenu_without_pointer_state()
 fn aria_mixed_multiselectable_readonly_and_roledescription_reach_accesskit() {
     let mut p = window(
         r#"component App
+  state picked = false
+  action pick
+    picked = true
   view
     column padding="16px" gap="8px"
       button "Select all" role="checkbox" aria-checked="mixed" aria-readonly=true width=160 height=32
       column role="listbox" aria-label="Fruits" aria-multiselectable=true width=160 height=60
         text "Apple" role="option" aria-selected=true
+        button "Pear" role="option" aria-selected=picked press=pick height=24
       box role="slider" aria-label="Locked" aria-valuemin=0 aria-valuemax=100 aria-valuenow=40 aria-readonly=true width=160 height=20
       section aria-label="Intro" aria-roledescription="slide" width=160 height=40
         text "Hello"
@@ -291,6 +295,19 @@ fn aria_mixed_multiselectable_readonly_and_roledescription_reach_accesskit() {
     let lb = find("Fruits");
     assert_eq!(lb.role(), ::accesskit::Role::ListBox);
     assert!(lb.is_multiselectable());
+    let apple = find("Apple");
+    assert_eq!(apple.role(), Role::ListBoxOption);
+    assert_eq!(apple.is_selected(), Some(true));
+    assert!(!apple.supports_action(Action::Click));
+    let pear = find("Pear");
+    assert_eq!(pear.role(), Role::ListBoxOption);
+    assert_eq!(pear.position_in_set(), Some(1));
+    assert_eq!(pear.is_selected(), Some(false));
+    assert_eq!(lb.size_of_set(), Some(2));
+    let id = lb.children()[1];
+    tree.action(&mut p, request(Action::Click, id, None), 40.);
+    update(&mut tree, &mut p).unwrap();
+    assert_eq!(tree.nodes[&id].is_selected(), Some(true));
 
     let slider = find("Locked");
     assert!(slider.is_read_only());
@@ -383,6 +400,8 @@ fn authored_set_positions_and_table_row_numbers_reach_accesskit() {
     let (_, stream) = find("Stream");
     assert_eq!(stream.size_of_set(), None);
     let (_, item7) = find("Item 7");
+    assert_eq!(item7.role(), Role::ListBoxOption);
+    assert_eq!(item7.is_selected(), None);
     assert_eq!(item7.position_in_set(), Some(6));
     assert_eq!(item7.size_of_set(), None);
 }

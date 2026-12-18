@@ -10,6 +10,8 @@
 
 use crate::tags::AttrTarget;
 use exact_kernel::StyleId;
+use std::collections::HashMap;
+use std::sync::LazyLock;
 
 /// `(name, provenance, what it lowers to)`.
 #[rustfmt::skip]
@@ -437,10 +439,9 @@ pub(crate) fn press_refusal(rows: &[StyleId], n: f64, name: &str) -> Option<Stri
 
 /// The target of a style attribute, if `name` is one.
 pub fn lookup(name: &str) -> Option<AttrTarget> {
-    STYLE_NAMES
-        .iter()
-        .find(|(n, ..)| *n == name)
-        .map(|(.., t)| t.clone())
+    static TARGETS: LazyLock<HashMap<&str, &AttrTarget>> =
+        LazyLock::new(|| STYLE_NAMES.iter().map(|(name, _, t)| (*name, t)).collect());
+    TARGETS.get(name).copied().cloned()
 }
 
 /// The old spellings an author may still write inside a value, each with

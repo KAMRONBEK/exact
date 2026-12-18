@@ -150,6 +150,12 @@ extension OwnerBlocks {
         }
         for (route, view, block, shown, presented) in routes() {
             let id = route.node.id
+            let hostBlock: HostBlock
+            #if os(iOS)
+            hostBlock = (presented ? presenter.modals.popoverBlock(for: id, size: block.size) : nil) ?? .size(block.size)
+            #else
+            hostBlock = .size(block.size)
+            #endif
             guard shown else {
                 if let held = told[id] {
                     out.now[id] = held
@@ -158,7 +164,7 @@ extension OwnerBlocks {
                     // A retained controller may rejoin below the top after
                     // leaving the stack. Its loaded bounds still own its
                     // content; no placement is claimed while it is offscreen.
-                    out.now[id] = (.size(block.size), nil)
+                    out.now[id] = (hostBlock, nil)
                 }
                 continue
             }
@@ -184,7 +190,7 @@ extension OwnerBlocks {
             }
             if !presented, let insets = sideBars(for: route, in: view) { out.sideBars[id] = insets }
             #endif
-            out.now[id] = (.size(block.size), presented ? nil : placement(of: route, block: block, in: view))
+            out.now[id] = (hostBlock, presented ? nil : placement(of: route, block: block, in: view))
             if samplesOwners, presenter.navigation.holdsOwnerSample(for: route) {
                 if let prev = toldUpdates[id] { out.sampled[id] = prev }
             } else {

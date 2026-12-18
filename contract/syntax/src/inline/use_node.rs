@@ -2,6 +2,7 @@
 
 use super::*;
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 
 /// The component's names that a read takes as a value: its states, derives,
 /// resources, mutations, and props and injects that are not actions.
@@ -44,9 +45,9 @@ fn refuse_recursion(ctx: &mut Ctx<'_>, name: &str, at: usize, span: crate::Span)
 }
 
 /// A component use, ready to inline: what [`prepare_use`] made of it.
-struct Prepared {
+struct Prepared<'a> {
     /// The callee's view, renamed apart for this use.
-    view: Vec<Node>,
+    view: Cow<'a, [Node]>,
     /// What the callee's names read at this use.
     subst: BTreeMap<String, Expr>,
     value_only: BTreeSet<String>,
@@ -96,7 +97,11 @@ pub(super) fn inline_use(
 /// Check a use, lift the callee's declarations into the root, and rename
 /// its view apart: `None` when the use is refused.
 #[inline(never)]
-fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> Option<Prepared> {
+fn prepare_use<'a>(
+    node: &Node,
+    subst: &mut Subst<'_, Expr>,
+    ctx: &mut Ctx<'a>,
+) -> Option<Prepared<'a>> {
     let Node::Use {
         name,
         args,
@@ -127,8 +132,8 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
     }
     // Renaming walks the child's authored tree while the caller's inline
     // frames remain live. Refuse an over-deep expansion before that walk.
-    if let Some(depth) = exceeded_site_depth(&c.view, ctx.file, ctx.discarded_slots, ctx.site_depth)
-    {
+    let (depth, rename) = inspect_view(&c.view, ctx.file, ctx.discarded_slots, ctx.site_depth);
+    if depth > crate::MAX_SITE_DEPTH {
         ctx.refuse(
             "syntax-inline-depth",
             format!(
@@ -397,17 +402,30 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
             (target, held, binding.map_or(value.span(), |a| a.span)),
         );
     }
-    // Resolve derives in the child's own scope before substituting
-    // parent expressions for props. That distinction is what
-    // keeps a parent `a` passed through a prop from being mistaken
-    // for the child's derive `a`.
-    // A resolved derive reads no other derive by name, so every
-    // one is substituted against the same props, states and actions.
+    // Resolve in the child's scope once. Each use substitutes its own
+    // props afterwards, so a parent name cannot bind a child derive.
     let records = ctx.records;
-    let derives = resolved_derives(c).unwrap_or_else(|e| {
-        ctx.errors.push(e);
-        c.derives.iter().map(|d| (d, absent(d.span))).collect()
-    });
+    let refused;
+    let derives: &[_] = if c.derives.is_empty() {
+        &[]
+    } else {
+        match ctx
+            .child_derives
+            .entry(&c.name)
+            .or_insert_with(|| resolved_derives(c))
+        {
+            Ok(list) => list,
+            Err(e) => {
+                ctx.errors.push(e.clone());
+                refused = c
+                    .derives
+                    .iter()
+                    .map(|d| (d, absent(d.span)))
+                    .collect::<Vec<_>>();
+                &refused
+            }
+        }
+    };
     // Lift action bodies first so each action captures only the props and
     // curried action args it (or a callee) reads.
     let (component_names, action_resolved) = {
@@ -448,23 +466,31 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
         }
         (action_subst, resolved)
     };
+    // Substitution restores its binders after each body. Share the component
+    // scope and its free names unless a parameter hides a component name.
+    let mut shared = Subst::new(&component_names, records)
+        .with_value_only(&value_names)
+        .into_calls(&component_names);
     let raw_bodies: Vec<Vec<Stmt>> = c
         .actions
         .iter()
         .map(|a| {
-            // An action's declared parameters are still the
-            // innermost binders and shadow same-named captures.
-            let mut action_subst = component_names.clone();
-            for param in &a.params {
-                action_subst.remove(&param.name);
-            }
-            let body = subst_stmts(
-                &a.body,
-                &mut Subst::new(&action_subst, records)
+            let body = if a
+                .params
+                .iter()
+                .any(|p| component_names.contains_key(&p.name))
+            {
+                let mut local = component_names.clone();
+                for param in &a.params {
+                    local.remove(&param.name);
+                }
+                let mut scoped = Subst::new(&local, records)
                     .with_value_only(&value_names)
-                    .into_calls(&component_names),
-                &names,
-            );
+                    .into_calls(&component_names);
+                subst_stmts(&a.body, &mut scoped, &names)
+            } else {
+                subst_stmts(&a.body, &mut shared, &names)
+            };
             call_marked(body, &called)
         })
         .collect();
@@ -502,7 +528,13 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
         .chain(&c.injects)
         .filter(|p| !p.ty.as_ref().is_some_and(is_action))
         .filter(|p| computed(&child_subst[&p.name]))
-        .filter(|p| !reads_clock(&child_subst[&p.name], ctx.file, &mut BTreeSet::new()))
+        .filter(|p| {
+            let readers = ctx.clock_readers.get_or_init(|| clock_readers(ctx.file));
+            !child_subst[&p.name]
+                .walk()
+                .filter_map(reader)
+                .any(|r| readers.contains(&r))
+        })
         .map(|p| p.name.clone())
         .collect();
     let resolved: Vec<Expr> = {
@@ -693,11 +725,9 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
     // The fill is the use site's: inlined in this scope, at each
     // `children` node of the child's view that renders it.
     let fill = (c.slot && !ctx.discarded_slots.contains(name)).then(|| {
-        let mut provides = ctx.provides.clone();
         let nodes = if c.exposes.is_empty() {
             children.clone()
         } else {
-            provides.extend(substitute_providers(name, true, &c.exposes, &mut child));
             rename_nodes(
                 children,
                 &BTreeMap::new(),
@@ -710,7 +740,8 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
             nodes,
             subst: subst.map().clone(),
             value_only: subst.value_only.clone(),
-            provides,
+            caller_depth: ctx.provides.len(),
+            exposes: substitute_providers(name, true, &c.exposes, &mut child),
             outer: ctx.fill.clone(),
             instance: ctx.instance,
             group: if c.exposes.is_empty() {
@@ -721,18 +752,25 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
             path: ctx.path.clone(),
         })
     });
-    // Rename only the view: declarations were lifted above.
-    let mut renamed = rename_nodes(
-        &c.view,
-        &BTreeMap::new(),
-        n,
-        ctx.discarded_slots,
-        &mut ctx.source_keys,
-    );
-    share_instance_props(c, &mut renamed, &shared_props, ctx);
+    // Inlining reads the authored tree directly unless it must rename a binder,
+    // drop a slot fill or rewrite a repeated prop.
+    let mut view = if rename {
+        Cow::Owned(rename_nodes(
+            &c.view,
+            &BTreeMap::new(),
+            n,
+            ctx.discarded_slots,
+            &mut ctx.source_keys,
+        ))
+    } else {
+        Cow::Borrowed(c.view.as_slice())
+    };
+    if !shared_props.is_empty() {
+        share_instance_props(c, view.to_mut(), &shared_props, ctx);
+    }
     let provides = substitute_providers(name, false, &c.provides, &mut child);
     Some(Prepared {
-        view: renamed,
+        view,
         subst: child_subst,
         value_only: value_names,
         fill,
@@ -750,9 +788,6 @@ fn share_instance_props(
     shared: &BTreeSet<String>,
     ctx: &Ctx<'_>,
 ) {
-    if shared.is_empty() {
-        return;
-    }
     let actions = c
         .actions
         .iter()
@@ -778,28 +813,46 @@ fn computed(mut e: &Expr) -> bool {
     )
 }
 
-fn reads_clock(e: &Expr, file: &File, seen: &mut BTreeSet<String>) -> bool {
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Reader<'a> {
+    Call(&'a str),
+    Derive(&'a str),
+}
+
+fn reader(e: &Expr) -> Option<Reader<'_>> {
     match e {
-        Expr::Call(name, _, _) if name == "performanceNow" => return true,
-        Expr::Call(name, _, _) => {
-            if seen.insert(format!("fn:{name}")) {
-                if let Some(f) = file.fns.iter().find(|f| &f.name == name) {
-                    if reads_clock(&f.body, file, seen) {
-                        return true;
-                    }
-                }
-            }
-        }
-        Expr::Ident(name, _) if seen.insert(format!("derive:{name}")) => {
-            if let Some(d) = file.components[0].derives.iter().find(|d| &d.name == name) {
-                if reads_clock(&d.expr, file, seen) {
-                    return true;
-                }
-            }
-        }
-        _ => {}
+        Expr::Call(name, _, _) => Some(Reader::Call(name)),
+        Expr::Ident(name, _) => Some(Reader::Derive(name)),
+        _ => None,
     }
-    e.operands().any(|e| reads_clock(e, file, seen))
+}
+
+/// Follow uses outward from the clock at the first computed prop. A computed prop
+/// then needs only its own expression, even across long chains and cycles.
+fn clock_readers(file: &File) -> BTreeSet<Reader<'_>> {
+    let functions = file.fns.iter().map(|f| (Reader::Call(&f.name), &f.body));
+    let derives = file.components[0]
+        .derives
+        .iter()
+        .map(|d| (Reader::Derive(&d.name), &d.expr));
+    let mut seen = BTreeSet::new();
+    let mut users = BTreeMap::new();
+    for (name, body) in functions.chain(derives) {
+        // As in expansion, only the first declaration of a name is visible.
+        if seen.insert(name) {
+            for read in body.walk().filter_map(reader) {
+                users.entry(read).or_insert_with(Vec::new).push(name);
+            }
+        }
+    }
+    let mut readers = BTreeSet::new();
+    let mut pending = vec![Reader::Call("performanceNow")];
+    while let Some(name) = pending.pop() {
+        if readers.insert(name) {
+            pending.extend(users.remove(&name).unwrap_or_default());
+        }
+    }
+    readers
 }
 
 /// Sharing stays within one binding, and so within one evaluation: the plan
@@ -916,13 +969,14 @@ fn renders_fill(nodes: &[Node], rendered: &BTreeSet<String>) -> bool {
     .any(|(node, _)| matches!(node, Node::Children { .. }))
 }
 
-fn exceeded_site_depth(
+fn inspect_view(
     nodes: &[Node],
     file: &crate::File,
     discarded_slots: &BTreeSet<String>,
     parent_depth: usize,
-) -> Option<usize> {
+) -> (usize, bool) {
     let mut max_depth = parent_depth;
+    let mut rename = false;
     let mut pending: Vec<_> = nodes.iter().map(|node| (node, parent_depth)).collect();
     while let Some((node, parent_depth)) = pending.pop() {
         let depth =
@@ -940,14 +994,17 @@ fn exceeded_site_depth(
                 pending.extend(then.iter().chain(otherwise).map(|child| (child, depth)));
             }
             Node::Each { body, .. } => {
+                rename = true;
                 pending.extend(body.iter().map(|child| (child, depth)));
             }
             Node::Match { some, none, .. } => {
+                rename = true;
                 pending.extend(some.1.iter().chain(none).map(|child| (child, depth)));
             }
             // A discarded slot fill is neither renamed nor emitted. Count a
             // fill only when the callee renders it, including forwarded slots.
             Node::Use { name, children, .. } => {
+                rename |= !children.is_empty() && discarded_slots.contains(name);
                 if let Some(component) = file.components.iter().find(|c| &c.name == name) {
                     if component.slot && !discarded_slots.contains(name) {
                         pending.extend(children.iter().map(|child| (child, depth)));
@@ -957,7 +1014,7 @@ fn exceeded_site_depth(
             Node::Children { .. } => {}
         }
     }
-    (max_depth > crate::MAX_SITE_DEPTH).then_some(max_depth)
+    (max_depth, rename)
 }
 
 /// Indices of `captures` read anywhere in `stmts` (expanded same-component

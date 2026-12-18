@@ -437,10 +437,10 @@ impl Manifest {
         let Some(target) = self.json.get("share_target").filter(|t| !t.is_null()) else {
             return Ok(None);
         };
-        let Some(hosts) = target.get("hosts") else {
-            return Ok(Some(target));
-        };
         let allowed = &["ios", "macos", "android", "web"];
+        let Some(hosts) = target.get("hosts") else {
+            return Ok(allowed.contains(&platform).then_some(target));
+        };
         let list = host_list(hosts, allowed, true, true, "share_target.hosts")?;
         Ok(list.contains(&platform).then_some(target))
     }
@@ -1201,12 +1201,16 @@ mod share_target_tests {
 
     #[test]
     fn share_target_on_validates_and_filters_supported_unique_host_lists() {
-        assert!(manifest(None).share_target_on("ios").unwrap().is_some());
+        let implicit = manifest(None);
         let all = manifest(Some(json!(["ios", "macos", "android", "web"])));
         for host in ["ios", "macos", "android", "web"] {
+            assert!(implicit.share_target_on(host).unwrap().is_some(), "{host}");
             assert!(all.share_target_on(host).unwrap().is_some(), "{host}");
         }
-        assert!(all.share_target_on("tvos").unwrap().is_none());
+        for host in ["tvos", "watchos", "linux", "windows"] {
+            assert!(implicit.share_target_on(host).unwrap().is_none(), "{host}");
+            assert!(all.share_target_on(host).unwrap().is_none(), "{host}");
+        }
         let ios_only = manifest(Some(json!(["ios"])));
         assert!(ios_only.share_target_on("ios").unwrap().is_some());
         assert!(ios_only.share_target_on("macos").unwrap().is_none());

@@ -857,9 +857,14 @@ final class BatchDecodeTests: XCTestCase {
                 XCTAssertEqual(Float(bo.w), Float(jo.w))
                 XCTAssertEqual(Float(bo.h), Float(jo.h))
                 XCTAssertEqual(bo.fitHeight.map(Float.init), jo.fitHeight.map(Float.init))
+                XCTAssertEqual(bo.fitsX, jo.fitsX)
+                XCTAssertEqual(bo.fitsY, jo.fitsY)
                 XCTAssertEqual(bo.runs.count, jo.runs.count)
             }
         }
+        // The kernel's fit rides each axis on its own bit: a list fits across and runs past its port down
+        XCTAssertTrue(binBatches.contains { $0.1.ops.contains { $0.op == .content && $0.fitsX == true && $0.fitsY == false } },
+                      "a binary content op that fits across and not down")
         XCTAssertLessThan(binBytes, jsonBytes, "binary wire should be smaller than JSON (\(binBytes) vs \(jsonBytes))")
         print("BINARY WIRE PARITY: batches=\(binBatches.count) json=\(jsonBytes)B binary=\(binBytes)B ratio=\(String(format: "%.2fx", Double(jsonBytes) / Double(max(1, binBytes))))")
     }

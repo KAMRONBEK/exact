@@ -110,7 +110,7 @@ pub(crate) fn scroll_max(arena: &NodeArena, scroller: u32, x: bool) -> f64 {
 
 const ID: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 
-fn has_transform(node_type: NodeType, s: &crate::StyleProps) -> bool {
+pub(crate) fn has_transform(node_type: NodeType, s: &crate::StyleProps) -> bool {
     let m = &s.mask;
     (!node_type.is_svg_element() && m.has(StyleId::Transform) && !s.transform.0.is_empty())
         || m.has(StyleId::Translate)

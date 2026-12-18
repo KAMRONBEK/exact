@@ -478,13 +478,23 @@ impl BinOpsBuf {
         self.finish_op();
     }
 
-    pub(crate) fn op_content(&mut self, id: u32, x: f32, y: f32, w: f32, h: f32, fit: Option<f32>) {
+    /// `fits` is the kernel's per-axis decision (`Kernel::content_fits`): flag 4 carries it, 8 and 16 its axes.
+    pub(crate) fn op_content(
+        &mut self,
+        id: u32,
+        (x, y, w, h): (f32, f32, f32, f32),
+        fit: Option<f32>,
+        fits: Option<[bool; 2]>,
+    ) {
         let mut flags = 0u8;
         if fit.is_some() {
             flags |= 1;
         }
         if x != 0.0 || y != 0.0 {
             flags |= 2;
+        }
+        if let Some([fits_x, fits_y]) = fits {
+            flags |= 4 | if fits_x { 8 } else { 0 } | if fits_y { 16 } else { 0 };
         }
         self.buf.reserve(26);
         self.buf.push(OP_CONTENT);

@@ -340,6 +340,7 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
         scroller.delegate = self
         scroller.frame = view.bounds
         scroller.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        // The sheet's viewport fills its controller, so UIKit can inset both axes for the whole safe area
         scroller.contentInsetAdjustmentBehavior = .always
         view.addSubview(scroller)
         self.view = view
@@ -351,6 +352,15 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
             controller.paintBackdrop()
         }
     }
+    #if os(iOS)
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        // UIKit can resize the navigation bar without laying out the dialog underneath it
+        if fitted != nil, navigationController != nil {
+            view.setNeedsLayout()
+        }
+    }
+    #endif
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         #if os(iOS)
@@ -367,17 +377,43 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
         host?.geometryChanged()
     }
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        #if os(iOS)
-        dialog?.presenter?.textSelection.scrolled(scrollView)
-        dialog?.presenter?.scheduleHoverReconcileAfterScroll()
-        #endif
-        host?.geometryChanged()
+        guard scrollView === scroller else { return }
         host?.contentMoved()
+        if let presenter = host?.presenter ?? dialog?.presenter {
+            #if os(iOS)
+            presenter.textSelection.scrolled(scrollView)
+            #endif
+            presenter.transformGeometry.changed()
+            presenter.videoVisibility?.changed()
+            presenter.scrollPump.scrolled(nil)
+            FrameSampler.scrolled(scrollView, in: presenter.session, person: false)
+            presenter.session?.frameHealth.trackScrolled(scrollView)
+        }
+        dialog?.repaintThrough()
+        host?.geometryChanged()
     }
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        guard scrollView === scroller, let presenter = host?.presenter ?? dialog?.presenter else { return }
+        presenter.scrollPump.dragBegan(scrollView)
         #if os(iOS)
-        dialog?.presenter?.textSelection.scrollWillBeginDragging(scrollView)
+        presenter.textSelection.scrollWillBeginDragging(scrollView)
         #endif
+        presenter.elementScrolls.userScrolled(scrollView)
+        if let session = presenter.session { session.frameHealth.beginScroll(scrollView, session: session) }
+    }
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        guard scrollView === scroller, !decelerate, let presenter = host?.presenter ?? dialog?.presenter else { return }
+        presenter.session?.frameHealth.endScroll(scrollView)
+        presenter.scrollPump.scrollEnded()
+    }
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        guard scrollView === scroller, let presenter = host?.presenter ?? dialog?.presenter else { return }
+        presenter.session?.frameHealth.endScroll(scrollView)
+        presenter.scrollPump.scrollEnded()
+    }
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        guard scrollView === scroller else { return }
+        (host?.presenter ?? dialog?.presenter)?.elementScrolls.revealEnded(scrollView)
     }
     override var keyCommands: [UIKeyCommand]? {
         [UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escape))]
@@ -699,12 +735,6 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
         let content = CGSize(width: max(port, origin.x + size.width),
                              height: max(box.height, origin.y + max(size.height, overflow)))
         if scroller.contentSize != content { scroller.contentSize = content }
-        let terms = ScrollInsetsIOS.Terms(reach: [0, 0, 0, 0], reserved: [nil, nil, nil, nil],
-                                          keyboard: [0, 0, 0, 0], bandReaches: [true, true, true, true],
-                                          container: [true, true, true, true])
-        var rows = ScrollInsetsIOS.Rows()
-        rows.adjustment = .always
-        ScrollInsetsIOS.write(scroller, in: view, terms: terms, rows: rows)
     }
 }
 

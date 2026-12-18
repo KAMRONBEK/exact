@@ -234,7 +234,8 @@ final class ProfileColorTests: XCTestCase {
                 XCTAssertTrue(ColorRange.needsExtendedComponents(coverage.color))
                 let layer = CoverageLayer()
                 layer.bounds = CGRect(origin: .zero, size: image.frame.size)
-                layer.show(coverage, scale: 2)
+                layer.contentsScale = 2
+                layer.show(coverage)
                 let space = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
                 let expected = try XCTUnwrap(coverage.color.converted(to: space, intent: .relativeColorimetric, options: nil)?.components)
                 let context = try XCTUnwrap(CGContext(data: nil, width: coverage.mask.width, height: coverage.mask.height,

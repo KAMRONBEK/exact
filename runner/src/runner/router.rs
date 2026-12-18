@@ -844,7 +844,7 @@ impl Routing for RouterContext {
                 activation: 0,
                 removed: Vec::new(),
                 visits: (r.tabs.iter().flat_map(|t| &t.stack))
-                    .map(|e| (e.id, e.url.clone()))
+                    .map(|e| (e.id, e.location()))
                     .collect(),
                 roots: change::roots(&r),
                 previous: None,

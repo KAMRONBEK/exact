@@ -219,7 +219,7 @@ extension Presenter {
             return listenerParent(of: view)
             #endif
         }
-        while let view = parent(of: child) {
+        while let view = parent(of: child), !(view is ExactView) {
             crossed = crossed || view !== child.superview
             child = view
             guard let node = view as? NodeView else { continue }

@@ -422,10 +422,38 @@ pub(crate) fn content_cells(kernel: &Kernel, n: &NodeRef<'_>, dx: f32, dy: f32) 
     )
 }
 
-/// Whether a textarea's cluster of `cols` at `col` starts a new visual
-/// line in `width` columns: one that does not fit, unless the line is empty.
-pub(crate) fn wraps_before(col: usize, cols: usize, width: usize) -> bool {
-    col > 0 && col + cols > width
+/// One caret stop per grapheme and one after the text. A soft break
+/// belongs to the next row, where the grapheme under the cursor appears.
+/// Only a textarea supplies a wrap width.
+pub(crate) fn field_stops(shown: &[(&str, usize)], width: Option<usize>) -> Vec<(usize, usize)> {
+    let mut stops = Vec::with_capacity(shown.len() + 1);
+    let (mut row, mut col) = (0, 0);
+    for &(text, cols) in shown {
+        if let Some(width) = width {
+            if cols == 0 {
+                // A hard break after a full row has only its last cell
+                // available. The next row starts after the newline.
+                stops.push((row, col.min(width - 1)));
+                if text == "\n" {
+                    row += 1;
+                    col = 0;
+                }
+                continue;
+            }
+            if col > 0 && col + cols > width {
+                row += 1;
+                col = 0;
+            }
+        }
+        stops.push((row, col));
+        col += cols;
+    }
+    if width.is_some_and(|width| col >= width) {
+        row += 1;
+        col = 0;
+    }
+    stops.push((row, col));
+    stops
 }
 
 /// A determinate `progress` (LLP 1116 D8).
@@ -1001,61 +1029,27 @@ fn field(
         clusters(n.props.str(PropId::Placeholder).unwrap_or(""))
     } else if n.props.str(PropId::Type) == Some("password") {
         // A password field shows a bullet per character, never the text.
-        clusters(&value)
-            .into_iter()
-            .map(|_| ("•".to_string(), 1))
-            .collect()
+        clusters(&value).into_iter().map(|_| ("•", 1)).collect()
     } else {
         clusters(&value)
     };
     let inner = clip.intersect(content);
     let width = content.w.max(1) as usize;
-    // Lay the clusters out as (row, col), breaking at newlines and, in a
-    // textarea, at the width; the caret's own position too.
+    let stops = field_stops(&shown, multiline.then_some(width));
     let caret_at = if placeholder {
         0
     } else {
         scene.caret.min(shown.len())
     };
-    let mut placed = Vec::with_capacity(shown.len());
-    let (mut row, mut col) = (0usize, 0usize);
-    let mut caret = (0, 0);
-    for (i, (text, cols)) in shown.iter().enumerate() {
-        if i == caret_at {
-            caret = (row, col);
-        }
-        if text == "\n" {
-            if multiline {
-                row += 1;
-                col = 0;
-            }
-            continue;
-        }
-        if *cols == 0 {
-            continue;
-        }
-        if multiline && wraps_before(col, *cols, width) {
-            row += 1;
-            col = 0;
-        }
-        placed.push((row, col, text.as_str(), *cols));
-        col += cols;
-    }
-    if caret_at >= shown.len() {
-        caret = if multiline && col >= width {
-            (row + 1, 0)
-        } else {
-            (row, col)
-        };
-    }
+    let caret = stops[caret_at];
     let height = content.h.max(1) as usize;
     let (skip_rows, skip_cols) = if multiline {
         (caret.0.saturating_sub(height - 1), 0)
     } else {
         (0, caret.1.saturating_sub(width - 1))
     };
-    for (r, c, text, cols) in placed {
-        if r < skip_rows {
+    for ((text, cols), (r, c)) in shown.into_iter().zip(stops) {
+        if cols == 0 || r < skip_rows {
             continue;
         }
         let x = content.x + c as i32 - skip_cols as i32;
@@ -1071,16 +1065,16 @@ fn field(
     }
 }
 
-pub(crate) fn clusters(s: &str) -> Vec<(String, usize)> {
+pub(crate) fn clusters(s: &str) -> Vec<(&str, usize)> {
     s.graphemes(true)
         .map(|g| {
             if g == "\n" || g == "\r\n" {
-                ("\n".to_string(), 0)
+                ("\n", 0)
             } else if g.chars().any(char::is_control) {
-                ("\u{fffd}".to_string(), 1)
+                ("\u{fffd}", 1)
             } else {
                 // A zero-width cluster takes no column, as text's does.
-                (g.to_string(), g.width())
+                (g, g.width())
             }
         })
         .collect()

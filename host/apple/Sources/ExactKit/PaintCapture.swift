@@ -62,7 +62,8 @@ extension Capture {
             return view as? NodeView
         }
         func copy(_ source: CALayer, inheritedFlip: Bool = false, inheritedScale: CGFloat = 2) -> CALayer {
-            source.displayIfNeeded()
+            // Drawn contents give the copy its inputs, so the capture can leave the live store pending
+            if !(source is DrawnContents) { source.displayIfNeeded() }
             // Start with the model: presentation does not yet contain writes
             // in the current transaction, even on a layer animating another key.
             let values = source
