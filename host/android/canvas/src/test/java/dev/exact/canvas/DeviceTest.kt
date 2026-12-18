@@ -43,14 +43,22 @@ class DeviceTest {
                 enabled ?: (android.animation.ValueAnimator.getDurationScale() != 0f)
         }
     }
-    @Test fun rootFollowsAndroidBodyTextWhileTheSettingStaysRaw() {
+    @Test fun materialTextFollowsAndroidAtEachSizeWhileTheSettingStaysRaw() {
         val app = RuntimeEnvironment.getApplication()
         for (scale in listOf(1f, 1.3f, 2f)) {
             val context = app.createConfigurationContext(Configuration().apply { fontScale = scale })
             val device = Device.read(context)
-            val body = android.widget.TextView(context).apply { textSize = 16f }
+            val text = android.widget.TextView(context)
+            fun dp(sp: Int): Float {
+                text.textSize = sp.toFloat()
+                return text.textSize / context.resources.displayMetrics.density
+            }
             assertEquals(scale, device.fontScale, 0f)
-            assertEquals(body.textSize / context.resources.displayMetrics.density, device.rootFontSize, 0.001f)
+            assertEquals(dp(16), device.rootFontSize, 0.001f)
+            if (scale == 1f) assertEquals(null, device.materialSp)
+            else for (sp in listOf(11, 12, 14, 16, 22, 24, 28, 36)) {
+                assertEquals(dp(sp), device.materialSp!![sp], 0.001f)
+            }
         }
     }
 

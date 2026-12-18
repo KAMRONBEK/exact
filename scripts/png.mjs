@@ -134,10 +134,14 @@ function expandRgb(row, out, d) {
 }
 
 /** An image's compressed, unfiltered scanlines. */
-function scanlines({ width, height, data }) {
-  const stride = width * 4;
-  const raw = Buffer.alloc((stride + 1) * height);
-  for (let y = 0; y < height; y++) { raw[y * (stride + 1)] = 0; Buffer.from(data.buffer, data.byteOffset + y * stride, stride).copy(raw, y * (stride + 1) + 1); }
+function scanlines({ width, height, data }, rgb = false) {
+  const stride = width * 4, out = rgb ? width * 3 : stride;
+  const raw = Buffer.alloc((out + 1) * height);
+  for (let y = 0; y < height; y++) {
+    raw[y * (out + 1)] = 0;
+    if (!rgb) { Buffer.from(data.buffer, data.byteOffset + y * stride, stride).copy(raw, y * (out + 1) + 1); continue; }
+    for (let x = 0, s = y * stride, d = y * (out + 1) + 1; x < width; x++, s += 4, d += 3) { raw[d] = data[s]; raw[d + 1] = data[s + 1]; raw[d + 2] = data[s + 2]; }
+  }
   return deflateSync(raw);
 }
 const SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -148,16 +152,17 @@ export function pngDimensions(buf) {
   return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
 }
 
-function header(width, height) {
+function header(width, height, colourType = 6) {
   const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4); ihdr[8] = 8; ihdr[9] = 6; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+  ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4); ihdr[8] = 8; ihdr[9] = colourType; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
   return chunk('IHDR', ihdr);
 }
 
-/** A PNG buffer from RGBA bytes and optional colour-space chunks. */
+/** A PNG buffer from RGBA bytes and optional colour-space chunks; with `image.rgb`, an RGB PNG (no alpha channel)
+ * from the same bytes, their alpha dropped, for art that must be opaque (App Store icons). */
 export function encodePng(image) {
   const colors = image.colorChunks?.map(([type, data]) => chunk(type, data)) ?? [];
-  return Buffer.concat([SIGNATURE, header(image.width, image.height), ...colors, chunk('IDAT', scanlines(image)), chunk('IEND', Buffer.alloc(0))]);
+  return Buffer.concat([SIGNATURE, header(image.width, image.height, image.rgb ? 2 : 6), ...colors, chunk('IDAT', scanlines(image, Boolean(image.rgb))), chunk('IEND', Buffer.alloc(0))]);
 }
 
 /** An animated PNG of equal-size RGBA frames, each shown `delayMs` (one for all, or one each), looping. A viewer without APNG shows the first. */

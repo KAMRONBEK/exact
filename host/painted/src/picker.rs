@@ -15,6 +15,8 @@ use std::sync::Mutex;
 mod agent_roots;
 #[path = "picker_isobmff.rs"]
 mod isobmff;
+#[cfg(windows)]
+pub(crate) use isobmff::read_meta as read_isobmff_meta;
 #[cfg(unix)]
 #[path = "picker_unix.rs"]
 mod unix;

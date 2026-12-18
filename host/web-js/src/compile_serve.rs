@@ -368,6 +368,11 @@ fn run_compile(all: Vec<String>, warnings_whole: bool) -> (u8, Output) {
                 ] {
                     put(n, t.as_bytes())?;
                 }
+                if let Some(webmcp) = &out_files.webmcp {
+                    put("webmcp.js", webmcp.as_bytes())?;
+                } else {
+                    let _ = std::fs::remove_file(dir.join("webmcp.js"));
+                }
                 if dev_reload {
                     let _every = modes::every(true);
                     put(

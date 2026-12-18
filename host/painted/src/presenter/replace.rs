@@ -158,6 +158,7 @@ impl<D: DataSource> Presenter<D> {
             window_fullscreen: _,
             window_bounds: _,
             window_aspect_ratio: _,
+            headless_keep_running: _,
             headless_aspect_ratio: _,
             portal: _,
             held: _,

@@ -3,14 +3,6 @@
 //! once (LLP 1013.002 D1, D5).
 use super::*;
 use crate::surfaces::controls::PressTarget;
-use exact_runner::{DataError, Value};
-
-struct NoData;
-impl DataSource for NoData {
-    fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, DataError> {
-        Err(DataError::UnknownSource(name.into()))
-    }
-}
 
 const APP: &str = r#"component App
   state at = "a"
@@ -33,19 +25,19 @@ const APP: &str = r#"component App
         text "Hide"
 "#;
 
-fn named(p: &Presenter<NoData>, name: &str) -> ViewId {
+fn named(p: &Presenter<()>, name: &str) -> ViewId {
     let k = p.host.kernel();
     k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id
 }
 
-fn log(p: &Presenter<NoData>) -> String {
+fn log(p: &Presenter<()>) -> String {
     (p.host.runner().slot("log").unwrap().as_str().unwrap()).to_owned()
 }
 
-fn presenter() -> Presenter<NoData> {
+fn presenter() -> Presenter<()> {
     let (p, error) = Presenter::boot_with(
         &contract::compile(APP).unwrap().encode(),
-        NoData,
+        (),
         (400., 400.),
         1.,
         PathBuf::new(),
@@ -109,7 +101,7 @@ fn a_portal_press_reaches_its_declaration_and_follows_the_link_where_shown() {
         for mouse in [false, true] {
             let (mut p, error) = Presenter::boot_with(
                 &plan,
-                NoData,
+                (),
                 (400., 400.),
                 1.,
                 PathBuf::new(),

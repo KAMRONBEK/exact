@@ -8,13 +8,6 @@ use exact_kernel::MonospaceMeasurer;
 use exact_plan::Value;
 use exact_runner::{DataError, Event};
 
-struct NoData;
-impl DataSource for NoData {
-    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
-        Err(DataError::UnknownSource(source.into()))
-    }
-}
-
 const MIDI: &str = r#"shape Message
   output: string
   data: number[]
@@ -80,11 +73,11 @@ component A
         text "Preparing" id="pending"
 "#;
 
-fn boot(source: &str) -> Host<NoData> {
+fn boot(source: &str) -> Host<()> {
     let plan = contract::compile(source).unwrap().encode();
     let (host, _) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         390.0,
         844.0,
@@ -93,13 +86,13 @@ fn boot(source: &str) -> Host<NoData> {
     host
 }
 
-fn press(host: &mut Host<NoData>, test_id: &str, now: f64) -> String {
+fn press(host: &mut Host<()>, test_id: &str, now: f64) -> String {
     let k = host.runner.kernel();
     let id = k.node_by_key(k.find_by_test_id(test_id)[0]).unwrap().id;
     host.dispatch_at(id, Event::Press, now)
 }
 
-fn sent(host: &Host<NoData>) -> usize {
+fn sent(host: &Host<()>) -> usize {
     let Some(Value::Record(f)) = host.runner.resource("midi") else {
         panic!()
     };
@@ -211,7 +204,7 @@ fn an_answer_nothing_shows_skips_layout_and_one_shown_lays_out() {
 #[test]
 fn an_unchanged_advance_still_publishes_a_list_it_changed() {
     let mut host = boot(LIST);
-    let revision = |host: &Host<NoData>| host.runner.collections()[0].revision;
+    let revision = |host: &Host<()>| host.runner.collections()[0].revision;
     let before = revision(&host);
     let generations = host.presence.generations.clone();
     let layouts = host.layout_calls;
@@ -260,7 +253,7 @@ fn an_unchanged_advance_in_a_native_region_lays_out() {
     };
     let (mut host, _) = Host::boot_native_region(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         390.0,
         844.0,
@@ -300,14 +293,8 @@ fn an_unchanged_advance_lays_out_after_a_failed_layout() {
     }
     let failing = Rc::new(Cell::new(false));
     let plan = contract::compile(MIDI).unwrap().encode();
-    let (mut host, _) = Host::boot(
-        &plan,
-        NoData,
-        Box::new(Fallible(failing.clone())),
-        390.0,
-        844.0,
-    )
-    .unwrap();
+    let (mut host, _) =
+        Host::boot(&plan, (), Box::new(Fallible(failing.clone())), 390.0, 844.0).unwrap();
     press(&mut host, "send", 0.0);
     failing.set(true);
     let rejected = host.resize(500.0, 900.0);

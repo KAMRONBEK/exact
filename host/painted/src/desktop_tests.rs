@@ -10,7 +10,6 @@ use crate::desktop::{FullScreen, HotkeyEvent, Login, Refusal, Services};
 use crate::package::{json, Entry, Json};
 use crate::presenter::PainterChoice;
 use crate::Presenter;
-use exact_runner::DataSource;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -102,19 +101,7 @@ impl Services for Fake {
     }
 }
 
-#[derive(Default)]
-struct Nothing;
-impl DataSource for Nothing {
-    fn query(
-        &mut self,
-        name: &str,
-        _: &[exact_runner::Value],
-    ) -> Result<exact_runner::Value, exact_runner::DataError> {
-        Err(exact_runner::DataError::UnknownSource(name.into()))
-    }
-}
-
-fn call(p: &mut Presenter<Nothing>, body: Json) -> Json {
+fn call(p: &mut Presenter<()>, body: Json) -> Json {
     let (tx, rx) = std::sync::mpsc::channel();
     let reply = exact_runner::Reply::new(move |outcome| {
         if let exact_runner::Outcome::Response(r) = outcome {
@@ -128,7 +115,7 @@ fn call(p: &mut Presenter<Nothing>, body: Json) -> Json {
         .handler()
         .expect("a handler");
     handler(body.to_string().into_bytes(), reply);
-    p.run_commands(Nothing::default);
+    p.run_commands(|| ());
     rx.try_recv().unwrap_or_default()
 }
 
@@ -143,7 +130,7 @@ fn the_windows_implementations_use_the_hosts_services() {
     let plan = crate::test_plan("component App\n  view\n    text \"Hi\"\n");
     let (mut p, _) = Presenter::boot_with(
         &plan,
-        Nothing,
+        (),
         (400., 800.),
         1.,
         std::path::PathBuf::new(),
@@ -277,7 +264,7 @@ fn the_windows_implementations_use_the_hosts_services() {
         "globalshortcut",
         json!(["num", {"id": "num", "keys": "Control+Alt+N"}]).to_string(),
     );
-    p.run_commands(Nothing::default);
+    p.run_commands(|| ());
     let journal = p.host().runner().journal().collect::<Vec<_>>().join("\n");
     let heard = "global-shortcuts.globalshortcut: no handler hears it";
     assert_eq!(journal.matches(heard).count(), 2, "{journal}");
@@ -297,7 +284,7 @@ fn a_print_screen_reader_is_asked_again_as_the_system_takes_it() {
     let plan = crate::test_plan("component App\n  view\n    text \"Hi\"\n");
     let (mut p, _) = Presenter::boot_with(
         &plan,
-        Nothing,
+        (),
         (400., 800.),
         1.,
         std::path::PathBuf::new(),
@@ -418,7 +405,7 @@ fn get_window_bounds_reads_display_service_and_reports_invalid_state_or_not_supp
     let plan = crate::test_plan("component App\n  view\n    text \"Bounds\"\n");
     let (mut p, _) = Presenter::boot_with(
         &plan,
-        Nothing,
+        (),
         (400., 300.),
         1.,
         std::path::PathBuf::new(),

@@ -634,23 +634,17 @@ fn omits_empty_props_bridge_empty_string_to_unset_and_keep_values() {
 /// (euxy's capsule, glass at rest and none while a charge holds).
 #[test]
 fn a_computed_none_material_clears_the_row() {
-    use crate::{DataError, DataSource, Event, Runner};
-    struct NoData;
-    impl DataSource for NoData {
-        fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
-            Err(DataError::UnknownSource(source.into()))
-        }
-    }
+    use crate::{Event, Runner};
     let plan = contract::compile("component App\n  state on = false\n  action flip\n    on = not on\n  view\n    button press=flip testId=\"cap\" backgroundMaterial=(on ? \"none\" : \"glass\")\n      text \"x\"\n").unwrap();
     let mut r = Runner::boot(
         plan,
-        NoData,
+        (),
         exact_kernel::Kernel::with_monospace(),
         Default::default(),
         "/",
     )
     .unwrap();
-    let material = |r: &Runner<NoData>| {
+    let material = |r: &Runner<()>| {
         let k = r.kernel();
         let node = k.node_by_key(k.find_by_test_id("cap")[0]).unwrap();
         (

@@ -781,3 +781,119 @@ fn a_feeds_only_child_carousel_keeps_its_own_group() {
         .chunks(3)
         .any(|g| g[0] == strip && f32::from_bits(g[1]) == -80.));
 }
+
+/// A feed card holding a carousel is walked at each paint while it shows, for
+/// the carousel's own group; the rest of the card (its header) is kept in rows
+/// of its own, so a paint draws the header again by reference instead of
+/// walking and drawing its text again.
+#[test]
+fn a_card_walked_for_its_carousel_keeps_the_rest_in_rows() {
+    use crate::presenter::{PainterChoice, Presenter};
+
+    let source = r##"component App
+  view
+    scroll testId="feed" width=360 height=400
+      column
+        column testId="card" background-color="#112233"
+          column
+            text "Header"
+            text "Second line"
+          scroll testId="strip" overflow-x="scroll" overflow-y="hidden"
+            row gap=8
+              for i in [0, 1, 2, 3, 4, 5, 6, 7] key=i
+                column width=130 height=160 flex-shrink=0 background-color="#445566"
+                  text `Tile ${i}`
+        column height=400 background-color="#778899"
+          text "Footer"
+"##;
+    let (mut p, error) = Presenter::boot_with_fixture_fonts(
+        &crate::test_plan(source),
+        (),
+        (360., 400.),
+        2.,
+        std::path::PathBuf::new(),
+        PainterChoice::Canvas,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    // The glyph runs drawn outside any row's body, and the rows recorded.
+    let loose = |ops: &[u32]| {
+        let (mut glyphs, mut recorded, mut at) = (0, 0, 0);
+        while at < ops.len() {
+            let next = stream::end(ops, at).expect("valid Canvas stream");
+            match ops[at] {
+                GLYPHS => glyphs += 1,
+                ROW_BEGIN => recorded += 1,
+                _ => {}
+            }
+            at = next;
+        }
+        (glyphs, recorded)
+    };
+    p.frame();
+    let first = FINISHED.with(|f| f.borrow_mut().take()).unwrap();
+    let k = p.host().kernel();
+    let strip = k.node_by_key(k.find_by_test_id("strip")[0]).unwrap().id;
+    let painted = scroll::Painted::capture(&p).expect("painted snapshot");
+    assert!(
+        painted.groups.iter().any(|(id, _)| *id == strip),
+        "{:?}",
+        painted.groups
+    );
+    assert_eq!(loose(&first).0, 0, "the header is drawn in a row");
+
+    assert!(p.scroll_to(strip, (40., 0.)).is_some());
+    p.frame();
+    let again = FINISHED.with(|f| f.borrow_mut().take()).expect("a paint");
+    assert_eq!(loose(&again), (0, 0), "the paint replays every row");
+}
+
+/// A held height lays out with no commit, so only the presented generation
+/// tells `Painted::shift` the last paint is stale: it paints each held
+/// height and never moves the old paint over it (Android's sheet drag).
+#[test]
+fn a_held_height_is_painted_not_shifted() {
+    use crate::presenter::{PainterChoice, Presenter};
+
+    let source = r##"component App
+  view
+    column width=200 height=300
+      column id="panel" testId="panel" width=200 height=100 box-sizing="border-box" background-color="#223344"
+"##;
+    let (mut p, error) = Presenter::boot_with_fixture_fonts(
+        &crate::test_plan(source),
+        (),
+        (200., 300.),
+        1.,
+        std::path::PathBuf::new(),
+        PainterChoice::Canvas,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    let paint = |p: &mut Presenter<()>| {
+        let frame = p.display_frame().unwrap();
+        assert!(p.display_complete(&frame));
+    };
+    paint(&mut p);
+    let panel = {
+        let k = p.host().kernel();
+        k.node_by_key(k.find_by_test_id("panel")[0]).unwrap().id
+    };
+    p.set_height_owner(Some(panel)).unwrap();
+    let held = p.height_begin(0.).unwrap().unwrap();
+    paint(&mut p);
+    let mut painted = scroll::Painted::capture(&p).expect("painted snapshot");
+    assert!(
+        painted.shift(&mut p, None, 1., false).is_some(),
+        "nothing changed"
+    );
+    for (at, px) in [(16., 140.), (33., 180.)] {
+        let mut painted = scroll::Painted::capture(&p).expect("painted snapshot");
+        assert!(p.height_update(held.token, px, at).unwrap());
+        assert!(
+            painted.shift(&mut p, None, 1., false).is_none(),
+            "held height {px} must paint"
+        );
+        paint(&mut p);
+    }
+}

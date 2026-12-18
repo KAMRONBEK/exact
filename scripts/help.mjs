@@ -245,7 +245,10 @@ once, naming the screens it was on), tree --ax's (each screen's accessibility tr
 test's named by the test, the relaunch's): look at them when the features work.
 Large    each of those screens again at the largest text size (ios: simulator setting, restored after; android: in-process 2.0x fontScale, 32 dp body, restored after; web: 53 px root at 390x844, plus up to 12 toured screens). Reports spills, squeezing and overlap, with remedies that give text room. The web omits iOS projected bars. A smaller or fixed font is a tell, as is a list row's line-clamp or hyphens="auto" on several words. Counted ("3 at the largest text size"), never failing.
 Duo      ios: by default runs the tests again on an unambiguous existing iPhone Duo simulator (iOS 27.1+): boots it headless by default if shut down, installs the development build on it and runs with scratch app data, folds and turns it through its poses and keyboard check, restores its keyboard setting and flat pose, shuts it down if this run booted it, and leaves .exact/simulator unchanged. Skips with a note when none or several match; --duo <udid|name> remembers in .exact/duo; --duo none (or EXACT_DUO=none) skips.
-Native   windows: headless at app.json's window size, then the desktop's window (windows-window.png); no check, tree --ax, largest text or scroll probe yet. android: APK, checked light and dark, at largest text size (fontScale 2.0, 32 dp), tree --ax, test-end reload and scrolling probe.
+Native   verify windows checks light and dark modes headless at app.json's window size, then captures the desktop window (windows-window.png).
+         Windows skips tree --ax, largest text, test-end reload and the scrolling probe.
+         verify android checks the APK in light and dark modes and at the largest text size (fontScale 2.0, 32 dp).
+         It also runs tree --ax, test-end reload and the scrolling probe.
 Scroll   ios, android: real touches on a long first-screen list, once per build (host/apple/feel, host/android/feel): "like UIKit" or "like Android", or
          a counted finding per metric the app can fix; Exact's own one uncounted line; busy simulator/emulator: physics only.
 Runs     to completion: exit 1 when the build, a test, a launch or the relaunch fails; the findings (check's, tree --ax's, the

@@ -329,8 +329,19 @@ extension NavigationHost {
         stackWrites[id] = (routes, token)
         nav.setViewControllers(routes, animated: animated)
         let transition = nav.transitionCoordinator.flatMap { $0 === running ? nil : $0 }
-        let ends = transition?.animate(alongsideTransition: nil) { [weak self] _ in
+        let ends = transition?.animate(alongsideTransition: nil) { [weak self, weak presenter = livePresenter, weak nav] _ in
             if self?.stackWrites[id]?.token == token { self?.stackWrites[id] = nil }
+            #if os(iOS)
+            guard let self, presenter != nil, let nav else { return }
+            if !self.syncing {
+                self.reconcileBackHistory(in: nav, settling: true)
+            } else {
+                DispatchQueue.main.async { [weak self, weak presenter = self.livePresenter, weak nav] in
+                    guard let self, presenter != nil, let nav else { return }
+                    self.reconcileBackHistory(in: nav)
+                }
+            }
+            #endif
         } ?? false
         if !ends { stackWrites[id] = (running != nil && nav.transitionCoordinator === running) ? prior : nil }
         let held = nav.viewControllers
@@ -341,6 +352,13 @@ extension NavigationHost {
             if transition == nil {
                 for gone in before where !routes.contains(where: { $0 === gone }) {
                     if let view = gone.viewIfLoaded { presenter.flightHost.dropHolds(leaving: view) }
+                }
+                if !animated { reconcileBackHistory(in: nav) }
+            }
+            if !ends, animated || transition != nil {
+                DispatchQueue.main.async { [weak self, weak presenter = livePresenter, weak nav] in
+                    guard let self, presenter != nil, let nav else { return }
+                    self.reconcileBackHistory(in: nav)
                 }
             }
             finishCoveredSearchDetaches(in: routes, nav: nav, transition: transition)

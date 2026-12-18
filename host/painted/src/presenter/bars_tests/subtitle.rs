@@ -1396,3 +1396,6 @@ fn sheet_scrim_pushed_route_scheme_flip_and_same_rgba_role_override() {
         "explicit override matching fallback RGBA must repaint top bar off Material baseline"
     );
 }
+
+#[path = "subtitle_motion.rs"]
+mod motion;

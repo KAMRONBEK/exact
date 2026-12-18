@@ -229,7 +229,7 @@ export function routeEnded(r) { heard.push('ended ' + r.element.dataset.testid);
 export function tabs() { heard.push('tabs'); }
 `;
 
-// A page the document scrolls, whose field's commits change its count's text until `show` writes the draft out.
+// A closed dialog keeps scroll locking in the production build. Typing changes only the count.
 const DOCUMENT_TYPING = `component App
   state draft = ""
   state shown = false
@@ -239,6 +239,8 @@ const DOCUMENT_TYPING = `component App
     shown = true
   view
     scroll document flex=1 min-height=0 testId="page"
+      dialog id="details"
+        text "Details"
       text "Row"
       textarea value=draft input=write aria-label="Draft" testId="draft"
       text \`\${draft.length}\` testId="count"

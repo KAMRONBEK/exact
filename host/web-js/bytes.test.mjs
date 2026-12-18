@@ -70,6 +70,9 @@ test('the production starter stays within its entry ceiling and its header butto
     expect(entry.toString()).not.toContain('focus window');
     expect(entry.toString()).not.toContain('clipboard');
     expect(entry.toString()).not.toContain('vibrate');
+    for (const file of readdirSync(dist).filter(f => f.endsWith('.js'))) {
+      expect(readFileSync(resolve(dist, file), 'utf8').includes('$sharedProp'), file).toBe(false);
+    }
     server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
       const path = new URL(request.url).pathname;
       return new Response(Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1))));

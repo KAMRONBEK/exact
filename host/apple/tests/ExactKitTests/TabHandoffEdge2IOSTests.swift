@@ -30,9 +30,9 @@ final class TabHandoffEdge2IOSTests: XCTestCase {
         super.tearDown()
     }
 
-    private func bootLaunch(_ key: String, label: String, natives: TabContainerStub,
-                            connected: Bool = false,
-                            size: CGSize = CGSize(width: 402, height: 874)) throws -> (ExactSession, UIWindow) {
+    func bootLaunch(_ key: String, label: String, natives: TabContainerStub,
+                    connected: Bool = false,
+                    size: CGSize = CGSize(width: 402, height: 874)) throws -> (ExactSession, UIWindow) {
         let env = ProcessInfo.processInfo.environment
         let plan = try Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(env[key], "build.mjs --test --ios compiles \(key)")))
         if connected { natives.connect() }
@@ -1350,7 +1350,7 @@ private final class LifecycleCountingController: UIViewController {
     }
 }
 
-private final class DisappearReenteringController: UIViewController {
+final class DisappearReenteringController: UIViewController {
     var willAppear = 0
     var didAppear = 0
     var willDisappear = 0

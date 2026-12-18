@@ -1083,10 +1083,12 @@ host says why — no `open-file` field, or the `change` the app refused, and the
 refusal — on stderr and in the journal. `exact uninstall <app>` takes both halves away.
 
 On Windows, pass local files to the executable to open them in the app's
-window. A cold launch and a later launch both deliver a `change` to the one
-mounted field with `testId="open-file"` and a `change` handler, once per file
-in argument order. Relative filenames resolve in the launching process's
-working directory. An app that reads filenames in its Rust startup code can
+window, by path or by local `file:` URL (`file:///C:/Notes/a%20b.md`), and
+folders too when `file_handlers` declare `inode/directory`. A drive's root, a
+share and any other argument are a location. A cold launch and a later launch
+both deliver a `change` to the one mounted field with `testId="open-file"` and
+a `change` handler, once per file in argument order. Relative filenames
+resolve in the launching process's working directory. An app that reads filenames in its Rust startup code can
 move that logic into the handler to receive cold and warm opens once each.
 
 On Linux, a local `file:` URL passed to the executable opens as a document,
@@ -1101,6 +1103,8 @@ at least one MIME type in `accept`, the `<app id>.desktop` entry the Linux build
 writes beside the executable lists those types in `MimeType` and passes opened
 files or folders on its `Exec` line (`%U`). Once that entry is installed, the
 desktop offers the app for those types.
+
+## Widgets and intents
 
 Widget entries are top-level `app.json` `widgets` rows. For example:
 
@@ -1486,6 +1490,8 @@ Kinds, families and gallery labels are binary compatibility inputs; views and pr
 are plan contents. A running host refuses a snapshot plan at decode, and a
 snapshot reader requires its exact kind. A widget also requires a refresh
 signature; an activity has named placements and no refresh source.
+
+## Live Activities, watchOS, and launch appearance
 
 Live Activities are top-level `app.json` `live_activities` rows:
 
@@ -1982,7 +1988,7 @@ the catalog as PNGs at 2x and 3x. The system service that draws launch screens k
 catalog it first read for an app until the service restarts, and finds a picture that
 catalog lacks as a file.
 
-### Store category, Game Mode and memory
+## Store category, Game Mode and memory
 
 `categories` in `app.json` is the W3C manifest's member, which the web manifest
 carries: what the app is, for a store or catalog to file it under. A value is
@@ -2394,7 +2400,7 @@ App Clips and extensions sign none. A bound package declaring
 and `ExactHostEvents` only where the grant is signed; a Mac build without a
 profile claims neither.
 
-### Web CI preparation
+## Web CI preparation
 
 For a website's `web-build` and `test web` on Linux, check out Exact at the path the
 app's `exact.mjs` uses and install Bun at the version in Exact's `package.json`.
@@ -3565,6 +3571,11 @@ removed when the command exits; they can run beside the loop.
 shortcuts: `i` iOS, `I` pick a simulator, `m` macOS, `a` Android, `w` browser, `r` reload,
 `l` logs, `q` quit. `--ios`, `--mac`, `--android` or `--open` launch a platform once the
 server listens; `--no-interactive` turns the keys off.
+`--phone <udid|name>` (or `EXACT_PHONE`) makes `i` and `--ios` build for and launch on
+that connected iPhone instead of a simulator; `I` still picks a simulator. The phone
+cannot reach the loop's loopback URL, so it opens `EXACT_PHONE_URL`, this loop's
+address on the phone's network (with `--lan`, the printed LAN URL). Without
+`EXACT_PHONE_URL`, `i` and `--ios` print a message that names it and launch nothing.
 
 A development `ios --run` or `mac --run` without `--url` connects to a dev loop already
 running for the app and prints its URL; `--no-live` launches the app standalone instead.
@@ -3780,6 +3791,16 @@ the window centred on one display, named as `NSScreen.localizedName` or by its i
 name a display they are not using. A name no display has, or two have, is refused with the list. `EXACT_AGENT_ACTIVATE=1`, which only
 `scripts/measure-controls.mjs` sets (never a default), activates that one run, and the app that was in front is put
 back when it exits, however it exits (LLP 1121 stage 9 F2).
+
+A frozen Mac drive uses overlay scroll bars for repeatable widths. A live
+window can have less room for content because legacy scroll bars take up
+space. To check the page and its overflow boxes with the Mac’s current
+scroll bar preference, run
+`bun exact.mjs agent macos --live "screenshot live.png"`.
+With `--timing platform` alone, ordinary overflow boxes follow that
+preference while the page still uses overlay scroll bars. Neither flag
+selects a particular style.
+
 A data module's `crypto.getRandomValues()` and `crypto.randomUUID()` draw from the seed too, so every drive with the same seed
 repeats the same identifiers: against a live backend that deduplicates on one, give each drive a seed of its own.
 A Rust data crate asks whether its draws are seeded with `exact_data::crypto::seeded(&store)`; code that makes a key refuses while they are. Portable Rust data modules on `wasm32` (web JS, web `--wasm`, SSR, and `wasmi`) receive a closed 4-import deterministic host table: `exact_data.{random, agent_seed}` and `exact_clock.{now, epoch}` (LLP 1069.005 D5). Non-game `wasm32` builds pass `--cfg getrandom_backend="custom"` so `getrandom` 0.3/0.4 links without `wasm-bindgen` (drawing from an isolated `"rust-ambient"` substream under `--seed`), and `exact_data::time::{monotonic_ms, unix_ms}` reads the runner's clock with host-side tainting; all other Wasm imports (`__wbindgen_*`, WASI) are refused at build and load time. The hosts keep a
@@ -4088,16 +4109,19 @@ A `net.fetch` line names one origin (`https://api.example.com`), every host
 under one domain (`https://*.example.com`), `loopback`, `local-network`, or a
 whole scheme, written as CSP writes a scheme source: `net.fetch https:` or
 `net.fetch http:` admits any host at any port of that scheme, for a server the
-person names at run time. `net.fetch loopback` admits `http:` and `https:` to a
-loopback host (`127.0.0.0/8`, `[::1]`, an IPv4-mapped IPv6 address carrying
-`127.0.0.0/8`, or exact ASCII case-insensitive `localhost` with at most one
-trailing dot) at any port, with no trailing modifier, for a local helper process
-on an ephemeral port (LLP 1016 D6); it requires no `device.local-network` grant
-and sets no Apple Local Network or ATS keys. `net.websocket` takes an origin, a
-subdomain wildcard (`wss://*.example.com` or `ws://*.example.com`), `loopback`
-(`ws:` and `wss:` to the same loopback hosts at any port), `local-network`, or
-`wss:`/`ws:` the same way; its scheme is `wss` or `ws`, and a line with another
-(`net.websocket https://example.com`) fails the build. In either family's
+person names at run time, except a literal cloud metadata address
+(`169.254.169.254`, its IPv4-mapped form or `[fd00:ec2::254]`). `net.fetch
+loopback` admits `http:` and `https:` to a loopback host (`127.0.0.0/8`,
+`[::1]`, an IPv4-mapped IPv6 address carrying `127.0.0.0/8`, or exact ASCII
+case-insensitive `localhost` with at most one trailing dot) at any port, with no
+trailing modifier, for a local helper process on an ephemeral port (LLP 1016
+D6); it requires no `device.local-network` grant and sets no Apple Local Network
+or ATS keys. `net.websocket` takes an origin, a subdomain wildcard
+(`wss://*.example.com` or `ws://*.example.com`), `loopback` (`ws:` and `wss:` to
+the same loopback hosts at any port), `local-network`, or `wss:`/`ws:` (any host
+at any port of that scheme, without `net.fetch`'s metadata exclusion); its
+scheme is `wss` or `ws`, and a line with another (`net.websocket
+https://example.com`) fails the build. In either family's
 subdomain wildcard, `*` must be the whole leftmost label, the suffix must have
 at least two labels and must not be an IP address, and userinfo, paths, queries
 and fragments are refused (a trailing `/` is allowed). Only hosts strictly under
@@ -4121,7 +4145,8 @@ page, and the client fetches it after adoption.
 In the browser, a website's `fetch('/_data/page.json')` starts at the base URL's origin root and
 `fetch('data/page.json')` starts at the document base, including a `<base href>`.
 A stream uses the same base. The resolved URL needs an ordinary grant. For
-unrelated HTTPS sites, `net.fetch https:` admits every HTTPS origin in the browser.
+unrelated HTTPS sites, `net.fetch https:` admits every HTTPS origin in the
+browser except those literal cloud metadata addresses.
 
 For a web app served on several domains, `net.fetch self` admits the document's
 HTTP(S) scheme, host and port. A `<base>` changes where the browser resolves
@@ -4251,6 +4276,8 @@ opaque to Exact's `net.fetch` grants, `fail fetch`, and transport cancellation.
 Continuations are linked-native only and are refused across the Rust Wasm module
 seam (see `docs/recipes/web-rust-data.md` for portable `answer`/`parse` chains,
 streams, and `Store` invalidation on the web).
+
+## Hermes runtime limits and timers
 
 A Hermes data module has a 64 MiB heap limit by default. Terminal heap exhaustion
 fails its outstanding requests and tool invocations with
@@ -4424,6 +4451,8 @@ value fails its type check and report failed resource/source dependencies that
 it read.
 ES2024's resizable `ArrayBuffer`, shared memory and the RegExp `v` flag are not
 in Hermes, so they are not in the library.
+
+## Data module storage and files
 
 The dispatcher receives storage as its fourth argument:
 `answer(source, args, store, storage)`. `store` remains the grant-checked secrets
@@ -4748,6 +4777,8 @@ fast-changing arguments (ledger F12, minesweeper F10).
 A response body sent with `Content-Encoding: gzip` or `br` arrives decoded on
 every host, as in a browser. Off Apple the request names both codings in
 `Accept-Encoding: gzip, br`.
+
+## Fetch timeouts, streams, and long polls
 
 A `fetch` waits as long as the platform lets it (URLSession's 60 seconds
 without data on Apple), holding an ordered source's lane meanwhile. Give it a
@@ -5286,7 +5317,7 @@ directory, returns `EBUSY`. After close, the database can be read, replaced,
 copied, renamed or removed like any other file. SQLite integer results are
 `bigint`: convert them to a Contract-compatible value before returning.
 
-### Sign in through the system browser (`openAuthSession`)
+## Sign in through the system browser (`openAuthSession`)
 
 On the web, a closed popup is not reported as cancelled: a provider's
 Cross-Origin-Opener-Policy can make an open popup appear closed too. The wait
@@ -5974,7 +6005,7 @@ entitlement and extension signed against device profiles, and a production
 build. `packages/push/test/checklist.md` is those checks; until they pass,
 nothing here is claimed for a device.
 
-### Work while the app is unseen (`@exact/background`)
+## Work while the app is unseen (`@exact/background`)
 
 `unregisterPeriodicSync` withdraws a tag ([recipe](recipes/background-work.md)). On
 Apple it also cancels the host's pending wake request for the tag, so iOS no longer
@@ -6248,14 +6279,21 @@ or both, each with its own strings key (LLP 1069.008.000):
   other borrowing its text, which iOS never shows), and the
   `com.apple.developer.healthkit` entitlement in the signature, on a
   simulator too.
+- `device.health-background`, beside `device.health-read`, signs
+  `com.apple.developer.healthkit.background-delivery` on iOS, which
+  HealthKit's `enableBackgroundDelivery` needs. The line names no purpose
+  and writes no key. Without `device.health-read` it is refused
+  (`grant-needs`). macOS, tvOS, Android and the other hosts get nothing
+  for it.
 - macOS gets the two keys and no entitlement (it is restricted there, and a
   development build carrying it does not launch), so a module should treat
   a Mac's request as unavailable. tvOS, the web, Linux and Windows get
   nothing.
 - A phone build needs a development profile for the app's own id with
-  HealthKit turned on. A team wildcard never allows it, and the build
-  refuses (`grant-device-profile`) rather than sign one that fails at its
-  first request.
+  HealthKit turned on, one that allows each entitlement the grants sign. A
+  team wildcard never allows them, and the build refuses
+  (`grant-device-profile`) rather than sign one that fails at its first
+  request.
 - An app with a Health grant keeps across launches only the answers of
   resources its author marks `keep` (`resource summary = readSummary() as
   shape Summary keep`), the author's word that they hold no Health data.
@@ -6568,7 +6606,7 @@ declaration, `playbackStateDeclared`); `artworkError` says why an artwork was
 not published. `tap <element> mediasession <action> [seconds]` calls the handler
 the platform would call (`delivery: "substituted"`).
 
-### Keep the screen awake
+## Keep the screen awake
 
 `wakelock="screen"` on any element keeps the display from dimming or locking
 for idleness while that element is mounted and displayed: neither it nor an
@@ -7005,7 +7043,7 @@ upload the original when it already fits. Under the agent it runs for real with
 is one call; a crop that misses the picture rejects with `code` `outside`
 (LLP 1133.019 D15).
 
-### A camera track's calibration
+## A camera track's calibration
 
 Calibration stays in a package. A package can read the camera behind an open
 `@exact/media-capture` video track; it needs no new core API and opens no second
@@ -7063,7 +7101,7 @@ with `reason="agent"`; bind the implementation to inspect a real camera.
 An empty array means unreported or unavailable, never zero distortion or a guessed
 calibration. Record the reference dimensions and camera identity with the matrix.
 
-#### Android
+### Android
 
 `VideoSource.camera` in [Tracks.kt](../host/android/canvas/src/main/java/dev/exact/canvas/Tracks.kt)
 is the bound CameraX `Camera`. The package's manifest names the same
@@ -7147,7 +7185,7 @@ capture-result metadata, camera identity and image transform; the available foca
 length list is not a per-frame measurement. Camera2's maximum-resolution pixel mode
 has separate calibration keys.
 
-#### iOS
+### iOS
 
 Attach an `AVCaptureVideoDataOutput` through
 [`ExactVideoSource.configure(stopped: true)`](../host/apple/modules/ExactPackage.swift).
@@ -7324,7 +7362,7 @@ not Android's five coefficients. For a clip, read the attachment on the same
 samples the recording package encodes, preserving timestamps and any image
 transform; this one-shot read is a camera-model snapshot, not a per-frame log.
 
-#### Verification
+### Verification
 
 The camera's [Apple suite](../packages/camera/test/apple.mjs) compiles this Swift
 file with the track hooks for macOS and iOS. Its calibration tests check that
@@ -7467,7 +7505,7 @@ when only `ean_13` is requested, it is 13 digits with a leading zero. An image
 with no codes succeeds with an empty list. Missing files, decode failures and
 platform errors use the same error names as text detection (LLP 1133.027).
 
-### Documents the person chose (`doc:`)
+## Documents the person chose (`doc:`)
 
 A file or folder the person picks (`showOpenFilePicker`, `showDirectoryPicker`,
 `showSaveFilePicker`), opens from the system at the app's `open-file` node,
@@ -8089,7 +8127,7 @@ ordinary paste editor receives no image from these PNG-only items. Preserving
 the PNG's colour information therefore does not guarantee a correct paste.
 Use untagged or sRGB PNG input when a bitmap fallback is needed.
 
-### Bake and deliver a TypeScript module
+## Bake and deliver a TypeScript module
 
 Build an app-local `app.ts` module and bake its Contract through the resulting
 Hermes bytecode with the compiler from the verified install-once bundle:
@@ -8806,6 +8844,154 @@ pass to `contract::rust`; the names are compiler metadata, outside the binary
 plan. Scoped names such as `Point__exact` become `PointExact`.
 `Value::Number`, `Value::str`, `Value::Bool` and `Value::list` are the rest.
 
+### Shared Rust model
+
+Each Mac window runs a session with its own source. The default source
+factory calls `Default` when it needs an instance. Baking, preloading and
+validation can also create sources. Keep construction cheap and free of
+side effects. A resource can be asked at bake or during boot, before the
+host supplies storage.
+
+For a live source the [Mac host](../host/apple/src/activation.rs) calls
+`configure_storage(data, cache, temporary)` when it has directories, then
+`activate` after first pixel. Record paths in configuration. Use the app's
+own `app_id` and the supplied roots exactly as given. A native CLI drive can
+use scratch storage and an authored test starts fresh. A fallback to
+`HOME` could read a person's real settings during either run.
+
+Here `resource setting = enabled() as shape bool` starts with a placeholder.
+The source reports `ready() == false` until activation so the runner asks
+again then. With no roots it answers false and starts no service. A write
+that needs storage should return `DataError::Unavailable` in that case.
+
+The sessions share an in-memory model only while their roots match in the
+same process. Call `Model::set` when a service or a committed edit changes
+the setting. Each answer observes the topic. Each source keeps its own
+replaceable wake handle, so installing one window's listener leaves the
+others intact.
+
+```rust
+use exact_runner::{Answer, Changed, DataError, DataSource, Store, Value};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Arc, LazyLock, Mutex, Weak},
+};
+
+type Roots = [PathBuf; 3];
+type Listener = Mutex<Changed>;
+static MODELS: LazyLock<Mutex<HashMap<Roots, Weak<Model>>>> = LazyLock::new(Mutex::default);
+
+#[derive(Default)]
+struct Model {
+    enabled: Mutex<bool>,
+    readers: Mutex<Vec<Weak<Listener>>>,
+}
+
+impl Model {
+    fn set(&self, value: bool) {
+        *self.enabled.lock().unwrap() = value;
+        let mut listeners = vec![];
+        self.readers.lock().unwrap().retain(|weak| {
+            let Some(reader) = weak.upgrade() else {
+                return false;
+            };
+            listeners.push(reader.lock().unwrap().clone());
+            true
+        });
+        for changed in listeners {
+            changed.topic("settings");
+        }
+    }
+}
+
+#[derive(Default)]
+struct Source {
+    active: bool,
+    roots: Option<Roots>,
+    model: Option<Arc<Model>>,
+    listener: Arc<Listener>,
+}
+
+impl DataSource for Source {
+    fn configure_storage(
+        &mut self,
+        data: PathBuf,
+        cache: PathBuf,
+        tmp: PathBuf,
+    ) -> Result<(), DataError> {
+        self.roots = Some([data, cache, tmp]);
+        Ok(())
+    }
+
+    fn changes(&mut self, changed: Changed) {
+        *self.listener.lock().unwrap() = changed;
+    }
+
+    fn activate(&mut self) -> Result<(), DataError> {
+        self.active = true;
+        let Some(roots) = self.roots.take() else {
+            return Ok(());
+        };
+        let mut models = MODELS.lock().unwrap();
+        models.retain(|_, m| m.strong_count() > 0);
+        let entry = models.entry(roots).or_default();
+        let model = entry.upgrade().unwrap_or_else(|| {
+            let model = Arc::new(Model::default());
+            *entry = Arc::downgrade(&model);
+            model
+        });
+        let mut readers = model.readers.lock().unwrap();
+        readers.retain(|r| r.strong_count() > 0);
+        readers.push(Arc::downgrade(&self.listener));
+        drop(readers);
+        self.model = Some(model);
+        Ok(())
+    }
+
+    fn ready(&self) -> bool {
+        self.active
+    }
+
+    fn app_id(&self) -> &str {
+        "com.example.settings"
+    }
+
+    fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, DataError> {
+        Err(DataError::UnknownSource(name.into()))
+    }
+
+    fn answer(
+        &mut self,
+        store: &mut Store,
+        name: &str,
+        args: &[Value],
+    ) -> Result<Answer, DataError> {
+        if name != "enabled" {
+            return self.query(name, args).map(Answer::Now);
+        }
+        store.observe_topic("settings");
+        let enabled = self
+            .model
+            .as_ref()
+            .is_some_and(|m| *m.enabled.lock().unwrap());
+        Ok(Answer::Now(Value::Bool(enabled)))
+    }
+}
+```
+
+The model copies the handles and releases its locks before waking readers.
+Dropping a source releases its listener. The next edit or attachment prunes
+dead entries. Closing Settings leaves the main window's model alive, so
+reopening Settings reads the current value immediately.
+
+For a long-running service, put a `OnceLock<Worker>` on `Model`. After
+releasing the models lock in `activate`, call `get_or_init` to start the
+worker once per live model. Give the worker a `Weak<Model>` and upgrade it
+only while publishing a change. Cancel the work when the model drops.
+Keep file I/O off the activation thread. If the setting must survive the
+last window, persist it separately in the supplied data directory.
+
 ### Slow answers
 
 A Rust source's `answer` and `parse` (and their `_for` forms; a mutation's `send` is an
@@ -8901,7 +9087,7 @@ calls still answer in the commit of the input that asked, and the source need no
 Use worker placement when most of a source's calls are slow, or its slow work cannot be split
 off into a closure.
 
-### GPU device requirements
+## GPU device requirements
 
 A package declares `gpu.limits.required` and `gpu.limits.optional` as objects of
 WebGPU limit names to integer values in its main `exact.json`. It declares

@@ -7,7 +7,7 @@
 //! glass its author animates in does not also materialize.
 
 use super::*;
-use exact_runner::{DataError, DataSource, Runner};
+use exact_runner::Runner;
 
 #[test]
 fn line_height_ratios_round_trip_without_losing_precision() {
@@ -144,7 +144,7 @@ fn video_fit_distinguishes_an_absent_declaration_from_an_authored_clear() {
         let plan = contract::compile(&source).unwrap().encode();
         let (host, boot) = crate::Host::boot(
             &plan,
-            NoData,
+            (),
             Box::new(exact_kernel::MonospaceMeasurer::default()),
             400.,
             800.,
@@ -220,7 +220,7 @@ fn object_position_resolves_viewport_lengths_before_serializing() {
 "#).unwrap().encode();
     let (mut host, boot) = crate::Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(exact_kernel::MonospaceMeasurer::default()),
         400.,
         800.,
@@ -259,7 +259,7 @@ fn object_position_relative_units_follow_the_viewport_and_root_font() {
         let plan = contract::compile(&source).unwrap().encode();
         let (mut host, boot) = crate::Host::boot(
             &plan,
-            NoData,
+            (),
             Box::new(exact_kernel::MonospaceMeasurer::default()),
             400.,
             800.,
@@ -649,17 +649,6 @@ fn a_popover_routes_size_crosses_and_a_sheets_does_not() {
     );
 }
 
-struct NoData;
-impl DataSource for NoData {
-    fn query(
-        &mut self,
-        source: &str,
-        _: &[exact_plan::Value],
-    ) -> Result<exact_plan::Value, DataError> {
-        Err(DataError::UnknownSource(source.into()))
-    }
-}
-
 #[test]
 fn an_authored_size_is_named_written_and_a_sheets_is_not() {
     let source = r#"component App
@@ -674,10 +663,10 @@ fn an_authored_size_is_named_written_and_a_sheets_is_not() {
             image "symbol:star" width=32 height=32 testId="sized-star"
             text "Favorites"
 "#;
-    let plan = contract::bake(contract::compile(source).unwrap(), NoData).unwrap();
+    let plan = contract::bake(contract::compile(source).unwrap(), ()).unwrap();
     let r = Runner::boot(
         plan,
-        NoData,
+        (),
         exact_kernel::Kernel::new(Box::new(exact_kernel::MonospaceMeasurer::default())),
         Default::default(),
         "/",
@@ -711,10 +700,10 @@ component App
       text "Badge" testId="moving" animation="rise 200ms ease-out"
       text "Still" testId="still"
 "#;
-    let plan = contract::bake(contract::compile(source).unwrap(), NoData).unwrap();
+    let plan = contract::bake(contract::compile(source).unwrap(), ()).unwrap();
     let r = Runner::boot(
         plan,
-        NoData,
+        (),
         exact_kernel::Kernel::new(Box::new(exact_kernel::MonospaceMeasurer::default())),
         Default::default(),
         "/",
@@ -764,7 +753,7 @@ fn an_edge_effect_form_crosses_only_while_it_is_set() {
     let plan = contract::compile(source).unwrap().encode();
     let (host, boot) = crate::Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(exact_kernel::MonospaceMeasurer::default()),
         400.,
         800.,
@@ -810,7 +799,7 @@ fn a_scrollers_d14_rows_cross_by_name_in_points_and_words() {
     let plan = contract::compile(source).unwrap().encode();
     let (_host, boot) = crate::Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(exact_kernel::MonospaceMeasurer::default()),
         400.,
         800.,
@@ -888,10 +877,10 @@ fn a_cleared_outline_keeps_the_platform_ring_and_an_authored_none_takes_it_off()
       view testId="none" tabindex=0 outline="none" width=40 height=40
       view testId="unsaid" tabindex=0 width=40 height=40
 "#;
-    let plan = contract::bake(contract::compile(source).unwrap(), NoData).unwrap();
+    let plan = contract::bake(contract::compile(source).unwrap(), ()).unwrap();
     let r = Runner::boot(
         plan,
-        NoData,
+        (),
         exact_kernel::Kernel::new(Box::new(exact_kernel::MonospaceMeasurer::default())),
         Default::default(),
         "/",

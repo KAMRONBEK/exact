@@ -89,16 +89,6 @@ final class TitleRowListMacTests: XCTestCase {
         return ((json?["slots"] as? [String: Any])?[name]).map { "\($0)" } ?? ""
     }
 
-    /// The colour of `window`'s content at `point`, down from its top, as the bitmap's channels, 0 to 255.
-    private func pixel(_ window: NSWindow, at point: NSPoint) throws -> [Int] {
-        let content = try XCTUnwrap(window.contentView)
-        let rep = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))
-        content.cacheDisplay(in: content.bounds, to: rep)
-        let scale = CGFloat(rep.pixelsWide) / content.bounds.width
-        let color = try XCTUnwrap(rep.colorAt(x: Int(point.x * scale), y: Int(point.y * scale)))
-        return [color.redComponent, color.greenComponent, color.blueComponent].map { Int(($0 * 255).rounded()) }
-    }
-
     /// CSS `scrollTop` of `scroll`: its clip view's offset from the top of its content inset.
     private func scrollTop(_ scroll: NSScrollView) -> CGFloat {
         scroll.contentView.bounds.origin.y + scroll.contentInsets.top
@@ -140,8 +130,21 @@ final class TitleRowListMacTests: XCTestCase {
             let band = window.frame.height - window.contentLayoutRect.height
             XCTAssertEqual(hairline.reach.top, 0, "overlay \(overlay): the hairline reaches nothing")
             XCTAssertEqual(hairline.frame.height, 1, "overlay \(overlay)")
-            XCTAssertEqual(try pixel(window, at: NSPoint(x: 600, y: band / 2)), [255, 255, 255], "overlay \(overlay): the row's white")
-            let line = try pixel(window, at: NSPoint(x: 600, y: band - 0.5))
+            // AppKit 26 can omit the scroll view's contents when caching the window.
+            let content = try XCTUnwrap(window.contentView)
+            let clip = try XCTUnwrap(hairline.enclosingScrollView?.contentView)
+            XCTAssertFalse(clip.isHiddenOrHasHiddenAncestor)
+            XCTAssertEqual(clip.convert(clip.visibleRect, to: content), content.bounds)
+            let bitmap = try XCTUnwrap(clip.bitmapImageRepForCachingDisplay(in: clip.visibleRect))
+            clip.cacheDisplay(in: clip.visibleRect, to: bitmap)
+            let scale = CGFloat(bitmap.pixelsWide) / content.bounds.width
+            func pixel(_ y: CGFloat) throws -> [Int] {
+                let color = try XCTUnwrap(bitmap.colorAt(x: Int(600 * scale), y: Int(y * scale)))
+                XCTAssertEqual(color.alphaComponent, 1)
+                return [color.redComponent, color.greenComponent, color.blueComponent].map { Int(($0 * 255).rounded()) }
+            }
+            XCTAssertEqual(try pixel(band / 2), [255, 255, 255], "overlay \(overlay): the row's white")
+            let line = try pixel(band - 0.5)
             XCTAssertTrue(line.allSatisfy { $0 < 250 }, "overlay \(overlay): the hairline, \(line)")
         }
     }

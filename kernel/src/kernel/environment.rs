@@ -185,6 +185,7 @@ impl Kernel {
         };
         let next = Env {
             control_text_styles: env.control_text_styles,
+            material_sp: env.material_sp,
             button_fonts: env.button_fonts,
             field_fonts: env.field_fonts,
             bar_item_font: env.bar_item_font,
@@ -456,7 +457,8 @@ impl Kernel {
         let next_tr_basis = (!adopt_viewport)
             .then_some(self.arena.translate_viewport)
             .flatten();
-        let viewport_users: Vec<_> = if self.arena.relative.all.is_empty() {
+        let material_changed = self.arena.env().material_sp != env.material_sp;
+        let relative_users: Vec<_> = if self.arena.relative.all.is_empty() {
             Vec::new()
         } else {
             let old_tr = self.arena.translate_env();
@@ -477,6 +479,9 @@ impl Kernel {
                                 false
                             }
                         }
+                        crate::style::relative::LengthSpec::Scaled(
+                            crate::style::relative::Unit::TextStyle(_) | crate::style::relative::Unit::TextStyleAtMost(_), _
+                        ) => material_changed,
                         _ => spec.reads_viewport_change(self.arena.env(), &env),
                     };
                     self.arena
@@ -619,10 +624,10 @@ impl Kernel {
                 controls_dirty = true;
             }
         }
-        for &slot in &viewport_users {
+        for &slot in &relative_users {
             self.arena.relative.invalidate(slot);
         }
-        let resolved = (control_changed || !viewport_users.is_empty())
+        let resolved = (control_changed || !relative_users.is_empty())
             && txn::relative::resolve_queued(&mut self.arena, layout, &mut touched);
         self.restyled.extend(touched);
         #[cfg(debug_assertions)]

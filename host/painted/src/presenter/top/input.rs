@@ -2,6 +2,29 @@
 use super::*;
 
 impl<D: DataSource> Presenter<D> {
+    /// An open alert's default button, which Return chooses while no button
+    /// has the focus: its one `buttonStyle="filled"` button that is not
+    /// destructive, as `NSAlert`'s on the Mac; none where there is not exactly one.
+    pub(super) fn alert_default(&self) -> Option<usize> {
+        let open = self
+            .top
+            .open
+            .as_ref()
+            .filter(|open| open.kind == SurfaceKind::Alert)?;
+        let kernel = self.host.kernel();
+        let mut filled = (open.layout.targets.iter().enumerate()).filter(|(_, t)| {
+            t.enabled
+                && kernel.node(t.node).is_some_and(|n| {
+                    n.props.str(PropId::ButtonStyle) == Some("filled")
+                        && n.props.bool(PropId::Destructive) != Some(true)
+                })
+        });
+        match (filled.next(), filled.next()) {
+            (Some((index, _)), None) => Some(index),
+            _ => None,
+        }
+    }
+
     /// Whether a press is down in the window of the surface that is open.
     pub(in crate::presenter) fn surface_pressed(&self) -> bool {
         let open = self.top.open.as_ref().map(|open| open.serial);

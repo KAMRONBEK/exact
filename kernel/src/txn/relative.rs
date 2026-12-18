@@ -403,13 +403,21 @@ fn queued(
             }
             false => std::borrow::Cow::Borrowed(arena.env()),
         };
+        let pixels = |id, spec: &LengthSpec, reference| {
+            if id == StyleId::FontSize {
+                if let Some(size) = crate::style::metrics::material_font_size(spec, root, &env) {
+                    return size;
+                }
+            }
+            spec.px(id, root, reference, device, &env)
+        };
         // `font-size` first: an `em` elsewhere on the node is its font size.
         let mut font = arena.computed_source(slot, StyleId::FontSize).font_size;
         for (id, spec) in &relative {
             if *id != StyleId::FontSize {
                 continue;
             }
-            let px = spec.px(*id, root, parent, device, &env);
+            let px = pixels(*id, spec, parent);
             if next.set_resolved(*id, px) {
                 changed.set(*id);
             }
@@ -435,7 +443,7 @@ fn queued(
                     next.set_resolved_translate_z(z.px(tenv))
                 }
                 _ => {
-                    let px = spec.px(id, root, font, device, &env);
+                    let px = pixels(id, &spec, font);
                     next.set_resolved(id, px)
                 }
             };
@@ -453,7 +461,7 @@ fn queued(
                     .map(|(id, spec)| (id, spec.clone()))
                     .collect();
                 for (id, spec) in specs {
-                    let px = spec.px(id, root, font, device, &env);
+                    let px = pixels(id, &spec, font);
                     if look.set_resolved(id, px) {
                         looks_changed = true;
                     }
