@@ -317,14 +317,8 @@ impl<D: DataSource> Host<D> {
         Ok(changed)
     }
 
-    // Compare projected CSS samples, not is_active: a held panel is active but
-    // quiescent. Translate ticks and identical held updates must not call layout.
-    //
-    // A moving height lays out without a commit, so the kernel's epoch stays:
-    // the presented generation is what tells a host the last paint is stale.
-    // Without it Android's reader moved the last paint (`Still` unchanged)
-    // instead of painting the new height: a sheet's drag showed one move in
-    // two or three, and a hold's end that snaps back kept the held paint.
+    // A held panel can stay still across ticks. When its layout changes
+    // without a commit, the generation tells the reader to repaint it.
     pub(super) fn layout_motion(&mut self) -> Result<bool, String> {
         if self.height_layout_valid && self.current_height_projection()? == self.height_projection {
             return Ok(false);

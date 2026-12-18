@@ -39,25 +39,18 @@ impl Hold {
 }
 
 impl<D: super::DataSource> super::Presenter<D> {
-    /// A sample between a batch's points while a recognized hold has the
-    /// contact; `None` when none has. The target goes where the batch's last
-    /// point puts it, and applying each sample as a move laid the page out
-    /// three or four times a frame on a 120 Hz digitizer, so the drag fell
-    /// behind the finger. The release velocity reads every sample, so each
-    /// still feeds it, with nothing laid out: a swipe records the value it
-    /// would present, a transform presents it (a held transform moves a
-    /// layer) and a height records the height it would present, each from
-    /// the same `f64` travel a move records. A height bound by a relative
-    /// `min-height` or `max-height` takes every point as a move. A list
-    /// sharing a height's drag takes every point as a move: its clamps, its
-    /// split between sheet and list and its `scrolldragstart` follow the
-    /// path, not its ends. So does a reorder: its drop spring reads the
-    /// velocity of every visual position it moved through (`sample_arrange`).
+    /// Record the shown position at the input time, leaving layout to the
+    /// last point in the batch. A reorder and a list sharing a height drag
+    /// depend on the whole path, so both need full moves.
     #[cfg(any(target_os = "android", test))]
     pub(in crate::presenter) fn hold_sample(&mut self, x: f32, y: f32, at_ms: f64) -> Option<bool> {
         let c = self.contact.as_ref()?;
         if c.hold.is_none() || c.canvas.is_some() || c.pinch.is_some() || c.group {
             return None;
+        }
+        if c.press.0 != self.pointer_kind || !x.is_finite() || !y.is_finite() || !at_ms.is_finite()
+        {
+            return Some(false);
         }
         let now = self.pointer_now();
         let mut contact = self.contact.take()?;

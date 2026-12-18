@@ -106,16 +106,7 @@ impl<D: DataSource> Runner<D> {
             };
             let extension = plan.str(row.extension).to_owned();
             let binds = plan.str(row.binds);
-            // Only a view that declares binding props has its props read: this
-            // runs every host turn, and a map's props (its markers) can be
-            // hundreds of KB of JSON, parsed again each frame of a drag.
-            let props: Json = if binds.split_whitespace().next().is_none() {
-                Json::Null
-            } else {
-                (node.props.str(PropId::NativeViewProps))
-                    .and_then(|p| serde_json::from_str(p).ok())
-                    .unwrap_or_default()
-            };
+            let props = binding_props(binds, || node.props.str(PropId::NativeViewProps));
             let shown = row.displayed && crate::wakelock::displayed(kernel, &self.scrolled, id);
             let mut was = self.extensions.views.seen.remove(&id);
             if was.as_ref().is_some_and(|v| v.tag != tag) {
@@ -300,4 +291,23 @@ impl<D: DataSource> Runner<D> {
             handler(body.to_string().into_bytes(), Reply::new(|_| {}));
         }
     }
+}
+
+// This runs every host turn. A map's marker list can be hundreds of kilobytes.
+fn binding_props<'a>(binds: &str, read: impl FnOnce() -> Option<&'a str>) -> Json {
+    if binds.split_whitespace().next().is_none() {
+        return Json::Null;
+    }
+    read()
+        .and_then(|p| serde_json::from_str(p).ok())
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_view_without_bindings_never_reads_its_props() {
+    for binds in ["", "  "] {
+        assert!(binding_props(binds, || panic!("read unbound props")).is_null());
+    }
+    let props = binding_props("tint", || Some(r#"{"tint":"blue"}"#));
+    assert_eq!(props["tint"], "blue");
 }

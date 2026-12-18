@@ -25,8 +25,6 @@ component App
             text "About" testId="info-body"
 "##;
 
-/// A sheet's drag whose batch ends at the lift's point: the lift places the
-/// sheet from the finger, not from where the batch before left it.
 #[test]
 fn a_sheet_lifted_where_its_last_sample_was_settles_from_the_finger() {
     let release = |batched: bool| {
@@ -38,15 +36,15 @@ fn a_sheet_lifted_where_its_last_sample_was_settles_from_the_finger() {
         p.pointer_down(200., y, t).unwrap();
         // Past the slop, then a move the sheet follows.
         p.pointer_move(200., y - 12., t + 16.).unwrap();
-        p.pointer_move(200., y - 60., t + 32.).unwrap();
+        p.pointer_move(200., y - 22., t + 32.).unwrap();
         let before = p.top_sheet().unwrap().1 .1;
         if batched {
-            assert!(p.record_pan_sample(200., y - 120., t + 48.));
+            assert!(p.record_pan_sample(200., y - 32., t + 48.));
         } else {
-            p.pointer_move(200., y - 120., t + 48.).unwrap();
+            p.pointer_move(200., y - 32., t + 48.).unwrap();
         }
-        // ACTION_UP where the batch's last point was, 8 ms on.
-        p.pointer_up(200., y - 120., t + 56.).unwrap();
+        // A second sample at lift would pull the velocity below the fling threshold.
+        p.pointer_up(200., y - 32., t + 80.).unwrap();
         p.run_commands(|| ());
         after(&mut p, 0.0);
         let lifted = p.top_sheet().unwrap().1 .1;
@@ -54,7 +52,7 @@ fn a_sheet_lifted_where_its_last_sample_was_settles_from_the_finger() {
         (before, lifted, p.top_sheet().unwrap().1 .1)
     };
     let (before, lifted, rest) = release(false);
-    assert!(lifted < before - 50., "{lifted} {before}");
+    assert!(lifted < before - 9., "{lifted} {before}");
     let (_, batched_lifted, batched_rest) = release(true);
     assert_eq!((batched_lifted, batched_rest), (lifted, rest));
 }
@@ -123,6 +121,39 @@ fn a_list_sharing_a_height_drag_takes_a_reversal_at_its_clamp_point_by_point() {
     assert_eq!(sheet(&q), (176., 0.));
 }
 
+const HEIGHT: &str = r#"component App
+  state target = 180
+  action release(h: number, v: number)
+    target = h
+  view
+    box width=400 height=500
+      column id="panel" testId="panel" position="absolute" bottom=0 width=400 height=target max-height=480 box-sizing="border-box"
+        box testId="handle" heightDragFor="panel" heightrelease=release height=40 touch-action="none"
+          text "drag"
+"#;
+
+const SWIPE: &str = r#"component App
+  state count = 0
+  action reply
+    count = count + 1
+  view
+    column width=400 height=500
+      box testId="row" width=400 height=100 swipe=reply swipe-follow="right" touch-action="pan-y" transition="translate -exact-spring(300, 30, 1)"
+        text "swipe me"
+"#;
+
+const TRANSFORM: &str = r#"component App
+  state releases = 0
+  action geometry(w: number, h: number, pw: number, ph: number)
+    releases = releases
+  action release(x: number, y: number, s: number, vx: number, vy: number, vs: number)
+    releases = releases + 1
+  view
+    box width=300 height=300 overflow="hidden" box-sizing="border-box"
+      box id="image" width="100%" height="100%" box-sizing="border-box" translate="0px 0px" scale=1
+        box transformDragFor="image" transformgeometry=geometry transformrelease=release touch-action="none" width=300 height=300 testId="photo"
+"#;
+
 /// How a drag's batches reach the presenter.
 #[derive(Clone, Copy)]
 enum Sent {
@@ -164,8 +195,7 @@ fn released(
     held.release_velocity()
 }
 
-/// A flick that speeds up, crosses the panel's max-height and turns back
-/// inside its batches releases at the velocity every move gives.
+/// The intermediate points must affect the velocity, and batching must preserve it.
 fn same_release(source: &str, down: [(f32, f32, f64); 2], batches: &[&[(f32, f32, f64)]]) {
     let moves = released(source, down, batches, Sent::Moves);
     let batched = released(source, down, batches, Sent::Batched);
@@ -174,22 +204,11 @@ fn same_release(source: &str, down: [(f32, f32, f64); 2], batches: &[&[(f32, f32
         (a.x - b.x).abs() < 1e-3 && (a.y - b.y).abs() < 1e-3
     };
     assert!(close(batched, moves), "{batched:?} vs {moves:?}");
-    // The points between a batch's ends change it: the test can tell.
     assert!(!close(ends, moves), "{ends:?} vs {moves:?}");
 }
 
 #[test]
 fn a_held_height_flick_and_reversal_release_at_every_samples_velocity() {
-    const HEIGHT: &str = r#"component App
-  state target = 180
-  action release(h: number, v: number)
-    target = h
-  view
-    box width=400 height=500
-      column id="panel" testId="panel" position="absolute" bottom=0 width=400 height=target max-height=480 box-sizing="border-box"
-        box testId="handle" heightDragFor="panel" heightrelease=release height=40 touch-action="none"
-          text "drag"
-"#;
     let down = [(200., 340., 0.), (200., 330., 10.)];
     // Up, faster each batch, past max-height (480 at y 30), then back down.
     same_release(
@@ -206,15 +225,6 @@ fn a_held_height_flick_and_reversal_release_at_every_samples_velocity() {
 
 #[test]
 fn a_swipe_flick_and_reversal_release_at_every_samples_velocity() {
-    const SWIPE: &str = r#"component App
-  state count = 0
-  action reply
-    count = count + 1
-  view
-    column width=400 height=500
-      box testId="row" width=400 height=100 swipe=reply swipe-follow="right" touch-action="pan-y" transition="translate -exact-spring(300, 30, 1)"
-        text "swipe me"
-"#;
     let down = [(20., 40., 0.), (30., 40., 10.)];
     same_release(
         SWIPE,
@@ -229,18 +239,6 @@ fn a_swipe_flick_and_reversal_release_at_every_samples_velocity() {
 
 #[test]
 fn a_transform_flick_and_reversal_release_at_every_samples_velocity() {
-    // A photo larger than its frame, dragged up and left within its bounds.
-    const TRANSFORM: &str = r#"component App
-  state releases = 0
-  action geometry(w: number, h: number, pw: number, ph: number)
-    releases = releases
-  action release(x: number, y: number, s: number, vx: number, vy: number, vs: number)
-    releases = releases + 1
-  view
-    box width=300 height=300 overflow="hidden" box-sizing="border-box"
-      box id="image" width="100%" height="100%" box-sizing="border-box" translate="0px 0px" scale=1
-        box transformDragFor="image" transformgeometry=geometry transformrelease=release touch-action="none" width=300 height=300 testId="photo"
-"#;
     let down = [(280., 280., 0.), (270., 270., 10.)];
     same_release(
         TRANSFORM,
@@ -253,30 +251,57 @@ fn a_transform_flick_and_reversal_release_at_every_samples_velocity() {
     );
 }
 
-/// A relative `max-height` bounds a held height only when it lays out, so a
-/// panel bound by one takes each batched point as a move: its release
-/// velocity reads the clamped heights, not the finger's.
 #[test]
 fn a_held_height_under_a_relative_max_height_takes_each_point_as_a_move() {
-    const HEIGHT: &str = r#"component App
-  state target = 180
-  action release(h: number, v: number)
-    target = h
-  view
-    box width=400 height=500
-      column id="panel" testId="panel" position="absolute" bottom=0 width=400 height=target max-height="96vh" box-sizing="border-box"
-        box testId="handle" heightDragFor="panel" heightrelease=release height=40 touch-action="none"
-          text "drag"
-"#;
+    let source = HEIGHT.replace("max-height=480", r#"max-height="96vh""#);
     let down = [(200., 340., 0.), (200., 330., 10.)];
     // Up past max-height (480, 96vh of 500, at y 30) and held there.
     let batches: &[&[(f32, f32, f64)]] = &[
         &[(200., 320., 18.), (200., 260., 26.), (200., 160., 34.)],
         &[(200., 40., 42.), (200., -80., 50.), (200., -90., 58.)],
     ];
-    let moves = released(HEIGHT, down, batches, Sent::Moves);
-    let batched = released(HEIGHT, down, batches, Sent::Batched);
+    let moves = released(&source, down, batches, Sent::Moves);
+    let batched = released(&source, down, batches, Sent::Batched);
     assert_eq!(batched, moves);
+}
+
+#[test]
+fn a_held_height_sample_does_not_lay_out_the_panel() {
+    let mut p = boot(HEIGHT);
+    p.set_pointer_kind(PointerKind::Touch);
+    p.pointer_down(200., 340., 0.).unwrap();
+    p.pointer_move(200., 330., 10.).unwrap();
+    let panel = id(&p, "panel");
+    let before = p.host.layout_calls;
+    assert!(!p.record_pan_sample(200., f32::NAN, 15.));
+    assert!(p.record_pan_sample(200., 310., 18.));
+    assert_eq!(p.host.layout_calls, before);
+    assert_eq!(p.host.kernel().node(panel).unwrap().frame.height, 180.);
+    p.pointer_move(200., 300., 26.).unwrap();
+    assert_eq!(p.host.kernel().node(panel).unwrap().frame.height, 210.);
+}
+
+#[test]
+fn a_held_height_sample_tracks_the_height_layout_can_show() {
+    let padded = HEIGHT.replace("max-height=480", "padding-bottom=80");
+    let flex = HEIGHT
+        .replace("box width=400 height=500", "column width=400 height=220")
+        .replace(
+            r#"position="absolute" bottom=0"#,
+            "min-height=0 flex-shrink=1",
+        );
+    let cases = [
+        (padded, 340., 480.),
+        (flex, 30., -90.),
+        (HEIGHT.to_owned(), 340.3, 60.1),
+    ];
+    for (source, y, end) in cases {
+        let down = [(200., y, 0.), (200., y - 10., 10.)];
+        let points = [(200., end, 18.), (200., end + 5., 26.)];
+        let moves = released(&source, down, &[&points], Sent::Moves);
+        let batched = released(&source, down, &[&points], Sent::Batched);
+        assert_eq!(batched, moves, "{source}");
+    }
 }
 
 /// A sample between a batch's points records the travel a move to the same
@@ -284,36 +309,6 @@ fn a_held_height_under_a_relative_max_height_takes_each_point_as_a_move() {
 /// there is then no new sample on either path.
 #[test]
 fn a_hold_sample_records_a_moves_travel_to_the_bit() {
-    const SWIPE: &str = r#"component App
-  state count = 0
-  action reply
-    count = count + 1
-  view
-    column width=400 height=500
-      box testId="row" width=400 height=100 swipe=reply swipe-follow="right" touch-action="pan-y" transition="translate -exact-spring(300, 30, 1)"
-        text "swipe me"
-"#;
-    const HEIGHT: &str = r#"component App
-  state target = 180
-  action release(h: number, v: number)
-    target = h
-  view
-    box width=400 height=500
-      column id="panel" testId="panel" position="absolute" bottom=0 width=400 height=target max-height=480 box-sizing="border-box"
-        box testId="handle" heightDragFor="panel" heightrelease=release height=40 touch-action="none"
-          text "drag"
-"#;
-    const TRANSFORM: &str = r#"component App
-  state releases = 0
-  action geometry(w: number, h: number, pw: number, ph: number)
-    releases = releases
-  action release(x: number, y: number, s: number, vx: number, vy: number, vs: number)
-    releases = releases + 1
-  view
-    box width=300 height=300 overflow="hidden" box-sizing="border-box"
-      box id="image" width="100%" height="100%" box-sizing="border-box" translate="0px 0px" scale=1
-        box transformDragFor="image" transformgeometry=geometry transformrelease=release touch-action="none" width=300 height=300 testId="photo"
-"#;
     // Points whose `f32` difference rounds away from their `f64` one.
     for (source, down, at) in [
         (SWIPE, [(20.3, 40.1), (30.7, 40.1)], (101.9, 40.1)),

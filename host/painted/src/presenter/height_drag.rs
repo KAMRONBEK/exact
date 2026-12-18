@@ -130,6 +130,10 @@ impl<D: DataSource> Presenter<D> {
                 return Ok(false);
             };
             let (sheet_id, before) = (sheet.id, sheet.frame.height);
+            let fixed_limit = |d: &exact_kernel::Dimension| match d {
+                exact_kernel::Dimension::Points(v) => Some(*v),
+                _ => None,
+            };
             let min = fixed_limit(&sheet.style.min_height);
             let max = fixed_limit(&sheet.style.max_height);
             let previous = held.sampled.map_or(Value::ZERO, |(_, point)| point);
@@ -246,40 +250,47 @@ impl<D: DataSource> Presenter<D> {
         );
         Ok(true)
     }
-    /// A standalone height's sample between a batch's points
-    /// (`Presenter::hold_sample`): its release velocity only, at the height
-    /// the hold would present `travel` up, without laying the panel out.
-    /// Whether it was taken: only a `min-height` and `max-height` that are
-    /// none or in points can bound it without a layout, so under a relative
-    /// one (`%`, `vh`, `calc()`) the point is a full move, which lays out and
-    /// records the clamped height.
+
+    /// An out-of-flow border box with fixed limits can be sampled without
+    /// layout. Flow sizing, relative limits and a height below the padding
+    /// and border need the actual frame from a full move.
     #[cfg(any(target_os = "android", test))]
     pub(super) fn sample_height_drag(&self, held: &mut Hold, travel: f64, at_ms: f64) -> bool {
+        use exact_kernel::{Dimension, PositionType};
+
         let HeldKind::Height { target, .. } = held.kind else {
             unreachable!()
         };
-        let mut px = (held.motion().value.x + travel).clamp(0., f32::MAX as f64);
-        if let Some(node) = self.host.kernel().node_by_key(target) {
-            let (min, max) = (&node.style.min_height, &node.style.max_height);
-            let fixed = |d: &exact_kernel::Dimension| {
-                matches!(
-                    d,
-                    exact_kernel::Dimension::Auto | exact_kernel::Dimension::Points(_)
-                )
-            };
-            if !fixed(min) || !fixed(max) {
-                return false;
-            }
-            if let Some(max) = fixed_limit(max) {
-                px = px.min(max as f64);
-            }
-            if let Some(min) = fixed_limit(min) {
-                px = px.max(min as f64);
-            }
+        let kernel = self.host.kernel();
+        let Some(node) = kernel.node_by_key(target) else {
+            return false;
+        };
+        if !matches!(
+            node.layout_position(),
+            PositionType::Absolute | PositionType::Fixed
+        ) {
+            return false;
         }
-        held.sample(at_ms, Value::scalar(travel), Value::scalar(px));
+        let mut px = (held.motion().value.x + travel).clamp(0., f32::MAX as f64) as f32;
+        match node.style.max_height {
+            Dimension::Auto => {}
+            Dimension::Points(max) => px = px.min(max),
+            _ => return false,
+        }
+        match node.style.min_height {
+            Dimension::Auto => {}
+            Dimension::Points(min) => px = px.max(min),
+            _ => return false,
+        }
+        let (_, pt, _, pb) = kernel.layout_padding(target).unwrap_or_default();
+        let (_, bt, _, bb) = kernel.resolved_border(target).unwrap_or_default();
+        if px < pt + pb + bt + bb {
+            return false;
+        }
+        held.sample(at_ms, Value::scalar(travel), Value::scalar(px.into()));
         true
     }
+
     pub(super) fn finish_height_drag(&mut self, held: &Hold, now_ms: f64) -> Result<bool, String> {
         let HeldKind::Height {
             handle,
@@ -382,13 +393,5 @@ impl<D: DataSource> Presenter<D> {
             .and_then(|b| b.local_transform())
             .map_or([0., 1.], |t| [t.ky, t.sy]);
         Some((id, velocity, projection))
-    }
-}
-
-/// A `min-height` or `max-height` in points; `None` for none or a relative one.
-fn fixed_limit(d: &exact_kernel::Dimension) -> Option<f32> {
-    match d {
-        exact_kernel::Dimension::Points(v) => Some(*v),
-        _ => None,
     }
 }

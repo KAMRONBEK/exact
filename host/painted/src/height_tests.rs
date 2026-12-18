@@ -1048,13 +1048,13 @@ fn receipt_free_resize_creating_slack_spacer_preserves_viewport_translate_restat
 }
 
 #[test]
-fn each_accepted_held_height_moves_the_presented_generation() {
-    // A held value lays out without a commit (the kernel's epoch stays), so
-    // the presented generation is what marks the last paint stale: a host
-    // that moves its last paint while it is unchanged would show the old
-    // height (Android's reader did, one drag move in two or three).
+fn only_held_heights_that_move_the_panel_advance_the_presented_generation() {
     let mut h = boot(Box::new(MonospaceMeasurer::default()));
     let panel = panel(&h);
+    let mut patch = StyleProps::default();
+    patch.mask.set(StyleId::MaxHeight);
+    patch.max_height = Dimension::Points(240.);
+    assert!(style(&mut h, patch).is_none());
     h.set_height_owner(Some(panel)).unwrap();
     let held = h.hold_begin(panel, Property::Height, 0.).unwrap().unwrap();
     let epoch = h.kernel().epoch();
@@ -1067,13 +1067,14 @@ fn each_accepted_held_height_moves_the_presented_generation() {
         );
         was = h.presented_generation;
     }
+    assert!(h.hold_update(held.token, Value::scalar(260.), 66.).unwrap());
+    assert_eq!(h.kernel().node(panel).unwrap().frame.height, 240.);
+    assert_eq!(h.presented_generation, was, "clamped at max-height");
     assert_eq!(h.kernel().epoch(), epoch, "a held height commits nothing");
 }
 
 #[test]
 fn a_held_height_that_snaps_back_on_its_end_moves_the_presented_generation() {
-    // With no transition the end lays the authored height out at once, with
-    // no commit: only the presented generation marks the held paint stale.
     let mut h = boot(Box::new(MonospaceMeasurer::default()));
     let panel = panel(&h);
     let mut patch = StyleProps::default();

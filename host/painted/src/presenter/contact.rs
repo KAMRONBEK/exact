@@ -114,7 +114,6 @@ impl Contact {
     }
     #[cfg(any(target_os = "android", test))]
     pub(super) fn record_pan_sample(&mut self, x: f32, y: f32, at_ms: f64) -> bool {
-        // A recognized hold's samples are `Presenter::hold_sample`'s.
         if !self.panning
             || self.canvas.is_some()
             || self.pinch.is_some()
