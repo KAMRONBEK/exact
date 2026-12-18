@@ -253,7 +253,7 @@ impl<D: DataSource> Presenter<D> {
     /// size, the page's area it fills, as a route a UIKit stack holds is laid out in its controller's view; so every
     /// route is an owner, and the kernel takes each one's update, whose band its content root clears (D2, D3). Whether a
     /// block or an update changed, which a layout follows here; each box's reach and each scroller's claim follow the
-    /// layout (`sync_reach`).
+    /// layout (`sync_reach`), once per layout: what it reads is the kernel's, as the layout stamp it ran at left it.
     pub(crate) fn sync_owners(&mut self) -> bool {
         self.window.owner_syncs = self.window.owner_syncs.wrapping_add(1);
         let split = self.host.navigation.split.active.clone();
@@ -268,7 +268,13 @@ impl<D: DataSource> Presenter<D> {
         } else if preplaced {
             self.stage_laid_out();
         }
-        self.sync_reach();
+        // Every act ends with this pass, and the reach it reads changes only with a layout or a
+        // commit: on a large page it is most of an act that moves only a sheet or a press.
+        let stamp = Some(self.host.kernel().layout_stamp());
+        if self.window.reach_stamp != stamp {
+            self.sync_reach();
+            self.window.reach_stamp = Some(self.host.kernel().layout_stamp());
+        }
         preplaced || changed
     }
 

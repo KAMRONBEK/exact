@@ -999,6 +999,9 @@ fn artifact_graph(
         requires.insert("appleRasterIcons".into(), json!(roster));
     }
 
+    if let Some(schemes) = inputs.pointer("/capabilities/openUrlSchemes") {
+        requires.insert("openUrlSchemes".into(), schemes.clone());
+    }
     requires.insert("surfaceCalls".into(), Value::Object(calls.clone()));
     for key in ["app", "kernelSchema", "formatVersion", "formatDigest"] {
         requires.insert(key.into(), inputs[key].clone());

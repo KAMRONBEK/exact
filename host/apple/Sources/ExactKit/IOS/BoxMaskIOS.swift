@@ -25,8 +25,8 @@ extension NodeView {
     /// The layer's mask, rebuilt where the box's size is known (`display`).
     func applyBoxMask() {
         // A layout transition's surface clips with a mask of its own
-        // (`Surface.swift`) until it ends.
-        guard surface == nil else { return }
+        // (`Surface.swift`) until it ends; an image flight owns its layer's corner mask.
+        guard surface == nil, !flightOwnsBoxMask else { return }
         let clipLayer = clipBox?.layer ?? (materialClipsContent ? materialView?.contentView.layer : nil)
         // No outline where the clip's own radius rounds the corners: Core
         // Animation resizes that clip with the layer as a resize animates,
@@ -117,6 +117,9 @@ extension NodeView {
     /// The border box's outline when the node clips its overflow and one
     /// radius on all four corners cannot say it (`ClipPath.swift`).
     func shapedOutline(for target: CALayer? = nil) -> CGPath? {
+        if let look = flightLook, look.scale == nil, kind == "image" {
+            return flightCornerOutline(for: look.boxRadii, shape: look.cornerShape, in: bounds.size)
+        }
         // A one-axis clip is square (CSS Overflow 3 §3.1).
         if clipsOneAxis { return nil }
         let clipLayer = clipBox?.layer ?? (materialClipsContent ? materialView?.contentView.layer : nil)
@@ -126,10 +129,11 @@ extension NodeView {
            !(shape.isAppleContinuous && target.cornerRadius > 0) {
             return roundedPath(in: bounds).cgPath
         }
-        // A flight writes its own radius over all four corners (`FlightsIOS.swift`),
-        // so keep a uniform-corner outline off flying views. Also wait until
-        // `applyBoxLayer` has decided the layer's radius so plain rounded boxes
-        // do not build a mask before their first display.
+        // An image flight provides its interpolated per-corner outline above;
+        // other flights clip on their outer `FlightClip`, so keep a uniform
+        // outline off flying views. Also wait until `applyBoxLayer` has decided
+        // the layer's radius so plain rounded boxes do not build a mask before
+        // their first display.
         let flying = flightLook != nil || presenter?.flightHost.slot(of: self) != nil
         return ellipticalClipPath(clips: true, uniform: !flying && target.cornerRadius == 0 && (boxDrawn || boxLayerDisplayed))
     }
@@ -143,6 +147,9 @@ extension NodeView {
     /// bezel radius or one a flight writes over all four corners
     /// (`FlightsIOS.swift`).
     private func radiusSaysCorners(of clip: CALayer) -> Bool {
+        if let look = flightLook, look.scale == nil, kind == "image" {
+            return flightCornerOutline(for: look.boxRadii, shape: look.cornerShape, in: bounds.size) == nil
+        }
         let r = clip.cornerRadius
         guard clip.masksToBounds, r > 0, r <= min(clip.bounds.width, clip.bounds.height) / 2 else { return false }
         if let shape = CornerShape(style["corner_shape"]), !(shape.isAppleContinuous && clip.cornerCurve == .continuous) { return false }

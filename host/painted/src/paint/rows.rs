@@ -231,6 +231,11 @@ impl Rows {
             .filter_map(|(&id, pin)| pin.upgrade().is_some_and(|p| p.is_live()).then_some(id))
     }
 
+    /// Whether this frame's walk drew `key` as a kept row.
+    pub(super) fn drew(&self, key: NodeKey) -> bool {
+        self.kept.get(&key).map(|row| row.seen) == Some(self.frame)
+    }
+
     /// Whether a row is currently being recorded.
     pub(super) fn recording(&self) -> bool {
         self.recording.is_some()
@@ -1076,19 +1081,20 @@ impl Painter {
         };
         let split_sections = self.backend.independent_section_rows();
         let geometry = self.backend.geometry_rows();
-        if !(self.backend.rows() || geometry)
+        let other = !(self.backend.rows() || geometry)
             || (!geometry && self.backend.clipped_out())
             || walk.hit_space.is_some()
             || ts.kx != 0.0
             || ts.ky != 0.0
             || (walk.scene.hidden)(id)
             || matches!(node.layout_position(), Fixed | Sticky)
-            || self.rows.uncached_drag.contains(&id)
-            || (!split_sections
-                && self.backend.rows()
-                && self.backend.can_group()
-                && self.walks_for_nested_group(walk, &node, ts, offset, clip_rect))
-        {
+            || self.rows.uncached_drag.contains(&id);
+        let nested = !other
+            && !split_sections
+            && self.backend.rows()
+            && self.backend.can_group()
+            && self.walks_for_nested_group(walk, &node, ts, offset, clip_rect);
+        if other || nested {
             // A backend that splits sections keeps one row group, the outer
             // scroller's, and none opens inside a layer capture. Another
             // keeps a nested scroller's group, which a move-only frame shows.
@@ -1097,7 +1103,10 @@ impl Painter {
                 self.node(walk, id, ts, offset, clip_rect);
                 self.rows_resume(paused);
             } else {
+                // The rest of it is kept in rows ([`Painter::splits_rows`]).
+                let split = std::mem::replace(&mut walk.split, nested);
                 self.node(walk, id, ts, offset, clip_rect);
+                walk.split = split;
             }
             return;
         }
@@ -1482,13 +1491,7 @@ fn same_picture(now: Option<&Arc<Bitmap>>, kept: &Option<std::sync::Weak<Bitmap>
     })
 }
 
-/// The scrollers a sticky box sticks in. On a pixel grid (the Canvas
-/// recorder's) none of them has a row group ([`Painter::group_can_move`]).
-pub(crate) fn sticky_scrollers(kernel: &Kernel) -> IdSet<ViewId> {
-    (kernel.sticky_nodes().into_iter())
-        .filter_map(|key| kernel.sticky_constraint(key).map(|c| c.scroller))
-        .collect()
-}
+pub(crate) use super::lift::sticky_scrollers;
 
 /// Whether an overflow scrolls: `scroll`, or `auto` (a scroller's default
 /// since the kernel follows CSS there).

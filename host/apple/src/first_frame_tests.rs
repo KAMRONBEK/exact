@@ -10,14 +10,6 @@ use exact_runner::{DataError, Event};
 #[path = "viewport_translate_tests.rs"]
 mod viewport_translate_tests;
 
-#[derive(Clone, Default)]
-struct NoData;
-impl DataSource for NoData {
-    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
-        Err(DataError::UnknownSource(source.into()))
-    }
-}
-
 const APP: &str = r##"keyframes sweep
   from translate="-24px 0px"
   to translate="64px 8px"
@@ -33,11 +25,11 @@ component A
       box testId="fade" width=24 height=24 opacity=(on ? 0 : 1) transition="opacity 1s linear"
 "##;
 
-fn boot() -> Host<NoData> {
+fn boot() -> Host<()> {
     let plan = contract::compile(APP).unwrap().encode();
     let (mut host, _) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         390.0,
         844.0,
@@ -50,12 +42,12 @@ fn boot() -> Host<NoData> {
     host
 }
 
-fn id(host: &Host<NoData>, test_id: &str) -> u32 {
+fn id(host: &Host<()>, test_id: &str) -> u32 {
     let k = host.runner.kernel();
     k.node_by_key(k.find_by_test_id(test_id)[0]).unwrap().id
 }
 
-fn opacity(host: &Host<NoData>) -> f64 {
+fn opacity(host: &Host<()>) -> f64 {
     let k = host.runner.kernel();
     let key = k.find_by_test_id("fade")[0];
     host.engine
@@ -186,7 +178,7 @@ fn what_core_animation_cannot_play_as_uikit_draws_it_stays_sampled() {
     let plan = contract::compile(PLAYED).unwrap().encode();
     let (mut host, _) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         390.0,
         844.0,
@@ -196,16 +188,15 @@ fn what_core_animation_cannot_play_as_uikit_draws_it_stays_sampled() {
     host.svg.play_transitions = true;
     host.engine.set_lowered_properties(&svg::lowered(true));
     host.start_on_frame(true, 0.0);
-    let key = |host: &Host<NoData>, test_id: &str| {
+    let key = |host: &Host<()>, test_id: &str| {
         let k = host.runner.kernel();
         exact_kernel::motion::motion_node(k.find_by_test_id(test_id)[0])
     };
     let go = id(&host, "go");
     host.dispatch_at(go, Event::Press, 100.0);
     host.tick_at(112.0, 116.0);
-    let played = |host: &Host<NoData>, test_id: &str, p: Property| {
-        host.engine.is_played(key(host, test_id), p)
-    };
+    let played =
+        |host: &Host<()>, test_id: &str, p: Property| host.engine.is_played(key(host, test_id), p);
     assert!(played(&host, "fade", Property::Opacity));
     assert!(played(&host, "plain", Property::BackgroundColor));
     assert!(
@@ -301,7 +292,7 @@ fn a_played_spring_is_named_by_its_parameters_and_sampled_as_the_engine_samples_
     let plan = contract::compile(SPRING).unwrap().encode();
     let (mut host, _) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         390.0,
         844.0,
@@ -376,7 +367,7 @@ fn a_played_springs_spec_is_made_once() {
     let plan = contract::compile(SPRING).unwrap().encode();
     let (mut host, _) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         390.0,
         844.0,
@@ -471,7 +462,7 @@ component A
     let boot = |on: bool| {
         let mut bridge = crate::abi::Bridge::new();
         bridge.start_on_frame(on, 0.0);
-        let len = bridge.boot(&plan, NoData, crate::abi::Hooks::none(), 390., 844.);
+        let len = bridge.boot(&plan, (), crate::abi::Hooks::none(), 390., 844.);
         let batch = String::from_utf8_lossy(bridge.output_bytes(len as usize)).into_owned();
         (bridge, batch)
     };
@@ -535,7 +526,7 @@ component A
     let plan = contract::compile(LEAVE).unwrap().encode();
     let (mut host, _) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         390.0,
         844.0,
@@ -614,11 +605,11 @@ const ACCORDION: &str = r##"component A
       box testId="following" width=20 height=20 -exact-layout-transition="200ms linear"
 "##;
 
-fn accordion() -> Host<NoData> {
+fn accordion() -> Host<()> {
     let plan = contract::compile(ACCORDION).unwrap().encode();
     let (mut host, _) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         390.0,
         844.0,
@@ -628,7 +619,7 @@ fn accordion() -> Host<NoData> {
     host
 }
 
-fn height(host: &Host<NoData>, test_id: &str) -> f32 {
+fn height(host: &Host<()>, test_id: &str) -> f32 {
     host.runner
         .kernel()
         .node(id(host, test_id))
@@ -681,7 +672,7 @@ component A
     box testId="pulse" width=24 height=24 animation="pulse 1s infinite"
 "##;
     let plan = contract::compile(PULSE).unwrap().encode();
-    let spec = |bridge: &crate::abi::Bridge<NoData>, len: u32| {
+    let spec = |bridge: &crate::abi::Bridge<()>, len: u32| {
         let batch = String::from_utf8_lossy(bridge.output_bytes(len as usize)).into_owned();
         let v: serde_json::Value = serde_json::from_str(&batch).unwrap();
         let op = v["ops"]
@@ -695,7 +686,7 @@ component A
     let mut bridge = crate::abi::Bridge::new();
     bridge.start_on_frame(true, 0.0);
     bridge.input_write(&plan);
-    bridge.prepare_plan(plan.len(), NoData, crate::abi::Hooks::none(), 390., 844.);
+    bridge.prepare_plan(plan.len(), (), crate::abi::Hooks::none(), 390., 844.);
     bridge.start_on_frame(false, 50.0);
     let len = bridge.commit_plan();
     let (stored, batch) = spec(&bridge, len);
@@ -759,7 +750,7 @@ const CAPSULE: &str = r##"component A
 "##;
 
 /// The capsule's presented left edge, and its laid-out one.
-fn capsule_x(host: &Host<NoData>) -> (f64, f32) {
+fn capsule_x(host: &Host<()>) -> (f64, f32) {
     let k = host.runner.kernel();
     let key = k.find_by_test_id("capsule")[0];
     let shown = host
@@ -772,7 +763,7 @@ fn capsule_x(host: &Host<NoData>) -> (f64, f32) {
 
 /// `clock +N` as the agent runs it (`Agent.advanceRunner`, `clock_stepped`):
 /// the request stops it took.
-fn agent_jump(host: &mut Host<NoData>, to: f64) -> usize {
+fn agent_jump(host: &mut Host<()>, to: f64) -> usize {
     let mut stops = 0;
     while stops < 4096 && host.runner.timer_due_ms().is_some_and(|d| d <= to) {
         host.advance_until_request(to);
@@ -787,7 +778,7 @@ fn a_box_a_timer_moves_inside_an_agents_jump_starts_moving_at_the_timer() {
     let plan = contract::compile(CAPSULE).unwrap().encode();
     let (mut host, _) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         390.0,
         844.0,
@@ -952,7 +943,7 @@ fn a_delayed_stepped_transition_fills_with_its_uneased_start() {
         let plan = contract::compile(&app).unwrap().encode();
         let (mut host, _) = Host::boot(
             &plan,
-            NoData,
+            (),
             Box::new(MonospaceMeasurer::default()),
             390.0,
             844.0,
@@ -1001,7 +992,7 @@ fn box_transform_transitions_play_without_sampling_and_reclaim_for_the_agent() {
     let plan = contract::compile(app).unwrap().encode();
     let (mut host, _) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         390.0,
         844.0,
@@ -1010,7 +1001,7 @@ fn box_transform_transitions_play_without_sampling_and_reclaim_for_the_agent() {
     host.start_on_frame(true, 0.0);
     host.dispatch_at(id(&host, "go"), Event::Press, 100.0);
     let batch = host.tick_at(112.0, 116.0);
-    let key = |host: &Host<NoData>, name| {
+    let key = |host: &Host<()>, name| {
         exact_kernel::motion::motion_node(host.runner.kernel().find_by_test_id(name)[0])
     };
     // A move plays wherever its box is: a handler on it or under it, an
@@ -1093,7 +1084,7 @@ fn a_sticky_boxs_translation_plays_over_its_placement() {
         .encode();
     let (mut host, _) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         300.0,
         500.0,
@@ -1238,7 +1229,7 @@ fn a_box_moving_when_a_control_is_measured_stays_where_it_shows() {
     let plan = contract::compile(MEASURED).unwrap().encode();
     let (mut host, _) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         390.0,
         844.0,
@@ -1319,7 +1310,7 @@ fn a_native_button_moves_by_its_centre_at_its_laid_out_size() {
     let plan = contract::compile(NATIVE_MOVING).unwrap().encode();
     let (mut host, _) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         390.0,
         844.0,

@@ -108,8 +108,13 @@ install -r` the APK it names.
     opens on its start, and logcat says `open /nowhere: no route matches
     it` when it was running.
 
-AppFunctions (Log Pages from Gemini) are not built (LLP 1133.023 stage
-3's as-built note).
+On Android 16 QPR2 or later, open Shelf once to index its books.
+`adb shell cmd app_function list-app-functions` should list only
+`logPages` and `addToShelf` for Shelf. Call `logPages` with
+`{"id":"Piranesi","page":50}` after a force stop, then with
+`{"id":"seed-2","page":51}` while Shelf runs in the background.
+Reopen the book after each call to check its page. A query matching
+several books must return an invalid argument with matching titles.
 
 Android resolves `apple.symbol` through the shared symbol table, using its
 Material shape where one exists. A missing symbol or one with no portable

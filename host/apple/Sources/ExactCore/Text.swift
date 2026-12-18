@@ -545,6 +545,8 @@ package final class TextEngine {
     /// Where a declared face's relative source resolves: the app's resolver
     /// (LLP 1031 D1 — the committed complete generation, else the root).
     package let assetResolver: AssetResolver?
+    /// A guest app's text, whose icons are only the pictures it carries (LLP 1217 D3), and its measurer's
+    package var sandboxed = false { didSet { if measuring !== self { measuring.sandboxed = sandboxed } } }
     package let resolve: (String) -> URL?
     package let read: (String) -> Data?
     /// A face's file in the signed app bundle, when the generation is the

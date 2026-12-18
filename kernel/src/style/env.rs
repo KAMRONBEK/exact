@@ -471,6 +471,8 @@ pub struct Env {
     pub cell_spaces: bool,
     /// Platform control fonts (LLP 1104 D4). None preserves page inheritance.
     pub control_text_styles: Option<crate::ControlTextStyles>,
+    /// Android's measured text sizes, indexed by sp at the device's current setting.
+    pub material_sp: Option<super::metrics::MaterialSp>,
     /// Optional per-size button fonts. Separate from `ControlTextStyles` so
     /// existing hosts' control-font struct literals remain source compatible.
     pub button_fonts: Option<crate::ButtonFonts>,
@@ -559,6 +561,7 @@ impl Env {
             border_scale,
             cell_spaces,
             control_text_styles,
+            material_sp,
             button_fonts,
             field_fonts,
             bar_item_font,
@@ -587,6 +590,7 @@ impl Env {
             && *border_scale == other.border_scale
             && *cell_spaces == other.cell_spaces
             && *control_text_styles == other.control_text_styles
+            && *material_sp == other.material_sp
             && *button_fonts == other.button_fonts
             && *field_fonts == other.field_fonts
             && *bar_item_font == other.bar_item_font
@@ -689,6 +693,7 @@ impl Env {
             border_scale: None,
             cell_spaces: false,
             control_text_styles: None,
+            material_sp: None,
             button_fonts: None,
             field_fonts: None,
             bar_item_font: None,
@@ -809,6 +814,10 @@ impl Env {
                 .control_text_styles
                 .as_ref()
                 .is_none_or(crate::ControlTextStyles::is_valid)
+            && self
+                .material_sp
+                .as_ref()
+                .is_none_or(|sp| sp[0] == 0. && sp[1..].iter().all(|n| n.is_finite() && *n > 0.))
             && self
                 .bar_item_font
                 .as_ref()

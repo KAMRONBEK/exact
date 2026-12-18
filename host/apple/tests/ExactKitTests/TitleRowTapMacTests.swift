@@ -45,6 +45,8 @@ final class TitleRowTapMacTests: XCTestCase {
                 box app-region="no-drag" testId="fixed" width=24 height=22
                 box press=pressPlain testId="painted-plain" width=40 height=20 background-color="-exact-fill"
                 box app-region="no-drag" press=pressPainted testId="painted" width=40 height=20 background-color="#34a853"
+                button press=pressTop testId="custom" appearance="none" disabled=(top == 1) width=72 height=24
+                  text "Custom"
                 button press=pressTop testId="right"
                   text `right ${top}`
               button press=pressBelow testId="below"
@@ -113,7 +115,7 @@ final class TitleRowTapMacTests: XCTestCase {
         // Each title-row button lies under the title bar, and the window's
         // own hit test, which routes a person's click too, finds the page there
         let frame = try XCTUnwrap(window.contentView?.superview)
-        for id in ["left", "right"] {
+        for id in ["left", "right", "custom"] {
             let button = try node(id)
             let middle = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
             XCTAssertGreaterThan(middle.y, window.contentLayoutRect.maxY, "\(id) is in the title bar's band")
@@ -211,6 +213,21 @@ final class TitleRowTapMacTests: XCTestCase {
             XCTAssertTrue(hit === painted || hit.isDescendant(of: painted), "overlay \(overlay): hit \(hit), not \(painted)")
 
             let agent = session.agentInstance
+            let custom = try node("custom", in: session)
+            XCTAssertGreaterThan(center(custom).y, window.contentLayoutRect.maxY)
+            XCTAssertTrue(waitForMovingRegion(window, at: center(custom), expected: false), "a painted button acts like a native button")
+            step(agent, "down", ["id": Int(custom.id)])
+            step(agent, "move", ["dx": 8])
+            step(agent, "up")
+            XCTAssertEqual(try presses("top", in: session), 1)
+            XCTAssertTrue(custom.disabled)
+            XCTAssertTrue(waitForMovingRegion(window, at: center(custom), expected: true))
+            XCTAssertNil(agent.tap(["op": "tap", "id": Int(try node("right", in: session).id)])["error"])
+            XCTAssertFalse(custom.disabled)
+            XCTAssertTrue(waitForMovingRegion(window, at: center(custom), expected: false))
+            XCTAssertEqual(agent.tap(["op": "tap", "id": Int(custom.id)])["delivery"] as? String, "platform")
+            XCTAssertEqual(try presses("top", in: session), 3)
+
             // A painted box with no `app-region="no-drag"` still refuses a drag under the title bar.
             step(agent, "down", ["id": Int(plain.id)])
             XCTAssertTrue(plain.pressed)

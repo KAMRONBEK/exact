@@ -608,16 +608,9 @@ mod tests {
 
     #[test]
     fn dynamic_translate_deduplicates_skips_zero_percent_z_and_recycles_patch() {
-        use crate::{DataError, DataSource, Event, Runner};
+        use crate::{Event, Runner};
         use exact_kernel::style::Vec2;
         use exact_kernel::Kernel;
-
-        struct NoData;
-        impl DataSource for NoData {
-            fn query(&mut self, s: &str, _: &[Value]) -> Result<Value, DataError> {
-                Err(DataError::UnknownSource(s.into()))
-            }
-        }
 
         let make_src = |init_step: i32| {
             format!(
@@ -639,16 +632,9 @@ component App
         };
         let boot_at = |step: i32| {
             let plan = contract::compile(&make_src(step)).unwrap();
-            Runner::boot(
-                plan,
-                NoData,
-                Kernel::with_monospace(),
-                Default::default(),
-                "/",
-            )
-            .unwrap()
+            Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap()
         };
-        let box_style = |r: &Runner<NoData>| {
+        let box_style = |r: &Runner<()>| {
             let k = r.kernel().find_first_by_test_id("box").unwrap();
             let id = r.kernel().node_by_key(k).unwrap().id;
             r.kernel().node(id).unwrap().style.clone()
@@ -658,7 +644,7 @@ component App
             let k = r.kernel().find_first_by_test_id("go").unwrap();
             r.kernel().node_by_key(k).unwrap().id
         };
-        let press = |r: &mut Runner<NoData>| {
+        let press = |r: &mut Runner<()>| {
             r.dispatch(go_id, Event::Press).unwrap();
             r.last_instance_work()
         };

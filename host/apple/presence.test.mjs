@@ -479,6 +479,18 @@ test('the iCloud key-value store signs the application identifier as its value, 
   expect(macProfileEntitlements(store, chosen, macProfileNeeds(compat), compat)[KEY_VALUE_STORE]).toBe('PREFIX0000.com.example.notes');
 });
 
+test('Health background delivery: a phone build takes only a profile that allows it beside HealthKit (expo/exact#5190)', async () => {
+  const { profile: iosProfile } = await import('./devices.mjs');
+  const health = 'com.apple.developer.healthkit', required = [health, `${health}.background-delivery`], steps = { id: 'com.example.steps' };
+  const ios = (entitlements, name, appId = `PREFIX0000.${steps.id}`) => ({ name, team: 'TEAMID0000', prefix: 'PREFIX0000', appId, path: `/p/${name}`, platforms: ['iOS'],
+    devices: ['PHONE'], dev: true, method: 'development', expires: new Date(Date.now() + 864e7), entitlements: ['application-identifier', ...entitlements], keychain: [], groups: [] });
+  const wildcard = ios([], 'wildcard', 'PREFIX0000.*'), healthOnly = ios([health], 'Health'), both = ios(required, 'Health and delivery');
+  const select = installed => iosProfile('PHONE', steps.id, required, { installed, named: null, team: null });
+  expect(() => select([wildcard, healthOnly]))
+    .toThrow(/^grant-device-profile: com\.apple\.developer\.healthkit, com\.apple\.developer\.healthkit\.background-delivery are needed by this app's grants/);
+  expect(select([wildcard, healthOnly, both])).toBe(both);
+});
+
 test('Sensitive Content Analysis signs its array on iOS and under a Mac profile, and a Mac release without one is refused (expo/exact#708)', async () => {
   const { entitlements } = await import('./build.mjs');
   const { macProfileEntitlements } = await import('./presence.mjs');

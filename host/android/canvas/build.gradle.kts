@@ -22,7 +22,12 @@ val testSignIn = !providers.gradleProperty("mavenLock").isPresent ||
 android {
     namespace = "dev.exact.canvas"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
-    defaultConfig { minSdk = 29; consumerProguardFiles("proguard-rules.pro") }
+    buildFeatures { buildConfig = true }
+    defaultConfig {
+        minSdk = 29
+        consumerProguardFiles("proguard-rules.pro")
+        buildConfigField("boolean", "APP_FUNCTIONS", providers.gradleProperty("appFunctions").isPresent.toString())
+    }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     // Package tests and the shell's Compose pickers compile here; the reader links none of them.
     sourceSets {

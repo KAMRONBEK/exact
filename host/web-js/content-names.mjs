@@ -500,7 +500,7 @@ const PLAN_OWN_FILES = new Set(['main.js', 'app.js', 'app.server.js', 'names.js'
 /** Split the stable JS runtime into its own content-hashed chunk (LLP 1213 D1) when the plan is large enough to
  * amortize the chunk boundary, keeping `--inline` single-file and tiny single-chunk apps (e.g. `hello`) unsplit.
  * Dynamic-import-only modules stay in their own lazy chunks by checking static reachability from `main.js`. */
-export function runtimeManualChunks({ inline, devReload, ts, pageAppTs, planLength, ownGeneratedModule, gen }) {
+export function runtimeManualChunks({ inline, devReload, ts, pageAppTs, planLength, ownGeneratedModule, gen, hasWebmcp = false }) {
   if (inline) return { codeSplitting: false };
   const fromData = (id, getModuleInfo, seen = new Set()) => {
     if (id === pageAppTs) return true;
@@ -509,7 +509,7 @@ export function runtimeManualChunks({ inline, devReload, ts, pageAppTs, planLeng
     return (getModuleInfo(id)?.importers ?? []).some(parent => fromData(parent, getModuleInfo, seen));
   };
   const splitRuntime = planLength >= 2048;
-  if (!splitRuntime && !(devReload && ts)) return {};
+  if (!splitRuntime && !hasWebmcp && !(devReload && ts)) return {};
   const mainId = resolve(gen, 'main.js');
   let staticSet = null;
   const eagerFromMain = (getModuleInfo) => {
@@ -527,6 +527,7 @@ export function runtimeManualChunks({ inline, devReload, ts, pageAppTs, planLeng
   return {
     manualChunks(id, { getModuleInfo }) {
       if (devReload && ts && fromData(id, getModuleInfo)) return 'dev-data';
+      if (hasWebmcp && ownGeneratedModule(id) && id.slice(id.lastIndexOf(sep) + 1) === 'webmcp.js') return 'webmcp';
       if (!splitRuntime) return undefined;
       if (ts && fromData(id, getModuleInfo)) return undefined;
       if (!ownGeneratedModule(id)) return undefined;

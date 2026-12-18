@@ -315,9 +315,7 @@ pub(crate) fn apply_initial_desktop_page<D: DataSource>(
 /// matching `host/windows/src/window/lifecycle.rs`.
 pub(crate) fn apply_hide_page<D: DataSource>(presenter: &mut Presenter<D>) -> Option<String> {
     let mut page = presenter.host().runner().page();
-    page.hidden = true;
-    page.persisted = true;
-    page.background = Some(false);
+    page.set_window_persisted(true);
     let error = presenter.set_page(page);
     presenter.timer_visibility(true);
     presenter.surface_lifecycle(true, true);
@@ -477,11 +475,7 @@ pub(crate) fn apply_show_page<D: DataSource>(
     focused: bool,
 ) -> Option<String> {
     let mut page = presenter.host().runner().page();
-    page.hidden = false;
-    if std::mem::take(&mut page.persisted) {
-        page.restores = page.restores.wrapping_add(1);
-    }
-    page.background = Some(false);
+    page.set_window_persisted(false);
     presenter.timer_visibility(false);
     let error = presenter.set_page(page);
     presenter.surface_lifecycle(false, !focused);

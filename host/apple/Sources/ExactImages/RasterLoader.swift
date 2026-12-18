@@ -360,6 +360,8 @@ final class RasterLoader: ImageLoader {
             view.presenter?.session?.log("image refused: a data: source is over \(RasterInput.dataLimit) bytes (LLP 1011 §2)")
             refuse("a data: source over \(RasterInput.dataLimit) bytes"); return false
         }
+        // A guest app reaches nothing outside itself but through its page's capabilities (LLP 1217 D3)
+        if view.presenter?.session?.isGuest == true, !source.hasPrefix("data:"), !source.hasPrefix("symbol:") { refuse("a guest app shows only the pictures it carries, data: and symbol: sources"); return false }
         if let session = view.presenter?.session, let refusal = pictures.admit(source, session: session, count: countPicture) {
             refusePackage(view, generation: view.loadGeneration, source: source, resolver: resolver,
                           reason: refusal, counted: !countPicture, announced: announced, parked: parked)

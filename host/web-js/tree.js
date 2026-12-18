@@ -6,7 +6,7 @@ import { Refusal } from './shape.js';
 import { declare } from './declarations.js';
 import { backdropValue as backdropCss } from './backdrop.js';
 import { onEnd, onMount, effect, untracked, say, inflight, After, Paint, Probes, Media, Links, Scrolls, Selects } from './rt.js';
-import { Adopt, adopting, PrepareTasks, TASK_REGIONS } from './mount.js';
+import { Adopt, adopting, PrepareTasks, SHARED, TASK_REGIONS } from './mount.js';
 import { autofocusProp } from './focus.js';
 const SVG = 'http://www.w3.org/2000/svg', HTML = 'http://www.w3.org/1999/xhtml';
 const LINK_HREFS = true, DOCUMENTS = true, LISTS = true, STATIC_STYLE = true, SCROLL_DOCUMENT = true, MENU_ROLES = true, DYNAMIC_ROLE = true;
@@ -582,9 +582,10 @@ export function P(e, name, f, fallback) {
     if (LISTS && name === 'popover' && e.parentElement?.hasAttribute('data-exact-list-item')) Hooks.listItem(e);
     Hooks.virtualRowChanged?.(e, name);
   });
-  if (name === 'data-shared-element') fx.$sharedProp = [e, f];
-  else if (name === 'scrollTop' || name === 'scrollLeft') fx.$scroll = e;
-  else if (name === 'navigationKey' || name === 'aria-selected' || name === 'aria-controls' || name === 'id' || name === 'navigationSplit')
+  if (!SHARED && globalThis.__exactCommitTraps === false) return;
+  if (SHARED && name === 'data-shared-element') fx.$sharedProp = [e, f];
+  else if (SHARED && (name === 'scrollTop' || name === 'scrollLeft')) fx.$scroll = e;
+  else if (/^(navigation(Key|Presentation|Source|Split)|data-exact-visit|aria-(selected|controls)|id)$/.test(name))
     fx.$tabAttr = [e, name, f];
 }
 // The `value` of a select, a range or a date, time or colour input whose `input` or `change` action writes state: the

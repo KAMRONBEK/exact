@@ -27,12 +27,36 @@ import ExactKit
 
 /// A hidden tab bar's UIKit wrappers can remain visible to accessibility.
 /// Hide only the wrappers that hold the bar alone.
-final class TabController: UITabBarController {
+final class TabController: UITabBarController, TabAppearanceOwner {
     private weak var hostRef: NavigationHost?
     var host: NavigationHost? {
         get { hostRef?.livePresenter != nil ? hostRef : nil }
         set { hostRef = newValue }
     }
+    var tabAppearance = TabAppearance()
+
+    override func viewWillAppear(_ animated: Bool) {
+        tabAppearance.begin(.appearing)
+        super.viewWillAppear(animated)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        tabAppearance.begin(.disappearing)
+        super.viewWillDisappear(animated)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        let started = tabAppearance
+        super.viewDidAppear(animated)
+        finishTabAppearance(.appearing, started: started)
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        let started = tabAppearance
+        super.viewDidDisappear(animated)
+        finishTabAppearance(.disappearing, started: started)
+    }
+
     /// How many of UIKit's changes of these tabs are under way, one within another, how many of their ends are doing what
     /// they left, and how many of those the layout, and what is left (`NavigationHost.whileTabsChange`).
     var changes = 0, ends = 0, layingOut = 0, left = LeftToTabsChange()
@@ -1000,6 +1024,7 @@ extension NavigationHost {
     }
 
     func prepareTabContainerHandoff(natives: any NativeModuleHosting) -> TabContainerHandoff? {
+        noteTabActivation(natives)
         if tabController == nil, let drawn = tabOwner as? DrawnTabContainer {
             return prepareDrawnTabContainerHandoff(drawn, natives: natives)
         }
@@ -1019,7 +1044,7 @@ extension NavigationHost {
                 return nil
             }
         }
-        guard !tabContainerAsked, natives.hasTabContainerHatch, !tabHandoff.asking,
+        guard !tabContainerAsked, natives.hasTabContainerHatch, !tabHandoff.asking, !tabAppearancePending,
               presenter.modalHost.routes.isEmpty, !presenter.modalHost.inTransition, presentedNavigations.isEmpty,
               let root = self.container, let tabs = NavigationTabs.of(root, presenter),
               let initialContainer = retiring, let parent = initialContainer.parent else {
@@ -1090,9 +1115,7 @@ extension NavigationHost {
             Self.mergeTabBarItems(pinnedReplacements.compactMap { $0.replacement.tabBarItem }, into: &priorItems)
             tabHandoff.priorItems = priorItems
         }
-        tabContainerAsked = true
-        // The stacks go without Exact's clearance for the rows above the tablist's room (LLP 1083.000 D4), and get none until
-        // they have moved; when Exact's container keeps them, the next pass gives it back
+        // Exact's row clearance belongs to its owner, not the transferred stacks (LLP 1083.000 D4).
         releaseRowStacks()
         guard isStillRetiring(retiring, root: root), tabHandoff.generation == installGen else {
             siblings.rowStacksHeld = false
@@ -1117,7 +1140,7 @@ extension NavigationHost {
             in: retiring as? TabController
         ) {
             autoreleasepool {
-                owned = askTabContainer(tabs, selected: offeredSelected)
+                owned = offerMountedTabs(tabs, selected: offeredSelected)
             }
         }
         func mergeOfferedItems() -> [UITabBarItem] {

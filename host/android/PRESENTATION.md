@@ -369,6 +369,10 @@ defaults.
 | Buttons | the header's, leading before the heading and trailing after it, 4 dp from the side: a 24 dp symbol in a 48 dp target (`onSurfaceVariant`) for a symbol button; a constrained badge face (a single filled box child holding a picture, initial text or symbol, matching Apple's `BadgeFace`) at 36 dp inside a 48 dp target with authored fill, corners, `object-fit` and fallback; else a text button (label-large, `primary`, 12 dp padding, at least 58 dp wide) | icon buttons, avatar buttons and text buttons, the same metrics |
 | Held | the ripple (above), in a 40 dp circle on an icon, a pill on a text button | the ripple, bounded by the icon button's 40 dp circle |
 
+When a visible title gains a subtitle, the title moves up as the subtitle fades in over 250 ms.
+Both lines appear immediately when a route opens or Remove animations is on. Replacing the subtitle
+keeps the title in place.
+
 A level-1 heading is the same small bar: Material's medium and large bars, which collapse as the content
 scrolls, are S3's, and so is the change of colour as a transition (it switches in one frame here; Compose
 animates it). The Up arrow goes Back in Back's own order (D6, `Presenter::system_back`), so it presses the

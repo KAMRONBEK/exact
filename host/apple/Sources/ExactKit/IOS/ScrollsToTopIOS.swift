@@ -17,9 +17,10 @@ import UIKit
 extension Presenter {
     package func syncScrollsToTop() {
         #if EXACT_INSPECT
-        let chosen = Inspect.on ? nil : scrollsToTopTarget() // (inspect mode: a status-bar tap scrolls nothing)
+        let chosen = Inspect.on || session?.isGuest == true ? nil : scrollsToTopTarget() // (inspect mode: a status-bar tap scrolls nothing)
         #else
-        let chosen = scrollsToTopTarget()
+        // A guest app's scrollers leave the status bar's tap to its page's (`GuestHost`)
+        let chosen = session?.isGuest == true ? nil : scrollsToTopTarget()
         #endif
         // Turn the chosen one on when it becomes the choice, so what the app sets on it since stands (LLP 1075.003 §3.5)
         if navigation.scrollsToTopSelection !== chosen {

@@ -126,7 +126,7 @@ extension NodeView {
             if kind == "svg" || kind == "canvas2d" || props["listMarker"] != nil { layoutContent() }
             if columnRulesLayer != nil { layoutColumnRules() }
             video?.layout()
-            if kind == "native" { presenter?.session?.natives.laidOut(self) }
+            if kind == "native" { presenter?.session?.natives.laidOut(self); presenter?.session?.guests.laidOut(self) }
             repositionChildrenForOriginChange(excluding: excludingChildren)
         }
         let isCoveredPastOwn = hasCoverPastOwn

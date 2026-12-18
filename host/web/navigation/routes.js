@@ -107,32 +107,34 @@ function beneathOf(nav) {
   return under?.id != null ? delivery(entryBeneath(under.shown, under.id) ?? { id: under.id, url: under.url ?? "", ...placeOf({ ...last, top: under.id }) }) : null;
 }
 /** The router visit id recorded on `el` (`data-exact-visit`), or null for an element not bound to a router entry. */
-export const visitOf = (el) => {
-  const v = el?.getAttribute?.("data-exact-visit");
+export const visitOf = (el, attr = getAttr) => {
+  const v = attr(el, "data-exact-visit");
   return v != null && /^\d+$/.test(v) ? Number(v) : null;
 };
 /** The route selector recorded on `el` (`navigationKey` and, when router-backed, `data-exact-visit`). */
-const selectorOf = (el) => ({ key: el?.getAttribute("navigationKey") ?? null, visit: visitOf(el) });
+export const selectorOf = (el, attr = getAttr) => ({
+  key: attr(el, "navigationKey"),
+  visit: visitOf(el, attr),
+});
 /** Find the stack and route in `stacks` that `sel` selects, or null when none matches.
  * A router-backed selector (`visit !== null`) matches a route with the same `navigationKey` and `data-exact-visit`,
  * falling back only to unvisited static routes with that key — never a route carrying a different visit.
  * A local selector (`visit === null`) prefers an unvisited route with that key, falling back to any route with it. */
-function selectIn(stacks, sel) {
+export function selectIn(stacks, sel, attr = getAttr) {
   const { key, visit } = sel;
   if (key === null) return null;
-  const locate = (pred) => {
-    for (let at = 0; at < stacks.length; at++) {
-      const index = stacks[at].findIndex(pred);
-      if (index >= 0) return { at, routes: stacks[at], index, route: stacks[at][index] };
+  let fallback = null;
+  for (let at = 0; at < stacks.length; at++) {
+    const routes = stacks[at];
+    for (let index = 0; index < routes.length; index++) {
+      const route = routes[index];
+      if (attr(route, "navigationKey") !== key) continue;
+      const id = visitOf(route, attr);
+      if (id === visit) return { at, routes, index, route };
+      if (id === null || visit === null) fallback ??= { at, routes, index, route };
     }
-    return null;
-  };
-  if (visit !== null) {
-    return locate((r) => r.getAttribute("navigationKey") === key && visitOf(r) === visit)
-      ?? locate((r) => r.getAttribute("navigationKey") === key && visitOf(r) === null);
   }
-  return locate((r) => r.getAttribute("navigationKey") === key && visitOf(r) === null)
-    ?? locate((r) => r.getAttribute("navigationKey") === key);
+  return fallback;
 }
 /** The visit `nav`'s selected route shows (`shown`) and the one beneath it (`id`, at `url`), each null where the route
  * is no visit of the router: read from each route's `data-exact-visit` (LLP 1038 D7), with a router-backed route over a
@@ -153,6 +155,11 @@ export function underlayOf(nav) {
   return { shown, id, url: id == null ? undefined : visits.get(String(id)) };
 }
 const routesIn = (node) => viewChildren(node).filter((r) => r.hasAttribute("navigationKey") && !leaving(r));
+/** Sibling routes sharing `route`'s stack container, unwrapping `data-exact-list-item` rows and skipping leaving routes. */
+export const siblingRoutesOf = (route) => {
+  const parent = route ? viewParent(route) : null;
+  return parent ? routesIn(parent) : [];
+};
 /** The navigation roots under `root`, in tree order. */
 export const navigationRoots = (root) => NAV_ROOTS && root ? treeWatch(root).carrying("navigationBack") : [];
 const setInert = (el, on) => {
@@ -214,10 +221,26 @@ export const sheetLeaves = (el) => SHEETS && slideAway(el);
 // and redundant `compareDocumentPosition` sorts when nothing structural changed. Attribute and parent walks remain as
 // the fallback for the server renderer's DOM, which has no selector engine or MutationObserver.
 const tabsCache = new WeakMap();
-const tabsOf = (nav) => {
-  if (!TABS || !nav) {
-    return [null, []];
+function ownedTabs(candidates, owns, byId) {
+  for (const list of candidates) {
+    if (getAttr(list, "role") !== "tablist" || !owns(list)) continue;
+    const tabs = [], panels = [];
+    for (const tab of viewChildren(list)) {
+      if (getAttr(tab, "role") !== "tab") continue;
+      const controls = getAttr(tab, "aria-controls");
+      if (!controls || !owns(tab)) continue;
+      const panel = byId(controls);
+      if (panel && getAttr(panel, "role") === "tabpanel" && owns(panel)) {
+        tabs.push(tab);
+        panels.push(panel);
+      }
+    }
+    if (panels.length) return [list, panels, tabs];
   }
+  return [null, [], []];
+}
+const tabsOf = (nav) => {
+  if (!TABS || !nav) return [null, [], []];
   if (globalThis.MutationObserver?.prototype.takeRecords) {
     const watch = treeWatch(nav);
     const gen = watch.generation("role", "aria-controls", "id", "navigationKey", "data-exiting", "data-exact-list-item");
@@ -234,66 +257,31 @@ const tabsOf = (nav) => {
       }
       return false;
     };
-    const lists = watch.carrying("role");
-    let result = [null, []];
-    for (let i = 0; i < lists.length; i++) {
-      const list = lists[i];
-      if (getAttr(list, "role") !== "tablist" || !isOwned(list)) continue;
-      const panels = [];
-      for (const tab of viewChildren(list)) {
-        if (getAttr(tab, "role") !== "tab") continue;
-        const controls = getAttr(tab, "aria-controls");
-        if (!controls || !isOwned(tab)) continue;
-        const panel = descendantsWithId(nav, controls)[0];
-        if (panel && getAttr(panel, "role") === "tabpanel" && isOwned(panel)) {
-          panels.push(panel);
-        }
-      }
-      if (panels.length) {
-        result = [list, panels];
-        break;
-      }
-    }
+    const result = ownedTabs(watch.carrying("role"), isOwned, id => descendantsWithId(nav, id)[0]);
     tabsCache.set(nav, { gen, result });
     return result;
   }
   // Server renderer / unobserved DOM fallback (no MutationObserver or selector engine).
-  const owned = [];
+  const owned = new Set();
   const walk = (parent) => {
     for (const el of childrenOf(parent)) {
-      if (leaving(el)) {
-        continue;
-      }
-      owned.push(el);
-      if (!hasAttr(el, "navigationKey")) {
-        walk(el);
-      }
+      if (leaving(el)) continue;
+      owned.add(el);
+      if (!hasAttr(el, "navigationKey")) walk(el);
     }
   };
   walk(nav);
-  const owns = new Set(owned);
-  const firstWithId = (id) => {
-    const find = (parent) => {
-      for (const el of childrenOf(parent)) {
-        if (getAttr(el, "id") === id) return el;
-        const hit = find(el);
-        if (hit) return hit;
-      }
-    };
-    return find(nav);
-  };
-  for (const list of owned.filter((el) => getAttr(el, "role") === "tablist")) {
-    const panels = viewChildren(list)
-      .filter((tab) => getAttr(tab, "role") === "tab" && getAttr(tab, "aria-controls") && owns.has(tab))
-      .map((tab) => firstWithId(getAttr(tab, "aria-controls")))
-      .filter((panel) => panel && getAttr(panel, "role") === "tabpanel" && owns.has(panel));
-    if (panels.length) {
-      return [list, panels];
+  const find = (parent, id) => {
+    for (const el of childrenOf(parent)) {
+      if (getAttr(el, "id") === id) return el;
+      const hit = find(el, id);
+      if (hit) return hit;
     }
-  }
-  return [null, []];
+  };
+  return ownedTabs(owned, el => owned.has(el), id => find(nav, id));
 };
 export const panelsOf = (nav) => tabsOf(nav)[1];
+export const navTabsOf = (nav) => tabsOf(nav)[2];
 const stacksOf = (nav) => {
   const panels = panelsOf(nav);
   return panels.length ? panels.map(routesIn) : [nav ? routesIn(nav) : []];
@@ -920,8 +908,7 @@ function appBarBack(nav, routes, index, shown, headerFact, bar) {
   const headerShown = !!headerFact, route = routes[index], { header, pushed, control, inShownHeader } = bar;
   // A header iOS makes no bar of draws Back where its Back control does not show, as the settled marks leave it (iOS draws it either way)
   const items = bar.items !== undefined ? bar.items : headerShown && shown ? barItems(route, header) : null;
-  const drawn = pushed && !(inShownHeader && header.contains(control.closest(authored))) && (!inShownHeader || !!items || !control.checkVisibility({ visibilityProperty: true }));
-  // a control its author wrote `appearance: none` on, or an item holding it, is their Back, with no bar's beside it (iOS's `authoredBack`)
+  const drawn = pushed && (!inShownHeader || !!items || !control.checkVisibility({ visibilityProperty: true }));
   if (shown) {
     header.toggleAttribute("data-exact-bar", !!items);
   }
@@ -985,8 +972,10 @@ function settleBar(nav, routes, index, found, headerShown) {
   // Any column standing right beside its predecessor draws no Back (LLP 1116.004 D1, LLP 1127 D1): the column beside it is its way back. In 2-column middle+detail mode (`leadingStart = 1`), the middle column keeps Back to reach the hidden root; a deeper detail a row pushed has no bar Back either, keeping its authored control.
   const split = found.width > 0;
   const besidePredecessor = split && index > found.leadingStart && index <= found.leadingEnd + 1;
-  const first = barred && besidePredecessor, pushed = barred && !(besidePredecessor || (split && index > found.leadingEnd && SPLITS && hasRowOwner(route)));
-  const control = pushed || first ? backControl(nav, route) : null, inShownHeader = headerShown && !!control && header.contains(control) && !header.contains(control.closest("[popover], dialog"));
+  const first = barred && besidePredecessor, above = barred && !(besidePredecessor || (split && index > found.leadingEnd && SPLITS && hasRowOwner(route)));
+  const control = above || first ? backControl(nav, route) : null, inShownHeader = headerShown && !!control && header.contains(control) && !header.contains(control.closest("[popover], dialog"));
+  // On a pushed route, `appearance: none` on Back or its item leaves the author in charge of drawing it.
+  const pushed = above && !(inShownHeader && header.contains(control.closest(authored)));
   const items = inShownHeader ? barItems(route, header) : undefined, held = !!items?.includes(control);
   // The bar's Back stands for a held control where the header has that Back or a shadow root free to hold it
   const drawable = !!header.shadowRoot?.querySelector("button[part=\"back\"]") || !header.shadowRoot && !!header.attachShadow;
@@ -1354,7 +1343,7 @@ export const navigation = {
         if (stack === at) {
           const before = shownRoutes.get(nav) ?? [], showing = routes.slice(0, selected + 1);
           shownRoutes.set(nav, showing);
-          shown.set(nav, showing.map(selectorOf));
+          shown.set(nav, showing.map((r) => selectorOf(r)));
           if (SHEETS && sheet(routes[selected]) && inspector < 0 && !before.includes(routes[selected])) {
             slidesEnd(viewParent(routes[selected]));
           }

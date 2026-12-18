@@ -1472,6 +1472,8 @@ fn candidate_profiles_are_isolated_until_commit_and_after_discard() {
 
 #[path = "abi_block_tests.rs"]
 mod blocks;
+#[path = "abi_guest_tests.rs"]
+mod guest;
 
 #[path = "abi_role_keys_tests.rs"]
 mod role_keys;

@@ -1363,7 +1363,7 @@ final class TabContainerStub: NativeModuleHosting {
     var isEmpty: Bool { false }
     var hasAppModule: Bool { true }
     var onHatchesConnected: (() -> Void)?
-    var activationQueued: Bool { false }
+    private(set) var activationQueued = false
     var quitWorkPending: Bool { false }
     var ownsWindow = false
     var ownsProcess = false
@@ -1376,6 +1376,11 @@ final class TabContainerStub: NativeModuleHosting {
     func connect() {
         hatchesConnected = true
         onHatchesConnected?()
+    }
+    func activate() {
+        activationQueued = true
+        connect()
+        activationQueued = false
     }
     func activateAfterCommit(_ live: @escaping () -> Bool) {}
     func loadIfNeeded() {}
