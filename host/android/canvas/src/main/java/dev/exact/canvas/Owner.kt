@@ -447,7 +447,9 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
      * changes no pixel); also while the activity is stopped, when no stream is made. */
     private fun requests(to: Handler = if (awaitingColdDraw) mainNow else main) {
         Native.requests()?.let { postRequests(it, to) }
-        Native.toolsWithdrawn()?.let { names -> main.post { Tools.withdrawn(names) } }
+        if (BuildConfig.APP_FUNCTIONS && android.os.Build.VERSION.SDK_INT >= 36) {
+            Native.toolsWithdrawn()?.let { names -> main.post { Tools.withdrawn(names) } }
+        }
     }
 
     private class PendingRequest(val words: IntArray, val module: ModuleSession?) {

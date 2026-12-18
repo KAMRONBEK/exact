@@ -26,18 +26,17 @@ test('a face becomes a declared function that calls the door with its digest, it
   const source = appFunctionsSource([logPages], { book: { title: 'Book' } });
   expect(source).toContain('@AppFunctionServiceEntryPoint(serviceName = "ExactAppFunctionService", appFunctionXmlFileName = "exact_app_functions")');
   expect(source).toContain('@AppFunctionInstruction("Log Pages: Set the page you\'re on in a book.")\n    suspend fun logPages(');
-  expect(source).toContain('@AppFunctionInstruction("Book: the id of a Book entry, from findBook") id: String,');
+  expect(source.match(/@AppFunctionDeclaration\(/g)).toHaveLength(1);
+  expect(source).toContain('@AppFunctionInstruction("Book: title or id") id: String,');
   expect(source).toContain('@AppFunctionInstruction("Page: The page you have read up to.") page: Long,');
   expect(source).toContain('call("logPages", "d1", JSONObject().put("id", id).put("page", page), mapOf("id" to "book"))');
-  // The entity's kind is listed for the caller to pick an id from.
-  expect(source).toContain('suspend fun findBook(text: String): List<ExactEntry> = withContext(Dispatchers.IO) { entries("book", text) }');
   expect(source).toContain('"logPages" to ExactAppFunctionService.FUNCTION_ID_LOG_PAGES,');
 });
 
 test('each plan type has its Kotlin type, a value is read back as its type, and names and text are escaped', () => {
   const source = appFunctionsSource([titled]);
   expect(source).toContain('suspend fun `in`(');
-  expect(source).toContain('kind: String,');
+  expect(source).toContain('@AppFunctionStringValueConstraint(enumValues = ["a", "b"]) kind: String,');
   expect(source).toContain('ratio: Double,');
   expect(source).toContain('on: Boolean,');
   expect(source).toContain('note: String? = null,');
@@ -45,19 +44,20 @@ test('each plan type has its Kotlin type, a value is read back as its type, and 
   expect(source).toContain('@AppFunctionInstruction("Costs \\$5 \\"now\\".")');
   expect(source).toContain('): String = call("in", "d2", ');
   expect(source).toContain(' as String\n');
-  expect(source).not.toContain('fun find');
 });
 
-test('a value of no AppFunctions type, a name Kotlin cannot have and a tool named like a finder are refused', () => {
+test('a value of no AppFunctions type and a name Kotlin cannot have are refused', () => {
   const typed = (type) => ({ ...titled, signature: { ...titled.signature, parameters: [['x', type]] } });
   expect(() => appFunctionsSource([typed('Book{id:string}')])).toThrow(/no AppFunctions type/);
   expect(() => appFunctionsSource([{ ...titled, signature: { ...titled.signature, name: 'a-b' } }])).toThrow(/not a name/);
-  expect(() => appFunctionsSource([logPages, { ...titled, signature: { ...titled.signature, name: 'findBook' } }])).toThrow(/rename the tool/);
 });
 
 test('the id constant follows the compiler\'s naming', () => {
   expect(functionIdConstant('logPages')).toBe('FUNCTION_ID_LOG_PAGES');
   expect(functionIdConstant('addToShelf')).toBe('FUNCTION_ID_ADD_TO_SHELF');
+  expect(functionIdConstant('readURL')).toBe('FUNCTION_ID_READ_U_R_L');
+  expect(functionIdConstant('add2Book')).toBe('FUNCTION_ID_ADD2BOOK');
+  expect(functionIdConstant('ABC')).toBe('FUNCTION_ID_ABC');
 });
 
 test('the source is written only for an app with an android face, and replaces the last', () => {

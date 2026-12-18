@@ -108,12 +108,13 @@ install -r` the APK it names.
     opens on its start, and logcat says `open /nowhere: no route matches
     it` when it was running.
 
-Log Pages through AppFunctions (Android 16): `adb shell cmd app_function
-list-app-functions` lists Shelf's `logPages`, `addToShelf` and `findBook`.
-`execute-app-function` of `findBook` with `{"text":""}` lists the books;
-of `logPages` with one's id and a page, cold and with Shelf in the
-background, moves that book's progress; with an id no book has, it fails
-as an invalid argument.
+On Android 16 QPR2 or later, open Shelf once to index its books.
+`adb shell cmd app_function list-app-functions` should list only
+`logPages` and `addToShelf` for Shelf. Call `logPages` with
+`{"id":"Piranesi","page":50}` after a force stop, then with
+`{"id":"seed-2","page":51}` while Shelf runs in the background.
+Reopen the book after each call to check its page. A query matching
+several books must return an invalid argument with matching titles.
 
 Android resolves `apple.symbol` through the shared symbol table, using its
 Material shape where one exists. A missing symbol or one with no portable

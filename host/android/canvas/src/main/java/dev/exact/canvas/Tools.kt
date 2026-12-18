@@ -16,9 +16,8 @@ import org.json.JSONObject
  * the function in being cancelled, refuses the call before the runner has it, and tells the runner at once after: a
  * call still waiting is dropped, and one that runs finishes, since what it started is the app's to finish.
  *
- * A face's entity parameter names an entry of the content index mirror ([ContentIndex]); an id the mirror does not
- * hold is refused `arguments` before the runner has the call. The generated service keeps each function's enabled
- * state in line with its tool's `available when` ([withdrawn]), as WebMCP withdraws such a tool.
+ * [ContentIndex] resolves entity parameters before the runner sees the call. [withdrawn] keeps each function's
+ * enabled state in line with its tool's `available when`.
  *
  * [App functions](https://developer.android.com/ai/appfunctions)
  */
@@ -94,12 +93,11 @@ object Tools {
     ) {
         val started = SystemClock.elapsedRealtime()
         val answer = { envelope: JSONObject -> reply(Answer.of(tool, envelope)) }
-        val index = ContentIndex(context.applicationContext.filesDir)
-        val unknown = entities.entries.firstOrNull { (name, kind) -> index.entry(kind, args.optString(name)) == null }
-        if (unknown != null) {
-            val message = "There is no ${unknown.value} with id \"${args.optString(unknown.key)}\"."
-            main.post { answer(refusal("arguments", message)) }
-            return
+        if (entities.isNotEmpty()) {
+            ContentIndex(context.applicationContext.filesDir).resolve(args, entities)?.let { message ->
+                main.post { answer(refusal("arguments", message)) }
+                return
+            }
         }
         main.post {
             if (cancellation.isCancelled) return@post answer(dropped)

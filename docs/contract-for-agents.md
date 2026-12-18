@@ -3037,31 +3037,25 @@ offers to open the app.
   `http://10.0.0.4:<port>`). To try a LAN host, serve it over HTTPS or
   start Chrome with `--unsafely-treat-insecure-origin-as-secure=<origin>`.
 
-**On Android**, from Android 16 (API 36), each faced tool is an app
-function of the APK's generated `AppFunctionService`, which an assistant
-holding `EXECUTE_APP_FUNCTIONS` lists and calls:
+**On Android 16 and later**, the APK's generated `AppFunctionService`
+offers one function per tool whose face names `android`. An assistant
+with permission to call app functions uses `exact.app.ExactAppFunctions#<tool>`.
 
-- The function's id is `exact.app.ExactAppFunctions#<tool>`, and its description is the face's
-  `title` and the `tool` line's description; a parameter's is its face's
-  `title` and `description`. A `type: integer` number is a `Long`, any
-  other a `Double`.
-- A call runs in the app that runs, or in one booted for it with no
-  window, as a Quick Settings control's press does. The coroutine's
-  cancellation is the caller's.
-- `ok` returns the value. Any other outcome throws the `AppFunctionException`
-  that names it, with the envelope's `message`: `arguments` an invalid
-  argument, `unavailable` disabled, `busy` a limit exceeded, `cancelled`
-  cancelled, and the rest the app's unknown error. A tool that failed (`fails
-  when`) throws its non-empty returned string instead, as Apple speaks it.
-- A function is disabled while its tool's `available when` is false and
-  enabled again when it is true, so an assistant does not offer it.
-- An entity parameter takes a content index entry's id
-  (`@exact/search-index`); a generated `find<Kind>(text)` lists that kind's
-  entries whose title or description contains `text`, at most 100. An id
-  the index does not hold is refused as an invalid argument.
-- `adb shell cmd app_function list-app-functions` lists them on an
-  emulator, and `execute-app-function --package <id> --function <function
-  id> --parameters '<json>'` calls one.
+- The assistant sees the face's title and the tool's description, plus each
+  parameter's title and description. An integer parameter uses `Long` and
+  other numbers use `Double`.
+- For an entity, supply an id or title. An exact id wins. Otherwise the text
+  must occur in the title or description of exactly one indexed entry of
+  that kind (`@exact/search-index`), ignoring case and accents. The tool
+  receives its id. An ambiguous argument returns up to five matching titles.
+- A call uses the running session or starts one without a window. Cancelling
+  its coroutine cancels the call. The function is disabled while the tool's
+  `available when` is false.
+- `ok` returns the value. An `AppFunctionException` carries the message for
+  other outcomes. The reasons `arguments`, `unavailable`, `busy` and
+  `cancelled` map to invalid argument, disabled, limit exceeded and cancelled
+  respectively. Other failures use the app's unknown error. A tool that
+  fails through `fails when` can return a nonblank string as the message.
 
 An app may also declare its own `AppIntent` in `modules/apple/*.swift` or a module's
 `apple/launch/*.swift`. Apple builds extract those modules' constants and combine their

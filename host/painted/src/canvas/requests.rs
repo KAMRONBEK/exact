@@ -375,10 +375,12 @@ impl<D: DataSource + Default> CanvasHost<D> {
     /// asked; the reader asks after each turn and sets their AppFunctions'
     /// enabled state (`Native.toolsWithdrawn`).
     pub fn tools_withdrawn(&mut self) -> Option<String> {
-        let runner = self.p.host_mut().runner_mut();
-        (runner.plan().tools.iter().any(|t| t.available.is_some()))
-            .then(|| runner.tools_withdrawn_changed("android"))
-            .flatten()
+        // Android persists disabled states. Publish even an empty first set
+        // when an update removes the last availability condition.
+        self.p
+            .host_mut()
+            .runner_mut()
+            .tools_withdrawn_changed("android")
             .map(|names| serde_json::json!(names).to_string())
     }
 

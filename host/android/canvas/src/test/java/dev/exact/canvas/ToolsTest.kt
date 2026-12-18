@@ -101,21 +101,40 @@ class ToolsTest {
         val book = { id: String -> JSONObject().put("id", id).put("title", "Book $id").put("url", "/book/$id") }
         assertNull(index.set("book", JSONArray().put(book("1")).put(book("2")), null))
         assertNull(index.add(book("3").put("kind", "shelf"), null))
-        assertEquals("Book 2", index.entry("book", "2")!!.getString("title"))
-        assertNull(index.entry("shelf", "2"))
+        assertEquals("Book 2", index.entries()[1].getString("title"))
         assertEquals("TypeError", index.add(book("4").put("kind", "book").put("url", "//elsewhere"), null))
         assertEquals("QuotaExceededError", index.add(book("5").put("kind", "book").put("description", "x".repeat(1_024)), null))
         index.delete("2")
-        assertNull(index.entry("book", "2"))
         assertEquals(listOf("1", "3"), index.entries().map { it.getString("id") })
     }
 
-    @Test fun anEntityParameterNamingNoEntryIsRefusedBeforeTheRunnerHasIt() {
+    @Test fun anExactIdWinsAndOnlyOneTitleOrDescriptionMayMatchWithinTheKind() {
+        val index = ContentIndex(RuntimeEnvironment.getApplication().filesDir)
+        val books = JSONArray("""
+            [{"id":"1","title":"Other","description":"New edition","url":"/1"},
+             {"id":"Other","title":"Café","url":"/2"}]
+        """)
+        assertNull(index.set("book", books, null))
+        assertNull(index.set("shelf", JSONArray().put(books.getJSONObject(1)), null))
+        val args = JSONObject().put("id", "Other").put("title", "CAFE").put("description", "edition")
+        assertNull(index.resolve(args, mapOf("id" to "book", "title" to "book", "description" to "book")))
+        assertEquals("Other", args.getString("id"))
+        assertEquals("Other", args.getString("title"))
+        assertEquals("1", args.getString("description"))
+    }
+
+    @Test fun ambiguousAndUnknownEntitiesAreRefusedBeforeDispatch() {
         val app = RuntimeEnvironment.getApplication()
-        ContentIndex(app.filesDir).set("book", JSONArray().put(JSONObject().put("id", "1").put("title", "One").put("url", "/1")), null)
-        var answer: Tools.Answer? = null
-        Tools.call(app, "logPages", JSONObject().put("id", "9").put("page", 3), "d", mapOf("id" to "book"), Tools.Cancellation()) { answer = it }
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-        assertEquals(Tools.Answer.Failure(Tools.Answer.Kind.INVALID_ARGUMENT, "There is no book with id \"9\"."), answer)
+        val books = JSONArray()
+        for (i in 1..6) books.put(JSONObject().put("id", "$i").put("title", "Book $i").put("url", "/$i"))
+        assertNull(ContentIndex(app.filesDir).set("book", books, null))
+        fun refused(query: String, message: String) {
+            var answer: Tools.Answer? = null
+            Tools.call(app, "logPages", JSONObject().put("id", query).put("page", 3), "d", mapOf("id" to "book"), Tools.Cancellation()) { answer = it }
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertEquals(Tools.Answer.Failure(Tools.Answer.Kind.INVALID_ARGUMENT, message), answer)
+        }
+        refused("book", "More than one book matches \"book\". Choose by title or id. Matches include Book 1, Book 2, Book 3, Book 4, Book 5.")
+        refused("9", "No book matches \"9\". Give a title or id.")
     }
 }
