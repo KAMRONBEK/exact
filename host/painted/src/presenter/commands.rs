@@ -170,13 +170,11 @@ impl<D: DataSource> Presenter<D> {
     }
 
     fn run_turn_commands(&mut self, mut data: impl FnMut() -> D) -> bool {
-        // Every loop runs this each turn, and a reader's shell is served
-        // before its first: whether a shell keeps the screen on is known.
-        self.wakelock_unavailable();
         self.orientation_unavailable();
         self.package_turn();
         let ran_commands = self.run_queued_commands();
         self.resume_reload();
+        self.sync_wakelock();
         if self.update_ready() && !self.activation_deferred() {
             let Some(Waiting::Update { explicit, .. }) = self.waiting.take() else {
                 return ran_commands;

@@ -6633,7 +6633,7 @@ unset`) and holds nothing. The runner decides which elements hold it
 | iOS, tvOS | `UIApplication.isIdleTimerDisabled`, true while any session's element holds it; under the driver the timer stays disabled for the whole drive |
 | macOS | an `IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep)` assertion, held while any session's element holds it |
 | Android | `View.setKeepScreenOn` on the reader's view (request kind 8) |
-| Windows | a `PowerRequestDisplayRequired` power request (`PowerCreateRequest`, `PowerSetRequest`), set while any element holds it, whether or not the window is in front; `powercfg /requests` lists it under DISPLAY. A request the system refuses journals `wakelock: unavailable: …` |
+| Windows | The window holds `PowerRequestDisplayRequired` and `PowerRequestSystemRequired` together to prevent dimming and idle sleep, even when another window has focus. Windows reports refusals in the journal as `wakelock: unavailable: …`. |
 | Linux | none: `wakelock: unavailable: this host keeps no display awake`, journaled once |
 
 `state.wakelock` is `{held, by}`: whether any element holds it and their view
