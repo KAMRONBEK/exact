@@ -124,7 +124,7 @@ impl Painter {
             self.replay_kept(walk, &kept, at, space);
             if wrap || Self::is_row_section(walk, sections.as_deref(), child) {
                 self.wrapped(walk, child, ts, child_offset, child_rect);
-            } else if rows {
+            } else if rows || self.splits_rows(walk) || self.referable(walk.scene.kernel, child) {
                 self.row(walk, child, ts, child_offset, child_rect);
             } else {
                 self.node(walk, child, ts, child_offset, child_rect);
@@ -197,7 +197,7 @@ impl Painter {
         }
         !self.pixel_grid
             || !(self.rows.sticky_scrollers)
-                .get_or_insert_with(|| super::rows::sticky_scrollers(kernel))
+                .get_or_insert_with(|| sticky_scrollers(kernel))
                 .contains(&id)
     }
 
@@ -292,6 +292,21 @@ impl Painter {
         x < cx + cw && x + w > cx && y < cy + ch && y + h > cy
     }
 
+    /// Whether a walked node's children are rows: it was walked only for the
+    /// nested scroller's group it holds, and the rest of it is kept in rows
+    /// (a card's header and text around its carousel), which a paint while
+    /// it shows (a swipe's, an animation's) replays ([`Painter::row`]).
+    fn splits_rows(&self, walk: &Walk<'_, '_>) -> bool {
+        walk.split && !self.rows.recording() && self.rows.refer.is_none() && self.rows.active()
+    }
+
+    /// Whether a drawing kept with rows by reference (`stage.rs`) can take
+    /// `id` by reference, without walking it again: the live walk drew it as
+    /// a row this frame, such as one split out by [`Painter::splits_rows`].
+    fn referable(&self, kernel: &Kernel, id: ViewId) -> bool {
+        self.rows.refer.is_some() && kernel.node(id).is_some_and(|n| self.rows.drew(n.key))
+    }
+
     /// The row a list carries within itself, painted after its siblings.
     fn lifted_child(&self, walk: &Walk<'_, '_>, list: &NodeRef<'_>) -> Option<ViewId> {
         let (owner, row) = self.lift.arrange?;
@@ -382,4 +397,12 @@ pub(crate) fn scheme_of(
         at = kernel.node(id)?.parent;
     }
     None
+}
+
+/// The scrollers a sticky box sticks in. On a pixel grid (the Canvas
+/// recorder's) none of them has a row group ([`Painter::group_can_move`]).
+pub(crate) fn sticky_scrollers(kernel: &Kernel) -> exact_kernel::id::IdSet<ViewId> {
+    (kernel.sticky_nodes().into_iter())
+        .filter_map(|key| kernel.sticky_constraint(key).map(|c| c.scroller))
+        .collect()
 }

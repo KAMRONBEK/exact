@@ -181,6 +181,19 @@ Read the app's AGENTS.md and `app.json` before choosing a host. Once the feature
 work, check each target platform; a native-only app does not need a web build. If a
 required tool, device or simulator is unavailable, report that target as untested.
 
+For a native-only app, keep the native targets in `app.json` and remove the
+`web` entry from `host`, `deploy.store` and `deploy.binaries` wherever present.
+Check your deployment targets before editing them. With any web entry left,
+or no targets at all, `bun exact.mjs verify` defaults to web. A plain
+`bun exact.mjs update` preserves your edits. The web tools remain available,
+so `update --without web` refuses to remove them.
+
+With only macOS declared, `verify` checks semantics. Run `bun exact.mjs test macos`
+to exercise the app. To keep web verification in a Rust app, put Mac-only
+dependencies under `[target.'cfg(target_os = "macos")'.dependencies]` in
+`data/Cargo.toml`. Guard their imports and calls with `#[cfg(target_os = "macos")]`
+and provide a web implementation for the same sources.
+
 |Target|Checks|Open the app|
 |---|---|---|
 |Web|`bun exact.mjs verify web`|`bun exact.mjs web`|

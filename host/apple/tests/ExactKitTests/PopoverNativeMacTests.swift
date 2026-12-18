@@ -15,7 +15,7 @@ final class PopoverNativeMacTests: XCTestCase {
     private var fixture: SheetFixture?
     override func tearDown() { fixture?.close(); fixture = nil; super.tearDown() }
     private func make() throws -> SheetFixture {
-        let f = try SheetFixture()
+        let f = try SheetFixture(size: CGSize(width: 720, height: 480))
         fixture = f
         // On the screen (AppKit shows no popover in a window that is not), with room on every
         // side of it to put a popover where it was asked.
@@ -742,8 +742,10 @@ final class PopoverNativeMacTests: XCTestCase {
                                         eventNumber: eventNumber, clickCount: 1, pressure: 0)!
             NSApp.postEvent(down, atStart: true)
             _ = NSApp.nextEvent(matching: .leftMouseDown, until: Date().addingTimeInterval(0.1), inMode: .default, dequeue: true)
-            XCTAssertEqual(NSApp.currentEvent?.eventNumber, eventNumber)
+            let received = try XCTUnwrap(NSApp.currentEvent)
+            XCTAssertEqual(received.eventNumber, eventNumber)
             if native.popover.isShown { native.popover.close() }
+            p.menus.beganClick(at: received.timestamp)
             if animated {
                 // Advance NSApp.currentEvent to a non-click event before the close animation
                 // finishes so popoverDidClose cannot rely on currentEvent still being leftMouseDown.
@@ -768,14 +770,15 @@ final class PopoverNativeMacTests: XCTestCase {
         let nativeA = try XCTUnwrap(p.menus.windowed.first)
         XCTAssertTrue(p.menus.isOpen(popA) && nativeA.popover.isShown)
         let ptA = viewA.convert(NSPoint(x: viewA.bounds.midX, y: viewA.bounds.midY), to: nil)
-        try clickToolbar(at: ptA, eventNumber: 71, dismissing: nativeA, animated: true, invoking: btnA)
+        try clickToolbar(at: ptA, eventNumber: 0, dismissing: nativeA, animated: true, invoking: btnA)
         XCTAssertFalse(p.menus.isOpen(popA), "clicking the open popover's own toolbar item must not reopen it")
 
-        // 2. A fresh click (new eventNumber) on the same toolbar item opens it again.
+        // 2. Status buttons can reuse zero. A later down on the same invoker starts a new click.
+        p.menus.beganClick(at: ProcessInfo.processInfo.systemUptime)
         let reopenUp = NSEvent.mouseEvent(with: .leftMouseUp, location: ptA, modifierFlags: [],
                                           timestamp: ProcessInfo.processInfo.systemUptime + 0.05,
                                           windowNumber: window.windowNumber, context: nil,
-                                          eventNumber: 72, clickCount: 1, pressure: 0)!
+                                          eventNumber: 0, clickCount: 1, pressure: 0)!
         NSApp.postEvent(reopenUp, atStart: true)
         _ = NSApp.nextEvent(matching: .leftMouseUp, until: Date().addingTimeInterval(0.1), inMode: .default, dequeue: true)
         try fireToolbarAction(for: btnA)

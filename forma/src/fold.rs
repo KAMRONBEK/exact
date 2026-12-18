@@ -349,6 +349,10 @@ fn ident(name: &str, names: &mut dyn Names) -> Result<Folded, FoldError> {
             "forma-kind",
             "`currentcolor` is the element's own colour, which no token can hold",
         ),
+        _ if name == "-exact-tint" => fail(
+            "forma-unknown-token",
+            "Unknown colour `-exact-tint`. Use `AccentColor` for the platform accent.",
+        ),
         _ => fail(
             "forma-unknown-token",
             format!("`{name}` is no token, dial, role or CSS colour"),

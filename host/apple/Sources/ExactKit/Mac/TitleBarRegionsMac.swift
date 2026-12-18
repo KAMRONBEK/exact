@@ -2,7 +2,7 @@
 // as a moving region, excluding visible enabled `NSControl`s that accept first
 // responder (LLP 1039 D8). `TitleBarRegionsHost` keeps one invisible, non-drawing,
 // hit-test-transparent `NSControl` behind the page over each visible clipped
-// rectangle of an `app-region="no-drag"` box intersecting the title-bar band,
+// rectangle of a painted button or `app-region="no-drag"` box in the title bar,
 // minus any nested `app-region="drag"` descendant, so `no-drag` regions take
 // their own drags and clicks without stealing clicks, focus or accessibility.
 #if os(macOS)
@@ -71,13 +71,14 @@ package final class TitleBarRegionsHost {
     init(_ presenter: Presenter) { self.presenter = presenter }
 
     func note(_ view: NodeView) {
-        updateMembership(view.id, region: view.style["app_region"]?.string)
+        let region = view.style["app_region"]?.string ?? (view.kind == "button" ? "no-drag" : nil)
+        updateMembership(view.id, region: region)
     }
 
     func styleChanged(_ id: UInt32, from old: NodeStyle, to next: NodeStyle) {
         let prev = old["app_region"]?.string, cur = next["app_region"]?.string
-        guard prev != cur else { return }
-        updateMembership(id, region: cur)
+        guard prev != cur, let view = presenter?.views[id] else { return }
+        note(view)
     }
 
     func forget(all ids: Set<UInt32>) {
@@ -186,6 +187,10 @@ package final class TitleBarRegionsHost {
         for id in noDragNodes {
             guard let node = presenter.views[id] else { deadNoDrag.append(id); continue }
             guard node.window === window, !node.isHiddenOrHasHiddenAncestor, !node.inert else { continue }
+            if node.style["app_region"] == nil {
+                guard !node.disabled, !node.cssVisibilityHidden, node.style["pointer_events"]?.string != "none" else { continue }
+                if !dragNodes.isEmpty, nearestAuthoredRegionNode(of: node, in: presenter)?.style["app_region"]?.string == "drag" { continue }
+            }
             if !node.cssVisibilityHidden, node.style["pointer_events"]?.string != "none" {
                 if collected.insert(node.id).inserted { addCutouts(for: node, source: node) }
             } else {

@@ -854,10 +854,12 @@ fn compatibility_with_trust_host(
     }
     let share_target = manifest.share_target_on(module_platform)?;
     let raw_share_target = manifest.json.get("share_target").filter(|t| !t.is_null());
-    if platform == "android" {
+    if matches!(module_platform, "android" | "ios" | "tvos" | "macos") {
         if let Some(schemes) = manifest.json.pointer("/open_url/schemes") {
             inputs["capabilities"]["openUrlSchemes"] = schemes.clone();
         }
+    }
+    if platform == "android" {
         // @ref LLP 1163 D6 — an explicit adaptive launcher icon plate colour is
         // baked into the APK's resources; absent otherwise so no other app's id moves.
         if let Some(colour) = host.get("iconBackgroundColor").and_then(Value::as_str) {

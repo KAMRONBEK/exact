@@ -5,18 +5,9 @@
 //! moves on the box.
 use super::super::*;
 use exact_kernel::MonospaceMeasurer;
-use exact_plan::Value;
-use exact_runner::{DataError, Event};
+use exact_runner::Event;
 
-#[derive(Clone, Default)]
-struct NoData;
-impl DataSource for NoData {
-    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
-        Err(DataError::UnknownSource(source.into()))
-    }
-}
-
-fn id(host: &Host<NoData>, test_id: &str) -> u32 {
+fn id(host: &Host<()>, test_id: &str) -> u32 {
     let k = host.runner.kernel();
     k.node_by_key(k.find_by_test_id(test_id)[0]).unwrap().id
 }
@@ -62,7 +53,7 @@ fn box_transform_transition_sends_f64_matrix_and_clears_to_none() {
     let plan = contract::compile(TRANSITION_APP).unwrap().encode();
     let (mut host, _) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         390.0,
         844.0,
@@ -127,7 +118,7 @@ fn box_transform_keyframes_emit_matrix_singular_zero_and_survive_unrelated_commi
     let plan = contract::compile(AWNING_APP).unwrap().encode();
     let (mut host, boot_batch) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         390.0,
         844.0,
@@ -184,7 +175,7 @@ component A
     let plan = contract::compile(source).unwrap().encode();
     let (host, _) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         390.0,
         844.0,

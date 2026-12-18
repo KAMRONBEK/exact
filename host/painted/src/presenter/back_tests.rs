@@ -244,19 +244,13 @@ fn the_mouses_back_and_forward_buttons_step_history_at_their_release() {
         let pad = format!("box testId=\"pad\" width=400 height=400 {handler}=hold");
         let source = (APP.replace("ROOT", "").replace("BACK", &pad))
             .replace("  action claim\n", &format!("{hold}  action claim\n"));
-        let (mut p, error) = Presenter::boot_with(
-            &crate::test_plan(&source),
-            (),
-            (400., 800.),
-            1.,
-            PathBuf::new(),
-            PainterChoice::Cpu,
-        )
-        .unwrap();
-        assert!(error.is_none(), "{error:?}");
+        let mut p = boot_source(&source);
         open(&mut p);
-        p.pointer_aux(8, true, 20., 20., 1.);
-        p.pointer_aux(8, false, 20., 20., 2.);
+        let pad = id(&p, "pad").unwrap();
+        let (x, y, w, h) = p.rect_of(pad).unwrap();
+        let (x, y) = (x + w / 2., y + h / 2.);
+        p.pointer_aux(8, true, x, y, 1.);
+        p.pointer_aux(8, false, x, y, 2.);
         assert_eq!(on_detail(&p), !back, "{handler}");
         assert_eq!(
             slot(&p, "kept"),

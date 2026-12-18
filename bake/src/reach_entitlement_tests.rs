@@ -170,6 +170,32 @@ fn calls_push_derives_aps_environment_and_requires_callincoming_handler() {
     );
 }
 
+#[test]
+fn health_background_signs_its_entitlement_on_ios_alone() {
+    let dir = app(&[("en", r#"{"read": "Reads your runs."}"#)]);
+    let grants = "device.health-read read\ndevice.health-background";
+    let (health, background) = (
+        "com.apple.developer.healthkit",
+        "com.apple.developer.healthkit.background-delivery",
+    );
+    let mut ios = compat(grants);
+    derive(&dir.0, "ios", None, &mut ios).unwrap();
+    assert_eq!(ios.reach["entitlements"], json!([health, background]));
+    assert!(ios.reach.get("entitlementValues").is_none(), "a Boolean");
+    let omits = ios.reach["tvOmits"].as_array().unwrap();
+    assert!(omits.contains(&json!(background)), "{omits:?}");
+    // The line adds no usage key and no background mode.
+    assert_eq!(ios.reach["usage"].as_object().unwrap().len(), 2);
+    assert!(ios.reach.get("backgroundModes").is_none());
+    let mut mac = compat(grants);
+    derive(&dir.0, "macos", None, &mut mac).unwrap();
+    assert_eq!(mac.reach["entitlements"], json!([]));
+    assert_eq!(mac.reach["profileEntitlements"], json!([]));
+    let mut alone = compat("device.health-background");
+    let refused = derive(&dir.0, "ios", None, &mut alone).unwrap_err();
+    assert!(refused.contains("(grant-needs)"), "{refused}");
+}
+
 // The web popup's moved return (`host.web.authCallback`) is the browser's: the AASA names no webcredentials for it,
 // and the signed app asked for webcredentials:<app.origin> anyway.
 #[test]

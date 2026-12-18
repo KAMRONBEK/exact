@@ -2748,6 +2748,7 @@ dependencies = [
  "sha2 0.10.9",
  "softbuffer",
  "tiny-skia 0.12.0",
+ "url",
  "windows",
  "windows-core",
  "windows-sys 0.61.2",

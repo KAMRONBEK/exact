@@ -34,7 +34,9 @@ export function cargoOnPath(env = process.env, home = homedir()) {
  * not in `[profile.release]`, which every developer tool builds with. Cargo's fingerprints
  * keep thin and fat apart: a target directory used both ways (a macOS and a Linux bake on a
  * Mac) recompiles, and never reuses the other's artifacts. */
-export function wholeProgram(kind, profile) {
+export function wholeProgram(kind, profile, env = process.env) {
+  // Cargo gives --config precedence over the caller's release profile override.
+  if (env.CARGO_PROFILE_RELEASE_LTO !== undefined) return [];
   return ['apple','ios','macos','tvos','android'].includes(kind) && profile === 'release' ? ['--config','profile.release.lto="fat"'] : [];
 }
 

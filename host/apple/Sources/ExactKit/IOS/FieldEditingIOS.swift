@@ -97,7 +97,7 @@ extension NodeView {
         // The edit's `input` ran: the field is shown again, as a browser
         // scrolls a field being typed into back into view, and as UIKit's list
         // keeps a row the edit grew above the keys (LLP 1116.003 D2.1).
-        if let p = presenter, p.keyboardInset > 0 || p.keyboardShownForEditor, p.editor === self {
+        if let p = presenter?.revealOwner, p.keyboardInset > 0 || p.keyboardShownForEditor, p.editor === self {
             if ExactEnv.agentFreezes { p.reveal(self) } else { UIView.animate(withDuration: 0.25) { p.reveal(self) } }
         }
     }
@@ -107,7 +107,7 @@ extension NodeView {
         // The keyboard is already up (another field had it): it will not
         // move, so this field is revealed here, as a browser scrolls a
         // newly focused field into view.
-        if let p = presenter, p.keyboardInset > 0 || p.keyboardShownForEditor, !p.preventingFocusScroll {
+        if let own = presenter, let p = own.revealOwner, p.keyboardInset > 0 || p.keyboardShownForEditor, !own.preventingFocusScroll {
             if ExactEnv.agentFreezes {
                 p.reveal(self)
             } else {

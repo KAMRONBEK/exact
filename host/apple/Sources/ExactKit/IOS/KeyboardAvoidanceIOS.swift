@@ -26,13 +26,15 @@ extension Presenter {
     /// its edges. Animated by whatever animation block this runs inside.
     /// With `rect`, in the node's space, only that part of it is shown.
     func reveal(_ node: NodeView?, rect: CGRect? = nil) {
+        // A guest's field is its page's to show (`revealOwner`)
+        if session?.isGuest == true { return revealOwner?.reveal(node, rect: rect) ?? () }
         guard let node, node.window != nil else { return }
         if surface(containing: node)?.kind == .popover { menus.rehostPopovers() }
         var visited: Set<ObjectIdentifier> = []
         var v: UIView? = node.superview
         while let cur = v {
             // A scroller only: the first check of a class against a protocol searches every conformance loaded
-            var target = (cur as? UIScrollView).flatMap { $0 is ScrollView || $0 is GroupedScroller ? $0 : nil }
+            var target = (cur as? UIScrollView).flatMap { ($0 is ScrollView && $0.isScrollEnabled) || $0 is GroupedScroller ? $0 : nil }
             if let waiting = cur as? NodeView, waiting.scrollDormant { waiting.needScroll(); target = waiting.scrollView }
             if let sv = target {
                 visited.insert(ObjectIdentifier(sv))
@@ -77,6 +79,7 @@ extension Presenter {
     /// so after the edit's `input` handlers run, so a handler that moved the
     /// focus or hid the text area leaves nothing to show.
     func revealCaret(of node: NodeView) {
+        if session?.isGuest == true { return revealOwner?.revealCaret(of: node) ?? () }
         guard let text = node.textArea, editor === node,
               !sequence(first: text as UIView, next: \.superview).contains(where: \.isHidden),
               let end = text.selectedTextRange?.end else { return }
@@ -747,7 +750,8 @@ extension Presenter {
     /// The editor the keyboard types into: the first responder, where it is one of the session's mounts, its native
     /// prompt or a route's bar search field.
     package var keyboardEditor: UIView? {
-        guard let responder = FirstResponder.current as? UIView, responder is UIKeyInput,
+        // A guest app's field is its page's to keep above the keys (`GuestHost`)
+        guard session?.isGuest != true, let responder = FirstResponder.current as? UIView, responder is UIKeyInput,
               mounts(responder) || responder === keyboardPrompt
                 || navigation.primaryRouteSurfaces.contains(where: { $0.headerSearchEditor === responder }) else { return nil }
         return responder

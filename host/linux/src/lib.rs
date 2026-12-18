@@ -210,7 +210,12 @@ pub fn run_config<D: DataSource + Default>(config: &mut Config, started: Instant
         config.size = (w, h);
         // @ref LLP 1178 D6 — the one display is the headless buffer.
         exact_painted::desktop::install_headless_displays();
-        return exact_painted::app::run_headless::<D>(config, started, None);
+        #[cfg(target_os = "linux")]
+        let keep_running = exact_painted::compat_json(&config.compat)
+            .is_ok_and(|receipt| window::spec::WindowSpec::from_receipt(&receipt).keep_running);
+        #[cfg(not(target_os = "linux"))]
+        let keep_running = false;
+        return exact_painted::app::run_headless::<D>(config, started, None, keep_running);
     }
     #[cfg(target_os = "linux")]
     {

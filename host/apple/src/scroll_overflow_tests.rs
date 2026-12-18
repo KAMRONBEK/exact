@@ -1,12 +1,4 @@
 use super::*;
-use exact_runner::{DataError, Value};
-
-struct NoData;
-impl DataSource for NoData {
-    fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, DataError> {
-        Err(DataError::UnknownSource(name.into()))
-    }
-}
 
 /// The last `content` op the scroller `port` is sent, with a host gutter
 /// `gutter` wide at its end when one is given, and the size of its
@@ -15,7 +7,7 @@ fn port_op(source: &str, gutter: Option<f32>) -> (serde_json::Value, (f64, f64))
     let plan = contract::compile(source).unwrap().encode();
     let (mut host, boot) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(exact_kernel::MonospaceMeasurer::default()),
         300.,
         400.,
@@ -70,7 +62,7 @@ fn column_reverse_emits_negative_content_origin_and_total_height() {
         .encode();
     let (host, batch) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(exact_kernel::MonospaceMeasurer::default()),
         300.,
         400.,
@@ -108,7 +100,7 @@ fn a_transformed_root_publishes_its_overflow_before_its_origin() {
     .encode();
     let (host, batch) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(exact_kernel::MonospaceMeasurer::default()),
         300.,
         400.,
@@ -149,7 +141,7 @@ fn a_sheared_root_uses_local_overflow_for_translated_children() {
     .encode();
     let (host, _) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(exact_kernel::MonospaceMeasurer::default()),
         300.,
         300.,
@@ -196,7 +188,7 @@ fn a_one_axis_clip_root_emits_its_visible_axis_extent() {
         let plan = contract::compile(source).unwrap().encode();
         let (host, batch) = Host::boot(
             &plan,
-            NoData,
+            (),
             Box::new(exact_kernel::MonospaceMeasurer::default()),
             300.,
             300.,
@@ -312,7 +304,7 @@ fn toggling_a_childs_transform_updates_its_ancestor_scrollers_content() {
     let plan = contract::compile(source).unwrap().encode();
     let (mut host, _) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(exact_kernel::MonospaceMeasurer::default()),
         300.,
         400.,
@@ -362,7 +354,7 @@ fn a_sheared_box_a_portal_moves_leaves_its_old_scrollers_overflow() {
         let plan = contract::compile(&source).unwrap().encode();
         let (mut host, boot) = Host::boot(
             &plan,
-            NoData,
+            (),
             Box::new(exact_kernel::MonospaceMeasurer::default()),
             300.,
             400.,
@@ -539,7 +531,7 @@ fn descendants_send_their_scrollers_new_fit() {
             .encode();
         let (mut host, boot) = Host::boot(
             &plan,
-            NoData,
+            (),
             Box::new(exact_kernel::MonospaceMeasurer::default()),
             300.,
             400.,
@@ -660,7 +652,7 @@ fn a_child_hidden_after_boot_gives_a_reversed_scroller_no_range() {
     .encode();
     let (mut host, boot) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(exact_kernel::MonospaceMeasurer::default()),
         300.,
         400.,
@@ -696,7 +688,7 @@ fn a_list_past_f32s_range_keeps_the_scrollers_content_finite() {
         let plan = contract::compile(&source).unwrap().encode();
         let (host, batch) = Host::boot(
             &plan,
-            NoData,
+            (),
             Box::new(exact_kernel::MonospaceMeasurer::default()),
             300.,
             400.,
@@ -747,7 +739,7 @@ fn moving_or_resizing_a_descendant_inside_a_sheared_box_updates_scroller_content
     .encode();
     let (mut host, boot) = Host::boot(
         &move_plan,
-        NoData,
+        (),
         Box::new(exact_kernel::MonospaceMeasurer::default()),
         300.,
         400.,
@@ -789,7 +781,7 @@ fn moving_or_resizing_a_descendant_inside_a_sheared_box_updates_scroller_content
         .encode();
     let (mut host, boot) = Host::boot(
         &grow_plan,
-        NoData,
+        (),
         Box::new(exact_kernel::MonospaceMeasurer::default()),
         300.,
         400.,
@@ -868,7 +860,7 @@ component App
     let plan = contract::compile(source).unwrap().encode();
     let (mut host, _) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(exact_kernel::MonospaceMeasurer::default()),
         300.,
         400.,
@@ -959,7 +951,7 @@ component App
     let plan = contract::compile(root_skew).unwrap().encode();
     let (mut host, _) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(exact_kernel::MonospaceMeasurer::default()),
         300.,
         400.,
@@ -1056,7 +1048,7 @@ component App
     let plan = contract::compile(rel_pad).unwrap().encode();
     let (mut host, _) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(exact_kernel::MonospaceMeasurer::default()),
         300.,
         400.,
@@ -1130,7 +1122,7 @@ fn translate_z_under_perspective_updates_content_extent() {
     let plan = contract::compile(dynamic).unwrap().encode();
     let (mut host, _) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(exact_kernel::MonospaceMeasurer::default()),
         300.,
         400.,
@@ -1272,7 +1264,7 @@ fn negative_end_margin_and_perspective_eye_crossing_match_chromium() {
     let plan = contract::compile(persp_doc).unwrap().encode();
     let (host, _) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(exact_kernel::MonospaceMeasurer::default()),
         100.,
         100.,

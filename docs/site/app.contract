@@ -52,14 +52,30 @@ routes nav
   docsLearnContractForAgentsStateAndActionSemantics "/docs/learn/contract-for-agents/state-and-action-semantics" render=build activate=idle
   docsLearnContractForAgentsCompositionAndLifetime "/docs/learn/contract-for-agents/composition-and-lifetime" render=build activate=idle
   docsLearnContractForAgentsDataRequestsAndSideEffects "/docs/learn/contract-for-agents/data-requests-and-side-effects" render=build activate=idle
+  docsLearnContractForAgentsSignInProvidersExactoauth "/docs/learn/contract-for-agents/sign-in-providers-exactoauth" render=build activate=idle
+  docsLearnContractForAgentsSupabase "/docs/learn/contract-for-agents/supabase" render=build activate=idle
   docsLearnContractForAgentsViewsLayoutAndInteraction "/docs/learn/contract-for-agents/views-layout-and-interaction" render=build activate=idle
+  docsLearnContractForAgentsMenusDialogsAndPopovers "/docs/learn/contract-for-agents/menus-dialogs-and-popovers" render=build activate=idle
+  docsLearnContractForAgentsRouteScrollingHeaderBarsAndImages "/docs/learn/contract-for-agents/route-scrolling-header-bars-and-images" render=build activate=idle
+  docsLearnContractForAgentsCompositeWidgets "/docs/learn/contract-for-agents/composite-widgets" render=build activate=idle
+  docsLearnContractForAgentsSoundMidiAndMedia "/docs/learn/contract-for-agents/sound-midi-and-media" render=build activate=idle
+  docsLearnContractForAgentsNativeViewsTouchInput "/docs/learn/contract-for-agents/native-views-touch-input" render=build activate=idle
+  docsLearnContractForAgentsNativeSdkDependencies "/docs/learn/contract-for-agents/native-sdk-dependencies" render=build activate=idle
   docsLearnContractForAgentsRoutesAndWebDocuments "/docs/learn/contract-for-agents/routes-and-web-documents" render=build activate=idle
   docsLearnContractForAgentsTabsAndStacks "/docs/learn/contract-for-agents/tabs-and-stacks" render=build activate=idle
+  docsLearnContractForAgentsHeadTagsOnTheWeb "/docs/learn/contract-for-agents/head-tags-on-the-web" render=build activate=idle
   docsLearnContractForAgentsTimeMotionGraphicsAndPlatformFacts "/docs/learn/contract-for-agents/time-motion-graphics-and-platform-facts" render=build activate=idle
+  docsLearnContractForAgentsMotionThatFollowsAScroll "/docs/learn/contract-for-agents/motion-that-follows-a-scroll" render=build activate=idle
+  docsLearnContractForAgentsGeometryReadsAndNativeExtensions "/docs/learn/contract-for-agents/geometry-reads-and-native-extensions" render=build activate=idle
+  docsLearnContractForAgentsViewportPageLifecycleAndSurfaces "/docs/learn/contract-for-agents/viewport-page-lifecycle-and-surfaces" render=build activate=idle
   docsLearnContractForAgentsInspectionAndTesting "/docs/learn/contract-for-agents/inspection-and-testing" render=build activate=idle
+  docsLearnContractForAgentsTheDriversOperations "/docs/learn/contract-for-agents/the-drivers-operations" render=build activate=idle
   docsLearnContractForAgentsRepairCommonMistakes "/docs/learn/contract-for-agents/repair-common-mistakes" render=build activate=idle
   docsLearnContractForAgentsCompletionCriteria "/docs/learn/contract-for-agents/completion-criteria" render=build activate=idle
   docsLearnContractForAgentsCssLayoutAndPainting "/docs/learn/contract-for-agents/css-layout-and-painting" render=build activate=idle
+  docsLearnContractForAgentsTextLayoutAndTypography "/docs/learn/contract-for-agents/text-layout-and-typography" render=build activate=idle
+  docsLearnContractForAgentsColoursAndType "/docs/learn/contract-for-agents/colours-and-type" render=build activate=idle
+  docsLearnContractForAgentsImportingAShadcnOrTailwindTheme "/docs/learn/contract-for-agents/importing-a-shadcn-or-tailwind-theme" render=build activate=idle
   modules "/docs/modules" render=build activate=idle
   recipeAfterAWrite "/docs/recipes/after-a-write" render=build activate=idle
   recipeAlternateAppIcons "/docs/recipes/alternate-app-icons" render=build activate=idle
@@ -125,6 +141,7 @@ routes nav
   recipeOauth "/docs/recipes/oauth" render=build activate=idle
   recipeObserve "/docs/recipes/observe" render=build activate=idle
   recipeOverTheAirUpdates "/docs/recipes/over-the-air-updates" render=build activate=idle
+  recipePendingRequest "/docs/recipes/pending-request" render=build activate=idle
   recipePerformance "/docs/recipes/performance" render=build activate=idle
   recipePermissions "/docs/recipes/permissions" render=build activate=idle
   recipePersistedSetting "/docs/recipes/persisted-setting" render=build activate=idle
@@ -152,6 +169,7 @@ routes nav
   recipeSnapbackAuth "/docs/recipes/snapback-auth" render=build activate=idle
   recipeSnapbackTests "/docs/recipes/snapback-tests" render=build activate=idle
   recipeSocketTicket "/docs/recipes/socket-ticket" render=build activate=idle
+  recipeStatusPopover "/docs/recipes/status-popover" render=build activate=idle
   recipeStoreUpdate "/docs/recipes/store-update" render=build activate=idle
   recipeSupabase "/docs/recipes/supabase" render=build activate=idle
   recipeSuspendingFeed "/docs/recipes/suspending-feed" render=build activate=idle
@@ -185,10 +203,16 @@ routes nav
   docsReferenceContractGrammarViews "/docs/reference/contract-grammar/views" render=build activate=idle
   docsReferenceContractGrammarExpressionsAndTypes "/docs/reference/contract-grammar/expressions-and-types" render=build activate=idle
   docsReferenceContractGrammarAuthoredTests "/docs/reference/contract-grammar/authored-tests" render=build activate=idle
+  docsReferenceContractGrammarTestSessionsFixturesAndAnswers "/docs/reference/contract-grammar/test-sessions-fixtures-and-answers" render=build activate=idle
   docsReferenceContractGrammarStandardFunctionsAndIntrinsics "/docs/reference/contract-grammar/standard-functions-and-intrinsics" render=build activate=idle
   docsReferenceContractGrammarBuiltInTags "/docs/reference/contract-grammar/built-in-tags" render=build activate=idle
   docsReferenceContractGrammarEvents "/docs/reference/contract-grammar/events" render=build activate=idle
+  docsReferenceContractGrammarPointer "/docs/reference/contract-grammar/pointer" render=build activate=idle
+  docsReferenceContractGrammarClipboard "/docs/reference/contract-grammar/clipboard" render=build activate=idle
+  docsReferenceContractGrammarKeys "/docs/reference/contract-grammar/keys" render=build activate=idle
   docsReferenceContractGrammarHostCommands "/docs/reference/contract-grammar/host-commands" render=build activate=idle
+  docsReferenceContractGrammarFilesScrollingPopoversAndMediaCommands "/docs/reference/contract-grammar/files-scrolling-popovers-and-media-commands" render=build activate=idle
+  docsReferenceContractGrammarPopoverPositionArea "/docs/reference/contract-grammar/popover-position-area" render=build activate=idle
   docsReferenceContractGrammarSemanticRestrictions "/docs/reference/contract-grammar/semantic-restrictions" render=build activate=idle
   reference "/docs/reference/developer" render=build activate=idle
   docsReferenceDeveloperRuntimeFontFamiliesAndAriaDisabled "/docs/reference/developer/runtime-font-families-and-aria-disabled" render=build activate=idle
@@ -200,6 +224,10 @@ routes nav
   docsReferenceDeveloperContractEvaluationLimits "/docs/reference/developer/contract-evaluation-limits" render=build activate=idle
   docsReferenceDeveloperRunATerminalApp "/docs/reference/developer/run-a-terminal-app" render=build activate=idle
   docsReferenceDeveloperRunAnAppFromATerminalOnMacos "/docs/reference/developer/run-an-app-from-a-terminal-on-macos" render=build activate=idle
+  docsReferenceDeveloperWidgetsAndIntents "/docs/reference/developer/widgets-and-intents" render=build activate=idle
+  docsReferenceDeveloperLiveActivitiesWatchosAndLaunchAppearance "/docs/reference/developer/live-activities-watchos-and-launch-appearance" render=build activate=idle
+  docsReferenceDeveloperStoreCategoryGameModeAndMemory "/docs/reference/developer/store-category-game-mode-and-memory" render=build activate=idle
+  docsReferenceDeveloperWebCiPreparation "/docs/reference/developer/web-ci-preparation" render=build activate=idle
   docsReferenceDeveloperOverTheAirUpdates "/docs/reference/developer/over-the-air-updates" render=build activate=idle
   docsReferenceDeveloperInstallADevelopmentBuildBesideTheReleaseOneVariants "/docs/reference/developer/install-a-development-build-beside-the-release-one-variants" render=build activate=idle
   docsReferenceDeveloperControlsControlCenterTheLockScreenTheActionButtonQuickSettings "/docs/reference/developer/controls-control-center-the-lock-screen-the-action-button-quick-settings" render=build activate=idle
@@ -207,9 +235,19 @@ routes nav
   docsReferenceDeveloperApplePrivacyManifests "/docs/reference/developer/apple-privacy-manifests" render=build activate=idle
   docsReferenceDeveloperOpenTheSameDevelopmentUrlOnAppleHosts "/docs/reference/developer/open-the-same-development-url-on-apple-hosts" render=build activate=idle
   docsReferenceDeveloperGenerateTypescriptDataSourceTypes "/docs/reference/developer/generate-typescript-data-source-types" render=build activate=idle
+  docsReferenceDeveloperHermesRuntimeLimitsAndTimers "/docs/reference/developer/hermes-runtime-limits-and-timers" render=build activate=idle
+  docsReferenceDeveloperDataModuleStorageAndFiles "/docs/reference/developer/data-module-storage-and-files" render=build activate=idle
+  docsReferenceDeveloperFetchTimeoutsStreamsAndLongPolls "/docs/reference/developer/fetch-timeouts-streams-and-long-polls" render=build activate=idle
+  docsReferenceDeveloperSignInThroughTheSystemBrowserOpenauthsession "/docs/reference/developer/sign-in-through-the-system-browser-openauthsession" render=build activate=idle
+  docsReferenceDeveloperWorkWhileTheAppIsUnseenExactbackground "/docs/reference/developer/work-while-the-app-is-unseen-exactbackground" render=build activate=idle
+  docsReferenceDeveloperKeepTheScreenAwake "/docs/reference/developer/keep-the-screen-awake" render=build activate=idle
+  docsReferenceDeveloperACameraTracksCalibration "/docs/reference/developer/a-camera-tracks-calibration" render=build activate=idle
+  docsReferenceDeveloperDocumentsThePersonChoseDoc "/docs/reference/developer/documents-the-person-chose-doc" render=build activate=idle
+  docsReferenceDeveloperBakeAndDeliverATypescriptModule "/docs/reference/developer/bake-and-deliver-a-typescript-module" render=build activate=idle
   docsReferenceDeveloperPackageConfiguration "/docs/reference/developer/package-configuration" render=build activate=idle
   docsReferenceDeveloperAccessHatches "/docs/reference/developer/access-hatches" render=build activate=idle
   docsReferenceDeveloperRustDataSources "/docs/reference/developer/rust-data-sources" render=build activate=idle
+  docsReferenceDeveloperGpuDeviceRequirements "/docs/reference/developer/gpu-device-requirements" render=build activate=idle
   docsReferenceDeveloperTheSixChecks "/docs/reference/developer/the-six-checks" render=build activate=idle
   docsReferenceDeveloperInstallationPage "/docs/reference/developer/installation-page" render=build activate=idle
   docsReferenceDeveloperRustLiveReplacement "/docs/reference/developer/rust-live-replacement" render=build activate=idle

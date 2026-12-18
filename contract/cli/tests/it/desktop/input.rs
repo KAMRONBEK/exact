@@ -1307,3 +1307,113 @@ fn a_reload_drops_presses_of_registrations_closed_before_it() {
     assert!(logs(&r).contains(&dropped), "{}", logs(&r));
     assert_eq!(refusals(&r), 0, "{}", logs(&r));
 }
+
+#[test]
+fn a_hidden_mac_window_can_dictate_while_another_app_has_focus() {
+    let app = App::new("dictation");
+    for package in ["media-capture", "speech-recognition"] {
+        let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packages")
+            .join(package);
+        super::symlink_dir(from, app.0.join("node_modules/@exact").join(package)).unwrap();
+    }
+    std::fs::write(app.0.join("app.contract"), r#"use globalShortcut, globalshortcut, globalshortcutup, GlobalShortcut from "@exact/global-shortcuts"
+use getUserMedia, stopTrack, MediaStream, MediaStreamTrack from "@exact/media-capture"
+use startSpeechRecognition, stopSpeechRecognition, SpeechRecognitionInfo from "@exact/speech-recognition"
+
+component App
+  resource keyHeld = globalShortcut(id="snap", keys="Control+Alt+K") as shape GlobalShortcut
+  state trackId = ""
+  state recognitionId = ""
+  mutation opened as shape MediaStream then listen
+  mutation started as shape SpeechRecognitionInfo then remember
+  mutation finished as shape SpeechRecognitionInfo then closeTrack
+  mutation closed as shape MediaStreamTrack
+  action down(id: string)
+    send opened = getUserMedia(audio=true)
+  action listen
+    match opened
+      case some(s)
+        let audio = match s.tracks.at(0) { case some(t) => t.id, case none => "" }
+        trackId = audio
+        if audio != ""
+          send started = startSpeechRecognition(track=audio, continuous=true, interimResults=true, processLocally=true)
+      case none
+        trackId = ""
+  action remember
+    recognitionId = match started { case some(r) => r.id, case none => "" }
+  action up(id: string)
+    send finished = stopSpeechRecognition(recognition=recognitionId)
+  action closeTrack
+    send closed = stopTrack(track=trackId)
+  view
+    column globalshortcut=down globalshortcutup=up
+      text `${keyHeld.registered}`
+"#).unwrap();
+    let mut r = boot_granted(&app, "macos", "device.global-shortcuts\ndevice.microphone purpose.mic\ndevice.speech-recognition purpose.speech\n");
+    r.bind_extensions(
+        &["global-shortcuts", "media-capture", "speech-recognition"],
+        &[],
+    );
+    let snap = number(&pump(&mut r));
+    r.set_page(exact_runner::Page {
+        hidden: true,
+        has_focus: false,
+        background: Some(false),
+        ..r.page()
+    })
+    .unwrap();
+    fn answer(r: &mut Runner<Source>, send: &str, value: Json) -> Json {
+        settle(r);
+        let out = r.take_requests();
+        assert_eq!(out.len(), 1, "{send}: {}", logs(r));
+        let out = out.into_iter().next().unwrap();
+        let _ = r.native_work(&out.request);
+        let body: Json = serde_json::from_slice(&out.request.body).unwrap();
+        assert_eq!(body["send"], send);
+        r.fulfill(
+            out.ticket,
+            exact_runner::Outcome::Response(exact_runner::Response {
+                status: 200,
+                headers: vec![],
+                body: value.to_string().into_bytes(),
+            }),
+        )
+        .unwrap();
+        body["args"].clone()
+    }
+    let mut track = json!({"id":"mic","kind":"audio","label":"Mic","enabled":true,"muted":false,"readyState":"live","settings":{}});
+    let info = json!({"id":"rec","leavesDevice":false,"finalCount":0,"files":0});
+    numbered_press(&mut r, snap, CallOrigin::App);
+    answer(
+        &mut r,
+        "getUserMedia",
+        json!({"id":"stream","active":true,"tracks":[track]}),
+    );
+    assert_eq!(
+        answer(&mut r, "startSpeechRecognition", info.clone())["track"],
+        "mic"
+    );
+    settle(&mut r);
+    numbered_release(&mut r, snap);
+    assert_eq!(
+        answer(&mut r, "stopSpeechRecognition", info)["recognition"],
+        "rec"
+    );
+    track["readyState"] = json!("ended");
+    assert_eq!(answer(&mut r, "stopTrack", track)["track"], "mic");
+
+    settle(&mut r);
+    r.set_page(exact_runner::Page {
+        background: Some(true),
+        ..r.page()
+    })
+    .unwrap();
+    numbered_press(&mut r, snap, CallOrigin::App);
+    settle(&mut r);
+    let log = logs(&r);
+    assert!(
+        log.contains("getUserMedia: refused, not in the foreground"),
+        "{log}"
+    );
+}

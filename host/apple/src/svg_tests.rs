@@ -3,15 +3,6 @@
 use super::*;
 use exact_kernel::MonospaceMeasurer;
 use exact_plan::Value;
-use exact_runner::DataError;
-
-#[derive(Clone, Default)]
-struct NoData;
-impl DataSource for NoData {
-    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
-        Err(DataError::UnknownSource(source.into()))
-    }
-}
 
 const APP: &str = "keyframes draw\n  from stroke-dashoffset=1\n  to stroke-dashoffset=0\nkeyframes breathe\n  from r=3 opacity=0.5\n  to r=9 opacity=0\ncomponent A\n  view\n    column\n      svg testId=\"chart\" width=96 height=32 viewBox=\"0 0 96 32\" overflow=\"visible\" color=\"#16a34a\"\n        polyline points=\"0,32 48,0 96,16\" fill=\"none\" stroke=\"currentcolor\" stroke-width=1.5 pathLength=1 stroke-dasharray=\"1\" animation=\"draw 600ms ease-out both\"\n        circle cx=96 cy=16 r=3 fill=\"none\" stroke=\"currentcolor\" opacity=0 animation=\"breathe 1200ms ease-out 600ms infinite\"\n";
 
@@ -53,7 +44,7 @@ component App
         );
         let (mut host, initial) = Host::boot(
             &contract::compile(&app).unwrap().encode(),
-            NoData,
+            (),
             Box::new(MonospaceMeasurer::default()),
             100.,
             100.,
@@ -102,7 +93,7 @@ component App
         );
         let (host, _) = Host::boot(
             &contract::compile(&app).unwrap().encode(),
-            NoData,
+            (),
             Box::new(MonospaceMeasurer::default()),
             100.,
             100.,
@@ -136,7 +127,7 @@ component App
         );
         let (host, _) = Host::boot(
             &contract::compile(&app).unwrap().encode(),
-            NoData,
+            (),
             Box::new(MonospaceMeasurer::default()),
             100.,
             100.,
@@ -170,7 +161,7 @@ component App
 "##;
     let (mut host, _) = Host::boot(
         &contract::compile(app).unwrap().encode(),
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         200.,
         200.,
@@ -184,7 +175,7 @@ component App
     let button = k.node_by_key(k.find_by_test_id("blend")[0]).unwrap().id;
     host.dispatch_at(button, Event::Press, 250.);
     assert!(host.engine.node_sampled(node));
-    let opacity = |host: &Host<NoData>| {
+    let opacity = |host: &Host<()>| {
         host.engine
             .sampled_value(node, exact_motion::Property::Opacity)
             .unwrap()
@@ -224,7 +215,7 @@ component App
 "##;
     let (mut host, _) = Host::boot(
         &contract::compile(app).unwrap().encode(),
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         200.,
         200.,
@@ -244,7 +235,7 @@ component App
     let button = k.node_by_key(k.find_by_test_id("blend")[0]).unwrap().id;
     host.dispatch_at(button, Event::Press, 250.);
     assert!(host.engine.node_sampled(node));
-    let opacity = |host: &Host<NoData>| {
+    let opacity = |host: &Host<()>| {
         host.engine
             .sampled_value(node, exact_motion::Property::Opacity)
             .unwrap()
@@ -276,7 +267,7 @@ component App
 "##;
     let (mut host, _) = Host::boot(
         &contract::compile(app).unwrap().encode(),
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         200.,
         300.,
@@ -336,17 +327,17 @@ fn an_inline_svg_reports_its_cost_limit_once_per_node_lifetime() {
 "##;
     let (mut host, batch) = Host::boot(
         &contract::compile(app).unwrap().encode(),
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         200.,
         200.,
     )
     .unwrap();
-    let id = |host: &Host<NoData>, name: &str| {
+    let id = |host: &Host<()>, name: &str| {
         let k = host.runner.kernel();
         k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id
     };
-    let warnings = |host: &Host<NoData>| {
+    let warnings = |host: &Host<()>| {
         host.runner
             .journal()
             .filter_map(|line| line.split_once(' ').map(|(_, message)| message))
@@ -398,7 +389,7 @@ fn svg_filter_colors_follow_session_and_view_appearance() {
 "##;
     let (mut host, batch) = Host::boot(
         &contract::compile(app).unwrap().encode(),
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         100.0,
         100.0,
@@ -451,7 +442,7 @@ fn set_view_scheme_rebuilds_only_svgs_in_that_views_subtree() {
     let plan = contract::compile(source).unwrap().encode();
     let (mut host, _) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         390.0,
         844.0,
@@ -479,7 +470,7 @@ fn an_svg_is_one_scene_with_lowered_animations() {
     let plan = contract::compile(APP).unwrap().encode();
     let (host, batch) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         390.0,
         844.0,
@@ -555,7 +546,7 @@ fn gradients_cross_resolved() {
     let plan = contract::compile(app).unwrap().encode();
     let (_, batch) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         390.0,
         844.0,
@@ -581,7 +572,7 @@ fn a_shape_says_which_of_its_paints_take_hits() {
     let plan = contract::compile(app).unwrap().encode();
     let (_, batch) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         390.0,
         844.0,
@@ -609,7 +600,7 @@ fn a_fixed_svg_reemits_window_geometry_after_resize() {
     let plan = contract::compile(app).unwrap().encode();
     let (mut host, batch) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         800.0,
         600.0,
@@ -660,11 +651,11 @@ fn scenes(batch: &str) -> Vec<serde_json::Value> {
         .collect()
 }
 
-fn morph_host() -> Host<NoData> {
+fn morph_host() -> Host<()> {
     let plan = contract::compile(MORPH).unwrap().encode();
     let (host, _) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         390.0,
         844.0,
@@ -747,7 +738,7 @@ fn a_lowered_morph_keeps_no_frames_busy() {
         .encode();
     let (mut host, _) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         390.0,
         844.0,
@@ -809,7 +800,7 @@ component App
     let plan = contract::compile(source).unwrap().encode();
     let (mut host, boot) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         400.0,
         600.0,
@@ -902,13 +893,13 @@ fn a_played_morph_is_sampled_again_when_its_scene_gains_markers_or_paint_servers
         let plan = contract::compile(&source).unwrap().encode();
         let (mut host, _) = Host::boot(
             &plan,
-            NoData,
+            (),
             Box::new(MonospaceMeasurer::default()),
             390.,
             844.,
         )
         .unwrap();
-        let id = |host: &Host<NoData>, name: &str| {
+        let id = |host: &Host<()>, name: &str| {
             let k = host.runner.kernel();
             k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id
         };
@@ -966,13 +957,13 @@ fn an_unrelated_commit_does_not_rebuild_a_played_morphs_scene() {
 "##).unwrap().encode();
     let (mut host, _) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         390.,
         844.,
     )
     .unwrap();
-    let id = |host: &Host<NoData>, name: &str| {
+    let id = |host: &Host<()>, name: &str| {
         let k = host.runner.kernel();
         k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id
     };
@@ -1025,7 +1016,7 @@ fn computed_svg_clip_changes_cross_as_paths_and_refuse_basic_shapes_with_a_note(
 "#;
     let (mut host, batch) = Host::boot(
         &contract::compile(app).unwrap().encode(),
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         200.,
         300.,
@@ -1033,7 +1024,7 @@ fn computed_svg_clip_changes_cross_as_paths_and_refuse_basic_shapes_with_a_note(
     .unwrap();
     let before = scene(&batch)["els"][0]["cl"].clone();
     assert!(before.is_object());
-    let id = |host: &Host<NoData>, name: &str| {
+    let id = |host: &Host<()>, name: &str| {
         let k = host.runner.kernel();
         k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id
     };
@@ -1068,7 +1059,7 @@ component App
         );
         let (_, batch) = Host::boot(
             &contract::compile(&app).unwrap().encode(),
-            NoData,
+            (),
             Box::new(MonospaceMeasurer::default()),
             100.,
             100.,
@@ -1100,7 +1091,7 @@ fn resized_svg_reemits_while_sibling_layout_skips_unchanged_svgs() {
     let plan = contract::compile(app).unwrap().encode();
     let (mut host, _) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         200.,
         200.,
@@ -1139,7 +1130,7 @@ fn simple_svg_uses_binary_op_and_complex_falls_back_to_json() {
         let _wire = crate::batch::bind_binary_wire(true);
         let (_, reply) = Host::boot(
             &plan,
-            NoData,
+            (),
             Box::new(MonospaceMeasurer::default()),
             200.,
             200.,
@@ -1174,7 +1165,7 @@ fn simple_svg_uses_binary_op_and_complex_falls_back_to_json() {
         let _wire = crate::batch::bind_binary_wire(true);
         let (_, reply) = Host::boot(
             &complex_plan,
-            NoData,
+            (),
             Box::new(MonospaceMeasurer::default()),
             200.,
             200.,
@@ -1229,13 +1220,13 @@ fn svg_hover_cursor_use_retargeting_and_simple_binary() {
     let plan = contract::compile(app).unwrap().encode();
     let (mut host, initial) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         300.,
         200.,
     )
     .unwrap();
-    let id_of = |h: &Host<NoData>, tid: &str| {
+    let id_of = |h: &Host<()>, tid: &str| {
         let k = h.runner.kernel();
         k.node_by_key(k.find_by_test_id(tid)[0]).unwrap().id
     };
@@ -1310,7 +1301,7 @@ fn svg_hover_cursor_use_retargeting_and_simple_binary() {
         let _wire = crate::batch::bind_binary_wire(true);
         let (_, reply) = Host::boot(
             &contract::compile(simple_hover).unwrap().encode(),
-            NoData,
+            (),
             Box::new(MonospaceMeasurer::default()),
             100.,
             100.,
@@ -1334,7 +1325,7 @@ fn svg_hover_cursor_use_retargeting_and_simple_binary() {
         let _wire = crate::batch::bind_binary_wire(true);
         let (_, reply) = Host::boot(
             &contract::compile(cursor_svg).unwrap().encode(),
-            NoData,
+            (),
             Box::new(MonospaceMeasurer::default()),
             100.,
             100.,
@@ -1356,7 +1347,7 @@ fn svg_hover_cursor_use_retargeting_and_simple_binary() {
 "##;
     let (_, bb_json_reply) = Host::boot(
         &contract::compile(bb_json_src).unwrap().encode(),
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         200.,
         200.,
@@ -1378,7 +1369,7 @@ fn svg_hover_cursor_use_retargeting_and_simple_binary() {
         let _wire = crate::batch::bind_binary_wire(true);
         let (_, reply) = Host::boot(
             &contract::compile(bb_simple_src).unwrap().encode(),
-            NoData,
+            (),
             Box::new(MonospaceMeasurer::default()),
             200.,
             200.,
@@ -1406,7 +1397,7 @@ fn svg_hover_cursor_use_retargeting_and_simple_binary() {
 "##;
     let (_, bb_ns_reply) = Host::boot(
         &contract::compile(bb_ns_src).unwrap().encode(),
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         100.,
         100.,
@@ -1453,7 +1444,7 @@ fn svg_hover_cursor_use_retargeting_and_simple_binary() {
 "##;
     let (_, gbb_reply) = Host::boot(
         &contract::compile(gbb_src).unwrap().encode(),
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         100.,
         100.,
@@ -1480,7 +1471,7 @@ fn svg_hover_cursor_use_retargeting_and_simple_binary() {
 "##;
     let (_, text_reply) = Host::boot(
         &contract::compile(text_src).unwrap().encode(),
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         100.,
         100.,

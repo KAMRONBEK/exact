@@ -1,4 +1,5 @@
 use super::*;
+use crate::presenter::fixtures::Rows;
 use exact_runner::{DataError, Value};
 
 mod reader_model_tests;
@@ -642,14 +643,6 @@ fn recursive_end_commands_stop_at_the_agent_bound() {
 
 #[test]
 fn row_recycling_retires_the_previous_items_completion() {
-    struct Rows;
-    impl DataSource for Rows {
-        fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
-            Ok(Value::list(
-                (0..200).map(|i| Value::Number(i as f64)).collect(),
-            ))
-        }
-    }
     let source = r#"component App
   resource rows = rows() as shape number[]
   state ends = 0
@@ -663,7 +656,7 @@ fn row_recycling_retires_the_previous_items_completion() {
 "#;
     let (mut p, error) = Presenter::boot_with(
         &contract::compile(source).unwrap().encode(),
-        Rows,
+        Rows::Fixed(200),
         (400., 500.),
         1.,
         PathBuf::new(),

@@ -19,7 +19,7 @@ mod instance;
 mod open_url;
 mod pointing;
 mod signals;
-mod spec;
+pub(super) mod spec;
 mod tray;
 mod tray_wire;
 

@@ -1131,11 +1131,7 @@ extension NavigationHost {
                 continue
             }
             if tablistOwed === c { tablistOwed = nil }
-            // (Where Exact keeps the bar's hidden state, the whole stack
-            // decides, as on a push. A bar that a route below this one hides
-            // with UIKit's flag stays hidden.)
             let wish = stackHidesTabBar(nav) ?? hidden
-            if !wish, Self.underHides(nav, c) { continue }
             if tabs.isTabBarHidden != wish {
                 setTabBarHidden(wish, in: tabs, animated: nav.view.window != nil)
                 tablistHidBar = wish
@@ -1146,9 +1142,8 @@ extension NavigationHost {
         // state: a push of a route whose tablist shows does not clear it,
         // only `hidesBottomBarWhenPushed` would. The selected route wanting
         // it shown brings it back now, pushed or not yet.
-        // (Not while a route above the root still hides it, on a phone by UIKit's flag, on an iPad by Exact's.)
-        if !hidden, !nav.stackRoutes.dropFirst().contains(where: Self.hidesBar),
-           tablistHidBar, nav.transitionCoordinator == nil, tabBarShows, let tabs = tabController, nav.tabBarController === tabs {
+        if !hidden, tablistHidBar, nav.transitionCoordinator == nil, tabBarShows,
+           let tabs = tabController, nav.tabBarController === tabs, stackHidesTabBar(nav) != true {
             if #available(iOS 18.0, tvOS 18.0, *), tabs.isTabBarHidden { setTabBarHidden(false, in: tabs, animated: nav.view.window != nil) }
             tablistHidBar = false
         }
@@ -1195,9 +1190,8 @@ extension NavigationHost {
 
     /// Keep the tab bar's hidden state (`setTabBarHidden`, iOS 18) in step
     /// with the stack that shows the selected tab. As a transition to a route
-    /// starts, hide the bar if that route or one below it, other than the
-    /// root, has UIKit's flag (`hidesBottomBarWhenPushed`), and show it again
-    /// if Exact hid it (`tablistHidBar`). On a phone the flag already hides
+    /// starts, apply `stackHidesTabBar` and restore only a bar Exact hid
+    /// (`tablistHidBar`). On a phone `hidesBottomBarWhenPushed` already hides
     /// and shows the bar with each transition; the kept state is what stops
     /// UIKit from dropping such a route when it moves the route's tab out of
     /// More (LLP 1075.003 §9.16). iPadOS's floating tab bar (an iPad at a
@@ -1245,14 +1239,19 @@ extension NavigationHost {
     }
 
     /// Whether the routes `stack` (root first; by default the stack's own)
-    /// hide the tab bar: whether one above the root has UIKit's flag
-    /// (`hidesBottomBarWhenPushed`). Nil where Exact keeps no hidden state for
+    /// hide the tab bar. Nil where Exact keeps no hidden state for
     /// the bar: on iOS 17, which has no `setTabBarHidden`, and with an
     /// authored or hatched tab bar.
     func stackHidesTabBar(_ nav: UINavigationController, through stack: [UIViewController]? = nil) -> Bool? {
         #if os(iOS)
         guard #available(iOS 18.0, *), !ExactEnv.authoredChrome, tabBarShows, let tabs = tabController, nav.tabBarController === tabs else { return nil }
-        return (stack ?? nav.stackRoutes).dropFirst().contains { $0.hidesBottomBarWhenPushed }
+        let pushed = (stack ?? nav.stackRoutes).dropFirst()
+        // A floating bar follows the visible tablist. Keep covered routes' authored flags
+        // for the pop back to them, and respect a hide set by the app itself.
+        let showing = Self.floats(tabs) && (pushed.last as? RouteController)?.tablistHidden == false
+        return pushed.contains {
+            $0.hidesBottomBarWhenPushed && (!showing || ($0 as? RouteController)?.tablistHidden != true)
+        }
         #else
         return nil
         #endif
@@ -1266,23 +1265,6 @@ extension NavigationHost {
     /// The stack that shows the selected tab: More while it holds that tab's routes, else the tab's own.
     func selectedTabStack(_ tabs: UITabBarController) -> UINavigationController? {
         tabIndex(of: tabs.selectedViewController).flatMap(routesStack) as? UINavigationController
-    }
-
-    /// Whether a route between the root and `c` (not `c`) hides the bar by
-    /// UIKit's flag, which keeps it hidden over `c` on a phone too.
-    static func underHides(_ nav: UINavigationController, _ c: UIViewController) -> Bool {
-        let routes = nav.stackRoutes
-        guard let at = routes.firstIndex(where: { $0 === c }), at > 1 else { return false }
-        return routes[1..<at].contains(where: hidesBar)
-    }
-
-    /// UIKit's flag, which tvOS has none of: its tab bar is the top's, and a push never hides it.
-    static func hidesBar(_ c: UIViewController) -> Bool {
-        #if os(tvOS)
-        false
-        #else
-        c.hidesBottomBarWhenPushed
-        #endif
     }
 
     /// Apply the selected stack's top route to the bar again where nothing

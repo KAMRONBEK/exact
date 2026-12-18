@@ -29,6 +29,9 @@ use super::*;
 use crate::presenter::contact::crossing::Slop;
 use exact_motion::{gesture, Transition, Value, VelocityTracker};
 
+/// The kernel's layout stamp, the runner's generation and the press generation.
+pub(in crate::presenter) type PassStamp = ((u64, u64, u64), u64, u64);
+
 /// Fallback sheet slop in points for moves without a reader decision.
 const SLOP: f32 = 8.0;
 /// A release this fast, points a second, goes on to the next detent.
@@ -444,6 +447,58 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
+    /// Whether the act ending only moved a sheet already under the finger and left the kernel,
+    /// the runner and presses where the last commit pass did, with no route's block to stage
+    /// again: its commit pass would find nothing to do, and is skipped. A move sets the sheet's
+    /// top and stales the picture (`stage_move`); a route's block changes only as the sheet
+    /// settles, and a change there lays out as a pass would (`sync_owners`).
+    pub(in crate::presenter) fn stage_moved_alone(&mut self) -> bool {
+        std::mem::take(&mut self.stage.moved_only)
+            && self.stage.passed == Some(self.pass_stamp())
+            && !self.sync_owners()
+    }
+
+    /// A commit pass finished: what it read of the kernel, the runner and presses.
+    pub(in crate::presenter) fn commit_passed(&mut self) {
+        self.stage.passed = Some(self.pass_stamp());
+    }
+
+    fn pass_stamp(&self) -> PassStamp {
+        let host = &self.host;
+        (
+            host.kernel().layout_stamp(),
+            host.runner().generation(),
+            host.press_generation(),
+        )
+    }
+
+    /// A sample the reader batched before a move's last, while a sheet moves
+    /// under the finger: it feeds the release velocity only, and the batch's
+    /// last point moves the sheet. Not before the slop, which a full move
+    /// crosses, nor while a list shares the drag, which scrolls by each point.
+    /// Whether the sheet took it.
+    #[cfg(any(target_os = "android", test))]
+    pub(in crate::presenter) fn stage_drag_sample(&mut self, x: f32, y: f32, event: f64) -> bool {
+        let owner = self.pointer_kind;
+        match &mut self.stage.gesture {
+            Some(Gesture::Drag {
+                moving: true,
+                nested: false,
+                sampled_ms,
+                velocity,
+                contact,
+                ..
+            }) if contact.owner == owner && x.is_finite() && y.is_finite() && event.is_finite() => {
+                velocity.push(event / 1000., Value::scalar(y.into()));
+                *sampled_ms = event;
+                contact.at = (x, y);
+                contact.event_ms = event;
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub(in crate::presenter) fn clear_pending_sheet_drag(&mut self) {
         self.stage
             .gesture
@@ -498,12 +553,9 @@ impl<D: DataSource> Presenter<D> {
                 delivered_ms: now,
             };
         }
-        let h = self.viewport.1;
-        let Some(highest) =
-            (self.front_sheets().last()).map(|s| h - s.heights[s.heights.len() - 1])
-        else {
+        if self.front_sheets().next().is_none() {
             return Ok(false);
-        };
+        }
         match self.stage.gesture {
             Some(Gesture::Scrim { .. }) => return Ok(true),
             Some(Gesture::Bar {
@@ -566,9 +618,21 @@ impl<D: DataSource> Presenter<D> {
                     };
                 }
             }
-            Some(Gesture::Drag { .. }) => {}
+            // A list sharing the drag scrolls by the move too.
+            Some(Gesture::Drag { nested, .. }) => self.stage.moved_only = !nested,
             None => return Ok(false),
         }
+        self.follow_finger(y);
+        Ok(true)
+    }
+
+    fn follow_finger(&mut self, y: f32) {
+        let h = self.viewport.1;
+        let Some(highest) =
+            (self.front_sheets().last()).map(|s| h - s.heights[s.heights.len() - 1])
+        else {
+            return;
+        };
         if let Some(Gesture::Drag {
             finger, start, top, ..
         }) = &mut self.stage.gesture
@@ -576,7 +640,6 @@ impl<D: DataSource> Presenter<D> {
             *top = (*start + y - finger.1).clamp(highest, h);
             self.dirty = true;
         }
-        Ok(true)
     }
 
     /// A contact up: a press on the scrim dismisses; a drag settles on the
@@ -614,6 +677,10 @@ impl<D: DataSource> Presenter<D> {
                     velocity.reset();
                 }
                 let _ = self.stage_move(x, y, now, event, Slop::Local)?;
+            } else {
+                // The last historical point may have supplied velocity only.
+                // Place the sheet without sampling that point twice.
+                self.follow_finger(y);
             }
         }
         let Some(gesture) = self.stage.gesture.take() else {

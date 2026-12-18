@@ -317,14 +317,17 @@ impl<D: DataSource> Host<D> {
         Ok(changed)
     }
 
-    // Compare projected CSS samples, not is_active: a held panel is active but
-    // quiescent. Translate ticks and identical held updates must not call layout.
+    // A held panel can stay still across ticks. When its layout changes
+    // without a commit, the generation tells the reader to repaint it.
     pub(super) fn layout_motion(&mut self) -> Result<bool, String> {
         if self.height_layout_valid && self.current_height_projection()? == self.height_projection {
-            Ok(false)
-        } else {
-            self.layout()
+            return Ok(false);
         }
+        let changed = self.layout()?;
+        if changed {
+            self.presented_generation = self.presented_generation.wrapping_add(1);
+        }
+        Ok(changed)
     }
 
     pub(super) fn present_hold(&mut self) -> Result<(), String> {

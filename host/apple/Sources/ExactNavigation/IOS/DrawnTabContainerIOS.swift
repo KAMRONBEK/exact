@@ -5,7 +5,9 @@
 import UIKit
 import ExactKit
 
-final class DrawnTabContainer: UIViewController {
+final class DrawnTabContainer: UIViewController, TabAppearanceOwner {
+    weak var host: NavigationHost?
+    var tabAppearance = TabAppearance()
     private(set) var controllers: [UIViewController] = []
     private(set) var selectedIndex: Int = 0
     private var visible = false
@@ -72,9 +74,14 @@ final class DrawnTabContainer: UIViewController {
     }
 
     override func viewWillAppear(_ animated: Bool) {
+        tabAppearance.begin(.appearing)
+        let started = tabAppearance
         super.viewWillAppear(animated)
+        guard tabAppearance == started else { return }
         finishDisappearing()
+        guard tabAppearance == started else { return }
         finishAppearing()
+        guard tabAppearance == started else { return }
         visible = true
         selectionEpoch &+= 1
         let epoch = selectionEpoch
@@ -88,14 +95,22 @@ final class DrawnTabContainer: UIViewController {
     }
 
     override func viewDidAppear(_ animated: Bool) {
+        let started = tabAppearance
         super.viewDidAppear(animated)
+        guard tabAppearance == started else { return }
         finishAppearing()
+        finishTabAppearance(.appearing, started: started)
     }
 
     override func viewWillDisappear(_ animated: Bool) {
+        tabAppearance.begin(.disappearing)
+        let started = tabAppearance
         super.viewWillDisappear(animated)
+        guard tabAppearance == started else { return }
         finishAppearing()
+        guard tabAppearance == started else { return }
         finishDisappearing()
+        guard tabAppearance == started else { return }
         visible = false
         selectionEpoch &+= 1
         if let child = presentedChild, child.parent === self {
@@ -106,8 +121,11 @@ final class DrawnTabContainer: UIViewController {
     }
 
     override func viewDidDisappear(_ animated: Bool) {
+        let started = tabAppearance
         super.viewDidDisappear(animated)
+        guard tabAppearance == started else { return }
         finishDisappearing(keepViewIfSelected: true)
+        finishTabAppearance(.disappearing, started: started)
     }
 
     func setViewControllers(_ next: [UIViewController], selected: Int) {
@@ -331,7 +349,7 @@ extension NavigationHost {
     /// Offer a cold-launched or deferred `DrawnTabContainer` to `tabContainer`
     /// (six+ authored tabs with `appearance="none"`).
     func prepareDrawnTabContainerHandoff(_ retiring: DrawnTabContainer, natives: any NativeModuleHosting) -> TabContainerHandoff? {
-        guard !tabContainerAsked, natives.hasTabContainerHatch, !tabHandoff.asking,
+        guard !tabContainerAsked, natives.hasTabContainerHatch, !tabHandoff.asking, !tabAppearancePending,
               presenter.modalHost.routes.isEmpty, !presenter.modalHost.inTransition, presentedNavigations.isEmpty,
               let root = self.container, let tabs = NavigationTabs.of(root, presenter),
               let parent = retiring.parent else { return nil }
@@ -339,7 +357,6 @@ extension NavigationHost {
         let offeredNavs = tabPanels.compactMap { tabStacks[$0] }
         var priorItems = offeredNavs.compactMap(\.tabBarItem)
         tabHandoff.priorItems = priorItems
-        tabContainerAsked = true
         releaseRowStacks()
         guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else {
             siblings.rowStacksHeld = false
@@ -352,7 +369,7 @@ extension NavigationHost {
         let preAskSceneResponder = Self.findFirstResponderInScene(of: retiring.viewIfLoaded?.window)
         var owned: UIViewController?
         autoreleasepool {
-            owned = askTabContainer(tabs, selected: offeredSelected)
+            owned = offerMountedTabs(tabs, selected: offeredSelected)
         }
         func mergeOfferedItems() -> [UITabBarItem] {
             var all = priorItems

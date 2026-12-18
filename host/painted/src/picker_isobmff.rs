@@ -38,27 +38,74 @@ impl<'a> Iterator for BoxIter<'a> {
         if self.seen >= MAX_BOXES || self.rest.len() < 8 {
             return None;
         }
-        let size32 = u32::from_be_bytes(self.rest[0..4].try_into().ok()?);
-        let kind: &'a [u8; 4] = self.rest[4..8].try_into().ok()?;
-        let (hdr, end) = match size32 {
-            0 => (8usize, self.rest.len()),
-            1 => {
-                if self.rest.len() < 16 {
-                    return None;
-                }
-                let size64 = u64::from_be_bytes(self.rest[8..16].try_into().ok()?);
-                (16, usize::try_from(size64).ok()?)
-            }
-            n => (8, n as usize),
-        };
-        if end < hdr || end > self.rest.len() {
-            return None;
-        }
+        let kind = self.rest[4..8].try_into().ok()?;
+        let (hdr, end) = box_bounds(self.rest, self.rest.len())?;
         let payload = &self.rest[hdr..end];
         self.rest = &self.rest[end..];
         self.seen += 1;
         Some((kind, payload))
     }
+}
+
+fn box_bounds(head: &[u8], remaining: usize) -> Option<(usize, usize)> {
+    let (hdr, end) = match u32::from_be_bytes(*head.first_chunk()?) {
+        0 => (8, remaining),
+        1 => (
+            16,
+            usize::try_from(u64::from_be_bytes(*head.get(8..)?.first_chunk()?)).ok()?,
+        ),
+        n => (8, n as usize),
+    };
+    (hdr <= end && end <= remaining).then_some((hdr, end))
+}
+
+/// Skip media payloads and bound the metadata read before WIC can allocate a frame.
+#[cfg(any(windows, test))]
+pub(crate) fn read_meta(
+    input: &mut (impl std::io::Read + std::io::Seek),
+    encoded: u64,
+    ftyp_end: u64,
+) -> Result<(exact_raster::PixelSize, u64), exact_raster::Refusal> {
+    use exact_raster::{PixelSize, Refusal, MAX_HEADER_BYTES};
+    use std::io::SeekFrom;
+
+    let mut at = ftyp_end;
+    let mut read = ftyp_end;
+    for _ in 1..MAX_BOXES {
+        let remaining = (encoded - at) as usize;
+        if remaining < 8 {
+            break;
+        }
+        let mut head = [0; 16];
+        input
+            .seek(SeekFrom::Start(at))
+            .and_then(|_| input.read_exact(&mut head[..8]))
+            .map_err(|_| Refusal::DecodeFailed)?;
+        if head[..4] == 1u32.to_be_bytes() {
+            if remaining < 16 {
+                break;
+            }
+            input
+                .read_exact(&mut head[8..])
+                .map_err(|_| Refusal::DecodeFailed)?;
+        }
+        let (hdr, end) = box_bounds(&head, remaining).ok_or(Refusal::DecodeFailed)?;
+        read += hdr as u64;
+        if &head[4..8] == b"meta" {
+            read += (end - hdr) as u64;
+            if read > MAX_HEADER_BYTES {
+                return Err(Refusal::HeaderLimit);
+            }
+            let mut body = vec![0; end - hdr];
+            input
+                .read_exact(&mut body)
+                .map_err(|_| Refusal::DecodeFailed)?;
+            let (width, height) = parse_meta(&body).ok_or(Refusal::DecodeFailed)?;
+            return Ok((PixelSize { width, height }, read));
+        }
+        at += end as u64;
+    }
+    Err(Refusal::DecodeFailed)
 }
 
 fn has_image_brand(ftyp: &[u8]) -> bool {
@@ -160,7 +207,7 @@ fn collect_ipma(payload: &[u8], primary_id: u32, out: &mut Vec<usize>) -> Option
     Some(())
 }
 
-fn parse_meta(payload: &[u8]) -> Option<(f64, f64)> {
+fn parse_meta(payload: &[u8]) -> Option<(u32, u32)> {
     // `meta` is a FullBox: 4-byte version+flags followed by child boxes.
     let children = payload.get(4..)?;
     let mut primary_id = None;
@@ -182,7 +229,7 @@ fn parse_meta(payload: &[u8]) -> Option<(f64, f64)> {
             _ => {}
         }
     }
-    let (mut w, mut h) = if let Some(pid) = primary_id {
+    let (w, h) = if let Some(pid) = primary_id {
         let mut indices = Vec::new();
         for ipma in ipmas {
             collect_ipma(ipma, pid, &mut indices)?;
@@ -224,9 +271,7 @@ fn parse_meta(payload: &[u8]) -> Option<(f64, f64)> {
     if w == 0 || h == 0 {
         return None;
     }
-    // Keep clippy/compiler happy with non-mut bindings after transforms.
-    let _ = (&mut w, &mut h);
-    Some((f64::from(w), f64::from(h)))
+    Some((w, h))
 }
 
 /// Pixel `(width, height)` of an ISO-BMFF still image (HEIC/HEIF/AVIF), after `clap` and `irot`.
@@ -238,7 +283,7 @@ pub(super) fn dimensions(bytes: &[u8]) -> Option<(f64, f64)> {
     }
     for (kind, body) in top {
         if kind == b"meta" {
-            return parse_meta(body);
+            return parse_meta(body).map(|(w, h)| (f64::from(w), f64::from(h)));
         }
     }
     None
@@ -318,6 +363,47 @@ mod tests {
         let mut out = mk_ftyp(major, compat);
         out.extend_from_slice(&mk_full_box(b"meta", 0, 0, &meta_body));
         out
+    }
+
+    #[test]
+    fn image_metadata_skips_media_and_bounds_the_meta_box() {
+        use exact_raster::{PixelSize, Refusal, MAX_HEADER_BYTES};
+        use std::io::Cursor;
+
+        let heic = mk_heic(
+            b"heic",
+            &[],
+            1,
+            &[mk_ispe(320, 240), mk_box(b"irot", &[1])],
+            mk_ipma_v0(&[(1, &[1, 2])]),
+        );
+        let (ftyp, meta) = heic.split_at(16);
+        let mut file = ftyp.to_vec();
+        file.extend_from_slice(&mk_box(b"mdat", &[0; 4096]));
+        file.extend_from_slice(&1u32.to_be_bytes());
+        file.extend_from_slice(b"meta");
+        file.extend_from_slice(&(meta.len() as u64 + 8).to_be_bytes());
+        file.extend_from_slice(&meta[8..]);
+        let inspect = |data: &[u8]| read_meta(&mut Cursor::new(data), data.len() as u64, 16);
+        let (size, read) = inspect(&file).unwrap();
+        assert_eq!(
+            size,
+            PixelSize {
+                width: 240,
+                height: 320
+            }
+        );
+        assert_eq!(read, file.len() as u64 - 4096);
+        assert_eq!(inspect(&file[..file.len() - 1]), Err(Refusal::DecodeFailed));
+
+        let mut oversized = ftyp.to_vec();
+        oversized.extend_from_slice(&mk_box(b"meta", &vec![0; MAX_HEADER_BYTES as usize]));
+        let mut cursor = Cursor::new(&oversized);
+        assert_eq!(
+            read_meta(&mut cursor, oversized.len() as u64, 16),
+            Err(Refusal::HeaderLimit)
+        );
+        assert_eq!(cursor.position(), 24);
     }
 
     #[test]

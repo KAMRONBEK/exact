@@ -56,7 +56,7 @@ extension Presenter {
         documentMount.isHidden = !fixed
         #endif
         host.addSubview(root)
-        viewport.isScrollEnabled = !fixed
+        viewport.isScrollEnabled = !fixed && session?.isGuest != true // a guest app scrolls with its page
         // UIKit can keep the hidden edge effect's container views. The
         // viewport holds no document while the native container owns it.
         viewport.accessibilityElementsHidden = fixed

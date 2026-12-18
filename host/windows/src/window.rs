@@ -266,7 +266,7 @@ pub(super) fn run<D: DataSource + Default + 'static, const DEVELOPMENT: bool>(
     let windowed_agent = config.agent && std::env::var("EXACT_DISPLAY").as_deref() == Ok("window");
     if DEVELOPMENT && !config.windowed() && !windowed_agent {
         crate::displays::install_headless();
-        return crate::clipboard::run_headless::<D>(&mut config, started);
+        return crate::clipboard::run_headless::<D>(&mut config, started, opening.keep_running);
     }
     // A live window marks the person's acts; a measured run's window is a test's
     if !windowed_agent
@@ -275,7 +275,7 @@ pub(super) fn run<D: DataSource + Default + 'static, const DEVELOPMENT: bool>(
     {
         config.mark_the_persons_acts();
     }
-    let args = crate::instance::arguments();
+    let args = crate::instance::arguments(crate::instance::takes_folders(compat));
     let instance =
         match lifecycle::claim(frame_limit.is_some() || windowed_agent, compat, name, &args) {
             Ok(instance) => instance,
@@ -1387,10 +1387,7 @@ impl<D: DataSource + Default + 'static> App<D> {
                         None
                     }
                     MouseButton::Right => {
-                        p.pointer_aux(2, down, x, y, now);
-                        (released && buttons == 0)
-                            .then(|| p.edit_menu_at((x, y)))
-                            .flatten()
+                        edit_menu::secondary_button(p, down, (x, y), now, buttons)
                     }
                     MouseButton::Middle => {
                         p.pointer_aux(4, down, x, y, now);

@@ -299,6 +299,9 @@ extension NavigationHost {
             endPress(split, poll: false)
         }
         if !split.laysOutItself { ApplyProfile.time("nav.layout") { split.controller.view.layoutIfNeeded() } }
+        #if os(iOS)
+        reconcileBackHistory(afterSplitShow: split, animated: animated)
+        #endif
         if controlsChanged { presenter.owners.publish() }
         return false
     }
@@ -344,6 +347,9 @@ extension NavigationHost {
         columns.paintSidebar()
         syncSplitPlaceholder(columns)
         syncSplitBack(columns)
+        #if os(iOS)
+        reconcileBackHistory(afterSplitShow: columns, animated: false)
+        #endif
         columns.pressedRows = columns.pressedRows.filter { id, _ in finalRoutes.contains { $0.node.id == id } }
         columns.sidebarRow = detailRow(columns, in: columns.rule, base: finalRoutes.dropFirst().first)
         if let list = columns.listNode { presenter.groupedLists?.sync(changed: [list]) }

@@ -593,6 +593,8 @@ public final class ExactView: NSView {
                         source.pointerReleased(event)
                     }
                 }
+                // A status button has its own window outside the session.
+                if event.type == .leftMouseDown { self.session.presenter.menus.beganClick(at: event.timestamp) }
                 guard self.session.presenter.hosts(event.window) else { return event }
                 // The reader's press in a list, before any handler here can make a request in answer.
                 self.session.presenter.collections.heard(event)

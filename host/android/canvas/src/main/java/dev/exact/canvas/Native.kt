@@ -45,7 +45,7 @@ object Native {
     @JvmStatic external fun configure(
         night: Boolean, fontScale: Float, rootFontSize: Float, locale: String, rtl: Boolean, hour24: Boolean, noAnimations: Boolean,
         boldText: Boolean, highContrast: Boolean, touch: Boolean, tv: Boolean, touchSlop: Float, dates: String,
-        formatLocale: String, screenReader: Int, orientation: Int, finePointer: Int,
+        formatLocale: String, screenReader: Int, orientation: Int, finePointer: Int, materialSp: FloatArray?,
     ): Boolean
     /** Secondary pointer capability bits (`EXTRA_FINE`, `EXTRA_HOVER`; [Device.reportsFinePointer], LLP 1069.000 D1):
      * on the host's thread whenever input devices change; whether a reader of `exactViewport()` committed. */
