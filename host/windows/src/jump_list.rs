@@ -1,12 +1,10 @@
-//! The taskbar's jump list (LLP 1133.023 D3, D17): the app manifest's
-//! `shortcuts`, then the list the app last set with `setAppShortcuts`, as
-//! its tasks, each a shell link running this executable with the item's
-//! location as its one argument, which the next launch reads as its launch
-//! location (`exact_painted::app::launch_location`). The manifest's items
-//! come from the build's compatibility record, which carries them for every
-//! native binary (`bake/src/compat.rs`); the app's come from
-//! `@exact/quick-actions` (`packages/quick-actions/windows`) through the
-//! host's desktop services.
+//! The taskbar jump list shows the manifest's `shortcuts` first, then the
+//! list the app last set with `setAppShortcuts` (LLP 1133.023 D3, D17).
+//! The build's compatibility record supplies the manifest tasks
+//! (`bake/src/compat.rs`). The Windows package in `packages/quick-actions/windows`
+//! sends replacements for the app's list through the host's desktop services.
+//! Each task runs this executable with one argument, the location that
+//! `exact_painted::app::launch_location` reads on the next launch.
 //!
 //! The calls are those of Microsoft's taskbar extensions
 //! (<https://learn.microsoft.com/windows/win32/shell/taskbar-extensions>):
@@ -14,11 +12,9 @@
 //! `IObjectCollection` of `IShellLinkW`, each titled by its property store's
 //! `PKEY_Title`, then `CommitList`. An unpackaged app may set one.
 //!
-//! A commit replaces every task, so the app's list is kept beside the
-//! breadcrumbs, `%LOCALAPPDATA%\exact\<app id>\jump-list.json`, and the
-//! first commit of the next launch sets it again after the manifest's, as
-//! iOS and Android keep an app's dynamic shortcuts until it changes them.
-//! A scripted drive neither reads nor writes it.
+//! A commit replaces every task. To restore the app's list at the next
+//! launch, the worker saves it in `%LOCALAPPDATA%\exact\<app id>\jump-list.json`.
+//! A scripted drive leaves both the file and the shell's list alone.
 #![allow(unsafe_code)]
 
 use std::cell::{Cell, OnceCell};

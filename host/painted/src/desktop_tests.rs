@@ -283,9 +283,8 @@ fn the_windows_implementations_use_the_hosts_services() {
     );
 }
 
-/// `@exact/quick-actions` on Windows hands the host the app's list whole,
-/// clears it with an empty one, and refuses a list with an item that is not
-/// a task, leaving the host's as it was (LLP 1133.023 D3).
+/// The host replaces the entire list on each call. One invalid shortcut
+/// must keep the whole replacement from reaching it (LLP 1133.023 D3).
 #[test]
 fn the_windows_quick_actions_set_the_hosts_shortcuts() {
     let fake = Rc::new(Fake::default());
