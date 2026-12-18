@@ -123,7 +123,7 @@ shortcuts alike.
 
 ## Windows (the NucBox, signed-in console session)
 
-Build: `bun host/windows/build.mjs shelf-windows`.
+Build Shelf with `bun host/windows/build.mjs shelf`.
 
 13. **The jump list.** Run Shelf once, then right-click its taskbar
     button: Tasks lists Add Book, then Continue *title* once a book is in

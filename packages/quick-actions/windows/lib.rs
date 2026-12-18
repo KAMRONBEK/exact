@@ -15,7 +15,7 @@ pub struct QuickActions {
 /// Why `item` cannot be a task, or none: a location is an app path and a
 /// name is not empty (D3).
 fn refused(item: &Json) -> Option<&'static str> {
-    if !item["name"].as_str().is_some_and(|n| !n.is_empty()) {
+    if item["name"].as_str().is_none_or(str::is_empty) {
         return Some("each shortcut's name is not empty");
     }
     match item["url"].as_str() {
@@ -31,8 +31,11 @@ impl Package for QuickActions {
 
     fn later(&mut self, name: &str, args: &Json, _preferred: Option<&Json>, reply: Reply) {
         let items = match name {
-            "setAppShortcuts" => args["shortcuts"].as_array().cloned().unwrap_or_default(),
-            "clearAppShortcuts" => Vec::new(),
+            "setAppShortcuts" => match args["shortcuts"].as_array() {
+                Some(items) => items.as_slice(),
+                None => return reply.error("TypeError", Some("shortcuts must be a list")),
+            },
+            "clearAppShortcuts" => &[],
             _ => return reply.error("NotSupportedError", None),
         };
         // One item that is not a task refuses the whole list, which is kept.
@@ -42,11 +45,11 @@ impl Package for QuickActions {
         let Some(host) = self.context.desktop() else {
             return reply.error("NotSupportedError", None);
         };
-        match host.set_shortcuts(&items) {
+        match host.set_shortcuts(items) {
             Ok(()) => self
                 .context
                 .log(format!("{name}: {} shortcuts", items.len())),
-            Err(why) => self.context.log(format!("{name}: {why}")),
+            Err(why) => return reply.error("NotSupportedError", Some(&why)),
         }
         reply.send(json!({}));
     }

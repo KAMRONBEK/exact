@@ -436,6 +436,7 @@ impl<D: DataSource + Default + 'static> App<D> {
     pub(super) fn unshown_first_pixel(&mut self) {
         if let Some(p) = self.presenter.as_mut().filter(|_| self.hidden) {
             p.first_pixel_unshown();
+            self.desktop.jump_list.after_frame(&self.config, p);
         }
     }
 

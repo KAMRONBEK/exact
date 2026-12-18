@@ -248,6 +248,7 @@ mod imp {
     /// The host's one hot-key table, taskbar button and launch.
     pub(crate) struct Desktop {
         name: String,
+        pub(crate) jump_list: crate::jump_list::JumpList,
         hwnd: Cell<isize>,
         /// The message-only window hot keys are registered to, or 0 for the
         /// thread when it could not be made.
@@ -427,6 +428,7 @@ mod imp {
             let args: Vec<String> = std::env::args().collect();
             let desktop = Rc::new(Desktop {
                 name: name.to_owned(),
+                jump_list: Default::default(),
                 hwnd: Cell::new(0),
                 listener: Cell::new(0),
                 chords: RefCell::new(Vec::new()),
@@ -775,8 +777,7 @@ mod imp {
         }
 
         fn set_shortcuts(&self, items: &[serde_json::Value]) -> Result<(), String> {
-            crate::jump_list::set_app(items);
-            Ok(())
+            self.jump_list.set_app(items)
         }
     }
 

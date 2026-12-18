@@ -21,9 +21,9 @@
 //! A scripted drive neither reads nor writes it.
 #![allow(unsafe_code)]
 
+use std::cell::{Cell, OnceCell};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::Mutex;
 
 #[cfg(windows)]
 use windows::core::{Interface, HSTRING, PCWSTR};
@@ -48,132 +48,121 @@ use windows::Win32::UI::Shell::{
     ShellLink,
 };
 
-/// What the list is made of. One per process: every window of the app
-/// shares its taskbar button.
+/// Desktop services can receive a replacement before the first frame.
+/// An empty replacement clears even a list kept by the previous launch.
 #[derive(Default)]
-struct Lists {
-    /// The manifest's tasks, once the first frame started the list.
-    manifest: Option<Vec<Task>>,
-    /// The app's own: as it last set them, else as the last launch left
-    /// them, read when the list starts.
-    app: Option<Vec<Task>>,
-    /// Where the app's list is kept.
-    store: Option<PathBuf>,
-    /// The worker that commits, once the list started.
-    worker: Option<Sender<Commit>>,
+pub(crate) struct JumpList {
+    started: Cell<bool>,
+    pending: Cell<Option<Vec<Task>>>,
+    worker: OnceCell<Sender<Vec<Task>>>,
 }
 
-/// One whole list for the worker to commit, and the app's part to keep.
-#[derive(Debug, PartialEq)]
-struct Commit {
-    tasks: Vec<Task>,
-    app: Vec<Task>,
-    store: Option<PathBuf>,
-}
+impl JumpList {
+    pub(crate) fn set_app(&self, items: &[serde_json::Value]) -> Result<(), String> {
+        let tasks = items
+            .iter()
+            .map(task)
+            .collect::<Option<Vec<_>>>()
+            .ok_or("invalid shortcut")?;
+        if let Some(worker) = self.worker.get() {
+            worker.send(tasks).map_err(|_| "jump list worker stopped")?;
+        } else {
+            self.pending.set(Some(tasks));
+        }
+        Ok(())
+    }
 
-impl Lists {
-    /// Start with the manifest's `manifest` and, unless the app has set its
-    /// own since the process began, those `kept` reads.
-    fn start(
-        &mut self,
-        manifest: Vec<Task>,
-        store: Option<PathBuf>,
-        kept: impl FnOnce(&Path) -> Vec<Task>,
-    ) -> (Receiver<Commit>, Option<Commit>) {
-        if self.app.is_none() {
-            self.app = Some(store.as_deref().map(kept).unwrap_or_default());
+    fn updates(&self, dynamic: bool, scripted: bool) -> Option<Receiver<Vec<Task>>> {
+        if scripted || !dynamic {
+            return None;
         }
         let (send, receive) = channel();
-        self.manifest = Some(manifest);
-        self.store = store;
-        self.worker = Some(send);
-        (receive, self.commit())
-    }
-
-    /// The app's list is now `tasks`: what to commit, or `None` while the
-    /// list has not started, which then sets them.
-    fn set_app(&mut self, tasks: Vec<Task>) -> Option<Commit> {
-        self.app = Some(tasks);
-        self.commit()
-    }
-
-    fn commit(&self) -> Option<Commit> {
-        let manifest = self.manifest.as_ref()?;
-        let app = self.app.clone().unwrap_or_default();
-        Some(Commit {
-            tasks: manifest.iter().chain(&app).cloned().collect(),
-            app,
-            store: self.store.clone(),
-        })
-    }
-
-    fn send(&self, commit: Option<Commit>) {
-        if let (Some(worker), Some(commit)) = (&self.worker, commit) {
-            let _ = worker.send(commit);
+        if let Some(tasks) = self.pending.take() {
+            send.send(tasks).unwrap();
         }
+        self.worker.set(send).expect("one worker per desktop");
+        Some(receive)
+    }
+
+    /// The shell and the file store must not delay the first frame or exit.
+    #[cfg(windows)]
+    pub(crate) fn after_frame<D: exact_runner::DataSource>(
+        &self,
+        config: &exact_painted::app::Config,
+        presenter: &exact_painted::Presenter<D>,
+    ) {
+        if self.started.get() || !presenter.last_frame_succeeded() {
+            return;
+        }
+        self.started.set(true);
+        let scripted = exact_painted::picker::scripted();
+        if scripted && std::env::var_os("EXACT_AGENT_WINDOW_READY").is_none() {
+            return;
+        }
+        let compat = config.compat.clone();
+        let dynamic = config
+            .packages
+            .iter()
+            .any(|p| p.extension == "quick-actions");
+        let updates = self.updates(dynamic, scripted).map(|receive| {
+            (
+                receive,
+                presenter.host().runner().data_ref().app_id().to_owned(),
+            )
+        });
+        start_detached(move || {
+            super::window::boot_phase("jump-list-started");
+            if std::env::var_os("EXACT_AGENT_WINDOW_READY").is_some()
+                && std::env::var("EXACT_AGENT_INK_FAULT").as_deref() == Ok("slow-jump-list")
+            {
+                std::thread::sleep(std::time::Duration::from_secs(3));
+            }
+            let manifest = tasks(&compat);
+            let mut first = true;
+            let mut commit = |tasks: &[Task]| {
+                if !scripted {
+                    if let Err(error) = set(tasks) {
+                        eprintln!("exact-windows: the jump list's tasks: {error}");
+                    }
+                }
+                if first {
+                    super::window::boot_phase("jump-list-ready");
+                    first = false;
+                }
+            };
+            if let Some((receive, id)) = updates {
+                run(manifest, &receive, store(&id).as_deref(), commit);
+            } else {
+                commit(&manifest);
+            }
+        });
     }
 }
 
-static LISTS: Mutex<Lists> = Mutex::new(Lists {
-    manifest: None,
-    app: None,
-    store: None,
-    worker: None,
-});
-
-fn lists() -> std::sync::MutexGuard<'static, Lists> {
-    LISTS.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// The Shell call owns no window and must not delay the first present or
-/// exit: the list is committed on an owned worker, which commits only the
-/// newest list when several wait.
-#[cfg(windows)]
-pub(crate) fn start(compat: String, app_id: &str) {
-    let store = store(
-        std::env::var_os("LOCALAPPDATA"),
-        app_id,
-        exact_painted::picker::scripted(),
-    );
-    let (receive, first) = lists().start(tasks(&compat), store, read);
-    let Some(first) = first else { return };
-    start_detached(move || {
-        super::window::boot_phase("jump-list-started");
-        if std::env::var_os("EXACT_AGENT_WINDOW_READY").is_some()
-            && std::env::var("EXACT_AGENT_INK_FAULT").as_deref() == Ok("slow-jump-list")
-        {
-            std::thread::sleep(std::time::Duration::from_secs(3));
-        }
-        apply(newest(first, &receive));
-        super::window::boot_phase("jump-list-ready");
-        while let Ok(next) = receive.recv() {
-            apply(newest(next, &receive));
-        }
-    });
-}
-
-/// The app set its list (`setAppShortcuts`, `clearAppShortcuts`): only
-/// items with a name and an app path, as the package checked.
-pub(crate) fn set_app(items: &[serde_json::Value]) {
-    let mut lists = lists();
-    let commit = lists.set_app(items.iter().filter_map(task).collect());
-    lists.send(commit);
-}
-
-/// The last of the commits waiting, `first` being the oldest.
-fn newest(first: Commit, waiting: &Receiver<Commit>) -> Commit {
-    waiting.try_iter().last().unwrap_or(first)
-}
-
-#[cfg(windows)]
-fn apply(commit: Commit) {
-    if let Err(error) = set(&commit.tasks) {
-        eprintln!("exact-windows: the jump list's tasks: {error}");
-    }
-    if let Some(store) = &commit.store {
-        if let Err(error) = write(store, &commit.app) {
-            eprintln!("exact-windows: keeping the app's jump list tasks: {error}");
-        }
+/// Only an explicit replacement changes the file. A launch that restores
+/// the list must not overwrite a newer list from another instance.
+fn run(
+    mut manifest: Vec<Task>,
+    receive: &Receiver<Vec<Task>>,
+    store: Option<&Path>,
+    mut commit: impl FnMut(&[Task]),
+) {
+    let count = manifest.len();
+    for change in std::iter::once(None).chain(receive.iter().map(Some)) {
+        let app = match receive.try_iter().last().or(change) {
+            Some(tasks) => {
+                if let Some(path) = store {
+                    if let Err(error) = write(path, &tasks) {
+                        eprintln!("exact-windows: keeping the app's jump list tasks: {error}");
+                    }
+                }
+                tasks
+            }
+            None => store.map(read).unwrap_or_default(),
+        };
+        manifest.extend(app);
+        commit(&manifest);
+        manifest.truncate(count);
     }
 }
 
@@ -222,30 +211,14 @@ pub(crate) fn tasks(compat: &str) -> Vec<Task> {
         .unwrap_or_default()
 }
 
-/// Where the app's list is kept: beside the breadcrumbs, under
-/// `local_app_data` (`%LOCALAPPDATA%`); none for a scripted drive or an app
-/// with no id.
-fn store(
-    local_app_data: Option<std::ffi::OsString>,
-    app_id: &str,
-    scripted: bool,
-) -> Option<PathBuf> {
-    let base = local_app_data.filter(|v| !v.is_empty())?;
-    if scripted || app_id.is_empty() {
-        return None;
+fn store(app_id: &str) -> Option<PathBuf> {
+    match exact_painted::picker::store_root(app_id) {
+        Ok(root) => root.map(|base| base.join("jump-list.json")),
+        Err(error) => {
+            eprintln!("exact-windows: jump list storage: {error:?}");
+            None
+        }
     }
-    let id: String = (app_id.chars())
-        .map(|c| match c.is_ascii_alphanumeric() || "._-".contains(c) {
-            true => c,
-            false => '_',
-        })
-        .collect();
-    Some(
-        PathBuf::from(base)
-            .join("exact")
-            .join(id)
-            .join("jump-list.json"),
-    )
 }
 
 /// The app's list as the last launch kept it; none when there is no file
@@ -255,7 +228,11 @@ fn read(store: &Path) -> Vec<Task> {
         return Vec::new();
     };
     match serde_json::from_str::<serde_json::Value>(&text) {
-        Ok(serde_json::Value::Array(items)) => items.iter().filter_map(task).collect(),
+        Ok(serde_json::Value::Array(items)) => items
+            .iter()
+            .map(task)
+            .collect::<Option<_>>()
+            .unwrap_or_default(),
         _ => Vec::new(),
     }
 }
@@ -267,7 +244,13 @@ fn write(store: &Path, tasks: &[Task]) -> std::io::Result<()> {
     let items: Vec<serde_json::Value> = (tasks.iter())
         .map(|t| serde_json::json!({ "name": t.title, "url": t.location, "description": t.description }))
         .collect();
-    std::fs::write(store, serde_json::Value::Array(items).to_string())
+    let temporary = store.with_extension(format!("{}.tmp", std::process::id()));
+    let saved = std::fs::write(&temporary, serde_json::Value::Array(items).to_string())
+        .and_then(|()| std::fs::rename(&temporary, store));
+    if saved.is_err() {
+        let _ = std::fs::remove_file(temporary);
+    }
+    saved
 }
 
 /// One command-line argument as `CommandLineToArgvW` reads it back: quoted,
@@ -409,7 +392,12 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn committed_tasks_read_back_from_the_shell() {
-        let marker = format!("Exact jump list test {}", std::process::id());
+        let id = std::process::id();
+        let marker = format!("Exact jump list test {id}.");
+        let location = format!("/item/{id}?from=jump");
+        let tooltip = format!("Page 3 in test {id}.");
+        let manifest = format!("Add Book {id}.");
+        let mut observed = Vec::new();
         with_list(|list| {
             let exe = crate::shell_path(&std::env::current_exe().unwrap())?;
             let app = HSTRING::from(format!("Exact.JumpListTest.{}", std::process::id()));
@@ -417,18 +405,18 @@ mod tests {
                 list.SetAppID(&app)?;
                 let result = (|| {
                     set_list(list, &[], &exe)?;
-                    let mut item = task(&marker, "/item/1?from=jump");
-                    item.description = Some(format!("{marker} tooltip"));
-                    set_list(list, &[task("Add Book", "/add"), item], &exe)?;
-                    assert_eq!(committed_with(&marker), 1);
-                    assert_eq!(committed_with(&format!("{marker} tooltip")), 1);
-                    assert_eq!(committed_with(r#""/item/1?from=jump""#), 1);
+                    let mut item = task(&marker, &location);
+                    item.description = Some(tooltip.clone());
+                    let add = task(&manifest, "/add");
+                    set_list(list, &[add.clone(), item], &exe)?;
+                    for text in [&manifest, &marker, &tooltip, &argument(&location)] {
+                        observed.push(committed_with(text));
+                    }
+                    set_list(list, &[add], &exe)?;
+                    observed.push(committed_with(&manifest));
+                    observed.push(committed_with(&marker));
                     set_list(list, &[], &exe)?;
-                    assert_eq!(
-                        committed_with(&marker),
-                        0,
-                        "an empty commit clears the tasks"
-                    );
+                    observed.push(committed_with(&manifest));
                     Ok(())
                 })();
                 let _ = list.AbortList();
@@ -436,6 +424,8 @@ mod tests {
             }
         })
         .unwrap();
+        // Check after DeleteList so a failure leaves no test tasks behind.
+        assert_eq!(observed, [1, 1, 1, 1, 1, 0, 0]);
     }
 
     #[test]
@@ -449,62 +439,55 @@ mod tests {
 
     #[test]
     fn the_apps_list_follows_the_manifests_and_waits_for_the_first_frame() {
-        let store = PathBuf::from("kept.json");
-        let manifest = vec![task("Add Book", "/add")];
-        let mut lists = Lists::default();
-        assert_eq!(lists.set_app(vec![task("Continue A", "/book/a")]), None);
-        let (_, first) = lists.start(manifest.clone(), Some(store.clone()), |_| {
-            panic!("the app set its list in this launch: the kept one is older")
-        });
-        assert_eq!(
-            first.unwrap(),
-            Commit {
-                tasks: vec![task("Add Book", "/add"), task("Continue A", "/book/a")],
-                app: vec![task("Continue A", "/book/a")],
-                store: Some(store.clone()),
-            }
-        );
-        let cleared = lists.set_app(Vec::new()).unwrap();
-        assert_eq!((cleared.tasks, cleared.app), (manifest.clone(), vec![]));
-
-        let mut relaunched = Lists::default();
-        let (_, first) = relaunched.start(manifest, Some(store.clone()), |at| {
-            assert_eq!(at, store);
-            vec![task("Continue B", "/book/b")]
-        });
-        assert_eq!(first.unwrap().tasks.len(), 2);
-    }
-
-    #[test]
-    fn the_worker_commits_only_the_newest_waiting_list() {
-        let (send, receive) = channel();
-        let commit = |title: &str| Commit {
-            tasks: vec![task(title, "/")],
-            app: vec![],
-            store: None,
+        let list = JumpList::default();
+        let replace = |list: &JumpList, name: &str| {
+            list.set_app(&[serde_json::json!({"name": name, "url": "/book"})])
+                .unwrap()
         };
-        send.send(commit("b")).unwrap();
-        send.send(commit("c")).unwrap();
-        assert_eq!(newest(commit("a"), &receive), commit("c"));
-        assert_eq!(newest(commit("d"), &receive), commit("d"));
+        replace(&list, "Old");
+        replace(&list, "Continue A");
+        let receive = list.updates(true, false).unwrap();
+        let add = task("Add Book", "/add");
+        let mut commits = Vec::new();
+        let mut sender = Some(list);
+        run(vec![add.clone()], &receive, None, |tasks| {
+            commits.push(tasks.to_vec());
+            match commits.len() {
+                1 => {
+                    let list = sender.as_ref().unwrap();
+                    replace(list, "Skipped");
+                    replace(list, "Continue B");
+                }
+                2 => sender.as_ref().unwrap().set_app(&[]).unwrap(),
+                _ => drop(sender.take()),
+            }
+        });
+        assert_eq!(
+            commits,
+            [
+                vec![add.clone(), task("Continue A", "/book")],
+                vec![add.clone(), task("Continue B", "/book")],
+                vec![add],
+            ]
+        );
     }
 
     #[test]
-    fn the_apps_list_is_kept_per_app_and_never_for_a_drive() {
-        let base = || Some(std::ffi::OsString::from("C:\\Users\\a\\AppData\\Local"));
-        assert_eq!(
-            store(base(), "com.exact.shelf", false),
-            Some(
-                PathBuf::from("C:\\Users\\a\\AppData\\Local")
-                    .join(r"exact\com.exact.shelf\jump-list.json")
-            )
+    fn static_apps_and_scripted_drives_do_not_start_a_listener() {
+        let list = JumpList::default();
+        assert!(list.updates(false, false).is_none());
+        assert!(list.updates(true, true).is_none());
+    }
+
+    #[test]
+    fn the_apps_list_is_kept_per_app() {
+        let path = |id| store(id).unwrap();
+        assert!(
+            path("com.exact.shelf").ends_with(Path::new("com.exact.shelf").join("jump-list.json"))
         );
-        assert!(store(base(), "a/b:c", false)
-            .unwrap()
-            .ends_with(r"a_b_c\jump-list.json"));
-        assert_eq!(store(base(), "com.exact.shelf", true), None);
-        assert_eq!(store(base(), "", false), None);
-        assert_eq!(store(None, "com.exact.shelf", false), None);
+        assert_ne!(path("com.exact.shelf"), path("com.exact.other"));
+        assert!(store("").is_none());
+        assert!(store("..").is_none());
     }
 
     #[test]
@@ -514,7 +497,24 @@ mod tests {
         let mut item = task("Continue \"A\"", "/book/a");
         item.description = Some("Page 3".into());
         write(&path, &[item.clone(), task("B", "/book/b")]).unwrap();
-        assert_eq!(read(&path), [item, task("B", "/book/b")]);
+        let expected = vec![item, task("B", "/book/b")];
+        assert_eq!(read(&path), expected);
+        let restored = |list: JumpList| {
+            let receive = list.updates(true, false).unwrap();
+            drop(list);
+            let mut commits = Vec::new();
+            run(Vec::new(), &receive, Some(&path), |tasks| {
+                commits.push(tasks.to_vec())
+            });
+            commits
+        };
+        assert_eq!(restored(JumpList::default()), [expected]);
+        let clear = JumpList::default();
+        clear.set_app(&[]).unwrap();
+        assert_eq!(restored(clear), [Vec::<Task>::new()]);
+        assert!(read(&path).is_empty());
+        std::fs::write(&path, r#"[{"name":"Valid","url":"/"},{}]"#).unwrap();
+        assert!(read(&path).is_empty());
         std::fs::write(&path, "{not json").unwrap();
         assert!(read(&path).is_empty());
         assert!(read(&dir.join("missing.json")).is_empty());

@@ -478,21 +478,18 @@ pub(crate) fn implementation_imports(
 mod tests {
     use super::*;
 
-    /// A package's Linux or Windows implementation binds only through its
-    /// `package.json` export (`implementation_for`): one left out answers as
-    /// absent, as `@exact/quick-actions/windows` first did.
+    /// The builder can only bind desktop implementations exported by the package.
     #[test]
     fn each_packages_desktop_implementation_is_exported() {
         let packages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages");
         let mut missing = Vec::new();
-        for package in std::fs::read_dir(&packages).unwrap().flatten() {
-            let Some(manifest) = read(&package.path().join("package.json")) else {
-                continue;
-            };
+        for package in std::fs::read_dir(&packages).unwrap() {
+            let package = package.unwrap();
             for target in ["linux", "windows"] {
                 let Some(json) = read(&package.path().join(target).join("exact.json")) else {
                     continue;
                 };
+                let manifest = read(&package.path().join("package.json")).unwrap();
                 let exported = &manifest["exports"][format!("./{target}")];
                 if json["platform"] == target && exported != &format!("./{target}/exact.json") {
                     missing.push(format!(

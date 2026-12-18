@@ -181,7 +181,7 @@ pub(crate) fn app_dirs(app_id: &str) -> Result<Option<([PathBuf; 3], Option<Path
 
 /// Root for kept answers and persisted states (`<root>/kv`), including
 /// Windows outside the agent. A nameless drive has no persistent storage.
-pub(crate) fn store_root(app_id: &str) -> Result<Option<PathBuf>, DataError> {
+pub fn store_root(app_id: &str) -> Result<Option<PathBuf>, DataError> {
     Ok(app_dirs(app_id)?.and_then(|(roots, _)| roots[0].parent().map(|path| path.to_path_buf())))
 }
 

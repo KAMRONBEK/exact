@@ -3,10 +3,9 @@
 //! on this loop, over a fake of the host's services: a chord registered,
 //! refused and released by its reader, a check that keeps nothing, the
 //! login item set and read with the launch, attention asked, the app's
-//! shortcuts set, a press the
-//! host heard raised on the next turn, and the displays' status read from
-//! the display service. Compiled here, on every host, because no app in the
-//! tree composes them all for Windows.
+//! shortcuts set, a press the host heard raised on the next turn, and
+//! the displays' status read from the display service. These tests run
+//! on every host because no Windows app uses all the packages.
 use crate::desktop::{FullScreen, HotkeyEvent, Login, Refusal, Services};
 use crate::package::{json, Entry, Json};
 use crate::presenter::PainterChoice;
@@ -294,7 +293,7 @@ fn the_windows_quick_actions_set_the_hosts_shortcuts() {
     let plan = crate::test_plan("component App\n  view\n    text \"Hi\"\n");
     let (mut p, _) = Presenter::boot_with(
         &plan,
-        Nothing,
+        (),
         (400., 800.),
         1.,
         std::path::PathBuf::new(),
@@ -308,6 +307,7 @@ fn the_windows_quick_actions_set_the_hosts_shortcuts() {
     let item = |name: &str, url: &str| json!({"name": name, "url": url, "short_name": null});
     let two = json!([item("Continue A", "/book/a"), item("Add", "/add?from=jump")]);
     assert_eq!(call(&mut p, set(two)), json!({}));
+    assert_eq!(call(&mut p, set(Json::Null))["error"], "TypeError");
     for refused in [
         item("", "/add"),
         item("Away", "https://example.com/add"),
