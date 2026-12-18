@@ -59,7 +59,6 @@ struct App<D: DataSource> {
     fullscreen: WindowFullscreen<crate::fullscreen::native::Placement>,
     surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
     preparing: Option<exact_ink::device::d3d11::Startup>,
-    jump_list_started: bool,
     direct: bool,
     presenter: Option<Presenter<D>>,
     timers: crate::timers::Timers,
@@ -349,7 +348,6 @@ pub(super) fn run<D: DataSource + Default + 'static, const DEVELOPMENT: bool>(
         fullscreen: WindowFullscreen::new(),
         surface: None,
         preparing,
-        jump_list_started: false,
         direct: painter.direct_d3d11().is_some(),
         presenter: None,
         timers,
@@ -818,10 +816,7 @@ impl<D: DataSource + Default + 'static> App<D> {
             }
         }
         let logged_at = frame_started.elapsed().as_secs_f64() * 1000.;
-        if !self.jump_list_started && p.last_frame_succeeded() {
-            self.jump_list_started = true;
-            crate::jump_list::start(self.config.compat.clone());
-        }
+        self.desktop.jump_list.after_frame(&self.config, p);
         apply_title(&mut self.title, p, window, &self.name);
         if let Some(access) = &mut self.accessibility {
             access.sync(p, window, self.title.caption(&self.name));

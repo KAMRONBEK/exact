@@ -2,10 +2,10 @@
 //! and `@exact/window-management`'s, which is its `linux/lib.rs`)
 //! on this loop, over a fake of the host's services: a chord registered,
 //! refused and released by its reader, a check that keeps nothing, the
-//! login item set and read with the launch, attention asked, a press the
-//! host heard raised on the next turn, and the displays' status read from
-//! the display service. Compiled here, on every host, because no app in the
-//! tree composes them all for Windows.
+//! login item set and read with the launch, attention asked, the app's
+//! shortcuts set, a press the host heard raised on the next turn, and
+//! the displays' status read from the display service. These tests run
+//! on every host because no Windows app uses all the packages.
 use crate::desktop::{FullScreen, HotkeyEvent, Login, Refusal, Services};
 use crate::package::{json, Entry, Json};
 use crate::presenter::PainterChoice;
@@ -19,6 +19,8 @@ mod dock;
 mod global_shortcuts;
 #[path = "../../../packages/login-item/windows/lib.rs"]
 mod login_item;
+#[path = "../../../packages/quick-actions/windows/lib.rs"]
+mod quick_actions;
 #[path = "../../../packages/window-management/linux/lib.rs"]
 mod window_management;
 
@@ -94,6 +96,13 @@ impl Services for Fake {
     }
     fn login_launch(&self) -> Option<bool> {
         Some(true)
+    }
+    fn set_shortcuts(&self, items: &[Json]) -> Result<(), String> {
+        let urls: Vec<&str> = items.iter().filter_map(|i| i["url"].as_str()).collect();
+        self.said
+            .borrow_mut()
+            .push(format!("shortcuts [{}]", urls.join(", ")));
+        Ok(())
     }
     fn watch_reserved(&self, session: &str, changed: Box<dyn Fn() + Send>) {
         self.said.borrow_mut().push(format!("watch {session}"));
@@ -270,6 +279,59 @@ fn the_windows_implementations_use_the_hosts_services() {
     assert_eq!(journal.matches(heard).count(), 2, "{journal}");
     assert!(
         journal.contains("requestAttention: the window is in front"),
+        "{journal}"
+    );
+}
+
+/// The host replaces the entire list on each call. One invalid shortcut
+/// must keep the whole replacement from reaching it (LLP 1133.023 D3).
+#[test]
+fn the_windows_quick_actions_set_the_hosts_shortcuts() {
+    let fake = Rc::new(Fake::default());
+    crate::desktop::install(fake.clone());
+    let plan = crate::test_plan("component App\n  view\n    text \"Hi\"\n");
+    let (mut p, _) = Presenter::boot_with(
+        &plan,
+        (),
+        (400., 800.),
+        1.,
+        std::path::PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    p.serve_packages(vec![Entry::of::<quick_actions::QuickActions>(
+        "quick-actions",
+    )]);
+    let set = |shortcuts: Json| json!({"extension": "quick-actions", "send": "setAppShortcuts", "args": {"shortcuts": shortcuts}});
+    let item = |name: &str, url: &str| json!({"name": name, "url": url, "short_name": null});
+    let two = json!([item("Continue A", "/book/a"), item("Add", "/add?from=jump")]);
+    assert_eq!(call(&mut p, set(two)), json!({}));
+    assert_eq!(call(&mut p, set(Json::Null))["error"], "TypeError");
+    for refused in [
+        item("", "/add"),
+        item("Away", "https://example.com/add"),
+        item("Far", "//example.com/add"),
+        json!({"name": "No location"}),
+    ] {
+        let answer = call(&mut p, set(json!([item("Fine", "/fine"), refused.clone()])));
+        assert_eq!(answer["error"], "TypeError", "{refused}: {answer}");
+    }
+    let cleared = json!({"extension": "quick-actions", "send": "clearAppShortcuts", "args": {}});
+    assert_eq!(call(&mut p, cleared), json!({}));
+    assert_eq!(call(&mut p, set(json!([]))), json!({}));
+    let pin = json!({"extension": "quick-actions", "send": "requestPinShortcut", "args": {"shortcut": item("A", "/a")}});
+    assert_eq!(call(&mut p, pin)["error"], "NotSupportedError");
+    assert_eq!(
+        *fake.said.borrow(),
+        [
+            "shortcuts [/book/a, /add?from=jump]",
+            "shortcuts []",
+            "shortcuts []"
+        ]
+    );
+    let journal = p.host().runner().journal().collect::<Vec<_>>().join("\n");
+    assert!(
+        journal.contains("setAppShortcuts: 2 shortcuts"),
         "{journal}"
     );
 }

@@ -6446,6 +6446,7 @@ dependencies = [
  "exact-js",
  "exact-js-bake",
  "exact-logic",
+ "exact-painted",
  "exact-windows",
  "ibex2-sqlite",
 ]
