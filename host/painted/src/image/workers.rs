@@ -2,6 +2,7 @@
 //! (`exact_raster::default_running_decodes`). Waiting work is source
 //! identity/metadata; encoded bytes and raster buffers never enter this queue.
 use super::{assets::ImageInput, png_decode, remote, svg_picture, Assets, Bitmap};
+use crate::picker::AppFileStatus;
 use crate::wake::Stream as UnixStream;
 use exact_raster::{
     DecodePermit, Demand, Gate, RasterKey, RasterSession, Refusal, RequestId, ResidentBytes,
@@ -28,9 +29,8 @@ pub(super) struct SourceOwner {
     generation: u64,
     pub(super) canvas: std::sync::atomic::AtomicBool,
     name: String,
-    /// File stamp captured for `app:/` paths so overwrites or removals
-    /// invalidate live and cold decoded bitmaps (#2960).
-    app_stamp: Option<crate::picker::AppFileStamp>,
+    /// Only `app:/` sources need to track file changes.
+    app_file: Option<AppFileStatus>,
     assets: Weak<Assets>,
     prepared: Mutex<Prepared>,
     /// What its readers will ask for once its header is read: a worker that
@@ -321,13 +321,26 @@ impl Backend {
         urgent: bool,
         order: u64,
     ) -> Result<Arc<SourceOwner>, Refusal> {
+        let file = name
+            .starts_with("app:/")
+            .then(|| crate::picker::file_status(name));
+        self.source_with_status(generation, name, assets, urgent, order, file)
+    }
+    fn source_with_status(
+        self: &Arc<Self>,
+        generation: u64,
+        name: &str,
+        assets: &Arc<Assets>,
+        urgent: bool,
+        order: u64,
+        file: Option<AppFileStatus>,
+    ) -> Result<Arc<SourceOwner>, Refusal> {
         Workers::process().start();
-        let is_app_file = name.starts_with("app:/");
-        let app_stamp = is_app_file.then(|| crate::picker::stamp(name)).flatten();
-        // An `app:/` file that is not there fails here, unread. An `app:/` source
-        // with no stamp therefore never holds a picture, and the file's readers
-        // share it until the file arrives with a stamp.
-        let missing_app_file = is_app_file && app_stamp.is_none();
+        let is_app_file = file.is_some();
+        // Readers can share a missing file's failure. A file without an ID
+        // needs a fresh source per reader so neither can evict the other's work.
+        let missing_app_file = matches!(file, Some(AppFileStatus::Missing));
+        let uncacheable = matches!(file, Some(AppFileStatus::Present(None)));
         let mut state = self.state.lock().unwrap();
         let mut queued = false;
         let mut failed = false;
@@ -349,7 +362,7 @@ impl Backend {
                 }
                 return None;
             };
-            if source.app_stamp != app_stamp {
+            if source.app_file != file {
                 source.evicted.store(true, Ordering::Release);
                 stale_id = Some(source.id);
                 state.sources.remove(&source.id);
@@ -420,7 +433,7 @@ impl Backend {
                         id: state.next_source,
                         generation,
                         name: name.to_owned(),
-                        app_stamp,
+                        app_file: file,
                         assets: Arc::downgrade(assets),
                         canvas: Default::default(),
                         prepared: Mutex::new(prepared),
@@ -436,11 +449,13 @@ impl Backend {
                     });
                     state.next_source = next;
                     state.sources.insert(source.id, Arc::downgrade(&source));
-                    state
-                        .by_name
-                        .entry(generation)
-                        .or_default()
-                        .insert(name.to_owned(), source.id);
+                    if !uncacheable {
+                        state
+                            .by_name
+                            .entry(generation)
+                            .or_default()
+                            .insert(name.to_owned(), source.id);
+                    }
                     if !missing_app_file {
                         state.pending.push(source.id);
                     }
@@ -455,15 +470,15 @@ impl Backend {
         drop(deferred_drops);
         if let Some(id) = stale_id {
             self.session.forget_source(id, generation);
-            if is_app_file {
-                super::published::forget_if_stale(
-                    &self.published,
-                    &self.session,
-                    generation,
-                    name,
-                    app_stamp,
-                );
-            }
+        }
+        if uncacheable || (is_app_file && stale_id.is_some()) {
+            super::published::forget_if_stale(
+                &self.published,
+                &self.session,
+                generation,
+                name,
+                file.and_then(AppFileStatus::stamp),
+            );
         }
         // Header work is outside the decode gate; announce it after insertion.
         if queued {
@@ -529,7 +544,7 @@ impl Backend {
                 .collect();
             for (name, id) in app_entries {
                 if let Some(source) = state.sources.get(&id).and_then(Weak::upgrade) {
-                    candidates.push((name, id, source.app_stamp));
+                    candidates.push((name, id, source.app_file));
                     deferred_drops.push(source);
                 } else {
                     state.sources.remove(&id);
@@ -541,7 +556,7 @@ impl Backend {
         drop(deferred_drops);
         let changed: Vec<_> = candidates
             .into_iter()
-            .filter(|(name, _, stamp)| crate::picker::stamp(name) != *stamp)
+            .filter(|(name, _, file)| Some(crate::picker::file_status(name)) != *file)
             .collect();
         if !changed.is_empty() {
             let mut evicted = Vec::new();
@@ -674,8 +689,12 @@ impl Backend {
         Workers::process().start();
         let source =
             (self.state.lock().unwrap().sources.get(&demand.key.source)).and_then(Weak::upgrade);
+        let uncacheable = matches!(
+            source.as_ref().and_then(|s| s.app_file),
+            Some(AppFileStatus::Present(None))
+        );
         // A published capture is whole, and a part a decode of its own.
-        let source = source.filter(|_| !optional && demand.key.crop.whole());
+        let source = source.filter(|_| !uncacheable && !optional && demand.key.crop.whole());
         let published = source
             .as_ref()
             .and_then(|s| {
@@ -696,8 +715,8 @@ impl Backend {
         });
         let id = match cached {
             Some(request) => request,
-            None if canvas => self.session.request_held(demand)?,
             None if optional => self.session.request_optional(demand)?,
+            None if canvas || uncacheable => self.session.request_held(demand)?,
             None => self.session.request(demand)?,
         };
         requests.insert(id, (demand.key, optional));

@@ -321,6 +321,95 @@ fn app_file_overwrite_removal_and_recreation_invalidate_cached_source() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+fn decode_file(
+    workers: &Workers,
+    backend: &Backend,
+    source: &SourceOwner,
+) -> exact_raster::RasterLease {
+    let generation = source.generation;
+    assert!(backend.prepare());
+    let Prepared::Ready(header) = backend.prepared(source.id).unwrap() else {
+        panic!("expected ready header");
+    };
+    let plan = png_decode::DecodePlan::new(header, (4, 4)).unwrap();
+    let req = backend
+        .request(
+            Demand {
+                key: RasterKey {
+                    source: source.id,
+                    generation,
+                    pixels: plan.pixels,
+                    crop: plan.crop,
+                    variant: exact_raster::variant::SRGB8,
+                },
+                view: ViewKey {
+                    view: 1,
+                    generation,
+                },
+                metadata: header.metadata,
+                cost: plan.cost,
+                priority: Priority::Visible,
+                rank: 0,
+            },
+            false,
+        )
+        .unwrap();
+    let mut turn = false;
+    workers.turn(&mut turn, || {});
+    let lease = backend.session.take_ready(req).expect("decoded app:/ file");
+    backend.cancel(req);
+    lease
+}
+
+#[test]
+fn app_file_without_a_stamp_decodes_for_each_reader() {
+    if !crate::own_process() {
+        return;
+    }
+    let dir = crate::TestDir::new("exact-painted-unstamped");
+    crate::picker::set_roots(dir.join("data"), dir.to_owned(), dir.join("tmp"));
+    let workers = Workers::isolated(Gate::with_limits(1, exact_raster::DELIVERY_CELLS));
+    let backend = Backend::for_workers_local(&workers);
+    let assets = Arc::new(Assets::embedded(Default::default()));
+    let generation = backend.generation();
+    let path = "app:/cache/avatar.png";
+    let read = || {
+        backend
+            .source_with_status(
+                generation,
+                path,
+                &assets,
+                false,
+                0,
+                Some(AppFileStatus::Present(None)),
+            )
+            .unwrap()
+    };
+    let missing = backend.source(generation, path, &assets, false).unwrap();
+    let mut pixels = tiny_skia::Pixmap::new(4, 4).unwrap();
+    pixels.fill(tiny_skia::Color::WHITE);
+    pixels.save_png(dir.join("avatar.png")).unwrap();
+    let first = read();
+    assert_ne!(first.id, missing.id);
+    let second = read();
+    assert_ne!(first.id, second.id);
+    let white = decode_file(&workers, &backend, &first);
+    assert_eq!(
+        white.payload::<Arc<Bitmap>>().unwrap().pixels().data(),
+        pixels.data()
+    );
+
+    pixels.fill(tiny_skia::Color::BLACK);
+    pixels.save_png(dir.join("avatar.png")).unwrap();
+    let black = decode_file(&workers, &backend, &second);
+    assert_eq!(
+        black.payload::<Arc<Bitmap>>().unwrap().pixels().data(),
+        pixels.data()
+    );
+    drop((white, black));
+    assert_eq!(backend.session.stats().resident_bytes, 0);
+}
+
 #[test]
 fn published_capture_and_cold_app_decode_evict_on_inplace_rewrite_and_rest() {
     if !crate::own_process() {
@@ -362,37 +451,7 @@ fn published_capture_and_cold_app_decode_evict_on_inplace_rewrite_and_rest() {
     let original_mtime = std::fs::metadata(&disk).unwrap().modified().unwrap();
 
     let source = backend.source(generation, path, &assets, false).unwrap();
-    assert!(backend.prepare());
-    let Prepared::Ready(header) = backend.prepared(source.id).unwrap() else {
-        panic!("expected ready header");
-    };
-    let plan = png_decode::DecodePlan::new(header, (4, 4)).unwrap();
-    let req = backend
-        .request(
-            Demand {
-                key: RasterKey {
-                    source: source.id,
-                    generation,
-                    pixels: plan.pixels,
-                    crop: plan.crop,
-                    variant: exact_raster::variant::SRGB8,
-                },
-                view: ViewKey {
-                    view: 1,
-                    generation,
-                },
-                metadata: header.metadata,
-                cost: plan.cost,
-                priority: Priority::Visible,
-                rank: 0,
-            },
-            false,
-        )
-        .unwrap();
-    let mut turn = false;
-    workers.turn(&mut turn, || {});
-    let lease = backend.session.take_ready(req).expect("decoded app:/ file");
-    backend.cancel(req);
+    let lease = decode_file(&workers, &backend, &source);
     drop(lease);
     drop(source);
     assert!(
@@ -434,6 +493,19 @@ fn published_capture_and_cold_app_decode_evict_on_inplace_rewrite_and_rest() {
     let path2 = "app:/cache/untaken.png";
     let disk2 = cache.join("untaken.png");
     std::fs::write(&disk2, &blue_bytes).unwrap();
+    // Publishing and checking a capture need only attributes, even while
+    // another handle denies data reads.
+    #[cfg(windows)]
+    let exclusive = {
+        use std::os::windows::fs::OpenOptionsExt;
+        let file = std::fs::File::options()
+            .read(true)
+            .share_mode(0)
+            .open(&disk2)
+            .unwrap();
+        assert!(crate::picker::open(path2).is_none());
+        file
+    };
     publisher.offer(
         path2,
         super::super::PublishedImage::new(&blue_bytes, blue_pixels.clone()).unwrap(),
@@ -444,6 +516,8 @@ fn published_capture_and_cold_app_decode_evict_on_inplace_rewrite_and_rest() {
         backend.published(generation, path2).is_some(),
         "forget_source keeps a freshly offered publication matching the file on disk"
     );
+    #[cfg(windows)]
+    drop(exclusive);
     std::fs::remove_file(&disk2).unwrap();
     backend.forget_source(generation, path2);
     assert_eq!(

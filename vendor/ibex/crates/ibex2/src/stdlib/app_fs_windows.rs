@@ -206,12 +206,24 @@ impl AppDirectories {
             staging,
         })
     }
-    /// Trusted Rust callers own subsequent scheduling and byte bounds.
-    pub fn open_file(&self, grants: &GrantSet, path: &str) -> Result<File, HostError> {
+    fn read_parent(&self, grants: &GrantSet, path: &str) -> Result<(Directory, String), HostError> {
         self.parse(path)?;
         crate::boundary::admit(grants, &Operation::FsRead { path: path.into() })?;
-        let (parent, leaf) = self.parent(path)?;
+        self.parent(path)
+    }
+    /// Trusted Rust callers own subsequent scheduling and byte bounds.
+    pub fn open_file(&self, grants: &GrantSet, path: &str) -> Result<File, HostError> {
+        let (parent, leaf) = self.read_parent(grants, path)?;
         parent.file(&leaf, libc::O_RDONLY).map_err(error)
+    }
+    /// Follow the same granted walk as a read, requesting only attributes on the leaf.
+    pub fn open_file_attributes(&self, grants: &GrantSet, path: &str) -> Result<File, HostError> {
+        let (parent, leaf) = self.read_parent(grants, path)?;
+        let file = parent.entry(&leaf).map_err(error)?;
+        if !file.metadata().map_err(error)?.is_file() {
+            return Err(error("read needs a regular file"));
+        }
+        Ok(file)
     }
     pub fn read_capped(
         &self,

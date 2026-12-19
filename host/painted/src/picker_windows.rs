@@ -56,40 +56,49 @@ pub(super) fn bases(local: &Path, app: &str) -> Result<(PathBuf, PathBuf), DataE
     Ok((base.join("data"), base))
 }
 
-/// An open file's identity and modification stamp, read from its handle
-/// ([`GetFileInformationByHandleEx`](https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-getfileinformationbyhandleex)):
-/// the file id tells a replacement renamed over the name from the file that
-/// was there, whatever its size and times, and the change time moves with
-/// a rewrite in place even where the write time is set back. `None` for a
-/// directory or where Windows answers neither.
-pub(crate) fn stamp(file: &std::fs::File) -> Option<super::AppFileStamp> {
+/// The volume and file ID distinguish a replacement, even with the same
+/// size and times. The change time catches rewrites that restore write time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct AppFileStamp {
+    volume: u64,
+    id: [u8; 16],
+    size: u64,
+    written: i64,
+    changed: i64,
+}
+
+/// [Handle metadata](https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-getfileinformationbyhandleex)
+/// must identify both the file and its revision before pixels can be reused.
+pub(super) fn stamp(file: &std::fs::File) -> Option<AppFileStamp> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
         FileBasicInfo, FileIdInfo, FileStandardInfo, GetFileInformationByHandleEx, FILE_BASIC_INFO,
         FILE_ID_INFO, FILE_STANDARD_INFO,
     };
-    fn read<T>(file: &std::fs::File, class: i32) -> Option<T> {
-        let mut info = std::mem::MaybeUninit::<T>::zeroed();
-        // SAFETY: the handle is the open file's; `info` is the class's
-        // structure, as large as the size passed, and written on success.
+    fn read<T: Default>(file: &std::fs::File, class: i32) -> Option<T> {
+        let mut info = T::default();
+        // SAFETY: Each call pairs the information class with its output
+        // structure. Both the handle and the buffer live through the call.
         let ok = unsafe {
             GetFileInformationByHandleEx(
                 file.as_raw_handle(),
                 class,
-                info.as_mut_ptr().cast(),
+                (&raw mut info).cast(),
                 std::mem::size_of::<T>() as u32,
             )
         };
-        // SAFETY: plain data, zeroed before the call wrote it.
-        (ok != 0).then(|| unsafe { info.assume_init() })
+        (ok != 0).then_some(info)
     }
     let standard: FILE_STANDARD_INFO = read(file, FileStandardInfo)?;
     if standard.Directory {
         return None;
     }
     let id: FILE_ID_INFO = read(file, FileIdInfo)?;
+    if id.FileId.Identifier == [0; 16] || id.FileId.Identifier == [0xff; 16] {
+        return None;
+    }
     let basic: FILE_BASIC_INFO = read(file, FileBasicInfo)?;
-    Some(super::AppFileStamp {
+    Some(AppFileStamp {
         volume: id.VolumeSerialNumber,
         id: id.FileId.Identifier,
         size: standard.EndOfFile as u64,
@@ -112,8 +121,7 @@ mod tests {
         assert_eq!(first, stamp_of(&name), "unchanged");
         let written = std::fs::metadata(&name).unwrap().modified().unwrap();
 
-        // Renamed over the name with the first's size and write time: the
-        // file id differs.
+        // Give the replacement the original's size and write time.
         std::fs::write(&next, b"bbbb").unwrap();
         std::fs::File::options()
             .write(true)
@@ -129,10 +137,17 @@ mod tests {
         );
         assert_ne!(replaced.id, first.id);
 
-        // Rewritten in place, then its write time set back as a copy tool
-        // does: the change time moves. (Windows takes the times at a coarse
-        // tick, so the rewrite waits for a new one.)
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        // Wait for the volume's clock to advance before restoring the
+        // original write time on an in-place rewrite.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            std::fs::write(&next, b"tick").unwrap();
+            if stamp_of(&next).changed != replaced.changed {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "unchanged file clock");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         std::fs::write(&name, b"cccc").unwrap();
         std::fs::File::options()
             .write(true)
@@ -147,10 +162,10 @@ mod tests {
         );
         assert_ne!(rewritten.changed, replaced.changed);
 
-        // FILE_FLAG_BACKUP_SEMANTICS, without which a folder does not open.
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
         let folder = std::os::windows::fs::OpenOptionsExt::custom_flags(
             std::fs::File::options().read(true),
-            0x0200_0000,
+            FILE_FLAG_BACKUP_SEMANTICS,
         )
         .open(&*dir)
         .unwrap();
@@ -176,8 +191,7 @@ mod tests {
         std::fs::remove_file(cache.join("avatar.png")).unwrap();
         assert_eq!(crate::picker::stamp(path), None, "removed");
 
-        // A junction in the app's folder: the joined path's metadata
-        // follows it, a read does not, and neither does the stamp.
+        // Only the joined path follows a junction in the app's folder.
         std::fs::write(outside.join("elsewhere.png"), b"pixels").unwrap();
         let made = std::process::Command::new("cmd")
             .args(["/c", "mklink", "/J"])

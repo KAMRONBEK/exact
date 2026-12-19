@@ -5,7 +5,6 @@
 //! and a picked image's pixel size read from its header (D3).
 
 use exact_runner::DataError;
-#[cfg(any(target_os = "linux", windows))]
 use ibex2::stdlib::app_fs::AppDirectories;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -24,7 +23,7 @@ mod unix;
 #[path = "picker_windows.rs"]
 mod windows;
 #[cfg(windows)]
-pub(crate) use windows::local_app_data;
+pub(crate) use windows::{local_app_data, AppFileStamp};
 
 fn identity(name: &str) -> bool {
     name.bytes()
@@ -351,37 +350,20 @@ pub fn resolve(path: &str) -> Option<PathBuf> {
     resolve_from(path, roots)
 }
 
-/// Snapshot of a regular `app:/` file's identity and modification metadata for
-/// invalidating decoded image caches on overwrite or removal (#2960, #1315).
+#[cfg(unix)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct AppFileStamp {
-    #[cfg(unix)]
     dev: u64,
-    #[cfg(unix)]
     ino: u64,
     size: u64,
-    #[cfg(unix)]
     mtime_sec: i64,
-    #[cfg(unix)]
     mtime_nsec: i64,
-    #[cfg(unix)]
     ctime_sec: i64,
-    #[cfg(unix)]
     ctime_nsec: i64,
-    /// The volume's serial number and the file's 128-bit id on it
-    /// (`FILE_ID_INFO`), then its last write and change times.
-    #[cfg(windows)]
-    volume: u64,
-    #[cfg(windows)]
-    id: [u8; 16],
-    #[cfg(windows)]
-    written: i64,
-    #[cfg(windows)]
-    changed: i64,
 }
 
+#[cfg(unix)]
 impl AppFileStamp {
-    #[cfg(unix)]
     pub(crate) fn from_unix(
         dev: u64,
         ino: u64,
@@ -403,19 +385,44 @@ impl AppFileStamp {
     }
 }
 
-/// Identity and modification stamp of the regular `app:/` file `path` names,
-/// without following symbolic links; `None` if missing or not a regular file.
-/// On Windows it is the stamp of the file [`open`] reaches, through the same
-/// directory handles a read takes.
-pub(crate) fn stamp(path: &str) -> Option<AppFileStamp> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AppFileStatus {
+    Missing,
+    /// A regular file can be readable even when its volume supplies no file ID.
+    Present(Option<AppFileStamp>),
+}
+
+impl AppFileStatus {
+    pub(crate) fn stamp(self) -> Option<AppFileStamp> {
+        match self {
+            Self::Missing => None,
+            Self::Present(stamp) => stamp,
+        }
+    }
+}
+
+pub(crate) fn file_status(path: &str) -> AppFileStatus {
     #[cfg(unix)]
     {
-        unix::stamp_from(path, roots())
+        match unix::stamp_from(path, roots()) {
+            Some(stamp) => AppFileStatus::Present(Some(stamp)),
+            None => AppFileStatus::Missing,
+        }
     }
     #[cfg(windows)]
     {
-        windows::stamp(&open(path)?)
+        let file = directories_from(path, roots)
+            .and_then(|dirs| dirs.open_file_attributes(&APP_READ, path).ok());
+        match file {
+            Some(file) => AppFileStatus::Present(windows::stamp(&file)),
+            None => AppFileStatus::Missing,
+        }
     }
+}
+
+/// Identity and modification stamp of a regular `app:/` file, following no links.
+pub(crate) fn stamp(path: &str) -> Option<AppFileStamp> {
+    file_status(path).stamp()
 }
 
 /// The regular file an `app:/` path names, opened as the data module's
@@ -684,12 +691,17 @@ static APP_READ: std::sync::LazyLock<ibex2::grant::GrantSet> = std::sync::LazyLo
 });
 
 fn open_from(path: &str, roots: impl FnOnce() -> [PathBuf; 3]) -> Option<std::fs::File> {
+    directories_from(path, roots)?
+        .open_file(&APP_READ, path)
+        .ok()
+}
+
+fn directories_from(path: &str, roots: impl FnOnce() -> [PathBuf; 3]) -> Option<AppDirectories> {
     let parsed = exact_runner::storage::parse_app_path(path).ok()?;
     let root = roots().into_iter().nth(parsed.root().index())?;
     // The named root stands for all three: another may not exist yet (a
     // picked photo's `app:/tmp` before any storage request made `app:/data`).
-    let directories = ibex2::stdlib::app_fs::AppDirectories::new(&root, &root, &root).ok()?;
-    directories.open_file(&APP_READ, path).ok()
+    AppDirectories::new(&root, &root, &root).ok()
 }
 
 fn resolve_from(path: &str, roots: impl FnOnce() -> [PathBuf; 3]) -> Option<PathBuf> {

@@ -39,9 +39,8 @@ pub(super) struct Published {
 
 pub(super) type Files = Mutex<BTreeMap<u64, BTreeMap<String, Published>>>;
 
-/// Read without opening the file: an open of a file just written waits on a
-/// virus scan on Windows (9 ms a capture's pair on the NucBox), and a link
-/// put in its place has stamps of its own.
+/// Windows checks the file through an attributes-only handle. Opening fresh
+/// captures for data can wait on a virus scan (9 ms for a pair of captures).
 fn stamp(name: &str) -> Option<AppFileStamp> {
     crate::picker::stamp(name)
 }

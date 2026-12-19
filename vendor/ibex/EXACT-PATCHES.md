@@ -1,5 +1,12 @@
 # Vendored Ibex split crates — Exact integration ledger
 
+## Windows app file attributes
+
+`AppDirectories::open_file_attributes` checks the read grant and opens a
+regular file through the same directory handles as `open_file`. It requests
+only attributes on the leaf so a painted host can check a published capture
+without opening it for data.
+
 ## Web page fetch grants
 
 The native parser accepts `net.fetch self` alongside named API origins.
