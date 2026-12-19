@@ -116,7 +116,7 @@ fn filters(
         .iter()
         .filter_map(|t| {
             let suffixes = if t.suffixes.is_empty() {
-                t.mimes.iter().flat_map(&extensions).collect()
+                t.mimes.iter().flat_map(|mime| extensions(mime)).collect()
             } else {
                 t.suffixes.clone()
             };
