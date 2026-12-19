@@ -48,6 +48,28 @@ pub struct Device {
     pub format_locale: String,
 }
 
+/// The scale is part of each bar and surface's layout cache key. Two
+/// settings can agree at 16 sp and differ at a title or label size.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct TextScale {
+    pub(super) factor: f32,
+    sp: Option<exact_kernel::style::metrics::MaterialSp>,
+}
+
+impl From<f32> for TextScale {
+    fn from(factor: f32) -> Self {
+        Self { factor, sp: None }
+    }
+}
+
+impl TextScale {
+    pub(super) fn dp(&self, sp: f32) -> f32 {
+        self.sp
+            .as_ref()
+            .map_or_else(|| sp * self.factor, |table| table[sp as usize])
+    }
+}
+
 /// The root font size at a font scale of 1: CSS's `medium`.
 const ROOT_FONT_SIZE: f64 = 16.0;
 
@@ -217,6 +239,19 @@ fn apply_fine_pointer_to(preferences: &mut exact_runner::Preferences, extra: u8,
 }
 
 impl<D: DataSource> Presenter<D> {
+    pub(super) fn surface_text_scale(&self) -> TextScale {
+        let factor = if self.text_scale.is_finite() && self.text_scale > 0.0 {
+            self.text_scale
+        } else {
+            1.0
+        };
+        let env = self.host.kernel().arena().env();
+        TextScale {
+            factor,
+            sp: env.material_sp_at(16. * factor).cloned(),
+        }
+    }
+
     /// The shell's text-size preference, independent of display DPI. Authored
     /// absolute fonts keep their sizes; default fields and rem lengths scale.
     pub fn set_text_scale(&mut self, scale: f32) -> Option<String> {
@@ -397,14 +432,21 @@ impl<D: DataSource> Presenter<D> {
             return None;
         }
         env.material_sp = device.material_sp.clone();
-        match kernel.set_env(env) {
-            Ok(true) => self
-                .host
+        let layout = match kernel.set_env(env) {
+            Ok(layout) => layout,
+            Err(e) => return Some(format!("Material text sizes: {e:?}")),
+        };
+        // A new table can move painted boxes without changing the commit epoch.
+        self.dirty = true;
+        if layout {
+            self.host
                 .layout_unauthored()
                 .err()
-                .or_else(|| self.after_commit()),
-            Ok(false) => None,
-            Err(e) => Some(format!("Material text sizes: {e:?}")),
+                .or_else(|| self.after_commit())
+        } else {
+            // An open surface can use Material type even on a page with no named styles.
+            self.sync_surface();
+            None
         }
     }
 

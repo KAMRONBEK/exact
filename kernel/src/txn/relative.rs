@@ -224,7 +224,7 @@ fn host_facts(
         if px != arena.document_style.font_size {
             arena.relative.invalidate_all();
             arena.document_style.font_size = px;
-            arena.ios_text_styles = Default::default();
+            arena.scaled_text_styles.take();
             arena.neutral_sized_styles = Default::default();
             if px == MEDIUM {
                 arena.document_style.mask = arena
@@ -253,7 +253,8 @@ fn host_facts(
                         .is_some_and(|s| s.mask.has(StyleId::FontSize));
                 let changed = if follows_root_size {
                     rows
-                } else if crate::style::metrics::column() == crate::style::metrics::Column::Ios
+                } else if (crate::style::metrics::column() == crate::style::metrics::Column::Ios
+                    || arena.env().material_sp.is_some())
                     && matches!(arena.node_type(slot), NodeType::Text | NodeType::TextInput)
                     && arena.text_style_source(slot, StyleId::LineHeight).is_some()
                 {
@@ -403,21 +404,13 @@ fn queued(
             }
             false => std::borrow::Cow::Borrowed(arena.env()),
         };
-        let pixels = |id, spec: &LengthSpec, reference| {
-            if id == StyleId::FontSize {
-                if let Some(size) = crate::style::metrics::material_font_size(spec, root, &env) {
-                    return size;
-                }
-            }
-            spec.px(id, root, reference, device, &env)
-        };
         // `font-size` first: an `em` elsewhere on the node is its font size.
         let mut font = arena.computed_source(slot, StyleId::FontSize).font_size;
         for (id, spec) in &relative {
             if *id != StyleId::FontSize {
                 continue;
             }
-            let px = pixels(*id, spec, parent);
+            let px = spec.px(*id, root, parent, device, &env);
             if next.set_resolved(*id, px) {
                 changed.set(*id);
             }
@@ -443,7 +436,7 @@ fn queued(
                     next.set_resolved_translate_z(z.px(tenv))
                 }
                 _ => {
-                    let px = pixels(id, &spec, font);
+                    let px = spec.px(id, root, font, device, &env);
                     next.set_resolved(id, px)
                 }
             };
@@ -461,7 +454,7 @@ fn queued(
                     .map(|(id, spec)| (id, spec.clone()))
                     .collect();
                 for (id, spec) in specs {
-                    let px = pixels(id, &spec, font);
+                    let px = spec.px(id, root, font, device, &env);
                     if look.set_resolved(id, px) {
                         looks_changed = true;
                     }

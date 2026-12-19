@@ -411,6 +411,9 @@ fn android_reach_with_compat(
 /// Android links anything for a media node, so it is not a capability.
 pub fn android_uses(plan: &exact_plan::Plan) -> Vec<&'static str> {
     let mut uses: Vec<&'static str> = exact_runner::uses(plan).iter().map(|c| c.name()).collect();
+    if requests_photo_location(plan) {
+        uses.push("photoLocation");
+    }
     if plan.nodes.iter().any(|node| {
         exact_kernel::NodeType::from_wire(node.node_type) == Some(exact_kernel::NodeType::Video)
     }) {
@@ -427,6 +430,14 @@ pub fn android_uses(plan: &exact_plan::Plan) -> Vec<&'static str> {
         uses.push("callsPush");
     }
     uses
+}
+
+/// Only an explicit request links the Android Photo Picker location option.
+pub fn requests_photo_location(plan: &exact_plan::Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.kind == exact_plan::BindingKind::Prop
+            && b.id == exact_kernel::PropId::AndroidRequestPhotoLocation as u16
+    })
 }
 
 /// The Android permissions the module names `text` (the app's source) uses

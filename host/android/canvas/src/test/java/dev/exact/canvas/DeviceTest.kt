@@ -45,7 +45,7 @@ class DeviceTest {
     }
     @Test fun materialTextFollowsAndroidAtEachSizeWhileTheSettingStaysRaw() {
         val app = RuntimeEnvironment.getApplication()
-        for (scale in listOf(1f, 1.3f, 2f)) {
+        for (scale in listOf(1f, 1.3f, 1.5f, 2f)) {
             val context = app.createConfigurationContext(Configuration().apply { fontScale = scale })
             val device = Device.read(context)
             val text = android.widget.TextView(context)
@@ -56,8 +56,10 @@ class DeviceTest {
             assertEquals(scale, device.fontScale, 0f)
             assertEquals(dp(16), device.rootFontSize, 0.001f)
             if (scale == 1f) assertEquals(null, device.materialSp)
-            else for (sp in listOf(11, 12, 14, 16, 22, 24, 28, 36)) {
-                assertEquals(dp(sp), device.materialSp!![sp], 0.001f)
+            else {
+                val sizes = requireNotNull(device.materialSp)
+                assertEquals(45, sizes.size)
+                for (sp in sizes.indices) assertEquals(dp(sp), sizes[sp], 0.001f)
             }
         }
     }

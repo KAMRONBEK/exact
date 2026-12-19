@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.ext.SdkExtensions
 import android.provider.MediaStore
 import org.json.JSONArray
 import org.junit.Assert.*
@@ -85,6 +86,54 @@ class FilePickerTest {
         assertEquals(100, intent.getIntExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, 0))
     }
 
+    @Implements(SdkExtensions::class)
+    class PhotoExtensions {
+        companion object {
+            @JvmStatic @Implementation fun getExtensionVersion(sdk: Int) = if (sdk == 33) 23 else 0
+        }
+    }
+
+    @Test @Config(shadows = [PhotoExtensions::class])
+    fun onlyOptedInImageInputsRequestLocation() {
+        val activity = Robolectric.buildActivity(ExactActivity::class.java).get()
+        Exact.reader = WeakReference(activity)
+        Extensions.resumed()
+        val requests = Requests(activity)
+        for (flags in listOf(2, 0, 3, 1)) {
+            Host.start()
+            // Kind 18 with one UTF-8 filter, image/*.
+            requests.perform(intArrayOf(18, 377, 6, 42, flags, 1, 7, 0x67616d69, 0x2a2f65))
+            val started = shadowOf(activity).nextStartedActivityForResult
+            val intent = started.intent
+            assertEquals(MediaStore.ACTION_PICK_IMAGES, intent.action)
+            assertEquals("image/*", intent.type)
+            val extra = MediaStore.EXTRA_REQUEST_LOCATION_METADATA_ACCESS
+            if (flags and 2 != 0) assertTrue(intent.getBooleanExtra(extra, false))
+            else assertFalse(intent.hasExtra(extra))
+            assertEquals(flags and 1 != 0, intent.hasExtra(MediaStore.EXTRA_PICK_IMAGES_MAX))
+            // Simulate consent on the single pick and denial on the multiple pick.
+            // This JPEG stores its six latitude and longitude rationals at bytes 208..255.
+            val uri = Uri.parse("content://picker/photo/$flags")
+            val bytes = File("../../../scripts/fixtures/picker/oriented-gps.jpg").readBytes()
+            if (flags != 2) bytes.fill(0, 208, 256)
+            shadowOf(activity.contentResolver).registerInputStream(uri, bytes.inputStream())
+            Extensions.activityResult(started.requestCode, Activity.RESULT_OK, Intent().setData(uri))
+            await { Host.attempted }
+            val file = File(JSONArray(Host.answers.single()).getJSONObject(0).getString("path"))
+            try { assertArrayEquals(bytes, file.readBytes()) } finally { file.parentFile!!.deleteRecursively() }
+        }
+    }
+
+    @Test @Config(sdk = [31, 33]) fun anUnsupportedLocationRequestExplainsWhyBeforeLaunching() {
+        val activity = Robolectric.buildActivity(ExactActivity::class.java).get()
+        Exact.reader = WeakReference(activity)
+        Extensions.resumed()
+        val answers = ArrayList<String?>()
+        FilePicker.show(activity, listOf("image/*"), flags = 2) { answers.add(it) }
+        assertTrue(answers.single()!!.contains("T extension 23"))
+        assertNull(shadowOf(activity).nextStartedActivityForResult)
+    }
+
     @Test fun acceptChoosesThePlatformPickerAndItsMimeFilters() {
         assertEquals(listOf("image/jpeg", "image/png"), FilePicker.mimeTypes(listOf(".JPG", " image/jpeg ", ".png")))
         val images = FilePicker.intent(listOf("image/*"), true, true)
@@ -150,7 +199,7 @@ class FilePickerTest {
         Exact.reader = WeakReference(activity)
         Extensions.resumed()
         val answers = ArrayList<String?>()
-        FilePicker.show(activity, listOf("image/*"), false) { answers.add(it) }
+        FilePicker.show(activity, listOf("image/*"), flags = 0) { answers.add(it) }
         assertEquals(listOf("file picker: UnknownError"), answers)
         assertEquals(1, activity.launches)
     }
@@ -166,7 +215,7 @@ class FilePickerTest {
         shadowOf(resolver).registerInputStream(second, "second".byteInputStream())
         val done = CountDownLatch(1)
         val answers = ArrayList<String?>()
-        FilePicker.show(activity, listOf("image/*"), true) { answers.add(it); done.countDown() }
+        FilePicker.show(activity, listOf("image/*"), flags = 1) { answers.add(it); done.countDown() }
         val started = shadowOf(activity).nextStartedActivityForResult
         assertEquals(MediaStore.ACTION_PICK_IMAGES, started.intent.action)
         Extensions.paused()
@@ -191,7 +240,7 @@ class FilePickerTest {
         Exact.reader = WeakReference(activity)
         Extensions.resumed()
         val answers = ArrayList<String?>()
-        FilePicker.show(activity, listOf("image/*"), true) { answers.add(it) }
+        FilePicker.show(activity, listOf("image/*"), flags = 1) { answers.add(it) }
         val started = shadowOf(activity).nextStartedActivityForResult
         assertEquals(Intent.ACTION_OPEN_DOCUMENT, started.intent.action)
         assertEquals("image/*", started.intent.type)
@@ -206,14 +255,14 @@ class FilePickerTest {
         Extensions.resumed()
         for ((code, data) in listOf(Activity.RESULT_CANCELED to Intent(), Activity.RESULT_OK to null, Activity.RESULT_OK to Intent())) {
             val answers = ArrayList<String?>()
-            FilePicker.show(activity, listOf("image/*"), false) { answers.add(it) }
+            FilePicker.show(activity, listOf("image/*"), flags = 0) { answers.add(it) }
             val started = shadowOf(activity).nextStartedActivityForResult
             Extensions.activityResult(started.requestCode, code, data)
             assertEquals(listOf<String?>(null), answers)
         }
         Exact.reader = null
         var refused: String? = null
-        FilePicker.show(activity, emptyList(), false) { refused = it }
+        FilePicker.show(activity, emptyList(), flags = 0) { refused = it }
         assertEquals("file picker: InvalidStateError", refused)
     }
 
@@ -228,7 +277,7 @@ class FilePickerTest {
         Exact.reader = WeakReference(activity)
         Extensions.resumed()
         val answers = ArrayList<String?>()
-        FilePicker.show(activity, emptyList(), false) { answers.add(it) }
+        FilePicker.show(activity, emptyList(), flags = 0) { answers.add(it) }
         assertEquals(listOf("file picker: NotFoundError"), answers)
         var cancelled = false
         ExtensionContext(activity.applicationContext, "test").startActivityForResult(Intent(Intent.ACTION_VIEW)) { code, _ ->
@@ -246,12 +295,23 @@ class FilePickerTest {
         }
     }
 
+    @Test @Config(shadows = [PhotoExtensions::class])
+    fun aMissingPhotoPickerCannotRequestLocationThroughDocuments() {
+        val activity = Robolectric.buildActivity(NoPhotosActivity::class.java).get()
+        Exact.reader = WeakReference(activity)
+        Extensions.resumed()
+        val answers = ArrayList<String?>()
+        FilePicker.show(activity, listOf("image/*"), flags = 2) { answers.add(it) }
+        assertEquals(listOf(MediaStore.ACTION_PICK_IMAGES), activity.actions)
+        assertTrue(answers.single()!!.contains("needs the system Photo Picker"))
+    }
+
     @Test fun aMissingPhotoPickerFallsBackOnceAndBackStillCancels() {
         val activity = Robolectric.buildActivity(NoPhotosActivity::class.java).get()
         Exact.reader = WeakReference(activity)
         Extensions.resumed()
         val answers = ArrayList<String?>()
-        FilePicker.show(activity, listOf("image/*"), false) { answers.add(it) }
+        FilePicker.show(activity, listOf("image/*"), flags = 0) { answers.add(it) }
         assertEquals(listOf(MediaStore.ACTION_PICK_IMAGES, Intent.ACTION_OPEN_DOCUMENT), activity.actions)
         assertEquals(listOf(FilePicker.FALLBACK), answers)
         answers.clear()
@@ -268,7 +328,7 @@ class FilePickerTest {
         Extensions.resumed()
         val uri = Uri.parse("content://picker/native")
         shadowOf(activity.contentResolver).registerInputStream(uri, "bytes".byteInputStream())
-        FilePicker.show(activity, emptyList(), false) { Exact.answer(377, it) }
+        FilePicker.show(activity, emptyList(), flags = 0) { Exact.answer(377, it) }
         val started = shadowOf(activity).nextStartedActivityForResult
         Extensions.activityResult(started.requestCode, Activity.RESULT_OK, Intent().setData(uri))
         await { Host.attempted }
@@ -391,7 +451,7 @@ class FilePickerTest {
         shadow.registerInputStream(uri, "bytes".byteInputStream())
         var answer: String? = null
         var done = false
-        FilePicker.show(activity, emptyList(), false) { answer = it; done = true }
+        FilePicker.show(activity, emptyList(), flags = 0) { answer = it; done = true }
         val started = shadowOf(activity).nextStartedActivityForResult
         Extensions.activityResult(started.requestCode, Activity.RESULT_OK, Intent().setData(uri)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION))
@@ -478,7 +538,7 @@ class FilePickerTest {
             val answers = ArrayList<String?>()
             val done = CountDownLatch(1)
             try {
-                FilePicker.show(activity, listOf("image/*"), true) { answers.add(it); done.countDown() }
+                FilePicker.show(activity, listOf("image/*"), flags = 1) { answers.add(it); done.countDown() }
                 val started = shadowOf(activity).nextStartedActivityForResult
                 val result = Intent().addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).apply {
                     clipData = ClipData.newRawUri("photos", uris[0]).apply { addItem(ClipData.Item(uris[1])) }
@@ -528,7 +588,7 @@ class FilePickerTest {
         shadowOf(activity.contentResolver).registerInputStream(uri, source.inputStream())
         var answer: String? = null
         val done = CountDownLatch(1)
-        FilePicker.show(activity, listOf(".jpg"), false) { answer = it; done.countDown() }
+        FilePicker.show(activity, listOf(".jpg"), flags = 0) { answer = it; done.countDown() }
         val started = shadowOf(activity).nextStartedActivityForResult
         assertEquals(Intent.ACTION_OPEN_DOCUMENT, started.intent.action)
         assertArrayEquals(arrayOf("image/jpeg", "image/heic", "image/heif"), started.intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES))
@@ -560,7 +620,7 @@ class FilePickerTest {
         shadowOf(activity.contentResolver).registerInputStream(uri, "document".byteInputStream())
         var answer: String? = null
         val done = CountDownLatch(1)
-        FilePicker.show(activity, listOf(".docx"), false) { answer = it; done.countDown() }
+        FilePicker.show(activity, listOf(".docx"), flags = 0) { answer = it; done.countDown() }
         val started = shadowOf(activity).nextStartedActivityForResult
         val mime = activity.contentResolver.getType(uri)
         assertEquals(mime, started.intent.type)
@@ -588,7 +648,7 @@ class FilePickerTest {
             })
             var answer: String? = null
             val done = CountDownLatch(1)
-            FilePicker.show(activity, emptyList(), false) { answer = it; done.countDown() }
+            FilePicker.show(activity, emptyList(), flags = 0) { answer = it; done.countDown() }
             val started = shadowOf(activity).nextStartedActivityForResult
             Extensions.activityResult(started.requestCode, Activity.RESULT_OK, Intent().setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION))
             await { done.count == 0L }

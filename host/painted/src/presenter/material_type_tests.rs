@@ -19,14 +19,16 @@ fn boot(source: &str) -> Presenter<()> {
 }
 
 #[test]
-fn measured_material_sizes_apply_at_the_device_root_and_keep_the_roles_leading() {
+fn measured_material_sizes_and_line_heights_apply_at_the_device_root() {
     if !material_process() {
         return;
     }
     let source = r#"component App
   view
     column align-items="flex-start"
-      text "Title" font="-exact-title1" testId="title"
+      text "Title" role="heading" aria-level=1 testId="title"
+      text "Large" font="-exact-large-title" testId="large"
+      text "Today" role="heading" aria-level=3 testId="third"
       text "Cap" font-size="min(-exact-title1, 40px)" testId="cap"
       text "Small" font-size="-exact-caption2" line-height=2 testId="small"
       text "Root" font-size="1rem" testId="root"
@@ -41,26 +43,40 @@ fn measured_material_sizes_apply_at_the_device_root_and_keep_the_roles_leading()
             .text_style()
             .font_size
     };
-    let mut sp: [f32; 37] = std::array::from_fn(|i| i as f32 * 2.);
-    sp[16] = 28.;
-    sp[28] = 37.333332;
+    let large = Device::large_text();
+    let sp = large.material_sp.as_ref().unwrap();
     for style in exact_kernel::TEXT_STYLES {
-        assert!(style.material_size.fract() == 0. && (style.material_size as usize) < sp.len());
+        for value in [style.material_size, style.material_line] {
+            assert!(value.fract() == 0. && (value as usize) < sp.len());
+        }
     }
-    let large = Device {
-        font_scale: 2.,
-        root_font_size: 28.,
-        material_sp: Some(sp.into()),
-        ..Device::phone()
-    };
+    let height = |p: &mut Presenter<()>, name: &str| p.rect_of(id(p, name)).unwrap().3;
     assert_eq!(p.set_device(&large), None);
     assert_eq!(size(&p, "title"), sp[28]);
-    assert!((p.rect_of(id(&p, "title")).unwrap().3 - 48.).abs() < 0.01);
+    let headline = height(&mut p, "title");
+    assert!(
+        (headline - sp[36]).abs() < 0.01,
+        "28/36 sp headline height {headline}"
+    );
+    assert_eq!(size(&p, "third"), 35.);
+    assert_eq!(size(&p, "large"), sp[36]);
+    assert!((height(&mut p, "large") - 50.4).abs() < 0.01);
     assert_eq!(size(&p, "cap"), sp[28]);
     assert_eq!(size(&p, "small"), 22.);
     assert_eq!(p.rect_of(id(&p, "small")).unwrap().3, 44.);
     assert_eq!(size(&p, "root"), 28.);
     assert_eq!(size(&p, "fixed"), 16.);
+
+    // The 44 sp line changes while every font size stays the same.
+    let mut changed = large.clone();
+    std::sync::Arc::make_mut(changed.material_sp.as_mut().unwrap())[44] = 51.;
+    assert_eq!(p.set_device(&changed), None);
+    assert_eq!(size(&p, "large"), sp[36]);
+    let updated = height(&mut p, "large");
+    assert!(
+        (updated - 51.).abs() < 0.01,
+        "updated line height {updated}"
+    );
     assert_eq!(
         p.set_device(&Device {
             material_sp: None,
@@ -69,14 +85,24 @@ fn measured_material_sizes_apply_at_the_device_root_and_keep_the_roles_leading()
         None
     );
     assert_eq!(size(&p, "title"), 49.);
+    assert!((height(&mut p, "title") - 63.).abs() < 0.01);
     assert_eq!(size(&p, "cap"), 40.);
     assert_eq!(p.set_device(&large), None);
     assert_eq!(size(&p, "title"), sp[28]);
     let edit = crate::test_plan(&source.replace("Title", "Reload"));
     assert_eq!(p.reload(&edit, ()).unwrap(), ReloadResult::Applied(None));
     assert_eq!(size(&p, "title"), sp[28]);
+    assert!((height(&mut p, "title") - sp[36]).abs() < 0.01);
     assert_eq!(p.set_root_font_size(16.), None);
     assert_eq!(size(&p, "title"), 28.);
+    assert_eq!(height(&mut p, "title"), 36.);
+    assert_eq!(p.set_root_font_size(28.), None);
+    assert!((height(&mut p, "title") - sp[36]).abs() < 0.01);
+    let kernel = p.host_mut().runner_mut().kernel_mut();
+    let mut invalid = kernel.env();
+    std::sync::Arc::make_mut(invalid.material_sp.as_mut().unwrap())[44] = f32::NAN;
+    assert!(kernel.set_env(invalid).is_err());
+    assert_eq!(kernel.env().material_sp, large.material_sp);
 }
 
 #[test]
@@ -139,7 +165,7 @@ fn material_type_bindings_and_text_share_the_styles_line_height() {
     let dir = crate::TestDir::new("exact-painted-material-type");
     std::fs::write(
         dir.join("app.forma"),
-        "forma t\n\ntheme\n  type.label = -exact-body system-ui\n  type.normal = -exact-body/normal system-ui\n",
+        "forma t\n\ntheme\n  type.label = -exact-body system-ui\n  type.heading = -exact-title1 system-ui\n  type.normal = -exact-body/normal system-ui\n",
     )
     .unwrap();
     let plan = contract::compile_path_source(
@@ -147,6 +173,7 @@ fn material_type_bindings_and_text_share_the_styles_line_height() {
         r#"component App
   view
     column
+      text "Heading" font="type.heading"
       text "Label" font="type.label" testId="label"
       text "Normal" font="type.normal"
 "#,
@@ -173,4 +200,16 @@ fn material_type_bindings_and_text_share_the_styles_line_height() {
         .font("type.normal", exact_runner::Place::Root)
         .unwrap();
     assert_eq!(normal.line_height, None);
+    assert_eq!(p.set_device(&Device::large_text()), None);
+    let height = p.rect_of(label).unwrap().3;
+    let mut forma = p.host_mut().runner_mut().forma();
+    let font = forma.font("type.label", exact_runner::Place::Root).unwrap();
+    assert_eq!(font.size, 28.);
+    assert_eq!(font.line_height, Some(36.));
+    assert_eq!(height, 36.);
+    let title = forma
+        .font("type.heading", exact_runner::Place::Root)
+        .unwrap();
+    assert!((title.size - 37.333).abs() < 0.01);
+    assert!((title.line_height.unwrap() - 43.314).abs() < 0.01);
 }

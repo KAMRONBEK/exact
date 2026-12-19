@@ -69,7 +69,7 @@ struct Seen {
     /// The top bar's scheme and the bottom bar's: each its node's.
     dark: [bool; 2],
     contrast: bool,
-    font_scale: f32,
+    font_scale: device::TextScale,
     window: (f32, f32),
     edges: [f32; 4],
     /// The colours a bar is drawn in, light and dark, which a new palette
@@ -248,15 +248,6 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
-    fn bar_font_scale(&self) -> f32 {
-        let scale = self.text_scale;
-        if scale.is_finite() && scale > 0.0 {
-            scale
-        } else {
-            1.0
-        }
-    }
-
     /// Tell the host the room the bars take of a route, as the window, the
     /// page's place in it and the keyboard now have it: the top bar's 64
     /// under the status bar, less what of that is outside the page; the
@@ -266,7 +257,7 @@ impl<D: DataSource> Presenter<D> {
     pub(super) fn fit_bars(&mut self) -> Option<String> {
         self.bars.painter.as_ref()?;
         let (window, safe, frame) = self.bar_window();
-        let scale = self.bar_font_scale();
+        let scale = &self.surface_text_scale();
         let sheet = (
             look::top_content_height(scale, false),
             look::top_content_height(scale, true),
@@ -674,7 +665,7 @@ impl<D: DataSource> Presenter<D> {
         }
         let _roles = self.host.runner().bind_roles(); // The bars' look resolves them.
         let (window, safe, _) = self.bar_window();
-        let font_scale = self.bar_font_scale();
+        let font_scale = self.surface_text_scale();
         // Each bar is in the scheme of the node it shows (LLP 1034 §8).
         let nodes = self.bar_nodes();
         let dark = nodes.map(|id| id.map_or(self.dark(), |id| self.dark_at(id)));
@@ -770,7 +761,7 @@ impl<D: DataSource> Presenter<D> {
                 ..authored[i]
             },
             dark: dark[i],
-            font_scale,
+            font_scale: seen.font_scale.clone(),
             width: window.0,
             edge,
             sides: (safe[3], safe[1]),

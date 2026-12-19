@@ -43,7 +43,7 @@ fn labelled(badge: Option<&str>, symbols: bool) -> Layout {
         device_inks: &Default::default(),
         colors: BarColors::default(),
         dark: false,
-        font_scale: 1.0,
+        font_scale: 1.0.into(),
         width: 412.0,
         edge: 0.0,
         sides: (0.0, 0.0),
@@ -93,7 +93,7 @@ fn truncated_rtl_bar_labels_fit_and_center_in_their_targets() {
             device_inks: &Default::default(),
             colors: BarColors::default(),
             dark: false,
-            font_scale,
+            font_scale: font_scale.into(),
             width: 300.,
             edge: 0.,
             sides: (0., 0.),
@@ -208,7 +208,7 @@ component App
             device_inks: &Default::default(),
             colors: BarColors::default(),
             dark: false,
-            font_scale: 1.,
+            font_scale: 1.0.into(),
             width: 300.,
             edge: 0.,
             sides: (0., 0.),
@@ -280,7 +280,8 @@ fn a_title_has_the_room_what_leads_and_trails_leave_it() {
     );
     let title = "A title nearly as wide as its bar";
     let wide =
-        crate::presenter::top::look::paragraph(&mut engine, title, TITLE_LARGE, 1.0, None).width;
+        crate::presenter::top::look::paragraph(&mut engine, title, TITLE_LARGE, &1.0.into(), None)
+            .width;
     let button = Button {
         node: 3,
         title: "Star".into(),
@@ -317,7 +318,7 @@ fn a_title_has_the_room_what_leads_and_trails_leave_it() {
         device_inks: &Default::default(),
         colors: BarColors::default(),
         dark: false,
-        font_scale: 1.0,
+        font_scale: 1.0.into(),
         width,
         edge: 0.0,
         sides: (0.0, 0.0),
@@ -695,7 +696,7 @@ fn rtl_bars_mirror_directional_symbols_and_respect_item_direction() {
         device_inks: &Default::default(),
         colors: BarColors::default(),
         dark: false,
-        font_scale: 1.0,
+        font_scale: 1.0.into(),
         width: 360.0,
         edge: 0.0,
         sides: (0.0, 0.0),

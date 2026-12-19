@@ -462,6 +462,55 @@ component App
 }
 
 #[test]
+fn measured_material_bars_use_the_title_and_label_lines_for_layout_and_paint() {
+    if !crate::presenter::control::material_tests::material_process() {
+        return;
+    }
+    let app = APP.replace(
+        "                  scroll testId",
+        "                    text \"Today\"\n                  scroll testId",
+    );
+    let (mut p, _) = barred(&app);
+    let large = Device::large_text();
+    assert_eq!(p.set_device(&large), None);
+    let (top, bottom) = p.bars();
+    let top = top.unwrap();
+    assert!(
+        (top.frame[3] - (52. + 37.333_336 + 28.)).abs() < 0.01,
+        "{:?}",
+        top.frame
+    );
+    assert_eq!(bottom.unwrap().frame[3], 24. + 80.);
+    assert!((p.rect_of(id(&p, "list")).unwrap().1 - (52. + 37.333_336 + 28.)).abs() < 0.01);
+    let metrics = |layout: &Layout| {
+        layout
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text(p, ..) => Some((p.lines().glyphs[0].font_size, p.height)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let title = metrics(&p.bars.top.as_ref().unwrap().layout);
+    assert_eq!(title[0].0, 35.);
+    assert!((title[0].1 - 37.333_336).abs() < 0.01);
+    assert_eq!(title[1], (24., 28.));
+    assert_eq!(
+        metrics(&p.bars.bottom.as_ref().unwrap().layout),
+        [(24., 28.); 2]
+    );
+    assert_eq!(
+        p.set_device(&Device {
+            material_sp: None,
+            ..large
+        }),
+        None
+    );
+    assert_eq!(p.bars().0.unwrap().frame[3], 52. + 77.);
+}
+
+#[test]
 fn subtitle_font_scale_grows_live_across_thresholds_and_behind_sheet() {
     let (mut p, _) = barred(DETAIL_APP);
     let home = id(&p, "route-home");
@@ -474,8 +523,8 @@ fn subtitle_font_scale_grows_live_across_thresholds_and_behind_sheet() {
     let config_1x = owner_config(&mut p, detail);
 
     // Threshold just above 64/44 (~1.455): 1.5x grows Detail to 66 dp while Home stays 64 dp.
-    assert_eq!(top_content_height(1.5, false), 64.0);
-    assert_eq!(top_content_height(1.5, true), 66.0);
+    assert_eq!(top_content_height(&1.5.into(), false), 64.0);
+    assert_eq!(top_content_height(&1.5.into(), true), 66.0);
     assert_eq!(p.set_device(&device_at(1.5)), None);
     assert_eq!(p.bars().0.unwrap().frame[3], 52.0 + 66.0);
     assert_eq!(p.rect_of(id(&p, "detail-body")).unwrap().1, 52.0 + 66.0);
@@ -500,8 +549,8 @@ fn subtitle_font_scale_grows_live_across_thresholds_and_behind_sheet() {
     assert_ne!(config_2x, config_15);
 
     // Above 64/28 (~2.286): 2.5x grows plain Home to 70 dp and subtitled Detail to 110 dp.
-    assert_eq!(top_content_height(2.5, false), 70.0);
-    assert_eq!(top_content_height(2.5, true), 110.0);
+    assert_eq!(top_content_height(&2.5.into(), false), 70.0);
+    assert_eq!(top_content_height(&2.5.into(), true), 110.0);
     assert_eq!(p.set_device(&device_at(2.5)), None);
     assert_eq!(p.bars().0.unwrap().frame[3], 52.0 + 110.0);
     assert_eq!(p.host().kernel().owner_band(home).unwrap()[0], 52.0 + 70.0);
@@ -660,7 +709,7 @@ fn subtitle_aligns_and_clips_to_allocated_column_in_ltr_and_rtl() {
         device_inks: &device_inks,
         colors: super::look::BarColors::default(),
         dark: false,
-        font_scale: 1.0,
+        font_scale: 1.0.into(),
         width: 300.0,
         edge: 0.0,
         sides: (0.0, 0.0),

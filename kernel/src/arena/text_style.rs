@@ -61,18 +61,17 @@ pub fn bolder(weight: u16) -> u16 {
 }
 
 impl NodeArena {
-    /// iOS's rows for every text style at the root font size: its weight,
-    /// and its leading read from the pitch ramp there.
-    fn ios_text_styles(&self) -> &[StyleProps] {
-        self.ios_text_styles.get_or_init(|| {
-            let (column, root) = (metrics::Column::Ios, self.document_style.font_size);
+    /// iOS reads the pitch ramp. Android converts the size and line height independently.
+    fn scaled_text_styles(&self) -> &[StyleProps] {
+        self.scaled_text_styles.get_or_init(|| {
+            let (column, root) = (metrics::column(), self.document_style.font_size);
             crate::TEXT_STYLES
                 .iter()
                 .enumerate()
                 .map(|(id, style)| {
                     start(
                         style.weights[index(column)],
-                        crate::style::relative::text_style_leading(id as u8, column, root),
+                        self.env().text_style_leading(id as u8, root),
                     )
                 })
                 .collect()
@@ -81,8 +80,13 @@ impl NodeArena {
 
     fn style_start(&self, id: u8) -> Option<&StyleProps> {
         let column = metrics::column();
-        if column == metrics::Column::Ios {
-            self.ios_text_styles().get(usize::from(id))
+        if column == metrics::Column::Ios
+            || self
+                .env()
+                .material_sp_at(self.document_style.font_size)
+                .is_some()
+        {
+            self.scaled_text_styles().get(usize::from(id))
         } else {
             Some(&STARTS.get(usize::from(id))?[index(column).saturating_sub(1)])
         }
@@ -109,7 +113,7 @@ impl NodeArena {
         static BODY: LazyLock<u8> = LazyLock::new(|| {
             crate::style::relative::text_style("-exact-body").expect("schema body style")
         });
-        self.ios_text_styles().get(usize::from(*BODY))
+        self.scaled_text_styles().get(usize::from(*BODY))
     }
 
     /// The parent's body fallback a written `inherit` can take when the

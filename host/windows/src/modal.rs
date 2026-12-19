@@ -207,6 +207,10 @@ mod tests {
 
     #[test]
     fn native_modal_and_carrier_deadlines_cancel_rearm_and_release() {
+        crate::on_desktop_stack(run_native_modal_and_carrier_tests);
+    }
+
+    fn run_native_modal_and_carrier_tests() {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             CreateWindowExW, DestroyWindow, SendMessageW, HWND_MESSAGE,
         };

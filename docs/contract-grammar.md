@@ -3440,7 +3440,7 @@ An action that takes one more parameter than the binding captures gets a
 | Field | Meaning |
 | --- | --- |
 | `offsetX`, `offsetY` | The point from the node's content box, CSS px (DOM measures from the target's padding edge; a canvas draws in its content box) |
-| `button` | The button that went down or came up, DOM's number: 0 primary, a touch or a pen's contact; 1 auxiliary; 2 secondary; 3 back; 4 forward; -1 on a move, on Android's long press, on the menu key's `contextmenu` on iOS and macOS, and on macOS VoiceOver's show menu |
+| `button` | DOM button number. Primary, touch and pen contact use 0, auxiliary 1, secondary 2, back 3 and forward 4. A move, a long press on Android or Windows, the menu key's `contextmenu` on iOS and macOS, and macOS VoiceOver's show menu use -1. |
 | `buttons` | DOM's bits: 1 primary, a touch or a pen in contact; 2 secondary; 4 auxiliary; 8 back; 16 forward; 0 on `pointerup` and a hover |
 | `pressure` | 0 to 1: a pen's or a pressed touch's force where the platform measures one, else 0.5 while down and 0 while not |
 | `pointerType` | `mouse`, `pen` or `touch` |
@@ -3456,14 +3456,17 @@ canvas surface=ink(points) pointerdown=begin pointermove=stroke touch-action="no
 ```
 
 A `contextmenu` (a right-click, a long press) offers the same record. On Linux
-and Windows it comes on the secondary button's release, after its `pointerup`,
+and Windows a right-click sends it on release, after the secondary button's `pointerup`,
 with `button` 2, `buttons` 0 and the point in each listener's own box. On Linux a
 release whose press the host no longer held (after Escape or a lost pointer)
 opens no menu. On a Mac and in a browser on one it comes on the button's down, after its
 `pointerdown`.
 A Control-click there is a secondary click too: where a `contextmenu` or
 `contextPopover` answers it, it holds the primary button and Control, and
-nothing presses. On Android, a recognized long press carries the held point in
+nothing presses. On Windows, holding a finger or pen still for 500 ms runs the
+nearest `contextmenu` handler or opens the declared `contextPopover`. If the
+node has both, the handler runs first. Lifting then sends no `press`.
+On Android and Windows, a recognized long press carries the held point in
 client and content-box coordinates with `button` -1, `buttons` 0, `pressure` 0
 and the contact's `pointerType`. A secondary click in a modal dialog reaches an ancestor's
 `contextmenu` behind it, but that ancestor's `contextPopover` stays shut,

@@ -11,6 +11,7 @@ use winit::{
 };
 
 pub(super) fn run(events: &ActiveEventLoop, proxy: EventLoopProxy<crate::accessibility::Event>) {
+    an_idle_window_wakes_for_a_stationary_touch(events, proxy.clone());
     an_idle_window_follows_edits(events, proxy.clone());
     a_burst_posts_one_wake_until_a_turn_drains(events, proxy.clone());
     a_refused_wake_leaves_the_gate_open(proxy.clone());
@@ -19,6 +20,49 @@ pub(super) fn run(events: &ActiveEventLoop, proxy: EventLoopProxy<crate::accessi
     a_wheel_burst_serves_results_and_delivers_its_run_once(events, proxy.clone());
     a_modal_loop_forwards_wakes_unless_winits_handler_runs(proxy.clone());
     a_wake_past_the_modal_deadline_draws_the_frame(events, proxy);
+}
+
+fn an_idle_window_wakes_for_a_stationary_touch(
+    events: &ActiveEventLoop,
+    proxy: EventLoopProxy<crate::accessibility::Event>,
+) {
+    let plan = contract::compile(
+        "component App
+  state menus = 0
+  action menu
+    menus = menus + 1
+  view
+    box width=160 height=80 contextmenu=menu
+",
+    )
+    .unwrap()
+    .encode();
+    let mut app = windowless_app(proxy, &plan);
+    let p = app.presenter.as_mut().unwrap();
+    p.serve_overlays();
+    p.frame();
+    app.touches.contact(
+        p,
+        (7, crate::touch::Phase::Started),
+        (40., 30.),
+        10.,
+        || false,
+    );
+    let deadline = app.started + Duration::from_millis(510);
+    for (now, wake, menus) in [
+        (10., Some(deadline), 0.),
+        (510., None, 1.),
+        (1010., None, 1.),
+    ] {
+        app.test_now_ms = Some(now);
+        app.wait::<false>(events, true, |_| (None, None));
+        assert_eq!(app.service_wake, wake);
+        let runner = app.presenter.as_ref().unwrap().host().runner();
+        assert_eq!(
+            runner.slot("menus"),
+            Some(&exact_runner::Value::Number(menus))
+        );
+    }
 }
 
 fn an_idle_window_follows_edits(

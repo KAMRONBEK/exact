@@ -10908,7 +10908,9 @@ its own is the platform's text style for its `aria-level` (LLP 1115 D3): 1
 `title1`, 2 (the default) `title2`, 3 `title3`, 4 and on `headline`. Apple's ramp
 gives 28/22/20/17 pt at the iOS default, 22/17/15/13 pt on the Mac and
 27/21/19/16 px at a 16 px web root. Android's Material look uses 28/24/22/16 sp
-at a font scale of 1 (LLP 1115.001 D4). iOS, macOS and Material keep each style's
+(LLP 1115.001 D4). From Android 14, larger text settings grow small type
+more than large type. At 200%, a level-1 heading uses a 37.3 dp font on a
+43.3 dp line. iOS, macOS and Material keep each style's
 weight and leading. The web, neutral and terminal looks use bold for levels 1
 and 2, semibold for 3. Omit heading sizes and weights unless customizing them.
 An authored `font`, `font-size` or `font-weight` wins; an inherited one does not.

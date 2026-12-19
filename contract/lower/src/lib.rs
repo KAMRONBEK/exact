@@ -1132,6 +1132,9 @@ impl<'a> Lowerer<'a> {
             "atoms" => return self.bind_atoms(a, scope, locals, bindings),
             "atomFaces" => return self.bind_atom_faces(a, scope, locals, bindings),
             "keep-mounted" => return self.bind_keep_mounted(a, scope, locals, bindings),
+            "android.requestPhotoLocation" if matches!(a.value, Expr::Bool(false, _)) => {
+                return Ok(())
+            }
             _ => {}
         }
         if let Some((row, css)) = anchor_inset::row(a) {

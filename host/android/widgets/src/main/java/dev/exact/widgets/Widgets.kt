@@ -15,6 +15,7 @@ import android.os.Parcel
 import android.os.SystemClock
 import android.util.Log
 import android.util.SizeF
+import android.util.TypedValue
 import android.widget.RemoteViews
 import org.json.JSONObject
 import java.io.File
@@ -143,6 +144,13 @@ internal object Widgets {
     internal fun approach(instant: Double, now: Double): Double =
         if (instant - now > LAST_LEAD) now + (instant - now) / 2 else instant
 
+    /** The snapshot renderer multiplies its 16 dp root by this ratio. */
+    internal fun rootScale(context: Context): Float {
+        val metrics = context.resources.displayMetrics
+        val pixels = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16f, metrics)
+        return pixels / metrics.density / 16f
+    }
+
     /** Render placement [id] from [timeline]'s current entry (the preview without one); when the render next changes
      * by itself (a countdown's instant), or null. */
     private fun render(context: Context, manager: AppWidgetManager, kind: String, id: Int, timeline: Timeline?, now: Double): Double? {
@@ -152,7 +160,7 @@ internal object Widgets {
         val configuration = Store.configuration(context, id) ?: row?.defaults()?.toString()
         val flat = FloatArray(sizes.size * 2) { i -> maxOf(0f, (if (i % 2 == 0) sizes[i / 2].width else sizes[i / 2].height) - 2 * INSET) }
         val answer = JSONObject(Native.render(dir(context), kind.toByteArray(), props?.toByteArray(), configuration?.toByteArray(), flat,
-            now, context.resources.configuration.fontScale).decodeToString())
+            now, rootScale(context)).decodeToString())
         if (answer.has("error")) {
             Log.w(TAG, "widget $kind: render: ${answer.getString("error")}")
             return null

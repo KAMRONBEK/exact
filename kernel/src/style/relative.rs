@@ -80,12 +80,18 @@ impl Unit {
             Unit::Rem => root,
             Unit::Viewport(unit) => unit.basis(env) / 100.0,
             Unit::Em => reference,
-            Unit::TextStyle(id) => text_style_size(id, root),
+            Unit::TextStyle(id) | Unit::TextStyleAtMost(id) => env
+                .material_sp_at(root)
+                .and_then(|sp| {
+                    crate::TEXT_STYLES
+                        .get(usize::from(id))
+                        .map(|style| sp[style.material_size as usize])
+                })
+                .unwrap_or_else(|| text_style_size(id, root)),
             Unit::Hairline => device,
             Unit::Ramp(id) => crate::LENGTH_RAMPS
                 .get(usize::from(id))
                 .map_or(0.0, |(_, sizes)| ramp(sizes, root)),
-            Unit::TextStyleAtMost(id) => text_style_size(id, root),
         }
     }
 
@@ -213,13 +219,10 @@ pub fn text_style_leading(
 
 /// The size of text style `id` at `root` in the process's metric column.
 /// The schema's ramp interpolates between its body sizes and scales the
-/// nearest row outside them (LLP 1115 D3). Material scales its sp size by
-/// the root over 16 (LLP 1115.001 D4).
+/// nearest row outside them (LLP 1115 D3). Without device measurements
+/// Material scales its sp size by the root over 16 (LLP 1115.001 D4).
 pub fn text_style_size(id: u8, root: f32) -> f32 {
     use crate::style::metrics::{column, Column};
-    // shortcut: Android scales sp non-linearly above a font scale of 1 since
-    // Android 14; this scales linearly, as the root does, until the host
-    // reports each style's size (LLP 1115.001 D4).
     crate::TEXT_STYLES
         .get(usize::from(id))
         .map_or(root, |style| match column() {

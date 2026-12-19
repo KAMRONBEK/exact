@@ -218,7 +218,14 @@ impl DrawnBadge {
             // fixed 36 dp avatar circle even at 2x accessibility font scale.
             let size = (badge.text_size * font_scale.clamp(1.0, 1.35)).min(badge.size * 0.62);
             let style = Type(size, size * 1.2, badge.text_weight, 0.0);
-            let p = directed_paragraph(engine, &badge.text, style, 1.0, None, badge.text_direction);
+            let p = directed_paragraph(
+                engine,
+                &badge.text,
+                style,
+                &1.0.into(),
+                None,
+                badge.text_direction,
+            );
             let at = (
                 label_x(&p, rect.0 + rect.2 / 2.0, 0.5),
                 rect.1 + (rect.3 - p.height) / 2.0,

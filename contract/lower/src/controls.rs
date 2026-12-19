@@ -176,6 +176,7 @@ pub(crate) fn control(
     branches: &ClassBranches<'_>,
 ) -> Result<Option<&'static str>, LowerError> {
     search_tab_words(tag, attrs)?;
+    file_input::check_photo_location(tag, attrs)?;
     // @ref LLP 1116.003 D7 — the Done button sits above a text field's pad.
     if let Some(a) = attrs.iter().find(|a| a.name == "keyboardDoneButton") {
         if tag != "input" || !crate::fields::is_text_input(attrs) {

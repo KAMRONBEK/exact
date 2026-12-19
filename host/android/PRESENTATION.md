@@ -170,7 +170,7 @@ Not built of D10:
   [Sheets](#sheets-and-route-motion-llp-1115001-d10-d12)), submenus as cascades (a row that opens another menu
   replaces the first), a menu or a dialog taller than the window (it is not scrolled), a raster image in a
   menu row.
-- Material's own type scaling above 100% (sizes are sp taken linearly), and the device's own face.
+- The device's own typeface.
 - An outside tap that dismisses an alert whose author wrote `closedby="any"`: lowering implies `any` for every
   `alertdialog` today, so the two cannot be told apart (LLP 1115.000 D13.4).
 - Hardware keys on the page forward printable characters, Enter and Backspace (keydown only, at the focused
@@ -410,11 +410,11 @@ is the Compose Material 3 library's `TopAppBar` and `NavigationBar` and their to
 at the pinned version: their numbers are the schema's `top-` and `nav-` rows (`reference/rows.json`), and the
 Material oracle compares each with Compose's.
 
-A destination tapped again while it is selected and its stack is at its root scrolls that route's content to
-its top, as iOS does (in one step: nothing animates it). Above its root the tap is the app's own. At the
-largest font scale (2.0) the label is twice as tall and the 80 dp still hold it; past that the bar would grow,
-as Compose's does. The bar shows on every route but a sheet's, which comes up over it and dims it with the
-page.
+Tapping the selected destination at its root scrolls the content to the top without animation. Above
+the root the app handles the tap. A sheet covers the bar and dims it with the page.
+
+At 200% on Android 14, the navigation label uses a 24 dp font on a 28 dp line. The bar stays 80 dp
+tall and grows if needed to fit a taller label.
 
 **What crosses.** One statement out, one call in.
 

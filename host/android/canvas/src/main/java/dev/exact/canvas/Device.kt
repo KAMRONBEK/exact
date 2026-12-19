@@ -20,7 +20,7 @@ internal data class Device(
     val fontScale: Float,
     /** Android scales sp nonlinearly from API 34. Keep the 16 sp root in dp separate from the setting. */
     val rootFontSize: Float,
-    /** Measured dp by whole sp up to Material's largest title. Null for a linear scale. */
+    /** Measured dp by whole sp through Material's largest line height (44 sp). Null for a linear scale. */
     val materialSp: List<Float>?,
     /** The first of the device's locales, a BCP 47 tag, and whether it is laid out right to left. */
     val locale: String,
@@ -84,7 +84,7 @@ internal data class Device(
             val tv = tv(config)
             val metrics = context.resources.displayMetrics
             fun dp(sp: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp.toFloat(), metrics) / metrics.density
-            val materialSp = if (Build.VERSION.SDK_INT >= 34 && config.fontScale > 1f) List(37, ::dp) else null
+            val materialSp = if (Build.VERSION.SDK_INT >= 34 && config.fontScale > 1f) List(45, ::dp) else null
             return Device(
                 night = config.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES,
                 fontScale = config.fontScale,

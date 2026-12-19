@@ -257,7 +257,7 @@ mod tests {
                 direction,
                 dark: false,
                 contrast: None,
-                font_scale,
+                font_scale: font_scale.into(),
                 bold_text: false,
                 window: (260., 500.),
                 room: 500.,

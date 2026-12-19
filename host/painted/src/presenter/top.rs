@@ -501,7 +501,6 @@ impl<D: DataSource> Presenter<D> {
     }
 
     fn surface_inputs(&self, node: ViewId) -> Inputs {
-        let scale = self.text_scale;
         let (window, margins) = self.surface_window();
         Inputs {
             direction: self
@@ -514,11 +513,7 @@ impl<D: DataSource> Presenter<D> {
             dark: self.dark_at(node),
             contrast: self.colors.contrast.palette,
             bold_text: self.host.kernel().bold_text_weights(0),
-            font_scale: if scale.is_finite() && scale > 0.0 {
-                scale
-            } else {
-                1.0
-            },
+            font_scale: self.surface_text_scale(),
             window,
             room: window.1 - margins.0 - margins.1,
         }

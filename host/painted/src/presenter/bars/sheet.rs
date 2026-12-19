@@ -36,7 +36,7 @@ impl<D: DataSource> Presenter<D> {
                 ..authored
             },
             dark,
-            font_scale: self.bar_font_scale(),
+            font_scale: self.surface_text_scale(),
             width,
             edge: 0.0,
             sides: ((safe[3] - margin).max(0.0), (safe[1] - margin).max(0.0)),

@@ -56,6 +56,7 @@ pub(crate) fn native_only_prop(id: u16) -> bool {
                 | PropId::TipDone
                 | PropId::DeliveryHold
                 | PropId::KeyboardDoneButton
+                | PropId::AndroidRequestPhotoLocation
         )
     )
 }

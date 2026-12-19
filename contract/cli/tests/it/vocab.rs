@@ -479,12 +479,11 @@ fn json_lists_everything_and_one_entry() {
     );
 }
 
-/// The listed contextual restrictions are the compiler's: every entry of
-/// `CONTEXTUAL` is refused on a tag outside its list, so a new entry needs a
-/// case here, and a restriction the compiler drops fails this test.
+/// Each entry in `CONTEXTUAL` needs a case on a tag that refuses it.
 #[test]
 fn contextual_attributes_are_refused_elsewhere() {
     let cases = [
+        ("android.requestPhotoLocation", "view", "true"),
         (
             "audiovisualBackgroundPlaybackPolicy",
             "view",
@@ -556,6 +555,7 @@ fn contextual_attributes_are_refused_elsewhere() {
         );
         let error = contract::compile(&source).unwrap_err();
         let id = match *name {
+            "android.requestPhotoLocation" => "lower-picker-location",
             "reachstart" | "reachend" => "lower-collection-edge",
             "visiblerangechange" => "lower-list-virtualized",
             "historyswipe" => "lower-navigate-root",

@@ -454,7 +454,7 @@ fn encode(id: u32, request: &Request, out: &mut Vec<i32>) {
         Request::Files(picker) => {
             out.extend([
                 picker.view as i32,
-                i32::from(picker.multiple),
+                i32::from(picker.multiple) | (i32::from(picker.request_photo_location) << 1),
                 picker.accept.len() as i32,
             ]);
             for mime in &picker.accept {

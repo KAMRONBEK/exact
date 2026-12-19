@@ -240,8 +240,8 @@ impl<D: DataSource> Presenter<D> {
     }
 
     /// The root font size `rem` lengths follow (LLP 1069.000 D3): 16, a
-    /// browser's `medium`, until the device's shell says its font scale
-    /// ([`Presenter::set_device`]: 16 times it) or an agent a size.
+    /// browser's `medium`, until the device reports its 16 sp in dp or
+    /// an agent sets a size.
     pub fn set_root_font_size(&mut self, px: f64) -> Option<String> {
         let error = self.host.set_root_font_size(px);
         if error.is_some() {

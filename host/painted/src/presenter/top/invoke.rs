@@ -489,6 +489,19 @@ impl<D: DataSource> Presenter<D> {
         true
     }
 
+    /// The current pointer's menu owner while a shell times a long press.
+    /// A move between its children keeps the hold. A new press can cancel
+    /// the contact even when it lands on the same owner.
+    pub fn hold_menu_target(&mut self, x: f32, y: f32) -> Option<NodeKey> {
+        if self.pointers.cancelled & self.pointer_kind.press_bit() != 0
+            || self.contact_has_gesture()
+        {
+            return None;
+        }
+        let (id, ..) = self.context_menu_owner(x, y)?;
+        Some(self.host.kernel().node(id)?.key)
+    }
+
     /// The node a long press at (`x`, `y`) would give to: its id, the
     /// context menu it names and whether it hears `contextmenu`. The
     /// Android reader asks it with the hit reply, so that a hosted view
@@ -499,6 +512,11 @@ impl<D: DataSource> Presenter<D> {
         x: f32,
         y: f32,
     ) -> Option<(ViewId, Option<String>, bool)> {
+        let (id, names, hears) = self.context_menu_owner(x, y)?;
+        Some((id, names.map(str::to_owned), hears))
+    }
+
+    fn context_menu_owner(&mut self, x: f32, y: f32) -> Option<(ViewId, Option<&str>, bool)> {
         if (!self.has_windows() && !self.neutral_alerts()) || self.shape_surface_open() {
             return None;
         }
@@ -517,7 +535,7 @@ impl<D: DataSource> Presenter<D> {
                 .handlers_of(node.id)
                 .contains(&EventKind::Contextmenu);
             if names.is_some() || hears {
-                return Some((node.id, names.map(str::to_string), hears));
+                return Some((node.id, names, hears));
             }
             at = node.parent;
         }
