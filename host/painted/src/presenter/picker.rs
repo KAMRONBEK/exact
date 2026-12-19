@@ -110,39 +110,33 @@ impl<D: DataSource> Presenter<D> {
             return;
         }
         if self.requests.file_dialogs {
-            self.import_dialog(id);
+            if let Some(input) = self.host.runner().picker(id) {
+                let picker = exact_runner::file_pickers::Picker {
+                    kind: exact_runner::file_pickers::Kind::Open,
+                    id: id.into(),
+                    multiple: input.multiple,
+                    suggested_name: String::new(),
+                    start_in: None,
+                };
+                self.queue_file_dialog(
+                    file_dialog::FileDialog {
+                        command: "picker",
+                        picker,
+                        types: file_dialog::accept_types(&input.accept),
+                    },
+                    input.view,
+                    file_dialog::Route::Import,
+                );
+            } else {
+                self.host
+                    .log(format!("picker: refused: no file input with id {id:?}"));
+            }
             return;
         }
         self.host.log("picker: refused: unavailable");
         self.not_carried("showPicker", "unavailable");
         if let Some(view) = self.host.runner().picker(id).map(|p| p.view) {
             self.deliver_picker(view, Event::Cancel);
-        }
-    }
-
-    /// A file input's open dialog, for a host that shows its own (Windows),
-    /// with `accept` as its file types.
-    pub(super) fn import_dialog(&mut self, id: &str) {
-        if let Some(input) = self.host.runner().picker(id) {
-            let picker = exact_runner::file_pickers::Picker {
-                kind: exact_runner::file_pickers::Kind::Open,
-                id: id.into(),
-                multiple: input.multiple,
-                suggested_name: String::new(),
-                start_in: None,
-            };
-            self.queue_file_dialog(
-                file_dialog::FileDialog {
-                    command: "picker",
-                    picker,
-                    types: file_dialog::accept_types(&input.accept),
-                },
-                input.view,
-                file_dialog::Route::Import,
-            );
-        } else {
-            self.host
-                .log(format!("picker: refused: no file input with id {id:?}"));
         }
     }
 

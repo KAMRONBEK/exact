@@ -11,14 +11,13 @@ pub struct FileDialog {
     pub command: &'static str,
     /// The dialog's kind, suggested name, selection mode and starting folder.
     pub picker: Picker,
-    /// The file types the dialog offers, one filter each; none offers every
-    /// file.
+    /// The types requested by the file input or document picker.
+    /// An empty list offers every file.
     pub types: Vec<FileType>,
 }
 
-/// A file type the manifest declares in `file_handlers`, as the binary's
-/// compatibility record carries it. A document picker offers one filter per
-/// type, labelled with the handler's `name` (LLP 1069.010 D2).
+/// One `accept` token or a manifest `file_handlers` entry. A document picker
+/// labels each entry with the handler's `name` (LLP 1069.010 D2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileType {
     /// The handler's `name`, when it has one.
@@ -29,32 +28,28 @@ pub struct FileType {
     pub mimes: Vec<String>,
 }
 
-/// The file types a file input's `accept` names, one per token in order
-/// (its tokens trimmed and lowercased, `exact_runner::PickerRequest`): an
-/// extension as a suffix, a MIME type, `image/*` included, as itself. With
-/// no token, or `*/*` among them, there are none and the dialog offers every
-/// file, as the Mac's panel does. A token that is neither is skipped
-/// (<https://html.spec.whatwg.org/multipage/input.html#attr-input-accept>).
+/// The runner trims and lowercases [`accept`](https://html.spec.whatwg.org/multipage/input.html#attr-input-accept)
+/// tokens. Keep their order unless `*/*` makes the whole list unrestricted.
 pub fn accept_types(accept: &[String]) -> Vec<FileType> {
     if accept.iter().any(|t| t == "*/*") {
         return Vec::new();
     }
-    let usable = |t: &str| !t.contains(['*', '?', ';', '\\', '/', '"', '<', '>', '|', ':']);
+    let mime_part = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'+-.^_`|~".contains(&b))
+    };
     accept
         .iter()
         .filter_map(|token| {
-            let (suffixes, mimes) = match token.split_once('/') {
-                _ if token.len() > 1 && token.starts_with('.') && usable(token) => {
-                    (vec![token.clone()], Vec::new())
+            let (suffixes, mimes) = if canonical_suffix(token) {
+                (vec![token.clone()], Vec::new())
+            } else {
+                let (kind, sub) = token.split_once('/')?;
+                if !mime_part(kind) || !(sub == "*" || mime_part(sub)) {
+                    return None;
                 }
-                Some((kind, sub))
-                    if !kind.is_empty()
-                        && usable(kind)
-                        && (sub == "*" || (!sub.is_empty() && usable(sub))) =>
-                {
-                    (Vec::new(), vec![token.clone()])
-                }
-                _ => return None,
+                (Vec::new(), vec![token.clone()])
             };
             Some(FileType {
                 name: None,

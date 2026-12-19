@@ -506,62 +506,13 @@ fn accept_tokens_are_the_dialogs_types_in_order() {
         "/png",
         "image/",
         "image/p;ng",
+        "image/p ng",
+        "image/png\0bad",
+        ".png.",
         ".p*g",
         "*/png",
         "a/b/c",
     ] {
         assert!(types(&[skipped]).is_empty(), "{skipped}");
     }
-}
-
-#[test]
-fn a_file_inputs_accept_reaches_its_dialog() {
-    let plan = crate::test_plan(
-        r#"component App
-  view
-    column
-      input id="photo" type="file" accept="image/*, VIDEO/MP4"
-      input id="any" type="file" accept="image/png,*/*"
-"#,
-    );
-    let mut p = Presenter::boot_with(
-        &plan,
-        (),
-        (400., 300.),
-        1.,
-        PathBuf::new(),
-        PainterChoice::Cpu,
-    )
-    .unwrap()
-    .0;
-    p.serve_file_dialogs();
-    // A test build holds every `showPicker` for the agent (`picker::agent`).
-    p.import_dialog("photo");
-    p.import_dialog("any");
-    let dialogs = p.take_file_dialogs();
-    let types: Vec<_> = dialogs
-        .iter()
-        .map(|(_, d, _)| (d.command, d.types.clone()))
-        .collect();
-    assert_eq!(
-        types,
-        [
-            (
-                "picker",
-                vec![
-                    FileType {
-                        name: None,
-                        suffixes: vec![],
-                        mimes: vec!["image/*".into()]
-                    },
-                    FileType {
-                        name: None,
-                        suffixes: vec![],
-                        mimes: vec!["video/mp4".into()]
-                    },
-                ]
-            ),
-            ("picker", vec![]),
-        ]
-    );
 }

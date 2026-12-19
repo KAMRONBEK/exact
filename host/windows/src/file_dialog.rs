@@ -8,7 +8,7 @@ pub(super) use os::Dialogs;
 
 use exact_painted::presenter::file_dialog::{FileDialog, FileType, Outcome, StartFolder};
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::VecDeque,
 };
 
@@ -87,12 +87,26 @@ impl Filter {
     }
 }
 
-/// The dialog's file types: one per declared type, in the manifest's order
-/// and nothing beside them, as the other hosts' pickers offer only the
-/// declared types. A type declared by MIME alone matches the extensions
-/// Windows registers for that MIME type (`extensions`: one for a type, each
-/// of its kind's for `image/*`); a type with neither is left out, and its
-/// MIME types are added to `unmatched`.
+fn wildcard_extensions(
+    kind: &str,
+    types: &[String],
+    extension: impl Fn(&str) -> Option<String>,
+) -> Vec<String> {
+    let mut extensions: Vec<String> = types
+        .iter()
+        .filter(|t| {
+            t.split_once('/')
+                .is_some_and(|(family, sub)| family.eq_ignore_ascii_case(kind) && !sub.is_empty())
+        })
+        .filter_map(|t| extension(t))
+        .collect();
+    extensions.sort();
+    extensions.dedup();
+    extensions
+}
+
+/// Preserve the order of the requested types. Resolve MIME types only for
+/// entries without explicit suffixes. Report entries that have no mapping.
 fn filters(
     types: &[FileType],
     extensions: impl Fn(&str) -> Vec<String>,
@@ -102,7 +116,7 @@ fn filters(
         .iter()
         .filter_map(|t| {
             let suffixes = if t.suffixes.is_empty() {
-                t.mimes.iter().flat_map(|mime| extensions(mime)).collect()
+                t.mimes.iter().flat_map(&extensions).collect()
             } else {
                 t.suffixes.clone()
             };
@@ -126,20 +140,26 @@ fn filters(
         .collect()
 }
 
-/// The filters a dialog shows, or why it cannot show: `filters` and the
-/// MIME types `unmatched` left out. A document picker offering none of its
-/// declared types is refused, as it would offer every file. A file input's
-/// `accept` is a hint (HTML): with none of its types matched, the dialog
-/// offers every file, and with several, a first filter offers them all
-/// together, as Windows' own pickers start on every type they open, unless
-/// one of them already does.
+/// A file input's `accept` is a hint. Start on all matching patterns
+/// together, or every file if none match. A document picker must keep
+/// its declared types separate and refuse if it cannot offer any of them.
 fn offered(
     request: &FileDialog,
-    mut filters: Vec<Filter>,
-    unmatched: &[String],
+    extension: impl Fn(&str) -> Option<String>,
+    content_types: impl Fn() -> Vec<String>,
     lines: &mut Vec<String>,
 ) -> Result<Vec<Filter>, String> {
     let input = request.command == "picker";
+    // Enumerate the registry only for wildcards and at most once per dialog.
+    let registered = OnceCell::new();
+    let extensions = |mime: &str| match mime.strip_suffix("/*") {
+        Some(kind) if input => {
+            wildcard_extensions(kind, registered.get_or_init(&content_types), &extension)
+        }
+        _ => extension(mime).into_iter().collect(),
+    };
+    let mut unmatched = Vec::new();
+    let mut filters = filters(&request.types, extensions, &mut unmatched);
     if !unmatched.is_empty() {
         if filters.is_empty() && !input {
             return Err(format!(
@@ -147,9 +167,10 @@ fn offered(
                 unmatched.join(", ")
             ));
         }
-        let offers = match filters.is_empty() {
-            true => "the dialog offers every file",
-            false => "the dialog cannot offer it",
+        let offers = if filters.is_empty() {
+            "the dialog offers every file"
+        } else {
+            "the dialog cannot offer it"
         };
         lines.push(format!(
             "{}: types: Windows registers no extension for {}, so {offers}",
@@ -157,14 +178,22 @@ fn offered(
             unmatched.join(", ")
         ));
     }
-    let mut patterns: Vec<String> = Vec::new();
+    if !input || filters.len() < 2 {
+        return Ok(filters);
+    }
+    let mut patterns = Vec::new();
     for pattern in filters.iter().flat_map(|f| &f.patterns) {
         if !patterns.contains(pattern) {
             patterns.push(pattern.clone());
         }
     }
-    // A type that already holds every pattern (`image/*` beside `.heic`) is the whole list.
-    if input && filters.len() > 1 && filters.iter().all(|f| f.patterns.len() < patterns.len()) {
+    // For `image/png,image/*` reuse the wildcard as the first filter.
+    if let Some(index) = filters
+        .iter()
+        .position(|f| f.patterns.len() == patterns.len())
+    {
+        filters[..=index].rotate_right(1);
+    } else {
         let label = patterns.join(";");
         filters.insert(0, Filter { label, patterns });
     }
@@ -374,33 +403,82 @@ mod tests {
     }
 
     #[test]
+    fn wildcards_skip_unrelated_registry_keys_and_merge_aliases() {
+        let types = [
+            "otheré",
+            "image/",
+            "video/mp4",
+            "Image/PNG",
+            "image/jpeg",
+            "image/pjpeg",
+        ]
+        .map(String::from);
+        let extensions = wildcard_extensions("image", &types, |mime| match mime {
+            "Image/PNG" => Some(".png".into()),
+            "image/jpeg" | "image/pjpeg" => Some(".jpg".into()),
+            _ => panic!("unexpected lookup for {mime}"),
+        });
+        assert_eq!(extensions, [".jpg", ".png"]);
+    }
+
+    #[test]
     fn a_file_inputs_accept_offers_its_types_together_first() {
+        use exact_painted::presenter::file_dialog::accept_types;
         use exact_runner::file_pickers::Picker;
-        let dialog = |command| FileDialog {
-            command,
-            picker: Picker {
-                kind: Kind::Open,
-                id: "photo".into(),
-                multiple: false,
-                suggested_name: String::new(),
-                start_in: None,
-            },
-            types: Vec::new(),
+        let lookups = Cell::new(0);
+        let registered = || {
+            lookups.set(lookups.get() + 1);
+            Vec::from(["image/jpeg", "video/mp4", "image/png", "image/gif"].map(String::from))
         };
-        let accept = exact_painted::presenter::file_dialog::accept_types(&[
-            "image/*".into(),
-            ".heic".into(),
-            "image/png".into(),
-            "application/x-unregistered".into(),
-        ]);
-        let extensions = |mime: &str| match mime {
-            "image/*" => vec![".gif".to_owned(), ".jpg".to_owned(), ".png".to_owned()],
-            "image/png" => vec![".png".to_owned()],
-            _ => Vec::new(),
+        let extension = |mime: &str| match mime {
+            "image/gif" => Some(".gif".into()),
+            "image/jpeg" => Some(".jpg".into()),
+            "image/png" => Some(".png".into()),
+            "video/mp4" => Some(".mp4".into()),
+            _ => None,
         };
-        let (mut unmatched, mut lines) = (Vec::new(), Vec::new());
-        let each = filters(&accept, extensions, &mut unmatched);
-        let shown = offered(&dialog("picker"), each, &unmatched, &mut lines).unwrap();
+        let show = |command, tokens: &[&str], lines: &mut Vec<String>| {
+            let request = FileDialog {
+                command,
+                picker: Picker {
+                    kind: Kind::Open,
+                    id: "photo".into(),
+                    multiple: false,
+                    suggested_name: String::new(),
+                    start_in: None,
+                },
+                types: accept_types(&tokens.iter().map(|t| t.to_string()).collect::<Vec<_>>()),
+            };
+            offered(&request, extension, registered, lines)
+        };
+        let mut lines = Vec::new();
+        let input = |types: &[&str]| {
+            show("picker", types, &mut Vec::new())
+                .unwrap()
+                .into_iter()
+                .map(|f| f.spec())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(input(&[".heic"]), ["*.heic"]);
+        assert_eq!(input(&["image/png"]), ["*.png"]);
+        assert!(input(&["image/*", "*/*"]).is_empty());
+        assert_eq!(lookups.get(), 0);
+        assert_eq!(
+            input(&["image/*", "video/*"]),
+            ["*.gif;*.jpg;*.png;*.mp4", "*.gif;*.jpg;*.png", "*.mp4"]
+        );
+        assert_eq!(lookups.get(), 1);
+        for order in [["image/*", "image/png"], ["image/png", "image/*"]] {
+            assert_eq!(input(&order), ["*.gif;*.jpg;*.png", "*.png"]);
+        }
+
+        let unknown = "application/x-unregistered";
+        let shown = show(
+            "picker",
+            &["image/*", ".heic", "image/png", unknown],
+            &mut lines,
+        )
+        .unwrap();
         let labels: Vec<_> = shown.iter().map(|f| f.label.as_str()).collect();
         assert_eq!(
             labels,
@@ -408,53 +486,26 @@ mod tests {
                 "*.gif;*.jpg;*.png;*.heic",
                 "*.gif;*.jpg;*.png",
                 "*.heic",
-                "*.png"
+                "*.png",
             ]
         );
         assert_eq!(
             lines,
             ["picker: types: Windows registers no extension for application/x-unregistered, so the dialog cannot offer it"]
         );
-
-        // One type is its own filter, as is one that holds the others';
-        // none matched offers every file.
-        let one = filters(&accept[1..2], extensions, &mut Vec::new());
-        let shown = offered(&dialog("picker"), one, &[], &mut Vec::new()).unwrap();
-        assert_eq!(shown.len(), 1);
-        let covered = filters(
-            &[accept[0].clone(), accept[2].clone()],
-            extensions,
-            &mut Vec::new(),
-        );
-        let shown = offered(&dialog("picker"), covered, &[], &mut Vec::new()).unwrap();
-        assert_eq!(shown.len(), 2, "image/* already offers *.png");
         lines.clear();
-        let unmatched = ["application/x-unregistered".to_owned()];
-        assert!(
-            offered(&dialog("picker"), Vec::new(), &unmatched, &mut lines)
-                .unwrap()
-                .is_empty()
-        );
+        assert!(show("picker", &[unknown], &mut lines).unwrap().is_empty());
         assert!(
             lines[0].ends_with("so the dialog offers every file"),
             "{lines:?}"
         );
 
-        // A document picker keeps its declared types apart, and refuses to
-        // offer every file in their place.
-        let each = filters(&accept, extensions, &mut Vec::new());
+        let documents = show("showOpenFilePicker", &[".heic", "image/png"], &mut lines).unwrap();
         assert_eq!(
-            offered(&dialog("showOpenFilePicker"), each, &[], &mut Vec::new())
-                .unwrap()
-                .len(),
-            3
+            documents.iter().map(Filter::spec).collect::<Vec<_>>(),
+            ["*.heic", "*.png"]
         );
-        let refused = offered(
-            &dialog("showOpenFilePicker"),
-            Vec::new(),
-            &unmatched,
-            &mut Vec::new(),
-        );
+        let refused = show("showOpenFilePicker", &[unknown], &mut lines);
         assert!(refused
             .unwrap_err()
             .contains("the only types the app declares"));
