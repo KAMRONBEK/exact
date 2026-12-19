@@ -35,6 +35,13 @@ test('Package.swift defines EXACT_INSPECT and EXACT_AGENT only for explicit deve
     else env.EXACT_UPDATE_TRUST = trust;
     const out = appleSpawnSync('swift', ['package', 'dump-package'], { cwd: resolve(root, 'host/apple'), env, encoding: 'utf8' });
     expect(out.status).toBe(0);
+    const { targets } = JSON.parse(out.stdout);
+    const kit = targets.find((t) => t.name === 'ExactKit');
+    expect(kit.exclude.includes('IOS/AgentFlatIOS.swift')).toBe(trust !== 'development');
+    for (const name of ['ExactKit', 'ExactNativeViews']) {
+      const { settings } = targets.find((t) => t.name === name);
+      expect(JSON.stringify(settings).includes('"EXACT_AGENT"')).toBe(trust === 'development');
+    }
     return { inspect: out.stdout.includes('"EXACT_INSPECT"'), agent: out.stdout.includes('"EXACT_AGENT"') };
   };
   expect(defines('development')).toEqual({ inspect: true, agent: true });
@@ -130,7 +137,7 @@ test('shipped code reads no undocumented defaults key, notification, layer key o
 // and compared on a later line, or spelled another way, is beyond it.
 const notShipped = /^host\/apple\/(tests|testhost|feel|fixtures)\/|^host\/apple\/touches\.swift$/;
 const agentFiles = new Set([...readFileSync(resolve(root, 'host/apple/Package.swift'), 'utf8')
-  .match(/let agentSources = [^[]*\[([\s\S]*?)\] : \[\]/)[1].matchAll(/"([^"]+)"/g)].map((m) => `host/apple/Sources/ExactKit/${m[1]}`));
+  .match(/let agentSources = [^\n]*?\[\] : \[([^\]]*)\]/)[1].matchAll(/"([^"]+)"/g)].map((m) => `host/apple/Sources/ExactKit/${m[1]}`));
 const development = ['EXACT_INSPECT', 'EXACT_AGENT'];
 const shippedLines = () => swiftFiles(resolve(root, 'host/apple')).map((file) => file.slice(root.length + 1))
   .filter((path) => !notShipped.test(path) && !agentFiles.has(path))
@@ -165,6 +172,11 @@ test('shipped code names no private class', () => {
   const lines = shippedLines();
   expect(lines.some(({ at }) => at.startsWith('host/apple/videoarm/'))).toBe(true);
   expect(lines.filter(({ code }) => namesAClass(code)).map(({ at, code }) => `${at}: ${code.trim()}`)).toEqual([]);
+});
+
+test('production excludes the UIKit agent’s native text entry points and touch checks', () => {
+  const agentText = /\b(acceptsAgentTouches|acceptsNativeText|typeText)\b/;
+  expect(shippedLines().filter(({ code }) => agentText.test(code)).map(({ at }) => at)).toEqual([]);
 });
 
 // Shipped Objective-C and C headers under host/apple/ and packages/*/apple/ (LLP 1156.008.001 A3)

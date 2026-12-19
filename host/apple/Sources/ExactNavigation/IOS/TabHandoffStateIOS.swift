@@ -3,6 +3,31 @@
 import UIKit
 import ExactKit
 
+struct TabAppearance: Equatable {
+    enum Phase { case appearing, disappearing }
+    private var generation: UInt64 = 0
+    fileprivate(set) var phase: Phase?
+
+    mutating func begin(_ phase: Phase) {
+        generation &+= 1
+        self.phase = phase
+    }
+}
+
+@MainActor protocol TabAppearanceOwner: UIViewController {
+    var tabAppearance: TabAppearance { get set }
+    var host: NavigationHost? { get }
+}
+
+extension TabAppearanceOwner {
+    func finishTabAppearance(_ phase: TabAppearance.Phase, started: TabAppearance) {
+        // Ending a child's transition can synchronously start the owner's next one.
+        guard tabAppearance == started, started.phase == phase else { return }
+        tabAppearance.phase = nil
+        host?.finishTabAppearance(self)
+    }
+}
+
 /// Record of a stack controller temporarily replaced because a retained `UITab` kept
 /// `UIViewController.tab != nil` across a `tabContainer` offer.
 struct ReplacedPinnedStack {
@@ -26,6 +51,8 @@ struct TabHandoffState {
     var replayPending = false
     var asking = false
     var generation: UInt64 = 0
+    /// The owner awaiting a launch offer, even if a modal outlasts activation.
+    var activatingOwnerTerm: Int?
     var pendingAppContainer = false
     var suppressingSelection = false
     weak var detachingOwner: UIViewController?
@@ -641,6 +668,32 @@ extension NavigationHost {
         for entry in replaced {
             retireUnpinnedOriginal(entry)
         }
+    }
+
+    func noteTabActivation(_ natives: any NativeModuleHosting) {
+        if !tabContainerAsked, natives.hasTabContainerHatch, natives.tabContainerActivating {
+            tabHandoff.activatingOwnerTerm = tabOwnerTerm
+        }
+    }
+
+    // Moving a stack during UIKit appearance can lose the next push's safe area.
+    // Direct offers stay synchronous unless this owner already has a cold offer pending.
+    var tabAppearancePending: Bool {
+        guard tabHandoff.activatingOwnerTerm == tabOwnerTerm else { return false }
+        return (tabOwner as? any TabAppearanceOwner)?.tabAppearance.phase != nil
+    }
+
+    func finishTabAppearance(_ owner: UIViewController) {
+        if tabOwner === owner, tabHandoff.activatingOwnerTerm == tabOwnerTerm { syncNextTurn() }
+    }
+
+    func offerMountedTabs(_ tabs: NavigationTabs, selected: Int) -> UIViewController? {
+        // Unpinning a retained UITab or releasing its clearance can start another appearance.
+        // A deferred offer uses the same stack restoration as a decline, but remains pending.
+        guard !tabAppearancePending else { return nil }
+        tabContainerAsked = true
+        tabHandoff.activatingOwnerTerm = nil
+        return askTabContainer(tabs, selected: selected)
     }
 
     /// At a cold launch the module connects after first pixel: Exact's tab

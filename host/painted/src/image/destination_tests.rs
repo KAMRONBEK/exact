@@ -207,10 +207,13 @@ fn a_failed_replacement_while_hidden_clears_a_drawn_or_header_natural_size() {
 fn an_async_replacement_that_fails_clears_old_pixels_and_natural_size() {
     let mut k = hidden("good");
     show(&mut k, Display::Block);
-    let mut images = Images::with_assets(assets(|name| {
+    let (release, gate) = std::sync::mpsc::channel();
+    let gate = std::sync::Mutex::new(gate);
+    let mut images = Images::with_assets(assets(move |name| {
         if name == "good" {
             encoded(18, 12)
         } else {
+            let _ = gate.lock().unwrap().recv();
             b"not a png".to_vec().into()
         }
     }));
@@ -221,6 +224,20 @@ fn an_async_replacement_that_fails_clears_old_pixels_and_natural_size() {
 
     k.apply(0, k.epoch() + 1, &[source(2, "broken")]).unwrap();
     let mut reports = images.sync(&k, &[2]);
+    // Let the worker finish between the poll and the pending check.
+    release.send(()).unwrap();
+    let source = images.views[&2].source_id.as_ref().unwrap();
+    let deadline = Instant::now() + SETTLED;
+    loop {
+        let seen = images.revision();
+        if matches!(source.prepared_if_live(), Some(Prepared::Failed(_))) {
+            break;
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        assert!(!left.is_zero(), "header failure timed out");
+        images.pause_wait(seen, left);
+    }
+    assert!(images.pending());
     reports.extend(images.wait(SETTLED));
     assert_eq!(reports, [(2, None)]);
     assert!(!images.bitmaps.contains_key(&2));

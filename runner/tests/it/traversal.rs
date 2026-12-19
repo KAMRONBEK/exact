@@ -250,11 +250,9 @@ fn a_push_over_a_replace_names_the_shown_visits_whole_location() {
     assert_eq!((second_a.top, second_a.scroll), (5, false));
 }
 
-/// On the web, `go` outside a traversal follows without popping to a visit beneath, decided from
-/// `BootPlatform::host` before first settlement with no side effect from `set_module_target`, while
-/// owned and unowned traversals and `back(nav)` keep their return rules (LLP 1038 §3, LLP 1115.000 D4.3).
 #[test]
-fn on_the_web_go_follows_unless_answering_a_traversal_and_decides_at_boot() {
+fn go_returns_to_the_nearest_visit_on_every_host_and_web_links_keep_their_history() {
+    use exact_runner::page::Platform;
     let plan = contract::compile(
         r#"routes nav
   tab home "/"
@@ -275,7 +273,7 @@ component App
 "#,
     )
     .unwrap();
-    let boot_on = |platform: exact_runner::page::Platform, loc: &str| {
+    let boot_on = |platform: Platform, loc: &str| {
         platform.boot(|| {
             Runner::boot(
                 plan.clone(),
@@ -288,46 +286,31 @@ component App
         })
     };
     let urls = |r: &Runner<Data>| -> Vec<String> {
-        let Some(Value::Record(router)) = r.slot("nav") else {
-            panic!("missing nav");
-        };
-        let tab_name = router[0].as_str().unwrap();
-        let Value::List(tabs) = &router[1] else {
-            panic!("tabs");
-        };
-        tabs.iter()
-            .find_map(|t| {
-                let Value::Record(t) = t else { return None };
-                if t[0].as_str()? != tab_name {
-                    return None;
-                }
-                let Value::List(stack) = &t[1] else {
-                    return None;
-                };
-                Some(
-                    stack
-                        .iter()
-                        .map(|e| match e {
-                            Value::Record(f) => f[2].as_str().unwrap().to_owned(),
-                            _ => panic!("entry"),
-                        })
-                        .collect(),
-                )
-            })
-            .unwrap()
-    };
-    let tab_of = |r: &Runner<Data>| -> String {
-        let Some(Value::Record(router)) = r.slot("nav") else {
-            panic!("missing nav");
-        };
-        router[0].as_str().unwrap().to_owned()
+        exact_route::stack(&r.carry().router.unwrap().1)
+            .iter()
+            .map(|entry| entry.url.clone())
+            .collect()
     };
 
-    // Boot-time expression evaluates `go` under web policy BEFORE first settlement.
-    let mut r = boot_on(exact_runner::page::Platform::Web, "/t/1/details");
-    assert_eq!(r.slot("probe"), Some(&Value::Number(4.0)));
-    // A link or action `go` to a visit beneath adds a fresh visit instead of popping.
-    r.act("follow", vec![Value::str("/")]).unwrap();
+    for platform in [
+        Platform::Web,
+        Platform::Ios,
+        Platform::Android,
+        Platform::Macos,
+    ] {
+        let mut r = boot_on(platform, "/t/1/details");
+        assert_eq!(r.slot("probe"), Some(&Value::Number(1.0)));
+        let original = ids(&r);
+        r.set_module_target("web");
+        r.act("follow", vec![Value::str("/t/1")]).unwrap();
+        assert_eq!(ids(&r), original[..2]);
+        r.act("follow", vec![Value::str("/")]).unwrap();
+        assert_eq!(ids(&r), original[..1]);
+    }
+
+    // A browser link without an authored handler adds a visit even at a repeated URL.
+    let mut r = boot_on(Platform::Web, "/t/1/details");
+    assert!(r.host_go("/", None).unwrap().is_some());
     assert!(r.host_go("/t/1", None).unwrap().is_some());
     assert_eq!(urls(&r), ["/", "/t/1", "/t/1/details", "/", "/t/1"]);
     // The top's own location adds nothing, and another tab's top is selected.
@@ -335,11 +318,11 @@ component App
     r.act("follow", vec![Value::str("/t/1")]).unwrap();
     assert!(r.take_router_change().is_none());
     r.act("follow", vec![Value::str("/search")]).unwrap();
-    assert_eq!((tab_of(&r).as_str(), urls(&r).len()), ("search", 1));
+    assert_eq!(urls(&r), ["/search"]);
+    assert_eq!(r.carry().router.unwrap().1.tab, "search");
     r.act("pick", vec![Value::str("home")]).unwrap();
-    // Changing module target never overrides the boot-time web routing policy.
     r.set_module_target("macos");
-    r.act("follow", vec![Value::str("/t/1/details")]).unwrap();
+    assert!(r.host_go("/t/1/details", None).unwrap().is_some());
     assert_eq!(
         urls(&r),
         ["/", "/t/1", "/t/1/details", "/", "/t/1", "/t/1/details"]
@@ -386,12 +369,13 @@ component App
     r.act("pop", vec![]).unwrap();
     assert_eq!(urls(&r), ["/"]);
 
-    // Native hosts keep `go`'s URL pop at boot and afterward, unaffected by `set_module_target("web")`.
-    let mut native = boot_on(exact_runner::page::Platform::Macos, "/t/1/details");
-    assert_eq!(native.slot("probe"), Some(&Value::Number(1.0)));
-    native.set_module_target("web");
-    native.act("follow", vec![Value::str("/t/1")]).unwrap();
-    assert_eq!(urls(&native), ["/", "/t/1"]);
+    // The nearest match wins even when two visits have the same URL.
+    for url in ["/t/1", "/t/1/details", "/t/1", "/t/2"] {
+        r.host_go(url, None).unwrap();
+    }
+    let before = ids(&r);
+    r.act("follow", vec![Value::str("/t/1")]).unwrap();
+    assert_eq!(ids(&r), before[..4]);
 }
 
 #[test]

@@ -8,9 +8,9 @@ import ExactKit
 /// own handling first, then the app's delegate, which is asked first for a
 /// transition's animator and receives straight anything Exact does not
 /// implement (LLP 1075.003 §3.5). Each call goes to the app's delegate it
-/// came to, even when Exact's handling retires the stack. A pop UIKit
-/// commits reaches the router at Exact's `willShow`, before the app's; a
-/// swipe, in its coordinator's completion, after both have heard `didShow`
+/// came to, even when Exact's handling retires the stack. A noninteractive
+/// pop reaches the router at Exact's `willShow`, before the app's. A zoom
+/// swipe can reach it as the interaction commits, before `didShow`
 /// (LLP 1035.001 D1, D2).
 final class NavigationDelegateProxy: ForwardingDelegate, UINavigationControllerDelegate {
     private weak var hostRef: NavigationHost?

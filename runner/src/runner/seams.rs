@@ -112,8 +112,10 @@ impl<D: DataSource> ModuleLinks<D> {
         presence: bool,
         lists: bool,
     ) -> Self {
-        let modules =
-            plan.modules.is_empty() && plan.views.is_empty() && plan.module_events.is_empty();
+        let modules = plan.modules.is_empty()
+            && plan.views.is_empty()
+            && plan.module_events.is_empty()
+            && !crate::uses::hosts_guests(plan);
         ModuleLinks {
             source_answer: self.source_answer,
             unanswered_source: self.unanswered_source,
@@ -778,29 +780,15 @@ impl<D: DataSource> Runner<D> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{CallHow, DataError, DataSource, Runner, Value};
+    use crate::{CallHow, Runner, Value};
     use exact_kernel::Kernel;
-
-    struct Empty;
-
-    impl DataSource for Empty {
-        fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
-            Err(DataError::UnknownSource(source.into()))
-        }
-    }
 
     #[test]
     fn a_plan_with_no_tools_answers_a_door_and_the_agent_without_the_tool_seam() {
         let source = "component App\n  view\n    text \"hello\"\n";
         let plan = contract::compile(source).unwrap();
-        let mut r = Runner::boot(
-            plan,
-            Empty,
-            Kernel::with_monospace(),
-            Default::default(),
-            "/",
-        )
-        .unwrap();
+        let mut r =
+            Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
         assert_eq!(
             r.call_tool("save", "{}", CallHow::default()),
             Err("no tool `save`: this app declares none".into())
@@ -841,14 +829,8 @@ mod tests {
         );
         let plan = b.finish().unwrap();
         assert!(plan.modules.is_empty() && plan.views.is_empty());
-        let mut r = Runner::boot(
-            plan,
-            Empty,
-            Kernel::with_monospace(),
-            Default::default(),
-            "/",
-        )
-        .unwrap();
+        let mut r =
+            Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
         r.raise_module_event("bell", "chime", "[]", crate::CallOrigin::Device)
             .unwrap();
         let (_, error) = r.apply_announced();
@@ -862,14 +844,7 @@ mod tests {
     fn a_view_only_package_links_the_module_seam_and_a_plan_without_one_does_not() {
         let source = "component App\n  view\n    text \"hello\"\n";
         let boot = |plan| {
-            Runner::boot(
-                plan,
-                Empty,
-                Kernel::with_monospace(),
-                Default::default(),
-                "/",
-            )
-            .unwrap()
+            Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap()
         };
         let plain = boot(contract::compile(source).unwrap());
         assert!(plain.extensions_json().is_none());
@@ -887,14 +862,8 @@ mod tests {
         let source = "component App\n  state n = 0\n  tool bump writes \"Count up.\" = bump\n  action bump\n    n = n + 1\n  view\n    text \"x\"\n";
         let plan = contract::compile(source).unwrap();
         assert!(plan.modules.is_empty() && !plan.tools.is_empty());
-        let mut r = Runner::boot(
-            plan,
-            Empty,
-            Kernel::with_monospace(),
-            Default::default(),
-            "/",
-        )
-        .unwrap();
+        let mut r =
+            Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
         let state = r.declared_state();
         let intents = (state.iter())
             .find(|(name, _)| name == "intents")
@@ -924,14 +893,8 @@ mod tests {
         )
         .unwrap();
         plan.add_view("words", ("words", "@fixture/words"), false, &[], "{}");
-        let mut r = Runner::boot(
-            plan,
-            Empty,
-            Kernel::with_monospace(),
-            Default::default(),
-            "/",
-        )
-        .unwrap();
+        let mut r =
+            Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
         assert!(r.data_source_ready());
         r.hold_modules();
         let agent = CallHow {
@@ -956,14 +919,8 @@ mod tests {
     fn a_plan_with_no_presence_name_refuses_a_store_call_without_the_presence_seam() {
         let source = "component App\n  view\n    text \"hello\"\n";
         let plan = contract::compile(source).unwrap();
-        let mut r = Runner::boot(
-            plan,
-            Empty,
-            Kernel::with_monospace(),
-            Default::default(),
-            "/",
-        )
-        .unwrap();
+        let mut r =
+            Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
         let body = br#"{"presence":"unlock","name":"token","reason":"Sign in"}"#;
         let Some(crate::request::Dispatch::Run(crate::request::Work::Now(answer))) =
             r.presence_call(body, None)
@@ -996,14 +953,8 @@ mod tests {
 "#;
         let mut plan = contract::compile(source).unwrap();
         plan.add_control("quick_bump", Some(exact_plan::ToolsId(0)), "", "", "abc123");
-        let mut r = Runner::boot(
-            plan,
-            Empty,
-            Kernel::with_monospace(),
-            Default::default(),
-            "/",
-        )
-        .unwrap();
+        let mut r =
+            Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
         let compat = r#"{"inputs":{"keys":{"$serde_json::private::RawValue":{"public":"abc"}},"controls":[{"control":{"kind":"quick_bump"},"placement":{"surface":"tray","state":"placed"}}]}}"#;
         assert!(serde_json::from_str::<serde_json::Value>(compat).is_err());
         r.place_controls(compat);

@@ -975,7 +975,7 @@ test('the Back and Forward buttons swap directly without blank frames, restore s
   }
 }));
 
-registerDocsRouteTests({ visit, withPage, visitWithTools, headingInView, getOrigin: () => origin });
+registerDocsRouteTests({ visit, withPage, visitWithTools, headingInView, headTags, headBecomes, getOrigin: () => origin });
 
 test('Open in AI uses the public page or its repository source', () => withPage({}, async page => {
   await visit(page, '/docs/recipes/website');

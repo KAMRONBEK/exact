@@ -143,6 +143,33 @@ test('a deploy leaves out live worktrees and stages bridging links for an app wo
   expect(() => snapshotOf(app, { compiler }, pin)).toThrow('M  .claude/worktrees/.gitkeep');
 }, 60000);
 
+test('deploy captures app.contract.d.ts when the index or HEAD tracks it', () => {
+  const { root, compiler, git, write, commit } = bridgingHarness('tracked-types-');
+  const dir = join(root, 'app'), types = join(dir, 'app.contract.d.ts');
+  const app = { name: 'test', dir, workspace: dir, manifest: {} };
+  const capture = () => snapshotOf(app, { compiler }, root);
+  write(join(dir, 'app.contract'), 'app Test\n');
+  write(join(dir, '.gitignore'), '/app.contract.d.ts\n');
+  git(root, 'init', '-q');
+  commit(root);
+
+  const original = 'export type Id = string;\n';
+  write(types, original);
+  git(root, 'add', '--force', 'app/app.contract.d.ts');
+  expect(capture).toThrow('A  app/app.contract.d.ts');
+  commit(root);
+  const snapshot = capture();
+  try {
+    expect(snapshot.dirty).toBe(false);
+    write(types, 'export type Id = number;\n');
+    const captured = materializeSnapshot(snapshot, join(root, 'run'), app);
+    expect(readFileSync(join(captured.app.dir, 'app.contract.d.ts'), 'utf8')).toBe(original);
+  } finally { disposeSnapshot(snapshot); }
+  expect(capture).toThrow('M  app/app.contract.d.ts');
+  git(root, 'rm', '-q', '-f', 'app/app.contract.d.ts');
+  expect(capture).toThrow('D  app/app.contract.d.ts');
+}, 30000);
+
 test('deploy installs a member with its own lock when the enclosing workspace has no lock', () => {
   const { root, compiler, run, git, write, commit } = bridgingHarness('member-lock-');
   const workspace = join(root, 'workspace'), dir = join(workspace, 'apps/client'), exact = join(root, 'exact');

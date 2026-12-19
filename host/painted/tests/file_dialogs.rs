@@ -30,10 +30,16 @@ fn plan(start: &str) -> Vec<u8> {
     saveFile("result", text="saved bytes", suggestedName="export.txt", startIn=start)
   action import
     showPicker("attach")
+  action photo
+    showPicker("photo")
+  action any
+    showPicker("any")
   view
     column
       input id="result" display="none" change=changed cancel=cancelled
       input type="file" id="attach" display="none"
+      input type="file" id="photo" accept="image/*, VIDEO/MP4" multiple=true display="none"
+      input type="file" id="any" accept="image/png,*/*" display="none"
       button testId="open" press=open
         text "Open"
       button testId="directory" press=directory
@@ -44,6 +50,10 @@ fn plan(start: &str) -> Vec<u8> {
         text "Export"
       button testId="import" press=import
         text "Import"
+      button testId="photo" press=photo
+        text "Choose media"
+      button testId="any" press=any
+        text "Choose any file"
 "#,
         serde_json::to_string(start).unwrap()
     ))
@@ -86,6 +96,30 @@ fn take(p: &mut Presenter<()>) -> (u32, FileDialog) {
     assert!(p.take_file_dialogs().is_empty());
     let (id, dialog, _) = asks.remove(0);
     (id, dialog)
+}
+
+#[test]
+fn a_file_inputs_accept_reaches_its_dialog() {
+    use exact_painted::presenter::file_dialog::FileType;
+    let mut p = presenter("pictures");
+    p.serve_file_dialogs();
+    tap(&mut p, "photo");
+    let (id, request) = take(&mut p);
+    assert_eq!(request.command, "picker");
+    assert!(request.picker.multiple);
+    assert_eq!(
+        request.types,
+        ["image/*", "video/mp4"].map(|mime| FileType {
+            name: None,
+            suffixes: Vec::new(),
+            mimes: vec![mime.into()],
+        })
+    );
+    p.answer_file_dialog(id, Outcome::Cancelled);
+    tap(&mut p, "any");
+    let (_, request) = take(&mut p);
+    assert_eq!(request.command, "picker");
+    assert!(request.types.is_empty());
 }
 
 #[test]

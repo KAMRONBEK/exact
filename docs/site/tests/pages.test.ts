@@ -296,6 +296,30 @@ test('a page links no style sheet, which would block its first paint, and carrie
   expect(html).toContain('<style>:root { scrollbar-gutter: stable; }');
 });
 
+test('root serves exact.expo.dev OG tags while /docs and /docs/* serve Exact Documentation', async () => {
+  const titleOf = (html: string) => html.match(/<title[^>]*>([^<]*)<\/title>/)?.[1] ?? null;
+  const metaOf = (html: string, attr: string) => html.match(new RegExp(`<meta ${attr} content="([^"]*)"`))?.[1] ?? null;
+  const [rootHtml, docsHtml, startHtml] = await Promise.all(['/', '/docs', '/docs/start'].map(async path => (await fetch(`${origin}${path}`)).text()));
+  expect([
+    titleOf(rootHtml),
+    metaOf(rootHtml, 'property="og:site_name"'),
+    metaOf(rootHtml, 'property="og:title"'),
+    metaOf(rootHtml, 'name="twitter:title"'),
+  ]).toEqual(['Exact', 'exact.expo.dev', 'exact.expo.dev', 'exact.expo.dev']);
+  expect([
+    titleOf(docsHtml),
+    metaOf(docsHtml, 'property="og:site_name"'),
+    metaOf(docsHtml, 'property="og:title"'),
+    metaOf(docsHtml, 'name="twitter:title"'),
+  ]).toEqual([siteConfig.homeTitle, 'Exact Documentation', 'Exact Documentation', 'Exact Documentation']);
+  expect([
+    titleOf(startHtml),
+    metaOf(startHtml, 'property="og:site_name"'),
+    metaOf(startHtml, 'property="og:title"'),
+    metaOf(startHtml, 'name="twitter:title"'),
+  ]).toEqual(['Start here: building an app with Exact - Exact Docs', 'Exact Documentation', 'Start here: building an app with Exact', 'Start here: building an app with Exact']);
+});
+
 test("a root script and style sheet, named by their content, are cached for a year, and files under /assets/ get the host's default", async () => {
   const files: string[] = Object.values((await Bun.file(resolve(site, 'dist.pages/routes.json')).json()).files);
   const cacheControlOf = async (path: string) => (await fetch(`${origin}/${path}`, { method: 'HEAD' })).headers.get('Cache-Control');

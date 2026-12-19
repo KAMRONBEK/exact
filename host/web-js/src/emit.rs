@@ -255,7 +255,8 @@ pub fn emit_with_answers(
     let button_fills = commands::button_fills(plan, &parts);
     // A navigation root (an element with `navigationBack`) is projected
     // with a router or without one, as the web host projects every batch.
-    let roots = plan.router.is_some() || commands::has_prop(plan, PropId::NavigationBack);
+    let nav_roots = commands::has_prop(plan, PropId::NavigationBack);
+    let roots = plan.router.is_some() || nav_roots;
     // Page scrolling (document-scroll.js) links where the plan can have a page
     // scroller: a `scroll document`, or a root, whose projection offers a
     // route's scroller (LLP 1047.002 D1).
@@ -534,15 +535,19 @@ pub fn emit_with_answers(
         let language = em.uses.rt("language");
         let _ = write!(after, "{language}(s_{});", slot.0);
     }
-    // @ref LLP 1013.001 D2 — a route's own entrance or exit plays through
-    // shared.js, which loads with the presence piece after first paint: a
-    // plan with one links it and asks at boot, since the route that declares
-    // it is seldom mounted then, and its first push would otherwise cut.
-    // `startViewTransition()` plays through shared.js too, so an action that
-    // names it does the same.
-    if em.route_parts || commands.iter().any(|c| c == "startViewTransition") {
-        let (shared, load) = (em.uses.rt("useShared"), em.uses.rt("pr"));
-        let _ = write!(after, "{shared}();{load}();");
+    // LLP 1013.001 D2 and 1013.004 D1. A route can first mount on push, so
+    // request shared.js after paint even if no mounted style requests it.
+    // presence_bindings already links it for plans with shared elements.
+    if em.route_parts
+        || (em.shared.has_any && nav_roots)
+        || commands.iter().any(|c| c == "startViewTransition")
+    {
+        if !em.shared.has_any {
+            let shared = em.uses.rt("useShared");
+            let _ = write!(after, "{shared}();");
+        }
+        let load = em.uses.rt("pr");
+        let _ = write!(after, "{load}();");
     }
     if let Some(slot) = plan.router {
         let router = em.uses.rt("router");

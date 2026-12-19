@@ -22,7 +22,12 @@ val testSignIn = !providers.gradleProperty("mavenLock").isPresent ||
 android {
     namespace = "dev.exact.canvas"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
-    defaultConfig { minSdk = 29; consumerProguardFiles("proguard-rules.pro") }
+    buildFeatures { buildConfig = true }
+    defaultConfig {
+        minSdk = 29
+        consumerProguardFiles("proguard-rules.pro")
+        buildConfigField("boolean", "APP_FUNCTIONS", providers.gradleProperty("appFunctions").isPresent.toString())
+    }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     // Package tests and the shell's Compose pickers compile here; the reader links none of them.
     sourceSets {
@@ -110,11 +115,11 @@ dependencies {
     testImplementation(libs.compose.material3)
     testImplementation("androidx.activity:activity-compose:1.9.0")
     testImplementation(libs.compose.test.junit4)
-    testImplementation("androidx.core:core:1.16.0")
     testImplementation("com.google.firebase:firebase-messaging:26.0.1")
     testImplementation("com.google.android.gms:play-services-base:18.9.0")
     implementation("androidx.browser:browser:1.9.0")
     implementation("androidx.activity:activity:1.9.0")
+    implementation("androidx.core:core:1.17.0")
     implementation("androidx.window:window:1.5.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("androidx.webkit:webkit:1.16.0")

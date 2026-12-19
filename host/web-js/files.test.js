@@ -86,6 +86,17 @@ test('file input accept admits any type only when unrestricted', () => {
   expect(accepts(['image/jpeg', '.txt'], 'notes.txt', 'text/plain')).toBe(true);
 });
 
+test('file input matches the whole extension', () => {
+  const binary = 'application/octet-stream';
+  expect(accepts(['.tar.gz'], 'archive.tar.gz', binary)).toBe(true);
+  expect(accepts(['.TaR.Gz'], 'archive.TAR.gz', binary)).toBe(true);
+  expect(accepts(['.gz'], 'archive.tar.gz', binary)).toBe(true);
+  for (const name of ['archive.gz', 'archivetar.gz', 'archive.tar.gz.txt', 'archive'])
+    expect(accepts(['.tar.gz'], name, binary), name).toBe(false);
+  expect(accepts(['.bin'], 'archive', binary)).toBe(false);
+  expect(accepts(['.config.json'], 'data.json', 'application/json')).toBe(false);
+});
+
 test('a wildcard in a mixed accept preserves the original HEIC type', () => {
   expect(deliveredType('image/heic', ['image/jpeg', '*/*'])).toBe('image/heic');
   expect(deliveredType('image/heif', ['image/jpeg', '*/*'])).toBe('image/heif');

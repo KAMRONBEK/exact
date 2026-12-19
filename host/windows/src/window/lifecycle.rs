@@ -126,7 +126,8 @@ pub(super) fn claim(
 /// The initial location boots the plan. Its document fields exist after
 /// mount, when the same delivery as a subsequent launch can take them.
 pub(super) fn cold_documents(config: &mut Config, compat: &str, args: &[String]) -> Vec<String> {
-    let Handed::Open(items) = crate::instance::handed(args) else {
+    let Handed::Open(items) = crate::instance::handed(args, crate::instance::takes_folders(compat))
+    else {
         return Vec::new();
     };
     let mut documents = Vec::new();
@@ -315,10 +316,7 @@ impl<D: DataSource + Default + 'static> App<D> {
         self.sync_fullscreen(None, crate::fullscreen::UpdateSource::Command);
         self.caret.clear();
         self.tooltip.clear();
-        self.tell_page(|page| {
-            page.hidden = true;
-            page.persisted = true;
-        });
+        self.tell_page(|page| page.set_window_persisted(true));
         self.surface = None;
         if let Some(p) = &mut self.presenter {
             p.set_window_active(false);
@@ -366,12 +364,7 @@ impl<D: DataSource + Default + 'static> App<D> {
             self.sync_fullscreen(None, crate::fullscreen::UpdateSource::Command);
             // A page put away comes back (`pageshow` with `persisted`); a
             // hidden launch's window shows for the first time, no restore.
-            self.tell_page(|page| {
-                page.hidden = false;
-                if std::mem::take(&mut page.persisted) {
-                    page.restores = page.restores.wrapping_add(1);
-                }
-            });
+            self.tell_page(|page| page.set_window_persisted(false));
             if let Some(p) = &mut self.presenter {
                 p.repaint();
             }
@@ -443,6 +436,7 @@ impl<D: DataSource + Default + 'static> App<D> {
     pub(super) fn unshown_first_pixel(&mut self) {
         if let Some(p) = self.presenter.as_mut().filter(|_| self.hidden) {
             p.first_pixel_unshown();
+            self.desktop.jump_list.after_frame(&self.config, p);
         }
     }
 
@@ -455,8 +449,9 @@ impl<D: DataSource + Default + 'static> App<D> {
         let Some(launches) = self.instance.as_ref().map(Instance::take) else {
             return;
         };
+        let folders = crate::instance::takes_folders(&self.config.compat);
         for args in launches {
-            match crate::instance::handed(&args) {
+            match crate::instance::handed(&args, folders) {
                 Handed::Nothing => {}
                 Handed::Show => self.bring_forward(),
                 Handed::Open(items) => {

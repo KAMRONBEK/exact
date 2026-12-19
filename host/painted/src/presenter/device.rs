@@ -13,6 +13,8 @@ pub struct Device {
     pub font_scale: f32,
     /// Android's 16 sp in dp, including the platform's nonlinear scaling.
     pub root_font_size: f32,
+    /// Material text sizes at the same setting, if Android scales sp nonlinearly.
+    pub material_sp: Option<exact_kernel::style::metrics::MaterialSp>,
     /// Android's touch-exploration reading, a proxy for a screen reader (LLP 1039 D10).
     pub screen_reader: exact_runner::ScreenReader,
     /// Orientation of the display hosting the reader.
@@ -343,6 +345,7 @@ impl<D: DataSource> Presenter<D> {
                 self.text_scale = prev_text_scale;
                 error = font_err;
             } else {
+                error = self.set_material_sizes(device);
                 // A field the shell hosts starts at the scaled size too (D8).
                 error = error.or(self.scale_field_font(self.text_scale));
                 error = error.or(self.fit_bars());
@@ -382,6 +385,27 @@ impl<D: DataSource> Presenter<D> {
                 };
         }
         error
+    }
+
+    fn set_material_sizes(&mut self, device: &Device) -> Option<String> {
+        if !crate::paint::look::material() {
+            return None;
+        }
+        let kernel = self.host.runner_mut().kernel_mut();
+        let mut env = kernel.env();
+        if env.material_sp == device.material_sp {
+            return None;
+        }
+        env.material_sp = device.material_sp.clone();
+        match kernel.set_env(env) {
+            Ok(true) => self
+                .host
+                .layout_unauthored()
+                .err()
+                .or_else(|| self.after_commit()),
+            Ok(false) => None,
+            Err(e) => Some(format!("Material text sizes: {e:?}")),
+        }
     }
 
     /// Retry a previously refused [`Self::set_device`] report after the window

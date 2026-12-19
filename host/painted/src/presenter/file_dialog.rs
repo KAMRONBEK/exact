@@ -11,14 +11,13 @@ pub struct FileDialog {
     pub command: &'static str,
     /// The dialog's kind, suggested name, selection mode and starting folder.
     pub picker: Picker,
-    /// The file types the dialog offers, one filter each; none offers every
-    /// file.
+    /// The types requested by the file input or document picker.
+    /// An empty list offers every file.
     pub types: Vec<FileType>,
 }
 
-/// A file type the manifest declares in `file_handlers`, as the binary's
-/// compatibility record carries it. A document picker offers one filter per
-/// type, labelled with the handler's `name` (LLP 1069.010 D2).
+/// One `accept` token or a manifest `file_handlers` entry. A document picker
+/// labels each entry with the handler's `name` (LLP 1069.010 D2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileType {
     /// The handler's `name`, when it has one.
@@ -27,6 +26,38 @@ pub struct FileType {
     pub suffixes: Vec<String>,
     /// The MIME types it declares.
     pub mimes: Vec<String>,
+}
+
+/// The runner trims and lowercases [`accept`](https://html.spec.whatwg.org/multipage/input.html#attr-input-accept)
+/// tokens. Keep their order unless `*/*` makes the whole list unrestricted.
+pub fn accept_types(accept: &[String]) -> Vec<FileType> {
+    if accept.iter().any(|t| t == "*/*") {
+        return Vec::new();
+    }
+    let mime_part = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'+-.^_`|~".contains(&b))
+    };
+    accept
+        .iter()
+        .filter_map(|token| {
+            let (suffixes, mimes) = if canonical_suffix(token) {
+                (vec![token.clone()], Vec::new())
+            } else {
+                let (kind, sub) = token.split_once('/')?;
+                if !mime_part(kind) || !(sub == "*" || mime_part(sub)) {
+                    return None;
+                }
+                (Vec::new(), vec![token.clone()])
+            };
+            Some(FileType {
+                name: None,
+                suffixes,
+                mimes,
+            })
+        })
+        .collect()
 }
 
 /// The file types in a compatibility record's `inputs.fileHandlers`, in the

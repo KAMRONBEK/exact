@@ -15,7 +15,7 @@ extension PlatformView {
 
     /// A canvas keeps its overlay's children directly in the overlay, even
     /// when a one-axis overflow clip wraps it.
-    var canvasOverlayOwner: NodeView? { canvasDirectOwner { $0.overlay === self } }
+    package var canvasOverlayOwner: NodeView? { canvasDirectOwner { $0.overlay === self } }
 
     /// The canvas owning this Metal view, even when an overflow clip box wraps it.
     package var canvasMetalOwner: NodeView? { canvasDirectOwner { $0.metal === self } }

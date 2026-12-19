@@ -417,6 +417,29 @@ final class CollectionFillMacTests: XCTestCase {
         }
     }
 
+    func testFirstScrollEndsWhenTheFillShiftsTheAnchor() throws {
+        let (p, list, _) = fixture(rows: 4)
+        defer {
+            p.listHost.onFeedback = nil
+            p.listHost.reset()
+        }
+        let clip = try XCTUnwrap(list.scroll?.contentView)
+        list.handlers.formUnion(["scroll", "scrollend"])
+        var events: [String] = []
+        p.onScroll = { _, metrics in
+            XCTAssertEqual(metrics[1], 1640)
+            events.append("scroll")
+        }
+        p.onScrollend = { _ in events.append("scrollend") }
+        record(p, into: Reports(), rebaseDuring: 1, answered: 2)
+
+        // Filling the gap shifts the anchor by 1440 before the bounds notification returns.
+        clip.scroll(to: NSPoint(x: 0, y: 200))
+        XCTAssertEqual(clip.bounds.minY, 1640)
+        waitFor("scroll events delivered") { !list.scrollEventQueued && list.scrollEnd?.pendingCompletion != true }
+        XCTAssertEqual(events, ["scroll", "scrollend"])
+    }
+
     /// A deep rebase realizes only the rows that show at the offset the
     /// runner planned from, and its anchor's correction moves the clip from
     /// where the batch found it. A reader who moved on between the two is

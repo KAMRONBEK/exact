@@ -15,7 +15,6 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.Window
 import android.view.WindowInsets
-import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.InputMethodManager
@@ -94,17 +93,6 @@ object Legacy {
         val size = Point()
         activity.windowManager.defaultDisplay.getRealSize(size)
         return size.x to size.y
-    }
-
-    /** Edge to edge before `Window.setDecorFitsSystemWindows` (API 30): the layout flags that put the window under the
-     * status and navigation bars, and the cutout's short edges (`ALWAYS` is API 30), which a portrait window's are. */
-    internal fun edgeToEdge(window: Window) {
-        val v = window.decorView
-        v.systemUiVisibility = v.systemUiVisibility or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-        window.attributes = window.attributes.apply {
-            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-        }
     }
 
     /** Dark icons in the bars over a light page, before `WindowInsetsController` (API 30). */

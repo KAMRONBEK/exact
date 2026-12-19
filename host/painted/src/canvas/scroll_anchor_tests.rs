@@ -183,7 +183,7 @@ fn commit_inside_display_complete_prevents_shifting_pre_commit_picture() {
 "##;
     let (mut p, error) = Presenter::boot_with(
         &crate::test_plan(source),
-        FirstPixelLabel::default(),
+        crate::test_source(FirstPixelLabel::default()),
         (200., 200.),
         1.,
         Default::default(),

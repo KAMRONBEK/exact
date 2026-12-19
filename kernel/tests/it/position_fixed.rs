@@ -10,6 +10,104 @@ fn patch(rows: &[(StyleId, StyleValue)]) -> Box<StyleProps> {
     Box::new(s)
 }
 
+fn nested_fixed_after_removal(transformed: bool) {
+    let (root, wrapper, hint, outer, inner, pick) = (1, 2, 3, 4, 5, 6);
+    let create = |id, node_type| Op::CreateView { id, node_type };
+    let child = |id, child| Op::SetChildren {
+        id,
+        children: vec![child],
+    };
+    let style = |id, rows: &[_]| Op::SetStyle {
+        id,
+        patch: patch(rows),
+    };
+    let overlay = |id| {
+        style(
+            id,
+            &[
+                (StyleId::PositionType, StyleValue::Text("fixed".into())),
+                (StyleId::Top, StyleValue::Number(0.0)),
+                (StyleId::Right, StyleValue::Number(0.0)),
+                (StyleId::Bottom, StyleValue::Number(0.0)),
+                (StyleId::Left, StyleValue::Number(0.0)),
+            ],
+        )
+    };
+    let mut bounds = vec![
+        (StyleId::Width, StyleValue::Number(240.0)),
+        (StyleId::Height, StyleValue::Number(320.0)),
+    ];
+    if transformed {
+        bounds.push((StyleId::Translate, StyleValue::Text("10px 0px".into())));
+    }
+    let mut k = Kernel::with_monospace();
+    let mut layout = |batch, ops: &[Op]| {
+        k.apply(0, batch, ops).unwrap();
+        k.compute_layout(root, Offer::definite(390.0, 844.0))
+            .unwrap();
+    };
+    // The wrapper makes both overlays skip a parent even when the root is transformed.
+    layout(
+        1,
+        &[
+            create(root, NodeType::View),
+            style(root, &bounds),
+            create(wrapper, NodeType::View),
+            create(hint, NodeType::Text),
+            child(root, wrapper),
+            child(wrapper, hint),
+            Op::AttachRoot { id: root },
+        ],
+    );
+    // Reusing the hint's slot gives the outer overlay a higher generation than the inner one.
+    layout(2, &[Op::DestroyView { id: hint }]);
+    layout(
+        3,
+        &[
+            create(outer, NodeType::View),
+            overlay(outer),
+            child(wrapper, outer),
+        ],
+    );
+    layout(
+        4,
+        &[
+            create(inner, NodeType::View),
+            overlay(inner),
+            create(pick, NodeType::View),
+            style(pick, &[(StyleId::Height, StyleValue::Number(34.0))]),
+            child(inner, pick),
+            child(outer, inner),
+        ],
+    );
+
+    let (width, height) = if transformed {
+        (240.0, 320.0)
+    } else {
+        (390.0, 844.0)
+    };
+    for id in [outer, inner] {
+        let f = k.node(id).unwrap().frame;
+        assert_eq!(
+            (f.x, f.y, f.width, f.height),
+            (0.0, 0.0, width, height),
+            "overlay {id}"
+        );
+    }
+    let button = k.node(pick).unwrap().frame;
+    assert_eq!((button.width, button.height), (width, 34.0));
+}
+
+#[test]
+fn nested_fixed_overlays_fill_the_viewport_after_slot_reuse() {
+    nested_fixed_after_removal(false);
+}
+
+#[test]
+fn nested_fixed_overlays_fill_a_transformed_ancestor_after_slot_reuse() {
+    nested_fixed_after_removal(true);
+}
+
 #[test]
 fn viewport_fixed_sizes_against_viewport_escapes_relative_and_skips_scroll_extent() {
     let mut k = Kernel::with_monospace();

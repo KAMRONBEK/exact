@@ -498,6 +498,8 @@ impl Module {
         app_id: impl Into<String>,
         grants: impl Into<String>,
     ) -> Module {
+        // A process that links this executor runs a guest app's TypeScript too
+        let _ = exact_runner::GUEST_LOGIC.set(paired::guest);
         let grants = grants.into();
         let launch = (exact_runner::grants::launch_names(&grants).map(str::to_owned)).collect();
         let auth_grants = grants.clone();

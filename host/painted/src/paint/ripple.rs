@@ -59,6 +59,8 @@ pub(crate) struct Ripple {
     played: bool,
     /// The paint recorded its layer.
     layered: bool,
+    /// It waits the tap timeout ([`Ripples::delay`]).
+    delayed: bool,
 }
 
 impl Ripple {
@@ -72,6 +74,7 @@ impl Ripple {
             drawn: false,
             played: false,
             layered: false,
+            delayed: false,
         }
     }
 
@@ -99,9 +102,18 @@ impl Ripple {
         }
     }
 
-    /// Whether it moves at `now` (`still`: none does).
+    /// Whether it moves at `now` (`still`: none does). One that waits the
+    /// tap timeout (`delay`) does not move yet: it shows nothing, so it owes
+    /// no frame until it starts ([`Ripples::starts_at`] wakes the loop then).
     pub(crate) fn moving(&self, now: f64, still: bool) -> bool {
-        !still && (self.released.is_some() || now < self.settles())
+        !still && (self.released.is_some() || (!self.waiting(now) && now < self.settles()))
+    }
+
+    /// Whether it still waits the tap timeout at `now`: held, and not
+    /// started. Only a delayed press waits: an idle page's clock is its last
+    /// frame's, before a press timed by its event.
+    pub(crate) fn waiting(&self, now: f64) -> bool {
+        self.delayed && self.released.is_none() && now < self.start
     }
 
     /// Whether it is over at `now`.
@@ -259,6 +271,7 @@ impl Ripples {
     pub(crate) fn delay(&mut self, id: ViewId) {
         if let Some((_, r)) = self.live.get_mut(&id) {
             r.start += TAP_DELAY_MS;
+            r.delayed = true;
         }
     }
 
@@ -303,6 +316,15 @@ impl Ripples {
             .any(|(_, r)| !r.played && r.moving(now, still))
     }
 
+    /// When the first ripple waiting the tap timeout starts, ms: the loop
+    /// wakes then, and paints it from there.
+    pub(crate) fn starts_at(&self, now: f64) -> Option<f64> {
+        (self.live.values())
+            .filter(|(_, r)| r.waiting(now))
+            .map(|(_, r)| r.start)
+            .reduce(f64::min)
+    }
+
     /// When the last ripple comes to rest or goes, ms.
     pub(crate) fn settles_at(&self, now: f64) -> Option<f64> {
         (self.live.values())
@@ -322,7 +344,9 @@ impl Ripples {
             if reader {
                 r.played = std::mem::take(&mut r.layered);
             }
-            !r.gone(now, still) && std::mem::take(&mut r.drawn)
+            // One that waits the tap timeout is not drawn yet, and stays.
+            let drawn = std::mem::take(&mut r.drawn);
+            !r.gone(now, still) && (drawn || r.waiting(now))
         });
         let live = &self.live;
         self.tracks
@@ -465,6 +489,12 @@ impl Painter {
             true => Ripple { at: None, ..*r },
             false => *r,
         });
+        // A press in what scrolls shows nothing before the tap timeout: its
+        // row stays a recording, so a swipe that takes the touch meanwhile
+        // moves the row group without a paint.
+        if live.is_some_and(|r| !still && r.waiting(now)) {
+            return;
+        }
         let reader = self.ripples.reader && !still;
         if let Some(r) = live.filter(|r| reader && !r.gone(now, still)) {
             if self.ripple_played(node, shape, ink, ts, r) {

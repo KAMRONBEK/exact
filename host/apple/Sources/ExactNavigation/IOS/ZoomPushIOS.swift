@@ -3,8 +3,8 @@
 // route beneath, as a full-screen presentation does (ModalIOS `present`),
 // and lands on its own element with the source's id (an image, as drawn).
 // iOS 18's `preferredTransition` applies to a push as to a presentation
-// (UIKit, "UIViewController.Transition.zoom"); the swipe back is the
-// zoom's own, which `transitionEnded` dispatches as any interactive pop.
+// (UIKit, "UIViewController.Transition.zoom"). SwipeActsIOS follows the zoom's
+// own swipe back when the gesture commits.
 #if os(iOS)
 import UIKit
 import ExactKit
@@ -21,8 +21,7 @@ extension NavigationHost {
         let route = top.node, preceding = beneath.node
         let options = UIViewController.Transition.ZoomOptions()
         let landing = ZoomLanding()
-        // The zoom's own swipe back pops the route (`transitionEnded`
-        // dispatches it); it begins only where an edge swipe may.
+        // The zoom's swipe back begins only where an edge swipe may.
         options.interactiveDismissShouldBegin = { [weak self, weak presenter = livePresenter, weak pushed] context in
             guard let self, presenter != nil, let pushed, context.willBegin else { return false }
             return landing.dismissal(begins: zoomDismissalBegins(pushed))

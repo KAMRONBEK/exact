@@ -12,8 +12,8 @@ extension NodeView {
     /// The layer's mask, rebuilt where the box's size is known.
     func applyBoxMask() {
         // A layout transition's surface clips with a mask of its own
-        // (`Surface.swift`) until it ends.
-        guard surface == nil, let layer else { return }
+        // (`Surface.swift`) until it ends; an image flight owns its layer's corner mask.
+        guard surface == nil, !flightOwnsBoxMask, let layer else { return }
         // A frame's holder carries the page's clip-path and corner mask in its
         // own bounds so the node's untransformed layer never clips it out (`FrameScaleMac.swift`).
         // When `BoxFilter` is active, outer shadows move into the holder and any
@@ -121,6 +121,9 @@ extension NodeView {
     /// Shaped or elliptical corner outline for overflow clipping (and direct
     /// non-holder `backdrop-filter` clipping).
     func overflowShapedOutline() -> CGPath? {
+        if let look = flightLook, look.scale == nil, kind == "image" {
+            return flightCornerOutline(for: look.boxRadii, shape: look.cornerShape, in: bounds.size)
+        }
         // A one-axis clip is square (CSS Overflow 3 §3.1).
         if clipsOneAxis { return nil }
         let holder = frameHolder

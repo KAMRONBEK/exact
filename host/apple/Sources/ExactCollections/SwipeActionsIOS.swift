@@ -157,6 +157,15 @@ final class SwipeActionsHost: SwipeActionsHosting {
             close(id)
         }
     }
+    /// A swipe can move the row content out from under the finger. Check the
+    /// cell's bounds, including the exposed actions, before the pager begins.
+    func openSwipe(in scroll: UIScrollView, at start: CGPoint) -> Bool {
+        guard let id = openRow, let owner = presenter.views[id], owner.isDescendant(of: scroll) else { return false }
+        if let cell = rows[id]?.groupedCell {
+            return cell.configurationState.isSwiped && cell.bounds.contains(cell.convert(start, from: scroll))
+        }
+        return revealed(id) && owner.bounds.contains(owner.convert(start, from: scroll))
+    }
     /// `id`'s revealed actions close, by its kind's own dismissal.
     private func close(_ id: UInt32, opening: UInt32? = nil) {
         if let row = rows[id] {
@@ -905,12 +914,15 @@ final class SwipeActionsHost: SwipeActionsHosting {
                 }
             }
         }
+        var groupedCell: UICollectionViewCell? {
+            guard grouped else { return nil }
+            return sequence(first: owner as UIView, next: { $0.superview }).first { $0 is UICollectionViewCell } as? UICollectionViewCell
+        }
         /// Where UIKit draws the row's actions: its table, or a grouped row's
         /// list, in the span of the row's cell (UIKit opens one cell at a time).
         private var drawn: (root: UIView, span: CGRect?)? {
             if let table { return (table, nil) }
-            guard grouped, let list = host.presenter.groupedLists?.scroller(for: owner.id),
-                  let cell = sequence(first: owner as UIView, next: { $0.superview }).first(where: { $0 is UICollectionViewCell }),
+            guard let cell = groupedCell, let list = host.presenter.groupedLists?.scroller(for: owner.id),
                   cell.isDescendant(of: list) else { return nil }
             return (list, cell.convert(cell.bounds, to: list))
         }

@@ -382,7 +382,8 @@ package final class KeyboardGeometryCoordinatorIOS: NSObject {
         }
         #endif
         for weak in ExactSession.live.values {
-            guard let s = weak.session, s.state != .destroyed, s.booted,
+            // A guest app's keys are its page's (`GuestHost`)
+            guard let s = weak.session, s.state != .destroyed, s.booted, !s.isGuest,
                   s.view?.window != nil, s.presenter.hasKeyboardEditor else { continue }
             return s
         }
@@ -410,7 +411,7 @@ package final class KeyboardGeometryCoordinatorIOS: NSObject {
             return owner
         }
         for weak in ExactSession.live.values {
-            guard let s = weak.session, s.state != .destroyed, s.booted,
+            guard let s = weak.session, s.state != .destroyed, s.booted, !s.isGuest,
                   s.view?.window === window, hasKeys(s) else { continue }
             return s
         }

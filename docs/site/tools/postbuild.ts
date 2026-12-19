@@ -2,7 +2,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFi
 import { dirname, join, resolve } from 'node:path';
 import { releaseStatePrefix } from '../../../host/web-js/glue.mjs';
 import { nonPageRules, redirects } from '../constants/redirects.ts';
-import { site } from '../constants/site.ts';
+import { ogSiteName, ogTitle, site } from '../constants/site.ts';
 import { archivedVersions, LATEST_VERSION, type ArchivedVersion } from '../constants/versions.ts';
 import { SERVER, SERVER_CARD_PATH } from '../worker/mcp.ts';
 import { bySection, siteOverview, versionOverview } from './page-lists.ts';
@@ -191,6 +191,7 @@ function structuredData(p: Page): object {
 const pageTags = (p: Page) => ({
   markdown: mdUrl(p),
   jsonLd: json(structuredData(p)),
+  siteName: ogSiteName(p.path),
   ...(isArchived(p) ? { robots: 'noindex, follow' } : {}),
 });
 const SITE_TAGS = `<link rel="llms-txt" href="/llms.txt"><meta property="og:locale" content="${site.locale}"><meta name="twitter:site" content="${site.twitterSite}">`;
@@ -206,13 +207,18 @@ for (const p of pages) {
   writeFileSync(file, JSON.stringify(pageTags(p)));
 }
 
+const SITE_NAME_TAG = /<meta property="og:site_name" content="[^"]*"[^>]*>/;
 const SHARED_TITLE_TAGS = [/<meta property="og:title" content="[^"]*"[^>]*>/, /<meta name="twitter:title" content="[^"]*"[^>]*>/];
-function withSharedTitles(html: string, p: Page | undefined): string {
-  if (!p) return html;
+function withSharedMeta(html: string, p: Page | undefined, file: string): string {
+  const siteName = ogSiteName(p?.path ?? '/');
+  if ((p || file === '404.html') && !SITE_NAME_TAG.test(html)) throw new Error(`postbuild: ${p?.path ?? file} has no tag matching ${SITE_NAME_TAG.source}`);
+  const withSiteName = html.replace(SITE_NAME_TAG, found => found.replace(/content="[^"]*"/, () => `content="${esc(siteName)}"`));
+  if (!p) return withSiteName;
+  const shareTitle = ogTitle(p.path, p.headTitle);
   return SHARED_TITLE_TAGS.reduce((text, tag) => {
     if (!tag.test(text)) throw new Error(`postbuild: ${p.path} has no tag matching ${tag.source}`);
-    return text.replace(tag, found => found.replace(/content="[^"]*"/, () => `content="${esc(p.headTitle)}"`));
-  }, html);
+    return text.replace(tag, found => found.replace(/content="[^"]*"/, () => `content="${esc(shareTitle)}"`));
+  }, withSiteName);
 }
 const withShareImageVariants = (html: string) =>
   html.replace(/<meta property="og:image" content="([^"]+)"[^>]*>/, (tag, url) => `${tag}<meta property="og:image:url" content="${url}"><meta property="og:image:secure_url" content="${url}">`);
@@ -222,8 +228,9 @@ let prepainted = 0;
 for (const f of readdirSync(DIST, { recursive: true, encoding: 'utf8' }).filter(f => f.endsWith('.html'))) {
   const text = readFileSync(join(DIST, f), 'utf8');
   if (!text.includes(BASE) || text.includes(PREPAINT)) continue;
-  const page = byFile.get(f.split('\\').join('/'));
-  writeFileSync(join(DIST, f), withShareImageVariants(withSharedTitles(text, page)).replace(/<link rel="icon" href="[^"]*">/, FAVICON).replace(BASE, PREPAINT + headFor(page)));
+  const rel = f.split('\\').join('/');
+  const page = byFile.get(rel);
+  writeFileSync(join(DIST, f), withShareImageVariants(withSharedMeta(text, page, rel)).replace(/<link rel="icon" href="[^"]*">/, FAVICON).replace(BASE, PREPAINT + headFor(page)));
   prepainted++;
 }
 

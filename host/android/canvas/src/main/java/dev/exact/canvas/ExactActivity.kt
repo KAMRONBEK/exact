@@ -2,7 +2,6 @@ package dev.exact.canvas
 
 import android.app.Activity
 import android.content.Context
-import android.graphics.Color
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
@@ -727,21 +726,10 @@ open class ExactActivity : Activity() {
     }
     private lateinit var root: Root
 
-    /** The app is edge to edge (LLP 1115.001 D3.4): the window reaches under transparent system bars and into the
-     * display's cutout, and the software keyboard is an inset the host is told, not a pan of the window. Android 15
-     * does most of this to every app that targets it; the calls make it so from Android 11 on, [Legacy] before. */
+    /** Report the keyboard as an inset and keep Android from panning the window (LLP 1115.001 D3.4). */
     @Suppress("DEPRECATION")
     private fun edgeToEdge() {
-        if (Build.VERSION.SDK_INT >= 30) {
-            window.setDecorFitsSystemWindows(false)
-            window.attributes = window.attributes.apply {
-                layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            }
-        } else Legacy.edgeToEdge(window)
-        window.statusBarColor = Color.TRANSPARENT
-        window.navigationBarColor = Color.TRANSPARENT
-        window.isStatusBarContrastEnforced = false
-        window.isNavigationBarContrastEnforced = false
+        prepareEdgeToEdge(window)
         window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     }
 

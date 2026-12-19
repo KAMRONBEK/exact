@@ -21,7 +21,7 @@ export function siteOverview(
 ): string {
   const mdUrl = (p: OverviewPage) => `${origin}${p.path === '/' ? '/index' : p.path}.md`;
   const whenToUse = `Use Exact when a person wants one app, written once, for the web, iOS, macOS, Android, Linux, Windows, tvOS, watchOS, Android TV or the terminal, or a website. [Agent resources](${origin}/docs/agents.md) says how to start.`;
-  const source = 'The source is the [expo/exact](https://github.com/expo/exact) repository. Its [AGENTS.md](https://github.com/expo/exact/blob/main/AGENTS.md) has the instructions for coding agents.';
+  const source = 'The source is the [expo/exact](https://github.com/expo/exact) repository. Its [AGENTS.md](https://raw.githubusercontent.com/expo/exact/main/AGENTS.md) has the instructions for coding agents.';
   const footnote = archived.length
     ? `\nArchived versions: ${archived.map(v => `[${v.label}](${origin}/docs/${v.id}/llms.txt)`).join(', ')}.\n`
     : '';

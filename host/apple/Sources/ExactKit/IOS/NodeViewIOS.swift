@@ -24,6 +24,9 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     var paintGhost = false
     /// The box is `draw(_:)`'s to paint: Core Animation cannot say it (`applyBoxLayer`).
     var boxDrawn = false
+    /// Whether the box has paint, a fill, a background image or gradient, or a border, wherever `applyBoxLayer` puts it:
+    /// on the layer, drawn, or on a layout transition's surface. The Mac host's counts no border.
+    var hasBoxPaint = false
     /// The key is set and paints the whole paragraph (not a band of it).
     private(set) var textRasterWhole = false
     var textRasterReady = false { didSet { if oldValue != textRasterReady { presenter?.noteOwedText(self) } } }
@@ -277,7 +280,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         }
         if let reorder = presenter?.reorders.shouldBegin(self, gesture) { return reorder }
         if let drag = DragLink.installed?.shouldBegin(self, gesture) { return drag }
-        if gesture === discreteSwipe { return SwipeInput.allows(self) }
+        if gesture === discreteSwipe { return SwipeInput.allows(self) && !NodeView.inGuest(window?.hitTest(gesture.location(in: window), with: nil), below: self) }
         if gesture === swipeRecognizer, let pan = gesture as? UIPanGestureRecognizer {
             let velocity = pan.velocity(in: window)
             // Where the finger landed: the translation leaves out the travel
@@ -300,6 +303,8 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         if hitsNativeEditor(touch.view) { return false }
         var hit = touch.view
         while let current = hit, current !== self {
+            // A guest app's touches are its own: the page's gestures around it (a swipe to reply) let them be
+            if let guest = current as? ExactView, guest.embedded { return false }
             #if os(iOS)
             if gestureRecognizer === heightRecognizer, let scroll = current as? UIScrollView,
                let sheet = gestureRecognizer as? SheetScrollGesture {
@@ -455,7 +460,9 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             guard kind == "native" else { return accessibilityExposed && (super.isAccessibilityElement || isReorderAccessibilityButton || isTableCellElement) }
             // A native module's box (LLP 1024): the module's own elements
             // when its view has some; else the box, named by the Contract.
+            // A guest app's elements speak for it, as a native view's do
             return accessibilityExposed && (super.isAccessibilityElement || authoredLabel != nil) && presenter?.session?.natives.speaksForItself(self) != true
+                && presenter?.session?.guests.owns(self) != true
         }
         set {
             super.isAccessibilityElement = newValue
@@ -1363,7 +1370,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         presenter?.videoVisibility?.changed()
         layoutField()
         video?.layout()
-        if kind == "native" { presenter?.session?.natives.laidOut(self) }
+        if kind == "native" { presenter?.session?.natives.laidOut(self); presenter?.session?.guests.laidOut(self) }
         layoutTextArea()
         layoutSymbol()
         layoutContent()

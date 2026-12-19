@@ -1,6 +1,7 @@
 package dev.exact.canvas
 
 import android.app.Dialog
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Insets
 import android.graphics.drawable.ColorDrawable
@@ -20,6 +21,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
@@ -68,6 +70,62 @@ class SurfacesBarAppearanceTest {
 
     private fun closeDialog(surfaces: Surfaces) {
         surfaces.told(intArrayOf(1, Surfaces.CLOSED, 0, 0, 0, 0, 0, 0, 0, 0), 0)
+    }
+
+    @Test
+    @Config(sdk = [29, 34, 35], manifest = Config.NONE)
+    @Suppress("DEPRECATION")
+    fun activityAndAlertOnlyClearStatusBarContrastBeforeApi35() {
+        val activity = Robolectric.buildActivity(ExactActivity::class.java).get()
+        val alert = Dialog(activity, R.style.ExactAlertDialog)
+        for (window in listOf(activity.window, alert.window!!)) {
+            // Install the theme before seeding the window settings.
+            window.decorView
+            if (Build.VERSION.SDK_INT < 35) {
+                window.statusBarColor = Color.RED
+                window.navigationBarColor = Color.BLUE
+            }
+            window.isStatusBarContrastEnforced = true
+            window.isNavigationBarContrastEnforced = true
+            if (window === activity.window) {
+                ExactActivity::class.java.getDeclaredMethod("edgeToEdge").apply { isAccessible = true }.invoke(activity)
+                assertEquals(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
+                    window.attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST)
+            } else {
+                prepareDialogBarWindow(window)
+            }
+            if (Build.VERSION.SDK_INT >= 35) {
+                // Android 15 reports transparent colors even after a write. Contrast still records writes.
+                assertTrue(window.isStatusBarContrastEnforced)
+            } else {
+                assertEquals(Color.TRANSPARENT, window.statusBarColor)
+                assertEquals(Color.TRANSPARENT, window.navigationBarColor)
+                assertFalse(window.isStatusBarContrastEnforced)
+                val mode = if (Build.VERSION.SDK_INT >= 30) WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                assertEquals(mode, window.attributes.layoutInDisplayCutoutMode)
+            }
+            assertFalse(window.isNavigationBarContrastEnforced)
+        }
+    }
+
+    @Test
+    @Config(sdk = [34, 35], manifest = Config.NONE)
+    @Suppress("DEPRECATION")
+    fun translucentActivitiesOnlyOverrideBarColorsBeforeApi35() {
+        val app = RuntimeEnvironment.getApplication()
+        for (night in listOf(false, true)) {
+            val config = Configuration(app.resources.configuration)
+            config.uiMode = if (night) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+            val resources = app.createConfigurationContext(config).resources
+            val bars = intArrayOf(android.R.attr.statusBarColor, android.R.attr.navigationBarColor)
+            fun colors(style: Int) = resources.newTheme().apply { applyStyle(style, true) }.obtainStyledAttributes(bars).use {
+                listOf(it.getColor(0, Color.RED), it.getColor(1, Color.BLUE))
+            }
+            val parent = if (night) android.R.style.Theme_DeviceDefault_NoActionBar else android.R.style.Theme_DeviceDefault_Light_NoActionBar
+            val expected = if (Build.VERSION.SDK_INT >= 35) colors(parent) else listOf(Color.TRANSPARENT, Color.TRANSPARENT)
+            assertEquals("night=$night", expected, colors(R.style.ExactTranslucent))
+        }
     }
 
     @Test

@@ -47,8 +47,7 @@ pub struct Oracle {
     ///
     /// [`Case::prerendered`]: crate::script::Case::prerendered
     pub prerendered: bool,
-    /// Boot the runner as [`exact_runner::page::Platform::Web`] so `go` uses
-    /// web link semantics (`exact_route::follow`, LLP 1115.000 D4.3).
+    /// Boot the runner as [`exact_runner::page::Platform::Web`].
     pub web_host: bool,
     /// The fixed date and zone supplied before boot.
     pub launch: exact_runner::time::Launch,

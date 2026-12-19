@@ -117,6 +117,12 @@ pub fn is_valid_file_ending(ending: &str) -> bool {
             .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'+' | b'.'))
 }
 
+/// Compare the full dot-prefixed suffix for file inputs and drops.
+pub fn matches_file_ending(name: &str, ending: &str) -> bool {
+    name.len() >= ending.len()
+        && name.as_bytes()[name.len() - ending.len()..].eq_ignore_ascii_case(ending.as_bytes())
+}
+
 /// Whether `sub` is a valid lowercase MIME subtype (`^[a-z0-9][a-z0-9.+-]*$`).
 fn is_valid_mime_subtype(sub: &str) -> bool {
     let bytes = sub.as_bytes();
@@ -197,9 +203,7 @@ impl AcceptToken {
         match self {
             Self::Ending(ending) => {
                 debug_assert!(is_valid_file_ending(ending));
-                name.len() >= ending.len()
-                    && name.as_bytes()[name.len() - ending.len()..]
-                        .eq_ignore_ascii_case(ending.as_bytes())
+                matches_file_ending(name, ending)
             }
             _ => false,
         }

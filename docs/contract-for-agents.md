@@ -2971,8 +2971,9 @@ processes".
 
 A `tool` line offers a root action to callers outside the app: the agent
 driver, and, through its face in `app.json` `intents.tools`, Siri and
-Shortcuts (App Intents) and a browser's agent
-([WebMCP](https://webmachinelearning.github.io/webmcp/)). Every door
+Shortcuts (App Intents), Android's assistants
+([AppFunctions](https://developer.android.com/ai/appfunctions)) and a
+browser's agent ([WebMCP](https://webmachinelearning.github.io/webmcp/)). Every door
 answers one envelope (LLP 1111 D4), and `state.intents.calls` keeps the
 last twenty with their `door`:
 
@@ -3000,8 +3001,7 @@ cancelling an intent's task, cancels the call (the door sends
 commit has landed and what it started is the app's to finish; its record
 says `cancelled: true`, and the journal that the caller left.
 
-**A face's doors.** `doors` defaults to `apple`, `android` (AppFunctions: not
-built yet) and `web`; a `destroys` tool's is `apple` alone. `mcp` (MCP clients
+**A face's doors.** `doors` defaults to `apple`, `android` and `web`; a `destroys` tool's is `apple` alone. `mcp` (MCP clients
 on the same Mac) is never a default, and a `destroys` tool may name it. A face
 that names `apple`, `android` or `web` takes and returns only strings, numbers,
 bools and enums, else `intents-face-type`; a face that names only `mcp` keeps the
@@ -3050,6 +3050,33 @@ offers to open the app.
   (Chrome 157 with `--enable-features=WebMCP`: none at
   `http://10.0.0.4:<port>`). To try a LAN host, serve it over HTTPS or
   start Chrome with `--unsafely-treat-insecure-origin-as-secure=<origin>`.
+- The web build writes each web-door tool's registration as a literal
+  `registerTool({ name, title, description, inputSchema, outputSchema,
+  annotations, execute }, { signal })` call on `document.modelContext`, in
+  its own `webmcp-<hash>.js` script. Every page except a rendered
+  `activate=interaction` page links it via `<link rel="modulepreload">`, so
+  a scanner that reads the page's scripts without running them finds every
+  tool's schemas and annotations there.
+
+**On Android 16 and later**, the APK's generated `AppFunctionService`
+offers one function per tool whose face names `android`. An assistant
+with permission to call app functions uses `exact.app.ExactAppFunctions#<tool>`.
+
+- The assistant sees the face's title and the tool's description, plus each
+  parameter's title and description. An integer parameter uses `Long` and
+  other numbers use `Double`.
+- For an entity, supply an id or title. An exact id wins. Otherwise the text
+  must occur in the title or description of exactly one indexed entry of
+  that kind (`@exact/search-index`), ignoring case and accents. The tool
+  receives its id. An ambiguous argument returns up to five matching titles.
+- A call uses the running session or starts one without a window. Cancelling
+  its coroutine cancels the call. The function is disabled while the tool's
+  `available when` is false.
+- `ok` returns the value. An `AppFunctionException` carries the message for
+  other outcomes. The reasons `arguments`, `unavailable`, `busy` and
+  `cancelled` map to invalid argument, disabled, limit exceeded and cancelled
+  respectively. Other failures use the app's unknown error. A tool that
+  fails through `fails when` can return a nonblank string as the message.
 
 An app may also declare its own `AppIntent` in `modules/apple/*.swift` or a module's
 `apple/launch/*.swift`. Apple builds extract those modules' constants and combine their
@@ -3084,7 +3111,7 @@ The generated action copies the file before calling the tool; only the path cros
 The tool receives an `app:/tmp/picked/…` path, as a file input does. Each file is at most 64 MiB;
 the copy lasts until the next process launch, including after the caller cancels. Read it under
 `fs.read app:/tmp/picked`, or copy it to durable app storage before returning if it must survive.
-WebMCP takes JSON arguments with no file handoff, and AppFunctions' door is not built;
+WebMCP and AppFunctions take their arguments as values, with no file handoff;
 a file face naming either is refused at build time. The call's existing time bounds stay the same.
 
 ### Global shortcuts
@@ -3935,16 +3962,14 @@ control still has the platform's back button, edge swipe and swipe down (and the
 browser's Back): they go back through the root's `navigate` handler with the location
 beneath (`nav = go(nav, url)` pops to it), or, with no handler, the runner pops the
 router itself, as `nav = back(nav)` would (LLP 1115 D5). On the web the browser's
-Forward and a `link` to a declared route do the same with no handler: the runner goes
-there itself, as `nav = go(nav, url)` would (LLP 1115.000 D4.3); a native host's link
-still needs the handler. On the web (both targets, with or without a navigation root),
-`go` outside a traversal follows without popping to a visit beneath on the selected
-stack: a link to the exact location shown adds no entry (an explicit fragment can still
-reveal its target), another fragment on the top visit updates that visit in place
-(adding a browser history entry that shares the visit), a link to another tab's top
-selects that tab, and any other link (including one to an earlier visit beneath on the
-selected stack) pushes a fresh visit and adds a history entry while `back(nav)` still
-pops; native hosts keep `go`'s pop everywhere. On the web, a Back or Forward to a
+Forward and a `link` to a declared route also work without a handler. A native
+host's link still needs the handler. On every host, `go(nav, url)` looks for the
+nearest matching path and query on the selected stack before looking at other
+tabs' top visits. It pushes only when neither matches. On the web, a link
+with no `press` or `navigate` handler follows browser history rules (LLP 1115.000
+D4.3). It keeps the current visit for the same URL, adds an entry for a changed
+fragment, selects another tab whose top matches, or pushes a new visit even
+if that URL occurs beneath the current page. On the web, a Back or Forward to a
 paired entry (one this document wrote, or an earlier same-document entry verified on
 reload by its Navigation API key, canonical location, and recorded tab) carries its
 visit on both targets (with or without a navigation root), while an unpaired entry
@@ -4225,8 +4250,9 @@ graphical host draws PNG, JPEG, GIF and WebP. Apple also draws HEIF and AVIF thr
 ImageIO; Android draws HEIF (Android 10, API 29, and later) and AVIF (Android 12, API 31,
 and later) through Android's platform decoder (`AImageDecoder` on API 30+, `ImageDecoder`
 on API 29), which supplies natural dimensions, orientation, scaling and primary-item
-selection; Windows also draws BMP and ICO; Linux and Windows do not decode HEIF or AVIF. Apple
-and Linux also draw SVG images, with scripts, external references and animation dropped.
+selection. Windows also draws BMP and ICO. It draws HEIF and AVIF when the installed
+Windows Imaging Component codecs can decode the image. Linux does not decode HEIF or
+AVIF. Apple and Linux also draw SVG images, with scripts, external references and animation dropped.
 The compiler checks literal `assets/…svg` and `deck/…svg` image sources with that parser:
 a dropped construct warns at the source; a refused file fails a build that ships a native
 target. Editing or creating a named file rebuilds the plan. Raster bytes keep their format
@@ -7238,6 +7264,27 @@ mode) where it has none; `-exact-lift-background` sets it, `transparent` for non
 testing and accessibility don't change, and other hosts draw no platter. The compiler refuses
 both inside a grouped list's section and on an inline run (LLP 1094.000 D4, LLP 1077 D20).
 
+`-exact-lift-shape="painted"` lifts a node in the outline of what it and what it holds draw, for
+a node that draws nothing around its parts: a chat balloon whose body and tail are boxes of
+their own lifts as the two together, not as its rectangle. Fills, borders, shapes, pictures,
+text, videos, materials and glass each add their own outline, with their corners as drawn,
+`clip-path` and transforms; text and pictures add their whole boxes, and a border its whole box.
+A parent's clip or mask cuts what it holds. Keep the parts inside the node's own box, as the
+outer box's `padding-bottom` does for the tail below, since UIKit's copy is not known to show
+what lies past it; a box that `-exact-safe-area-extend` mirrors past its border box adds no fill
+or picture of its own. The ground is the one a node with no fill lifts on, UIKit's in the menu
+and clear in the drag, so text or a picture outside any fill lifts on UIKit's ground (white, or
+black in dark mode) in the menu; the node's own fill draws in its own shape. UIKit shows the
+view's rectangle on that ground for the first frames of a lift whose outline is not one rounded
+rectangle; `-exact-lift-background="transparent"` avoids both. A `box-shadow` does not lift.
+
+```
+box position="relative" padding-bottom=6 margin-bottom=-6 -exact-lift-shape="painted" contextmenu=aim contextPopover="message-menu"
+  box position="absolute" left=0 bottom=0 width=24 height=28 background-color="#e9e9eb" clip-path="polygon(0 0, 100% 0, 0 100%)" scale="-1 1"
+  box border-radius=18 padding="8px 14px" background-color="#e9e9eb"
+    text body
+```
+
 A drag's `url` (`DataTransfer(url=…)`) must be a web link: it starts with `http://` or
 `https://` (in any letter case), has a host, and holds no space or control character
 (write a space as `%20`). The runner refuses and journals (`drag: refused: …`) a `url`
@@ -8717,6 +8764,11 @@ links no launch parts, so it sends no Observe data. These settings are optional:
   feedback.
 - `dispatchingEnabled`: `false` sends nothing.
 - `dispatchInDebug`: a development build sends nothing unless this is `true`.
+- `redact` (default `false`) keeps automatic timings and route patterns while
+  omitting URLs, parameter values, view labels, error text and free-form stacks
+  before storage. Event names, custom attributes and feedback IDs still pass
+  through. Log bodies, error messages and message-only feedback in the examples
+  below require the default setting. With redaction on, feedback needs a rating.
 
 Observe groups the data by app version and build number. An iOS or Android
 build reports the `EXACT_VERSION` and `EXACT_BUILD_NUMBER` it was built with

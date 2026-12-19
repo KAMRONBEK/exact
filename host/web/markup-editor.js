@@ -430,6 +430,7 @@ function installMarkupEditor(textarea, host) {
       lastDom = domPoints(undefined, true);
       if (!atomChange || whole || !samePoints(lastDom, patchEcho)) patchEcho = null;
     }
+    return whole;
   }
   function read() { source = utf16.decode(new Uint16Array(wasm.memory.buffer, wasm.mde_source(h), wasm.mde_source_len(h))); }
   /** Each atom's kind, label, icon, title, role, destination, source and its face's paint, direction and accessible name, in source order (`mde_atom_faces`). */
@@ -549,14 +550,21 @@ function installMarkupEditor(textarea, host) {
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= p) lo = mid; else hi = mid - 1; }
     const line = lines[lo];
     if (!line) return { node: el, offset: 0 };
-    const local = p - starts[lo], found = [], edges = [];
-    let before, after;
+    const local = p - starts[lo], found = [];
+    let before, after, edge;
     let acc = 0;
     for (const [i, kid] of [...line.childNodes].entries()) {
-      if (isIsland(kid)) { if (acc === local) edges.push({ node: line, offset: i }); continue; }
+      // A pill is the nearest visible boundary for a marker next to it.
+      if (isIsland(kid)) {
+        if (acc === local) edge ??= { node: line, offset: i };
+        else if (acc > local) after ??= { node: line, offset: i };
+        continue;
+      }
       const t = kid.nodeType === 3 ? kid : kid.firstChild?.nodeType === 3 ? kid.firstChild : null, len = kid.nodeName === 'BR' ? 0 : kid.textContent.length;
-      if (kid.exactIsland && acc + len === local) edges.push({ node: line, offset: i + 1 });
-      else if (t && !kid.classList?.contains('md-hide')) {
+      if (kid.exactIsland) {
+        if (acc + len === local) edge ??= { node: line, offset: i + 1 };
+        else if (acc + len < local) before = { node: line, offset: i + 1 };
+      } else if (t && !kid.classList?.contains('md-hide')) {
         if (acc <= local && local <= acc + len) found.push({ node: t, offset: local - acc, start: local === acc, end: local === acc + len });
         else if (acc + len < local) before = { node: t, offset: len };
         else if (!after) after = { node: t, offset: 0 };
@@ -564,7 +572,7 @@ function installMarkupEditor(textarea, host) {
       acc += len;
     }
     if (found.length) return right ? found.find(c => !c.end) ?? found.at(-1) : found.find(c => !c.start) ?? found[0];
-    if (edges.length) return edges[0];
+    if (edge) return edge;
     // Several adjacent markers can put a source caret inside one hidden span.
     if (before || after) return right ? after ?? before : before ?? after;
     const br = line.querySelector(':scope > br');
@@ -779,7 +787,10 @@ function installMarkupEditor(textarea, host) {
     const s = domSelection(points);
     const echo = placed;
     const answer = wasm.mde_select(h, s[0], s[1], echo ? echo[0] : NONE, echo ? echo[1] : NONE);
-    if (answer || defer !== true) placed = null;
+    // A selection of hidden syntax draws as a caret. Both selectionchange and
+    // beforeinput can report that caret before the next edit.
+    const hiddenRange = echo && echo[0] !== echo[1] && selObj.isCollapsed;
+    if (answer || (defer !== true && !hiddenRange)) placed = null;
     if (answer) direction = s[2];
     // Mid-drag the platform owns the selection; snap it when the drag ends.
     if (answer === 2 && !pointer && defer !== true) place(false);
@@ -859,11 +870,17 @@ function installMarkupEditor(textarea, host) {
     if (composing || notifying) { pendingSync = true; return; }
     if (enabled(el)) {
       configure(); showPlaceholder(); if (directions()) queueMicrotask(placeNewWords);
-      // Keep the selection across a face redraw only when it is a single Range; with none or several, behave as on main.
+      // Only a single range inside the focused editor can be restored after a redraw.
       const keep = document.getSelection()?.rangeCount === 1;
       const canPlace = !keep || (document.activeElement === el && !!domPoints(undefined, true));
       const bits = atoms(keep);
-      if (bits & SOURCE) { render(keep ? bits : 0); if ((bits & PLACE) && canPlace) place(false); emit(); if (keep && (bits & PLACE)) moved(); }
+      if (bits & SOURCE) {
+        // Replacing the selected line detaches the DOM range even when the source selection stayed put.
+        const rebuilt = render(keep ? bits : 0);
+        if (canPlace && (rebuilt || (bits & PLACE))) place(false);
+        emit();
+        if (keep && (bits & PLACE)) moved();
+      }
       return;
     }
     // Markdown off: the same source in a plain textarea, the explicit source mode.
@@ -1099,7 +1116,11 @@ function installMarkupEditor(textarea, host) {
       after(wasm.mde_toggle_task(h, starts[index.get(line)], now()));
       return;
     }
-    pointer = true; if (!e.defaultPrevented) patchEcho = null;
+    pointer = true;
+    if (!e.defaultPrevented) {
+      patchEcho = null;
+      placed = null;
+    }
   });
   const release = () => { if (pointer) { pointer = false; queueMicrotask(selectionChanged); } };
   window.addEventListener('pointerup', release);

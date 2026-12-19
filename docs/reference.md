@@ -1083,10 +1083,12 @@ host says why — no `open-file` field, or the `change` the app refused, and the
 refusal — on stderr and in the journal. `exact uninstall <app>` takes both halves away.
 
 On Windows, pass local files to the executable to open them in the app's
-window. A cold launch and a later launch both deliver a `change` to the one
-mounted field with `testId="open-file"` and a `change` handler, once per file
-in argument order. Relative filenames resolve in the launching process's
-working directory. An app that reads filenames in its Rust startup code can
+window, by path or by local `file:` URL (`file:///C:/Notes/a%20b.md`), and
+folders too when `file_handlers` declare `inode/directory`. A drive's root, a
+share and any other argument are a location. A cold launch and a later launch
+both deliver a `change` to the one mounted field with `testId="open-file"` and
+a `change` handler, once per file in argument order. Relative filenames
+resolve in the launching process's working directory. An app that reads filenames in its Rust startup code can
 move that logic into the handler to receive cold and warm opens once each.
 
 On Linux, a local `file:` URL passed to the executable opens as a document,
@@ -1858,7 +1860,14 @@ its slot. iOS and macOS take the smallest square `maskable`, else `any`, PNG of
 at least 1024 px; iOS, watchOS and tvOS pass over one with transparent pixels,
 and refuse it when no opaque file fits. iOS's dark icon is picked the same way
 from `color_scheme_dark.icons`, and its tinted icon is a square `monochrome`
-PNG, whose alpha iOS draws white on black. The web links each scheme's favicons
+PNG, whose alpha iOS draws white on black.
+
+The iOS and macOS compatibility IDs include the digest of each PNG selected
+for the primary app icon. Replacing one at the same path requires a new
+binary. If the installed binary records only the paths, ship a binary with
+the digests before sending further updates.
+
+The web links each scheme's favicons
 (the smallest square raster of at least 32 px, then an SVG when there is one)
 and an Apple touch icon (the smallest opaque square PNG of at least 180 px, else
 the largest). Android centres a square `maskable` PNG of at least 432 px at 82.5 dp on
@@ -3131,9 +3140,10 @@ repo cannot build (such as `windows`) refuses a deploy that does not name
 `deploy` publishes the commit at `HEAD` of the app's repository and refuses
 when the files it reads differ from that commit. Files Git ignores count as
 source too. The snapshot leaves out build outputs such as `target/`,
-`node_modules/`, and `dist/` at their build roots, generated workspaces
-under `.exact/`, and run records such as `app.contract.d.ts` and logs under
-`.exact/`. It also leaves out the repository's nested linked Git worktrees and untracked
+`node_modules/`, and `dist/` at their build roots, along with generated
+workspaces and logs under `.exact/`. It skips `app.contract.d.ts` beside
+`app.contract` unless the Git index or `HEAD` tracks it. A tracked declaration
+counts as source. The snapshot also omits nested linked Git worktrees and untracked
 entries under `.claude/worktrees/`. You can deploy from a worktree. Relative
 dependency paths through a symlink beside it are staged when they lead to
 captured source.
@@ -6277,14 +6287,21 @@ or both, each with its own strings key (LLP 1069.008.000):
   other borrowing its text, which iOS never shows), and the
   `com.apple.developer.healthkit` entitlement in the signature, on a
   simulator too.
+- `device.health-background`, beside `device.health-read`, signs
+  `com.apple.developer.healthkit.background-delivery` on iOS, which
+  HealthKit's `enableBackgroundDelivery` needs. The line names no purpose
+  and writes no key. Without `device.health-read` it is refused
+  (`grant-needs`). macOS, tvOS, Android and the other hosts get nothing
+  for it.
 - macOS gets the two keys and no entitlement (it is restricted there, and a
   development build carrying it does not launch), so a module should treat
   a Mac's request as unavailable. tvOS, the web, Linux and Windows get
   nothing.
 - A phone build needs a development profile for the app's own id with
-  HealthKit turned on. A team wildcard never allows it, and the build
-  refuses (`grant-device-profile`) rather than sign one that fails at its
-  first request.
+  HealthKit turned on, one that allows each entitlement the grants sign. A
+  team wildcard never allows them, and the build refuses
+  (`grant-device-profile`) rather than sign one that fails at its first
+  request.
 - An app with a Health grant keeps across launches only the answers of
   resources its author marks `keep` (`resource summary = readSummary() as
   shape Summary keep`), the author's word that they hold no Health data.
@@ -6624,7 +6641,8 @@ unset`) and holds nothing. The runner decides which elements hold it
 | iOS, tvOS | `UIApplication.isIdleTimerDisabled`, true while any session's element holds it; under the driver the timer stays disabled for the whole drive |
 | macOS | an `IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep)` assertion, held while any session's element holds it |
 | Android | `View.setKeepScreenOn` on the reader's view (request kind 8) |
-| Linux, Windows | none: `wakelock: unavailable: this host keeps no display awake`, journaled once |
+| Windows | The window holds `PowerRequestDisplayRequired` and `PowerRequestSystemRequired` together to prevent dimming and idle sleep, even when another window has focus. Windows reports refusals in the journal as `wakelock: unavailable: …`. |
+| Linux | none: `wakelock: unavailable: this host keeps no display awake`, journaled once |
 
 `state.wakelock` is `{held, by}`: whether any element holds it and their view
 ids, on every host's driver.
@@ -6795,7 +6813,17 @@ outside `app:/tmp/picked/`. `rename` fails natively where `app:/tmp` and
 as it sends the pick (What a data module can use, above). A
 specific `accept` list is limited to media types and types in the app's
 `file_handlers`. The live Linux picker is unavailable;
-its agent substitute accepts any file. Android uses the system photo picker for
+its agent substitute accepts any file.
+
+On Windows, the Open dialog starts with all matching file types selected
+together. It uses each extension in `accept` directly. For a MIME type it
+uses the extension Windows registers under
+`HKEY_CLASSES_ROOT\MIME\Database\Content Type`. For `image/*` and `video/*`
+it includes all registered extensions in that family. With `*/*` or no
+recognized types, the dialog offers every file. Exact still checks the
+selection against `accept` before copying it.
+
+Android uses the system photo picker for
 `image/*`, `video/*` or both wildcards on Android 13
 or Android 11 with R extension 2, and `ACTION_OPEN_DOCUMENT` otherwise. `multiple`
 works with either. Files are copied before `change`; the app needs no persistent

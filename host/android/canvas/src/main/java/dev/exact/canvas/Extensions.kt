@@ -826,7 +826,9 @@ internal object Extensions {
     fun emit(extension: String, event: String, args: JSONArray) {
         Exact.changed("exact-event:" + JSONObject().put("extension", extension).put("event", event).put("args", args).put("seq", ++emitted))
     }
-    @Volatile private var application: Context? = null
+    /** The application, once an activity or [Headless] bound the extensions. */
+    @Volatile var application: Context? = null
+        private set
     /** The activity is resumed ([resumed], [paused]). */
     private var foreground = false
     /** The activity shows: started and not stopped ([started], [stopped]). */

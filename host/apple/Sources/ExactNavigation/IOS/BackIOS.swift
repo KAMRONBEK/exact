@@ -778,6 +778,7 @@ extension NavigationHost {
         var epoch: UInt64 = 0
         var routes: [RouteController] = []
         var retryRouteIDs: Set<ObjectIdentifier> = []
+        var replacesRoutes = false
         var splitListRoot: RouteController?
         var baselineListRoot: RouteController?
         var splitDetail: SplitDetailProjection = .installed

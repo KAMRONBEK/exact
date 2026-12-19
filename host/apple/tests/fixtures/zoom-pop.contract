@@ -1,0 +1,24 @@
+routes nav
+  shelf "/"
+    book "/book"
+
+component ZoomPop
+  action open
+    nav = push(nav, "/book")
+  action close
+    nav = back(nav)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "shelf"
+          column navigationKey=`${e.id}` position="absolute" inset=0 justify-content="center" align-items="center"
+            header
+              text "Shelf" role="heading" aria-level=1
+            button press=open testId="open" aria-label="Open"
+              view id="cover" width=120 height=180 background-color="AccentColor"
+        else
+          column navigationKey=`${e.id}` navigationSource="cover" position="absolute" inset=0
+            header
+              button press=close id="back"
+                text "Back"
+              text "Book" role="heading" aria-level=2

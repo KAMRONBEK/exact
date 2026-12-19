@@ -227,7 +227,7 @@ def routing (env : Env) (f : String) (args : List Value) : Result Value :=
   | "replace", [r, .str l] => Route.verb env.prog.routes r (Route.replace env.prog.routes · l)
   | "back", [r] => Route.verb env.prog.routes r (.ok ∘ Route.back)
   | "select", [r, .str n] => Route.verb env.prog.routes r (Route.select · n)
-  | "go", [r, .str l] => Route.verb env.prog.routes r (fun x => if env.prog.web then Route.follow env.prog.routes x l else Route.go env.prog.routes x l)
+  | "go", [r, .str l] => Route.verb env.prog.routes r (Route.go env.prog.routes · l)
   | "stack", [r] => Route.read env.prog.routes r fun x =>
       Option.some (.list ((Route.stack x).map (Route.entryValue env.prog.routes)))
   | "top", [r] => Route.read env.prog.routes r fun x => (Route.top x).map (Route.entryValue env.prog.routes)

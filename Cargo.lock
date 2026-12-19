@@ -2748,6 +2748,7 @@ dependencies = [
  "sha2 0.10.9",
  "softbuffer",
  "tiny-skia 0.12.0",
+ "url",
  "windows",
  "windows-core",
  "windows-sys 0.61.2",
@@ -6445,6 +6446,7 @@ dependencies = [
  "exact-js",
  "exact-js-bake",
  "exact-logic",
+ "exact-painted",
  "exact-windows",
  "ibex2-sqlite",
 ]

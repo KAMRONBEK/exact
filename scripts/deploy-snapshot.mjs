@@ -29,9 +29,8 @@ const MAX_SYMLINK_HOPS = 40;
 const MAX_PATH_STEPS = 4096;
 const MAX_GITFILE_BYTES = 4096;
 
-/** What Exact writes at an app's root that no bake reads, so a deploy snapshot leaves it out (LLP 1156.006.000 D18):
- * `app.contract.d.ts`, the Windows package in `dist-windows`, and these records of its own runs under `.exact/`. Any
- * other name there is source, as `backend-origin` and `metal/` are, so a new log or cache is added here. */
+/** Deploy omits these run records under `.exact/` (LLP 1156.006.000 D18). Other files there,
+ * including `backend-origin` and `metal/`, are source, so add new logs and caches here. */
 const APP_RECORDS = new Set(['commands.jsonl', 'diary', 'nudged', 'sent.json', 'runs.jsonl', 'receipts', 'verify', 'test', 'api-test',
   'traces', 'agent', 'agent-server', 'typescript-inputs.json', 'cargo-check.json', 'web-builds', 'duo', 'simulator', 'simulator-tv',
   'appdrop.json', 'share', 'exact-build.json', 'status.json', 'art-bake.lock', 'windows-build.log', 'ios-plan-bake.log',
@@ -46,7 +45,7 @@ const generatedBesideApp = (dir) => ['rust-toolchain.toml', '.cargo/config.toml'
 
 /** A source snapshot omits build outputs, Exact's run records and design corpus, and nested Git worktrees.
  * The roots are explicit so paths such as `assets/dist/a.png` remain source. */
-export function sourcePaths(repo, app, exactRoot) {
+export function sourcePaths(repo, app, exactRoot, commit) {
   const workspace = canonicalPath(app.workspace ?? app.dir);
   const dist = ['dist', ...BESIDE.map((name) => `dist.${name}`)]; // what `dist` keeps beside it: beside.mjs
   const distParents = [resolve(exactRoot, 'host/web'), app.dir];
@@ -123,13 +122,20 @@ export function sourcePaths(repo, app, exactRoot) {
     else cargoOutputs.push(resolve(dir, 'target'));
   }
   const appOutputs = [];
+  const untrackedTypes = new Set();
   for (const dir of appRoots) {
-    appOutputs.push(resolve(dir, 'app.contract.d.ts'), resolve(dir, 'dist-windows'));
+    untrackedTypes.add(unixPath(relative(repo, resolve(dir, 'app.contract.d.ts'))));
+    appOutputs.push(resolve(dir, 'dist-windows'));
     const state = resolve(dir, '.exact');
     let names = [];
     try { names = readdirSync(state); } catch { /* the app has run nothing */ }
     for (const name of names) if (APP_RECORDS.has(name)) appOutputs.push(resolve(state, name));
   }
+  // A checked-in declaration is source. Check both inventories so staged additions and deletions stay visible.
+  const tracked = gitText(repo, ['ls-files', '-z', '--cached'], 'could not inventory tracked source').split('\0').filter(Boolean);
+  const head = commit ? gitText(repo, ['ls-tree', '-rz', '--name-only', commit], 'could not inventory committed source').split('\0').filter(Boolean) : [];
+  for (const path of tracked) untrackedTypes.delete(path);
+  for (const path of head) untrackedTypes.delete(path);
   // Linked Git worktrees nested inside this repository are separate checkouts too,
   // regardless of where they live (e.g., .worktrees/ or .codex/worktrees/).
   // Verify each candidate is an active linked worktree of this repository's Git common dir
@@ -162,8 +168,8 @@ export function sourcePaths(repo, app, exactRoot) {
     }
   }
   const excluded = new Set([...roots([...outputs, ...crashes, ...cargoOutputs, ...worktrees]),
-    ...appOutputs.map(path => unixPath(relative(repo, path)))]);
-  return { pathspec, excluded, agentState, untrackedPathspec: [...pathspec, ...excludeRoots(agentState)] };
+    ...appOutputs.map(path => unixPath(relative(repo, path))), ...untrackedTypes]);
+  return { pathspec, excluded, agentState, tracked, head, untrackedPathspec: [...pathspec, ...excludeRoots(agentState)] };
 }
 
 function gitResult(repo, args, what, options = {}) {
@@ -735,10 +741,7 @@ export function snapshotOf(app, opts, exactRoot) {
   const getSourcePaths = (repo) => {
     let info = sourcePathsByRepo.get(repo);
     if (!info) {
-      const commit = repos.get(repo)?.commit;
-      const tracked = gitText(repo, ['ls-files', '-z', '--cached'], 'could not inventory tracked source').split('\0').filter(Boolean);
-      const head = commit ? gitText(repo, ['ls-tree', '-rz', '--name-only', commit], 'could not inventory committed source').split('\0').filter(Boolean) : [];
-      info = { ...sourcePaths(repo, app, exactRoot), tracked, head };
+      info = sourcePaths(repo, app, exactRoot, repos.get(repo)?.commit);
       sourcePathsByRepo.set(repo, info);
     }
     return info;

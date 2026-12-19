@@ -331,8 +331,7 @@ final class SmoothCollectionIOSTests: XCTestCase {
         XCTAssertEqual(scroll.contentOffset.y, 1200, accuracy: 0.5)
     }
 
-    /// A smooth correction under half a point (a port rounded to a device
-    /// pixel) is set, not eased: 0.3 s of frames for it moved nothing.
+    /// A sub-point request can round to exactly half a point on a 2× display.
     func testASmoothCorrectionUnderHalfAPointIsSet() throws {
         let p = presenter()
         list(p, correction: NSNull())
@@ -341,6 +340,111 @@ final class SmoothCollectionIOSTests: XCTestCase {
         XCTAssertFalse(p.listHost.animating.contains(1))
         XCTAssertNil(p.listHost.offsetDrivers[1])
         XCTAssertGreaterThan(scroll.contentOffset.y, 0.1, "set at once")
+    }
+
+    func testADeferredStartUsesTheRangeAfterContentShrinks() throws {
+        let p = presenter()
+        list(p, correction: NSNull())
+        let scroll = try XCTUnwrap(p.views[1]?.scroll)
+        scroll.traitOverrides.displayScale = 2
+        scroll.updateTraitsIfNeeded()
+        ScrollView.writingOffset { scroll.contentOffset.y = 200 }
+        p.listHost.animateOffset(1, scroll, to: CGPoint(x: 0, y: 100.5))
+        scroll.contentSize.height = scroll.bounds.height + 100
+        XCTAssertEqual(scroll.contentOffset.y, 100)
+        wait("the deferred start ran") { !p.listHost.startOwed.contains(1) }
+        XCTAssertEqual(scroll.contentOffset.y, 100)
+        XCTAssertFalse(p.listHost.animating.contains(1))
+        XCTAssertNil(p.listHost.offsetDrivers[1])
+    }
+
+    func testAShrinkCanMoveThePortWithinOnePixelOfAReachableTarget() throws {
+        for started in [false, true] {
+            let p = presenter()
+            list(p, correction: NSNull())
+            let scroll = try XCTUnwrap(p.views[1]?.scroll)
+            scroll.traitOverrides.displayScale = 2
+            scroll.updateTraitsIfNeeded()
+            ScrollView.writingOffset { scroll.contentOffset.y = 200 }
+            var finished = false
+            let driver = OffsetDriver(scroll: scroll, to: CGPoint(x: 0, y: 99.5), duration: 1, serial: 1,
+                                      done: { _, landed in finished = landed }, reclamp: { _ in })
+            defer { driver.cancel() }
+            driver.start()
+            if started { wait("first frame") { driver.drawn } }
+            XCTAssertGreaterThan(scroll.contentOffset.y, 100)
+            scroll.contentSize.height = scroll.bounds.height + 100
+            XCTAssertEqual(scroll.contentOffset.y, 100)
+            let tick = FrameClock.shared.link?.timestamp
+            wait("frame after the clamp") { finished || FrameClock.shared.link?.timestamp != tick }
+            XCTAssertTrue(finished)
+            XCTAssertEqual(scroll.contentOffset.y, 99.5)
+            XCTAssertFalse(FrameClock.shared.wants(driver))
+        }
+    }
+
+    func testAReclampOnePixelAheadLandsOnThatFrame() throws {
+        let p = presenter()
+        list(p, correction: NSNull())
+        let scroll = try XCTUnwrap(p.views[1]?.scroll)
+        scroll.traitOverrides.displayScale = 2
+        scroll.updateTraitsIfNeeded()
+        var clamped: CGPoint?, finished = false
+        let driver = OffsetDriver(scroll: scroll, to: CGPoint(x: 0, y: 600), duration: 1, serial: 1,
+                                  done: { _, landed in finished = landed }, reclamp: { clamped = $0 })
+        defer { driver.cancel() }
+        driver.start()
+        wait("first frame") { driver.drawn }
+        let end = scroll.contentOffset.y + 0.5
+        scroll.contentSize.height = scroll.bounds.height + end
+        wait("new range observed") { clamped != nil }
+        XCTAssertEqual(clamped?.y, end)
+        XCTAssertEqual(scroll.contentOffset.y, end)
+        XCTAssertTrue(finished)
+        XCTAssertFalse(FrameClock.shared.wants(driver))
+    }
+
+    func testASinglePixelAt2xLandsWithoutStartingAnAnimation() throws {
+        let p = presenter()
+        list(p, correction: NSNull())
+        let scroll = try XCTUnwrap(p.views[1]?.scroll)
+        scroll.traitOverrides.displayScale = 2
+        scroll.updateTraitsIfNeeded()
+        func move(_ revision: Int, to offset: Double) throws {
+            let seq = String(try XCTUnwrap(p.listHost.entries[1]?.cursor.sequence))
+            p.apply(wireBatch([collections(revision: revision, correction: ["scrollSequence": seq, "offset": offset, "smooth": true])]))
+        }
+        try move(2, to: 0.4)
+        XCTAssertEqual(scroll.contentOffset.y, 0.5)
+        XCTAssertFalse(p.listHost.startOwed.contains(1))
+        try move(3, to: 1.5)
+        XCTAssertTrue(p.listHost.startOwed.contains(1), "two pixels still animate")
+        try move(4, to: 0)
+        wait("the deferred start ran") { !p.listHost.startOwed.contains(1) }
+        XCTAssertNil(p.listHost.offsetDrivers[1])
+        XCTAssertFalse(p.listHost.animating.contains(1))
+        XCTAssertEqual(scroll.contentOffset.y, 0)
+    }
+
+    func testRetargetingWithinOnePixelOfTheShownOffsetStopsTheDriver() throws {
+        let p = presenter()
+        list(p, correction: NSNull())
+        let scroll = try XCTUnwrap(p.views[1]?.scroll)
+        scroll.traitOverrides.displayScale = 2
+        scroll.updateTraitsIfNeeded()
+        for started in [false, true] {
+            var finished: Int?
+            let driver = OffsetDriver(scroll: scroll, to: CGPoint(x: 0, y: 600), duration: 1, serial: 1,
+                                      done: { serial, landed in if landed { finished = serial } }, reclamp: { _ in })
+            defer { driver.cancel() }
+            driver.start()
+            if started { wait("first frame") { driver.drawn } }
+            let target = CGPoint(x: 0, y: scroll.contentOffset.y + 0.5)
+            driver.retarget(target, serial: 2)
+            XCTAssertEqual(finished, 2)
+            XCTAssertEqual(scroll.contentOffset.y, target.y)
+            XCTAssertFalse(FrameClock.shared.wants(driver))
+        }
     }
 
     /// LLP 1116.000 D1.3: a transcript opened at its end below the bar, then

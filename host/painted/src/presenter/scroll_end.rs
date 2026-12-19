@@ -620,16 +620,6 @@ impl<D: DataSource + Default> Presenter<D> {
 #[cfg(test)]
 #[test]
 fn timer_observations_preserve_the_platforms_scroll_completion_support() {
-    struct NoData;
-    impl DataSource for NoData {
-        fn query(
-            &mut self,
-            name: &str,
-            _: &[exact_runner::Value],
-        ) -> Result<exact_runner::Value, exact_runner::DataError> {
-            Err(exact_runner::DataError::UnknownSource(name.into()))
-        }
-    }
     for waiting in [false, true] {
         let source = r#"component App
   state ends = 0
@@ -650,7 +640,7 @@ fn timer_observations_preserve_the_platforms_scroll_completion_support() {
         let plan = contract::compile(&source).unwrap().encode();
         let (mut p, error) = Presenter::boot_with(
             &plan,
-            NoData,
+            (),
             (400., 500.),
             1.,
             PathBuf::new(),

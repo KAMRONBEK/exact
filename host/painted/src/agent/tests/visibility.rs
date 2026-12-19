@@ -20,6 +20,71 @@ fn json(presenter: &mut Presenter<()>, request: &str) -> serde_json::Value {
     serde_json::from_str(&handle(presenter, request)).unwrap()
 }
 
+fn tap(p: &mut Presenter<()>, tid: &str) {
+    let k = p.host().kernel();
+    let id = k.node_by_key(k.find_by_test_id(tid)[0]).unwrap().id;
+    let reply = json(p, &format!(r#"{{"op":"tap","id":{id}}}"#));
+    assert!(reply["error"].is_null(), "{tid}: {reply}");
+}
+
+#[test]
+fn hiding_a_kept_window_runs_cleanup_once_per_restore() {
+    let mut p = presenter(
+        r#"shape Page
+  persisted: bool
+  restores: number
+  visibilityState: string
+component App
+  resource page = exactPage() as shape Page
+  state clears = 0
+  task cleanUp when page.persisted key=page.restores
+    change(clear)
+  action clear
+    clears = clears + 1
+  action hide
+    hideWindow()
+  action show
+    focus()
+  view
+    column
+      button "Hide" press=hide testId="hide"
+      button "Show" press=show testId="show"
+      text `${page.visibilityState} / ${page.restores} / ${clears}`
+"#,
+    );
+    let check = |p: &mut Presenter<()>, hidden, persisted, restores, clears: u16| {
+        let settled = json(p, r#"{"op":"clock","data":true}"#);
+        assert_eq!(settled["settled"], true, "{settled}");
+        let page = p.host().runner().page();
+        assert_eq!(
+            (page.hidden, page.persisted, page.restores),
+            (hidden, persisted, restores)
+        );
+        assert_eq!(json(p, r#"{"op":"state"}"#)["slots"]["clears"], clears);
+    };
+    tap(&mut p, "hide");
+    check(&mut p, false, false, 0, 0);
+    p.headless_keep_running = true;
+    json(
+        &mut p,
+        r#"{"op":"prefer","page":{"visibility-state":"hidden"}}"#,
+    );
+    check(&mut p, true, false, 0, 0);
+    json(
+        &mut p,
+        r#"{"op":"prefer","page":{"visibility-state":"visible"}}"#,
+    );
+    check(&mut p, false, false, 0, 0);
+    for count in 1..=2 {
+        tap(&mut p, "hide");
+        tap(&mut p, "hide");
+        check(&mut p, true, true, count - 1, count);
+        tap(&mut p, "show");
+        tap(&mut p, "show");
+        check(&mut p, false, false, count, count);
+    }
+}
+
 #[test]
 fn hidden_and_frozen_page_facts_leave_repeating_timers_running() {
     let mut p = presenter(
@@ -125,12 +190,6 @@ fn tree_reports_open_and_closed_for_popovers_and_dialogs() {
             .find(|n| n["props"]["testId"] == tid)
             .unwrap();
         node.get("open").and_then(serde_json::Value::as_bool)
-    };
-    let tap = |p: &mut Presenter<()>, tid: &str| {
-        let k = p.host().kernel();
-        let id = k.node_by_key(k.find_by_test_id(tid)[0]).unwrap().id;
-        let reply = json(p, &format!(r#"{{"op":"tap","id":{id}}}"#));
-        assert!(reply["error"].is_null(), "{tid}: {reply}");
     };
     assert_eq!(open_of(&mut p, "page"), None);
     assert_eq!(open_of(&mut p, "menu-text"), None);

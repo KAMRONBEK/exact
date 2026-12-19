@@ -65,4 +65,18 @@ enum ObserveRules {
         }
         return (kept, dropped)
     }
+
+    static let errorTypes: Set<String> = [
+        "TypeError", "RangeError", "ReferenceError", "SyntaxError", "URIError", "EvalError",
+        "AggregateError", "UnhandledRejection", "ContractError", "AbortError",
+    ]
+
+    static func redactCrash(_ metadata: [String: Any]?) -> Bool {
+        metadata?["redaction"] as? Int == 1 || metadata?["redactCrash"] as? Int == 1
+    }
+
+    static func integer(_ value: Any?) -> Int? {
+        guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
+        return n as? Int
+    }
 }

@@ -830,7 +830,7 @@ extension NodeView {
             #endif
             let children = holders.flatMap(\.subviews).filter {
                 #if os(iOS)
-                $0 is NodeView || $0 === metal || $0 === overlay || $0 === web || $0 === video?.platformView || $0 === glassGroupView || $0 === textArea || $0 === symbolView || $0 === field || $0 === searchChrome || $0 === stepper || $0 === textView || (isParagraph && $0 === vibrancyView)
+                $0 is NodeView || $0 is ExactView || $0 === metal || $0 === overlay || $0 === web || $0 === video?.platformView || $0 === glassGroupView || $0 === textArea || $0 === symbolView || $0 === field || $0 === searchChrome || $0 === stepper || $0 === textView || (isParagraph && $0 === vibrancyView)
                 #elseif os(tvOS)
                 $0 is NodeView || $0 === metal || $0 === overlay || $0 === web || $0 === video?.platformView || $0 === glassGroupView || $0 === textArea || $0 === symbolView || $0 === field || $0 === textView
                 #else
@@ -862,7 +862,7 @@ extension NodeView {
                 let target = overlay ?? (Materials.glass(materialKind) || blurHostsChildren ? materialView?.contentView : nil) ?? self
                 #endif
                 for child in children {
-                    let own = child === metal || child === overlay || child === web || child === video?.platformView
+                    let own = child === metal || child === overlay || child === web || child is ExactView || child === video?.platformView
                     if own { addSubview(child) } else { target.addSubview(child) }
                 }
                 #if os(iOS) || os(tvOS)

@@ -443,7 +443,6 @@ export const searchSuggestions: { title: string; routes: string[] }[] = [
 ];
 
 export const headTitles: Record<string, string> = {
-  '/docs': 'Documentation',
   '/docs/recipes/authenticated-images': 'Recipe: authenticated images and presigned URLs',
   '/docs/recipes/declared-source': 'Recipe: a read declared in Contract',
   '/docs/recipes/keep-a-playing-video': 'Recipe: a video that keeps playing into its detail',

@@ -4,7 +4,7 @@
 
 use crate::compat::Compat;
 use contract::Manifest;
-use exact_update::{document, gpu_code_digest as code_digest, Baked, Envelope};
+use exact_update::{document, gpu_code_digest as code_digest, sha256_hex as hash, Baked, Envelope};
 use serde_json::{json, value::RawValue, Value};
 use std::path::{Path, PathBuf};
 
@@ -79,7 +79,8 @@ pub(crate) fn emit(
     ] {
         crate::cargo_line!("cargo:rerun-if-env-changed={name}");
     }
-    let mut plan_bytes = std::fs::read(out.join("app.plan")).map_err(|e| {
+    let plan_path = out.join("app.plan");
+    let mut plan_bytes = std::fs::read(&plan_path).map_err(|e| {
         format!("the app bake must write OUT_DIR/app.plan before compatibility_id: {e}")
     })?;
     let mut plan = exact_plan::Plan::decode(&plan_bytes)
@@ -87,7 +88,7 @@ pub(crate) fn emit(
     if plan.app_id.is_empty() {
         plan.app_id.clone_from(&manifest.id);
         plan_bytes = plan.encode();
-        std::fs::write(out.join("app.plan"), &plan_bytes).map_err(|e| e.to_string())?;
+        std::fs::write(&plan_path, &plan_bytes).map_err(|e| e.to_string())?;
     } else if plan.app_id != manifest.id {
         return Err(format!(
             "the baked plan names app {}, but app.json names {}",
@@ -313,7 +314,11 @@ pub(crate) fn emit(
             exact_update_trust::ProductionInput::Receipt(path) => {
                 crate::cargo_line!("cargo:rerun-if-changed={}", path.display());
                 let raw = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-                apply_release(compat, &raw, &plan_bytes)?;
+                apply_release(compat, &raw, &plan_bytes).map_err(|e| {
+                    let receipt = path.display();
+                    let plan = plan_path.display();
+                    format!("EXACT_UPDATE_RECEIPT={receipt}\n{target} plan {plan}\n{e}")
+                })?;
             }
         }
     }
@@ -397,7 +402,7 @@ pub(crate) fn asset_cards(
         process.stdout.write(JSON.stringify({cards:cards.sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0),roots:[...shaderRoots(app),...shaderPreludeFiles(app)],
             family:unbundled.size?held:null}));
     "#;
-    let manifest_json = crate::shader_manifest_json(manifest);
+    let manifest_json = crate::shader_manifest(manifest).to_string();
     let mut command = crate::bun();
     command
         .args(["--input-type=module", "-e", code])
@@ -999,6 +1004,9 @@ fn artifact_graph(
         requires.insert("appleRasterIcons".into(), json!(roster));
     }
 
+    if let Some(schemes) = inputs.pointer("/capabilities/openUrlSchemes") {
+        requires.insert("openUrlSchemes".into(), schemes.clone());
+    }
     requires.insert("surfaceCalls".into(), Value::Object(calls.clone()));
     for key in ["app", "kernelSchema", "formatVersion", "formatDigest"] {
         requires.insert(key.into(), inputs[key].clone());
@@ -1404,10 +1412,22 @@ fn apply_release(compat: &mut Compat, bytes: &[u8], plan: &[u8]) -> Result<(), S
             compat.id
         ));
     }
-    if envelope.plan.sha256 != compat.embedded["plan"]["sha256"]
-        || envelope.plan.bytes != plan.len() as u64
-    {
-        return Err("publisher receipt does not name the exact embedded plan bytes".into());
+    let signed = &envelope.plan;
+    let digest = baked
+        .embedded
+        .embedded_plan_sha256
+        .ok_or("missing embedded plan digest")?;
+    let size = plan.len() as u64;
+    if signed.sha256 != digest || signed.bytes != size {
+        return Err(format!(
+            "publisher receipt does not name the exact embedded plan bytes ({} seq {})\n\
+             signed SHA-256 {} ({} bytes)\n\
+             baked SHA-256 {digest} ({size} bytes)\n\
+             Set EXACT_UPDATE_RECEIPT to the matching release record and rebuild.\n\
+             To publish this edit first, run `bun exact.mjs push --stream {}` in the app directory \
+             (add `--origin <dir>` for a self-hosted channel).",
+            compat.channel, envelope.stream.seq, signed.sha256, signed.bytes, compat.id
+        ));
     }
     let mut named = envelope
         .assets()?
@@ -1461,10 +1481,6 @@ fn declare(path: &Path, bytes: &[u8], declared: &mut Declared) -> Result<String,
 /// when a source changed in between; at run time the canvas would fail to
 /// bind.
 pub(crate) use launch::{binds_composition, surface_arguments};
-
-fn hash(bytes: &[u8]) -> String {
-    exact_update::sha256_hex(bytes)
-}
 
 #[cfg(test)]
 mod drop_accept_tests;

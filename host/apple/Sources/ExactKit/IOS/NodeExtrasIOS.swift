@@ -276,9 +276,10 @@ final class NodeExtras {
     var placementHidden = false
     var disclosureHidden = false
     var materialView: UIVisualEffectView?
-    /// While a pull-down's menu has this invoker (`MenuButton`), its fill is
-    /// painted here, which UIKit's stand-in draws, instead of on its layer.
+    /// While a copy UIKit makes of the view holds it (a pull-down's stand-in, a `painted` lift), its fill is painted
+    /// here, which the copy draws, instead of on its layer (`NodeView.lendFill`), for as many holds as lent it.
     var lentFill: CAShapeLayer?
+    var lentFillHolds = 0
     /// The box's extension (`setExtension`, LLP 1123 D13), while its picture is mirrored past its border box.
     var boxExtension: BoxExtension?
     /// An image's mirror blurs (`MirrorBlurStore`), kept across its extension views while it holds its picture.

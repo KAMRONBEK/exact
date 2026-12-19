@@ -85,6 +85,10 @@ final class TextDecorationMacTests: XCTestCase {
         XCTAssertEqual(try underline(3), [green], "two boxes down, in the box's colour")
         XCTAssertEqual(try underline(5), [nil], "a button is atomic")
         XCTAssertEqual(try underline(6), [nil], "a box out of flow takes none")
+        p.apply(wireBatch([["op": "props", "id": 3, "set": ["popover": "auto"]]]))
+        XCTAssertEqual(try underline(3), [nil], "the paragraph itself is a popover")
+        p.apply(wireBatch([["op": "props", "id": 3, "clear": ["popover"]]]))
+        XCTAssertEqual(try underline(3), [green], "back in flow with no style change")
         p.apply(wireBatch([["op": "style", "id": 1, "style": ["text_color": green]]]))
         XCTAssertEqual(try underline(3), [nil], "the block's line taken away")
     }

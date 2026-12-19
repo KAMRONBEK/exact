@@ -22,6 +22,7 @@ pub use apple::{
     dialog_cancel_prevents_default, image_sources, lays_out_grid, svg_element_uses_focus,
     uses_focus_prevent_scroll, ImageSource,
 };
+pub(crate) use apple::{hosts_guests, GUEST_TAG};
 pub use atoms::uses_plain_atoms;
 pub(crate) use value_flow::str_can_be;
 /// A capability beyond the core, linked into an artifact only when its plan

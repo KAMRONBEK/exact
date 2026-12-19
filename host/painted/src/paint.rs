@@ -418,6 +418,8 @@ struct Walk<'a, 'b> {
     played: layer::PlayedWalk,
     field_clip: grid::FieldClip,
     in_drag_transform: bool,
+    /// Inside a row walked only for its nested scroller's group (`rows.rs`).
+    split: bool,
     boxes: Vec<PaintedBox>,
     text: BTreeMap<exact_kernel::NodeKey, Rc<Paragraph>>,
     fields: HashMap<ViewId, Rc<field::PaintedField>>,
@@ -746,6 +748,7 @@ impl Painter {
             played: Default::default(),
             field_clip: None,
             in_drag_transform: false,
+            split: false,
             boxes: Vec::with_capacity(self.boxes_hint),
             text: BTreeMap::new(),
             fields: HashMap::new(),

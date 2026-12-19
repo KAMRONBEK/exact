@@ -23,6 +23,11 @@ extension NavigationBarIOSTests {
         p.apply(wireBatch([["op": "children", "id": header.id, "ids": children.filter { $0 != Int(heading.id) }]]))
         XCTAssertEqual(item.title, "Diary")
         XCTAssertEqual(item.backButtonTitle, "Diary")
+        if let nav = p.navigationHost.primaryNavigation {
+            p.navigationHost.reconcileBackHistory(in: nav)
+            XCTAssertEqual(item.backButtonTitle, "Diary", "reconcileBackHistory keeps headTitle when there is no heading")
+            XCTAssertEqual(item.backButtonDisplayMode, .generic)
+        }
         name("Journal")
         XCTAssertEqual(item.title, "Journal", "a change to the head alone updates the item")
         XCTAssertTrue(item.titleView === control)
@@ -275,6 +280,127 @@ extension NavigationBarIOSTests {
         }
         XCTAssertFalse(navHost.projectionHeld)
         XCTAssertEqual(nav.viewControllers.count, 3, "runHeldSync restores the declared stack after a refused swipe")
+    }
+}
+
+extension NavigationBackIOSTests {
+    /// Regression for #4427: popping a route must keep the predecessor's `backButtonTitle` and
+    /// `backButtonDisplayMode` intact until the pop transition completes (including mid-pop refreshes),
+    /// then clear them when the pop settles — and clear immediately on an unanimated pop.
+    func testPopPreservesPredecessorBackHistoryUntilTransitionEnds() throws {
+        guard let scene = hostedWindowScene() else {
+            throw missing("scene", "animated pop transitions require a hosted window scene")
+        }
+        let (session, _, nav) = try fixture(scene)
+        let host = session.presenter.navigationHost
+        let unauthored: String? = nav.traitCollection.placesVerticalBar ? "Sessions" : nil
+        session.presenter.press(try XCTUnwrap(node("mode-pop")).id)
+        session.presenter.press(try XCTUnwrap(node("toggle-titled")).id)
+
+        // 1. Native Back control tap with authored label ("Agents"): preserved during pop and mid-pop refresh.
+        try pushRoute("open-detail", in: nav)
+        let home = try XCTUnwrap(nav.viewControllers.first as? RouteController)
+        XCTAssertEqual(home.navigationItem.backButtonTitle, "Agents")
+        XCTAssertEqual(home.navigationItem.backButtonDisplayMode, .default)
+
+        var wroteBeforePopStarted = false
+        var titleDuringPop: String?
+        var titleAfterMidPopRefresh: String?
+        try withNavigationStackWrites(shouldRefuse: { navigation, target in
+            if navigation === nav, target.count == 1 {
+                wroteBeforePopStarted = true
+                XCTAssertEqual(home.navigationItem.backButtonTitle, "Agents",
+                               "backButtonTitle must not clear before setViewControllers starts the pop")
+            }
+            return false
+        }) {
+            try pressRenderedBackControl(on: nav)
+            until("titled native Back pop begins") { nav.transitionCoordinator != nil || nav.viewControllers.count == 1 }
+            XCTAssertNotNil(nav.transitionCoordinator, "animated pop must start a transition coordinator")
+            titleDuringPop = home.navigationItem.backButtonTitle
+            host.appearanceChanged()
+            titleAfterMidPopRefresh = home.navigationItem.backButtonTitle
+            until("titled native Back pop settles") {
+                nav.viewControllers.count == 1 && nav.transitionCoordinator == nil && !host.transitioning
+            }
+        }
+        XCTAssertTrue(wroteBeforePopStarted)
+        XCTAssertEqual(titleDuringPop, "Agents", "backButtonTitle must stay intact while the pop animates")
+        XCTAssertEqual(titleAfterMidPopRefresh, "Agents", "mid-pop appearanceChanged must not clear backButtonTitle")
+        XCTAssertEqual(home.navigationItem.backButtonTitle, unauthored, "backButtonTitle resets once the pop completes")
+        XCTAssertEqual(home.navigationItem.backButtonDisplayMode, .default)
+
+        // 2. Icon-only Back button (.minimal) popped programmatically: stays .minimal until pop finishes.
+        session.presenter.press(try XCTUnwrap(node("toggle-titled")).id)
+        try pushRoute("open-detail", in: nav)
+        XCTAssertEqual(home.navigationItem.backButtonDisplayMode, .minimal)
+        XCTAssertNil(home.navigationItem.backButtonTitle)
+
+        var modeDuringPop: UINavigationItem.BackButtonDisplayMode?
+        var modeAfterMidPopRefresh: UINavigationItem.BackButtonDisplayMode?
+        session.presenter.press(try XCTUnwrap(node("back-detail")).id)
+        XCTAssertNotNil(nav.transitionCoordinator, "programmatic animated pop must start a transition coordinator")
+        modeDuringPop = home.navigationItem.backButtonDisplayMode
+        host.appearanceChanged()
+        modeAfterMidPopRefresh = home.navigationItem.backButtonDisplayMode
+        until("minimal programmatic pop settles") {
+            nav.viewControllers.count == 1 && nav.transitionCoordinator == nil && !host.transitioning
+        }
+        XCTAssertEqual(modeDuringPop, .minimal, "backButtonDisplayMode must stay .minimal while the pop animates")
+        XCTAssertEqual(modeAfterMidPopRefresh, .minimal, "mid-pop appearanceChanged must not flip .minimal to .default")
+        XCTAssertEqual(home.navigationItem.backButtonDisplayMode, .default, "backButtonDisplayMode resets once the pop completes")
+
+        // 3. Unanimated pop (`unanimated = true`) clears backButtonTitle immediately with no coordinator.
+        session.presenter.press(try XCTUnwrap(node("toggle-titled")).id)
+        try pushRoute("open-detail", in: nav)
+        XCTAssertEqual(home.navigationItem.backButtonTitle, "Agents")
+        host.unanimated = true
+        session.presenter.press(try XCTUnwrap(node("back-detail")).id)
+        XCTAssertEqual(nav.viewControllers.count, 1)
+        XCTAssertNil(nav.transitionCoordinator)
+        XCTAssertEqual(home.navigationItem.backButtonTitle, unauthored,
+                       "unanimated pop must clear backButtonTitle immediately")
+    }
+
+    func testCollapsedSplitPopPreservesListRootBackHistoryUntilTransitionEnds() throws {
+        guard let scene = hostedWindowScene() else {
+            throw missing("scene", "collapsed split pop transitions require a hosted window scene")
+        }
+        let session = try boot("SPLIT_BACK_GUARD", in: scene, compact: true)
+        let host = session.presenter.navigationHost
+        until("compact split root settled") {
+            host.split?.controller.isCollapsed == true && !host.transitioning
+        }
+        let columns = try XCTUnwrap(host.split)
+        let listNav = columns.list
+        let unauthored: String? = listNav.traitCollection.placesVerticalBar ? "Library" : nil
+        session.presenter.press(try XCTUnwrap(node("split-mode-pop")).id)
+        session.presenter.press(try XCTUnwrap(node("open-split-detail")).id)
+        until("collapsed split detail pushed") {
+            columns.detailNested && columns.detailRoutes.count == 1
+                && listNav.transitionCoordinator == nil && !columns.adapting && !host.transitioning
+        }
+        let listRoot = try XCTUnwrap(listNav.stackRoutes.first as? RouteController)
+        XCTAssertEqual(listRoot.navigationItem.backButtonTitle, "Shelves")
+        listNav.view.window?.layoutIfNeeded()
+
+        var clearedWhileNestedOrPopping = false
+        let obs = listRoot.navigationItem.observe(\.backButtonTitle, options: [.new]) { _, _ in
+            if listRoot.navigationItem.backButtonTitle != "Shelves",
+               columns.detailNested || listNav.transitionCoordinator != nil {
+                clearedWhileNestedOrPopping = true
+            }
+        }
+        defer { obs.invalidate() }
+        try pressRenderedBackControl(on: listNav)
+        until("collapsed split pop settles") {
+            columns.shown.count == 1 && !columns.nested && !columns.showsDetail
+                && listNav.transitionCoordinator == nil && !host.transitioning
+        }
+        XCTAssertFalse(clearedWhileNestedOrPopping,
+                       "collapsed split pop must not clear listRoot backButtonTitle while detail is still nested or popping")
+        XCTAssertEqual(listRoot.navigationItem.backButtonTitle, unauthored,
+                       "collapsed split pop must reset listRoot backButtonTitle once settled")
     }
 }
 #endif

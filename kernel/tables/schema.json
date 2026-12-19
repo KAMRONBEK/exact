@@ -6520,7 +6520,7 @@
       "capability": "effects",
       "rare": true,
       "codec": "lift-shape",
-      "_comment": "@ref LLP 1077 D20, LLP 1094.000 D4: not CSS. `-exact-lift-shape: auto | <basic-shape>`, the outline UIKit lifts the node in for its drag and its context menu, by `clip-path`'s basic shapes on the border box and not cut to it, so a platter can reach past the node without moving its layout. `auto`, the initial value, is the node's own outline. Only the lift reads it. Not inherited."
+      "_comment": "@ref LLP 1077 D20, LLP 1094.000 D4: not CSS. `-exact-lift-shape: auto | painted | <basic-shape>`, the outline UIKit lifts the node in for its drag and its context menu, by `clip-path`'s basic shapes on the border box and not cut to it, so a platter can reach past the node without moving its layout. `auto`, the initial value, is the node's own outline; `painted` is the outline of what the node and what it holds draw. Only the lift reads it. Not inherited."
     },
     {
       "bit": 314,
@@ -6970,6 +6970,9 @@
       },
       {
         "name": "shareAck"
+      },
+      {
+        "name": "guestCall"
       },
       {
         "name": "svg"

@@ -152,7 +152,7 @@ public final class ExactApp {
         return s
     }
     func forget(_ session: ExactSession) {
-        replacements.destroyed(session)
+        guard !session.isGuest else { return }; replacements.destroyed(session)
         sessionRefs.removeAll { $0.session == nil || $0.session === session }
         ModuleSeamLink.sessionEnded?(session.label)
     }
@@ -359,13 +359,15 @@ public final class ExactSession {
     private var textPressure: DispatchSourceMemoryPressure?
     package let canvases: Canvases
     let webviews: any WebHosting
-    package let natives: any NativeModuleHosting = NativeModuleLink.make?() ?? NoNativeModule()
+    package let natives: any NativeModuleHosting
+    package let isGuest: Bool // an app a page hosts, without the app's data, modules, shares or dev loop (`GuestHost`)
+    package private(set) lazy var guests = GuestHost(session: self); package var capabilities: GuestCapabilities? // a guest's, from its page (LLP 1217 D1)
     /// The file and document pickers (LLP 1069.002, LLP 1069.010).
-    lazy var picker: any FilePicking = PickerLink.make?(self) ?? NoPicker(session: self)
+    lazy var picker: any FilePicking = isGuest ? NoPicker(session: self) : (PickerLink.make?(self) ?? NoPicker(session: self))
     var documentScopes: [URL] = [] // the documents this session minted, under their security scope until it ends (SessionDocuments.swift)
     /// The voice table's output (LLP 1096 D8); settable for tests.
-    lazy var sound: any AudioOutputting = MediaLink.makeSound?(self) ?? NoAudioOutput()
-    lazy var midi: any AudioOutputting = MediaLink.makeMIDI?(self) ?? NoAudioOutput()
+    lazy var sound: any AudioOutputting = isGuest ? NoAudioOutput() : (MediaLink.makeSound?(self) ?? NoAudioOutput()) // a guest's would take the app's audio session
+    lazy var midi: any AudioOutputting = isGuest ? NoAudioOutput() : (MediaLink.makeMIDI?(self) ?? NoAudioOutput())
     var activityOutput: (any ActivityOutputting)?
     package let frames: Frames
     /// A session's presented frames (LLP 1079 D3); a session the agent did not launch under its clock has one only
@@ -527,7 +529,8 @@ public final class ExactSession {
     private var colorObserver: NSObjectProtocol?
     #endif
 
-    init(app: ExactApp, label: String, launchPlace: LaunchPlace = LaunchPlace()) {
+    init(app: ExactApp, label: String, launchPlace: LaunchPlace = LaunchPlace(), isGuest: Bool = false) {
+        self.isGuest = isGuest; natives = isGuest ? NoNativeModule() : (NativeModuleLink.make?() ?? NoNativeModule())
         let owner = UUID().uuidString
         notificationOwnerID = owner; agentPasteboard = AgentPasteboard.name(owner)
         self.launchPlace = launchPlace
@@ -536,14 +539,14 @@ public final class ExactSession {
         let runtime = Runtime()
         runtime.useNativeTimers(true)
         LocalNetworkFact.install() // before the first boot reads the fact (LLP 1133.036 D8)
-        if ModuleSeamLink.activitiesPackaged?() == true { runtime.linkActivities() }
+        if !isGuest, ModuleSeamLink.activitiesPackaged?() == true { runtime.linkActivities() }
         // Motion starts at the first frame that shows it, until an agent owns the clock (LLP 1003.001 D7).
         if !ExactEnv.agentFreezes { _ = runtime.startOnFrame(true, at: 0) }
-        core = SessionCore(runtime: runtime, text: TextEngine.pair(resolve: { [weak app] source in app?.resolveAsset(source) }, read: { [weak app] source in app?.assetBytes(source) },
-                               bundled: { [weak app] source in app?.bundledAsset(source) }))
+        core = SessionCore(runtime: runtime, text: TextEngine.pair(resolve: { [weak app, isGuest] source in isGuest ? nil : app?.resolveAsset(source) }, read: { [weak app, isGuest] source in isGuest ? nil : app?.assetBytes(source) },
+                               bundled: { [weak app, isGuest] source in isGuest ? nil : app?.bundledAsset(source) }))
         presenter = Presenter()
-        canvases = SurfacesLink.installed?.canvases() ?? NoCanvases()
-        webviews = MediaLink.makeWeb?() ?? NoWebViews()
+        canvases = isGuest ? NoCanvases() : (SurfacesLink.installed?.canvases() ?? NoCanvases()) // a guest runs none of the app's GPU code (LLP 1217 D3)
+        webviews = isGuest ? NoWebViews() : (MediaLink.makeWeb?() ?? NoWebViews()) // nor loads pages, whose requests no capability carries
         frames = Frames()
         presenter.session = self; RowReuse.adopt(self)
         runtime.marksAct = { [unowned self] in marksAct }
@@ -557,15 +560,13 @@ public final class ExactSession {
         webviews.session = self
         natives.session = self
         frames.session = self
-        sampler = FrameSampler.fromBoot(self)
-        samplerHeld = sampler != nil
-        frameHealth.attach(self)
+        if !isGuest { sampler = FrameSampler.fromBoot(self); samplerHeld = sampler != nil; frameHealth.attach(self) }
         core.measure(with: text)
         installControlText()
         // LLP 1056 D8, D9: Canvas 2D measures with this engine, draws the
         // handles this session decodes and backs at the display's scale (D4).
         presenter.canvas2d.textEngine = { [weak self] in self?.text }
-        presenter.canvas2d.assetBytes = { [weak app] in app?.assetBytes($0) }
+        presenter.canvas2d.assetBytes = { [weak app, isGuest] in isGuest ? nil : app?.assetBytes($0) }; presenter.canvas2d.sandboxed = isGuest; text.sandboxed = isGuest
         presenter.canvas2d.onReplayEnded = { [weak self] showed in self?.workEnded(changedScreen: showed) }
         #if canImport(UIKit)
         let scale = presenter.viewport.traitCollection.displayScale
@@ -920,14 +921,14 @@ public final class ExactSession {
             routerOp = nil; routerBeneath = nil; routerRevision = 0
             notificationHost.replaceBackgroundActions(self)
             if restart { awaitingTree = true; resetHeld(); viewsEpoch += 1; forgetAppearances(); presenter.launchAutofocusReleased = false; shareHost.reconcileAfterBoot(self) } // a fresh boot's autofocus waits again
-            booted = true; app.buildSessionBooted(self)
+            booted = true; if !isGuest { app.buildSessionBooted(self) }
             if runtime.launchNamed { openedAt = .named }
             text.commitFonts()
-            appFileRoots = AppFiles.learn(runtime) // before the first frame's `app:/` images load (LLP 1069.002 D7)
+            if !isGuest { appFileRoots = AppFiles.learn(runtime) } // before the first frame's `app:/` images load (LLP 1069.002 D7)
             if restart { resetActivationForReplacement() }
         }
-        if !ApplyProfile.on { ApplyProfile.begin() }; ApplyProfile.add("runner", since: started)
-        apply(batch); applyParts = ApplyProfile.end()
+        if !isGuest { if !ApplyProfile.on { ApplyProfile.begin() }; ApplyProfile.add("runner", since: started) }
+        apply(batch); if !isGuest { applyParts = ApplyProfile.end() }
         if batch.error == nil { finishWindowState(batch) }
         treeIsIn()
         if batch.error == nil { tellTime(); refuseUnheardLaunch(); ExactLaunch.shared.treeApplied(self, path: "baked") }
@@ -1184,8 +1185,8 @@ public final class ExactSession {
         let timed = sampler, began = CACurrentMediaTime()
         defer { if let timed, timed === sampler { timed.batch(batch.seq, ms: outermost ? (CACurrentMediaTime() - began) * 1000 : 0) }; reportAlerts(batch); logJournal(batch.journal); relayStore(batch) }
         defer { if outermost { frameHealth.recordApply(batch, began: began, session: self) } }
-        if batch.facts { app.buildFactsMoved() } // the app's own `setMode` or `setRootFontSize` (LLP 1122 D4)
-        if let must = batch.mustFinish { finishHold.moved(must) }; if let held = batch.deliveryHold { app.replacements.setSessionHold(self, held) }
+        if batch.facts, !isGuest { app.buildFactsMoved() } // the app's own `setMode` or `setRootFontSize` (LLP 1122 D4)
+        if let must = batch.mustFinish { finishHold.moved(must) }; if let held = batch.deliveryHold, !isGuest { app.replacements.setSessionHold(self, held) }
         HostLog.capabilities(self, batch)
         if let beneath = batch.beneath { routerBeneath = beneath }
         for op in outputs.routers where op.payload["top"] != nil { routerOp = op.payload; presenter.armFragment(op.payload["activation"]); NavigationMarks.shared.routerChanged(self, payload: op.payload, input: batch.input) } // a scroll to its fragment, which the runner's `scrollToFragment` makes (LLP 1153 D5)
@@ -1199,14 +1200,14 @@ public final class ExactSession {
         #if os(macOS)
         regions.prepare(batch)
         #endif
-        for op in outputs.activities {
+        for op in outputs.activities where !isGuest {
             if activityOutput == nil { activityOutput = ModuleSeamLink.makeActivities?(self) }
             activityOutput?.enqueue(op.payload)
         }
-        for op in outputs.surfaces where !drainingForQuit { pendingSurfaceWork.append((op.payload, generation)) }
+        for op in outputs.surfaces where !drainingForQuit { pendingSurfaceWork.append((op.payload, generation)) }; for op in outputs.guestCalls where !drainingForQuit { callCapability(op.payload) }
         if !ExactEnv.agentMode, !drainingForQuit { for op in outputs.audio { if op.op == .sound { sound.apply(op.payload) } else { midi.apply(op.payload) } } } // LLP 1096 D8, LLP 1125 D7: the voice table's and the MIDI queue's ops, never under the agent's clock
         // Opened once the batch is applied, off this session's window (LLP 1069.006 D3), unless its generation has ended.
-        for op in outputs.authentication where !drainingForQuit {
+        for op in outputs.authentication where !drainingForQuit && !isGuest {
             let (payload, auth, issued) = (op.payload, op.op == .auth, SessionLease(self))
             DispatchQueue.main.async { if let session = issued.session { if auth { session.authOp(payload) } else { session.presenceOp(payload, issued: issued) } } }
         }
@@ -1271,7 +1272,7 @@ public final class ExactSession {
             #if os(macOS)
             regions.flush()
             #endif
-            let queued = drainingForQuit ? [] : pendingCommands
+            let queued = drainingForQuit ? [] : isGuest ? pendingCommands.filter { Self.guestKeeps($0.0, $0.1) } : pendingCommands
             pendingCommands = []
             for (name, args, source) in queued {
                 if name == "copyText" {
@@ -1491,7 +1492,7 @@ public final class ExactSession {
         colorObserver.map(NotificationCenter.default.removeObserver)
         #endif
         endModuleEvents()
-        dropWaiting(); cancelDeferredFillLanding(); runtime.held = true; presenter.reset(); runtime.held = false; _ = runtime.takeHeldCalls(); viewsEpoch += 1; presenter.showDevStatus(nil); app.refreshDevPills()
+        dropWaiting(); cancelDeferredFillLanding(); runtime.held = true; presenter.reset(); runtime.held = false; _ = runtime.takeHeldCalls(); viewsEpoch += 1; presenter.showDevStatus(nil); if !isGuest { app.refreshDevPills() }
         ExactSession.live.removeValue(forKey: runtime.rt); forgetDocuments(); rasters?.shutdown(); sound.shutdown(); midi.shutdown(); webviews.endSession()
         textPressure?.cancel(); textPressure = nil; endAgent(); windowStateDidChange = nil; openPanel = nil; openWindow = nil; storeRefresh.activated = nil; runtime.destroy(); natives.destroyModule(); app.forget(self)
         if settleStore { app.sessionBootSettled() }

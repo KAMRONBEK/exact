@@ -2,25 +2,12 @@
 //! sizes from a frame.
 
 use super::*;
-use exact_runner::{DataError, DataSource};
-
-struct NoData;
-
-impl DataSource for NoData {
-    fn query(
-        &mut self,
-        source: &str,
-        _: &[exact_plan::Value],
-    ) -> Result<exact_plan::Value, DataError> {
-        Err(DataError::UnknownSource(source.into()))
-    }
-}
 
 fn style_of(source: &str, test_id: &str) -> serde_json::Value {
     let plan = contract::compile(source).unwrap().encode();
     let (host, _) = crate::Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(exact_kernel::MonospaceMeasurer::default()),
         400.,
         800.,

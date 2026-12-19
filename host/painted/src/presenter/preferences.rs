@@ -47,12 +47,14 @@ impl<D: DataSource> Presenter<D> {
     /// A candidate has a new runner, but belongs to the same launch.
     pub(super) fn restore_time(&self, host: &mut Host<D>) -> Result<(), HostError> {
         host.incoming_links = self.host.incoming_links.clone();
-        if let Some(area) = self.host.kernel().env().titlebar_area {
+        let current = self.host.kernel().env();
+        if current.titlebar_area.is_some() || current.material_sp.is_some() {
             let kernel = host.runner_mut().kernel_mut();
-            let env = kernel.env().with_titlebar_area(Some(area));
+            let mut env = kernel.env().with_titlebar_area(current.titlebar_area);
+            env.material_sp = current.material_sp;
             kernel
                 .set_env(env)
-                .map_err(|error| HostError::Layout(format!("title bar: {error:?}")))?;
+                .map_err(|error| HostError::Layout(format!("window settings: {error:?}")))?;
         }
         host.set_scheme(self.dark());
         // The same launch keeps what the device said about itself.
@@ -77,7 +79,7 @@ impl<D: DataSource> Presenter<D> {
         if let Some(error) = host.set_root_font_size(runner.host_root_font_size()) {
             return Err(HostError::Layout(error));
         }
-        if let Some(styles) = self.host.kernel().env().control_text_styles.clone() {
+        if let Some(styles) = current.control_text_styles {
             host.set_control_text_styles(styles)
                 .map_err(HostError::Layout)?;
         }

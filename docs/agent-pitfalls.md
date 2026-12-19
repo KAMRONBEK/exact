@@ -1609,6 +1609,17 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   enabled and non-inert (`kernel/src/motion.rs`). The compiler warns with
   `lower-height-drag-ineligible` when it can prove a requirement fails, naming
   the element and repair. Computed values remain runtime checks.
+- **A sheet's drag never starts from its buttons or its search field.** On
+  iOS and Android, a `press` handler, a text field or a textarea between the
+  touch and a `heightDragFor` handle keeps the touch: the finger taps or edits,
+  and the sheet stays where it is (LLP 1057.001 rule 3). A handle that is itself a
+  vertical `list` or `scroll` is the exception: a drag that starts on one of its
+  pressable rows moves the sheet, and a tap still presses the row. A field inside
+  it still keeps the touch. So a sheet whose handle is a header of buttons and a
+  search field moves only from the header's bare parts. Give the header a part
+  with nothing to press, such as a grabber strip or a summary line, or make the
+  sheet's list the handle ([a list inside a draggable
+  sheet](contract-for-agents.md#a-list-inside-a-draggable-sheet-on-ios)).
 - **A `transformDragFor` handle does nothing.** The binding resolves only for a
   strict shape (`kernel/src/transform.rs`). The compiler warns with
   `lower-transform-drag-ineligible` when it can prove a target, clip or path
@@ -1622,6 +1633,21 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   ancestor must be displayed, enabled and non-inert; all except the target must
   be untransformed. (Signal Clone, build 11: the photo viewer lacked
   `overflow="hidden"` and `box-sizing`.)
+- **iOS: nothing inside a clipped blur material drags.** A blur
+  `backgroundMaterial` (any but `glass` and `glass-clear`) on a box that clips
+  both axes (`overflow="hidden"` or `clip`) holds the box's children in its
+  `UIVisualEffectView`, which takes no input of its own. Taps still reach the
+  children, but every drag that checks its ancestors refuses there: a
+  `heightDragFor` or `transformDragFor` handle, `pan`, a swipe, `reorderFor` and
+  a pinch (`SwipeInput.allows`). A rounded, blurred sheet that clips its
+  content then drags on Android and never on iOS. Clip with the sheet and blur a
+  layer under its content:
+
+  ```contract
+  column id="sheet" height=px box-sizing="border-box" border-radius=24 overflow="hidden"
+    box position="absolute" inset=0 backgroundMaterial="regular" pointer-events="none" aria-hidden=true
+    list heightDragFor="sheet" heightrelease=snap flex=1 min-height=0
+  ```
 
 - **A field normalized while the person types fights the typing.** A `task … when
   people != "${count}"` (or a timer, or an `input` action) that rewrites an
@@ -1785,6 +1811,15 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   (Authoring bench, LLP 1087, t2-todo on iOS: about 20 minutes, 2026-10-05.)
 
 ## Driving and testing
+
+- **Timings from an x86_64 Android emulator measure ARM translation.**
+  `bun exact.mjs android` builds for `arm64-v8a` only. An x86_64 emulator image
+  that translates ARM (the Google APIs images do) installs and runs that APK, so
+  the app looks right, but its native code runs translated: frame times and
+  `adb shell dumpsys gfxinfo` there say little about a phone. Before measuring
+  on one, build for its ABI: `bun exact.mjs android --abis x86_64`, or
+  `--abis arm64-v8a,x86_64` for an APK that serves both.
+  `adb shell getprop ro.product.cpu.abi` names the device's ABI.
 
 - **A screen works under `clock data` but, on a device, reads one resource's
   placeholder after another has answered.** Sources answer in no fixed order,
@@ -2492,14 +2527,16 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
 
 ## Websites
 
-- **A photo that should fly between two pages stays put while the page beneath is
-  mounted.** On the web as natively, a `sharedElement` name pairs only when the leaver is
-  destroyed and the arriver created in one commit. A site that keeps every stack entry's
-  content (`for e in t.stack`) destroys nothing on a push. Keep each route's `navigationKey`
-  column mounted (the host's Back needs the route beneath) and put its content under
-  `if inApp or e.id == top(nav).id`: in a browser the card leaves as the product arrives, and
-  `shared.js` runs a view transition. A Back or Forward flies too, unless the browser
-  animated it itself (`hasUAVisualTransition`: a phone browser's swipe back can).
+- **Keep both routes mounted for a shared element on the web.** On the JS target,
+  browsers with View Transitions animate a push or pop when exactly one visible element
+  on each route has the same `sharedElement` name (LLP 1013.004). A stack such as
+  `for e in stack(nav)` keeps scroll positions and local state. The pair uses the
+  arriving element’s `-exact-layout-transition`, then the leaving element’s, or 320 ms
+  if neither supplies a curve. It can run alongside a route entrance or exit.
+  Sheets, `navigationSource` zooms, explicit route cuts (`animation="none"`), reduced
+  motion and traversals the browser animates itself skip the flight. If a commit
+  replaces the element itself, as in the Flight demo, an explicit layout curve can
+  still animate that replacement across a route cut.
 
 - **A parameterized page is absent from a static build unless its route lists its
   pages.** Declare it with `render=build pages=productPages()`. The source returns
