@@ -514,8 +514,13 @@ mod tests {
     }
 
     /// Check the order and selection in the visible dialog's type box.
-    /// Close the dialog on timeout too, so a missing filter fails the test.
-    fn check_type_box(thread: u32, labels: &[String]) -> bool {
+    fn check_type_box(
+        thread: u32,
+        labels: &[String],
+        closed: std::sync::mpsc::Receiver<()>,
+    ) -> bool {
+        use std::sync::mpsc::RecvTimeoutError;
+        use std::time::{Duration, Instant};
         use windows_sys::Win32::Foundation::{LPARAM, TRUE};
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             EnumChildWindows, EnumThreadWindows, GetClassNameW, IsWindowVisible, SendMessageW,
@@ -535,11 +540,17 @@ mod tests {
             }
             TRUE
         }
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        loop {
-            let mut boxes: Vec<RawWindow> = Vec::new();
+        // Shell startup can outlast the filter timeout. Keep watching until
+        // there is a window to close or Show returns without one.
+        let mut visible_since = None;
+        while closed.recv_timeout(Duration::from_millis(50)) == Err(RecvTimeoutError::Timeout) {
             let mut dialogs: Vec<RawWindow> = Vec::new();
             unsafe { EnumThreadWindows(thread, Some(top), &raw mut dialogs as LPARAM) };
+            if dialogs.is_empty() {
+                continue;
+            }
+            let start = visible_since.get_or_insert_with(Instant::now);
+            let mut boxes: Vec<RawWindow> = Vec::new();
             for dialog in &dialogs {
                 unsafe { EnumChildWindows(*dialog, Some(each), &raw mut boxes as LPARAM) };
             }
@@ -556,14 +567,14 @@ mod tests {
                         ) == i as isize
                     })
             });
-            if matched || std::time::Instant::now() >= end {
+            if matched || start.elapsed() >= Duration::from_secs(20) {
                 for dialog in dialogs {
                     unsafe { PostMessageW(dialog, WM_CLOSE, 0, 0) };
                 }
                 return matched;
             }
-            std::thread::sleep(std::time::Duration::from_millis(50));
         }
+        false
     }
 
     #[test]
@@ -591,7 +602,8 @@ mod tests {
         assert!(expected[1].split(';').any(|p| p == "*.png"));
         assert_eq!(expected[2], "*.exactshot");
         assert_eq!(expected[0], format!("{};*.exactshot", expected[1]));
-        let reader = std::thread::spawn(move || check_type_box(thread, &expected));
+        let (showing, closed) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || check_type_box(thread, &expected, closed));
         let shown = unsafe {
             CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
             let shown = ask(
@@ -604,6 +616,7 @@ mod tests {
             CoUninitialize();
             shown
         };
+        drop(showing);
         let matched = reader.join().unwrap();
         assert_eq!(shown.unwrap_err().code(), ERROR_CANCELLED.to_hresult());
         assert!(matched, "expected the first filter selected in {filters:?}");
