@@ -23,6 +23,12 @@ extension AVPlayerItem {
     @objc fileprivate func playbackClockTimebase() -> CMTimebase? { itemClock ?? playbackClockTimebase() }
 }
 
+#if os(iOS)
+private extension UIApplication {
+    @objc var videoBackgroundState: UIApplication.State { .background }
+}
+#endif
+
 final class VideoPlayingTests: XCTestCase {
     private typealias Callback = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int) -> Void
     private typealias Configuring = @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?) -> Void
@@ -41,7 +47,9 @@ final class VideoPlayingTests: XCTestCase {
     private var offsetPicture = false
 
     #if os(iOS)
-    func testVideoReportsTheInlineControllersPictureInPictureCallbacks() throws {
+    private let pictureEvents = ["enterpictureinpicture", "leavepictureinpicture", "pictureinpictureerror"]
+
+    private func withInlineVideo(_ body: (AVPlayerViewController, AVPlayerViewControllerDelegate) throws -> Void) throws {
         let library = try XCTUnwrap(VideoArmLibrary.handle)
         let create = unsafeBitCast(try XCTUnwrap(dlsym(library, "exact_video_create")), to: Create.self)
         let view = unsafeBitCast(try XCTUnwrap(dlsym(library, "exact_video_view")), to: View.self)
@@ -51,21 +59,55 @@ final class VideoPlayingTests: XCTestCase {
             let test = Unmanaged<VideoPlayingTests>.fromOpaque(context!).takeUnretainedValue()
             test.messages.append(try! JSONSerialization.jsonObject(with: Data(bytes: bytes!, count: count)) as! [String: Any])
         }, nil, nil, nil))
+        defer { destroy(handle) }
         let source = try XCTUnwrap(Bundle.module.url(forResource: "ColorFixtures", withExtension: nil)).appendingPathComponent("sdr.mp4")
-        let events = ["enterpictureinpicture", "leavepictureinpicture", "pictureinpictureerror"]
-        let data = try JSONSerialization.data(withJSONObject: ["src": source.absoluteString, "controls": "true", "paused": "true", "exactListeners": events.joined(separator: " ")])
+        let data = try JSONSerialization.data(withJSONObject: [
+            "src": source.absoluteString, "controls": "true", "paused": "true", "playsinline": "true",
+            "audiovisualBackgroundPlaybackPolicy": "pauses", "exactListeners": pictureEvents.joined(separator: " ")
+        ])
         data.withUnsafeBytes { update(handle, $0.bindMemory(to: UInt8.self).baseAddress, data.count) }
         let container = Unmanaged<UIView>.fromOpaque(try XCTUnwrap(view(handle))).takeUnretainedValue()
         let controller = try XCTUnwrap(container.subviews.compactMap { $0.next as? AVPlayerViewController }.first)
-        let delegate = try XCTUnwrap(controller.delegate)
-        let failure = NSError(domain: "test", code: 1, userInfo: [NSLocalizedDescriptionKey: "Cannot present"])
-        delegate.playerViewController?(controller, failedToStartPictureInPictureWithError: failure)
-        delegate.playerViewControllerDidStartPictureInPicture?(controller)
-        delegate.playerViewControllerDidStartPictureInPicture?(controller)
-        delegate.playerViewControllerDidStopPictureInPicture?(controller)
-        delegate.playerViewControllerDidStopPictureInPicture?(controller)
-        delegate.playerViewControllerDidStartPictureInPicture?(controller)
-        destroy(handle)
+        try body(controller, XCTUnwrap(controller.delegate))
+    }
+
+    func testHomeDefersPauseUntilPictureInPictureStopsInTheBackground() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "PiP dismissal reads the host's UIApplication state") }
+        try withInlineVideo { controller, delegate in
+            let player = try XCTUnwrap(controller.player)
+            player.play()
+            delegate.playerViewControllerDidStartPictureInPicture?(controller)
+            delegate.playerViewControllerDidStopPictureInPicture?(controller)
+            XCTAssertEqual(player.rate, 1)
+
+            delegate.playerViewControllerDidStartPictureInPicture?(controller)
+            let state = try XCTUnwrap(class_getInstanceMethod(UIApplication.self, #selector(getter: UIApplication.applicationState)))
+            let background = try XCTUnwrap(class_getInstanceMethod(UIApplication.self, #selector(getter: UIApplication.videoBackgroundState)))
+            method_exchangeImplementations(state, background)
+            defer {
+                method_exchangeImplementations(state, background)
+                NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+                AppBackground.invalidate()
+            }
+            XCTAssertEqual(UIApplication.shared.applicationState, .background)
+            NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+            XCTAssertEqual(player.rate, 1)
+            delegate.playerViewControllerDidStopPictureInPicture?(controller)
+            XCTAssertEqual(player.rate, 0)
+        }
+    }
+
+    func testVideoReportsTheInlineControllersPictureInPictureCallbacks() throws {
+        try withInlineVideo { controller, delegate in
+            let failure = NSError(domain: "test", code: 1, userInfo: [NSLocalizedDescriptionKey: "Cannot present"])
+            delegate.playerViewController?(controller, failedToStartPictureInPictureWithError: failure)
+            delegate.playerViewControllerDidStartPictureInPicture?(controller)
+            delegate.playerViewControllerDidStartPictureInPicture?(controller)
+            delegate.playerViewControllerDidStopPictureInPicture?(controller)
+            delegate.playerViewControllerDidStopPictureInPicture?(controller)
+            delegate.playerViewControllerDidStartPictureInPicture?(controller)
+        }
+        let events = pictureEvents
         let heard = messages.filter { events.contains($0["event"] as? String ?? "") }
         XCTAssertEqual(heard.compactMap { $0["event"] as? String }, [events[2], events[0], events[1], events[0], events[1]])
         XCTAssertEqual(heard.first?["payload"] as? String, "Cannot present")

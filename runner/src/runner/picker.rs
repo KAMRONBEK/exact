@@ -208,6 +208,8 @@ pub struct PickerRequest {
     pub accept: Vec<String>,
     /// `multiple`.
     pub multiple: bool,
+    /// Ask the Android Photo Picker about sharing the selected images' location.
+    pub request_photo_location: bool,
 }
 
 impl PickerRequest {
@@ -424,6 +426,7 @@ impl<D: DataSource> Runner<D> {
                 .filter(|t| !t.is_empty())
                 .collect(),
             multiple: n.props.bool(PropId::Multiple) == Some(true),
+            request_photo_location: n.props.bool(PropId::AndroidRequestPhotoLocation) == Some(true),
         })
     }
 

@@ -53,7 +53,9 @@ pub(crate) fn check<'a>(
             || target.contains("tvos")
     };
     let mut plain_atoms = false;
+    let mut photo_location = false;
     for p in plans {
+        photo_location |= comp_p != Some("android") && contract::native::requests_photo_location(p);
         plain_atoms |= !plain_atoms_supported && exact_runner::uses::uses_plain_atoms(p);
         let hs = p.handlers.iter().filter(|_| do_comp);
         let c = hs.filter(|h| matches!(h.event, Compositionend | Compositionstart));
@@ -68,6 +70,11 @@ pub(crate) fn check<'a>(
     let has_web_only = !numbers.is_empty();
     let join = |s: &BTreeSet<&str>| s.iter().copied().collect::<Vec<_>>().join(", ");
     let (app, mut errs) = (app.display(), Vec::new());
+    if photo_location {
+        errs.push(format!(
+            "{app}: `android.requestPhotoLocation` needs the Android Photo Picker. Omit it to use the ordinary file picker on this target."
+        ));
+    }
     if let (false, Some(p)) = (comp.is_empty(), comp_p) {
         errs.push(format!("{app}: {p} does not support {}", join(&comp)));
     }

@@ -11,13 +11,13 @@ const implementations = [];
 afterEach(() => { for (const impl of implementations.splice(0)) impl.destroy(); });
 
 function browser(promptStreaming, invoke = async () => ({ text: 'null' }), beforeCreate = () => {}, append = async () => {},
-  { foreground = () => true, availability = () => 'available', changed = () => {}, log, beforeClone, measure } = {}) {
+  { foreground = () => true, availability = () => 'available', changed = () => {}, log, beforeClone, measure, contextWindow = 4096, contextUsage } = {}) {
   const created = [], prompts = [], destroyed = [], platformSessions = new Map();
   let clones = 0;
   function session(id) {
     const events = new EventTarget();
     const made = {
-      contextWindow: 4096,
+      contextWindow, contextUsage,
       addEventListener: (...args) => events.addEventListener(...args),
       removeEventListener: (...args) => events.removeEventListener(...args),
       dispatchEvent: event => events.dispatchEvent(event),
@@ -198,15 +198,17 @@ test('an input that would evict is refused to a caller that cannot rebuild, and 
   expect(prompts.map(p => p.id)).toEqual([0, 0, 0, 0, 0, 1]);
 });
 
+const quota = limit => (_, { initialPrompts }) => {
+  const usage = initialPrompts.reduce((sum, { content }) => sum + 4 + Math.ceil(content.length / 4), 0);
+  if (usage > limit) throw new DOMException('The transcript exceeds the context window', 'QuotaExceededError');
+};
+
 test('a rebuild replays the turns that fit, and the next response reads the eviction', async () => {
   let visible = true, hide = false;
   const announced = [];
   const { impl, created } = browser(async function* (input) {
     yield input.startsWith('Short ') ? 'x'.repeat(8000) : 'A reply.';
-  }, undefined, (_, { initialPrompts }) => {
-    const usage = initialPrompts.reduce((sum, { content }) => sum + 4 + Math.ceil(content.length / 4), 0);
-    if (usage > 4096) throw new DOMException('The transcript exceeds the context window', 'QuotaExceededError');
-  }, undefined, {
+  }, undefined, quota(4096), undefined, {
     foreground: () => visible,
     availability: () => { if (hide) visible = false; return 'available'; },
     changed: key => announced.push(key),
@@ -249,6 +251,77 @@ test('a rebuild for an admitted input replays every turn its admission kept', as
   expect(await impl.prompt({ session, input: long(5, 8000) }, app)).toMatchObject({ text: 'ok', overflowed: true });
   expect(created).toHaveLength(2);
   expect(created[1].initialPrompts.filter(m => m.role === 'user').map(m => m.content[0])).toEqual(['2', '3', '4']);
+});
+
+// The system message costs 7 tokens. Each exchange costs 2,004 for the input and 5 for the reply.
+const history = count => [
+  { role: 'system', content: 'Be brief.' },
+  ...Array.from({ length: count }, (_, i) => [
+    { role: 'user', content: String(i + 1).padEnd(8000, 'x') }, { role: 'assistant', content: 'ok' },
+  ]).flat(),
+];
+
+for (const [contextWindow, turns, kept] of [[8192, 3, 3], [4096, 3, 2], [2048, 3, 1], [8192, 9, 4], [6144, 9, 3]]) {
+  test(`a create keeps the newest ${kept} of ${turns} turns when the browser allows ${contextWindow} tokens`, async () => {
+    const { impl, created, prompts, platformSessions, destroyed } = browser(async function* () { yield 'ok'; },
+      undefined, quota(contextWindow), undefined, { contextWindow });
+    const initialPrompts = history(turns);
+    const creating = impl.createLanguageModel({ initialPrompts }, app);
+    expect(created).toHaveLength(1); // The first create runs inside the press.
+    const made = await creating;
+    expect(made).toMatchObject({ contextWindow, contextUsage: 7 + kept * 2009, overflowed: kept < turns });
+    expect(created[0].initialPrompts).toEqual(initialPrompts);
+    const attempts = created.length;
+    expect(attempts).toBeLessThanOrEqual(kept === turns ? 1 : 1 + Math.ceil(Math.log2(turns)));
+
+    // A tool can use the browser session as it stands, without a rebuild.
+    expect(await impl.prompt({ session: made.id, input: 'Next' }, tool)).toMatchObject({ text: 'ok', overflowed: false });
+    expect(created).toHaveLength(attempts);
+    const live = prompts[0].id;
+    expect(created[live].initialPrompts).toEqual([initialPrompts[0], ...initialPrompts.slice(-2 * kept)]);
+    expect(destroyed).toEqual([...platformSessions.keys()].filter(id => id !== live));
+  });
+}
+
+test('a tool can prompt a live session when the browser counts fewer tokens than the local estimate', async () => {
+  const { impl, created } = browser(async function* () { yield 'ok'; }, undefined, undefined, undefined,
+    { contextUsage: 3017, measure: input => input === 'Next' ? 5 : 1079 });
+  const tools = [{ name: 'lookup', description: 'Look up a note', inputSchema: '{}' }];
+  const made = await impl.createLanguageModel({ initialPrompts: history(3), tools }, app);
+  expect(made).toMatchObject({ contextUsage: 3017, contextWindow: 4096, overflowed: false });
+  expect(impl.state().sessions[0].turns).toBe(3);
+  // Filling all 1,079 remaining tokens would leave no room for the tool schema.
+  expect(await impl.prompt({ session: made.id, input: 'Long' }, tool)).toEqual({ error: 'NotAllowedError' });
+  expect(await impl.prompt({ session: made.id, input: 'Next' }, tool)).toMatchObject({ text: 'ok', overflowed: false });
+  expect(created).toHaveLength(1);
+});
+
+test('a create rejects a malformed tool schema before it can start a download', async () => {
+  const { impl, created } = browser(async function* () {});
+  const tools = [{ name: 'lookup', description: 'Look up a note', inputSchema: '{' }];
+  expect(await impl.createLanguageModel({ tools }, app)).toEqual({ error: 'SyntaxError' });
+  expect(created).toHaveLength(0);
+});
+
+test('a create refuses a history if the system message and newest exchange cannot fit together', async () => {
+  const { impl, created } = browser(async function* () {}, undefined, quota(2010), undefined, { contextWindow: 2010 });
+  const initialPrompts = history(3);
+  expect(await impl.createLanguageModel({ initialPrompts }, app)).toEqual({ error: 'QuotaExceededError' });
+  expect(created.at(-1).initialPrompts).toEqual([initialPrompts[0], ...initialPrompts.slice(-2)]);
+  expect(impl.state().sessions).toEqual([]);
+});
+
+test('a create retries only quota failures and only in the foreground', async () => {
+  for (const [error, expected] of [['NotSupportedError', 'NotSupportedError'], ['QuotaExceededError', 'NotAllowedError']]) {
+    let visible = true;
+    const { impl, created } = browser(async function* () {}, undefined, () => {
+      if (error === 'QuotaExceededError') visible = false;
+      throw new DOMException('Refused', error);
+    }, undefined, { foreground: () => visible });
+    expect(await impl.createLanguageModel({ initialPrompts: history(3) }, app)).toEqual({ error: expected });
+    expect(created).toHaveLength(1);
+    expect(impl.state().sessions).toEqual([]);
+  }
 });
 
 test('a rebuild announces an absent model and fails whole and streaming prompts', async () => {

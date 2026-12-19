@@ -78,8 +78,12 @@ component App
 "#;
 
 fn boot() -> Presenter<Nothing> {
+    boot_source(APP)
+}
+
+fn boot_source(source: &str) -> Presenter<Nothing> {
     let (p, error) = Presenter::boot_with_fixture_fonts(
-        &crate::test_plan(APP),
+        &crate::test_plan(source),
         Nothing,
         (400., 800.),
         1.,
@@ -599,6 +603,28 @@ fn a_surfaces_haptics_go_to_a_shell_as_its_id_then_its_json() {
 
 #[path = "auth_tests.rs"]
 mod auth_tests;
+
+#[test]
+fn file_picker_location_is_per_image_input() {
+    let mut p = boot_source(
+        r#"component App
+  view
+    column
+      input type="file" id="avatar" accept="image/*"
+      input type="file" id="observations" accept="image/*" android.requestPhotoLocation=true multiple
+"#,
+    );
+    p.serve_requests();
+    for (input, flags) in [("observations", 3), ("avatar", 0)] {
+        p.show_picker(input);
+        let requests = decode(p.take_requests());
+        let [(18, _, body)] = requests.as_slice() else {
+            panic!("{requests:?}");
+        };
+        assert_eq!(body[1..3], [flags, 1]);
+        assert_eq!(strings(body, 3), ["image/*"]);
+    }
+}
 
 #[test]
 fn file_picker_requests_survive_reader_recreation() {

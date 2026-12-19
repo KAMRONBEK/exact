@@ -33,8 +33,10 @@ final class PointerHolderIOSTests: XCTestCase {
 
     private final class MockEvent: UIEvent {
         var active: Set<UITouch>
+        var touchesByRecognizer: [UIGestureRecognizer: Set<UITouch>] = [:]
         init(_ active: Set<UITouch>) { self.active = active; super.init() }
         override var allTouches: Set<UITouch>? { active }
+        override func touches(for gesture: UIGestureRecognizer) -> Set<UITouch>? { touchesByRecognizer[gesture] }
     }
 
     private var window: UIWindow?
@@ -707,6 +709,35 @@ final class PointerHolderIOSTests: XCTestCase {
             } else {
                 XCTAssertEqual(pressed, [20], "\(mode): fresh tap on row 20 presses row 20")
             }
+        }
+    }
+
+    private final class StampObserver: TouchStampRecognizer {
+        // Direct calls bypass UIKit's touch delivery, so record the state the observer sets.
+        private var recorded = UIGestureRecognizer.State.possible
+        override var state: UIGestureRecognizer.State { get { recorded } set { recorded = newValue } }
+    }
+
+    func testScrollTouchStampFinishesWhenTheLastFingerEndsOrIsCancelled() {
+        let view = UIView()
+        for cancelled in [false, true] {
+            let observer = StampObserver(), pan = UIPanGestureRecognizer()
+            let first = MockTouch(view, at: .zero), second = MockTouch(view, at: .zero)
+            let sibling = MockTouch(UIView(), at: .zero)
+            sibling.mockPhase = .stationary
+            let observed: Set<UITouch> = [first, second]
+            let event = MockEvent(observed.union([sibling]))
+            event.touchesByRecognizer[observer] = observed
+            observer.touchesBegan(observed, with: event)
+            first.mockPhase = .ended
+            second.mockPhase = .stationary
+            observer.touchesEnded([first], with: event)
+            XCTAssertEqual(observer.state, .possible, "a second finger is still on the scroller")
+            second.mockPhase = cancelled ? .cancelled : .ended
+            if cancelled { observer.touchesCancelled([second], with: event) } else { observer.touchesEnded([second], with: event) }
+            XCTAssertEqual(observer.state, .failed, "a finger on a sibling view must not keep the observer waiting")
+            XCTAssertFalse(observer.canPrevent(pan))
+            XCTAssertFalse(observer.canBePrevented(by: pan))
         }
     }
 }

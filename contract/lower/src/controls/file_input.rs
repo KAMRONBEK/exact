@@ -3,6 +3,33 @@
 use crate::{err, LowerError};
 use contract_syntax::Expr;
 
+pub(super) fn check_photo_location(
+    tag: &str,
+    attrs: &[contract_syntax::Attr],
+) -> Result<(), LowerError> {
+    let Some(location) = attrs
+        .iter()
+        .find(|a| a.name == "android.requestPhotoLocation")
+    else {
+        return Ok(());
+    };
+    let images = attrs.iter().any(|a| {
+        a.name == "accept"
+            && matches!(&a.value, Expr::Str(list, _) if accept_tokens(list) == ["image/*"])
+    });
+    if contract_syntax::input_control(tag, attrs) != Some("file")
+        || !images
+        || !matches!(location.value, Expr::Bool(..))
+    {
+        return err(
+            "lower-picker-location",
+            "Use `android.requestPhotoLocation=true` on `input type=\"file\" accept=\"image/*\"` or omit it for an ordinary pick",
+            location.span,
+        );
+    }
+    Ok(())
+}
+
 /// The sentence of `rules/DEFERRED.md` that bounds the picker (LLP 1069.002
 /// D1), cited by each refusal.
 pub const PICKER_ADMISSION: &str = "rules/DEFERRED.md admits an unrestricted file input (Charlie, 2026-10-11); `capture` stays refused and specific `accept` types are bounded to media or the app's `file_handlers`";
