@@ -42,6 +42,8 @@ mod material;
 mod measure;
 #[cfg(all(exact_native, exact_native_views))]
 pub mod native_views;
+#[cfg(any(exact_page, not(exact_core_product)))]
+mod page;
 #[cfg(all(exact_native, exact_android_placement))]
 mod placement;
 #[cfg(exact_canvas_images)]

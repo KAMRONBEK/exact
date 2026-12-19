@@ -150,6 +150,28 @@ component App:
         assert_eq!(window.set_window_page(true, kept, count), Verdict::Accepted);
         assert!(window.take_revision().unwrap().is_none());
     }
+
+    // An app in the background is hidden but not kept: its restores stay, and it
+    // cannot have focus until it is shown again.
+    assert_eq!(window.set_window_page(true, false, 3), Verdict::Accepted);
+    take_and_ack(&mut window);
+    for (focused, hidden, expected) in [
+        (false, false, "visible live 3 idle"),
+        (true, true, "hidden live 3 idle"),
+        (true, false, "visible live 3 key"),
+    ] {
+        assert_eq!(
+            window.set_window_visibility(focused, hidden),
+            Verdict::Accepted
+        );
+        take_and_ack(&mut window);
+        assert_eq!(text(&mut window), expected);
+        assert_eq!(
+            window.set_window_visibility(focused, hidden),
+            Verdict::Accepted
+        );
+        assert!(window.take_revision().unwrap().is_none());
+    }
 }
 
 const SPLIT_AND_WINDOW_APP: &str = r#"

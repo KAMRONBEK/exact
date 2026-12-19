@@ -97,6 +97,8 @@ class ExactActivity : WakeActivity() {
     } else null
     private val wallClock: WallClockSlot? =
         if (EXACT_WALL_CLOCK) wallClockHost(this, owner, { sessionHandle }, { nowMs() }) { drainOwner() } else null
+    private val page: PageSlot? =
+        if (EXACT_PAGE) pageHost(owner, { sessionHandle }, { nowMs() }) { drainOwner() } else null
 
     private val themeState = ExactThemeState()
 
@@ -589,10 +591,12 @@ class ExactActivity : WakeActivity() {
     override fun onStart() {
         super.onStart()
         worldHost.onStart()
+        if (EXACT_PAGE) page?.onStart()
         syncAuthFenceAsync()
     }
 
     override fun onStop() {
+        if (EXACT_PAGE) page?.onStop()
         worldHost.onStop()
         super.onStop()
     }
@@ -650,6 +654,7 @@ class ExactActivity : WakeActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         worldHost.onWindowFocusChanged(hasFocus)
+        if (EXACT_PAGE) page?.onWindowFocusChanged(hasFocus)
     }
 
     override fun onTrimMemory(level: Int) {

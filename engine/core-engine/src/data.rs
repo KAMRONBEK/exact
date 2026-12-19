@@ -209,6 +209,10 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Verdict::Accepted
     }
 
+    pub fn set_window_visibility(&mut self, _focused: bool, _hidden: bool) -> Verdict {
+        Verdict::Accepted
+    }
+
     /// Data-free products carry no `exactSurface(name)` records.
     pub fn set_surface_record(&mut self, _name: &str, _json: Option<&str>) -> Verdict {
         Verdict::Dropped
@@ -1239,6 +1243,26 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             restores,
             ..current
         };
+        self.publish_window_page(current, page)
+    }
+
+    /// A window the platform hides without keeping it, as an app in the background:
+    /// `visibilityState` and `hasFocus` follow it, and `persisted` and `restores` stay.
+    pub fn set_window_visibility(&mut self, focused: bool, hidden: bool) -> Verdict {
+        let current = self.window_page();
+        let page = exact_plan::page::Page {
+            has_focus: focused && !hidden,
+            hidden,
+            ..current
+        };
+        self.publish_window_page(current, page)
+    }
+
+    fn publish_window_page(
+        &mut self,
+        current: exact_plan::page::Page,
+        page: exact_plan::page::Page,
+    ) -> Verdict {
         if current == page {
             return Verdict::Accepted;
         }
