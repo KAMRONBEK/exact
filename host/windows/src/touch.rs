@@ -4,6 +4,7 @@
 //! where Windows would make mouse input of them
 //! ([WM_POINTERDOWN](https://learn.microsoft.com/windows/win32/inputmsg/wm-pointerdown)):
 //! these events are all the app hears of a touch screen or a pen.
+use exact_kernel::NodeKey;
 use exact_painted::{presenter::PointerKind, Presenter};
 use exact_runner::DataSource;
 
@@ -29,29 +30,16 @@ pub(crate) struct Touches {
     ends: std::rc::Rc<std::cell::RefCell<NativeEnds>>,
 }
 
-/// Windows' press and hold, measured on Windows 11 (26300, 100% scale)
-/// by holding a synthetic touch on a classic `EDIT` control: a hold of
-/// 480 ms made no `WM_CONTEXTMENU`, one of 500 ms did, and a finger that
-/// moved 12 px made none where one that moved 10 px still did. Windows
-/// publishes neither as a metric (`GestureRecognizer`'s `HoldStartDelay`
-/// and `HoldRadius` read 0, its own default). Win32 controls open the menu
-/// at the lift; WinUI's `Holding` and this host open it at the deadline,
-/// as Android and the Linux window do.
+// On Windows 11 (26300, 100% scale), a synthetic touch on an EDIT control
+// raised WM_CONTEXTMENU at 500 ms but not 480 ms. A drift of 10 px kept
+// the hold and 12 px cancelled it. GestureRecognizer reports both defaults as 0.
 const HOLD_MS: f64 = 500.;
 const SLOP: f32 = 10.;
 
-/// The primary contact held still since `at`, and the node it went down on.
 struct Hold {
-    id: u64,
     at: (f32, f32),
     deadline: f64,
-    target: (u32, u32),
-}
-
-fn target<D: DataSource>(p: &mut Presenter<D>, (x, y): (f32, f32)) -> Option<(u32, u32)> {
-    let hit = p.hit(x, y)?;
-    let key = p.host().kernel().node(hit)?.key;
-    Some((key.index, key.generation))
+    target: NodeKey,
 }
 
 /// Two fingers on a zoomable scroller: its pinch (LLP 1057.001.000 §5,
@@ -194,25 +182,30 @@ impl Touches {
         if self
             .hold
             .as_ref()
-            .is_some_and(|h| h.id != id || (h.at.0 - x).abs() > SLOP || (h.at.1 - y).abs() > SLOP)
+            .is_some_and(|h| (h.at.0 - x).abs() > SLOP || (h.at.1 - y).abs() > SLOP)
         {
             self.hold = None;
         }
-        if phase == Phase::Ended {
-            // A lift after the deadline the service turn has not reached yet.
-            self.hold_wait(p, now);
-        }
         let _ = match phase {
-            Phase::Started => p.pointer_down(x, y, now).map(|_| {
-                self.hold = target(p, (x, y)).map(|target| Hold {
-                    id,
-                    at: (x, y),
-                    deadline: now + HOLD_MS,
-                    target,
-                });
-            }),
+            Phase::Started => {
+                // A pointerdown handler can replace the menu owner.
+                if self.down.len() == 1 {
+                    self.hold = p.hold_menu_target(x, y).map(|target| Hold {
+                        at: (x, y),
+                        deadline: now + HOLD_MS,
+                        target,
+                    });
+                }
+                p.pointer_down(x, y, now)
+                    .map(drop)
+                    .inspect_err(|_| self.hold = None)
+            }
             Phase::Moved => p.pointer_move(x, y, now).map(drop),
-            Phase::Ended => p.pointer_up(x, y, now).map(drop),
+            Phase::Ended => {
+                // The lift can reach us before the service turn for this deadline.
+                self.fire_hold(p, now);
+                p.pointer_up(x, y, now).map(drop)
+            }
             Phase::Cancelled => p.pointer_cancel(now),
         };
         if matches!(phase, Phase::Ended | Phase::Cancelled) {
@@ -270,29 +263,24 @@ impl Touches {
         !self.down.is_empty()
     }
 
-    /// A held contact past its deadline is the person's long press
-    /// ([`Presenter::long_press`]): its node's `contextmenu`, then its menu,
-    /// and its lift presses nothing. The milliseconds until the deadline
-    /// while one is held, `None` once there is none. A node replaced under
-    /// the finger since it went down takes nothing.
-    pub(crate) fn hold_wait<D: DataSource>(
-        &mut self,
-        p: &mut Presenter<D>,
-        now: f64,
-    ) -> Option<f64> {
-        let hold = self.hold.as_ref()?;
-        if now < hold.deadline {
-            return Some(hold.deadline - now);
-        }
-        let hold = self.hold.take()?;
-        let (x, y) = self
-            .held
-            .filter(|(held, ..)| *held == hold.id)
-            .map_or(hold.at, |(.., at)| at);
-        if target(p, (x, y)) == Some(hold.target) {
-            p.person(now, |p| p.long_press(x, y, now));
-        }
-        None
+    /// Only a live window wakes on wall time. The agent advances its own clock.
+    pub(crate) fn hold_deadline(&self, agent: bool) -> Option<f64> {
+        self.hold.as_ref().filter(|_| !agent).map(|h| h.deadline)
+    }
+
+    pub(crate) fn fire_hold<D: DataSource>(&mut self, p: &mut Presenter<D>, now: f64) {
+        let Some(hold) = self.hold.take_if(|h| now >= h.deadline) else {
+            return;
+        };
+        let Some((_, kind, (x, y))) = self.held else {
+            return;
+        };
+        p.person(now, |p| {
+            p.set_pointer_kind(kind);
+            if p.hold_menu_target(x, y) == Some(hold.target) {
+                p.long_press(x, y, now);
+            }
+        });
     }
 
     /// Handle `WM_MOUSELEAVE` / `WindowEvent::CursorLeft`: leave active mouse drags
@@ -624,24 +612,15 @@ mod tests {
 
     #[test]
     fn a_held_finger_or_pen_opens_the_context_menu_once_instead_of_pressing() {
-        // The look is process-wide and selected before boot, as the window
-        // selects it; the neutral look serves a context menu in the window.
-        const CHILD: &str = "EXACT_WINDOWS_TOUCH_HOLD_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", std::thread::current().name().unwrap()])
-                .env(CHILD, "1")
-                .status()
-                .unwrap();
-            assert!(status.success());
-            return;
-        }
-        exact_painted::app::show_neutral_look();
         const HELD: &str = "component App
   state heard = \"\"
+  state buttons = \"\"
   state swapped = false
   action menu(e: PointerEvent)
     heard = `${heard}menu:${e.pointerType}@${e.clientX},${e.clientY};`
+    buttons = `${e.button}/${e.buttons}/${e.pressure}`
+  action drag(dx: number, dy: number)
+    heard = `${heard}pan;`
   action hit
     heard = `${heard}hit;`
   action swap
@@ -653,9 +632,16 @@ mod tests {
       else
         button \"Hit\" width=200 height=80 contextmenu=menu press=hit
       button \"Swap\" width=200 height=40 press=swap testId=\"swap\"
+      column width=200 height=80 contextPopover=\"menu\"
+        box width=200 height=40
+        box width=200 height=40
+      box width=200 height=40 contextmenu=menu
+      box width=200 height=40 contextmenu=menu pan=drag touch-action=\"none\"
+      column id=\"menu\" popover=\"auto\" role=\"menu\"
+        button \"Open\" press=hit
 ";
         let plan = contract::compile(HELD).unwrap().encode();
-        let boot = || {
+        let start = |y, pen| {
             let (mut p, warning) = Presenter::boot_with(
                 &plan,
                 (),
@@ -666,55 +652,91 @@ mod tests {
             )
             .unwrap();
             assert!(warning.is_none(), "{warning:?}");
+            p.serve_overlays();
             p.frame();
-            (p, Touches::default())
+            let mut t = Touches::default();
+            t.contact(&mut p, (7, Phase::Started), (40., y), 10., || pen);
+            (Box::new(p), t)
         };
-        let heard = |p: &Presenter<()>| {
-            p.host()
-                .runner()
-                .slot("heard")
-                .unwrap()
-                .as_str()
-                .unwrap()
-                .to_owned()
-        };
-        let send = |p: &mut Presenter<()>, t: &mut Touches, id, phase, xy, now, pen: bool| {
-            t.contact(p, (id, phase), xy, now, || pen)
-        };
-
-        // A finger held past the deadline, drifting within the slop: one
-        // `contextmenu` where it is, and its lift presses nothing.
-        for pen in [false, true] {
-            let (mut p, mut t) = boot();
-            send(&mut p, &mut t, 7, Phase::Started, (40., 30.), 10., pen);
-            send(&mut p, &mut t, 7, Phase::Moved, (48., 36.), 200., pen);
-            assert_eq!(t.hold_wait(&mut p, 509.), Some(1.));
-            assert_eq!(heard(&p), "");
-            assert_eq!(t.hold_wait(&mut p, 510.), None);
-            assert_eq!(t.hold_wait(&mut p, 600.), None);
-            send(&mut p, &mut t, 7, Phase::Ended, (48., 36.), 610., pen);
-            let kind = if pen { "pen" } else { "touch" };
-            assert_eq!(heard(&p), format!("menu:{kind}@48,36;"));
+        fn heard(p: &Presenter<()>) -> &str {
+            p.host().runner().slot("heard").unwrap().as_str().unwrap()
         }
 
+        // A stationary touch gets no other input to advance the presenter clock.
+        let (mut p, mut t) = start(30., false);
+        for now in [10., 510., 1010.] {
+            t.fire_hold(&mut p, now);
+            assert_eq!(p.pump(now), None);
+            assert_eq!(heard(&p), if now < 510. { "" } else { "menu:touch@40,30;" });
+        }
+
+        // The menu follows the finger or pen even if the mouse moved last.
+        for pen in [false, true] {
+            let (mut p, mut t) = start(30., pen);
+            t.contact(&mut p, (7, Phase::Moved), (48., 36.), 200., || pen);
+            p.set_pointer_kind(PointerKind::Mouse);
+            p.pointer_move(250., 150., 300.).unwrap();
+            t.fire_hold(&mut p, 509.);
+            assert_eq!(t.hold_deadline(false), Some(510.));
+            assert_eq!(t.hold_deadline(true), None);
+            assert_eq!(heard(&p), "");
+            t.fire_hold(&mut p, 510.);
+            assert_eq!(t.hold_deadline(false), None);
+            t.fire_hold(&mut p, 600.);
+            t.contact(&mut p, (7, Phase::Ended), (48., 36.), 610., || pen);
+            let kind = if pen { "pen" } else { "touch" };
+            assert_eq!(heard(&p), format!("menu:{kind}@48,36;"));
+            assert_eq!(
+                p.host().runner().slot("buttons"),
+                Some(&Value::str("-1/0/0"))
+            );
+        }
+
+        // The two children share a menu. Crossing their boundary by the
+        // full 10 px still opens it. Crossing to another owner does not.
+        for (from, end, opens) in [(155., 165., true), (195., 205., false)] {
+            let (mut p, mut t) = start(from, false);
+            assert_ne!(p.hit(40., from), p.hit(40., end));
+            t.contact(&mut p, (7, Phase::Moved), (40., end), 200., || false);
+            t.fire_hold(&mut p, 510.);
+            assert_eq!(p.surface().is_some(), opens);
+            t.contact(&mut p, (7, Phase::Ended), (40., end), 610., || false);
+            assert_eq!(heard(&p), "");
+        }
+
+        // No timer for a button without a menu.
+        let (_, t) = start(90., false);
+        assert_eq!(t.hold_deadline(false), None);
+
+        // A pan can claim the contact inside the hold radius.
+        let (mut p, mut t) = start(260., false);
+        t.contact(&mut p, (7, Phase::Moved), (46., 260.), 200., || false);
+        t.fire_hold(&mut p, 510.);
+        assert_eq!(heard(&p), "pan;");
+
+        // A mouse press takes over the presenter's single contact.
+        let (mut p, mut t) = start(30., false);
+        p.set_pointer_kind(PointerKind::Mouse);
+        p.pointer_down_with_clicks(40., 30., 20., 1).unwrap();
+        t.fire_hold(&mut p, 510.);
+        p.set_pointer_kind(PointerKind::Mouse);
+        p.pointer_up(40., 30., 600.).unwrap();
+        assert_eq!(heard(&p), "hit;");
+
         // A lift after the deadline, before a service turn reached it.
-        let (mut p, mut t) = boot();
-        send(&mut p, &mut t, 7, Phase::Started, (40., 30.), 10., false);
-        send(&mut p, &mut t, 7, Phase::Ended, (40., 30.), 700., false);
+        let (mut p, mut t) = start(30., false);
+        t.contact(&mut p, (7, Phase::Ended), (40., 30.), 700., || false);
         assert_eq!(heard(&p), "menu:touch@40,30;");
-        assert_eq!(t.hold_wait(&mut p, 800.), None);
+        assert_eq!(t.hold_deadline(false), None);
 
         // A short tap presses.
-        let (mut p, mut t) = boot();
-        send(&mut p, &mut t, 7, Phase::Started, (40., 30.), 10., false);
-        send(&mut p, &mut t, 7, Phase::Ended, (40., 30.), 300., false);
+        let (mut p, mut t) = start(30., false);
+        t.contact(&mut p, (7, Phase::Ended), (40., 30.), 300., || false);
         assert_eq!(heard(&p), "hit;");
-        assert_eq!(t.hold_wait(&mut p, 1000.), None);
+        assert_eq!(t.hold_deadline(false), None);
 
-        // Moving past the slop, a second finger, losing the window and a
-        // cancel each disarm it.
         type Stop = fn(&mut Presenter<()>, &mut Touches);
-        let stops: [Stop; 4] = [
+        let stops: [Stop; 5] = [
             |p, t| {
                 let _ = t.contact(p, (7, Phase::Moved), (51., 30.), 30., || false);
             },
@@ -722,26 +744,26 @@ mod tests {
                 let _ = t.contact(p, (8, Phase::Started), (100., 30.), 30., || false);
             },
             |p, t| t.forget(p, 30.),
+            |p, t| t.prune(p, |_| false),
             |p, t| {
                 let _ = t.contact(p, (7, Phase::Cancelled), (40., 30.), 30., || false);
             },
         ];
         for stop in stops {
-            let (mut p, mut t) = boot();
-            send(&mut p, &mut t, 7, Phase::Started, (40., 30.), 10., false);
+            let (mut p, mut t) = start(30., false);
             stop(&mut p, &mut t);
-            assert_eq!(t.hold_wait(&mut p, 1000.), None);
+            assert_eq!(t.hold_deadline(false), None);
+            t.fire_hold(&mut p, 1000.);
             assert!(!heard(&p).contains("menu:"), "{}", heard(&p));
         }
 
         // A node replaced under the finger takes no long press.
-        let (mut p, mut t) = boot();
-        send(&mut p, &mut t, 7, Phase::Started, (40., 30.), 10., false);
+        let (mut p, mut t) = start(30., false);
         let k = p.host().kernel();
         let swap = k.node_by_key(k.find_by_test_id("swap")[0]).unwrap().id;
         p.tap(swap).unwrap();
         p.frame();
-        assert_eq!(t.hold_wait(&mut p, 600.), None);
+        t.fire_hold(&mut p, 600.);
         assert!(!heard(&p).contains("menu:"), "{}", heard(&p));
     }
 

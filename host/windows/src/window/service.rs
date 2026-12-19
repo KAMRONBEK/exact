@@ -513,6 +513,7 @@ impl<D: DataSource + Default + 'static> App<D> {
             crate::wheel::service_deadline(p, self.timers.next_delivery(), self.config.agent)
                 .map(instant)
                 .into_iter()
+                .chain(self.touches.hold_deadline(self.config.agent).map(instant))
                 .chain(pads_active.then(|| self.pads.next_poll(now)))
                 .chain(p.collect_painter_retirement(now))
                 .chain(self.presents.next_poll())
@@ -687,14 +688,9 @@ impl<D: DataSource + Default + 'static> App<D> {
         // What the editors reported came before the timers due now.
         self.field_edits(now);
         self.deliver_due_timers(now);
-        let touch_hold = match self.presenter.as_mut() {
-            Some(p) => {
-                let at = p.host().now();
-                self.touches.hold_wait(p, at)
-            }
-            None => None,
-        };
         if let Some(p) = self.presenter.as_mut() {
+            // The presenter clock can stand still between inputs in an idle window.
+            self.touches.fire_hold(p, now);
             p.timer_visibility(self.minimized || self.occluded || self.hidden);
             if !self.config.agent {
                 if let Some(e) = p.follow_local_offset() {
@@ -834,7 +830,7 @@ impl<D: DataSource + Default + 'static> App<D> {
             .chain(retirement)
             .chain(pad_poll)
             .chain(caret)
-            .chain(touch_hold.map(|ms| now + Duration::from_secs_f64(ms / 1000.)))
+            .chain(self.touches.hold_deadline(self.config.agent).map(instant))
             .chain(following.then(|| now + Duration::from_millis(100)))
             .chain(self.bounds.next_step())
             .min();
