@@ -5,8 +5,7 @@
 //! (1.4: `TopAppBar` with `TopAppBarSmallTokens`, `NavigationBar` and
 //! `NavigationBarItem` with `NavigationBarTokens`), using device roles wherever the bar leaves its colours unsaid.
 //!
-//! Lengths are dp, which are this host's points. Type is sp, converted as
-//! the device converts it, as the top layer's is (`top/look.rs`).
+//! Lengths are dp. The device converts text sizes and line heights from sp.
 //!
 //! **The top app bar** is 64 tall under the status bar, whose area it
 //! fills with its own colour. The defaults are `surface` and `surfaceContainer` once the
@@ -31,9 +30,10 @@ use super::badge::DrawnBadge;
 pub use super::badge::{Badge, BadgePicture};
 use crate::paint::look::over;
 use crate::paint::{paint_symbol, Backend, Rect4, Shape};
+use crate::presenter::device::TextScale;
 use crate::presenter::palette::{material, Material};
 use crate::presenter::top::look::{
-    directed_paragraph, label_x, paragraph, sp, text_rect, Role, Type, LABEL_LARGE, STATE_LAYER,
+    directed_paragraph, label_x, paragraph, text_rect, Role, Type, LABEL_LARGE, STATE_LAYER,
 };
 use crate::text::{Paragraph, RunPaint, TextEngine};
 use exact_kernel::generated::metric;
@@ -58,13 +58,13 @@ pub fn top_height() -> f32 {
 /// The top app bar's content height under the status bar at `font_scale`
 /// (LLP 1115.001 D11): 64 dp (`AppBarSmallTokens.ContainerHeight`), or the
 /// scaled title (and optional subtitle) line heights when larger.
-pub fn top_content_height(font_scale: f32, subtitled: bool) -> f32 {
+pub fn top_content_height(font_scale: &TextScale, subtitled: bool) -> f32 {
     let subtitle = if subtitled {
-        sp(LABEL_MEDIUM.1, font_scale)
+        font_scale.dp(LABEL_MEDIUM.1)
     } else {
         0.0
     };
-    top_height().max(sp(TITLE_LARGE.1, font_scale) + subtitle)
+    top_height().max(font_scale.dp(TITLE_LARGE.1) + subtitle)
 }
 
 /// A badge with text: its least size, its text's inset, and where it sits
@@ -273,14 +273,14 @@ fn opaque(color: Rgb) -> [u8; 4] {
 }
 
 /// What a bar's look depends on besides what it says.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Inputs<'a> {
     pub(super) device_inks: &'a ink::DeviceInks,
     pub(super) colors: BarColors,
     /// The scheme is dark.
     pub dark: bool,
     /// The person's font scale.
-    pub font_scale: f32,
+    pub font_scale: TextScale,
     /// The window's width, which the bar spans.
     pub width: f32,
     /// The system's bar the bar reaches under and fills with its colour:
@@ -384,7 +384,7 @@ fn line(
     engine: &mut TextEngine,
     text: &str,
     style: Type,
-    scale: f32,
+    scale: &TextScale,
     max: f32,
     direction: Direction,
 ) -> Rc<Paragraph> {
@@ -395,11 +395,17 @@ fn line(
 /// The navigation bar's height at a font scale: 80, or what its symbol, its
 /// label and the indicator's own padding need where that is more (as
 /// `NavigationBarItem` places them).
-pub fn nav_height(font_scale: f32) -> f32 {
-    let nav = nav();
-    let content = nav.icon + nav.indicator_padding + nav.label_gap + sp(LABEL_MEDIUM.1, font_scale);
-    let padding = ((nav.height - content) / 2.0).max(nav.indicator_padding);
-    content + 2.0 * padding
+pub fn nav_height(font_scale: &TextScale) -> f32 {
+    nav().height_and_padding(font_scale).0
+}
+
+impl Nav {
+    fn height_and_padding(&self, scale: &TextScale) -> (f32, f32) {
+        let content =
+            self.icon + self.indicator_padding + self.label_gap + scale.dp(LABEL_MEDIUM.1);
+        let padding = ((self.height - content) / 2.0).max(self.indicator_padding);
+        (content + 2.0 * padding, padding)
+    }
 }
 
 /// Authored and motion-presented opacity of a projected top app bar's heading
@@ -546,17 +552,18 @@ impl Layout {
         lit: Option<Lit>,
         title_opacity: TitleOpacity,
     ) {
-        self.paint_bar(backend, engine, lit, None, title_opacity);
+        self.paint_bar(backend, engine, lit, None, title_opacity, None);
     }
 
     /// Paint the bar with an optional Material hover state layer (8%, LLP 1115.001 D11).
-    pub(in crate::presenter) fn paint_bar(
+    pub(super) fn paint_bar(
         &self,
         backend: &mut dyn Backend,
         engine: &mut TextEngine,
         lit: Option<Lit>,
         hovered: Option<usize>,
         title_opacity: TitleOpacity,
+        reveal: Option<super::subtitle::Reveal>,
     ) {
         let ts = Transform::identity();
         let all = Shape::rect((0.0, 0.0, self.size.0, self.size.1));
@@ -642,10 +649,14 @@ impl Layout {
                 let Item::Text(paragraph, at, color, source, clip) = item else {
                     continue;
                 };
+                let mut at = *at;
                 let own = if title_opacity.heading == Some(*source) {
+                    if let Some(reveal) = reveal {
+                        at.1 = reveal.title_y;
+                    }
                     title_opacity.title
                 } else if title_opacity.subtitle_node == Some(*source) {
-                    title_opacity.subtitle
+                    title_opacity.subtitle * reveal.map_or(1.0, |r| r.opacity)
                 } else {
                     continue;
                 };
@@ -656,7 +667,7 @@ impl Layout {
                 if own_layer {
                     backend.push_opacity(own);
                 }
-                draw_text(backend, engine, paragraph, *at, *color, *source, *clip);
+                draw_text(backend, engine, paragraph, at, *color, *source, *clip);
                 if own_layer {
                     backend.pop_opacity();
                 }
@@ -672,12 +683,12 @@ impl Layout {
         let inputs = if top.direction == Direction::Rtl {
             &Inputs {
                 sides: (inputs.sides.1, inputs.sides.0),
-                ..*inputs
+                ..inputs.clone()
             }
         } else {
             inputs
         };
-        let (dark, scale) = (inputs.dark, inputs.font_scale);
+        let (dark, scale) = (inputs.dark, &inputs.font_scale);
         let has_subtitle = top.heading.is_some()
             && !top.title.is_empty()
             && top.subtitle_node.is_some()
@@ -774,7 +785,11 @@ impl Layout {
                         badge.size,
                     );
                     items.push(Item::Badge(DrawnBadge::layout(
-                        engine, badge, rect, b.enabled, scale,
+                        engine,
+                        badge,
+                        rect,
+                        b.enabled,
+                        scale.factor,
                     )));
                     (circle(at), title_ink)
                 }
@@ -914,7 +929,7 @@ impl Layout {
         items: &mut Vec<Item>,
     ) {
         let dark = inputs.dark;
-        let p = paragraph(engine, text, LABEL_SMALL, inputs.font_scale, None);
+        let p = paragraph(engine, text, LABEL_SMALL, &inputs.font_scale, None);
         let h = BADGE.max(p.height);
         let w = (p.width + 2.0 * BADGE_PADDING).max(h);
         let pill = (
@@ -950,7 +965,7 @@ impl Layout {
             return;
         };
         let dark = inputs.dark;
-        let p = paragraph(engine, text, LABEL_SMALL, inputs.font_scale, None);
+        let p = paragraph(engine, text, LABEL_SMALL, &inputs.font_scale, None);
         let h = BADGE.max(p.height);
         let w = (p.width + 2.0 * BADGE_PADDING).max(h);
         let pill = (
@@ -975,15 +990,13 @@ impl Layout {
         let inputs = if bottom.direction == Direction::Rtl {
             &Inputs {
                 sides: (inputs.sides.1, inputs.sides.0),
-                ..*inputs
+                ..inputs.clone()
             }
         } else {
             inputs
         };
-        let (dark, scale, nav) = (inputs.dark, inputs.font_scale, nav());
-        let h = nav_height(scale);
-        let content = nav.icon + nav.indicator_padding + nav.label_gap + sp(LABEL_MEDIUM.1, scale);
-        let padding = (h - content) / 2.0;
+        let (dark, scale, nav) = (inputs.dark, &inputs.font_scale, nav());
+        let (h, padding) = nav.height_and_padding(scale);
         // The destinations share what the gaps between them leave (the
         // `Row`'s `Arrangement.spacedBy`, each item's `weight(1f)`).
         let span = (inputs.width - inputs.sides.0 - inputs.sides.1).max(0.0);

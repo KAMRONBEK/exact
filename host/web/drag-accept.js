@@ -33,7 +33,7 @@ const encodeUtf8 = (s) => (textEncoder ??= new TextEncoder()).encode(s);
 const decodeUtf8Fatal = (bytes) => (textDecoderFatal ??= new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })).decode(bytes);
 
 /** ASCII-only lowercasing (matching Rust `to_ascii_lowercase`). */
-const toAsciiLower = (s) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+export const toAsciiLower = (s) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
 
 /** ASCII-only whitespace trimming (matching Rust `str::trim_ascii`: HT, LF, FF, CR, SP). */
 const trimAscii = (s) => s.replace(/^[\t\n\x0c\r ]+|[\t\n\x0c\r ]+$/g, '');

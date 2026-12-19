@@ -511,7 +511,14 @@ extension MenuHost {
                   || presenter?.statusItems.button(for: source).map({ contains($0, hit) }) == true
                   || presenter?.toolbar.hits(source, view: hit, at: event.locationInWindow) == true
         else { return }
-        dismissedByClick = (ObjectIdentifier(source), event.eventNumber)
+        dismissedByClick = (ObjectIdentifier(source), event.eventNumber, event.timestamp)
+        // A status button can be pressed again before the transient close animation ends.
+        if presenter?.statusItems.places(source) == true { native.popover.animates = false }
+    }
+    /// Status clicks can all have event number zero. AppKit may call willClose before
+    /// our monitor sees that same down, so keep the mark until a later down.
+    func beganClick(at time: TimeInterval) {
+        if let mark = dismissedByClick, time > mark.at { dismissedByClick = nil }
     }
     /// AppKit says `native` has gone. Closed by AppKit itself (a click
     /// elsewhere, another window, the app left), the page's popover closes

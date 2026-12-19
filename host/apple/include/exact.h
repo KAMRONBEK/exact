@@ -554,6 +554,9 @@ uint32_t exact_entry_timeline(ExactRuntime rt, double now_ms, double remaining_m
 /* Gallery-only query: a fresh data seam and scratch store, no host activation. */
 uint32_t exact_refresh_entry(ExactRuntime rt, double now_ms, size_t configuration);
 uint32_t exact_boot_plan(ExactRuntime rt, size_t len, float width, float height, const uint8_t *assets, size_t assets_len);
+/* Boot a guest app (an app a page hosts) from the input buffer: plan_len plan bytes, then receipt_len bytes of its
+ * module receipt and logic_len of its bytecode, both empty for a Contract app; no store or I/O. */
+uint32_t exact_boot_guest(ExactRuntime rt, size_t plan_len, size_t receipt_len, size_t logic_len, float width, float height);
 /* First root's launch viewport flags without settlement (bit 0: literal
  * viewport-fit=cover, bit 1: navigation root taking the whole view). Input
  * plan bytes of length len, or the baked plan when len is zero. */
@@ -1028,15 +1031,10 @@ uint32_t exact_regions(ExactRuntime rt, const float *insets, uint32_t count);
  * A change re-sends the style of every node that reads the environment and
  * lays out again. */
 uint32_t exact_titlebar_area(ExactRuntime rt, const float *rect, uint32_t count);
-/* @ref LLP 1075.003 §9.11: the window's own size (points), whatever is
- * presented in it — what every viewport unit (vw, vh, vmin, vmax and kin) resolves against
- * everywhere, root and every sheet, never a sheet's viewport (exact_segments
- * sends the window's segment grid too, its tops and lefts; a keyboard ends the
- * segments with the viewport, LLP 1078). A nonpositive size clears it. */
-uint32_t exact_screen(ExactRuntime rt, float width, float height);
 /* What changed of the view at once, from the input buffer's first len bytes,
  * little-endian 32-bit words: a mask of what is given (1 the window's size,
- * 2 the safe-area insets, 4 the layout regions, 8 the viewport, 16 the
+ * whatever is presented in it, which every viewport unit resolves against,
+ * root and every sheet, LLP 1075.003 §9.11; 2 the safe-area insets, 4 the layout regions, 8 the viewport, 16 the
  * segments' rects, 32 the keyboard, 64 native blocks), the window's width and height
  * (nonpositive clears it), the insets top, right, bottom, left, the
  * viewport's width and height, the regions' count (20 or 0) and their insets,
@@ -1050,7 +1048,7 @@ uint32_t exact_screen(ExactRuntime rt, float width, float height);
  * viewport's, or, "refused", not at all (LLP 1039 D7), then, with 64, block,
  * placement and owner update records as exact_host_covers kinds 4, 5, 6,
  * 7, 13 and 21, each update checked and applied as exact_host_covers does.
- * The call is exact_screen, exact_insets, exact_regions, exact_resize and a
+ * The call is the window's size, exact_insets, exact_regions, exact_resize and a
  * keyboard's segment extents in one batch under one layout. A call the runtime
  * refuses, such as one with rects off the grid or not finite, is "refused" and
  * changes nothing, except that the blocks (64) or the aspect-fit guide (128)

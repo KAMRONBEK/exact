@@ -21,13 +21,34 @@ pub(super) fn boot(source: &str) -> Presenter<()> {
 }
 
 impl Device {
+    /// Android's 200% setting at the Material sizes the reader samples.
+    pub(in crate::presenter) fn large_text() -> Self {
+        let sp = std::array::from_fn(|i| {
+            let n = i as f32;
+            match i {
+                0..=12 => 2. * n,
+                13..=18 => n + 12.,
+                19..=20 => 30. + (n - 18.) * 2.,
+                21..=24 => 34. + (n - 20.) / 2.,
+                25..=30 => 36. + (n - 24.) / 3.,
+                _ => 38. + (n - 30.) * 62. / 70.,
+            }
+        });
+        Self {
+            font_scale: 2.,
+            root_font_size: 28.,
+            material_sp: Some(std::sync::Arc::new(sp)),
+            ..Self::phone()
+        }
+    }
+
     /// A phone as its owner left it out of the box.
     pub(crate) fn phone() -> Self {
         Self {
             night: false,
             font_scale: 1.0,
             root_font_size: 16.0,
-            text_sizes: Vec::new(),
+            material_sp: None,
             orientation: None,
             screen_reader: exact_runner::ScreenReader::Unknown,
             locale: "en-US".into(),

@@ -158,7 +158,6 @@ pub fn prepare_with(
             program,
             oracle,
             events: script::lean_events(events, data.as_ref()),
-            web_host: case.web_host,
         },
     })
 }
@@ -329,7 +328,6 @@ pub fn clone_case(c: &leanrun::LeanCase) -> leanrun::LeanCase {
         program: c.program.clone(),
         oracle: c.oracle.clone(),
         events: c.events.clone(),
-        web_host: c.web_host,
     }
 }
 

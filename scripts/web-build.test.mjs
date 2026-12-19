@@ -3,7 +3,7 @@ import { expect, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { captureWebProducts, cargoContractReads, changedContractReads, containsPath, contractReadReceipt, firstSegmentUnder, loopWebDist, privateNativeBuild, privateWebBuild, siteSourceMap, WEB_OUTPUT_MARK, webOutputRefusal } from './web-build.mjs';
 import { appleArtifacts } from '../host/apple/build.mjs';
@@ -198,6 +198,35 @@ test('Contract freshness compares compiled reads, including deletion and edits a
     writeFileSync(resolve(dist, '.exact-build.json'), JSON.stringify({ inputs: webInputDigests(app, true, inputRoots), inputRoots, inputsAt: 0, reads }));
     writeFileSync(included, 'changed Rust input');
     expect(webChanges(dist, app).app).toContain(included);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('editing an unrelated site stylesheet during a build keeps Apple and web receipts fresh', () => {
+  const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-site-inputs-')));
+  const app = { dir, workspace: dir, target: resolve(dir, 'target'), manifest: {}, crate: () => 'app-apple' };
+  const target = 'aarch64-apple-darwin', started = new Date(Date.now() - 30_000);
+  const receipt = resolve(app.target, 'receipt.json'), dist = resolve(app.target, 'web');
+  const site = resolve(dir, 'site'), unused = resolve(site, 'styles.css'), included = resolve(site, 'included.css');
+  const resource = resolve(site, 'resource.css'), asset = resolve(dir, 'assets/bundle.css');
+  try {
+    const manifest = resolve(dir, 'app.json');
+    writeFileSync(manifest, JSON.stringify({ resources: ['site/resource.css'] }));
+    utimesSync(manifest, 1, 1);
+    mkdirSync(site);
+    mkdirSync(dirname(asset));
+    mkdirSync(dist, { recursive: true });
+    for (const file of [unused, included, resource, asset]) writeFileSync(file, 'before');
+    const inputRoots = [{ file: included }];
+    const inputs = webInputDigests(app, true, inputRoots);
+    const info = resolve(app.target, target, 'debug/libapp_apple.d');
+    mkdirSync(dirname(info), { recursive: true });
+    writeFileSync(info, `libapp_apple.a: ${included}\n`);
+    for (const file of [unused, included, resource, asset]) writeFileSync(file, 'during');
+    writeFileSync(receipt, JSON.stringify({ target, started, build: {} }));
+    writeFileSync(resolve(dist, '.exact-build.json'), JSON.stringify({ target: 'js', inputsAt: +started, inputs, inputRoots }));
+    for (const changes of [receiptChanges(receipt, app), webChanges(dist, app).all]) {
+      expect(changes.sort()).toEqual([included, resource, asset].map(shown).sort());
+    }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -744,8 +773,7 @@ test.each([
   [['--release'], 'development', false, 'development', true, true],
   [['--release'], undefined, true, 'production', false, false],
 ])('Windows packaging selects executable, CRT runtime, web view and trust for %j (trust=%p, staticCrt=%p)', async (args, trust, staticCrt, expected, expectsRuntime, expectsWeb) => {
-  const { copyFileSync } = await import('node:fs');
-  const { assertNoVcRuntimeImports, carriesWebView, readPackagedProducts, removeStalePackagedDlls, windowsRuntime, writeAtomic, writePackagedCompat, writePackagedReceipt } = await import('../host/windows/build.mjs');
+  const { captureWindowsProducts, carriesWebView, readPackagedProducts, removeStalePackagedDlls, windowsRuntime, writePackagedCompat, writePackagedReceipt } = await import('../host/windows/build.mjs');
   const { windowsBuild } = await import('./agent-build.mjs');
   const source = readFileSync(resolve(import.meta.dir, '../host/windows/build.mjs'), 'utf8');
   const start = source.indexOf('if (import.meta.main) {') + 'if (import.meta.main) {'.length;
@@ -784,8 +812,8 @@ test.each([
     const webPath = resolve(dir, 'exact_web.dll'), webSha = createHash('sha256').update('web view').digest('hex');
     const env = { process: { platform: 'win32', argv: [], env: { ...build.env, EXACT_UPDATE_TRUST: trust } }, guardFlags: () => args, resolveApp: () => app, noWindowsHost: () => null, prepareShaders() {},
       bakeTarget: () => 'x86_64-pc-windows-msvc', prepareWindowsIcon: () => '', resolve, tmpdir, mkdirSync, realpathSync: p => p, developmentBuildEnv: () => build.env,
-      copyFileSync, readFileSync, writeFileSync, createHash, windowsFile: (_app, path) => path.endsWith('.exe') ? 'fixture.exe' : basename(path), closeOpened() {}, packageStaticTrees() {}, copyShaders() {},
-      awaitBuildOutput: () => () => {}, readPackagedProducts, assertNoVcRuntimeImports, writeAtomic,
+      createHash, packageStaticTrees() {}, copyShaders() {},
+      awaitBuildOutput: () => () => {}, readPackagedProducts, captureWindowsProducts,
       windowsRuntime: target => { runtimeCalls++; return windowsRuntime(target, { VCToolsRedistDir: redist }); },
       removeStalePackagedDlls: (out, prev, kept, opts) => removeStalePackagedDlls(out, prev, kept, { ...opts, warn: line => warnings.push(line) }),
       writePackagedCompat, writePackagedReceipt, unclaimedNote: () => null, console: { log() {}, error(line) { warnings.push(line); } },

@@ -50,12 +50,23 @@ earlier run.
 `--abis x86_64` builds for an Intel emulator, `--abis armeabi-v7a` builds for 32-bit ARM phones, and
 comma-separated lists (for example `--abis arm64-v8a,x86_64`) package multiple architectures. The default
 remains `arm64-v8a`, including release builds. Install the selected Rust targets for the pinned toolchain
-first. Each ABI gets its own app library, GPU modules and sound arm, with 16 KB alignment. TypeScript apps
-need a Hermes bundle for each selected ABI. The pinned v6 release supplies Android arm64 only (Rust-data apps
-need no Hermes bundle). For other ABIs, set `HERMES_LEAN_SYS_DIR_<target>` (for example
-`HERMES_LEAN_SYS_DIR_x86_64_linux_android` or `HERMES_LEAN_SYS_DIR_armv7_linux_androideabi`) to a complete
-Android bundle. The resolver validates its receipt, ICU archives and filters, and bytecode version against the
-pinned host compiler. An arm64 or host bundle cannot substitute for it.
+first. Each ABI gets its own app library, GPU modules and sound arm, with 16 KB alignment. Rust-data apps
+need no Hermes bundle. TypeScript apps need one for each selected ABI. The pinned Ibex release supplies arm64
+and x86_64. For each target, the build checks `HERMES_LEAN_SYS_DIR_<target>` first, then the local install
+for that target, then the pin. Use underscores in the variable name, as in
+`HERMES_LEAN_SYS_DIR_armv7_linux_androideabi`.
+
+For `armeabi-v7a`, run `exact setup` for the host compiler. If you have an ARMv7 archive, install it with
+`bun scripts/hermes-android.mjs install <archive.tar.gz> --target armv7-linux-androideabi`. To build and
+install one locally, you need an Ibex checkout whose release builder and receipt generator both support
+`armv7-linux-androideabi`. The v7 release lacks this target.
+
+```sh
+IBEX_DIR=/path/to/ibex bun scripts/hermes-android.mjs build --target armv7-linux-androideabi
+bun scripts/hermes-android.mjs path --target armv7-linux-androideabi
+```
+
+The Android build finds the installed bundle automatically. Omitting `--target` selects arm64.
 
 The build:
 
@@ -185,9 +196,7 @@ Ibex release's Android Hermes bundle, which `exact setup` installs and verifies 
 (`agent-android.mjs` hands it to Cargo). The local builder selects API 29, the oldest supported Android, for
 both Hermes and ICU. An API-30 bundle can import `pthread_cond_clockwait`, which Android 10 lacks; changing
 only the app's linker cannot remove that dependency. The headless linker continues to read the selected
-bundle's API from `hermes-input-receipt.json`. The published v5 pin still names the API-30 archive. Replacing
-it requires a new `expo/ibex` release and its verified archive digests; a local build does not publish or
-change that pin.
+bundle's API from `hermes-input-receipt.json`.
 
 **The Canvas host needed nothing for it.** It boots through the Linux host's own door
 (`app::boot_presenter_with_painter`), so the module is made, activated after the first frame is recorded
@@ -237,15 +246,11 @@ Every build writes the data module's `console` lines to logcat, tagged with the 
 logcat -s com.example.app`), each at its method's priority (`console.debug` at debug, `console.log` and
 `console.info` at info, `console.warn` at warn, `console.error` at error).
 
-The published v5 Hermes bundle has ICU Unicode support but no `Intl` (LLP 1107 §4.1). An Intl-enabled bundle
-with receipt-bound English ICU data enables Ibex's `NumberFormat` and `DateTimeFormat` and Hermes's ICU
-`Collator`. Build one with `IBEX_DIR=/path/to/patched/ibex bun scripts/hermes-android.mjs build --intl`; the
-Ibex builder must support `IBEX_ANDROID_INTL=true` and the ICU data tiers. The local build targets API 29.
-Before `build` or `install` changes the current bundle, the Rust resolver checks the receipt schema, all
-listed archives and headers, the bundled compiler and ICU filters against their digests, even when Intl is
-disabled. JSI, Boost and base ICU archives must be listed. The candidate’s bytecode version must match the
-cached host compiler. Run `exact setup` first to install that compiler. The published bundle continues to
-build without Intl; the bake does not warn about a top-level Intl use.
+The pinned Android bundles enable `Intl` (LLP 1107 §4.1). English ICU data enables Ibex's `NumberFormat`
+and `DateTimeFormat` and Hermes's ICU `Collator`. For a local build, pass `--intl` to require Intl support.
+Before `build` or `install` changes the current bundle, the Rust resolver checks the target, receipt schema
+and digests of all listed archives, headers, the bundled compiler and ICU filters. JSI, Boost and base ICU
+archives must be listed. The candidate’s bytecode version must match the cached host compiler.
 
 ## Module implementations (LLP 1133.001 D5)
 

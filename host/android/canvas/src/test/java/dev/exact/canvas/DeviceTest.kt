@@ -43,34 +43,25 @@ class DeviceTest {
                 enabled ?: (android.animation.ValueAnimator.getDurationScale() != 0f)
         }
     }
-    @Test fun rootFollowsAndroidBodyTextWhileTheSettingStaysRaw() {
+    @Test fun materialTextFollowsAndroidAtEachSizeWhileTheSettingStaysRaw() {
         val app = RuntimeEnvironment.getApplication()
-        for (scale in listOf(1f, 1.3f, 2f)) {
+        for (scale in listOf(1f, 1.3f, 1.5f, 2f)) {
             val context = app.createConfigurationContext(Configuration().apply { fontScale = scale })
             val device = Device.read(context)
-            val body = android.widget.TextView(context).apply { textSize = 16f }
+            val text = android.widget.TextView(context)
+            fun dp(sp: Int): Float {
+                text.textSize = sp.toFloat()
+                return text.textSize / context.resources.displayMetrics.density
+            }
             assertEquals(scale, device.fontScale, 0f)
-            assertEquals(body.textSize / context.resources.displayMetrics.density, device.rootFontSize, 0.001f)
-        }
-    }
-
-    /** Each sampled sp size is what a TextView at that size measures, so Material's type scale reads Android's own
-     * non-linear conversion; at a linear scale there is nothing to report. */
-    @Test fun textSizesSampleTheConversionATextViewMeasures() {
-        val app = RuntimeEnvironment.getApplication()
-        for (scale in listOf(1.3f, 1.5f, 2f)) {
-            val context = app.createConfigurationContext(Configuration().apply { fontScale = scale })
-            val sizes = Device.read(context).textSizes
-            assertEquals(Device.SP_SAMPLES.size * 2, sizes.size)
-            for (i in Device.SP_SAMPLES.indices) {
-                val view = android.widget.TextView(context).apply { textSize = Device.SP_SAMPLES[i] }
-                assertEquals(Device.SP_SAMPLES[i], sizes[2 * i], 0f)
-                assertEquals(view.textSize / context.resources.displayMetrics.density, sizes[2 * i + 1], 0.001f)
+            assertEquals(dp(16), device.rootFontSize, 0.001f)
+            if (scale == 1f) assertEquals(null, device.materialSp)
+            else {
+                val sizes = requireNotNull(device.materialSp)
+                assertEquals(45, sizes.size)
+                for (sp in sizes.indices) assertEquals(dp(sp), sizes[sp], 0.001f)
             }
         }
-        val two = Device.read(app.createConfigurationContext(Configuration().apply { fontScale = 2f })).textSizes
-        assertEquals("headline-medium, 28 sp, is 37.3 dp at 2.0, not 56", 37.333f, two[2 * Device.SP_SAMPLES.indexOfFirst { it == 28f } + 1], 0.01f)
-        assertEquals(emptyList<Float>(), Device.read(app.createConfigurationContext(Configuration().apply { fontScale = 1f })).textSizes)
     }
 
     @Test fun orientationReadsTheContextsOwnDisplay() {

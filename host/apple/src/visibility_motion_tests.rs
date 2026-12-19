@@ -1,16 +1,7 @@
 //! CSS `visibility` in transitions and `@keyframes` on Apple (CSS Transitions 1 §7).
 use super::*;
 use exact_kernel::MonospaceMeasurer;
-use exact_plan::Value;
-use exact_runner::{DataError, Event};
-
-#[derive(Clone, Default)]
-struct NoData;
-impl DataSource for NoData {
-    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
-        Err(DataError::UnknownSource(source.into()))
-    }
-}
+use exact_runner::Event;
 
 const APP: &str = r##"keyframes blink
   from visibility="hidden"
@@ -43,16 +34,16 @@ component App
       box testId="keyed" width=80 height=30 background-color="#0088ff" animation=(animating ? "blink 200ms linear forwards" : "none")
 "##;
 
-fn id(host: &Host<NoData>, test_id: &str) -> u32 {
+fn id(host: &Host<()>, test_id: &str) -> u32 {
     let k = host.runner.kernel();
     k.node_by_key(k.find_by_test_id(test_id)[0]).unwrap().id
 }
 
-fn boot() -> Host<NoData> {
+fn boot() -> Host<()> {
     let plan = contract::compile(APP).unwrap().encode();
     Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         390.0,
         844.0,
@@ -77,7 +68,7 @@ fn style_ops_visibility(batch: &str, view: u32) -> Vec<Option<String>> {
         .collect()
 }
 
-fn mirror_hidden(host: &Host<NoData>, view: u32) -> bool {
+fn mirror_hidden(host: &Host<()>, view: u32) -> bool {
     let style = &host.mirror.get(&view).unwrap().style;
     let v: serde_json::Value = serde_json::from_str(style).unwrap();
     v.get("visibility")

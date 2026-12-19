@@ -321,7 +321,7 @@ fn disabled_large_font_and_rtl_badges_behave_cleanly() {
         device_inks: &device_inks,
         colors: BarColors::default(),
         dark: false,
-        font_scale,
+        font_scale: font_scale.into(),
         width: 360.0,
         edge: 0.0,
         sides: (0.0, 0.0),

@@ -4,23 +4,13 @@
 use super::*;
 use crate::host::Host;
 use exact_kernel::MonospaceMeasurer;
-use exact_plan::Value;
-use exact_runner::{DataError, DataSource};
-
-#[derive(Clone, Default)]
-struct NoData;
-impl DataSource for NoData {
-    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
-        Err(DataError::UnknownSource(source.into()))
-    }
-}
 
 /// Each `testId`'s `press_timing` in the boot batch, `None` where absent.
 fn timings(app: &str, ids: &[&str]) -> Vec<Option<serde_json::Value>> {
     let plan = contract::compile(app).unwrap().encode();
     let (host, boot) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         390.,
         844.,

@@ -983,7 +983,7 @@ fn windows_submenu_rows_draw_a_trailing_chevron() {
     };
     let contrast = Inputs {
         contrast: Some(palette),
-        ..open.inputs
+        ..open.inputs.clone()
     };
     let layout = Layout::desktop(
         &mut p.brush.text.borrow_mut(),

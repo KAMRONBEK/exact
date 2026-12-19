@@ -334,6 +334,15 @@ test('runner-owned sources never warn that native app code is retained', () => {
   }
 });
 
+test('a bundle needs an installed declaration for every outgoing scheme', () => {
+  const candidate = { binary: { sha256: 'app' }, graph: { artifacts: [{ name: 'app.plan', requires: { openUrlSchemes: ['editor'] } }] } };
+  const check = (capabilities) => classifyArtifacts(candidate, { binary: 'app', sources: {}, compat: { inputs: { capabilities } } });
+  const missing = check({ urlSchemes: ['editor'] });
+  assert.equal(missing.bundle, false);
+  assert.deepEqual(missing.needsBinary, ['app.plan: openUrlSchemes.editor (not declared by the installed binary)']);
+  assert.equal(check({ openUrlSchemes: ['editor', 'other'] }).bundle, true);
+});
+
 // Opt in because this exercises three real Cargo bakes, not a mocked driver.
 test.skipIf(!process.env.EXACT_ASSET_BAKE_TEST)('creating optional asset roots rebakes once and then stays fresh', async () => {
   const { buildBake, readManifest } = await import('./app.mjs');
@@ -766,10 +775,15 @@ test('E11 partial bakes select only their graph and production retains GPU bindi
   assert.equal(bindGpuProduct('release','development'),true);
 });
 
-test('production native bakes for Apple and Android link with fat LTO; developer builds and other hosts keep the profile', async () => {
+test('production Apple and Android bakes default to fat LTO and honor Cargo’s explicit choice', async () => {
   const {wholeProgram} = await import('./app.mjs');
   const fat = ['--config', 'profile.release.lto="fat"'];
-  for (const kind of ['apple', 'ios', 'macos', 'tvos', 'android']) assert.deepEqual(wholeProgram(kind, 'release'), fat, kind);
+  for (const kind of ['apple', 'ios', 'macos', 'tvos', 'android']) {
+    assert.deepEqual(wholeProgram(kind, 'release', {}), fat, kind);
+    for (const lto of ['false', 'off', 'thin']) {
+      assert.deepEqual(wholeProgram(kind, 'release', { CARGO_PROFILE_RELEASE_LTO: lto }), [], `${kind} with ${lto}`);
+    }
+  }
   for (const [kind, profile] of [['android', 'host-dev'], ['ios', 'host-dev'], ['android', 'size'], ['linux', 'release'], ['windows', 'release'], ['web', 'web']])
     assert.deepEqual(wholeProgram(kind, profile), [], `${kind} at ${profile}`);
 });

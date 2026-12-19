@@ -621,3 +621,120 @@ fn two_processes_add_to_one_queue_and_send_each_row_once() {
     assert_eq!(posted_names(&seen), ["first", "second", "third"]);
     assert!(stored().is_empty());
 }
+
+#[test]
+fn redaction_protects_the_queue_whichever_build_sends_first() {
+    let f = super::wire::fixture();
+    for redact in [false, true] {
+        let (url, seen) = sink(|_| (200, ""));
+        let dir = crate::TestDir::new("observe-redacted");
+        let open = |session: &str, redact| {
+            Service::new(
+                object(json!({"projectId":"p", "endpoint":url, "redact":redact})),
+                &f["app"],
+                false,
+                dir.to_path_buf(),
+                session.into(),
+                journal::wall(),
+            )
+        };
+        std::fs::write(
+            dir.join("pending-older.json"),
+            json!({
+                "session":"older", "type":"EXC_872", "message":"e-554", "stacktrace":"raw-stack"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let mut writer = open("writer", true);
+        for event in f["redaction"].as_array().unwrap() {
+            writer.event(event);
+        }
+        let stored = std::fs::read_to_string(dir.join("queue.json")).unwrap();
+        std::fs::write(
+            dir.join("pending-protected.json"),
+            json!({"session":"protected", "type":"panic", "message":"panic", "redaction":1})
+                .to_string(),
+        )
+        .unwrap();
+        let mut other = open("other", false);
+        if redact {
+            other.event(&json!({"kind":"app.error","message":"legacy","stack":"raw-stack"}));
+            other.event(&json!({"kind":"navigation","name":"tti","value":1,"route":"/legacy"}));
+            writer.dispatch();
+            other.dispatch();
+        } else {
+            other.dispatch();
+            writer.dispatch();
+        }
+        let requests = seen.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        let sent = json!(*requests).to_string();
+        assert!(sent.contains("protected"));
+        for text in [stored, sent] {
+            assert!(!text.contains(r#""body""#));
+            for marker in f["markers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| m.as_str().unwrap())
+                .chain(["SIG31", "raw-stack", "legacy", "messageOnly"])
+            {
+                assert!(!text.contains(marker), "{marker} in {text}");
+            }
+            for kept in [
+                "/entry/:id",
+                "(not found)",
+                "chosen",
+                "gold",
+                "rated",
+                "expo.feedback.rating",
+                "NativeCrash",
+            ] {
+                assert!(text.contains(kept), "{kept} missing in {text}");
+            }
+        }
+    }
+}
+
+#[test]
+fn redaction_precedes_the_pending_file() {
+    // The panic and uncaught exception hooks live for the process.
+    if std::env::var_os("OBSERVE_CRASH_CHILD").is_none() {
+        let dir = crate::TestDir::new("observe-redacted-pending");
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "observe::tests::redaction_precedes_the_pending_file",
+            ])
+            .env("OBSERVE_CRASH_CHILD", "1")
+            .env("XDG_STATE_HOME", &*dir)
+            .env("XDG_CACHE_HOME", &*dir)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let ctx = LaunchContext {
+        module: "observe",
+        config: r#"{"redact":true}"#,
+        app: r#"{"id":"com.example.crash"}"#,
+        development: true,
+    };
+    let dir = ctx.state_dir();
+    launch(ctx);
+    let _ = std::panic::catch_unwind(|| panic!("e-330"));
+    let path = std::fs::read_dir(&dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let panic = read_json(&path);
+    assert_eq!(panic["type"], "panic");
+    assert!(!panic.to_string().contains("e-330") && panic["location"].is_null());
+    journal::uncaught("EXC_872", "e-554", "raw-stack");
+    let crash = read_json(&path);
+    assert_eq!(crash["type"], "NativeCrash");
+    assert!(crash["stacktrace"].is_null() && !crash.to_string().contains("e-554"));
+}

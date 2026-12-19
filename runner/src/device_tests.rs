@@ -263,6 +263,38 @@ fn health_is_two_rows_that_keep_no_answers() {
     );
 }
 
+/// Background delivery names no purpose, writes no key, and signs its
+/// Boolean entitlement on iOS only, beside the read line's HealthKit one.
+#[test]
+fn health_background_needs_health_read_and_signs_its_entitlement() {
+    let ok = device_grants("device.health-read purpose.read\ndevice.health-background").unwrap();
+    let row = ok[1].device;
+    assert!(ok[1].purpose.is_empty());
+    assert_eq!(
+        row.ios_entitlements,
+        ["com.apple.developer.healthkit.background-delivery"]
+    );
+    assert!(row.entitlement_values.is_empty(), "a Boolean");
+    assert!(row.ios.is_empty() && row.companion.is_none() && row.ios_modes.is_empty());
+    assert!(row.macos.is_empty() && row.macos_profile.is_empty() && row.hardened.is_none());
+    assert!(!row.tvos && row.android.is_empty() && row.web.is_none());
+    for alone in [
+        "device.health-background",
+        "device.health-write purpose.write\ndevice.health-background",
+    ] {
+        let errors = device_grants(alone).unwrap_err();
+        assert!(
+            errors[0].contains(
+                "`device.health-background` needs `device.health-read <purposeKey>` beside it (grant-needs)"
+            ),
+            "{errors:?}"
+        );
+    }
+    let named =
+        device_grants("device.health-read r\ndevice.health-background purpose.bg").unwrap_err();
+    assert!(named[0].contains("names no purpose"), "{named:?}");
+}
+
 #[test]
 fn local_network_writes_the_apple_key_and_no_web_policy() {
     let all = device_grants("device.local-network purpose.lan").unwrap();

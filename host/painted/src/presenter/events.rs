@@ -569,11 +569,11 @@ impl<D: DataSource> Presenter<D> {
     /// `focus(id)` selects a surface row or a live, eligible page node.
     /// A refusal goes to the journal, as it does on the web host.
     pub(crate) fn focus_command(&mut self, args: &[exact_plan::Value]) -> Option<ViewId> {
-        // Bare `focus()` is the window's (LLP 1133.025 §8): the headless and
-        // DRM hosts bring none forward (LLP 1133.005 D10).
+        // Only a bare `focus()` brings a window back (LLP 1133.025 §8).
         if args.is_empty() {
             match &self.window_focuser {
                 Some(focus) => focus(),
+                None if self.headless_keep_running => self.set_headless_window_hidden(false),
                 None => self
                     .host
                     .log("focus window: unsupported: this host brings no window forward"),

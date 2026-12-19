@@ -194,6 +194,14 @@ pub trait Services {
     /// This launch was the login item's: `Some(hidden)`, read before the
     /// session booted.
     fn login_launch(&self) -> Option<bool>;
+    /// Set the app's own items on its icon's menu (`setAppShortcuts`, LLP
+    /// 1133.023 D3), after the manifest's: each has a `name` that is not
+    /// empty and an app path as its `url`. An empty list clears them. `Err`
+    /// where the host has no such menu.
+    fn set_shortcuts(&self, items: &[serde_json::Value]) -> Result<(), String> {
+        let _ = items;
+        Err("this host has no menu on the app's icon".into())
+    }
     /// Call `changed`, from any thread, when the system takes or gives back
     /// a chord it can reserve (Windows: bare Print Screen, as Snipping
     /// Tool's setting changes), until `session` is unwatched.

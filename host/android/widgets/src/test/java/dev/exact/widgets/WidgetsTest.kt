@@ -1,6 +1,8 @@
 package dev.exact.widgets
 
 import android.content.Context
+import android.content.res.Configuration
+import android.widget.TextView
 import java.io.File
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -20,6 +22,16 @@ import org.robolectric.annotation.Config
 class WidgetsTest {
     private val context: Context = RuntimeEnvironment.getApplication()
     private val storeDir = File(context.noBackupFilesDir, "exact-widgets")
+
+    @Test
+    fun snapshotRootMatchesTheDevicesBodyText() {
+        for (scale in listOf(1f, 1.3f, 1.5f, 2f)) {
+            val device = context.createConfigurationContext(Configuration().apply { fontScale = scale })
+            val body = TextView(device).apply { textSize = 16f }
+            val dp = body.textSize / device.resources.displayMetrics.density
+            assertEquals(dp, 16f * Widgets.rootScale(device), 0.001f)
+        }
+    }
 
     @After
     fun tearDown() {

@@ -374,7 +374,7 @@ const hasDocumentScroll = !!(otherWriter || plan.includes('./document-scroll.js'
 const hasDynamicRole = !!(otherWriter || /,"role",|,"(link|combobox)"\)/.test(plan));
 const flagFalse = (file, pairs) => { const off = pairs.filter(([, on]) => !on).map(([k]) => k); if (off.length) vgen.write(file, writeFalse(vgen.read(file), `host/web-js/${file}`, off)); };
 flagFalse('tree.js', [['GPU_PLACEMENT', hasGpuArtifacts], ['LINK_HREFS', planWriters.writes('a:href')], ['DOCUMENTS', documents], ['LISTS', hasLists], ['STATIC_STYLE', plan.includes('"style":')], ['SCROLL_DOCUMENT', hasDocumentScroll], ['MENU_ROLES', hasMenuRoles], ['DYNAMIC_ROLE', hasDynamicRole]]);
-flagFalse('mount.js', [['DOCUMENTS', documents], ['LISTS', hasLists], ['TASK_REGIONS', hasTaskRegions]]);
+flagFalse('mount.js', [['DOCUMENTS', documents], ['LISTS', hasLists], ['TASK_REGIONS', hasTaskRegions], ['SHARED', plan.includes('useShared')]]);
 flagFalse('commands.js', [['MARKUP_EDITOR', !!(otherWriter || existsSync(resolve(gen, 'editor.flag')))]]);
 const hasAutofocus = !!(otherWriter || planWriters.writes('a:autofocus')), bootAutofocus = documents && hasAutofocus, earlyFocus = documents && (hasAutofocus || /\bonFocus(?:Within)?\b/.test(plan));
 flagFalse('focus.js', [['AUTOFOCUS', hasAutofocus], ['BOOT_AUTOFOCUS', bootAutofocus], ['EARLY_FOCUS', earlyFocus]]);
@@ -1168,7 +1168,7 @@ for (const [name, bytes] of [
 for (const [name, { bytes }] of storageLazy ?? []) if (bytes != null) named(name, bytes);
 // Exact's own modules, where the bundles rewrite a quoted old name: not the app's TypeScript or the compiled contract,
 // whose strings are the author's.
-const exactModule = id => generatedRoots.some(root => inside(id, root) && id !== resolve(root, 'app.js') && id !== resolve(root, 'app.server.js')) && !inside(id, tsStage);
+const exactModule = id => generatedRoots.some(root => inside(id, root) && id !== resolve(root, 'app.js') && id !== resolve(root, 'app.server.js') && id !== resolve(root, 'webmcp.js')) && !inside(id, tsStage);
 // The sheet (LLP 1047.003 D1): the whole sheet's rules but those that need, inside `#exact-root`, a tag or an
 // attribute that neither the compiled plan nor Exact's code the page runs writes (page-style.mjs `absent`,
 // writers.mjs). That code is Exact's modules that Rolldown puts in either bundle, read as staged (the app's
@@ -1244,7 +1244,7 @@ const prepareChunks = { name: 'exact-prepare-chunks', renderChunk(code, chunk, _
     // The seam's chunk and split runtime chunk too (LLP 1047.003 D6, LLP 1213 D1): a page loads them at once.
     postBanner: (chunk) => chunk.isEntry || chunk.name === 'runtime' || chunk.moduleIds.includes(resolve(gen, 'ts-data.js')) ? '//# allFunctionsCalledOnLoad' : undefined,
     // An `--inline` build is one bundle; non-inline builds split the stable runtime into its own chunk (LLP 1213 D1).
-    ...runtimeManualChunks({ inline: args.includes('--inline'), devReload, ts, pageAppTs, planLength: plan.length, ownGeneratedModule, gen }) });
+    ...runtimeManualChunks({ inline: args.includes('--inline'), devReload, ts, pageAppTs, planLength: plan.length, ownGeneratedModule, gen, hasWebmcp: existsSync(resolve(gen, 'webmcp.js')) }) });
   if (sheetNote) await outLine(sheetNote);
   if (sizeReport) await outLine(sizeReport);
   if (devReload && ts) for (const chunk of built.output.filter(file => file.type === 'chunk' && Object.keys(file.modules).includes(pageAppTs))) {

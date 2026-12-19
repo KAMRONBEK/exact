@@ -148,9 +148,6 @@ pub struct NodeArena {
     /// A root font size the host set since the last commit, which that
     /// commit applies (LLP 1069.000 D3).
     pub(crate) root_font_size_next: Option<f32>,
-    /// The generation of Android's sp conversion (`style::sp`) this
-    /// kernel's text styles were last resolved under.
-    pub(crate) sp_generation: u64,
     /// The display's scale, device pixels a px, which a hairline resolves
     /// against (LLP 1115.000 D10.3): 1 until the host says (`None`), and
     /// its next commit applies what it says.
@@ -220,9 +217,8 @@ pub struct NodeArena {
     pub(crate) fit_scales: IdMap<u32, f32>,
     pub(crate) document_language: String,
     pub(crate) document_style: StyleProps,
-    /// iOS's text style rows at the root font size, made when first read
-    /// and dropped when the root changes (`text_style.rs`).
-    pub(crate) ios_text_styles: std::cell::OnceCell<Rc<[StyleProps]>>,
+    /// Style rows whose leading depends on the root or the device's sp table.
+    pub(crate) scaled_text_styles: std::cell::OnceCell<Rc<[StyleProps]>>,
     /// A clone's wide colours, kept while it lives apart from a kernel:
     /// let go once a kernel holding it publishes its own mark.
     pub(crate) kept: crate::style::wide::Keep,
@@ -289,7 +285,6 @@ impl Clone for NodeArena {
             top_layer_slots: self.top_layer_slots.clone(),
             timelines: self.timelines.clone(),
             root_font_size_next: self.root_font_size_next,
-            sp_generation: self.sp_generation,
             display_scale: self.display_scale,
             display_scale_next: self.display_scale_next,
             bold_text: self.bold_text,
@@ -323,7 +318,7 @@ impl Clone for NodeArena {
             fit_scales: self.fit_scales.clone(),
             document_language: self.document_language.clone(),
             document_style: self.document_style.clone(),
-            ios_text_styles: self.ios_text_styles.clone(),
+            scaled_text_styles: self.scaled_text_styles.clone(),
             text_revisions: vec![TextRevisions::default(); self.text_revisions.len()],
             text_domain: TextDomain::default(),
             text_serial: 0,
@@ -359,6 +354,9 @@ impl NodeArena {
     /// Set the environment. The engine styles that read it are the
     /// kernel's to re-derive (`Kernel::set_env`).
     pub fn set_env(&mut self, env: Env) {
+        if self.env.material_sp != env.material_sp {
+            self.scaled_text_styles.take();
+        }
         self.env = env;
         self.readers.invalidate();
         self.observations.invalidate();

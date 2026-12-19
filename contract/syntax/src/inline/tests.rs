@@ -1163,3 +1163,33 @@ component Panel
     let counts: Vec<_> = expanded.action_captures.iter().map(Vec::len).collect();
     assert_eq!(counts, [0, 0, 1, 1]);
 }
+
+#[test]
+fn calls_without_locals_keep_later_parameters_and_bindings_numbered() {
+    let file = crate::parse(
+        r#"component App
+  state n = 0
+  action start
+    relay()
+  action relay
+    store(1)
+  action store(value: number)
+    let local = value
+    n = local
+  action later(value: number)
+    let copy = value
+    store(copy)
+  view
+    button "Start" press=start
+"#,
+    )
+    .unwrap();
+    let (mut expanded, errors) = super::calls::expand_file(&file);
+    assert!(errors.is_empty(), "{errors:?}");
+    let actions = &mut expanded.to_mut().components[0].actions;
+    super::calls::hygiene(actions, &super::record_constructors(&file));
+    // The first two callers draw four and three names, including store's local.
+    let later = &actions[3];
+    assert_eq!(later.params[0].name, "value@c8");
+    assert!(matches!(&later.body[0], crate::ast::Stmt::Let { name, .. } if name == "copy@b9"));
+}

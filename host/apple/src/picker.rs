@@ -25,7 +25,7 @@ pub(crate) fn app_dirs(app_id: &str) -> Result<Option<([PathBuf; 3], Option<Path
 }
 
 #[allow(clippy::type_complexity)]
-fn app_dirs_in(
+pub(crate) fn app_dirs_in(
     app_id: &str,
     group: Option<PathBuf>,
 ) -> Result<Option<([PathBuf; 3], Option<PathBuf>)>, DataError> {
@@ -193,6 +193,13 @@ fn first_link(
     else {
         return Ok(None);
     };
+    first_link_below(path, base)
+}
+
+pub(crate) fn first_link_below(
+    path: &std::path::Path,
+    base: &std::path::Path,
+) -> Result<Option<PathBuf>, (PathBuf, std::io::Error)> {
     match std::fs::symlink_metadata(base) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err((base.to_path_buf(), e)),

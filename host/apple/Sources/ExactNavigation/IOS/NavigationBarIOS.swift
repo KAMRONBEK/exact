@@ -614,6 +614,7 @@ extension NavigationHost {
             if routesAuthoritative {
                 pass.routes = (replacesRoutes || depth == 1) ? routes : initialNavRoutes
                 pass.baselineNavRoutes = initialNavRoutes
+                if replacesRoutes { pass.replacesRoutes = true }
             }
             pass.baselineListRoot = initialListRoot
             if let splitListRoot {
@@ -828,7 +829,7 @@ extension NavigationHost {
                 #if os(iOS)
                 if let nav {
                     let next = snap.activeRoutes.indices.contains(activeIndex + 1) ? snap.activeRoutes[activeIndex + 1] : activeIndex == 0 ? splitFirstDetail(of: nav, snap.activeSplitDetail) : nil
-                    if projectBack(c, before: next, heading: shows ? shape?.title : nil, in: nav) {
+                    if projectBack(c, before: next, heading: shows ? shape?.title : nil, in: nav, preservesOutgoing: replacesRoutes || preparePasses[stackID]?.replacesRoutes == true) {
                         snap.dirty = true
                         wroteItem = true
                     }

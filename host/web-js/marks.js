@@ -74,7 +74,7 @@ async function evaluate() {
 /** A location's route pattern (`/photo/:photo`) and its bound parameters, as the native hosts send. */
 function route(url) {
   const r = Routes[routeAt(url)];
-  if (!r || r.notfound) return { route: url.split('?')[0], routeParams: {} };
+  if (!r || r.notfound) return { route: url.split('?')[0], routeParams: {}, notfound: true };
   const params = {}, pat = r.pattern.split('/'), parts = url.split('?')[0].split('/');
   pat.forEach((s, i) => { if (s[0] === ':' && parts[i]) params[s.slice(1)] = decodeURIComponent(parts[i]); });
   return { route: r.pattern, routeParams: params };

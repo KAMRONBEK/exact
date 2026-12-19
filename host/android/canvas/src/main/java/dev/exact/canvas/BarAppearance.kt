@@ -1,11 +1,11 @@
 package dev.exact.canvas
 
-import android.graphics.Color
 import android.os.Build
 import android.view.Window
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import androidx.core.view.WindowCompat
 
 /** Android's LIGHT appearance flags request dark icons, independently for each bar (LLP 1105 D7); [hidden] is
  * `system-bars-hidden`, resolved as the style is. */
@@ -45,30 +45,22 @@ internal fun applyBarAppearance(window: Window, bars: BarAppearance, hideChange:
     return true
 }
 
-/** Configure a fullscreen modal dialog [window] edge to edge so DisplayPolicy takes both bars' light appearance from it
- * across API 29-37 without painting opaque bar backgrounds or contrast scrims. */
-internal fun prepareDialogBarWindow(window: Window) {
-    if (Build.VERSION.SDK_INT >= 30) {
-        @Suppress("DEPRECATION")
-        window.setDecorFitsSystemWindows(false)
-        window.attributes = window.attributes.apply {
-            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-        }
+/** Android 15 enforces edge-to-edge layout for non-floating windows targeting API 35 or later.
+ * Only three-button navigation still adds a scrim. Older versions need the bar colors and cutout
+ * mode that WindowCompat sets. */
+internal fun prepareEdgeToEdge(window: Window) {
+    if (Build.VERSION.SDK_INT >= 35) {
+        // Installing the decor reads the theme's contrast setting.
+        window.decorView
+        window.isNavigationBarContrastEnforced = false
     } else {
-        Legacy.edgeToEdge(window)
+        WindowCompat.enableEdgeToEdge(window)
     }
+}
+
+/** Let DisplayPolicy take both bars' icon appearance from the full-screen alert (LLP 1105 D7). */
+internal fun prepareDialogBarWindow(window: Window) {
     window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
     window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
-    @Suppress("DEPRECATION")
-    window.clearFlags(
-        WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS or
-            WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION,
-    )
-    @Suppress("DEPRECATION")
-    window.statusBarColor = Color.TRANSPARENT
-    @Suppress("DEPRECATION")
-    window.navigationBarColor = Color.TRANSPARENT
-    @Suppress("DEPRECATION")
-    window.isStatusBarContrastEnforced = false
-    window.isNavigationBarContrastEnforced = false
+    prepareEdgeToEdge(window)
 }

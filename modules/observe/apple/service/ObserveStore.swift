@@ -8,7 +8,11 @@ final class ObserveStore {
     private var db: OpaquePointer?
     static let retention: TimeInterval = 7 * 24 * 3600
 
-    init?(directory: URL) {
+    // Old writers mixed automatic data with custom attributes. Only acknowledge rows selected for export.
+    let eligible: String
+
+    init?(directory: URL, redact: Bool = false) {
+        eligible = redact ? " AND session IN (SELECT id FROM sessions WHERE json_extract(metadata, '$.redaction') = 1)" : ""
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         guard sqlite3_open(directory.appendingPathComponent("observe.db").path, &db) == SQLITE_OK else { return nil }
         sqlite3_exec(db, """
@@ -91,10 +95,10 @@ final class ObserveStore {
 
     func acknowledge(_ signal: String, from first: Int64, through last: Int64, only name: String? = nil) {
         if let name {
-            run("INSERT OR IGNORE INTO delivered SELECT ?, id FROM \(signal) WHERE id >= ? AND id <= ? AND name = ?", [signal, first, last, name])
+            run("INSERT OR IGNORE INTO delivered SELECT ?, id FROM \(signal) WHERE id >= ? AND id <= ? AND name = ?\(eligible)", [signal, first, last, name])
             return
         }
-        run("INSERT OR IGNORE INTO delivered SELECT ?, id FROM \(signal) WHERE id >= ? AND id <= ?", [signal, first, last])
+        run("INSERT OR IGNORE INTO delivered SELECT ?, id FROM \(signal) WHERE id >= ? AND id <= ?\(eligible)", [signal, first, last])
     }
 
     func cursor(_ signal: String) -> Int64 {

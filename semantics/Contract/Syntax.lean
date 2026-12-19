@@ -294,10 +294,6 @@ structure Program where
   view : List Node := []
   /-- The route table, when the program declares `routes`. -/
   routes : List RouteDecl := []
-  /-- Whether `go` follows web link semantics (`Route.follow`), pushing a
-  fresh visit instead of popping to an earlier visit on the selected stack
-  (LLP 1115.000 D4.3). -/
-  web : Bool := false
   /-- The router's slot: the root state `routes <slot>` names (the
   expander puts it first), of type `Router`. -/
   router : Option String := .none

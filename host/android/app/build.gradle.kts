@@ -37,6 +37,11 @@ val video = providers.gradleProperty("video").orNull == "1"
 // -Pwidgets=1: app.json declares a widget Android draws, one with a `system*` family (LLP 1126.003 D1, D9), and
 // `:widgets` is linked; the build below makes each kind's provider. Without it the APK has none of it.
 val widgets = providers.gradleProperty("widgets").orNull == "1"
+// -PappFunctions=<dir>: a face in app.json's `intents.tools` names the android door (LLP 1133.023 D8), and <dir> holds
+// the entry point host/android/appfunctions.mjs generated for its faces; the AppFunctions compiler (KSP) makes the
+// service and its XML from it. Without it the APK carries none of AppFunctions.
+val appFunctions = providers.gradleProperty("appFunctions").orNull?.let { file(it) }
+if (appFunctions != null) apply(plugin = "com.google.devtools.ksp")
 
 val app = providers.gradleProperty("app").get()
 val appDir = providers.gradleProperty("appDir").orNull?.let { file(it) } ?: rootDir.resolve("../../apps/$app")
@@ -157,6 +162,17 @@ android {
     // for none, and one that uses no such package runs nothing beyond the shell's activity.
     val fragment = providers.gradleProperty("manifestFragment").orNull?.let { file(it).readText() }?.takeIf { it.isNotBlank() }
     if (carService != null) sourceSets["main"].kotlin.directories.add("src/car/java")
+    // The generated service, bound only by the system's AppFunctions (`BIND_APP_FUNCTION_SERVICE`), with the XML the
+    // compiler writes into the assets: the functions, their parameters and their enabled state by default.
+    val appFunctionService = if (appFunctions == null) "" else {
+        sourceSets["main"].kotlin.directories.add(appFunctions.resolve("java").path)
+        "        <service android:name=\"exact.app.ExactAppFunctionService\" android:exported=\"true\"\n" +
+            "            android:permission=\"android.permission.BIND_APP_FUNCTION_SERVICE\">\n" +
+            "            <property android:name=\"android.app.appfunctions.schema\" android:value=\"app_functions_schema.xsd\" />\n" +
+            "            <property android:name=\"android.app.appfunctions.v2\" android:value=\"exact_app_functions.xml\" />\n" +
+            "            <intent-filter><action android:name=\"android.app.appfunctions.AppFunctionService\" /></intent-filter>\n" +
+            "        </service>\n"
+    }
     // The kernel's symbol vocabulary and Material shapes (LLP 1116.007 D3.1, LLP 1115.001 D14), including every role
     // for computed dynamic/pinned items: a shortcut's and a control's icon. The lookup also keeps static and runtime
     // resolution the same; the shortcuts below write a drawable for each role.
@@ -307,7 +323,7 @@ android {
         "android.permission.WAKE_LOCK",
     ) else emptyList()
     (linePermissions + playbackPermissions).distinct()
-        .takeIf { it.isNotEmpty() || fragment != null || lineFeatures.isNotEmpty() || widgetReceivers.isNotEmpty() || controlServices.isNotEmpty() }?.let { names ->
+        .takeIf { it.isNotEmpty() || fragment != null || lineFeatures.isNotEmpty() || widgetReceivers.isNotEmpty() || controlServices.isNotEmpty() || appFunctionService.isNotEmpty() }?.let { names ->
         val permissions = layout.buildDirectory.file("permissions/AndroidManifest.xml").get().asFile
         permissions.parentFile.mkdirs()
         // CAMERA implies the back camera and autofocus as required features, which would filter the app from a
@@ -360,7 +376,7 @@ android {
                 require(parts.size == 1 || (parts.size == 2 && parts[1] == "required=false")) { "Invalid feature: $it" }
                 "    <uses-feature android:name=\"${parts[0]}\" android:required=\"${parts.size == 1}\" />\n"
             } +
-            manifestChildren(fragment, services.entries.joinToString("") { service(it.key, it.value) } + playbackService + widgetReceivers + controlServices) + "</manifest>\n")
+            manifestChildren(fragment, services.entries.joinToString("") { service(it.key, it.value) } + playbackService + widgetReceivers + controlServices + appFunctionService) + "</manifest>\n")
         sourceSets["release"].manifest.srcFile(permissions)
         if (backgroundPlayback) {
             val debug = permissions.parentFile.resolve("debug/AndroidManifest.xml")
@@ -613,6 +629,11 @@ dependencies {
         implementation(libs.media3.ui)
     }
     if (widgets) implementation(project(":widgets"))
+    if (appFunctions != null) {
+        implementation(libs.appfunctions)
+        implementation(libs.coroutines.android)
+        add("ksp", libs.appfunctions.compiler)
+    }
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     if (compose) {
@@ -801,6 +822,7 @@ abstract class CheckCarManifest : DefaultTask() {
                             if (entry.getAttributeNS(ns, "exported") == "false") privateActivities.add(expectedName)
                             val theme = entry.getAttributeNS(ns, "theme")
                             if (theme.startsWith("@style/")) reservedThemes.add(theme.removePrefix("@style/"))
+                            if (theme == "@style/ExactTranslucent") reservedThemes.add("ExactTranslucentBase")
                         } else if (entry.tagName == "activity-alias" && expectedName in callbackNames) {
                             val target = canonicalName(resolvePlaceholders(entry.getAttributeNS(ns, "targetActivity")))
                             approvedCallbackAliases.add(expectedName to target)

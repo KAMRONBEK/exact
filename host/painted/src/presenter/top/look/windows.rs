@@ -148,7 +148,7 @@ pub(super) fn alert(
     pop: ViewId,
     inputs: &Inputs,
 ) -> Layout {
-    let scale = inputs.font_scale;
+    let scale = &inputs.font_scale;
     let heading = Type(20., 28., 600, 0.);
     let body = Type(14., 20., 400, 0.);
     let room = (inputs.window.0 - 48.).max(1.);
@@ -410,7 +410,7 @@ mod tests {
                 bold_text: false,
                 contrast: None,
                 dark,
-                font_scale: 1.,
+                font_scale: 1.0.into(),
                 window: (1100., 760.),
                 room: 752.,
             };
@@ -487,7 +487,7 @@ mod tests {
                         bold_text: false,
                         contrast: None,
                         dark,
-                        font_scale,
+                        font_scale: font_scale.into(),
                         window: (width, 500.),
                         room: 492.,
                     };
@@ -546,7 +546,7 @@ mod tests {
                 bold_text: false,
                 contrast: Some(palette),
                 dark,
-                font_scale: 1.,
+                font_scale: 1.0.into(),
                 window: (1100., 760.),
                 room: 752.,
             };
@@ -598,7 +598,7 @@ mod tests {
             bold_text: false,
             contrast: None,
             dark: false,
-            font_scale: 1.,
+            font_scale: 1.0.into(),
             window: (1100., 760.),
             room: 752.,
         };

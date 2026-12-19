@@ -20,6 +20,9 @@ use ibex2::boundary::HostError;
 use ibex2::host::{Bindings, Host, Kv, Secrets};
 #[path = "store_secrets.rs"]
 mod shared_secrets;
+#[cfg(target_vendor = "apple")]
+#[path = "widget_store.rs"]
+mod widget_store;
 pub use shared_secrets::reconcile_presence;
 use shared_secrets::{group_identity, secret_directory, secret_namespace, SecretBackend};
 pub(crate) use shared_secrets::{launch_backend, launch_secrets};
@@ -118,21 +121,14 @@ pub fn endow(grants: &str) -> Result<Bindings, String> {
 /// scratch tree (files, not the Keychain).
 pub fn endow_for(grants: &str, app_id: &str) -> Result<Bindings, String> {
     let mut host = Host::new();
-    let memory = memory_store_requested();
-    if let Some((root, _group_app)) = group_identity(app_id) {
-        host = host.with_kv_store(Box::new(ibex2::kv::FileStore::new(root.join("kv"))));
-        #[cfg(target_vendor = "apple")]
-        {
-            let secrets = ibex2::secrets::darwin::KeychainStore::new(_group_app);
-            let prepared = if cfg!(target_os = "macos") && !memory {
-                secrets.prepare()
-            } else {
-                Ok(())
-            };
-            host = with_shared_secrets(host, Box::new(secrets), prepared);
-        }
+    #[cfg(test)]
+    if let Some(secrets) = PLATFORM.with(|p| p.borrow().clone()) {
+        host = host
+            .with_secret_store(Box::new(Shared(secrets)))
+            .with_kv_store(Box::new(ibex2::kv::MemoryStore::new()));
+        return endow_in(host, grants);
     }
-    if memory {
+    if memory_store_requested() {
         host = match crate::picker::agent_secret_root(app_id) {
             Some(root) => host
                 .with_secret_store(Box::new(ibex2::secrets::FileStore::new(
@@ -143,12 +139,23 @@ pub fn endow_for(grants: &str, app_id: &str) -> Result<Bindings, String> {
                 .with_secret_store(Box::new(ibex2::secrets::MemoryStore::new()))
                 .with_kv_store(Box::new(ibex2::kv::MemoryStore::new())),
         };
-    }
-    #[cfg(test)]
-    if let Some(secrets) = PLATFORM.with(|p| p.borrow().clone()) {
-        host = host
-            .with_secret_store(Box::new(Shared(secrets)))
-            .with_kv_store(Box::new(ibex2::kv::MemoryStore::new()));
+    } else if let Some((root, _group_app)) = group_identity(app_id) {
+        host = host.with_kv_store(Box::new(ibex2::kv::FileStore::new(root.join("kv"))));
+        #[cfg(target_vendor = "apple")]
+        {
+            if shared_secrets::widget_writer_enabled(&_group_app) {
+                widget_store::adopt(app_id, &root, &_group_app).map_err(|e| {
+                    format!("Could not move app data to the App Group ({e}). Relaunch to retry.")
+                })?;
+            }
+            let secrets = ibex2::secrets::darwin::KeychainStore::new(_group_app);
+            let prepared = if cfg!(target_os = "macos") {
+                secrets.prepare()
+            } else {
+                Ok(())
+            };
+            host = with_shared_secrets(host, Box::new(secrets), prepared);
+        }
     }
     endow_in(host, grants)
 }

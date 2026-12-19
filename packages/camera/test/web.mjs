@@ -96,7 +96,8 @@ for (const engine of engines) {
   };
   const tap = (page, testId) => page.getByTestId(testId).click();
   try {
-    const context = await browser.newContext();
+    // WebKit can pause autoplay when the viewfinder starts below the viewport.
+    const context = await browser.newContext({ viewport: { width: 1280, height: 1200 } });
     if (engine !== 'firefox') await context.grantPermissions(['camera'], { origin }).catch(() => {});
     const probe = await context.newPage();
     await probe.goto(origin);

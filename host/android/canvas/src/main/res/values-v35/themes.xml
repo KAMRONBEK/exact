@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 15 supplies both bar colors. The parent selects the day or night window. -->
+    <style name="ExactTranslucent" parent="ExactTranslucentBase" />
+</resources>

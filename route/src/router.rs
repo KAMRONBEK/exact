@@ -332,8 +332,8 @@ pub fn go(table: &Table, r: Router, location: &str) -> (Router, Option<Refusal>)
 }
 
 /// [`go`] without the pop: stay at the top, select another tab's top, or
-/// push. On the web an ordinary link or `go` outside a traversal adds a visit
-/// instead of popping to one beneath (LLP 1115.000 D4.3).
+/// push. The web host uses this for links without an app handler and for
+/// replaying browser history on reload (LLP 1115.000 D4.3).
 pub fn follow(table: &Table, r: Router, location: &str) -> (Router, Option<Refusal>) {
     move_to(table, r, location, false)
 }

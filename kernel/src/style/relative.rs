@@ -80,12 +80,18 @@ impl Unit {
             Unit::Rem => root,
             Unit::Viewport(unit) => unit.basis(env) / 100.0,
             Unit::Em => reference,
-            Unit::TextStyle(id) => text_style_size(id, root),
+            Unit::TextStyle(id) | Unit::TextStyleAtMost(id) => env
+                .material_sp_at(root)
+                .and_then(|sp| {
+                    crate::TEXT_STYLES
+                        .get(usize::from(id))
+                        .map(|style| sp[style.material_size as usize])
+                })
+                .unwrap_or_else(|| text_style_size(id, root)),
             Unit::Hairline => device,
             Unit::Ramp(id) => crate::LENGTH_RAMPS
                 .get(usize::from(id))
                 .map_or(0.0, |(_, sizes)| ramp(sizes, root)),
-            Unit::TextStyleAtMost(id) => text_style_size(id, root),
         }
     }
 
@@ -207,30 +213,20 @@ pub fn text_style_leading(
         // size (29 / 23). Round only the final product to layout precision.
         return LineHeight::Number(f64::from(pitch) / f64::from(size));
     }
-    let leading = style.leadings[column_index(column)];
-    if let (crate::style::metrics::Column::Material, Some(n)) = (column, leading) {
-        // Material's line height is sp too, converted on its own curve.
-        let size = style.material_size;
-        if let (Some(line), Some(size)) = (
-            super::sp::reported_dp(n * size),
-            super::sp::reported_dp(size),
-        ) {
-            return LineHeight::Number(f64::from(line) / f64::from(size));
-        }
-    }
-    leading.map_or(LineHeight::Normal, |n| LineHeight::Number(f64::from(n)))
+    style.leadings[column_index(column)]
+        .map_or(LineHeight::Normal, |n| LineHeight::Number(f64::from(n)))
 }
 
 /// The size of text style `id` at `root` in the process's metric column.
 /// The schema's ramp interpolates between its body sizes and scales the
-/// nearest row outside them (LLP 1115 D3). Material converts its sp size as
-/// the device does, non-linearly from Android 14 ([`super::sp::scaled`]).
+/// nearest row outside them (LLP 1115 D3). Without device measurements
+/// Material scales its sp size by the root over 16 (LLP 1115.001 D4).
 pub fn text_style_size(id: u8, root: f32) -> f32 {
     use crate::style::metrics::{column, Column};
     crate::TEXT_STYLES
         .get(usize::from(id))
         .map_or(root, |style| match column() {
-            Column::Material => super::sp::scaled(style.material_size, root),
+            Column::Material => (style.material_size / MEDIUM) * root,
             _ => ramp(style.sizes, root),
         })
 }

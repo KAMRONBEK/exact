@@ -720,6 +720,7 @@ pub fn write_text_styles(w: &mut String, bodies: &[f32], styles: &[TextStyleRow]
         "    /// Its leading as a ratio by metric column. iOS uses `ios_pitches`\n",
         "    /// instead; elsewhere `None` means `normal` (LLP 1115.000 D12.2).\n    pub leadings: [Option<f32>; 5],\n",
         "    /// Material's size at a root of 16, in sp (LLP 1115.001 D4).\n    pub material_size: f32,\n",
+        "    /// Material's line height in sp.\n    pub material_line: f32,\n",
         "}\n",
     ));
     w.push_str(&format!(
@@ -733,7 +734,7 @@ pub fn write_text_styles(w: &mut String, bodies: &[f32], styles: &[TextStyleRow]
         let weights = [weights[0], weights[1], weights[2], weights[3], *weight];
         let leadings = [*web, None, *mac, *neutral, Some(line / size)];
         w.push_str(&format!(
-            "TextStyle {{ name: {name:?}, alias: {alias:?}, ios: {ios:?}, macos: {macos:?}, weights: {weights:?}, sizes: &{sizes:?}, ios_pitches: &{pitches:?}, leadings: {leadings:?}, material_size: {size:?} }},\n"
+            "TextStyle {{ name: {name:?}, alias: {alias:?}, ios: {ios:?}, macos: {macos:?}, weights: {weights:?}, sizes: &{sizes:?}, ios_pitches: &{pitches:?}, leadings: {leadings:?}, material_size: {size:?}, material_line: {line:?} }},\n"
         ));
     }
     w.push_str("];\n");

@@ -29,7 +29,7 @@ fn each_bar_is_in_its_nodes_scheme() {
             let c = bar.pixel(2, 2).unwrap();
             [c.red(), c.green(), c.blue(), c.alpha()]
         };
-        let bottom = (nav_height(1.0) + WINDOW.bars[2]) as u32;
+        let bottom = (nav_height(&1.0.into()) + WINDOW.bars[2]) as u32;
         let case = format!("{on_root} {on_tabs} device dark {device}");
         assert_eq!(colour(116), Role::Surface.color(want.0), "top: {case}");
         assert_eq!(

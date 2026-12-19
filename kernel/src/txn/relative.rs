@@ -212,90 +212,85 @@ pub(crate) fn resolve_queued(
     receipt.layout_invalidated
 }
 
-/// Applies the root font size, sp conversion, display scale and Bold Text
-/// the host set since the last commit.
+/// Applies the root font size, display scale and Bold Text the host set
+/// since the last commit.
 fn host_facts(
     arena: &mut NodeArena,
     layout: &mut dyn LayoutMirror,
     touched: &mut Vec<NodeKey>,
     receipt: &mut CommitReceipt,
 ) {
-    // A new sp conversion (Android 14's non-linear font scale) moves
-    // Material's text styles as a new root font size does.
-    let sp = crate::style::sp::generation();
-    let converted = std::mem::replace(&mut arena.sp_generation, sp) != sp
-        && crate::style::metrics::column() == crate::style::metrics::Column::Material;
-    let root = (arena.root_font_size_next.take())
-        .filter(|&px| px != arena.document_style.font_size)
-        .or(converted.then_some(arena.document_style.font_size));
-    if let Some(px) = root {
-        arena.relative.invalidate_all();
-        arena.document_style.font_size = px;
-        arena.ios_text_styles = Default::default();
-        arena.neutral_sized_styles = Default::default();
-        if px == MEDIUM {
-            arena.document_style.mask = arena
-                .document_style
-                .mask
-                .minus(StyleMask::of(StyleId::FontSize));
-        } else {
-            arena.document_style.mask.set(StyleId::FontSize);
-        }
-        let rows = StyleMask::of(StyleId::FontSize);
-        let slots: Vec<u32> = arena.iter_live().collect();
-        for slot in slots {
-            // Top-layer and tab metrics use rem even when an authored local
-            // font stops inheritance. Refresh their layout and host offers.
-            if arena.neutral_tab_root(slot).is_some()
-                || arena.neutral_alert(slot)
-                || arena.neutral_content_popover(slot)
-                || arena.neutral_sized_control(slot)
-            {
-                control_env_changed(arena, layout, slot, touched, receipt);
-                receipt.layout_invalidated = true;
-            }
-            let follows_root_size = arena.inherited_source(slot, StyleId::FontSize).is_none()
-                && !arena
-                    .control_text_start(slot)
-                    .is_some_and(|s| s.mask.has(StyleId::FontSize));
-            let changed = if follows_root_size {
-                rows
-            } else if crate::style::metrics::column() == crate::style::metrics::Column::Ios
-                && matches!(arena.node_type(slot), NodeType::Text | NodeType::TextInput)
-                && arena.text_style_source(slot, StyleId::LineHeight).is_some()
-            {
-                // A fixed-size run can still inherit a text style's changing ratio.
-                StyleMask::of(StyleId::LineHeight)
+    if let Some(px) = arena.root_font_size_next.take() {
+        if px != arena.document_style.font_size {
+            arena.relative.invalidate_all();
+            arena.document_style.font_size = px;
+            arena.scaled_text_styles.take();
+            arena.neutral_sized_styles = Default::default();
+            if px == MEDIUM {
+                arena.document_style.mask = arena
+                    .document_style
+                    .mask
+                    .minus(StyleMask::of(StyleId::FontSize));
             } else {
-                StyleMask::EMPTY
-            };
-            if !changed.is_empty() {
-                inherited_changed(arena, layout, slot, changed, touched, receipt);
+                arena.document_style.mask.set(StyleId::FontSize);
+            }
+            let rows = StyleMask::of(StyleId::FontSize);
+            let slots: Vec<u32> = arena.iter_live().collect();
+            for slot in slots {
+                // Top-layer and tab metrics use rem even when an authored local
+                // font stops inheritance. Refresh their layout and host offers.
+                if arena.neutral_tab_root(slot).is_some()
+                    || arena.neutral_alert(slot)
+                    || arena.neutral_content_popover(slot)
+                    || arena.neutral_sized_control(slot)
+                {
+                    control_env_changed(arena, layout, slot, touched, receipt);
+                    receipt.layout_invalidated = true;
+                }
+                let follows_root_size = arena.inherited_source(slot, StyleId::FontSize).is_none()
+                    && !arena
+                        .control_text_start(slot)
+                        .is_some_and(|s| s.mask.has(StyleId::FontSize));
+                let changed = if follows_root_size {
+                    rows
+                } else if (crate::style::metrics::column() == crate::style::metrics::Column::Ios
+                    || arena.env().material_sp.is_some())
+                    && matches!(arena.node_type(slot), NodeType::Text | NodeType::TextInput)
+                    && arena.text_style_source(slot, StyleId::LineHeight).is_some()
+                {
+                    // A fixed-size run can still inherit a text style's changing ratio.
+                    StyleMask::of(StyleId::LineHeight)
+                } else {
+                    StyleMask::EMPTY
+                };
+                if !changed.is_empty() {
+                    inherited_changed(arena, layout, slot, changed, touched, receipt);
+                    touched.push(arena.key(slot));
+                }
+            }
+            // A `rem` in a calculation or a grid track resolves under the
+            // environment, by the handle it was given: a replayed layout
+            // would keep what the handle resolved to before
+            let mut env = arena.env().clone();
+            env.root_font_size = px;
+            arena.set_env(env);
+            let readers: Vec<(u32, StyleMask)> = (arena.iter_live())
+                .map(|slot| (slot, root_font_readers(arena.style(slot))))
+                .filter(|(_, rows)| !rows.is_empty())
+                .collect();
+            if !readers.is_empty() {
+                if let Some(tree) = layout.tree() {
+                    tree.forget_memo();
+                }
+            }
+            for (slot, rows) in readers {
+                style_changed(arena, layout, slot, rows, touched, receipt);
+                if let Some(node) = arena.taffy(slot) {
+                    layout.mark_dirty(node);
+                }
                 touched.push(arena.key(slot));
+                propagate_inherited(arena, layout, slot, rows, touched, receipt);
             }
-        }
-        // A `rem` in a calculation or a grid track resolves under the
-        // environment, by the handle it was given: a replayed layout
-        // would keep what the handle resolved to before
-        let mut env = arena.env().clone();
-        env.root_font_size = px;
-        arena.set_env(env);
-        let readers: Vec<(u32, StyleMask)> = (arena.iter_live())
-            .map(|slot| (slot, root_font_readers(arena.style(slot))))
-            .filter(|(_, rows)| !rows.is_empty())
-            .collect();
-        if !readers.is_empty() {
-            if let Some(tree) = layout.tree() {
-                tree.forget_memo();
-            }
-        }
-        for (slot, rows) in readers {
-            style_changed(arena, layout, slot, rows, touched, receipt);
-            if let Some(node) = arena.taffy(slot) {
-                layout.mark_dirty(node);
-            }
-            touched.push(arena.key(slot));
-            propagate_inherited(arena, layout, slot, rows, touched, receipt);
         }
     }
     if let Some(scale) = arena.display_scale_next.take() {

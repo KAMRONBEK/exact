@@ -331,7 +331,7 @@ impl<D: DataSource> Forma<'_, D> {
     /// Type token `name` at `place`: the font a host draws (stage 6 G).
     pub fn font(&mut self, name: &str, place: Place) -> Option<Font> {
         use exact_kernel::style::metrics::column;
-        use exact_kernel::style::relative::{text_style, text_style_leading, text_style_weight};
+        use exact_kernel::style::relative::{text_style, text_style_weight};
         use exact_kernel::style::theme::typeface;
         let text = self.entry(name, exact_kernel::style::theme::Kind::Type, place)?;
         let parts = typeface::parts(&text)?;
@@ -352,7 +352,11 @@ impl<D: DataSource> Forma<'_, D> {
         let line_height = match parts.leading {
             None => style
                 .and_then(|id| {
-                    text_style_leading(id, column, self.runner.root_font_size() as f32)
+                    self.runner
+                        .kernel()
+                        .arena()
+                        .env()
+                        .text_style_leading(id, self.runner.root_font_size() as f32)
                         .resolve(size as f32)
                 })
                 .map(f64::from),

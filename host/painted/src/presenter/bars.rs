@@ -42,6 +42,7 @@ mod badge;
 mod hover;
 pub(super) mod look;
 mod sheet;
+mod subtitle;
 use crate::paint::ripple::Ripple;
 pub use look::{Badge, BadgePicture, Bottom, Button, Tab, Target, Top, What};
 use look::{BarColors, BarInk, Inputs, Layout, Lit, TitleOpacity};
@@ -68,7 +69,7 @@ struct Seen {
     /// The top bar's scheme and the bottom bar's: each its node's.
     dark: [bool; 2],
     contrast: bool,
-    font_scale: f32,
+    font_scale: device::TextScale,
     window: (f32, f32),
     edges: [f32; 4],
     /// The colours a bar is drawn in, light and dark, which a new palette
@@ -127,6 +128,7 @@ pub(super) struct State {
     scroller: Option<ViewId>,
     top: Option<Shown<Top>>,
     title_opacity: TitleOpacity,
+    single_heading: Option<subtitle::Heading>,
     bottom: Option<Shown<Bottom>>,
     /// The top open modal sheet's projected bar, in window coordinates.
     sheet_top: Option<(ViewId, Shown<Top>)>,
@@ -145,8 +147,8 @@ pub(super) struct State {
     /// Moved on whenever a bar's picture or frame changes.
     revision: u32,
     /// The revision the shell was last told, whether the bars were the
-    /// stage's (`stage.rs`), and whether the content had scrolled.
-    told: Option<(u32, bool, bool)>,
+    /// stage's (`stage.rs`), whether the content had scrolled and the subtitle's paint.
+    told: Option<(u32, bool, bool, Option<subtitle::Reveal>)>,
 }
 
 impl State {
@@ -157,6 +159,7 @@ impl State {
         self.pictures.clear();
         self.scroller = None;
         self.title_opacity = TitleOpacity::OPAQUE;
+        self.single_heading = None;
         self.sheet_top = None;
         self.sheet_key = None;
         self.pressed = None;
@@ -225,6 +228,7 @@ impl<D: DataSource> Presenter<D> {
     /// The shell was made again: it is told its bars anew.
     pub(super) fn bars_reset(&mut self) {
         self.bars.told = None;
+        self.bars.single_heading = None;
     }
 
     /// The window, the system's bars at its top and bottom, and its safe
@@ -244,15 +248,6 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
-    fn bar_font_scale(&self) -> f32 {
-        let scale = self.text_scale;
-        if scale.is_finite() && scale > 0.0 {
-            scale
-        } else {
-            1.0
-        }
-    }
-
     /// Tell the host the room the bars take of a route, as the window, the
     /// page's place in it and the keyboard now have it: the top bar's 64
     /// under the status bar, less what of that is outside the page; the
@@ -262,7 +257,7 @@ impl<D: DataSource> Presenter<D> {
     pub(super) fn fit_bars(&mut self) -> Option<String> {
         self.bars.painter.as_ref()?;
         let (window, safe, frame) = self.bar_window();
-        let scale = self.bar_font_scale();
+        let scale = &self.surface_text_scale();
         let sheet = (
             look::top_content_height(scale, false),
             look::top_content_height(scale, true),
@@ -449,7 +444,7 @@ impl<D: DataSource> Presenter<D> {
     pub(crate) fn bar_scroll_changed(&self) -> bool {
         let staged = self.stage_draws_bars();
         self.bars.painter.is_some()
-            && (self.bars.told.map(|(_, _, scrolled)| scrolled)
+            && (self.bars.told.map(|(_, _, scrolled, _)| scrolled)
                 != Some(self.reader_bar_scrolled(staged))
                 || (!staged && self.bars.title_opacity != self.current_top_title_opacity()))
     }
@@ -670,7 +665,7 @@ impl<D: DataSource> Presenter<D> {
         }
         let _roles = self.host.runner().bind_roles(); // The bars' look resolves them.
         let (window, safe, _) = self.bar_window();
-        let font_scale = self.bar_font_scale();
+        let font_scale = self.surface_text_scale();
         // Each bar is in the scheme of the node it shows (LLP 1034 §8).
         let nodes = self.bar_nodes();
         let dark = nodes.map(|id| id.map_or(self.dark(), |id| self.dark_at(id)));
@@ -766,7 +761,7 @@ impl<D: DataSource> Presenter<D> {
                 ..authored[i]
             },
             dark: dark[i],
-            font_scale,
+            font_scale: seen.font_scale.clone(),
             width: window.0,
             edge,
             sides: (safe[3], safe[1]),
@@ -962,7 +957,21 @@ impl<D: DataSource> Presenter<D> {
         self.ripple_bars();
         // While the stage draws them in the page, the shell shows none.
         let staged = self.stage_draws_bars();
-        let told = (self.bars.revision, staged, self.reader_bar_scrolled(staged));
+        let (now, still) = self.bar_clock();
+        // Only a heading sent to the reader can start a reveal. Measuring a
+        // route or drawing it during navigation does not put it on screen.
+        let reveal = subtitle::Heading::sample(
+            &mut self.bars.single_heading,
+            self.bars.top.as_ref().filter(|_| !staged),
+            now,
+            still,
+        );
+        let told = (
+            self.bars.revision,
+            staged,
+            self.reader_bar_scrolled(staged),
+            reveal,
+        );
         if self.bars.told == Some(told) {
             return None;
         }
@@ -971,7 +980,6 @@ impl<D: DataSource> Presenter<D> {
             return Some(vec![0]);
         }
         let text = self.text.clone();
-        let (now, still) = self.bar_clock();
         let (ripple, focused, hovered) = (self.bars.ripple, self.bars.focused, self.bars.hovered);
         let lit = |which: i32| -> Option<Lit> {
             match ripple.filter(|r| r.0 == which) {
@@ -1006,6 +1014,7 @@ impl<D: DataSource> Presenter<D> {
                     } else {
                         TitleOpacity::OPAQUE
                     },
+                    reveal,
                 )
             });
             out[0] += 1;
@@ -1022,7 +1031,14 @@ impl<D: DataSource> Presenter<D> {
         Some(out)
     }
 
-    /// The host's clock, and whether motion is removed, for a bar's ripple.
+    pub(super) fn subtitle_moving(&self) -> bool {
+        self.bars
+            .single_heading
+            .as_ref()
+            .is_some_and(subtitle::Heading::moving)
+    }
+
+    /// The host's clock and motion preference for the bars.
     fn bar_clock(&self) -> (f64, bool) {
         let still = self.host.runner().viewport().preferences.reduced_motion;
         (self.host.now(), still)

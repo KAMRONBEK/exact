@@ -301,8 +301,7 @@ extension CollectionHost {
     func landAnimation(_ id: UInt32) {
         guard let target = owedTargets.removeValue(forKey: id), let scroll = presenter?.views[id]?.scroll,
               !scroll.scrollsItself else { return }
-        let gap = abs(target.y - scroll.contentOffset.y) + abs(target.x - scroll.contentOffset.x)
-        guard gap > 0.5 else { return }
+        guard OffsetDriver.needsMotion(from: scroll.contentOffset, to: target) else { return }
         if ExactEnv.agentFreezes {
             if animating.contains(id) { stopAnimation(id) }
             scroll.setContentOffset(target, animated: false)
@@ -343,7 +342,7 @@ extension CollectionHost {
             guard let self, self.pendingToken[id] == token else { return }
             self.startOwed.remove(id); self.pendingToken[id] = nil
             let serial = self.pendingSerial.removeValue(forKey: id)
-            guard self.animationSerial[id] == serial, let latest = self.animationTargets[id] else { return }
+            guard self.animationSerial[id] == serial, let requested = self.animationTargets[id] else { return }
             guard let scroll, scroll.window != nil, self.presenter?.views[id]?.scroll === scroll,
                   !Self.activelyMoving(scroll) else {
                 // Its view went away or UIKit started moving it before it began: stop and report where it is
@@ -351,9 +350,10 @@ extension CollectionHost {
                 self.reportAgain(id)
                 return
             }
-            // Its target folded to where the port already is (an estimate,
-            // then the measured row): no motion.
-            if abs(latest.y - scroll.contentOffset.y) + abs(latest.x - scroll.contentOffset.x) < 0.5 {
+            // A measurement can shorten the content before this turn.
+            let latest = Self.reachable(requested, in: scroll)
+            if latest != requested { self.animationTargets[id] = latest }
+            if !OffsetDriver.needsMotion(from: scroll.contentOffset, to: latest) {
                 if !PixelGrid.same(scroll.contentOffset, latest, in: scroll) {
                     ScrollView.writingOffset { scroll.setContentOffset(latest, animated: false) }
                 }
@@ -450,28 +450,12 @@ extension CollectionHost {
         // between are not (§11 declares it). Under the agent's frozen clock
         // it lands at once.
         let animate = smooth && !ExactEnv.agentFreezes && node.window != nil
-        if !animate, animating.contains(id) {
-            // An ordinary correction stops it, even where it already is.
-            stopAnimation(id)
-            if !PixelGrid.same(scroll.contentOffset, target, in: scroll) {
-                ScrollView.writingOffset { scroll.setContentOffset(target, animated: false) }
-            }
-            return
-        }
-        if animate {
-            // On its way or at rest: one motion from what shows, retargeted
-            // if one runs (`animateOffset`).
-            // A gap under half a point is no motion: 0.3 s of frames for it
-            // moved nothing anyone could see.
-            if !animating.contains(id), abs(scroll.contentOffset.y - target.y) + abs(scroll.contentOffset.x - target.x) < 0.5 {
-                if !PixelGrid.same(scroll.contentOffset, target, in: scroll) {
-                    ScrollView.writingOffset { scroll.setContentOffset(target, animated: false) }
-                }
-                return
-            }
+        if animate, animating.contains(id) || OffsetDriver.needsMotion(from: scroll.contentOffset, to: target) {
             animateOffset(id, scroll, to: target)
             return
         }
+        // An ordinary correction stops it, even where it already is.
+        if animating.contains(id) { stopAnimation(id) }
         guard !PixelGrid.same(scroll.contentOffset, target, in: scroll) else { return }
         ScrollView.writingOffset { scroll.setContentOffset(target, animated: false) }
     }
@@ -550,18 +534,17 @@ extension CollectionHost {
 #endif
 
 #if os(iOS) || os(tvOS)
-/// One smooth correction's frames: ease-in-out from where the port was to
-/// where it is headed, the offset set each display frame. A retarget once a
-/// frame has shown begins a fresh ease from where the port is; one before
-/// is still the motion's one target (`retarget`).
+/// Eases the content offset one display frame at a time. A retarget within
+/// half a point lands immediately. Longer retargets replace the destination
+/// before the first tick and restart the ease from the displayed offset after it.
 /// Workaround: animates `contentOffset` frame-by-frame only because UIKit's
 /// `setContentOffset(_:animated: true)` cannot change its destination mid-flight
 /// as row measurements arrive; relying on UIKit's animated scroll is the goal.
 final class OffsetDriver: NSObject {
     weak var scroll: UIScrollView?
-    private var from: CGPoint
+    private var from: CGPoint, last: CGPoint
     private(set) var to: CGPoint, began: CFTimeInterval = 0
-    /// Whether a frame has moved the port yet.
+    /// Whether the driver has written a frame, even one that rounded to the same pixel.
     private(set) var drawn = false
     private let duration: TimeInterval
     private var serial: Int
@@ -570,6 +553,7 @@ final class OffsetDriver: NSObject {
     init(scroll: UIScrollView, to: CGPoint, duration: TimeInterval, serial: Int, done: @escaping (Int, Bool) -> Void,
          reclamp: @escaping (CGPoint) -> Void) {
         self.scroll = scroll; self.from = scroll.contentOffset; self.to = to
+        last = from
         self.duration = duration; self.serial = serial; self.done = done; self.reclamp = reclamp
     }
     func start() {
@@ -577,25 +561,32 @@ final class OffsetDriver: NSObject {
         FrameClock.shared.want(self, .offsetDriver, rate: FrameClock.full(on: scroll?.window?.screen)) { [weak self] in self?.frame($0) }
     }
     /// Native offsets move by `d` under it (a page band or reach, `CollectionHost.portMoved`).
-    func moveOffsets(by d: CGPoint) { from.x += d.x; from.y += d.y; to.x += d.x; to.y += d.y }
+    func moveOffsets(by d: CGPoint) {
+        from.x += d.x; from.y += d.y
+        last.x += d.x; last.y += d.y
+        to.x += d.x; to.y += d.y
+    }
+    /// At 2× a correction under half a point can round to exactly half a point.
+    /// There is no intermediate pixel to show over the animation's 0.3 seconds.
+    fileprivate static func needsMotion(from: CGPoint, to: CGPoint) -> Bool {
+        abs(to.y - from.y) + abs(to.x - from.x) > 0.5
+    }
     func retarget(_ target: CGPoint, serial: Int) {
         guard let scroll else { return }
         self.serial = serial
-        // Before its first frame the motion has not shown: a followed end's
-        // measured row, a report after its estimate, is still its one target
-        // (LLP 1010 §6.8). After it, or once the port moved under it (content
-        // that shrank clamped it), a fresh ease from what shows.
-        if !drawn, PixelGrid.same(scroll.contentOffset, from, in: scroll) {
-            // Folded back onto the port: no motion at all.
-            if abs(target.y - from.y) + abs(target.x - from.x) < 0.5 {
-                ScrollView.writingOffset { scroll.contentOffset = target }
-                cancel(); done(serial, true)
-                return
-            }
+        let shown = scroll.contentOffset
+        if !Self.needsMotion(from: shown, to: target) {
+            ScrollView.writingOffset { scroll.contentOffset = target }
+            cancel(); done(serial, true)
+            return
+        }
+        // Before the first frame a measured row replacing its estimate is
+        // still the same motion (LLP 1010 §6.8), unless the port moved.
+        if !drawn, PixelGrid.same(shown, from, in: scroll) {
             to = target
             return
         }
-        from = scroll.contentOffset; to = target
+        from = shown; last = shown; to = target
         began = CACurrentMediaTime()
     }
     func cancel() { FrameClock.shared.drop(self) }
@@ -608,22 +599,25 @@ final class OffsetDriver: NSObject {
     }
     private func frame(_ link: CADisplayLink) {
         guard let scroll, scroll.window != nil, !CollectionHost.activelyMoving(scroll) else { cancel(); done(serial, false); return }
-        // Content that shrank under it: from where the port can be now,
-        // toward the edge it can reach; every frame stays inside the range.
+        // On the way back, UIKit can clamp the last frame before this tick
+        // while the destination is still reachable.
+        let shown = scroll.contentOffset
         let reached = CollectionHost.reachable(to, in: scroll)
-        let here = CollectionHost.reachable(scroll.contentOffset, in: scroll)
-        // (within a hundredth of a pixel: UIKit's read-back is a ULP off the grid; PixelGrid.same)
-        if !PixelGrid.same(reached, to, in: scroll) || !PixelGrid.same(here, scroll.contentOffset, in: scroll) {
+        let here = CollectionHost.reachable(shown, in: scroll)
+        let clamped = !PixelGrid.same(last, shown, in: scroll)
+            && !PixelGrid.same(last, CollectionHost.reachable(last, in: scroll), in: scroll)
+        if clamped || !PixelGrid.same(reached, to, in: scroll) || !PixelGrid.same(here, shown, in: scroll) {
             from = here; to = reached; began = link.targetTimestamp; reclamp(reached)
-            if PixelGrid.same(here, reached, in: scroll) {
-                ScrollView.writingOffset { scroll.contentOffset = here }
+            if !Self.needsMotion(from: here, to: reached) {
+                ScrollView.writingOffset { scroll.contentOffset = reached }
                 cancel(); done(serial, true); return
             }
         }
         let x = min(1, (link.targetTimestamp - began) / duration)
         let e = CGFloat(Self.ease(max(0, x)))
         let point = CGPoint(x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e)
-        ScrollView.writingOffset { scroll.contentOffset = CollectionHost.reachable(point, in: scroll) }
+        last = CollectionHost.reachable(point, in: scroll)
+        ScrollView.writingOffset { scroll.contentOffset = last }
         drawn = true
         if x >= 1 { cancel(); done(serial, true) }
     }

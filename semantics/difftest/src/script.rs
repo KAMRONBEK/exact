@@ -102,8 +102,7 @@ pub struct Case {
     /// rendered ahead of its runtime does (LLP 1075.003 §9.14,
     /// `Runner::build_every_tab`); an authored test's panels wait.
     pub prerendered: bool,
-    /// Whether the runner and Lean semantics use web host link-routing rules
-    /// (`Platform::Web`, `exact_route::follow` / `Route.follow`, LLP 1115.000 D4.3).
+    /// Whether the runner boots on the web host.
     pub web_host: bool,
     /// Fixed host facts supplied before boot.
     pub launch: exact_runner::time::Launch,

@@ -15,6 +15,7 @@ import android.os.Parcel
 import android.os.SystemClock
 import android.util.Log
 import android.util.SizeF
+import android.util.TypedValue
 import android.widget.RemoteViews
 import org.json.JSONObject
 import java.io.File
@@ -143,11 +144,11 @@ internal object Widgets {
     internal fun approach(instant: Double, now: Double): Double =
         if (instant - now > LAST_LEAD) now + (instant - now) / 2 else instant
 
-    /** The root font size over 16: Android's 16 sp in dp, which is not 16 times the font scale from API 34, whose
-     * conversion is non-linear, over 16. */
-    private fun rootScale(context: Context): Float {
+    /** The snapshot renderer multiplies its 16 dp root by this ratio. */
+    internal fun rootScale(context: Context): Float {
         val metrics = context.resources.displayMetrics
-        return android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 16f, metrics) / metrics.density / 16f
+        val pixels = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16f, metrics)
+        return pixels / metrics.density / 16f
     }
 
     /** Render placement [id] from [timeline]'s current entry (the preview without one); when the render next changes

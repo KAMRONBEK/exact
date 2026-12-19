@@ -23,6 +23,73 @@ final class ZoomPushTransitionIOSTests: XCTestCase {
         ["op": "frame", "id": id, "x": x, "y": y, "w": w, "h": h]
     }
 
+    func testReopenTheSameBookWhileItsZoomPopSettles() throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("Zoom requires iOS 18") }
+        guard let scene = hostedWindowScene() else { throw missing("scene", "A swipe needs a window in a scene") }
+        guard ProcessInfo.processInfo.environment["EXACT_TOUCH_PORT"] != nil else {
+            throw missing("touch", "UIKit drives the zoom with its own recognizer")
+        }
+        let touch = try TouchRunner(self)
+        let session = ExactApp.shared.makeSession(label: "zoom-pop")
+        sessions.append(session)
+        let view = ExactView(session: session), root = UIViewController()
+        let window = UIWindow(windowScene: scene)
+        self.window = window
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        root.view.addSubview(view)
+        let plan = try fixturePlan("ZOOM_POP")
+        XCTAssertNil(session.boot(plan: plan, size: window.bounds.size).error)
+        view.frame = root.view.bounds
+        view.layoutIfNeeded()
+        touch.waitForWindow(window)
+        let host = session.presenter.navigationHost
+        let nav = try XCTUnwrap(host.primaryNavigation)
+        let shelf = try XCTUnwrap(host.selectedKey)
+        let open = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == "open" })
+        session.presenter.press(open.id)
+        waitFor("the book opens") { nav.viewControllers.count == 2 && nav.transitionCoordinator == nil }
+        let book = try XCTUnwrap(nav.topViewController as? RouteController)
+        XCTAssertNotNil(book.preferredTransition)
+        let firstVisit = book.key
+
+        func swipe(across fraction: CGFloat, velocity: Double, hold: Double, onRelease: () -> Void) throws {
+            let bounds = window.bounds
+            var drag = try TouchRunner.aim(CGPoint(x: 4, y: bounds.midY), in: window)
+            let end = try TouchRunner.aim(CGPoint(x: bounds.width * fraction, y: bounds.midY), in: window)
+            drag.merge(["op": "drag", "to": end["point"]!, "screenTo": end["screen"]!,
+                        "press": 0.02, "hold": hold, "velocity": velocity]) { _, new in new }
+            let finish = try touch.begin(drag)
+            waitFor("the zoom follows the finger") { nav.transitionCoordinator?.isInteractive == true }
+            XCTAssertEqual(host.selectedKey, firstVisit)
+            let transition = try XCTUnwrap(nav.transitionCoordinator)
+            waitFor("the finger lifts") { !transition.isInteractive }
+            onRelease()
+            XCTAssertEqual(try finish()["done"] as? Bool, true)
+        }
+
+        try swipe(across: 0.17, velocity: 150, hold: 0.5) {
+            XCTAssertEqual(host.selectedKey, firstVisit)
+        }
+        waitFor("the cancelled drag restores the book") { nav.transitionCoordinator == nil }
+        XCTAssertTrue(nav.topViewController === book)
+        XCTAssertEqual(host.selectedKey, firstVisit)
+
+        // The router can accept the same URL again while UIKit still owns the stack.
+        try swipe(across: 0.8, velocity: 600, hold: 0) {
+            XCTAssertEqual(host.selectedKey, shelf)
+            session.presenter.press(open.id)
+            XCTAssertNotNil(nav.transitionCoordinator)
+            XCTAssertEqual(nav.viewControllers.count, 1)
+        }
+        let agent = Agent(session: session)
+        waitFor("the new visit settles") { !agent.nativeInFlight() && nav.transitionCoordinator == nil }
+        XCTAssertEqual(nav.viewControllers.count, 2)
+        XCTAssertNotEqual(host.selectedKey, firstVisit)
+        XCTAssertNotEqual(host.selectedKey, shelf)
+        XCTAssertEqual((nav.topViewController as? RouteController)?.key, host.selectedKey)
+    }
+
     func testMidZoomPushPopSettlesWithoutWedgingNavigationController() throws {
         guard #available(iOS 18.0, *) else { throw XCTSkip(".zoom navigation transitions require iOS 18+") }
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }

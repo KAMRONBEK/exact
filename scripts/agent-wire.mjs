@@ -105,12 +105,12 @@ export function jsonLines(readable, writable, hostLines) {
   };
 }
 /** Switch iOS away and back outside the app. The app cannot answer a request while suspended. */
-export async function backgroundIOS(lines, ms, app, activate) {
+export async function backgroundIOS(lines, ms, app, activate, leave = () => activate('com.apple.Preferences')) {
   const wait = background => lines.waitForScene(background, 20000, () => {
     throw new Error(`background: the original app did not report ${background ? 'leaving' : 'returning to'} the foreground within 20 s`);
   });
   try {
-    await activate('com.apple.Preferences');
+    await leave();
     await wait(true);
     if (await lines.waitForScene(false, ms)) throw new Error('background: the app returned before the requested interval ended');
   } finally {

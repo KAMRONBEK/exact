@@ -7,12 +7,12 @@
 //! `AlertDialog`, `DropdownMenu`, `DropdownMenuItem`), in the device's
 //! colours.
 //!
-//! Lengths are dp, which are this host's points. Type is sp, converted to
-//! dp as the device converts it ([`sp`]): non-linearly above a font scale
-//! of 1 from Android 14, as Compose's own text is (D4).
+//! Lengths are dp. Android converts text sizes and line heights from sp
+//! independently, including at nonlinear font scales (D4).
 //! An alert uses the platform face unless its own family is written (LLP 1104 D4).
 use super::shape::{Entry, MenuSurface, Plan, Row};
 use crate::paint::{rgba, Backend, Rect4, Shape};
+use crate::presenter::device::TextScale;
 use crate::text::{Paragraph, RunPaint, TextEngine};
 use exact_kernel::style::roles;
 use exact_kernel::{ColorValue, Direction, StyleProps, SymbolSet, TextAlign, ViewId, WhiteSpace};
@@ -118,7 +118,7 @@ const MENU_HEADER: f32 = 32.0;
 pub(in crate::presenter) const STATE_LAYER: f32 = 0.10;
 
 /// What a surface's look depends on besides what it says.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Inputs {
     /// The scheme is dark.
     pub dark: bool,
@@ -127,7 +127,7 @@ pub struct Inputs {
     /// The system contrast theme, independent of light or dark appearance.
     pub contrast: Option<crate::presenter::ContrastPalette>,
     /// The person's font scale.
-    pub font_scale: f32,
+    pub font_scale: TextScale,
     /// Bold Text applies to the surface's default system font.
     pub bold_text: bool,
     /// The window it is shown over, points.
@@ -220,7 +220,7 @@ pub(in crate::presenter) fn paragraph(
     engine: &mut TextEngine,
     text: &str,
     Type(size, line, weight, tracking): Type,
-    scale: f32,
+    scale: &TextScale,
     width: Option<f32>,
 ) -> Rc<Paragraph> {
     directed_paragraph(
@@ -237,7 +237,7 @@ pub(in crate::presenter) fn directed_paragraph(
     engine: &mut TextEngine,
     text: &str,
     Type(size, line, weight, tracking): Type,
-    scale: f32,
+    scale: &TextScale,
     width: Option<f32>,
     direction: Direction,
 ) -> Rc<Paragraph> {
@@ -252,35 +252,24 @@ pub(in crate::presenter) fn directed_paragraph(
     )
 }
 
-/// `size` sp at the person's font scale `scale` (the root font size over
-/// 16), in dp: Android's own conversion where the device reported one
-/// (non-linear from Android 14, `exact_kernel::style::sp`), else `size`
-/// times `scale`.
-pub(in crate::presenter) fn sp(size: f32, scale: f32) -> f32 {
-    exact_kernel::style::sp::scaled(size, 16.0 * scale)
-}
-
 fn family_paragraph(
     engine: &mut TextEngine,
     text: &str,
     Type(size, line, weight, tracking): Type,
-    scale: f32,
+    scale: &TextScale,
     width: Option<f32>,
     direction: Direction,
     font_family: Option<u16>,
 ) -> Rc<Paragraph> {
-    let (font_size, line) = (sp(size, scale), sp(line, scale));
+    let font_size = scale.dp(size);
+    let line = scale.dp(line);
     let style = StyleProps::default().with_rows(|rows| {
         rows.font_family = font_family.unwrap_or_default();
         rows.font_size = font_size;
         rows.font_weight = weight;
         rows.line_height = exact_kernel::LineHeight::Length(line);
-        // Tracking is sp too, and grows with the size it spaces.
-        rows.letter_spacing = if size > 0.0 {
-            tracking * font_size / size
-        } else {
-            0.0
-        };
+        // Material tracking is below 1 sp, on the linear segment from zero.
+        rows.letter_spacing = tracking * scale.dp(1.);
         rows.white_space = match width {
             Some(_) => WhiteSpace::Normal,
             None => WhiteSpace::Nowrap,
@@ -311,7 +300,7 @@ fn label(
         engine,
         &row.title,
         LABEL_LARGE.emboldened(inputs.bold_text),
-        inputs.font_scale,
+        &inputs.font_scale,
         None,
         row.direction,
         font_family,
@@ -586,7 +575,7 @@ fn alert(
     pop: ViewId,
     inputs: &Inputs,
 ) -> Layout {
-    let (dark, scale) = (inputs.dark, inputs.font_scale);
+    let (dark, scale) = (inputs.dark, &inputs.font_scale);
     let room = inputs.window.0 - 2.0 * DIALOG_MARGIN;
     let width = room.clamp(DIALOG_WIDTH.0.min(inputs.window.0), DIALOG_WIDTH.1);
     let inner = (width - 2.0 * DIALOG_PADDING).max(1.0);
@@ -730,7 +719,7 @@ fn menu(
     inputs: &Inputs,
     desktop: bool,
 ) -> Layout {
-    let (dark, scale) = (inputs.dark, inputs.font_scale);
+    let (dark, scale) = (inputs.dark, &inputs.font_scale);
     let palette = surface::MenuPalette::resolve(surface, dark, desktop);
     // WinUI's MenuFlyout_themeresources.xaml: narrow input padding, 16 px
     // icons, 28 px placeholder, and a 4,2,4,2 item margin.
@@ -749,7 +738,7 @@ fn menu(
     // role, whose path in a box of that size is the glyph's centre line. The
     // desktop flyout is not mirrored under `direction: rtl`, so its chevron
     // points right there too.
-    let chevron = 12. * scale;
+    let chevron = 12. * scale.factor;
     let submenu = |row: &Row| desktop && row.opens.is_some_and(|opens| opens.menu);
     let widest = range.1.min(inputs.window.0);
     let lead = |row: &Row| match (&row.symbol, row.checked) {

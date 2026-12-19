@@ -1192,7 +1192,7 @@ mod tests {
     }
 
     #[test]
-    fn js_prepare_boots_runner_with_web_link_routing() {
+    fn js_prepare_returns_to_the_original_visit_on_go() {
         let source = "\
 routes nav
   home \"/\" render=build
@@ -1231,8 +1231,8 @@ component App
         let ready = prepare(&case, Path::new("app.contract"), None, None).unwrap();
         let last = crate::chunks(&ready.rust).pop().unwrap();
         assert!(
-            last.contains(&"view \"depth\" \"3\"".to_string()),
-            "js::prepare must boot the runner under Platform::Web so go follows links: {last:?}"
+            last.contains(&"view \"depth\" \"1\"".to_string()),
+            "go must return to the earlier visit on the web: {last:?}"
         );
     }
 }

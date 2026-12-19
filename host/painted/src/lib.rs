@@ -304,6 +304,12 @@ pub(crate) fn runner_links(
     })
 }
 
+/// Compile one presenter and runner for fixtures that do not inspect or replace their source.
+#[cfg(test)]
+fn test_source(data: impl exact_runner::DataSource) -> Box<dyn exact_runner::DataSource> {
+    Box::new(data)
+}
+
 /// A Contract source compiled and encoded once per test binary: the tests boot fresh presenters
 /// from a few constant sources many times, and a compile depends on nothing but its source.
 #[cfg(test)]

@@ -326,6 +326,11 @@ pub(super) struct State {
     staged: Vec<detents::StagedSheet>,
     /// Whether the bars owe a layout, which `place_sheets` makes with the sheets' blocks.
     owed: bool,
+    /// Whether the act under way only moved a sheet already under the finger (`stage_move`).
+    pub(super) moved_only: bool,
+    /// Where the kernel, the runner and presses stood when the last commit pass finished
+    /// (`commit_passed`).
+    pub(super) passed: Option<touch::PassStamp>,
     #[cfg(test)]
     pub(super) adopted_rounds: usize,
     #[cfg(test)]

@@ -11,6 +11,7 @@ export { buildInfo, sourceDateEpoch } from './buildinfo.mjs';
 import { distributionRevision, sourceDateEpoch } from './buildinfo.mjs';
 import { alternateIcons, iconDigests, pickIcon, placeRgba, writeTinted } from '../../scripts/app-icons.mjs';
 import { encodePng } from '../../scripts/png.mjs';
+import { within } from '../../scripts/paths.mjs';
 import { parseColour, schemeColours } from '../../scripts/scheme-colours.mjs';
 
 const run = (cmd, args, opts = {}) => {
@@ -31,6 +32,28 @@ const ICON_SLOTS = {
 };
 const icon = (app, platform, slot = 'light') => composerIcon(app, platform) ? null
   : pickIcon(app.manifest, app.dir, { px: 1024, formats: ['png'], native: true, ...ICON_SLOTS[slot](platform) });
+
+/** The primary PNGs installed by appIcon. A bundle update cannot replace them (LLP 1030 D3a). */
+export function appIconInputs(app, platform) {
+  if (composerIcon(app, platform)) return;
+  // A standalone compatibility query can run before manifest validation.
+  const assets = resolve(realpathSync(app.dir), 'assets');
+  const dark = platform === 'ios' ? app.manifest.color_scheme_dark?.icons : null;
+  for (const { src } of [...app.manifest.icons, ...(dark ?? [])]) {
+    const path = resolve(app.dir, src);
+    if (!src.startsWith('assets/') || src.split('/').includes('..') || (existsSync(path) && !within(assets, realpathSync(path))))
+      throw new Error(`app icon ${src} must be inside assets/`);
+  }
+  const light = icon(app, platform);
+  if (!light) return;
+  const digest = ({ src, path }) => ({ src, sha256: createHash('sha256').update(readFileSync(path)).digest('hex') });
+  const inputs = { light: digest(light) };
+  if (platform === 'ios') for (const slot of ['dark', 'tinted']) {
+    const file = icon(app, platform, slot);
+    if (file) inputs[slot] = digest(file);
+  }
+  return inputs;
+}
 
 /** The Icon Composer project that replaces the manifest's icons on `platform` (LLP 1163 D4):
  * `host.ios.icon` or `host.macos.icon`, and on watchOS `host.ios.icon` when it draws a watch

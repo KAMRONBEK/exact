@@ -21,8 +21,8 @@ const MAX_ROWS: usize = 2000;
 const DEBOUNCE: Duration = Duration::from_secs(5);
 
 /// Observe's `metricNameMap`. Exact emits only these names.
-fn metric_name(category: &str, name: &str) -> String {
-    match (category, name) {
+fn metric_name(category: &str, name: &str) -> Option<&'static str> {
+    Some(match (category, name) {
         ("appStartup", "timeToInteractive") => "expo.app_startup.tti",
         ("appStartup", "timeToFirstRender") => "expo.app_startup.ttr",
         ("appStartup", "coldLaunchTime") => "expo.app_startup.cold_launch_time",
@@ -32,9 +32,8 @@ fn metric_name(category: &str, name: &str) -> String {
         ("navigation", "cold_ttr") => "expo.navigation.cold_ttr",
         ("navigation", "warm_ttr") => "expo.navigation.warm_ttr",
         ("navigation", "tti") => "expo.navigation.tti",
-        _ => return format!("expo.unknown.{name}"),
-    }
-    .into()
+        _ => return None,
+    })
 }
 
 fn severity_number(s: &str) -> Option<u8> {
@@ -138,12 +137,28 @@ pub fn launch(ctx: LaunchContext) {
     let crash_session = session.clone();
     let record = move |kind: &str, message: &str, location: Option<String>, stack: Option<&str>| {
         let parse = |text: &str| serde_json::from_str::<Value>(text).unwrap_or_default();
-        let meta = build_meta(&parse(app), &parse(config), development);
-        let record = json!({
-            "session": crash_session, "sessionStart": start, "time": journal::wall(),
-            "meta": meta, "type": kind, "message": message, "location": location, "stacktrace": stack,
-            "thread": std::thread::current().name().map(str::to_string),
+        let config = parse(config);
+        let meta = build_meta(&parse(app), &config, development);
+        let mut record = json!({
+            "session": crash_session, "sessionStart": start, "time": journal::wall(), "meta": meta,
         });
+        if config["redact"] == true {
+            // Only the panic hook has no stack argument. A JVM class name is arbitrary.
+            let category = if stack.is_none() {
+                "panic"
+            } else {
+                "NativeCrash"
+            };
+            record["type"] = category.into();
+            record["message"] = category.into();
+            record["redaction"] = 1.into();
+        } else {
+            record["type"] = kind.into();
+            record["message"] = message.into();
+            record["location"] = location.into();
+            record["stacktrace"] = stack.into();
+            record["thread"] = std::thread::current().name().into();
+        }
         let dir = context().state_dir();
         let _ = std::fs::create_dir_all(&dir);
         // Two crashes at once, on two threads, each write a whole record: the last renamed wins.
@@ -591,20 +606,30 @@ impl Service {
         Ok(())
     }
 
+    fn redact(&self) -> bool {
+        self.config["redact"] == true
+    }
+
     fn metric(
         &mut self,
         category: &str,
         name: &str,
         value: f64,
         wall: f64,
-        route: Option<&Value>,
+        route: Option<&str>,
         params: Map<String, Value>,
     ) {
         let mut r = object(json!({
             "session": self.session, "time": wall, "category": category, "name": name, "value": value,
         }));
-        if let Some(route) = route.filter(|r| r.is_string()) {
-            r.insert("route".into(), route.clone());
+        if self.redact() {
+            if metric_name(category, name).is_none() {
+                return;
+            }
+            r.insert("redaction".into(), 1.into());
+        }
+        if let Some(route) = route {
+            r.insert("route".into(), route.into());
         }
         if !params.is_empty() {
             r.insert("params".into(), Value::Object(params).to_string().into());
@@ -625,7 +650,14 @@ impl Service {
             "session": session, "time": wall, "severity": severity, "name": name,
             "attributes": attributes, "dropped": dropped,
         }));
-        if let Some(b) = body {
+        if self.redact()
+            || self
+                .sessions
+                .get(&session)
+                .is_some_and(|s| s["redaction"] == 1)
+        {
+            r.insert("redaction".into(), 1.into());
+        } else if let Some(b) = body {
             r.insert("body".into(), b.into());
         }
         push_capped(&mut self.logs, r);
@@ -662,7 +694,7 @@ impl Service {
                 if let Some(d) = e["displayName"]
                     .as_str()
                     .map(str::trim)
-                    .filter(|d| !d.is_empty())
+                    .filter(|d| !self.redact() && !d.is_empty())
                 {
                     attrs.insert(
                         "expo.log.display_name".into(),
@@ -685,6 +717,9 @@ impl Service {
             }
             "app.feedback" => {
                 let Some(f) = rules::feedback(e) else { return };
+                if self.redact() && f.rating.is_none() {
+                    return;
+                }
                 let (kept, dropped) = rules::attributes(&e["attributes"]);
                 let mut attrs = self.globals.clone();
                 attrs.extend(kept);
@@ -705,13 +740,35 @@ impl Service {
                 );
             }
             "app.error" => {
+                let mut source = e["source"].as_str().unwrap_or("reportedByUser");
+                let mut kind = e["type"].as_str().unwrap_or("Error");
+                let mut message = e["message"].as_str().unwrap_or("");
+                if self.redact() {
+                    if source != "global" {
+                        source = "reportedByUser";
+                    }
+                    if !matches!(
+                        kind,
+                        "TypeError"
+                            | "RangeError"
+                            | "ReferenceError"
+                            | "SyntaxError"
+                            | "URIError"
+                            | "EvalError"
+                            | "AggregateError"
+                            | "UnhandledRejection"
+                            | "ContractError"
+                            | "AbortError"
+                    ) {
+                        kind = "Error";
+                    }
+                    message = kind;
+                }
                 let mut attrs = object(json!({
-                    "expo.error.source": e["source"].as_str().unwrap_or("reportedByUser"),
-                    "expo.error.is_fatal": false,
-                    "exception.type": e["type"].as_str().unwrap_or("Error"),
-                    "exception.message": e["message"].as_str().unwrap_or(""),
+                    "expo.error.source": source, "expo.error.is_fatal": false,
+                    "exception.type": kind, "exception.message": message,
                 }));
-                if let Some(stack) = e["stack"].as_str() {
+                if let Some(stack) = e["stack"].as_str().filter(|_| !self.redact()) {
                     attrs.insert("exception.stacktrace".into(), stack.into());
                 }
                 self.log(
@@ -754,7 +811,7 @@ impl Service {
             }
         }
         phases.insert("exact.present.method".into(), PRESENT_METHOD.into());
-        if let Some(path) = e["bootPath"].as_str() {
+        if let Some(path) = e["bootPath"].as_str().filter(|_| !self.redact()) {
             phases.insert("exact.boot.path".into(), path.into());
         }
         if let Some(r) = e["processResolutionMs"].as_f64() {
@@ -775,9 +832,16 @@ impl Service {
             params.extend(phases.clone());
             if name == "timeToInteractive" {
                 params.extend(device.clone());
-                params.insert("exact.tti.reason".into(), e["tti"].clone());
+                if !self.redact()
+                    || matches!(e["tti"].as_str(), Some("declared" | "settled" | "failed"))
+                {
+                    params.insert("exact.tti.reason".into(), e["tti"].clone());
+                }
                 // What was outstanding over time, ms from process start: shows what held TTI.
-                if let Some(trace) = e["trace"].as_array().filter(|t| !t.is_empty()) {
+                if let Some(trace) = e["trace"]
+                    .as_array()
+                    .filter(|t| !self.redact() && !t.is_empty())
+                {
                     let steps: Vec<&str> = trace.iter().filter_map(Value::as_str).collect();
                     params.insert("exact.tti.trace".into(), steps.join(" → ").into());
                 }
@@ -802,7 +866,7 @@ impl Service {
                     "cold_ttr",
                     (present - boot) / 1000.0,
                     wall,
-                    Some(&route["route"]),
+                    self.route_pattern(&route),
                     params.clone(),
                 );
             }
@@ -816,7 +880,7 @@ impl Service {
                     "tti",
                     (i - boot) / 1000.0,
                     wall,
-                    Some(&route["route"]),
+                    self.route_pattern(&route),
                     params,
                 );
             }
@@ -852,17 +916,27 @@ impl Service {
         }
     }
 
+    fn route_pattern<'a>(&self, e: &'a Value) -> Option<&'a str> {
+        let route = e["route"].as_str();
+        if self.redact() && (e["notfound"] == true || route.is_none_or(str::is_empty)) {
+            Some("(not found)")
+        } else {
+            route
+        }
+    }
+
     /// Observe's navigation params, on top of the global attributes.
     fn nav_params(&self, e: &Value, launch: bool) -> Map<String, Value> {
         let mut params = self.globals.clone();
-        let route_params = match &e["routeParams"] {
-            Value::Null => json!({}),
-            p => p.clone(),
+        let route_params = if self.redact() || e["routeParams"].is_null() {
+            json!({})
+        } else {
+            e["routeParams"].clone()
         };
         params.extend(object(
             json!({ "isAppLaunch": launch, "routeParams": route_params }),
         ));
-        if !e["url"].is_null() {
+        if !self.redact() && !e["url"].is_null() {
             params.insert("url".into(), e["url"].clone());
         }
         params
@@ -874,15 +948,23 @@ impl Service {
         };
         self.navigated = true;
         let mut params = self.nav_params(e, false);
-        for (k, v) in e
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter(|(k, _)| k.starts_with("exact."))
-        {
+        for (k, v) in e.as_object().into_iter().flatten().filter(|(k, v)| {
+            if self.redact() {
+                *k == "exact.nav.cause" && matches!(v.as_str(), Some("input" | "program"))
+            } else {
+                k.starts_with("exact.")
+            }
+        }) {
             params.insert(k.clone(), v.clone());
         }
-        self.metric("navigation", name, value, wall, Some(&e["route"]), params);
+        self.metric(
+            "navigation",
+            name,
+            value,
+            wall,
+            self.route_pattern(e),
+            params,
+        );
     }
 
     /// Turns each pending crash record from an earlier process into a `native.exception`
@@ -925,16 +1007,34 @@ impl Service {
                     json!({ "start": o["sessionStart"], "meta": meta }),
                 );
             }
+            // A different build can recover the pending file and send its row.
             let mut attrs = object(json!({
-                "exception.type": o["type"].as_str().unwrap_or("panic"),
-                "exception.message": o["message"].as_str().unwrap_or(""),
                 "expo.error.source": "nativeCrash",
                 "expo.error.is_fatal": true,
             }));
-            if let Some(stack) = o["stacktrace"].as_str() {
-                attrs.insert("exception.stacktrace".into(), stack.into());
-            } else if let Some(at) = o["location"].as_str() {
-                attrs.insert("exception.stacktrace".into(), format!("at {at}").into());
+            if self.redact() || o["redaction"] == 1 {
+                self.sessions[crashed]["redaction"] = 1.into();
+                let kind = if o["type"] == "panic" {
+                    "panic"
+                } else {
+                    "NativeCrash"
+                };
+                attrs.insert("exception.type".into(), kind.into());
+                attrs.insert("exception.message".into(), kind.into());
+            } else {
+                attrs.insert(
+                    "exception.type".into(),
+                    o["type"].as_str().unwrap_or("panic").into(),
+                );
+                attrs.insert(
+                    "exception.message".into(),
+                    o["message"].as_str().unwrap_or("").into(),
+                );
+                if let Some(stack) = o["stacktrace"].as_str() {
+                    attrs.insert("exception.stacktrace".into(), stack.into());
+                } else if let Some(at) = o["location"].as_str() {
+                    attrs.insert("exception.stacktrace".into(), format!("at {at}").into());
+                }
             }
             let time = o["time"].as_f64().unwrap_or_else(journal::wall);
             self.log(
@@ -987,10 +1087,9 @@ impl Service {
                 let text = |k: &str| r.get(k).and_then(Value::as_str);
                 attrs.extend(text("route").map(|v| string_attr("expo.route_name", v)));
                 attrs.extend(text("params").map(|v| string_attr("expo.custom_params", v)));
-                let name = metric_name(
-                    r["category"].as_str().unwrap_or(""),
-                    r["name"].as_str().unwrap_or(""),
-                );
+                let name = r["name"].as_str().unwrap_or("");
+                let name = metric_name(r["category"].as_str().unwrap_or(""), name)
+                    .map_or_else(|| format!("expo.unknown.{name}"), str::to_owned);
                 json!({ "unit": "s", "name": name, "gauge": { "dataPoints": [{ "timeUnixNano": nanos(time), "asDouble": r["value"], "attributes": attrs }] } })
             } else {
                 let name = r["name"].as_str().unwrap_or("");
@@ -1013,8 +1112,11 @@ impl Service {
                 let mut rec = json!({
                     "timeUnixNano": nanos(time), "observedTimeUnixNano": nanos(time),
                     "severityNumber": severity_number(severity).unwrap_or(9), "severityText": severity.to_uppercase(),
-                    "body": { "stringValue": r.get("body").and_then(Value::as_str).unwrap_or("") }, "attributes": attrs,
+                    "attributes": attrs,
                 });
+                if !r.get("redaction").is_some_and(|v| v == 1) {
+                    rec["body"] = json!({ "stringValue": r.get("body").and_then(Value::as_str).unwrap_or("") });
+                }
                 if dropped > 0 {
                     rec["droppedAttributesCount"] = dropped.into();
                 }
@@ -1100,8 +1202,16 @@ impl Service {
             let rows: Vec<Row> = {
                 let _queue = self.hold("queue.lock");
                 self.reload();
-                let queue = self.queue(signal);
-                queue
+                // Old rows mix automatic data and custom fields with no record of their origin.
+                if self.redact() {
+                    let queue = self.queue(signal);
+                    let before = queue.len();
+                    queue.retain(|row| row.get("redaction").is_some_and(|v| v == 1));
+                    if queue.len() != before {
+                        self.save();
+                    }
+                }
+                self.queue(signal)
                     .iter()
                     .filter(|r| only.is_none_or(|name| r["name"] == name))
                     .take(limit)

@@ -156,7 +156,7 @@ trace](../../game/README.md#android-canvas-draws).
 | `perf` | the runner's table by plan site. `perf frames health`, `report`, `capture` and `live` read the reader's own frames in the Apple host's formats (above, "Frame timing"); `perf frames track` answers unavailable |
 | `fail fetch`, `pass fetch`, a test's `reload` | work (Shelf's tests use them) |
 | `check` | observes the presented boxes, text fit, Material 48 dp targets, overlaps, bars, keyboard, safe area, fold, contrast and cards (`agent android check [light\|dark\|both]`), judged by `scripts/agent-check.mjs` against the device's `screencap` |
-| `verify android` | runs tests, checks each screen light and dark and at largest text size (`fontScale 2.0`, a `28 dp` body on Android 14 and later), reads `tree --ax`, reloads each test's end screen on its route and store, and runs the live real-touch scrolling probe (`host/android/feel/`, `ScrollFeel.kt`) on long first-screen lists |
+| `verify android` | runs tests, checks each screen light and dark and with a `32 dp` root override, reads `tree --ax`, reloads each test's end screen on its route and store, and runs the live real-touch scrolling probe (`host/android/feel/`, `ScrollFeel.kt`) on long first-screen lists |
 | Launch options | `--plan` selects a local plan and `--url share:?…` claims a share at launch. A test's `at` and a local route URL are the launching intent's data (`am start -d`), which the reader boots at as a link's location (`ExactActivity.launchUrl`). The reader refuses `--world`. It runs at the phone's size, so it refuses `--size` and skips tests that name a size (`--headless` takes one). `resize`, a drag and a wheel were not tried |
 | `tree --ax` | the reader's own answer ("Accessibility", below): what Android has for the window in front, joined to the views |
 
@@ -478,7 +478,7 @@ library: the host's Rust is the same for every app.
 |---|---|---|
 | A glyph run | `Canvas.drawGlyphs` (API 31) | each glyph's outline, which the Rust reads with swash from the file the reader's `Font` maps (`LegacyGlyphs.glyph`, a JNI call once per face and glyph), kept as a `Path` in ems; a run's outlines are filled as one path with the run's paint. A colour glyph is its image: a bitmap strike's (Noto Color Emoji's) at its own size, a COLR version 0 glyph's at 128 pixels an em; the 128 most recently drawn are kept. A COLRv1 glyph is its plain outline |
 | JPEG, GIF, WebP, HEIF and AVIF | `AImageDecoder` (API 30; AVIF from API 31), looked up at run time | Android 11 (API 30) uses `AImageDecoder` (HEIF included; AVIF requires API 31); Android 10 (API 29) uses `ImageDecoder` (API 28; HEIF included), asked for headers and for the same size and crop through `Legacy.decode` from the Rust's decode threads |
-| Edge to edge, the bars' icons | `setDecorFitsSystemWindows`, `WindowInsetsController` (API 30) | `systemUiVisibility` flags and the cutout's short edges |
+| Edge to edge, the bars' icons | Android 15 enforces edge to edge. Earlier versions use `WindowCompat.enableEdgeToEdge`. Icons use `WindowInsetsController`. | `WindowCompat.enableEdgeToEdge` on both. Android 10 uses `systemUiVisibility` for icons and draws into short-edge cutouts only. Android 11 uses `WindowInsetsController` and all cutouts. |
 | Insets, the window's size | `WindowInsets.Type`, `currentWindowMetrics` (API 30) | the root's system window, stable, cutout and gesture insets; `Display.getRealSize` |
 | The keyboard, accessibility's nodes and events, a node's value | API 30's | `InputMethodManager`; `obtain()`; the value in its description |
 | Haptics `CONFIRM`, `REJECT` | API 30's | the nearest older constants, as AndroidX's compat falls back |
@@ -619,11 +619,8 @@ reports `hidden` and `hiddenSource` beside the style.
 The software keyboard ends the page at its top, and the field being edited stays in view (once the page has
 been painted in the viewport the keyboard left: the boxes a reveal goes by are the last paint's). The
 keyboard's own slide is not followed frame by frame (`WindowInsetsAnimation`).
-  - *The device's settings* (D3.1, `Device.kt`, `Native.configure`): night mode, the font scale (the root font
-    size is Android's 16 sp in dp, and scales ≥ 1.3 set `accessibilityTextSize`; from Android 14, whose
-    `FontScaleConverter` scales sp non-linearly, the reader samples that conversion and Material's text styles,
-    bars and menus read their sp through it, so a 28 sp heading at a font scale of 2 is 37.3 dp, as a
-    `TextView`'s is),
+  - *The device's settings* (D3.1, `Device.kt`, `Native.configure`): night mode, the font scale
+    (a setting of 1.3 or higher sets `accessibilityTextSize`),
     the locale, "remove animations", bold text (Android 12's font weight adjustment, weighting the system
     font), high contrast, whether the screen is a finger's or the device is a television, the touch slop,
     touch exploration as a screen reader proxy, the display orientation, and whether an enabled physical
@@ -632,6 +629,10 @@ keyboard's own slide is not followed frame by frame (`WindowInsetsAnimation`).
     `exactTime().formatLocale`'s hour cycle: where it differs from the locale's own, the locale carries
     `-u-hc-h12` or `-u-hc-h23`, as Apple tells it. The layout direction crosses too and changes nothing yet:
     exact2 has no door for it.
+    The app and widget snapshots use the device's 16 sp in dp as the root font size. On Android 14
+    and later at settings above 100%, the reader reports dp for each whole sp through 44. Material
+    styles, bars, dialogs and menus read font sizes and line heights separately from that table.
+    A custom root uses linear scaling.
   - *Back, in order* (D6, `Native.back`): the keyboard closes first. A hosted handler and Exact’s dismissible
     layers take Back in their dispatcher’s registration order (see “Compose module views”). The selected route
     presses its named Back control, calls the root’s `navigate`, or uses the runner’s `back`. On Android TV, a

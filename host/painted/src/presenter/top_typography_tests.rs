@@ -7,6 +7,29 @@ fn near(a: f32, b: f32) -> bool {
 }
 
 #[test]
+fn measured_material_lines_refresh_an_open_dialog_and_menu_at_the_same_root() {
+    if !crate::presenter::control::material_tests::material_process() {
+        return;
+    }
+    let large = Device::large_text();
+    for (trigger, line) in [("ask", 39.771_43), ("more", 34.)] {
+        let (mut p, _) = windowed();
+        assert_eq!(p.set_text_scale(1.75), None);
+        tap(&mut p, trigger).unwrap();
+        let first = p.surface().unwrap().serial;
+        assert_eq!(p.set_device(&large), None);
+        let shown = p.surface().unwrap();
+        assert_eq!(shown.serial, first);
+        let (_, (_, _, _, h)) = shown.texts[0];
+        assert!(near(h, line), "{trigger} height {h}");
+        assert!(near(
+            shown.targets[0].rect.3,
+            if trigger == "ask" { 54. } else { 50. }
+        ));
+    }
+}
+
+#[test]
 fn a_surface_follows_the_scheme_the_font_scale_and_a_reader_made_again() {
     let (mut p, pictures) = windowed();
     tap(&mut p, "ask").unwrap();
@@ -94,7 +117,7 @@ fn the_dialog_and_the_menu_keep_materials_metrics() {
         contrast: None,
         bold_text: false,
         dark: false,
-        font_scale: 1.0,
+        font_scale: 1.0.into(),
         window: (width, 800.0),
         room: 792.0,
     };

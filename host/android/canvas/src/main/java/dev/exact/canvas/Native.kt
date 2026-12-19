@@ -43,9 +43,9 @@ object Native {
      * before [start], from any thread, so the host boots with them, and again on the host's thread whenever one
      * changes. Returns whether the report committed without refusal (or was queued before boot). */
     @JvmStatic external fun configure(
-        night: Boolean, fontScale: Float, rootFontSize: Float, textSizes: FloatArray, locale: String, rtl: Boolean, hour24: Boolean,
-        noAnimations: Boolean, boldText: Boolean, highContrast: Boolean, touch: Boolean, tv: Boolean, touchSlop: Float,
-        dates: String, formatLocale: String, screenReader: Int, orientation: Int, finePointer: Int,
+        night: Boolean, fontScale: Float, rootFontSize: Float, locale: String, rtl: Boolean, hour24: Boolean, noAnimations: Boolean,
+        boldText: Boolean, highContrast: Boolean, touch: Boolean, tv: Boolean, touchSlop: Float, dates: String,
+        formatLocale: String, screenReader: Int, orientation: Int, finePointer: Int, materialSp: FloatArray?,
     ): Boolean
     /** Secondary pointer capability bits (`EXTRA_FINE`, `EXTRA_HOVER`; [Device.reportsFinePointer], LLP 1069.000 D1):
      * on the host's thread whenever input devices change; whether a reader of `exactViewport()` committed. */
@@ -397,6 +397,13 @@ object Native {
     @JvmStatic external fun cancelPress(id: Long)
     /** Whether press [id] still runs uncancelled within its bound. On the host's thread. */
     @JvmStatic external fun pressLive(id: Long): Boolean
+    /** An AppFunctions caller's tool call through the `android` door ([Tools], LLP 1133.023 D7): `{"op":"call"}` answers
+     * the call's id, `{"op":"called","id"}` its envelope once it ends, `{"op":"cancel","id"}` the caller's
+     * cancellation; `{"error"}` otherwise. On the host's thread. */
+    @JvmStatic external fun tool(request: String): String
+    /** The `android` door's tools whose `available when` is false, a JSON array of names, when that changed since the
+     * last ask; else null. On the host's thread, after a turn. */
+    @JvmStatic external fun toolsWithdrawn(): String?
     /** A line for the session's journal. On the host's thread. */
     @JvmStatic external fun journal(line: String)
     /** The extensions the APK carries, one a line ([Extensions]); under the agent, told so unless the drive names them

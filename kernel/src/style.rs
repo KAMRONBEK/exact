@@ -72,7 +72,6 @@ pub mod roles;
 pub mod scale;
 mod shadow;
 pub mod sides;
-pub mod sp;
 pub mod space;
 pub(crate) mod stroke;
 pub mod symbols;

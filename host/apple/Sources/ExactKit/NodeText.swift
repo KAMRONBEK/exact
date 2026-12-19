@@ -151,31 +151,24 @@ extension NodeView {
     }
 
     func invalidateFlowDecorations() {
-        if isParagraph {
-            invalidateText()
-            #if os(macOS)
-            needsDisplay = true
-            #else
-            setNeedsDisplay()
-            #endif
+        if isParagraph || field != nil || textArea != nil {
+            refreshTextDecoration()
             return
         }
-        if field != nil || textArea != nil {
-            refreshFieldDecorations()
-            return
-        }
-        Self.visitParagraphs(in: subviews, fields: true) { node in
-            if node.isParagraph {
-                node.invalidateText()
-                #if os(macOS)
-                node.needsDisplay = true
-                #else
-                node.setNeedsDisplay()
-                #endif
-            } else {
-                node.refreshFieldDecorations()
-            }
-        }
+        Self.visitParagraphs(in: subviews, fields: true) { $0.refreshTextDecoration() }
+    }
+
+    private func refreshTextDecoration() {
+        guard isParagraph else { return refreshFieldDecorations() }
+        // A template built out of flow omits ancestor lines that can return
+        // without a change to the paragraph's own style.
+        cachedSpecTemplate = nil
+        invalidateText()
+        #if os(macOS)
+        needsDisplay = true
+        #else
+        setNeedsDisplay()
+        #endif
     }
 
     /// After a style change: where this box's lines, their colour/style/thickness,
@@ -193,30 +186,8 @@ extension NodeView {
             || old["font_size"] != style["font_size"]
         )
         guard lines != was || paintChanged || positionFlipped else { return }
-        if positionFlipped {
-            if isParagraph {
-                invalidateText()
-                #if os(macOS)
-                needsDisplay = true
-                #else
-                setNeedsDisplay()
-                #endif
-            } else if field != nil || textArea != nil {
-                refreshFieldDecorations()
-            }
-        }
-        Self.visitParagraphs(in: subviews, fields: true) { node in
-            if node.isParagraph {
-                node.invalidateText()
-                #if os(macOS)
-                node.needsDisplay = true
-                #else
-                node.setNeedsDisplay()
-                #endif
-            } else {
-                node.refreshFieldDecorations()
-            }
-        }
+        if positionFlipped { refreshTextDecoration() }
+        Self.visitParagraphs(in: subviews, fields: true) { $0.refreshTextDecoration() }
     }
     /// Paragraphs (and optionally native fields) beneath native content holders as well as authored boxes.
     static func visitParagraphs(in roots: [PlatformView], fields: Bool = false, _ body: (NodeView) -> Void) {

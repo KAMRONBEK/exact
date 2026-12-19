@@ -1306,7 +1306,10 @@ extension Agent {
             CATransaction.flush()
             let refresh = 1 / Double(max(30, window.screen?.maximumFramesPerSecond ?? 60))
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 2 * refresh + 0.004))
-            guard let alone = Self.ownWindowImage(window.windowNumber) else { return ["error": "the window server gave no picture of window \(window.windowNumber); a display that is asleep or a locked screen gives an empty one"] }
+            guard let alone = Capture.serverImage(window.windowNumber) else {
+                let reason = CapturePresentationError.windowServerUnavailable(window.windowNumber).message
+                return ["error": "\(reason). For view content only, omit 'window' to capture it offscreen."]
+            }
             var attached: [String] = []
             let image = Self.withSheet(alone, of: window, shown: &attached)
             guard let png = NSBitmapImageRep(cgImage: image).converting(to: .sRGB, renderingIntent: .default)?.representation(using: .png, properties: [:]) else { return ["error": "no PNG"] }

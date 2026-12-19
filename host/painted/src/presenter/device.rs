@@ -13,10 +13,8 @@ pub struct Device {
     pub font_scale: f32,
     /// Android's 16 sp in dp, including the platform's nonlinear scaling.
     pub root_font_size: f32,
-    /// Android's sp conversion at the font scale, as `(sp, dp)` points
-    /// (`exact_kernel::style::sp`), which Material's type scale is read
-    /// through; empty where it is linear or the shell tells none.
-    pub text_sizes: Vec<(f32, f32)>,
+    /// Material text sizes at the same setting, if Android scales sp nonlinearly.
+    pub material_sp: Option<exact_kernel::style::metrics::MaterialSp>,
     /// Android's touch-exploration reading, a proxy for a screen reader (LLP 1039 D10).
     pub screen_reader: exact_runner::ScreenReader,
     /// Orientation of the display hosting the reader.
@@ -48,6 +46,28 @@ pub struct Device {
     /// The regional format (`time::Place::format_locale`): the locale with
     /// the hour cycle the person forces; empty, the locale, where none is.
     pub format_locale: String,
+}
+
+/// The scale is part of each bar and surface's layout cache key. Two
+/// settings can agree at 16 sp and differ at a title or label size.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct TextScale {
+    pub(super) factor: f32,
+    sp: Option<exact_kernel::style::metrics::MaterialSp>,
+}
+
+impl From<f32> for TextScale {
+    fn from(factor: f32) -> Self {
+        Self { factor, sp: None }
+    }
+}
+
+impl TextScale {
+    pub(super) fn dp(&self, sp: f32) -> f32 {
+        self.sp
+            .as_ref()
+            .map_or_else(|| sp * self.factor, |table| table[sp as usize])
+    }
 }
 
 /// The root font size at a font scale of 1: CSS's `medium`.
@@ -219,6 +239,19 @@ fn apply_fine_pointer_to(preferences: &mut exact_runner::Preferences, extra: u8,
 }
 
 impl<D: DataSource> Presenter<D> {
+    pub(super) fn surface_text_scale(&self) -> TextScale {
+        let factor = if self.text_scale.is_finite() && self.text_scale > 0.0 {
+            self.text_scale
+        } else {
+            1.0
+        };
+        let env = self.host.kernel().arena().env();
+        TextScale {
+            factor,
+            sp: env.material_sp_at(16. * factor).cloned(),
+        }
+    }
+
     /// The shell's text-size preference, independent of display DPI. Authored
     /// absolute fonts keep their sizes; default fields and rem lengths scale.
     pub fn set_text_scale(&mut self, scale: f32) -> Option<String> {
@@ -332,11 +365,7 @@ impl<D: DataSource> Presenter<D> {
 
     fn finish_device_settings(&mut self, device: &Device) -> Option<String> {
         let prev_text_scale = self.text_scale;
-        // Android's sp conversion, which Material's text styles and bars read
-        // (LLP 1115.001 D4): the root font size's commit below applies it,
-        // whether or not the root moved; under a drive's pinned root, the
-        // next commit does.
-        let mut error = exact_kernel::style::sp::set_reported(&device.text_sizes).err();
+        let mut error = None;
         if device.root_font_size.is_finite() && device.root_font_size > 0.0 {
             self.text_scale = device.root_font_size / ROOT_FONT_SIZE as f32;
             let font_err = if self
@@ -351,6 +380,7 @@ impl<D: DataSource> Presenter<D> {
                 self.text_scale = prev_text_scale;
                 error = font_err;
             } else {
+                error = self.set_material_sizes(device);
                 // A field the shell hosts starts at the scaled size too (D8).
                 error = error.or(self.scale_field_font(self.text_scale));
                 error = error.or(self.fit_bars());
@@ -390,6 +420,34 @@ impl<D: DataSource> Presenter<D> {
                 };
         }
         error
+    }
+
+    fn set_material_sizes(&mut self, device: &Device) -> Option<String> {
+        if !crate::paint::look::material() {
+            return None;
+        }
+        let kernel = self.host.runner_mut().kernel_mut();
+        let mut env = kernel.env();
+        if env.material_sp == device.material_sp {
+            return None;
+        }
+        env.material_sp = device.material_sp.clone();
+        let layout = match kernel.set_env(env) {
+            Ok(layout) => layout,
+            Err(e) => return Some(format!("Material text sizes: {e:?}")),
+        };
+        // A new table can move painted boxes without changing the commit epoch.
+        self.dirty = true;
+        if layout {
+            self.host
+                .layout_unauthored()
+                .err()
+                .or_else(|| self.after_commit())
+        } else {
+            // An open surface can use Material type even on a page with no named styles.
+            self.sync_surface();
+            None
+        }
     }
 
     /// Retry a previously refused [`Self::set_device`] report after the window

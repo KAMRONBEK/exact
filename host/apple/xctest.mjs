@@ -2,15 +2,17 @@
 // on this Mac, a test class to an `xctest` process; on a simulator, the
 // `.xctestrun` xcodebuild wrote, without the Thread Performance Checker.
 import { spawn, spawnSync } from './toolchain.mjs';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { availableParallelism, homedir } from 'node:os';
-import { dirname, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, resolve } from 'node:path';
+import { armArgs, armKey, armOutput, contentStamp, evictArms } from './arms.mjs';
 import { appleAssets, appleAssetCatalogInventory, rasterIconAssets, iosAssets, plistFile } from './assets.mjs';
 import { simulators } from './devices.mjs';
 import { appleRustLinkArgs, appleXcodeLinkSetting } from './link.mjs';
 import { encodePng } from '../../scripts/png.mjs';
 
 const read = (cmd, args, opts = {}) => spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, ...opts });
+export const canvasGpuClass = 'Canvas2DGpuStressTests';
 /** The device set xcodebuild makes the simulator clones for parallel test runners in. */
 const TESTING_DEVICES = resolve(homedir(), 'Library/Developer/XCTestDevices');
 
@@ -44,8 +46,33 @@ export async function packageRegistrationFixture(root, dir, sdk, triple, runAppl
 /** Build the optional test arm dylibs and registration fixture into `armDir` and name them in `env`. */
 export async function buildTestArms({ root, pkg, armDir, ios, triple, only, env, appleFrameSources, runApple }) {
   const sdk = ios ? 'iphonesimulator' : 'macosx';
-  const arm = (name, sources, frameworks, out = resolve(armDir, `lib${name}.dylib`)) => (runApple('xcrun', ['--sdk', sdk, 'swiftc', '-parse-as-library', '-emit-library', '-O', '-module-name', name,
-    '-module-cache-path', resolve(armDir, 'cache'), ...sources, ...frameworks.flatMap(f => ['-framework', f]), '-target', triple, '-o', out]), out);
+  const compiler = read('xcrun', ['--sdk', sdk, 'swiftc', '--version']);
+  const sdkBuild = read('xcrun', ['--sdk', sdk, '--show-sdk-build-version']);
+  const arm = (name, sources, frameworks) => {
+    const out = resolve(armDir, `lib${name}.dylib`);
+    const args = armArgs(['--sdk', sdk, 'swiftc', '-parse-as-library', '-emit-library', '-O', '-module-name', name,
+      '-module-cache-path', resolve(armDir, 'cache'), ...sources, ...frameworks.flatMap(f => ['-framework', f]), '-target', triple], out);
+    if ([compiler, sdkBuild].some(r => r.status !== 0 || !r.stdout.trim())) {
+      runApple('xcrun', [...args, '-o', out]);
+      return out;
+    }
+    // The absolute inputs include the MIDI bridging header. Flags and the selected target are in args.
+    const key = () => armKey(args, contentStamp(sources.filter(isAbsolute)), compiler.stdout, sdkBuild.stdout);
+    const stamp = key(), cached = resolve(armDir, `${stamp}-${basename(out)}`);
+    if (existsSync(cached)) {
+      const now = new Date();
+      utimesSync(cached, now, now);
+      return cached;
+    }
+    const built = armOutput(armDir, stamp, out);
+    try {
+      runApple('xcrun', [...args, '-o', built]);
+      if (key() !== stamp) throw new Error(`${name} changed during compilation. Run the tests again.`);
+      renameSync(built, cached);
+      evictArms(armDir, basename(out));
+    } finally { rmSync(dirname(built), { recursive: true, force: true }); }
+    return cached;
+  };
   const named = ios ? 'TEST_RUNNER_' : '';
   if (!only || ['PackageRegistrationsTests', 'PackageContextTests', 'ModuleAssetTests', 'TabLifetimeEdgeIOSTests'].some(c => only.includes(c))) env[`${named}EXACT_PACKAGE_REGISTRATION_MODULE`] = await packageRegistrationFixture(root, resolve(armDir, 'registration'), sdk, triple, runApple);
   env[`${named}EXACT_WIDGET_RELOAD_TEST`] = arm('WidgetReloadTest', [resolve(pkg, 'tests/ExactKitTests/WidgetContainerTests.swift'), '-D', 'EXACT_TEST_WIDGET_RELOAD'], ['Foundation']);
@@ -84,7 +111,8 @@ export async function packageViewFixture(root, fixtureDir, triple, appId, env, r
 
 /** Rebuild fixture plans with `env.EXACT_CONTRACT`; write their paths to `<prefix>_<KEY>_PLAN`.
  * Plans embed the current schema digest. App entries need the test app's `appId` to boot. */
-export function compileFixtures(root, run, env, dir, prefix, appId) {
+export function compileFixtures(root, run, env, dir, prefix, appId, only = null) {
+  const wants = name => !only || only.includes(name);
   const contract = args => run(env.EXACT_CONTRACT, ['build', ...args], { env });
   const watchSync = resolve(dir, 'watch-sync');
   mkdirSync(watchSync, { recursive: true });
@@ -93,20 +121,22 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(watchSync, 'app.contract'), '-o', env[`${prefix}_WATCH_SYNC_PLAN`] = resolve(watchSync, 'app.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/layout-only-row.contract'), '-o', env[`${prefix}_LAYOUT_ONLY_ROW_PLAN`] = resolve(dir, 'layout-only-row.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/layout-only-paint.contract'), '-o', env[`${prefix}_LAYOUT_ONLY_PAINT_PLAN`] = resolve(dir, 'layout-only-paint.plan')]);
-  // Made afresh: a target from before the tamber->forma rename keeps an app.tamber here, which contract refuses.
   const iconApp = resolve(dir, 'entries/raster-icons');
-  rmSync(iconApp, { recursive: true, force: true });
-  mkdirSync(resolve(iconApp, 'assets'), { recursive: true });
-  writeFileSync(resolve(iconApp, 'app.json'), JSON.stringify({ app: { id: appId, name: 'Raster icons' }, host: { ios: {}, macos: {} } }));
-  writeFileSync(resolve(iconApp, 'app.forma'), 'forma icons\n\nicons\n  icon.two = icon(svg "two.svg")\n');
-  writeFileSync(resolve(iconApp, 'assets/two.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20" viewBox="0 0 24 24"><path fill="#ff0000" d="M0 0h12v24H0Z"/><path fill="#0000ff" d="M12 0h12v24H12Z"/></svg>');
-  writeFileSync(resolve(iconApp, 'app.contract'), 'component App\n  view\n    column\n      button\n        image "symbol:icon.two" -exact-symbol-rendering="multicolor"\n        text "Colours"\n      image "symbol:icon.two" -exact-symbol-rendering="multicolor" width=80 testId="raster-wide"\n');
-  contract([resolve(iconApp, 'app.contract'), '-o', env[`${prefix}_RASTER_ICONS_PLAN`] = resolve(dir, 'raster-icons.plan')]);
-  const iconBundle = env[`${prefix}_RASTER_ICONS_BUNDLE`] = resolve(dir, 'RasterIcons.bundle');
-  mkdirSync(iconBundle, { recursive: true });
-  writeFileSync(resolve(iconBundle, 'Info.plist'), plistFile({ CFBundleIdentifier: 'dev.exact.raster-icons', CFBundlePackageType: 'BNDL' }));
-  appleAssets({ dir: iconApp, name: 'Raster icons', manifest: {} }, iconBundle,
-    { platform: prefix === 'EXACT' ? 'macos' : 'ios', icons: [{ svg: 'two.svg', viewBox: '0 0 24 24' }] });
+  if (wants('FaceSymbolTests') || wants('SnapshotDriverTests')) {
+    // Made afresh: a target from before the tamber->forma rename keeps an app.tamber here, which contract refuses.
+    rmSync(iconApp, { recursive: true, force: true });
+    mkdirSync(resolve(iconApp, 'assets'), { recursive: true });
+    writeFileSync(resolve(iconApp, 'app.json'), JSON.stringify({ app: { id: appId, name: 'Raster icons' }, host: { ios: {}, macos: {} } }));
+    writeFileSync(resolve(iconApp, 'app.forma'), 'forma icons\n\nicons\n  icon.two = icon(svg "two.svg")\n');
+    writeFileSync(resolve(iconApp, 'assets/two.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20" viewBox="0 0 24 24"><path fill="#ff0000" d="M0 0h12v24H0Z"/><path fill="#0000ff" d="M12 0h12v24H12Z"/></svg>');
+    writeFileSync(resolve(iconApp, 'app.contract'), 'component App\n  view\n    column\n      button\n        image "symbol:icon.two" -exact-symbol-rendering="multicolor"\n        text "Colours"\n      image "symbol:icon.two" -exact-symbol-rendering="multicolor" width=80 testId="raster-wide"\n');
+    contract([resolve(iconApp, 'app.contract'), '-o', env[`${prefix}_RASTER_ICONS_PLAN`] = resolve(dir, 'raster-icons.plan')]);
+    const iconBundle = env[`${prefix}_RASTER_ICONS_BUNDLE`] = resolve(dir, 'RasterIcons.bundle');
+    mkdirSync(iconBundle, { recursive: true });
+    writeFileSync(resolve(iconBundle, 'Info.plist'), plistFile({ CFBundleIdentifier: 'dev.exact.raster-icons', CFBundlePackageType: 'BNDL' }));
+    appleAssets({ dir: iconApp, name: 'Raster icons', manifest: {} }, iconBundle,
+      { platform: prefix === 'EXACT' ? 'macos' : 'ios', icons: [{ svg: 'two.svg', viewBox: '0 0 24 24' }] });
+  }
 
   contract([resolve(root, 'host/apple/tests/fixtures/fragment.contract'), '-o', env[`${prefix}_FRAGMENT_PLAN`] = resolve(dir, 'fragment.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/geometry-acts.contract'), '-o', env[`${prefix}_GEOMETRY_ACTS_PLAN`] = resolve(dir, 'geometry-acts.plan')]);
@@ -127,6 +157,8 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
     contract([resolve(root, 'host/apple/tests/fixtures/leaf-visibility.contract'), '-o', env[`${prefix}_LEAF_VISIBILITY_PLAN`] = resolve(dir, 'leaf-visibility.plan')]);
     contract([resolve(root, 'host/apple/tests/fixtures/fullscreen-flight.contract'), '-o', env[`${prefix}_FULLSCREEN_FLIGHT_PLAN`] = resolve(dir, 'fullscreen-flight.plan')]);
     contract([resolve(root, 'host/apple/tests/fixtures/title-glass-pill.contract'), '-o', env[`${prefix}_TITLE_GLASS_PILL_PLAN`] = resolve(dir, 'title-glass-pill.plan')]);
+  }
+  if (prefix === 'TEST_RUNNER_EXACT' && wants('LaunchColorIOSTests')) {
     // LaunchColorIOSTests reads the build's XML and compiled catalogue as an app bundle.
     const fixtures = env[`${prefix}_LAUNCH_COLOR_FIXTURES`] = resolve(dir, 'launch-colors');
     for (const [name, manifest] of [
@@ -428,6 +460,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   // NavigationBarIOSTests': a header's title drawn as a face, in an ink per scheme.
   contract([resolve(root, 'host/apple/tests/fixtures/bar-face-scheme.contract'), '-o', env[`${prefix}_BAR_FACE_SCHEME_PLAN`] = resolve(dir, 'bar-face-scheme.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/nav-back-guard.contract'), '-o', env[`${prefix}_NAV_BACK_GUARD_PLAN`] = resolve(dir, 'nav-back-guard.plan')]);
+  if (prefix === 'TEST_RUNNER_EXACT' && wants('ZoomPushTransitionIOSTests')) contract([resolve(root, 'host/apple/tests/fixtures/zoom-pop.contract'), '-o', env[`${prefix}_ZOOM_POP_PLAN`] = resolve(dir, 'zoom-pop.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/empty-id-back.contract'), '-o', env[`${prefix}_EMPTY_ID_BACK_PLAN`] = resolve(dir, 'empty-id-back.plan')]);
   // NavigationBackIOSTests': the named Back control's written font, in a stack and with `home` as a split's list.
   const backFont = resolve(root, 'host/apple/tests/fixtures/back-font.contract'), backFontSplit = resolve(dir, 'back-font-split.contract');
@@ -583,7 +616,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   cpSync(resolve(root, 'host/apple/tests/fixtures/activity-bars.contract'), resolve(bars, 'app.contract'));
   writeFileSync(resolve(bars, 'app.json'), JSON.stringify({ app: { id: appId, name: 'Activity bars' }, live_activities: [{ kind: 'bars', component: 'Bars', state: 'BarsState', preview: { start: 0, end: 1 } }] }));
   contract([resolve(bars, 'app.contract'), '--entry', 'bars', '-o', env[`${prefix}_SNAPSHOT_BARS_PLAN`] = resolve(dir, 'bars.plan')]);
-  if (prefix === 'EXACT') {
+  if (prefix === 'EXACT' && wants('SnapshotDriverTests')) {
     const app = resolve(dir, 'SnapshotAssets.app'), resources = resolve(app, 'Contents/Resources');
     const extension = resolve(app, 'Contents/PlugIns/Card.appex');
     const catalog = resolve(dir, 'SnapshotAssets.xcassets');
@@ -698,7 +731,7 @@ export async function macTests(pkg, scratch, env, canvasGpu, only = null, native
     const named = [...source.matchAll(/class (\w+)\s*:\s*XCTestCase/g)].map(([, name]) => `ExactKitTests.${name}`);
     for (const name of named) if (tracksMenu.test(source)) solo.add(name); else if (macWide.test(source)) shared.add(name);
   }
-  const gpuClass = 'ExactKitTests.Canvas2DGpuStressTests';
+  const gpuClass = `ExactKitTests.${canvasGpuClass}`;
   shared.delete(gpuClass);
   const others = classes.filter(c => c !== menuAdapterClass);
   const groups = [others.filter(c => shared.has(c)), ...others.filter(c => !shared.has(c) && !solo.has(c)).map(c => [c])].filter(g => g.length);
@@ -778,7 +811,7 @@ export async function iosTestRuns({ pkg, derived, destination, udid, deviceType,
   runApple('xcrun', ['--sdk', 'iphonesimulator', 'swiftc', '-parse-as-library', '-target', triple, hostSource, '-o', resolve(host, 'ExactTestHost')]);
   const hosted = hostedIn(products, bare, 'ExactTestHost.app');
   run('codesign', ['-s', '-', '--force', '--deep', host], { stdio: 'ignore' });
-  const gpuTests = 'ExactKitTests/Canvas2DGpuStressTests', classes = only?.map(c => `ExactKitTests/${c}`);
+  const gpuTests = `ExactKitTests/${canvasGpuClass}`, classes = only?.map(c => `ExactKitTests/${c}`);
   const testDir = resolve(pkg, 'tests/ExactKitTests');
   const selected = t => !classes || classes.some(c => t.startsWith(`${c}/`));
   const touchOnly = hostedTests(testDir, 'touch').filter(selected);
@@ -817,7 +850,8 @@ export async function iosTestRuns({ pkg, derived, destination, udid, deviceType,
   // A test still running at its allowance fails, and the run goes on with the next test in a new
   // process: a test that hangs (as a share sheet waiting on a simulator's `sharingd` can) costs its
   // allowance, not the rest of the run
-  const testRun = (xctestrun, selection, runEnv, parallel = true) => {
+  // Xcode splits tests by class. A single class needs no clones or simulator restart.
+  const testRun = (xctestrun, selection, runEnv, parallel = classes?.length !== 1) => {
     try {
       // Name the build's derived data: without `-derivedDataPath`, xcodebuild starts a folder of its
       // own in `~/Library/Developer/Xcode/DerivedData` for every call

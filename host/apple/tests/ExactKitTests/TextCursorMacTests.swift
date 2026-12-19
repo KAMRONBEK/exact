@@ -112,6 +112,32 @@ final class TextCursorMacTests: XCTestCase {
         XCTAssertTrue(paragraph.cursorRect(at: paragraph.convert(NSPoint(x: link.midX, y: link.midY), to: nil)) === NSCursor.pointingHand)
     }
 
+    func testCursorUpdateRestoresThePointingHandForBoxesAndLinks() throws {
+        let p = fixture()
+        p.apply(wireBatch([
+            ["op": "style", "id": 16, "style": ["cursor": "pointer"]],
+            ["op": "props", "id": 2, "set": ["href": "/away"]],
+        ]))
+        window.resetCursorRects()
+        let paragraph = try XCTUnwrap(p.views[13])
+        let link = try XCTUnwrap(paragraph.inlineRects(try XCTUnwrap(p.inlineText(15))).first)
+        func check(_ node: NodeView, _ x: CGFloat, _ name: String) throws {
+            let local = NSPoint(x: x, y: node.bounds.midY)
+            move(p, to: node, at: local)
+            let point = node.convert(local, to: nil)
+            XCTAssertTrue(Presenter.node(at: point, in: window) === node, name)
+            let event = try XCTUnwrap(NSEvent.enterExitEvent(with: .cursorUpdate, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
+            NSCursor.arrow.set()
+            node.cursorUpdate(with: event)
+            XCTAssertEqual(NSCursor.current, .pointingHand, name)
+        }
+        try check(XCTUnwrap(p.views[16]), 20, "pointer box")
+        try check(XCTUnwrap(p.views[2]), 20, "standalone link")
+        try check(paragraph, link.midX, "inline link")
+    }
+
     /// One tracking area, the page's: a paragraph has none of its own, so a
     /// long page's scroll rebuilds nothing for the cursor. And the cursor is
     /// the key window's, as cursor rects are: elsewhere it is left alone.

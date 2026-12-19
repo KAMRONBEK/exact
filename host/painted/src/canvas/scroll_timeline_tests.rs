@@ -6,8 +6,9 @@
 use super::super::tracks::Tracks;
 use super::tests::{boot, named, paint};
 use super::Painted;
+use crate::presenter::fixtures::Rows;
 use crate::presenter::{PainterChoice, Presenter};
-use exact_runner::{DataError, DataSource, Event, Value};
+use exact_runner::Event;
 
 /// A bar the scroller `list` drives, and a scroller `other` that drives nothing.
 const BAR: &str = r##"keyframes progress
@@ -310,22 +311,6 @@ component App
     assert!(painted.shift(&mut p, None, 1., false).is_none());
 }
 
-#[derive(Default)]
-struct Rows;
-impl DataSource for Rows {
-    fn query(&mut self, _: &str, args: &[Value]) -> Result<Value, DataError> {
-        let (first, count) = match args {
-            [Value::Number(first), Value::Number(count)] => (*first, *count),
-            _ => (0., 400.),
-        };
-        Ok(Value::list(
-            (0..count as u32)
-                .map(|n| Value::Number(first + f64::from(n)))
-                .collect(),
-        ))
-    }
-}
-
 /// Rows a scroll mounts out of view leave the picture as it was (the quiet
 /// epoch `refine.rs` keeps shifting through): a static shape's first
 /// sample is the geometry a paint would show anyway.
@@ -343,7 +328,7 @@ fn static_shapes_mounting_out_of_view_leave_the_picture_still() {
             circle cx=10 cy=10 r=5 fill="#2563eb"
 "##,
         ),
-        Rows,
+        Rows::Paged(400),
         (200., 200.),
         1.,
         Default::default(),

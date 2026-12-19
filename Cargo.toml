@@ -202,6 +202,16 @@ strip = false
 [profile.host-dev.build-override]
 strip = false
 
+# The Apple bake runs Contract as a build dependency, which defaults to
+# level 0. Package overrides also reset strip, so keep the host setting.
+[profile.host-dev.package]
+contract = { opt-level = 3, strip = false }
+contract-syntax = { opt-level = 3, strip = false }
+contract-types = { opt-level = 3, strip = false }
+contract-checking = { opt-level = 3, strip = false }
+contract-analyze = { opt-level = 3, strip = false }
+contract-lower = { opt-level = 3, strip = false }
+
 # Fast independent business-logic links in the resident development loop.
 [profile.logic-dev]
 inherits = "dev"

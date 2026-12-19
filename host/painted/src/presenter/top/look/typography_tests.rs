@@ -43,7 +43,7 @@ component App
         direction: Direction::Rtl,
         dark: false,
         contrast: None,
-        font_scale: 1.,
+        font_scale: 1.0.into(),
         bold_text: false,
         window: (400., 800.),
         room: 792.,

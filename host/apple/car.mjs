@@ -76,7 +76,7 @@ function encodeLzfse(src) {
 function imageRendition(record) {
   const { width, height, pixels, stride } = record;
   // CoreUI reads MLEC opacity (flags bit 1) and premultiplied GA8 alpha only on compressed encodings;
-  // compress tinted bitmaps with LZFSE (`bvxn` LZVN blocks, falling back to `bvx-` when incompressible).
+  // compress icon bitmaps (each records `opaque`) with LZFSE (`bvxn` LZVN blocks, falling back to `bvx-` when incompressible).
   const body = record.opaque == null
     ? Buffer.concat([Buffer.from('MLEC'), le(0, 0, pixels.length), pixels])
     : (() => {
@@ -188,7 +188,7 @@ export function catalogRecords(catalogs, fallbacks = {}) {
             const variant = appearances[0]?.value ?? 'any';
             if (variants.has(variant)) throw new Error(`host/apple: duplicate icon appearance in ${contents}`); variants.add(variant);
             const original = decodePng(file, () => pngPixels(bytes, tinted ? { reject16Bit: file } : undefined));
-            const bitmap = bitmapPixels(original, { monochrome: tinted, file });
+            const bitmap = bitmapPixels(original, { monochrome: tinted, icon: true, file });
             for (const idiom of [1, 2]) records.push({ name, kind: 'icon', dark, ...(tinted ? { appearance: 10 } : {}), idiom, scale, index: 1, filename, original, ...bitmap });
             continue;
           }
@@ -331,7 +331,7 @@ export function compileCatalogCommand(args) {
   } else if (alternates.length) throw new Error('host/apple: alternate icons require a primary app icon');
   mkdirSync(output, { recursive: true }); writeFileSync(resolve(output, 'Assets.car'), bytes);
   if (primaryDefault) for (const [name, size] of [[`${primary}60x60@2x.png`, 120], [`${primary}76x76@2x~ipad.png`, 152]])
-    writeFileSync(resolve(output, name), pngBytes(resizePixels(primaryDefault.original, size, size)));
+    writeFileSync(resolve(output, name), pngBytes(resizePixels(primaryDefault.original, size, size), { rgb: primaryDefault.opaque }));
   if (options['--output-partial-info-plist']) writeFileSync(options['--output-partial-info-plist'], plistFile(keys));
   return { records, keys };
 }

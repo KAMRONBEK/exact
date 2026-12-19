@@ -36,6 +36,30 @@ use crate::generated::{Metric, MetricKind, MetricValue, StyleCodec, StyleId, MET
 use crate::style::{roles, StyleValue};
 use std::sync::atomic::{AtomicU8, Ordering};
 
+/// Android's dp values from zero through the largest Material line height, 44 sp.
+pub type MaterialSp = std::sync::Arc<[f32; 45]>;
+
+impl crate::Env {
+    /// An app or a drive can override the device root. That root scales linearly.
+    pub fn material_sp_at(&self, root: f32) -> Option<&MaterialSp> {
+        let sp = self.material_sp.as_ref()?;
+        (root == sp[super::relative::MEDIUM as usize] && column() == Column::Material).then_some(sp)
+    }
+
+    /// A named style's unitless leading, inherited even by a run with its own size.
+    pub fn text_style_leading(&self, id: u8, root: f32) -> crate::LineHeight {
+        if let (Some(sp), Some(style)) = (
+            self.material_sp_at(root),
+            crate::TEXT_STYLES.get(usize::from(id)),
+        ) {
+            let size = sp[style.material_size as usize];
+            let line = sp[style.material_line as usize];
+            return crate::LineHeight::Number(f64::from(line) / f64::from(size));
+        }
+        super::relative::text_style_leading(id, column(), root)
+    }
+}
+
 /// The metric table's columns: a platform or a look whose shapes Exact draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Column {

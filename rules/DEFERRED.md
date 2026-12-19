@@ -2121,8 +2121,10 @@ reading. Nothing that isn't HTML is added by it.
   Show my activity and Fieldnotes' walk. Unblocks a person's steps,
   workouts and climb without app Swift. Take: none named. Still out, each
   until a consumer asks (LLP 1133.026 §14): writing Health samples and
-  workouts, and workout sessions; Health background delivery and reads in
-  the background; clinical records and required read types; samples,
+  workouts, and workout sessions; Health background delivery past its
+  grant line (`device.health-background` signs the entitlement for an
+  app's own Swift, the consumer of expo/exact#5190; the wake that
+  delivers is still out), and reads in the background; clinical records and required read types; samples,
   characteristics and routes as tier 1; a tool or an agent reading these
   modules, until LLP 1133.002 D12's delegation; a closed range of steps on
   Android, and motion activity; ambient light; and the Windows, visionOS,

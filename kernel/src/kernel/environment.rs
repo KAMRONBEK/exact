@@ -185,6 +185,7 @@ impl Kernel {
         };
         let next = Env {
             control_text_styles: env.control_text_styles,
+            material_sp: env.material_sp,
             button_fonts: env.button_fonts,
             field_fonts: env.field_fonts,
             bar_item_font: env.bar_item_font,
@@ -456,7 +457,9 @@ impl Kernel {
         let next_tr_basis = (!adopt_viewport)
             .then_some(self.arena.translate_viewport)
             .flatten();
-        let viewport_users: Vec<_> = if self.arena.relative.all.is_empty() {
+        let root = self.arena.document_style.font_size;
+        let material_changed = self.arena.env().material_sp_at(root) != env.material_sp_at(root);
+        let relative_users: Vec<_> = if self.arena.relative.all.is_empty() {
             Vec::new()
         } else {
             let old_tr = self.arena.translate_env();
@@ -477,6 +480,9 @@ impl Kernel {
                                 false
                             }
                         }
+                        crate::style::relative::LengthSpec::Scaled(
+                            crate::style::relative::Unit::TextStyle(_) | crate::style::relative::Unit::TextStyleAtMost(_), _
+                        ) => material_changed,
                         _ => spec.reads_viewport_change(self.arena.env(), &env),
                     };
                     self.arena
@@ -619,15 +625,38 @@ impl Kernel {
                 controls_dirty = true;
             }
         }
-        for &slot in &viewport_users {
+        for &slot in &relative_users {
             self.arena.relative.invalidate(slot);
+            // A new line height can reflow text even when the font size stays put.
+            if material_changed
+                && self.arena.text_style_source(slot, StyleId::LineHeight) == Some(slot)
+            {
+                let line = StyleMask::of(StyleId::LineHeight);
+                txn::style_changed(
+                    &mut self.arena,
+                    layout,
+                    slot,
+                    line,
+                    &mut touched,
+                    &mut receipt,
+                );
+                txn::propagate_inherited(
+                    &mut self.arena,
+                    layout,
+                    slot,
+                    line,
+                    &mut touched,
+                    &mut receipt,
+                );
+                touched.push(self.arena.key(slot));
+            }
         }
-        let resolved = (control_changed || !viewport_users.is_empty())
+        let resolved = (control_changed || !relative_users.is_empty())
             && txn::relative::resolve_queued(&mut self.arena, layout, &mut touched);
         self.restyled.extend(touched);
         #[cfg(debug_assertions)]
         self.assert_viewport_translates_synced(&self.arena.translate_env());
-        Ok(!users.is_empty() || controls_dirty || resolved)
+        Ok(!users.is_empty() || controls_dirty || resolved || receipt.layout_invalidated)
     }
 
     /// The slots whose retained viewport translate reads a basis that differs

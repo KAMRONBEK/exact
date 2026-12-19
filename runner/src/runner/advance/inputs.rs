@@ -246,6 +246,22 @@ impl<D: DataSource> Runner<D> {
             // from inside due work (`RouterChange::due`)
             let due = std::mem::replace(&mut self.clock.due, false);
             let ran: Result<Option<CommitReceipt>, RunnerError> = match held.input {
+                // A change can remove the image or scroller after its presenter
+                // checked it. Only the deferred report expires. A person's act
+                // and an ID the kernel never issued still go through dispatch.
+                Input::Event(
+                    view,
+                    Event::Load(_)
+                    | Event::Media(exact_plan::EventKind::Error, _)
+                    | Event::Scroll(_)
+                    | Event::Scrollend,
+                    committed,
+                ) if Some(held.seq) != arriving && self.kernel.view_was_removed(view) => {
+                    if let Some(committed) = committed {
+                        committed(InputCommit::Refused);
+                    }
+                    Ok(None)
+                }
                 Input::Event(view, event, committed) => {
                     let answers = Some(held.seq) == arriving
                         && matches!(

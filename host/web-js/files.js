@@ -15,6 +15,7 @@ import { record } from './pointer.js';
 import { inertAncestor, reportPlace, liveById } from './navigation.js';
 import { appGrantSet, coversPath } from './admission.js';
 import { httpUrlRefusal } from './url.js';
+import { toAsciiLower } from '../web/drag-accept.js';
 import { installPreGlueDropGuard, receive, takes } from '../web/drag-in.js';
 import { loadOnce, pasteFiles } from '../web/load-once.js';
 
@@ -107,11 +108,14 @@ export async function answer(req) {
 Object.assign(x(), { files: { holds, answer, activate: el => holdPicker(el, el.id) } });
 
 // ---------------------------------------------------------------- showPicker (picker.rs)
-export const tokens = el => (el.getAttribute('accept') ?? '').split(',').map(t => t.trim().toLowerCase()).filter(Boolean);
+export const tokens = el => (el.getAttribute('accept') ?? '').split(',').map(t => toAsciiLower(t.trim())).filter(Boolean);
 const MIME = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic', heif: 'image/heif', avif: 'image/avif', tif: 'image/tiff', tiff: 'image/tiff',
   svg: 'image/svg+xml', bmp: 'image/bmp', ico: 'image/vnd.microsoft.icon',
   mp4: 'video/mp4', mov: 'video/quicktime', m4v: 'video/x-m4v', webm: 'video/webm', mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', ogg: 'audio/ogg', xhtml: 'application/xhtml+xml', pdf: 'application/pdf', json: 'application/json', md: 'text/markdown', markdown: 'text/markdown', txt: 'text/plain', html: 'text/html', htm: 'text/html', xml: 'application/xml', log: 'text/plain', csv: 'text/csv', tsv: 'text/tab-separated-values', css: 'text/css', yaml: 'application/yaml', yml: 'application/yaml' };
-export const accepts = (accept, name, mime) => !accept.length || accept.some(t => t === '*/*' || t === '.' + extension(name) || t === mime || (t.endsWith('/*') && mime.split('/')[0] === t.slice(0, -2)));
+export const accepts = (accept, name, mime) => !accept.length || accept.some(t => {
+  if (t.startsWith('.')) return toAsciiLower(name.slice(-t.length)) === toAsciiLower(t);
+  return t === '*/*' || t === mime || (t.endsWith('/*') && mime.split('/')[0] === t.slice(0, -2));
+});
 export const deliveredType = (mime, accept) => {
   const heic = mime === 'image/heic' || mime === 'image/heif', keeps = accept.some(t => ['*/*', 'image/*', 'image/heic', 'image/heif', '.heic', '.heif'].includes(t));
   return heic && !keeps && accept.some(t => t.startsWith('image/')) ? 'image/jpeg' : mime;

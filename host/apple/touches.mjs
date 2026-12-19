@@ -34,12 +34,13 @@ export function runnerKey(device = false) {
   const triple = device ? 'arm64-apple-ios17.0' : iosTriple;
   const text = path => { try { return readFileSync(path, 'utf8'); } catch { return null; } };
   const source = readFileSync(resolve(ROOT, 'host/apple/touches.swift'), 'utf8');
+  const launcher = device ? null : readFileSync(resolve(ROOT, 'host/apple/touch-launch.c'), 'utf8');
   const key = createHash('sha256').update(JSON.stringify({
-    source, build: buildRunner.toString(), thin: thinTo.toString(), signing: signRunner.toString(), sdk, triple, developer,
+    source, launcher, build: buildRunner.toString(), thin: thinTo.toString(), signing: signRunner.toString(), sdk, triple, developer,
     settings: text(resolve(platform, `SDKs/${name}.sdk/SDKSettings.json`)) ?? must('xcrun', ['--sdk', sdk, '--show-sdk-version']).trim(),
     xcode: text(resolve(developer, '../version.plist')) ?? must('xcodebuild', ['-version']).trim(),
   })).digest('hex').slice(0, 16);
-  return { key, platform, source, sdk, triple, device };
+  return { key, platform, source, launcher, sdk, triple, device };
 }
 
 /** The compiled test bundle and runner, before installation and before applying a phone's profile. */
@@ -60,9 +61,15 @@ export function compiledTouchRunner(build) {
 }
 
 /** Assemble the runner in `dir`: Xcode's XCTRunner.app, the frameworks it loads, the test bundle compiled from `text`, signed ad hoc. */
-function buildRunner({ platform, source: text, sdk, triple, device }, dir) {
+function buildRunner({ platform, source: text, launcher, sdk, triple, device }, dir) {
   const app = resolve(dir, 'ExactTouches-Runner.app');
   mkdirSync(dir, { recursive: true });
+  if (!device) {
+    const file = resolve(dir, 'touch-launch.c');
+    writeFileSync(file, launcher);
+    must('xcrun', ['--sdk', 'macosx', 'clang', file, '-o', resolve(dir, 'touch-launch')]);
+    rmSync(file);
+  }
   const source = resolve(dir, 'touches.swift');
   writeFileSync(source, text);
   cpSync(resolve(platform, 'Library/Xcode/Agents/XCTRunner.app'), app, { recursive: true });
@@ -644,6 +651,7 @@ export async function openTouches({ udid, appId, foldable, device = false, insta
     cloak?.close();
     try { socket?.destroy(); } catch {}
     bridge?.close();
+    child?.stdin?.destroy();
     if (device && socket && exited) await within(exited, 3000, () => null);
     try {
       if (child && child.exitCode == null && child.signalCode == null) {
@@ -676,7 +684,7 @@ export async function openTouches({ udid, appId, foldable, device = false, insta
     }
     else {
       if (!device) await readKeys();
-      const { app } = touchRunner(udid, identity);
+      const { app, dir } = touchRunner(udid, identity);
       bridge = await phoneBridge();
       const run = resolve(tmpdir(), `exact-touches-${udid}.xctestrun`), log = resolve(tmpdir(), `exact-touches-${udid}.log`);
       rmSync(run, { force: true });
@@ -691,7 +699,11 @@ export async function openTouches({ udid, appId, foldable, device = false, insta
       const out = openSync(log, 'w');
       // Turn parallel testing off: the runner drives this simulator itself, not a clone, and the iOS
       // tests' clone cleanup (xctest.mjs `mayClone`) reads that off its command line
-      child = spawn('xcodebuild', ['test-without-building', '-xctestrun', run, '-derivedDataPath', derivedData(udid), '-destination', `id=${udid}`, '-collect-test-diagnostics', 'never', '-parallel-testing-enabled', 'NO', '-only-testing:ExactTouches/ExactTouches/testDrive'], { stdio: ['ignore', out, out], detached: true });
+      const command = device ? 'xcodebuild' : resolve(dir, 'touch-launch');
+      child = spawn(command, [
+        'test-without-building', '-xctestrun', run, '-derivedDataPath', derivedData(udid), '-destination', `id=${udid}`,
+        '-collect-test-diagnostics', 'never', '-parallel-testing-enabled', 'NO', '-only-testing:ExactTouches/ExactTouches/testDrive',
+      ], { stdio: [device ? 'ignore' : 'pipe', out, out], detached: true });
       // Set before a step below can fail: teardown waits on it before it releases the device's lock.
       exited = childEnd(child);
       closeSync(out);
@@ -700,6 +712,15 @@ export async function openTouches({ udid, appId, foldable, device = false, insta
       writeFileSync(keptPath(udid), JSON.stringify(kept), { mode: 0o600 });
       const first = await within(Promise.race([bridge.ready.then((x) => ({ x })), exited]), 30000, () => 'timeout');
       if (!first?.x) throw new Error(runnerStartFailure(first, device, logTail(log)));
+      // The simulator's authenticated hello names the local XCTest process.
+      if (!device) {
+        const { pid } = first.x.announcement;
+        if (!Number.isInteger(pid) || pid <= 1) throw new Error('the simulator touch runner did not report its PID');
+        await new Promise((resolve, reject) => {
+          child.stdin.once('error', reject);
+          child.stdin.end(`${pid}\n`, resolve);
+        });
+      }
       socket = first.x.socket;
       talk = conversation(socket, () => logTail(log, 10));
       kept = { ...kept, port: first.x.announcement.listen ?? null };

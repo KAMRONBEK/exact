@@ -293,6 +293,7 @@ pub(super) enum Waiting {
 /// Module calls' bodies and replies, handed over from the native slot's
 /// handler on any thread, stamped by replacement generation.
 type Inbox = std::sync::Arc<std::sync::Mutex<packages::ModuleInbox>>;
+type WakeLock = Box<dyn FnMut(bool) -> Result<(), String>>;
 
 /// What the presenter keeps of its shell's requests.
 #[derive(Default)]
@@ -325,6 +326,7 @@ pub(super) struct State {
     wakelock: Option<bool>,
     wakelock_epoch: Option<u64>,
     wakelock_said: bool,
+    keep_screen_on: Option<WakeLock>,
     /// The orientation lock the shell was last told and the kernel epoch it
     /// was read at; whether a host with no shell journaled it.
     orientation: Option<Session>,
@@ -940,18 +942,29 @@ impl<D: DataSource> Presenter<D> {
         })
     }
 
-    /// A host with no shell (desktop Linux, Windows, a headless run) keeps no
-    /// display awake: the first time an element holds the wake lock, the
-    /// journal says so (LLP 1125 D11). Asked as a loop's turn runs its
-    /// commands (`run_commands`), which Android's reader serves before.
-    pub(super) fn wakelock_unavailable(&mut self) {
-        if self.requests.shell || self.requests.wakelock_said || self.wakelock_moved() != Some(true)
-        {
+    /// Let the window own the screen wake lock for this session (LLP 1125 D11).
+    pub fn set_wakelock(&mut self, apply: impl FnMut(bool) -> Result<(), String> + 'static) {
+        self.requests.keep_screen_on = Some(Box::new(apply));
+        self.requests.wakelock_said = false;
+        (self.requests.wakelock, self.requests.wakelock_epoch) = (None, None);
+    }
+
+    pub(super) fn sync_wakelock(&mut self) {
+        if self.requests.shell || self.requests.wakelock_said {
             return;
         }
-        self.requests.wakelock_said = true;
-        self.host
-            .log("wakelock: unavailable: this host keeps no display awake");
+        let Some(held) = self.wakelock_moved() else {
+            return;
+        };
+        if let Some(apply) = &mut self.requests.keep_screen_on {
+            if let Err(why) = apply(held) {
+                self.host.log(format!("wakelock: unavailable: {why}"));
+            }
+        } else if held {
+            self.requests.wakelock_said = true;
+            self.host
+                .log("wakelock: unavailable: this host keeps no display awake");
+        }
     }
 
     /// The session's orientation lock (`exact_runner::orientation`, read

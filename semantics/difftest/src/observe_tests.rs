@@ -1229,7 +1229,7 @@ component Child
 }
 
 #[test]
-fn web_host_follows_revisited_link_without_popping_and_keeps_prefer_platform() {
+fn web_go_pops_to_the_earlier_visit_and_keeps_prefer_platform() {
     let source = "\
 routes nav
   home \"/\" render=build
@@ -1288,8 +1288,8 @@ test \"revisit\"
     );
     let web_last = crate::chunks(&web_lines).pop().unwrap();
     assert!(
-        web_last.contains(&"view \"depth\" \"3\"".to_string()),
-        "web go follows with a new visit (LLP 1115.000 D4.3): {web_last:?}"
+        web_last.contains(&"view \"depth\" \"1\"".to_string()),
+        "web go returns to the earlier visit: {web_last:?}"
     );
     assert!(
         web_last.contains(&"view \"os\" \"macos\"".to_string()),

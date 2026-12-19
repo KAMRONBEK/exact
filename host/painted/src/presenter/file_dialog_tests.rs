@@ -475,3 +475,44 @@ fn overlapping_exports_publish_whole_files_and_keep_the_view_busy() {
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn accept_tokens_are_the_dialogs_types_in_order() {
+    let types = |tokens: &[&str]| {
+        let tokens: Vec<String> = tokens.iter().map(|t| t.to_string()).collect();
+        accept_types(&tokens)
+            .into_iter()
+            .map(|t| (t.suffixes, t.mimes))
+            .collect::<Vec<_>>()
+    };
+    let (none, one) = (Vec::<String>::new(), |s: &str| vec![s.to_owned()]);
+    assert_eq!(
+        types(&["image/*", ".heic", "application/pdf", ".tar.gz"]),
+        [
+            (none.clone(), one("image/*")),
+            (one(".heic"), none.clone()),
+            (none.clone(), one("application/pdf")),
+            (one(".tar.gz"), none.clone()),
+        ]
+    );
+    assert!(types(&[]).is_empty());
+    assert!(
+        types(&["image/png", "*/*"]).is_empty(),
+        "*/* offers every file"
+    );
+    for skipped in [
+        ".",
+        "png",
+        "/png",
+        "image/",
+        "image/p;ng",
+        "image/p ng",
+        "image/png\0bad",
+        ".png.",
+        ".p*g",
+        "*/png",
+        "a/b/c",
+    ] {
+        assert!(types(&[skipped]).is_empty(), "{skipped}");
+    }
+}

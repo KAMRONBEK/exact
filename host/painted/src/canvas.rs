@@ -224,7 +224,7 @@ pub mod time;
 #[path = "canvas/timers.rs"]
 mod timers;
 #[cfg(target_os = "android")]
-pub use device::{configure, set_fine_pointer, text_sizes, window, Told};
+pub use device::{configure, set_fine_pointer, window, Told};
 #[cfg(target_os = "android")]
 pub use input::ICON_UNCHANGED;
 #[cfg(target_os = "android")]

@@ -61,12 +61,9 @@ pub fn bolder(weight: u16) -> u16 {
 }
 
 impl NodeArena {
-    /// The rows for every text style at the root font size where they move
-    /// with it: iOS's weight and its leading read from the pitch ramp there,
-    /// or Material's under Android's reported sp conversion, whose leading is
-    /// its own line height converted (LLP 1115.001 D4).
-    fn ios_text_styles(&self) -> &[StyleProps] {
-        self.ios_text_styles.get_or_init(|| {
+    /// iOS reads the pitch ramp. Android converts the size and line height independently.
+    fn scaled_text_styles(&self) -> &[StyleProps] {
+        self.scaled_text_styles.get_or_init(|| {
             let (column, root) = (metrics::column(), self.document_style.font_size);
             crate::TEXT_STYLES
                 .iter()
@@ -74,7 +71,7 @@ impl NodeArena {
                 .map(|(id, style)| {
                     start(
                         style.weights[index(column)],
-                        crate::style::relative::text_style_leading(id as u8, column, root),
+                        self.env().text_style_leading(id as u8, root),
                     )
                 })
                 .collect()
@@ -83,9 +80,13 @@ impl NodeArena {
 
     fn style_start(&self, id: u8) -> Option<&StyleProps> {
         let column = metrics::column();
-        let converted = || crate::style::sp::reported_dp(crate::style::relative::MEDIUM).is_some();
-        if column == metrics::Column::Ios || (column == metrics::Column::Material && converted()) {
-            self.ios_text_styles().get(usize::from(id))
+        if column == metrics::Column::Ios
+            || self
+                .env()
+                .material_sp_at(self.document_style.font_size)
+                .is_some()
+        {
+            self.scaled_text_styles().get(usize::from(id))
         } else {
             Some(&STARTS.get(usize::from(id))?[index(column).saturating_sub(1)])
         }
@@ -112,7 +113,7 @@ impl NodeArena {
         static BODY: LazyLock<u8> = LazyLock::new(|| {
             crate::style::relative::text_style("-exact-body").expect("schema body style")
         });
-        self.ios_text_styles().get(usize::from(*BODY))
+        self.scaled_text_styles().get(usize::from(*BODY))
     }
 
     /// The parent's body fallback a written `inherit` can take when the

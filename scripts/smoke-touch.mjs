@@ -22,8 +22,9 @@ import { resolve } from 'node:path';
 import { open, runTests } from './agent.mjs';
 import { parseDrag } from './agent-drag.mjs';
 import { HOST_DEV, resolveApp } from './app.mjs';
+import { alive } from './processes.mjs';
 import { appleArtifacts } from '../host/apple/build.mjs';
-import { chooseSimulator, simulatorScreenshot } from '../host/apple/devices.mjs';
+import { chooseSimulator, forgetSimulator, simulator, simulators, simulatorScreenshot } from '../host/apple/devices.mjs';
 import { openTouches } from '../host/apple/touches.mjs';
 import { fileURLToPath } from 'node:url';
 
@@ -316,10 +317,11 @@ else console.log(`activity archive: skipped on ${device.type}; Island and Lock S
     if (usedTouches) {
       let runner;
       try {
+        await checkRunnerShutdown(ownedSim);
         runner = await openTouches({udid:ownedSim, appId:resolveApp('caltrain').id});
         const reply = await runner.ask({op:'quit'});
         check(reply.done === true, `owned simulator touch runner quit: ${reply.error ?? JSON.stringify(reply)}`);
-      } catch (error) { check(false, `owned simulator touch runner quit: ${error.message}`); }
+      } catch (error) { check(false, `owned simulator touch runner: ${error.message}`); }
       finally { if (runner) { const error = await runner.end(); if (error) check(false, `owned simulator touch runner end: ${error.message}`); } }
     }
     // Shutting down a device already shut down is CoreSimulator error 405, not a failure.
@@ -333,6 +335,27 @@ else console.log(`activity archive: skipped on ${device.type}; Island and Lock S
 console.log(`touch smoke: ${failures.length ? `${failures.length} failure(s)` : 'ok'} in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 for (const f of failures) console.error(`FAIL ios-touch ${f}`);
 process.exitCode = failures.length ? 1 : 0;
+
+// Only the smoke's own simulator may be shut down. A second boot must wait for our request.
+async function checkRunnerShutdown(udid) {
+  const runner = await openTouches({ udid, appId: resolveApp('caltrain').id });
+  await runner.close();
+  check(alive(runner.pid), 'closing a drive did not keep its touch runner');
+  simctl('shutdown', udid);
+  const deadline = Date.now() + 30000;
+  let unexpected;
+  for (;;) {
+    const running = alive(runner.pid);
+    const state = simulators().find(d => d.udid === udid)?.state ?? 'missing';
+    if (state !== 'Shutdown') unexpected ??= state;
+    if (!running) break;
+    if (Date.now() >= deadline) throw Error('touch runner survived simulator shutdown');
+    await Bun.sleep(100);
+  }
+  check(!unexpected, `expected Shutdown until the touch runner exited, saw ${unexpected}`);
+  forgetSimulator(udid);
+  simulator(udid);
+}
 
 // LLP 1126.001 WP14: compare through the touch step's runner, then end from a fresh app.
 async function archiveActivities(udid, check) {
