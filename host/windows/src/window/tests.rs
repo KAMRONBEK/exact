@@ -754,8 +754,6 @@ pub(crate) fn run_carrier_tests(events: EventLoop<crate::accessibility::Event>) 
             return;
         }
         dispatch = None;
-        // The fixture's clock starts here: the dispatch test can outlast
-        // the 500 ms timer below.
         let mut app = windowless_app(proxy.clone(), &plan);
         let now = Instant::now();
         let retry = now + Duration::from_secs(1);
@@ -852,7 +850,9 @@ pub(crate) fn run_carrier_tests(events: EventLoop<crate::accessibility::Event>) 
             exact_painted::presenter::PainterChoice::Cpu).unwrap();
         p.frame();
         let wake = p.wake_due_ms().unwrap();
-        app.presenter = Some(p);
+        // Start both deadlines together. The window tests above can outlast the timer.
+        let mut app = test_app(app.proxy.clone(), &timed, p);
+        let retry = app.started + Duration::from_secs(1);
         app.wait::<false>(events, true, |_| (Some(retry), Some(retry)));
         assert_eq!(events.control_flow(), ControlFlow::WaitUntil(app.started + Duration::from_secs_f64(wake / 1000.)));
         app.config.agent = true;
