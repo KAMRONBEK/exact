@@ -761,6 +761,11 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
             .current_dir(scratch.path())
             .env("ANDROID_HOME", &sdk)
             .args(args);
+        #[cfg(unix)]
+        command
+            .env("JAVA_HOME", scratch.path().join("jdk"))
+            .env("RUSTUP_HOME", scratch.path().join("rustup"))
+            .env("PATH", scratch.path().join("bin"));
         command
     };
     let run = |args: &[&str]| {
@@ -814,6 +819,8 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
     let platform = sdk.join("platforms/android-36");
     std::fs::create_dir_all(&platform).unwrap();
     std::fs::write(platform.join("android.jar"), []).unwrap();
+    #[cfg(unix)]
+    android_builder_prerequisites(scratch.path(), &sdk, &run);
     assert_eq!(
         run(&["setup", "--check"]).1["result"]["targets"]["android"]["ready"],
         true
@@ -824,6 +831,76 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
     let (status, build) = run(&["build", "android", "--plan"]);
     assert_eq!(status, 0);
     assert_eq!(build["result"]["build_mode"], "local-android-sdk");
+}
+
+/// Lays out what the Android builder resolves, as executables that fail if run.
+/// With one piece missing at a time, setup names it with its fix, and a build
+/// refuses before it compiles anything.
+#[cfg(unix)]
+fn android_builder_prerequisites(
+    root: &std::path::Path,
+    sdk: &std::path::Path,
+    run: &dyn Fn(&[&str]) -> (i32, serde_json::Value),
+) {
+    use std::os::unix::fs::PermissionsExt;
+    let pin: toml::Value = toml::from_str(include_str!("../../rust-toolchain.toml")).unwrap();
+    let channel = pin["toolchain"]["channel"].as_str().unwrap();
+    let (ndk_host, rust_host) = if cfg!(target_os = "macos") {
+        ("darwin-x86_64", "apple-darwin")
+    } else {
+        ("linux-x86_64", "unknown-linux-gnu")
+    };
+    let arch = std::env::consts::ARCH;
+    let toolchain = root.join(format!("rustup/toolchains/{channel}-{arch}-{rust_host}"));
+    let build_tools = sdk.join("build-tools/37.0.0");
+    let ndk = sdk.join(format!(
+        "ndk/27.1.12297006/toolchains/llvm/prebuilt/{ndk_host}/bin"
+    ));
+    let clang = ndk.join("aarch64-linux-android31-clang");
+    let jdk = root.join("jdk");
+    let mut executables = vec![clang.clone()];
+    executables.extend(["aapt2", "d8", "zipalign", "apksigner"].map(|n| build_tools.join(n)));
+    executables.extend(["llvm-ar", "llvm-strip", "llvm-nm"].map(|n| ndk.join(n)));
+    executables.extend(["java", "javac", "keytool"].map(|n| jdk.join("bin").join(n)));
+    executables.extend(["zip", "cargo"].map(|n| root.join("bin").join(n)));
+    executables.extend(["cargo", "rustc"].map(|n| toolchain.join("bin").join(n)));
+    let mode = |path: &std::path::Path, mode| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap()
+    };
+    for path in &executables {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "#!/bin/sh\nexit 82\n").unwrap();
+        mode(path, 0o755);
+    }
+    std::fs::write(jdk.join("release"), "JAVA_VERSION=\"17.0.1\"\n").unwrap();
+    let remedy = || {
+        let (status, setup) = run(&["setup", "--check"]);
+        assert_eq!(status, 0);
+        let android = &setup["result"]["targets"]["android"];
+        assert_eq!(android["ready"], false, "{android}");
+        android["remedy"].as_str().unwrap().to_owned()
+    };
+    let target = format!("rustup target add --toolchain {channel} aarch64-linux-android");
+    assert!(remedy().contains(&target), "{}", remedy());
+    let (status, build) = run(&["build", "android", "--profile", "app-drop"]);
+    assert_eq!(status, 3);
+    let finding = &build["findings"][0];
+    assert_eq!(finding["id"], "build.host-unavailable");
+    assert_eq!(finding["actual"], "setup.missing-android-prerequisite");
+    assert!(finding["message"].as_str().unwrap().contains(&target));
+    let android_std = toolchain.join("lib/rustlib/aarch64-linux-android/lib/libstd-x.rlib");
+    std::fs::create_dir_all(android_std.parent().unwrap()).unwrap();
+    std::fs::write(android_std, "").unwrap();
+    for (path, fix) in [
+        (build_tools.join("aapt2"), "sdkmanager 'build-tools;37.0.0'"),
+        (clang, "sdkmanager 'ndk;27.1.12297006'"),
+        (jdk.join("bin/javac"), "JAVA_HOME"),
+    ] {
+        mode(&path, 0o644);
+        let remedy = remedy();
+        assert!(remedy.contains(fix), "{remedy}");
+        mode(&path, 0o755);
+    }
 }
 
 #[test]

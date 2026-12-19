@@ -257,8 +257,9 @@ fn android_piece_ceilings_are_independent() {
         // --expect-dynamic-colours P9 packaged .dynsym/DEX verification (+238, LLP 1095), and
         // Android native-view confined staging, entry codegen, and DEX/.dynsym verification grow android/tool (LLP 1024);
         // session-owned ExactWorldGlyphs + JNI OsTextCallbacks (+436, LLP 1244 D1) grow android/shell.
+        // The hybrid builder's prerequisite check for exact setup grows android/tool (+2, P13).
         ("android", 2895, false),
-        ("android/tool", 5625, false),
+        ("android/tool", 5627, false),
         ("android/hello", 85, true),
         ("android/shell", 5308, false),
     ] {
