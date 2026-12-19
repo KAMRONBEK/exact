@@ -20,6 +20,23 @@ fn uses(linked: &serde_json::Value) -> Vec<String> {
 }
 
 #[test]
+fn photo_location_needs_the_android_picker() {
+    let source = r#"component App
+  view
+    input type="file" accept="image/*" android.requestPhotoLocation=true
+"#;
+    let photo = plan(source);
+    let check =
+        |platform, target| crate::web_only::check(Path::new(""), Some(platform), target, [&photo]);
+    check("android", "").unwrap();
+    check("linux", "aarch64-linux-android").unwrap();
+    for platform in ["web", "ios", "macos", "linux", "windows"] {
+        let error = check(platform, "").unwrap_err();
+        assert!(error.contains("android.requestPhotoLocation"), "{error}");
+    }
+}
+
+#[test]
 fn an_apk_takes_a_generation_that_first_drops_or_drags_out() {
     let empty_manifest = manifest(serde_json::json!({}));
     let empty_entries = BTreeMap::new();

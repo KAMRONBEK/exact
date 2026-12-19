@@ -27,6 +27,9 @@ android {
         minSdk = 29
         consumerProguardFiles("proguard-rules.pro")
         buildConfigField("boolean", "APP_FUNCTIONS", providers.gradleProperty("appFunctions").isPresent.toString())
+        // The standalone reader tests exercise both kinds of file input.
+        val photoLocation = !providers.gradleProperty("app").isPresent || providers.gradleProperty("photoLocation").orNull == "1"
+        buildConfigField("boolean", "PHOTO_LOCATION", photoLocation.toString())
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     // Package tests and the shell's Compose pickers compile here; the reader links none of them.

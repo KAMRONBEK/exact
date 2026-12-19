@@ -6392,9 +6392,12 @@ app name when the video has none. Returning to the app reattaches the picture.
 The other values, `"automatic"` and `"pauses"`, pause on Home. Bind the
 policy to a player's settings to change it while playing. In the background,
 turning continuation off or muting the player pauses it. Turning continuation
-on leaves a paused player paused. On the web, a page that wants to pause other
-videos when the tab is hidden handles visibility itself. Other hosts accept
-the attribute and ignore it.
+on leaves a paused player paused. On iOS, the policy has no effect while
+picture in picture is active. When the floating window closes, the current
+policy applies if the app is still in the background.
+
+On the web, a page that wants to pause other videos when the tab is hidden
+handles visibility itself. Other hosts accept the attribute and ignore it.
 
 On iOS 27.2 and 26.5 simulators, the opted-in clip continued submitting
 audio buffers after Home at Now Playing rate 1. On Android API 35 and 36
@@ -6823,14 +6826,29 @@ it includes all registered extensions in that family. With `*/*` or no
 recognized types, the dialog offers every file. Exact still checks the
 selection against `accept` before copying it.
 
-Android uses the system photo picker for
-`image/*`, `video/*` or both wildcards on Android 13
-or Android 11 with R extension 2, and `ACTION_OPEN_DOCUMENT` otherwise. `multiple`
-works with either. Files are copied before `change`; the app needs no persistent
-access to the provider. Cancellation,
-a launch failure or a copy failure fires `cancel`, with failures journaled. A missing
-Photo Picker falls back to the document picker once. An unknown extension in `accept`
-uses an unrestricted document picker, then the selection is checked against `accept`.
+By default, Android uses the system Photo Picker for `image/*`, `video/*`
+or both wildcards on Android 13 and later, or Android 11 and 12 with R
+extension 2 or later. Other cases use `ACTION_OPEN_DOCUMENT`. If the Photo
+Picker is missing, ordinary picks fall back to the document picker once.
+Both support `multiple`. Exact copies files before `change`, so the app
+needs no persistent access to the provider. Cancellation and launch or
+copy failures fire `cancel`. Exact records failures in the journal.
+An unknown extension in `accept` uses an unrestricted document picker, then
+the selection is checked against `accept`.
+
+To ask for the coordinates where a photo was taken, write
+`input type="file" accept="image/*" android.requestPhotoLocation=true`.
+Only that input asks, for one photo or with `multiple`. The
+[Android Photo Picker](https://developer.android.com/training/data-storage/shared/photo-picker/standard)
+lets the person decide and may remember the choice. They can change it
+in the picker. If they decline, Exact still imports the bytes Android
+returns. The app needs no location or library permission.
+
+The option requires API 37.1+ or Android 13+ with T extension 23+.
+If the picker or its location option is unavailable, the input fires
+`cancel` and the journal explains why. Other filters and non-Android
+builds reject the request.
+
 HEIC/HEIF is kept when accepted (including `image/*`); otherwise an image accept that
 requires D6's JPEG conversion receives JPEG at quality 0.9, with orientation applied
 and source metadata removed. A specific list containing `image/jpeg`, `.jpg` or

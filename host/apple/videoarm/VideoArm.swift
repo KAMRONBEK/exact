@@ -290,26 +290,27 @@ private final class VideoArm: NSObject, NowPlayingPlayer {
 
     private let backgroundTracks = VideoBackgroundPlayback()
     private var mayContinueAfterHome = false
+    private var backgroundPolicyApplies: Bool { props["semanticTag"] != "audio" && floatingController == nil }
 
-    @objc private func backgrounded() {
-        guard !invalidated, props["semanticTag"] != "audio" else { return }
-        mayContinueAfterHome = continuesVideo && player.timeControlStatus == .playing
-            && backgroundTracks.hasAudio(player.currentItem)
-        guard !mayContinueAfterHome else { return }
-        wantsPlay = false
-        let nativePause = VideoBackgroundPlayback.willPauseAtHome(player)
-        backgroundPolicy()
-        if !nativePause { player.pause() }
-    }
+    private enum BackgroundEvent { case home, pictureInPictureStopped, update }
+    @objc private func backgrounded() { backgroundPolicy(.home) }
 
-    private func backgroundPolicy() {
-        guard props["semanticTag"] != "audio" else { return }
-        let background = UIApplication.shared.applicationState == .background
-        if background && mayContinueAfterHome && !continuesVideo {
-            mayContinueAfterHome = false
+    private func backgroundPolicy(_ event: BackgroundEvent = .update) {
+        guard !invalidated, backgroundPolicyApplies else { return }
+        let background = event == .home || UIApplication.shared.applicationState == .background
+        let continues = continuesVideo
+        if background && event != .update {
+            mayContinueAfterHome = continues && player.timeControlStatus == .playing
+                && backgroundTracks.hasAudio(player.currentItem)
+            if !mayContinueAfterHome {
+                wantsPlay = false
+                // AVFoundation's automatic pause on Home cannot cover a later PiP exit.
+                if event != .home || !VideoBackgroundPlayback.willPauseAtHome(player) { player.pause() }
+            }
+        } else if background && mayContinueAfterHome && !continues {
             sessionPause()
         }
-        let allow = continuesVideo && (!background || mayContinueAfterHome)
+        let allow = continues && (!background || mayContinueAfterHome)
         set(\.audiovisualBackgroundPlaybackPolicy, allow ? .continuesIfPossible : .pauses)
     }
     #endif
@@ -826,7 +827,7 @@ private final class VideoArm: NSObject, NowPlayingPlayer {
     }
     func play() {
         #if os(iOS)
-        if props["semanticTag"] != "audio", UIApplication.shared.applicationState == .background, !(continuesVideo && mayContinueAfterHome) {
+        if backgroundPolicyApplies, UIApplication.shared.applicationState == .background, !(continuesVideo && mayContinueAfterHome) {
             sessionPause()
             return
         }
@@ -1275,6 +1276,7 @@ extension VideoArm: AVPlayerViewControllerDelegate {
     func playerViewControllerDidStopPictureInPicture(_ source: AVPlayerViewController) {
         guard floatingController === source else { return }
         floatingController = nil
+        backgroundPolicy(.pictureInPictureStopped)
         emit("leavepictureinpicture")
     }
     func playerViewController(_ source: AVPlayerViewController, failedToStartPictureInPictureWithError error: Error) {

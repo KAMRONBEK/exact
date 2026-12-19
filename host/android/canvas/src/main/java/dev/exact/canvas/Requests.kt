@@ -209,7 +209,7 @@ internal class Requests(private val activity: ExactActivity) {
             at = next
             type
         }
-        FilePicker.show(activity, accept, words[body + 1] != 0) { Exact.answer(id, it) }
+        FilePicker.show(activity, accept, words[body + 1]) { Exact.answer(id, it) }
     }
 
     /** Web links open in a browser or the app that claims them. Mail and messages open a composer,

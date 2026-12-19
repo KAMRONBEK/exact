@@ -7,7 +7,7 @@ import {basename, join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {unzipSync} from 'fflate';
 import {androidJavaEnv, androidSdk, androidSdkPackages, extensionArgs, composeArgs, gradleWrapper, loadAlignment, mavenGraph} from './agent-android.mjs';
-import {assembleWithManifestPermissions, manifestFragment} from './android-manifest.mjs';
+import {androidLibraryArgs, assembleWithManifestPermissions, manifestFragment} from './android-manifest.mjs';
 import {ANDROID_TARGET, androidBakeLibraryName, androidLocaleFilterArgs, androidLocaleFilters, androidSeparateBake, androidToolchainEnv, assertAndroidReleaseReceipt, stageAndroidBake} from './android-abi.mjs';
 
 test('Gradle receives one permission across the app, a grant and a bound package', () => {
@@ -41,6 +41,13 @@ test('Android locale filters derive from strings/ plus en, map legacy/Chinese AA
   expect(androidLocaleFilterArgs({ host: { android: { locales: ['en', 'zh-CN'] } } }, { locales: ['en', 'fr'] }))
     .toEqual(['-PlocaleFilters=en,b+zh+CN']);
   expect(androidLocaleFilterArgs({ host: { android: { locales: [] } } }, { locales: ['en', 'fr'] })).toEqual([]);
+});
+
+test('Only an image input that requests location links the Photo Picker option', () => {
+  const args = uses => androidLibraryArgs({dir: import.meta.dir, manifest: {}}, [], uses, {});
+  const ordinary = args(['documents']);
+  expect(ordinary).not.toContain('-PphotoLocation=1');
+  expect(args(['documents', 'photoLocation'])).toEqual(['-PphotoLocation=1', ...ordinary]);
 });
 
 test('Compose follows the plan and the Kotlin source directories Gradle compiles', () => {

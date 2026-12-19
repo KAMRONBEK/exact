@@ -5,7 +5,7 @@ import { runtimeHarness, webJs } from './js-runtime-harness.mjs';
 
 const { root, dir } = runtimeHarness();
 cpSync(webJs('checkpoint.js'), resolve(dir, 'checkpoint.js'));
-appendFileSync(resolve(dir, 'navigation.js'), '\nexport const viewParent = () => null, scrollPadding = () => 0;\n');
+appendFileSync(resolve(dir, 'navigation.js'), '\nexport const scrollPadding = () => 0;\n');
 appendFileSync(resolve(dir, 'focus.js'), '\nexport const offerAll = () => {}, restartAutofocus = () => {};\n');
 
 let next = 0;

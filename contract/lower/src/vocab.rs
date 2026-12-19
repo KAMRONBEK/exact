@@ -279,6 +279,7 @@ pub fn compile_attr(name: &str) -> Option<&'static CompileAttr> {
 /// Attributes restricted by tag or collection shape; the `head` fields
 /// are [`tags::HEAD_FIELDS`].
 pub const CONTEXTUAL: &[(&str, &str)] = &[
+    ("android.requestPhotoLocation", "`input type=\"file\" accept=\"image/*\"` for the Android Photo Picker (literal bool)"),
     ("audiovisualBackgroundPlaybackPolicy", "`video`: automatic, pauses or continuesIfPossible"),
     ("datetime", "`time`"),
     ("format", "`time`"),

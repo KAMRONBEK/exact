@@ -29,17 +29,33 @@ internal object FilePicker {
 
     fun start(context: Context): PickerImports = imports ?: PickerImports(context.cacheDir).also { imports = it }
 
-    fun show(context: Context, accept: List<String>, multiple: Boolean, answer: (String?) -> Unit) {
+    fun show(context: Context, accept: List<String>, flags: Int, answer: (String?) -> Unit) {
         val app = context.applicationContext
         val main = Handler(Looper.getMainLooper())
         val photo = Build.VERSION.SDK_INT >= 33 ||
             (Build.VERSION.SDK_INT >= 30 && SdkExtensions.getExtensionVersion(Build.VERSION_CODES.R) >= 2)
         fun launch(usePhoto: Boolean) {
+            val multiple = flags and 1 != 0
             val request = intent(accept, multiple, usePhoto)
+            if (BuildConfig.PHOTO_LOCATION && flags and 2 != 0) {
+                val supported = (Build.VERSION.SDK_INT >= 37 && Build.VERSION.SDK_INT_FULL > Build.VERSION_CODES_FULL.CINNAMON_BUN) ||
+                    (Build.VERSION.SDK_INT >= 33 && SdkExtensions.getExtensionVersion(Build.VERSION_CODES.TIRAMISU) >= 23)
+                if (!supported) {
+                    return answer("file picker: android.requestPhotoLocation requires API 37.1 or Android 13+ with T extension 23")
+                }
+                if (request.action != MediaStore.ACTION_PICK_IMAGES || request.type != "image/*") {
+                    return answer("file picker: android.requestPhotoLocation requires the Photo Picker with accept=\"image/*\"")
+                }
+                request.putExtra(MediaStore.EXTRA_REQUEST_LOCATION_METADATA_ACCESS, true)
+            }
             Extensions.start(request, failed = { reason ->
                 if (request.action == MediaStore.ACTION_PICK_IMAGES && reason == "NotFoundError") {
-                    answer(FALLBACK)
-                    launch(false)
+                    if (BuildConfig.PHOTO_LOCATION && flags and 2 != 0) {
+                        answer("file picker: android.requestPhotoLocation needs the system Photo Picker")
+                    } else {
+                        answer(FALLBACK)
+                        launch(false)
+                    }
                 } else answer("file picker: $reason")
             }) { code, data ->
                 val uris = chosen(code, data, multiple)
@@ -60,14 +76,13 @@ internal object FilePicker {
         try { launch(photo) } catch (e: RuntimeException) { answer(failure(e)) }
     }
 
-    private fun convertsHeic(accept: List<String>): Boolean {
-        val types = mimeTypes(accept)
-        return "image/jpeg" in types &&
-            accept.none { it.trim().lowercase(java.util.Locale.ROOT) in listOf("*/*", "image/*", "image/heic", "image/heif", ".heic", ".heif") }
-    }
+    private fun String.token() = trim().lowercase()
+
+    private fun convertsHeic(accept: List<String>, types: List<String>) =
+        "image/jpeg" in types && accept.none { it.token() in listOf("*/*", "image/*", "image/heic", "image/heif", ".heic", ".heif") }
 
     fun mimeTypes(accept: List<String>): List<String> = accept.map { raw ->
-        val type = raw.trim().lowercase(java.util.Locale.ROOT)
+        val type = raw.token()
         if (type.startsWith('.')) MimeTypeMap.getSingleton().getMimeTypeFromExtension(type.drop(1)) ?: "*/*"
         else type
     }.filter { it.isNotEmpty() }.distinct()
@@ -80,7 +95,7 @@ internal object FilePicker {
             if (multiple) putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX,
                 if (Build.VERSION.SDK_INT >= 33) MediaStore.getPickImagesMaxLimit() else 100)
         }
-        val offered = if (convertsHeic(accept)) (types + listOf("image/heic", "image/heif")).distinct() else types
+        val offered = if (convertsHeic(accept, types)) (types + listOf("image/heic", "image/heif")).distinct() else types
         return Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).apply {
             type = if ("*/*" in offered) "*/*" else offered.singleOrNull() ?: "*/*"
             if (offered.size > 1 && "*/*" !in offered) putExtra(Intent.EXTRA_MIME_TYPES, offered.toTypedArray())
@@ -131,7 +146,7 @@ internal object FilePicker {
                 var mime = source.mime
                 var file = File.createTempFile("source-", null, dir)
                 source.input.use { from -> Files.output(file).use { to -> from.copyTo(to) } }
-                val converted = mime in listOf("image/heic", "image/heif") && convertsHeic(accept)
+                val converted = mime in listOf("image/heic", "image/heif") && convertsHeic(accept, mimeTypes(accept))
                 if (converted) {
                     val jpeg = File.createTempFile("converted-", ".jpg", dir)
                     transcode(file, jpeg)
@@ -140,7 +155,9 @@ internal object FilePicker {
                     mime = "image/jpeg"
                 }
                 val extensions = JSONObject()
-                for (token in accept.map { it.trim().lowercase(java.util.Locale.ROOT) }.filter { it.startsWith('.') }) {
+                for (raw in accept) {
+                    val token = raw.token()
+                    if (!token.startsWith('.')) continue
                     MimeTypeMap.getSingleton().getMimeTypeFromExtension(token.drop(1))?.let { extensions.put(token, it) }
                 }
                 picked.put(JSONObject().put("path", file.absolutePath).put("name", name)
