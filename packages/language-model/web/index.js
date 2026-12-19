@@ -111,7 +111,14 @@ export function implementation({ changed, agent, now, foreground, log, invoke })
   const turnCost = t => (t.input == null ? 0 : cost(t.input)) + (t.reply == null ? 0 : cost(t.reply))
     + t.calls.reduce((n, c) => n + cost((c.fullArguments ?? c.arguments) + (c.fullResult ?? c.result ?? '')), 0);
   const counted = s => (s.system == null ? 0 : cost(s.system)) + s.toolCost + s.turns.reduce((n, t) => n + turnCost(t), 0);
-  const usage = s => s.platform?.contextUsage ?? s.platform?.inputUsage ?? counted(s);
+  const browserUsage = s => s.platform?.contextUsage ?? s.platform?.inputUsage;
+  const usage = s => browserUsage(s) ?? counted(s);
+  // An accepted replay can cost less than our estimate. The browser never saw the tool schemas.
+  function fitsLive(s, extra) {
+    if (s.stale) return false;
+    const used = browserUsage(s);
+    return used != null && used + s.toolCost + extra <= windowOf(s);
+  }
   /** Evict the oldest whole turns until `extra` more fits (D6); false when even then it does not. */
   function trim(s, extra) {
     const had = s.turns.length;
@@ -121,6 +128,7 @@ export function implementation({ changed, agent, now, foreground, log, invoke })
   }
   /** `trim`, and a browser session that holds an evicted turn is left to be rebuilt. */
   function fit(s, extra) {
+    if (fitsLive(s, extra)) return true;
     const had = s.turns.length, fits = trim(s, extra);
     if (s.turns.length < had) invalidate(s);
     return fits;
@@ -222,17 +230,50 @@ export function implementation({ changed, agent, now, foreground, log, invoke })
     return creating;
   }
 
-  function makeSession(args, platformSession = null) {
+  /** A session for `args`, not yet trimmed or kept. */
+  function draftOf(args) {
     const { system, turns } = turnsOf(args.initialPrompts ?? []);
     const tools = (args.tools ?? []).map(t => ({ name: t.name, description: t.description, inputSchema: typeof t.inputSchema === 'string' ? JSON.parse(t.inputSchema) : t.inputSchema }));
-    const s = {
+    return {
       id: `session-${++serial}`, system, turns, tools, toolCost: tools.length ? schemaCost(tools) : 0, overflowed: false,
       window: WINDOW, queue: [], responding: null, ended: [], count: 0, platform: null, stale: false, creating: null, trimmed: false,
       options: { expectedInputs: args.expectedInputs, expectedOutputs: tools.length ? [...(args.expectedOutputs ?? [{ type: 'text' }]), { type: 'tool-call' }] : args.expectedOutputs },
     };
+  }
+
+  // Try the full history inside the press (D15). On a quota refusal, binary search for
+  // the fewest whole turns to drop (D6). Keep the last success live while trying to fit more.
+  async function createWithHistory(s) {
+    const { system, turns } = s;
+    let made, rejected = -1, accepted = turns.length, skip = 0;
+    for (;;) {
+      try {
+        if (skip && !foreground()) throw new DOMException('Not in the foreground', 'NotAllowedError');
+        const replay = skip ? turns.slice(skip) : turns;
+        const next = await createBrowser({ ...s.options, initialPrompts: messagesOf({ system, turns: replay }) });
+        made?.destroy?.();
+        made = next;
+        accepted = skip;
+        s.turns = replay;
+        s.overflowed = skip > 0;
+      } catch (e) {
+        // The system message and newest turn must fit together.
+        if (e?.name !== 'QuotaExceededError' || skip + 1 >= turns.length) {
+          made?.destroy?.();
+          throw e;
+        }
+        rejected = skip;
+      }
+      if (accepted === rejected + 1) return made;
+      skip = Math.floor((rejected + accepted) / 2);
+    }
+  }
+
+  function makeSession(s, platformSession = null) {
+    const { tools } = s;
+    // The browser has already accepted these turns with its own tokenizer (D6).
     if (platformSession) adoptPlatform(s, platformSession);
-    // A create trims as a prompt evicts, and fails only when the system message and the newest turn do not fit (D6).
-    if (!fit(s, 0)) return { error: 'QuotaExceededError' };
+    else if (!fit(s, 0)) return { error: 'QuotaExceededError' };
     sessions.set(s.id, s);
     say(`${s.id}: created, ${s.turns.length} turns, ${counted(s)} of ${windowOf(s)} tokens${s.overflowed ? ', earlier turns evicted' : ''}${tools.length ? `, tools ${tools.map(t => t.name).join(', ')}` : ''}`);
     return s;
@@ -437,7 +478,7 @@ export function implementation({ changed, agent, now, foreground, log, invoke })
     if (r.state !== 'generating') return;
     extra ??= inputCost(r);
     // An input that evicts leaves the session to rebuild: a caller that may not is refused before anything is evicted.
-    const why = counted(s) + extra > windowOf(s) && s.turns.length ? unbuildable(r.origin) : null;
+    const why = s.turns.length && !fitsLive(s, extra) && counted(s) + extra > windowOf(s) ? unbuildable(r.origin) : null;
     if (why) { end(r, 'failed', errorOf(refusedRebuild(why))); return; }
     if (!admitInput(r, extra)) return;
     try {
@@ -516,27 +557,20 @@ export function implementation({ changed, agent, now, foreground, log, invoke })
           const failed = await new Promise(resolve => waiting.push(resolve));
           if (failed) return failed;
         }
-        try { return createdOr(makeSession(args)); } catch (e) { return errorOf(e, 'TypeError'); }
+        try { return createdOr(makeSession(draftOf(args))); } catch (e) { return errorOf(e, 'TypeError'); }
       }
       if (!Browser) return { error: 'NotSupportedError' };
       // Admission saw the page shown; a call that waited for this module to load may find it hidden (D5).
       if (!foreground()) { say('create: refused, not in the foreground'); return { error: 'NotAllowedError' }; }
-      // The browser's create runs here, inside the press's dispatch when it came from one, so its activation holds (D15 item 5).
-      let made;
+      let draft, made;
+      try { draft = draftOf(args); } catch (e) { return errorOf(e, 'TypeError'); }
       try {
-        const { system, turns } = turnsOf(args.initialPrompts ?? []);
-        const draft = { system, turns, tools: args.tools ?? [] };
-        const options = {
-          expectedInputs: args.expectedInputs,
-          expectedOutputs: draft.tools.length ? [...(args.expectedOutputs ?? [{ type: 'text' }]), { type: 'tool-call' }] : args.expectedOutputs,
-          initialPrompts: messagesOf({ ...draft, turns: draft.turns }),
-        };
-        made = await createBrowser(options);
+        made = await createWithHistory(draft);
       } catch (e) {
         say(`create: ${e?.name ?? 'failed'}: ${e?.message ?? e}`);
         return errorOf(e, 'NotSupportedError');
       }
-      try { return createdOr(makeSession(args, made)); } catch (e) { made.destroy?.(); return errorOf(e, 'TypeError'); }
+      try { return createdOr(makeSession(draft, made)); } catch (e) { made.destroy?.(); return errorOf(e, 'TypeError'); }
     },
     async prompt(args, how) {
       const s = lookup(args.session);
