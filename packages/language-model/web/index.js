@@ -111,7 +111,14 @@ export function implementation({ changed, agent, now, foreground, log, invoke })
   const turnCost = t => (t.input == null ? 0 : cost(t.input)) + (t.reply == null ? 0 : cost(t.reply))
     + t.calls.reduce((n, c) => n + cost((c.fullArguments ?? c.arguments) + (c.fullResult ?? c.result ?? '')), 0);
   const counted = s => (s.system == null ? 0 : cost(s.system)) + s.toolCost + s.turns.reduce((n, t) => n + turnCost(t), 0);
-  const usage = s => s.platform?.contextUsage ?? s.platform?.inputUsage ?? counted(s);
+  const browserUsage = s => s.platform?.contextUsage ?? s.platform?.inputUsage;
+  const usage = s => browserUsage(s) ?? counted(s);
+  // An accepted replay can cost less than our estimate. The browser never saw the tool schemas.
+  function fitsLive(s, extra) {
+    if (s.stale) return false;
+    const used = browserUsage(s);
+    return used != null && used + s.toolCost + extra <= windowOf(s);
+  }
   /** Evict the oldest whole turns until `extra` more fits (D6); false when even then it does not. */
   function trim(s, extra) {
     const had = s.turns.length;
@@ -121,6 +128,7 @@ export function implementation({ changed, agent, now, foreground, log, invoke })
   }
   /** `trim`, and a browser session that holds an evicted turn is left to be rebuilt. */
   function fit(s, extra) {
+    if (fitsLive(s, extra)) return true;
     const had = s.turns.length, fits = trim(s, extra);
     if (s.turns.length < had) invalidate(s);
     return fits;
@@ -470,7 +478,7 @@ export function implementation({ changed, agent, now, foreground, log, invoke })
     if (r.state !== 'generating') return;
     extra ??= inputCost(r);
     // An input that evicts leaves the session to rebuild: a caller that may not is refused before anything is evicted.
-    const why = counted(s) + extra > windowOf(s) && s.turns.length ? unbuildable(r.origin) : null;
+    const why = s.turns.length && !fitsLive(s, extra) && counted(s) + extra > windowOf(s) ? unbuildable(r.origin) : null;
     if (why) { end(r, 'failed', errorOf(refusedRebuild(why))); return; }
     if (!admitInput(r, extra)) return;
     try {

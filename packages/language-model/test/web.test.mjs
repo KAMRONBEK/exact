@@ -283,11 +283,17 @@ for (const [contextWindow, turns, kept] of [[8192, 3, 3], [4096, 3, 2], [2048, 3
   });
 }
 
-test('a create keeps the history the browser accepted even when the local estimate exceeds its window', async () => {
-  const { impl } = browser(async function* () {}, undefined, undefined, undefined, { contextUsage: 3000 });
-  const made = await impl.createLanguageModel({ initialPrompts: history(3) }, app);
-  expect(made).toMatchObject({ contextUsage: 3000, contextWindow: 4096, overflowed: false });
+test('a tool can prompt a live session when the browser counts fewer tokens than the local estimate', async () => {
+  const { impl, created } = browser(async function* () { yield 'ok'; }, undefined, undefined, undefined,
+    { contextUsage: 3017, measure: input => input === 'Next' ? 5 : 1079 });
+  const tools = [{ name: 'lookup', description: 'Look up a note', inputSchema: '{}' }];
+  const made = await impl.createLanguageModel({ initialPrompts: history(3), tools }, app);
+  expect(made).toMatchObject({ contextUsage: 3017, contextWindow: 4096, overflowed: false });
   expect(impl.state().sessions[0].turns).toBe(3);
+  // Filling all 1,079 remaining tokens would leave no room for the tool schema.
+  expect(await impl.prompt({ session: made.id, input: 'Long' }, tool)).toEqual({ error: 'NotAllowedError' });
+  expect(await impl.prompt({ session: made.id, input: 'Next' }, tool)).toMatchObject({ text: 'ok', overflowed: false });
+  expect(created).toHaveLength(1);
 });
 
 test('a create rejects a malformed tool schema before it can start a download', async () => {
