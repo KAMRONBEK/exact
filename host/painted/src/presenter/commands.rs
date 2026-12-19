@@ -72,6 +72,18 @@ impl<D: DataSource> Presenter<D> {
         self.window_aspect_ratio = Some(Box::new(change));
     }
 
+    pub(super) fn set_headless_window_hidden(&mut self, hidden: bool) {
+        let mut page = self.host.runner().page();
+        if page.hidden == hidden && page.persisted == hidden {
+            return;
+        }
+        page.set_window_persisted(hidden);
+        if let Some(error) = self.set_page(page) {
+            self.host.log(error);
+        }
+        self.surface_lifecycle(hidden, hidden);
+    }
+
     #[cfg(test)]
     pub(crate) fn headless_aspect_ratio(&self) -> Option<f64> {
         self.headless_aspect_ratio
@@ -158,13 +170,11 @@ impl<D: DataSource> Presenter<D> {
     }
 
     fn run_turn_commands(&mut self, mut data: impl FnMut() -> D) -> bool {
-        // Every loop runs this each turn, and a reader's shell is served
-        // before its first: whether a shell keeps the screen on is known.
-        self.wakelock_unavailable();
         self.orientation_unavailable();
         self.package_turn();
         let ran_commands = self.run_queued_commands();
         self.resume_reload();
+        self.sync_wakelock();
         if self.update_ready() && !self.activation_deferred() {
             let Some(Waiting::Update { explicit, .. }) = self.waiting.take() else {
                 return ran_commands;
@@ -380,6 +390,7 @@ impl<D: DataSource> Presenter<D> {
                 .log("close refused: dialogs unsupported on the headless/DRM host"),
             "close" if self.window_closer.is_some() => self.window_closer.as_ref().unwrap()(),
             "hideWindow" if self.window_hider.is_some() => self.window_hider.as_ref().unwrap()(),
+            "hideWindow" if self.headless_keep_running => self.set_headless_window_hidden(true),
             // The shell's clipboard, and its browser, mail app and dialer.
             "copyText" if self.clipboard.is_some() || self.has_shell() => self.copy_text(&c.args),
             "openURL" if self.has_shell() || self.url_opener.is_some() => self.open_url(&c.args),

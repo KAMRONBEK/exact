@@ -182,7 +182,8 @@ package final class HeavyLeaves: NSObject, UIGestureRecognizerDelegate, HeavyLea
     }
     private func make(_ node: NodeView) {
         guard node.kind == "video" || node.kind == "iframe" else { node.embedPlatformView(presenter); return }
-        if node.kind == "video" { node.video = MediaLink.makeVideo?(node); return }
+        // A guest app's video and audio make no player: no capability carries media, and a player takes the app's audio session (LLP 1217 D3)
+        if node.kind == "video" { node.video = node.presenter?.session?.isGuest == true ? nil : MediaLink.makeVideo?(node); return }
         let started = CACurrentMediaTime()
         node.embedPlatformView(presenter)
         Self.record(node.kind, CACurrentMediaTime() - started)

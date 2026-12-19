@@ -493,13 +493,13 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         }
     }
     package override func cursorUpdate(with event: NSEvent) {
-        guard hasSvgShapeCursor, !held, !cursorInert, let presenter, let window,
+        guard hasSvgShapeCursor else { return super.cursorUpdate(with: event) }
+        let point = event.locationInWindow
+        guard !held, !cursorInert, let presenter, let window,
               presenter.pointerHeld == nil, presenter.pointerSource == nil,
-              Presenter.node(at: event.locationInWindow, in: window) === self else {
-            return
-        }
-        let hit = presenter.svg?.pointerHit(id, at: local(event.locationInWindow))
-        presenter.pointerCursor(over: self, at: event.locationInWindow, svgCursor: hit?.cursor, window: window)
+              Presenter.node(at: point, in: window) === self else { return }
+        let hit = presenter.svg?.pointerHit(id, at: local(point))
+        presenter.pointerCursor(over: self, at: point, svgCursor: hit?.cursor, window: window)
     }
     package override func mouseEntered(with event: NSEvent) { presenter?.trackPointer(event) }
     package override func mouseMoved(with event: NSEvent) {
@@ -602,6 +602,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         guard loadGeneration == generation, let presenter, presenter.views[id] === self else { return nil }
         // A redisplay doesn't re-ask the image layer for a replaced bitmap.
         raster = lease; ImageLink.animated?.attach(self); applyImageLayer()
+        presenter.statusItems.imageChanged(self)
         self.needsDisplay = true
         if let c = canvasAbove { c.needsCapture = true; canvases?.scheduleCapture() }
         presenter.boxFilters?.changed(self)
@@ -613,6 +614,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     /// player, filters and canvas capture follow, as they follow an accepted one.
     package func withdrawRaster() {
         raster = nil; ImageLink.animated?.attach(self); applyImageLayer(); needsDisplay = true
+        presenter?.statusItems.imageChanged(self)
         if let c = canvasAbove { c.needsCapture = true; canvases?.scheduleCapture() }
         presenter?.boxFilters?.changed(self)
     }

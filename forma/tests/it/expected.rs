@@ -268,3 +268,19 @@ fn hwb_whiteness_and_blackness_are_not_clamped_above_100() {
         "#404040ff"
     );
 }
+
+#[test]
+fn only_unknown_exact_tint_suggests_the_accent_role() {
+    let vocab = common::vocab();
+    for (value, hint) in [("-exact-tint", true), ("-exact-missing", false)] {
+        let src = format!("forma app\n\ntheme\n  accent = {value}\n");
+        let errors = check(&src, &vocab).unwrap_err();
+        assert_eq!(errors[0].id, "forma-unknown-token");
+        assert_eq!(
+            errors[0].message.contains("AccentColor"),
+            hint,
+            "{errors:?}"
+        );
+    }
+    check("forma app\n\ntheme\n  accent = AccentColor\n", &vocab).unwrap();
+}

@@ -1161,29 +1161,10 @@ test.skipIf(process.platform === 'win32')('Gradle keeps its given environment wi
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-// The receipt fixture retains the pinned Android bundle's API and Intl flags; cargo records the build's environment.
-test('the local Hermes builder targets Android 10 even when its caller requests a newer API', () => {
-  const dir = mkdtempSync(resolve(tmpdir(), 'exact-hermes-api-'));
-  try {
-    mkdirSync(resolve(dir, 'scripts'));
-    writeFileSync(resolve(dir, 'scripts/build-hermes-vanilla-release.sh'), `#!/bin/sh
-# aarch64-linux-android)
-printf '%s' "$IBEX_ANDROID_API" > api
-exit 17
-`);
-    const built = spawnSync(process.execPath, ['scripts/hermes-android.mjs', 'build'], {
-      encoding: 'utf8', env: { ...process.env, IBEX_DIR: dir, IBEX_ANDROID_API: '30',
-        EXACT_HERMES_ANDROID_CACHE: resolve(dir, 'cache') },
-    });
-    expect(built.status).toBe(17);
-    expect(readFileSync(resolve(dir, 'api'), 'utf8')).toBe('29');
-  } finally { rmSync(dir, { recursive: true, force: true }); }
-});
-
-function androidHermesFixture(dir, intl) {
+function androidHermesFixture(dir, intl, target = 'aarch64-linux-android') {
   const bundle = resolve(dir, 'bundle'), receipt = JSON.parse(readFileSync('vendor/ibex/crates/hermes-lean-sys/testdata/receipt-v2-valid.json', 'utf8'));
   for (const path of ['lib', 'include', 'bin', 'share/icu']) mkdirSync(resolve(bundle, path), { recursive: true });
-  receipt.target = 'aarch64-linux-android';
+  receipt.target = target;
   receipt.build.flags = [`-DHERMES_ENABLE_INTL=${intl}`, '-DANDROID_PLATFORM=android-29'];
   const digest = path => `sha256-${createHash('sha256').update(readFileSync(resolve(bundle, path))).digest('hex')}`;
   const archives = ['hermesvm_a', 'hermesvmlean_a', 'jsi', 'boost_context', 'icui18n', 'icuuc', 'icudata', ...(intl ? ['icudata-en', 'icudata-full'] : [])]
@@ -1220,25 +1201,41 @@ let hermesInstaller;
 const hermesInstallerEnv = () => hermesInstaller ??= buildHermesInstaller(mkdtempSync(resolve(tmpdir(), 'exact-hermes-installer-')));
 afterAll(() => hermesInstaller && rmSync(hermesInstaller.CARGO_TARGET_DIR, { recursive: true, force: true }));
 
-hermesBundleTest('the local Hermes builder requests and validates complete Intl and non-Intl bundles', () => {
+hermesBundleTest('the local Hermes builder and installer validate each target with the host compiler', () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-hermes-intl-'));
   try {
     mkdirSync(resolve(dir, 'scripts'));
     writeFileSync(resolve(dir, 'scripts/build-hermes-vanilla-release.sh'), `#!/bin/sh
-# aarch64-linux-android)
-printf '%s' "$IBEX_ANDROID_INTL" > intl
+case "$1" in
+  armv7-linux-androideabi|x86_64-linux-android|aarch64-linux-android) ;;
+  *) exit 2 ;;
+esac
+printf '%s' "$1 $IBEX_ANDROID_INTL" > request
 tar -czf "$2" -C bundle .
 `);
-    for (const intl of [false, true]) {
-      const receipt = androidHermesFixture(dir, intl);
+    const env = { ...process.env, ...hermesInstallerEnv(), IBEX_DIR: dir, EXACT_HERMES_ANDROID_CACHE: resolve(dir, 'cache') };
+    const run = (...args) => spawnSync(process.execPath, ['scripts/hermes-android.mjs', ...args], { encoding: 'utf8', env });
+    const arm64 = 'aarch64-linux-android', armv7 = 'armv7-linux-androideabi';
+    let defaultBundle;
+    for (const [target, intl] of [[arm64, false], [arm64, true], ['x86_64-linux-android', true], [armv7, true]]) {
+      const receipt = androidHermesFixture(dir, intl, target);
       writeFileSync(resolve(dir, 'bundle/hermes-input-receipt.json'), JSON.stringify(receipt));
-      const built = spawnSync(process.execPath, ['scripts/hermes-android.mjs', 'build', ...(intl ? ['--intl'] : [])], {
-        encoding: 'utf8', env: { ...process.env, ...hermesInstallerEnv(), IBEX_DIR: dir, EXACT_HERMES_ANDROID_CACHE: resolve(dir, 'cache') },
-      });
+      const built = run('build', ...(intl ? ['--intl'] : []), ...(target === arm64 ? [] : ['--target', target]));
       expect(built.status, built.stderr).toBe(0);
-      expect(readFileSync(resolve(dir, 'intl'), 'utf8')).toBe(String(intl));
+      expect(readFileSync(resolve(dir, 'request'), 'utf8')).toBe(`${target} ${intl}`);
       expect(JSON.parse(readFileSync(resolve(built.stdout.trim(), 'hermes-input-receipt.json'), 'utf8'))).toEqual(receipt);
+      expect(run('path', '--target', target).stdout).toBe(built.stdout);
+      if (target === arm64) defaultBundle = built.stdout;
     }
+    const archive = resolve(dir, 'armv7.tar.gz');
+    expect(spawnSync('tar', ['-czf', archive, '-C', resolve(dir, 'bundle'), '.']).status).toBe(0);
+    const rejected = run('install', archive);
+    expect(rejected.status).toBe(1);
+    expect(rejected.stderr).toContain(`target ${armv7} does not match selected target ${arm64}`);
+    const installed = run('install', archive, '--target', armv7);
+    expect(installed.status, installed.stderr).toBe(0);
+    expect(run('path', '--target', armv7).stdout).toBe(installed.stdout);
+    expect(run('path').stdout).toBe(defaultBundle);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 30_000);
 

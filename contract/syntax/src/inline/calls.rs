@@ -210,7 +210,8 @@ pub(super) fn resolve(
 pub fn hygiene(actions: &mut [Action], records: &BTreeSet<String>) {
     let mut fresh = 0;
     for action in actions.iter_mut() {
-        if !any_call(&action.body, &|s| matches!(s, Stmt::Call { .. })) {
+        let (locals, calls) = name_counts(&action.body);
+        if calls == 0 {
             continue;
         }
         fresh += 1;
@@ -221,82 +222,46 @@ pub fn hygiene(actions: &mut [Action], records: &BTreeSet<String>) {
             map.insert(p.name.clone(), Expr::Ident(renamed.clone(), p.span));
             p.name = renamed;
         }
-        action.body = rename_stmts(&action.body, &map, records, 'b', &mut fresh);
-        fresh += drawn(&action.body);
+        if locals != 0 || !map.is_empty() {
+            action.body = rename_stmts(&action.body, &map, records, 'b', &mut fresh);
+        }
+        fresh += calls;
     }
 }
 
-/// The names LLP 1017 §11's resolver drew for the calls in `body`: one for
-/// each call's parameters, one for each binder of its body, and its own
-/// calls' in turn.
-fn drawn(body: &[Stmt]) -> u32 {
-    fn binders(body: &[Stmt]) -> u32 {
-        let mut count = 0;
-        let mut stack = vec![body];
-        while let Some(stmts) = stack.pop() {
-            for s in stmts {
-                match s {
-                    Stmt::Let { .. } => count += 1,
-                    Stmt::If {
-                        then, otherwise, ..
-                    } => {
-                        if !otherwise.is_empty() {
-                            stack.push(otherwise);
-                        }
-                        if !then.is_empty() {
-                            stack.push(then);
-                        }
-                    }
-                    Stmt::Match { some, none, .. } => {
-                        count += 1;
-                        if !none.is_empty() {
-                            stack.push(none);
-                        }
-                        if !some.1.is_empty() {
-                            stack.push(&some.1);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        count
-    }
-    let mut count = 0;
-    let mut stack = vec![body];
-    while let Some(stmts) = stack.pop() {
-        for s in stmts {
-            match s {
+/// Count the caller's local bindings and the names its calls draw (LLP 1017 §11).
+/// Even a caller with nothing to rename advances the counter for later actions.
+fn name_counts(body: &[Stmt]) -> (u32, u32) {
+    let (mut locals, mut calls) = (0, 0);
+    let mut stack: Vec<(&[Stmt], bool)> = Vec::new();
+    let mut next = Some((body, false));
+    while let Some((block, nested)) = next {
+        for stmt in block {
+            let names = if nested { &mut calls } else { &mut locals };
+            match stmt {
+                Stmt::Let { .. } => *names += 1,
                 Stmt::If {
                     then, otherwise, ..
                 } => {
-                    if !otherwise.is_empty() {
-                        stack.push(otherwise);
-                    }
-                    if !then.is_empty() {
-                        stack.push(then);
-                    }
+                    stack.push((then, nested));
+                    stack.push((otherwise, nested));
                 }
                 Stmt::Match { some, none, .. } => {
-                    if !none.is_empty() {
-                        stack.push(none);
-                    }
-                    if !some.1.is_empty() {
-                        stack.push(&some.1);
-                    }
+                    *names += 1;
+                    stack.push((&some.1, nested));
+                    stack.push((none, nested));
                 }
                 Stmt::Call { args, body, .. } => {
-                    let own = &body[args.len().min(body.len())..];
-                    count += 1 + binders(own);
-                    if !own.is_empty() {
-                        stack.push(own);
-                    }
+                    // One name for the call's parameters. Skip their leading `let`s.
+                    calls += 1;
+                    stack.push((&body[args.len().min(body.len())..], true));
                 }
                 _ => {}
             }
         }
+        next = stack.pop();
     }
-    count
+    (locals, calls)
 }
 
 /// Keep one refusal per place: a cycle met from each action on it is one
@@ -381,10 +346,14 @@ impl<'a> Cx<'a> {
     fn action(&mut self, root: usize) -> Vec<Stmt> {
         let action = &self.actions[root];
         self.root = root;
-        self.path.step_on(&action.name);
         self.size = size(&action.body);
         self.over = false;
-        let body = self.block(&action.body);
+        self.expand_action(&action.name, &action.body)
+    }
+
+    fn expand_action(&mut self, name: &str, body: &[Stmt]) -> Vec<Stmt> {
+        self.path.step_on(name);
+        let body = self.block(body);
         self.path.step_off();
         body
     }
@@ -587,6 +556,9 @@ impl<'a> Cx<'a> {
             return Vec::new();
         }
         self.fresh += 1;
+        if callee.params.is_empty() && name_counts(&callee.body).0 == 0 {
+            return self.expand_action(target, &callee.body);
+        }
         let k = self.fresh;
         let tag = self.tags.0;
         let renamed = |p: &str| format!("{p}@{tag}{k}");
@@ -602,9 +574,7 @@ impl<'a> Cx<'a> {
             self.tags.1,
             &mut self.fresh,
         );
-        self.path.step_on(target);
-        let inner = self.block(&own);
-        self.path.step_off();
+        let inner = self.expand_action(target, &own);
         let mut body: Vec<Stmt> = callee
             .params
             .iter()

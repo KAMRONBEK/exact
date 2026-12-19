@@ -1443,7 +1443,8 @@ package final class Presenter {
         guard key != canvasKey else { return }
         canvasKey = key
         // A root without a background shows the platform's (LLP 1115 D2).
-        let color = first?.color("background_color", .platformBackground(in: root)) ?? .platformBackground(in: root)
+        let ground: UIColor = session?.isGuest == true ? .clear : .platformBackground(in: root) // a guest's page shows through
+        let color = first?.color("background_color", ground) ?? ground
         if viewport.backgroundColor != color { viewport.backgroundColor = color; onCanvasColor?(color) }
     }
     /// An op touched a node (LLP 1014 D4 a): every canvas it is painted

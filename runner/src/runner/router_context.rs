@@ -291,7 +291,7 @@ impl RouterContext {
     /// The launch location, after the visits a reloaded web page's Back returns
     /// to, one per line, oldest first (host/web/wasm/boot.js `launchVisits`; the
     /// JS target's `launch`, host/web-js/router.js). Those that still match are
-    /// beneath it, as `go` to each in turn leaves them, so the browser's Back
+    /// beneath it, as `follow` to each in turn leaves them, so the browser's Back
     /// pops to the visit beneath (#527). A rooted launch and a refused one keep
     /// the location alone.
     pub(super) fn launch(&self, launch: &str) -> Result<Router, RunnerError> {
@@ -486,6 +486,7 @@ impl RouterContext {
         f: Stdlib,
         args: &[Value],
         traversal: Option<&Traversal>,
+        link: bool,
     ) -> Option<Value> {
         let first = args.first()?;
         if f == Stdlib::Fragment {
@@ -612,12 +613,6 @@ impl RouterContext {
             .and_then(|t| {
                 exact_route::traverse(&self.table, &reads.router, t, sanitized.as_deref()?)
             });
-        let answers_traversal = f == Stdlib::Go
-            && traversal.is_some_and(|t| {
-                sanitized
-                    .as_deref()
-                    .is_some_and(|loc| t.answers(&reads.router, loc))
-            });
         let r = reads.router.clone();
         let (after, refusal, traversed) = match (f, traversed) {
             (_, Some((after, traversed))) => (after, None, Some(traversed)),
@@ -628,10 +623,14 @@ impl RouterContext {
             }
             (Stdlib::Back, _) => verb(exact_route::back(&self.table, r)),
             (Stdlib::Select, _) => verb(exact_route::select(&self.table, r, raw_arg?)),
-            (Stdlib::Go, _) if self.web && !answers_traversal => {
-                verb(exact_route::follow(&self.table, r, sanitized.as_deref()?))
+            (Stdlib::Go, _) => {
+                let location = sanitized.as_deref()?;
+                if link && !traversal.is_some_and(|t| t.answers(&r, location)) {
+                    verb(exact_route::follow(&self.table, r, location))
+                } else {
+                    verb(exact_route::go(&self.table, r, location))
+                }
             }
-            (Stdlib::Go, _) => verb(exact_route::go(&self.table, r, sanitized.as_deref()?)),
             _ => return None,
         };
         if let Some(reason) = refusal {

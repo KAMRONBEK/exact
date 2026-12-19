@@ -159,8 +159,9 @@ final class InlineContextIOSTests: XCTestCase {
         node.openContext(gesture)
         XCTAssertEqual(heard, [2])
         let tag = try XCTUnwrap(node.inlineRects(try XCTUnwrap(p.inlineText(10))).first)
-        _ = try XCTUnwrap(p.menus.context.contextMenuInteraction(interaction, configurationForMenuAtLocation: CGPoint(x: tag.midX, y: tag.midY)))
-        _ = p.menus.context.menu(try XCTUnwrap(p.menus.context.open))
+        // UIKit holds the configuration from the press until its menu ends; one it lets go unshown ends its record (`trackConfiguration`)
+        let pressing = try XCTUnwrap(p.menus.context.contextMenuInteraction(interaction, configurationForMenuAtLocation: CGPoint(x: tag.midX, y: tag.midY)))
+        try withExtendedLifetime(pressing) { _ = p.menus.context.menu(try XCTUnwrap(p.menus.context.open)) }
         XCTAssertEqual(heard, [2, 10])
     }
 
@@ -948,8 +949,8 @@ final class InlineContextIOSTests: XCTestCase {
         var sample: [Substring] = []
         p.onClipboard = { _, kind, line in if kind == 10 { sample = line.split(separator: ",", omittingEmptySubsequences: false) } }
         let interaction = try XCTUnwrap(node.interactions.compactMap { $0 as? UIContextMenuInteraction }.first)
-        _ = try XCTUnwrap(p.menus.context.contextMenuInteraction(interaction, configurationForMenuAtLocation: point))
-        _ = p.menus.context.menu(try XCTUnwrap(p.menus.context.open))
+        let pressing = try XCTUnwrap(p.menus.context.contextMenuInteraction(interaction, configurationForMenuAtLocation: point))
+        try withExtendedLifetime(pressing) { _ = p.menus.context.menu(try XCTUnwrap(p.menus.context.open)) }
         XCTAssertEqual(sample.count, 11)
         guard sample.count == 11 else { return }
         XCTAssertEqual(sample[10], "false")

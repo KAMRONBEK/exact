@@ -122,7 +122,7 @@ impl<D: DataSource> Presenter<D> {
                     file_dialog::FileDialog {
                         command: "picker",
                         picker,
-                        types: Vec::new(),
+                        types: file_dialog::accept_types(&input.accept),
                     },
                     input.view,
                     file_dialog::Route::Import,

@@ -73,6 +73,24 @@ enum WireHarness {
         out["systemFrames"] = systemFramesState()
         out["metricKit"] = try metricKitState(fixture, config: config, root: root.appendingPathComponent("metrickit"), payloads: metricKit)
         out["outOfSample"] = try outOfSampleState(fixture, config: config, root: root.appendingPathComponent("sample"))
+        // Foundation randomizes object order and startup iterates a dictionary. Fix key order
+        // and feed a single startup metric so we can compare the actual encoded values byte for byte.
+        func bytes(_ options: [String: Any], at directory: String) throws -> [Data] {
+            let probe = ObserveService(config: options, handoff: handoff, root: root.appendingPathComponent(directory), clientId: service.clientId)
+            for var e in fixture["events"] as! [[String: Any]] {
+                if e["kind"] as? String == "startup" { e["metrics"] = ["timeToInteractive": 0.2] }
+                probe.event(try JSONSerialization.data(withJSONObject: e))
+            }
+            return try probe.queue.sync {
+                try ["metrics", "logs"].map { try JSONSerialization.data(withJSONObject: probe.chunk($0, limit: 200)!.body, options: [.sortedKeys]) }
+            }
+        }
+        var disabled = config
+        disabled["redact"] = false
+        out["sameBytes"] = try bytes(config, at: "absent") == bytes(disabled, at: "off")
+        out["redacted"] = try [false, true].map { protectedFirst in
+            try redactedState(fixture, root: root.appendingPathComponent("reader-\(protectedFirst)"), protectedFirst: protectedFirst)
+        }
         out["buildIds"] = ["0b4c5a1e-3f0d-4c62-9d1a-7e2f8b6c4d10", "0B4C5A1E-3F0D-4C62-9D1A-7E2F8B6C4D10",
                            "0b4c5a1e-3f0d-4c62-0d1a-7e2f8b6c4d10", "local-build"].map(ObserveWire.ingestUUID)
         FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: out))
@@ -205,7 +223,6 @@ enum WireHarness {
         }
     }
 
-    /// wire.json's events from an install outside the sample: only its feedback is sent and acknowledged.
     /// Frames at `getpid` in this process's libsystem_kernel: at the top of a stack, as a caller's
     /// return address, with another build's UUID, and in a binary that is not a system library.
     private static func systemFramesState() -> [String] {
@@ -220,6 +237,66 @@ enum WireHarness {
             .map { $0.replacingOccurrences(of: " + \(offset)", with: " + N") }
     }
 
+    // A protected launch followed by a default reader, and a protected reader with older rows.
+    private static func redactedState(_ fixture: [String: Any], root: URL, protectedFirst: Bool) throws -> [String: Any] {
+        precondition(URLProtocol.registerClass(SampleTransport.self))
+        defer { URLProtocol.unregisterClass(SampleTransport.self) }
+        let first = SampleTransport.sent.count
+        let id = UUID()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        if !protectedFirst {
+            // The prior session predates redaction. Recovering its panic must not
+            // let the next default reader add text or mark the entire session as safe.
+            let old = ObserveStore(directory: root)!
+            old.saveSession("prior", start: Date().timeIntervalSince1970, metadata: ["processId": 4241])
+        }
+        let panic = ["message": "e-330", "location": "raw-stack"]
+        try JSONSerialization.data(withJSONObject: panic).write(to: URL(fileURLWithPath: ObserveCrash.panicPath(directory: root.path, session: "prior")))
+        let pending: [String: Any] = ["session": "prior", "sessionStart": Date().timeIntervalSince1970, "signal": 6, "processId": 4241]
+        try JSONSerialization.data(withJSONObject: pending).write(to: root.appendingPathComponent("exact-observe-pending-prior.json"))
+        func open(_ redact: Bool) -> ObserveService {
+            ObserveService(config: ["projectId": "fixture", "endpoint": "https://sample.example", "redact": redact],
+                           handoff: Data(), root: root, clientId: id)
+        }
+        let writer = open(true)
+        for e in fixture["redaction"] as! [Any] { writer.event(try JSONSerialization.data(withJSONObject: e)) }
+        let recovered = writer.queue.sync {
+            writer.store!.rows("SELECT attributes FROM logs WHERE session = 'prior'", []).compactMap { $0.first as? String }
+        }
+        let other = open(false)
+        let reason = ObserveMetricKit.ObjCReason(name: "EXC_872", type: "e-554", message: "e-554")
+        let frames: [[String: Any]] = [
+            ["binaryName": "raw-stack", "binaryUUID": fixture["clientId"]!, "offsetIntoBinaryTextSegment": 42],
+            ["binaryName": "raw-stack", "binaryUUID": "e-554", "offsetIntoBinaryTextSegment": 99],
+            ["binaryName": "raw-stack", "binaryUUID": fixture["clientId"]!, "offsetIntoBinaryTextSegment": "e-789"],
+        ]
+        func diagnostic(_ service: ObserveService, pid: Int, signal: Int) {
+            let now = Date().timeIntervalSince1970
+            let meta: [String: Any] = ["pid": pid, "signal": signal, "exceptionType": 13, "terminationReason": "e-330", "virtualMemoryRegionInfo": "e-554"]
+            service.ingestDiagnostic(["diagnosticMetaData": meta, "callStackTree": ["callStacks": [["callStackRootFrames": frames]]]],
+                                     objc: reason, begin: now - 5, end: now)
+        }
+        writer.queue.sync { diagnostic(writer, pid: 4242, signal: 30) }
+        let stored = other.queue.sync { () -> [[Any]] in
+            diagnostic(other, pid: 4241, signal: 6)
+            return ["metrics", "logs"].flatMap { table in
+                other.store!.rows("SELECT * FROM \(table)", []).map { $0.compactMap { $0 } }
+            }
+        }
+        if protectedFirst {
+            other.event(try JSONSerialization.data(withJSONObject: ["kind": "app.error", "message": "legacy", "stack": "raw-stack"]))
+            other.event(try JSONSerialization.data(withJSONObject: ["kind": "navigation", "route": "/legacy", "name": "tti", "value": 1]))
+            other.queue.sync {}
+        }
+        for sender in protectedFirst ? [writer, other] : [other, writer] {
+            let done = DispatchSemaphore(value: 0)
+            sender.queue.async { sender.dispatch { done.signal() } }
+            precondition(done.wait(timeout: .now() + 10) == .success)
+        }
+        return ["recovered": recovered, "stored": stored, "requests": SampleTransport.sent.dropFirst(first).map(\.request)]
+    }
+
+    /// Only feedback is sent and acknowledged for an install outside the sample.
     private static func outOfSampleState(_ fixture: [String: Any], config: [String: Any], root: URL) throws -> [String: Any] {
         precondition(URLProtocol.registerClass(SampleTransport.self))
         defer { URLProtocol.unregisterClass(SampleTransport.self) }
@@ -318,8 +395,8 @@ private final class RetryTransport: URLProtocol {
 /// Answers 200 and records each request's path and its log records' event names.
 private final class SampleTransport: URLProtocol {
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var recorded: [(path: String, names: [String])] = []
-    static var sent: [(path: String, names: [String])] {
+    nonisolated(unsafe) private static var recorded: [(path: String, names: [String], request: [String: Any])] = []
+    static var sent: [(path: String, names: [String], request: [String: Any])] {
         lock.lock()
         defer { lock.unlock() }
         return recorded
@@ -347,7 +424,8 @@ private final class SampleTransport: URLProtocol {
                 .flatMap { ($0["value"] as? [String: Any])?["stringValue"] as? String }
         }
         Self.lock.lock()
-        Self.recorded.append((request.url!.lastPathComponent, names))
+        let path = request.url!.lastPathComponent
+        Self.recorded.append((path, names, ["path": path, "url": request.url!.absoluteString, "headers": request.allHTTPHeaderFields ?? [:], "body": json]))
         Self.lock.unlock()
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocolDidFinishLoading(self)

@@ -27,10 +27,12 @@ public enum ObserveLaunch: ExactLaunchPart {
         let info = Bundle.main.infoDictionary ?? [:]
         let app = { (k: String) in context.app[k] ?? info[k] }
         let environment: Any? = config["environment"] ?? ((config["fact.development"] as? Bool ?? false) ? "development" : "production")
+        let redact = config["redact"] as? Bool == true
         ObserveCrash.install(directory: context.crashDirectory, session: session,
                              build: ["appVersion": app("CFBundleShortVersionString"), "appBuildNumber": app("CFBundleVersion"),
-                                     "easBuildId": info["ExactEASBuildID"], "environment": environment].compactMapValues { $0 as? String })
-        context.notePanics(at: ObserveCrash.panicPath(directory: context.crashDirectory, session: session))
+                                     "easBuildId": info["ExactEASBuildID"], "environment": environment].compactMapValues { $0 as? String }, redact: redact)
+        // The panic hook writes the message and source path. The signal handler alone records the abort.
+        if !redact { context.notePanics(at: ObserveCrash.panicPath(directory: context.crashDirectory, session: session)) }
         startDeviceCaches()
         context.subscribe { event in
             // Record the device and network state as of the startup event's time.

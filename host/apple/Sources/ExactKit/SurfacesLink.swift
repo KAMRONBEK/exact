@@ -144,6 +144,8 @@ extension Canvases {
 package protocol Canvas2DCanvases: AnyObject {
     var textEngine: (() -> TextEngine?)? { get set }
     var assetBytes: ((String) -> Data?)? { get set }
+    /// A guest app's canvases, which read no remote image and no `app:/` file (LLP 1217 D3)
+    var sandboxed: Bool { get set }
     var onImage: ((String, CGImage?) -> Void)? { get set }
     var onRelease: ((String) -> Void)? { get set }
     var onHeld: ((UInt32, Bool) -> Void)? { get set }
@@ -280,6 +282,7 @@ final class NoCanvases: Canvases {
 final class NoCanvas2D: Canvas2DCanvases {
     var textEngine: (() -> TextEngine?)?
     var assetBytes: ((String) -> Data?)?
+    var sandboxed = false
     var onImage: ((String, CGImage?) -> Void)?
     var onRelease: ((String) -> Void)?
     var onHeld: ((UInt32, Bool) -> Void)?

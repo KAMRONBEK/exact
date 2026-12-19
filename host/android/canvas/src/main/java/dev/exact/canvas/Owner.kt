@@ -447,6 +447,9 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
      * changes no pixel); also while the activity is stopped, when no stream is made. */
     private fun requests(to: Handler = if (awaitingColdDraw) mainNow else main) {
         Native.requests()?.let { postRequests(it, to) }
+        if (BuildConfig.APP_FUNCTIONS && android.os.Build.VERSION.SDK_INT >= 36) {
+            Native.toolsWithdrawn()?.let { names -> main.post { Tools.withdrawn(names) } }
+        }
     }
 
     private class PendingRequest(val words: IntArray, val module: ModuleSession?) {
@@ -1391,6 +1394,13 @@ internal object Exact {
         return runCatching { JSONObject(reply) }.getOrNull()?.takeIf { it.has("call") }?.getLong("call")
     }
     fun cancelPress(id: Long) { owner?.call { Native.cancelPress(id) } }
+    /** A tool call's request through the `android` door ([Tools]), on exact2's thread and waited for: the runner's
+     * answer, or null with no host. A call is [input], as a press is: what its commit changed is published. */
+    fun tool(request: String, input: Boolean = false): String? {
+        val o = owner ?: return null
+        if (input) o.input()
+        return o.sync { Native.tool(request) }
+    }
     /** Whether press [id] still runs: asked on exact2's thread and waited for. */
     fun pressLive(id: Long): Boolean = owner?.sync(publish = false) { Native.pressLive(id) } ?: false
     /** A line for the session's journal, on exact2's thread, in order with what the extensions tell ([changed]). */

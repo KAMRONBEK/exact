@@ -42,8 +42,8 @@ fn target_os(triple: &str) -> &'static str {
         "ios"
     } else if triple.contains("-apple-tvos") {
         "tvos"
-    } else if triple.ends_with("-android") {
-        // Before Linux: an Android triple names `linux` too.
+    } else if triple.ends_with("-android") || triple.ends_with("-androideabi") {
+        // Before Linux: an Android triple names `linux` too. armv7's ends in `-androideabi`.
         "android"
     } else if triple.contains("-linux-") {
         "linux"
@@ -65,6 +65,7 @@ fn every_pinned_bundle_target_links_the_engine() {
         targets.iter().any(|t| target_os(t) == "android"),
         "{targets:?}"
     );
+    assert_eq!(target_os("armv7-linux-androideabi"), "android");
     let missing: Vec<_> = targets
         .iter()
         .filter(|t| !ENGINE_OS.contains(&target_os(t)))

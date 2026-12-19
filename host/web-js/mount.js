@@ -54,6 +54,8 @@ import { Leave, exiting } from './pieces.js';
 import { Resources } from './resources.js';
 import { conforms } from './shape.js';
 export const TASK_REGIONS = true;
+// Every region marks removals for focus and presence. Only shared.js reads the pending change.
+export const SHARED = true;
 const DOCUMENTS = true, LISTS = true;
 // `Booting`: while the boot builds the view (`mount`); `start`: the page's time when it mounted, from which its wall
 // clock runs, null before then. It may be 0 or less: a paused test clock can read 0 at the mount, and an adopted
@@ -322,7 +324,7 @@ function armRegion(p, subject, a0, a1, matched, sh) {
       Hooks.virtualRowChanged?.(b.parentNode);
       currentScope();
     });
-  }).$r = () => ({ a, b, arm, s, matched, bound, a0, a1, subject, ready, sh });
+  }).$r = SHARED ? () => ({ a, b, arm, s, matched, bound, a0, a1, subject, ready, sh }) : true;
 }
 /** `when`: arm 0 while the subject holds, else arm 1 (or nothing). */
 export function when(p, subject, a0, a1, sh) { armRegion(p, subject, a0, a1, false, sh); }
@@ -613,7 +615,7 @@ export function each(p, list, key, row, pure, _region, sh, sync) {
       if (b) Hooks.virtualRowChanged?.(parent);
       if (DOCUMENTS) b ??= mark(p, marked ? '/e' : undefined);
     });
-  }).$r = () => ({ a, b, rows, order, pure, list, key, prepared: prepared !== prepare ? prepared : null, sh, lazy: !!waiting?.size }); // for shared.js
+  }).$r = SHARED ? () => ({ a, b, rows, order, pure, list, key, prepared: prepared !== prepare ? prepared : null, sh, lazy: !!waiting?.size }) : true;
 }
 // Adoption in slices (LLP 1048.001 D5): single-element keyed rows, marked
 // `when`/`match` arms, and compiler-marked single-element subtrees (`sl`) adopt

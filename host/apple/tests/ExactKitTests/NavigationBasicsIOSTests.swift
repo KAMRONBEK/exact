@@ -1378,7 +1378,7 @@ final class NavigationBasicsIOSTests: XCTestCase {
         until("back on Detail, the bar shows") { settled() && nav.viewControllers.count == 2 && barShows(tabs) }
         kept(false, "Detail")
         session.presenter.navigationHost.setAppDelegate(nav, nil)
-        // A route that shows the tablist pushed over Chat, which hides it: hidden still, as Chat is under it.
+        // A floating tab bar follows Detail. UIKit keeps a bottom bar hidden over Chat.
         nav.popToRootViewController(animated: true)
         until("back at Home") { settled() && nav.viewControllers.count == 1 && barShows(tabs) }
         spin(0.3)
@@ -1388,11 +1388,20 @@ final class NavigationBasicsIOSTests: XCTestCase {
         try tapNode(session, "chat-detail")
         until("Detail over Chat") { settled() && nav.viewControllers.count == 3 }
         spin(0.4)
-        XCTAssertFalse(barShows(tabs), "Chat under Detail keeps the bar hidden")
-        kept(true, "Detail over Chat")
+        var floating = false
+        if #available(iOS 18.0, *) {
+            floating = tabs.traitCollection.userInterfaceIdiom == .pad && tabs.traitCollection.horizontalSizeClass == .regular
+            let hatch = UIViewController()
+            hatch.hidesBottomBarWhenPushed = true
+            let stack = [nav.viewControllers[0], hatch, nav.viewControllers[2]]
+            XCTAssertEqual(session.presenter.navigationHost.stackHidesTabBar(nav, through: stack), true)
+        }
+        XCTAssertTrue(nav.viewControllers[1].hidesBottomBarWhenPushed, "Chat keeps its flag for the pop")
+        XCTAssertEqual(barShows(tabs), floating, "Detail over Chat")
+        kept(!floating, "Detail over Chat")
         try tapNode(session, "compose-detail") // a batch: the stack at rest is followed again
         spin(0.4)
-        XCTAssertFalse(barShows(tabs), "and after an ordinary update")
+        XCTAssertEqual(barShows(tabs), floating, "and after an ordinary update")
         nav.popViewController(animated: true)
         until("back on Chat, hidden") { settled() && nav.viewControllers.count == 2 && !barShows(tabs) }
         nav.popViewController(animated: true)

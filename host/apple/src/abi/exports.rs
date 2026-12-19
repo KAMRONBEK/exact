@@ -71,15 +71,15 @@ macro_rules! host {
         $crate::local_network_exports!();
         $crate::woff2_exports!();
         thread_local! {
-            static EXACT_RUNTIMES: ::std::cell::RefCell<$crate::abi::Registry<$data>> = ::std::cell::RefCell::new($crate::abi::Registry::default());
+            static EXACT_RUNTIMES: ::std::cell::RefCell<$crate::abi::Registry<$crate::HostedSource<$data>>> = ::std::cell::RefCell::new($crate::abi::Registry::default());
         }
         /// What every boot links, made from the entry's set in a `const` so
         /// the linker sees nothing else (LLP 1047.001 D3).
-        const EXACT_LINKS: $crate::link::Links<$data> = $crate::link::Links::of($linked);
+        const EXACT_LINKS: $crate::link::Links<$crate::HostedSource<$data>> = $crate::link::Links::of($linked);
         /// First statement of main; a prewarmed process reads and sends nothing.
         #[no_mangle]
         pub extern "C" fn exact_preloads_begin(prewarm: u32) {
-            if EXACT_LINKS.io.is_some() { $crate::launch_preloads::begin_plan(prewarm != 0, $plan, $new); }
+            if EXACT_LINKS.io.is_some() { $crate::launch_preloads::begin_plan(prewarm != 0, $plan, || $crate::HostedSource::App(($new)())); }
         }
         /// The app delegate initializer, including after prewarming.
         /// `read_store`: `0` leaves the store to the boot, `1` reads the store
@@ -93,14 +93,14 @@ macro_rules! host {
                     $crate::launch_preloads::discard_store_early();
                     return;
                 }
-                $crate::launch_preloads::launched_plan($plan, $new);
-                if read_store != 0 { $crate::launch_preloads::read_store_early(io.endow, $new); }
+                $crate::launch_preloads::launched_plan($plan, || $crate::HostedSource::App(($new)()));
+                if read_store != 0 { $crate::launch_preloads::read_store_early(io.endow, || $crate::HostedSource::App(($new)())); }
             }
         }
         /// A foreground launch known to have been opened by a person.
         #[no_mangle]
         pub extern "C" fn exact_preloads_opened() {
-            if EXACT_LINKS.io.is_some() { $crate::launch_preloads::opened_plan($plan, $new); }
+            if EXACT_LINKS.io.is_some() { $crate::launch_preloads::opened_plan($plan, || $crate::HostedSource::App(($new)())); }
         }
         /// Number of definitions in the launch marks.
         #[no_mangle]
@@ -469,7 +469,7 @@ macro_rules! host {
                 if let Some(refusal) = b.refuse_analysis() { return refusal; }
                 b.set_delivery($delivery);
                 b.set_asset_root(assets);
-                b.boot_selected($plan, $new, hooks, width, height)
+                b.boot_selected($plan, || $crate::HostedSource::App(($new)()), hooks, width, height)
             }, |n| n)
         }
 
@@ -513,8 +513,15 @@ macro_rules! host {
                 if let Some(refusal) = b.refuse_analysis() { return refusal; }
                 b.set_delivery($delivery);
                 b.set_asset_root(assets);
-                b.boot_plan(len, ($new)(), hooks, width, height)
+                b.boot_plan(len, $crate::HostedSource::App(($new)()), hooks, width, height)
             }, |n| n)
+        }
+
+        /// Boot a guest app (an app a page hosts) from the input buffer: its plan, its module receipt and its
+        /// bytecode, the last two empty for a Contract app; no store or I/O. Returns the first batch's length.
+        #[no_mangle]
+        pub extern "C" fn exact_boot_guest(rt: u32, plan_len: usize, receipt_len: usize, logic_len: usize, width: f32, height: f32) -> u32 {
+            $crate::abi::with_runtime(&EXACT_RUNTIMES, rt, false, |b, hooks| b.boot_guest([plan_len, receipt_len, logic_len], hooks, width, height), |n| n)
         }
 
         /// Snapshot bytes, kind, and optional props and configuration JSON, concatenated in the input buffer.
@@ -527,7 +534,7 @@ macro_rules! host {
                 if let Some(refusal) = b.refuse_analysis() { return refusal; }
                 b.set_delivery($delivery);
                 b.set_asset_root(assets);
-                b.boot_entry(plan, kind, props, configuration, ($new)(), hooks, width, height)
+                b.boot_entry(plan, kind, props, configuration, $crate::HostedSource::App(($new)()), hooks, width, height)
             }, |n| n)
         }
         /// Refresh the entry's declared source; returns a JSON timeline or an error.
@@ -548,7 +555,7 @@ macro_rules! host {
         #[no_mangle]
         pub extern "C" fn exact_refresh_entry(rt: u32, now: f64, configuration: usize) -> u32 {
             $crate::abi::with_runtime(&EXACT_RUNTIMES, rt, false, |b, _| {
-                b.refresh_entry(($new)(), now, configuration)
+                b.refresh_entry($crate::HostedSource::App(($new)()), now, configuration)
             }, |n| n)
         }
 
@@ -565,7 +572,7 @@ macro_rules! host {
                 let delivery: ::std::option::Option<&'static $crate::delivery::Hooks> = $delivery;
                 let facts = delivery.and_then(|h| (h.candidate_delivery)(token, $compat));
                 if token != 0 && facts.is_none() { return b.refuse_preparation("unknown composition generation"); }
-                b.prepare_plan_with_delivery(len, ($new)(), hooks, width, height, facts)
+                b.prepare_plan_with_delivery(len, $crate::HostedSource::App(($new)()), hooks, width, height, facts)
             }, |n| n)
         }
 
@@ -601,7 +608,7 @@ macro_rules! host {
                 let delivery: ::std::option::Option<&'static $crate::delivery::Hooks> = $delivery;
                 let facts = delivery.and_then(|h| (h.candidate_delivery)(token, $compat));
                 if token != 0 && facts.is_none() { return b.refuse_preparation("unknown composition generation"); }
-                b.prepare_module_with_delivery([plan, receipt, module], ($new)(), hooks, width, height, facts, let_go != 0)
+                b.prepare_module_with_delivery([plan, receipt, module], $crate::HostedSource::App(($new)()), hooks, width, height, facts, let_go != 0)
             }, |n| n)
         }
 
@@ -1155,14 +1162,6 @@ macro_rules! host {
                 unsafe { std::slice::from_raw_parts(rect, count as usize) }
             };
             $crate::abi::with_runtime(&EXACT_RUNTIMES, rt, false, |b, _| b.titlebar_area(rect), |n| n)
-        }
-
-        /// The window's size, which every viewport unit resolves
-        /// against everywhere, or none (a nonpositive size), LLP 1075.003
-        /// §9.11; returns the batch's length.
-        #[no_mangle]
-        pub extern "C" fn exact_screen(rt: u32, width: f32, height: f32) -> u32 {
-            $crate::abi::with_runtime(&EXACT_RUNTIMES, rt, false, |b, _| b.screen(width, height), |n| n)
         }
 
         /// What changed of the view at once, from the input buffer

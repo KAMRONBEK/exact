@@ -1,7 +1,5 @@
-// On the web a link adds a history entry, as a browser's does, also to a page the app holds beneath: `go` outside a
-// traversal follows (`follow_`) without popping, while Back and Forward restore their entry's visit by id (LLP 1038 D7,
-// LLP 1115.000 D4.3) and `back(nav)` still pops. The top's own location takes a new fragment in place, and another
-// tab's top is selected.
+// Browser links without an app handler add entries even for earlier URLs. An authored `go` returns to the
+// nearest visit, while Back and Forward restore the entry's visit by id (LLP 1038 D7, LLP 1115.000 D4.3).
 import { expect, test } from 'bun:test';
 import { resolve } from 'node:path';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
@@ -16,12 +14,12 @@ const SOURCE = `routes nav
   tab more "/more"
 
 component Links
-  action follow(url: string)
-    nav = go(nav, url)
+  action returnHome
+    nav = go(nav, path("home"))
   action pop
     nav = back(nav)
   view
-    main navigationKey=\`\${top(nav).id}\` navigationBack="back" navigate=follow width="100%" height="100%"
+    main navigationKey=\`\${top(nav).id}\` navigationBack="back" width="100%" height="100%"
       text nav.tab testId="tab"
       text \`\${depth(nav)}\` testId="depth"
       for e in stack(nav) key=e.id
@@ -37,6 +35,7 @@ component Links
           column height=1200
           text "Notes" id="notes"
       button "Pop" position="fixed" top=0 right=0 press=pop testId="pop"
+      button "Home" press=returnHome testId="go-home"
 `;
 
 const NAME_KEYED_SOURCE = `routes nav
@@ -47,15 +46,13 @@ const NAME_KEYED_SOURCE = `routes nav
 component NameKeyed
   state showLocal = false
   state lastBack = -1
-  action follow(url: string)
-    nav = go(nav, url)
   action popFrom(id: number)
     lastBack = id
     nav = back(nav)
   action toggleLocal
     showLocal = not showLocal
   view
-    main navigationKey=(showLocal ? "local" : top(nav).name) navigationBack="back" navigate=follow testId="nav-root" width="100%" height="100%"
+    main navigationKey=(showLocal ? "local" : top(nav).name) navigationBack="back" testId="nav-root" width="100%" height="100%"
       text \`\${depth(nav)}\` testId="depth"
       text \`\${lastBack}\` testId="last-back"
       for e in stack(nav) key=e.id
@@ -222,7 +219,7 @@ async function runReloadJumpCheck(dist, base) {
   }
 }
 
-test('a link to a page beneath adds an entry, and Back, Forward and app back step through every one', () => renderedPages(SOURCE, async (_, __, dist) => {
+test('go returns to the earlier visit while browser links keep each visit for Back and Forward', () => renderedPages(SOURCE, async (_, __, dist) => {
   const server = serveDist(dist);
   try {
     for (const engine of await drivable(['chromium', 'webkit'])) {
@@ -247,8 +244,26 @@ test('a link to a page beneath adds an entry, and Back, Forward and app back ste
           await page.waitForFunction(w => location.pathname + location.hash === w, want, { timeout: 5000 });
         };
 
-        await page.goto(new URL('/', server.url).href);
+        // Back from the original home entry must leave the app.
+        const before = new URL('/robots.txt', server.url).href;
+        await page.goto(before);
+        await page.goto(server.url.href);
         await page.waitForFunction(() => globalThis.exact?.ready === true, null, { timeout: 10000 });
+        const home = await at(), initial = await page.evaluate(() => history.length);
+        for (let round = 1; round <= 10; round++) {
+          await clickLink('/learn', '/learn');
+          await clickLink('/learn/a', '/learn/a');
+          await page.getByTestId('go-home').evaluate(button => button.click());
+          await page.waitForFunction(() => location.pathname === '/');
+          expect([engine, round, await at(), await page.locator('[data-testid^="route-"]').count()])
+            .toEqual([engine, round, home, 1]);
+        }
+        expect(await page.evaluate(() => history.length)).toBe(initial + 2);
+        await page.goBack();
+        expect(page.url()).toBe(before);
+
+        await page.goto(server.url.href);
+        await page.waitForFunction(() => globalThis.exact?.ready === true);
         const ids = [(await at())[3]];
 
         // Docs-site sequence: Home -> Learn -> page A -> page B -> Learn tab

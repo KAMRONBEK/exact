@@ -261,6 +261,37 @@ fn shortcuts_are_the_last_list_and_a_pin_is_requested() {
     );
 }
 
+#[test]
+fn only_shortcuts_that_open_a_route_reach_the_windows_package() {
+    let (app, mut r) = boot("windows-shortcuts");
+    let bound = contract::native::bound(&app.0, &["quick-actions"], "windows").unwrap();
+    assert_eq!(bound.len(), 1);
+    r.set_module_target("windows");
+    let (send, received) = std::sync::mpsc::channel();
+    r.native_slot().host(Some(std::sync::Arc::new(
+        move |body: Vec<u8>, reply: exact_runner::Reply| {
+            let call: Json = serde_json::from_slice(&body).unwrap();
+            if call["send"].is_string() {
+                send.send(call).unwrap();
+            }
+            reply.send(exact_runner::Outcome::Response(exact_runner::Response {
+                status: 200,
+                headers: vec![],
+                body: b"{}".to_vec(),
+            }));
+        },
+    )));
+    r.bind_extensions(&[&bound[0].extension], &[]);
+    act(&mut r, "shortcut", vec![s("/book/1")]);
+    act(&mut r, "shortcut", vec![s("/elsewhere")]);
+    act(&mut r, "clear", vec![]);
+    let calls: Vec<_> = received.try_iter().collect();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert_eq!(calls[0]["args"]["shortcuts"][0]["url"], "/book/1");
+    assert_eq!(calls[1]["send"], "clearAppShortcuts");
+    assert!(logs(&r).contains("matches none of the routes"));
+}
+
 /// Where the platform has no shortcut list (`web`, `linux`, `tvos`, `terminal`),
 /// `setAppShortcuts` and `clearAppShortcuts` do nothing, leave shortcuts empty,
 /// note the absence once per send in the journal, and never log a refusal

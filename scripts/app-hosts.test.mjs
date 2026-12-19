@@ -504,6 +504,7 @@ test.skipIf(process.platform === 'win32')('TypeScript Android builds require a t
     for (const [abis, bundle] of [['x86_64', '/intel-bundle'], ['x86_64'], ['arm64-v8a,x86_64']]) {
       const r = spawnSync(process.execPath, [resolve(import.meta.dir, 'agent-android.mjs'), 'build', 'shelf', '--apk', '--abis', abis], {
         encoding: 'utf8', env: { ...process.env, PATH: `${dir}/bin:${process.env.PATH}`, JAVA_HOME: dir, ANDROID_NDK_HOME: dir, CARGO_HOME: resolve(dir, 'cargo'),
+          EXACT_HERMES_ANDROID_CACHE: resolve(dir, 'cache'),
           HERMES_LEAN_SYS_DIR_aarch64_linux_android: '/arm-bundle', HERMES_LEAN_SYS_DIR_x86_64_linux_android: bundle },
       });
       expect(r.status).toBe(1);

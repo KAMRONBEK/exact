@@ -3,29 +3,7 @@ use super::*;
 #[cfg(unix)]
 #[test]
 fn failed_store_writes_retry_on_commits_without_writes() {
-    const CHILD: &str = "EXACT_LINUX_STORE_RETRY_TEST";
-    if std::env::var_os(CHILD).is_none() {
-        let root = std::env::temp_dir().join(format!("exact-painted-retry-{}", std::process::id()));
-        std::fs::create_dir_all(&root).unwrap();
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "host::tests::failed_store_writes_retry_on_commits_without_writes",
-            ])
-            .env(CHILD, "1")
-            .env("HOME", &root)
-            .env("XDG_DATA_HOME", &root)
-            .env_remove("EXACT_AGENT")
-            .env_remove("EXACT_STORE")
-            .output()
-            .unwrap();
-        std::fs::remove_dir_all(root).unwrap();
-        assert!(
-            output.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
+    if !crate::own_process() {
         return;
     }
     struct Data;

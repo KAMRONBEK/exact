@@ -71,13 +71,15 @@ extension NodeView {
         // for the pre-shift window (and `deferPostSync` can push that fill to
         // the next display frame).
         queueScrollEvent()
+        // Record the move before a synchronous fill can report the clip's origin as a layout change.
+        scrollEndMoved()
         presenter?.collectionScrolled(id)
         presenter?.transformGeometry.changed(); presenter?.tipsScrolled()
         presenter?.videoVisibility?.changed()
         // The list window and the text bands follow the scroll; they are not
         // part of it (`Presenter.scrolled`).
         presenter?.scrolled(id: id)
-        repaintThrough(); scrollEndMoved()
+        repaintThrough()
     }
 
     private func queueScrollEvent() {

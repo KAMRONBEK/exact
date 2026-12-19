@@ -160,6 +160,9 @@ final class Canvas2DHost: Canvas2DEnv {
     var textEngine: (() -> TextEngine?)?
     /// An app asset's bytes.
     var assetBytes: ((String) -> Data?)?
+    /// A guest app's canvas, which reads no remote image and no `app:/` file: a guest reaches nothing
+    /// outside itself but through its page's capabilities (LLP 1217 D3)
+    var sandboxed = false
     /// A handle decoded (its image) or not (nil): the session tells the runtime.
     var onImage: ((String, CGImage?) -> Void)?
     /// A decoded handle let go: the session tells the runtime, whose next
@@ -203,6 +206,12 @@ final class Canvas2DHost: Canvas2DEnv {
     func load(_ srcs: [String]) {
         for src in srcs {
             let appFile = src.hasPrefix("app:/")
+            // A guest's canvas reads no remote image and no `app:/` file, nor asks whether one exists
+            if sandboxed, appFile || URL(string: src).map({ $0.scheme == "http" || $0.scheme == "https" }) == true {
+                guard loading[src] == nil, failed.insert(src).inserted else { continue }
+                DispatchQueue.main.async { [weak self] in self?.onImage?(src, nil) }
+                continue
+            }
             let currentStamp = appFile ? AppFiles.stamp(src) : nil
             if appFile, images[src] != nil || failed.contains(src),
                appStamps[src] != currentStamp {

@@ -131,7 +131,7 @@ extension ExactSession {
     /// session already booted is not navigated: a restart (the dev menu's)
     /// boots again at the launch location the bridge keeps.
     func openStartLocation() {
-        if !booted, launchLocation == nil, let start = Self.startLocation {
+        if !isGuest, !booted, launchLocation == nil, let start = Self.startLocation {
             runtime.start(Self.incoming(start))
             openedAt = .start
         }

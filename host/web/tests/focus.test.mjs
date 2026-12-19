@@ -690,7 +690,7 @@ ${combobox.replace('      else if k == "Escape"\n', `      else if k == "Escape"
 // unprojected toolbarPlacement having no built-in arrow keys.
 webGuideTest('hand-painted toolbar example keeps one Tab stop on web and android, isolates instances, mirrors RTL, and keeps tvos stops', async () => {
   const guide = readTextFile(resolve(ROOT, 'docs/contract-for-agents.md'), 'utf8');
-  const toolbar = guide.match(/#### A hand-painted group[\s\S]*?```contract\n([\s\S]*?)\n```/)?.[1];
+  const toolbar = guide.match(/^#+ A hand-painted group\n[\s\S]*?```contract\n([\s\S]*?)\n```/m)?.[1];
   expect(toolbar, 'hand-painted group Toolbar contract block').toBeTruthy();
   const app = `component Host
   action rtl

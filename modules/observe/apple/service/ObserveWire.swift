@@ -123,8 +123,10 @@ enum ObserveWire {
             var record: [String: Any] = [
                 "timeUnixNano": nanos(time), "observedTimeUnixNano": nanos(time),
                 "severityNumber": severities[severity] ?? 9, "severityText": severity.uppercased(),
-                "body": ["stringValue": r[5] as? String ?? ""], "attributes": attrs,
+                "attributes": attrs,
             ]
+            let protected = name == "native.exception" ? ObserveRules.redactCrash(sessions[session]) : sessions[session]?["redaction"] as? Int == 1
+            if !protected { record["body"] = ["stringValue": r[5] as? String ?? ""] }
             if dropped > 0 { record["droppedAttributesCount"] = dropped }
             bySession[session, default: []].append(record)
         }

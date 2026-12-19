@@ -49,6 +49,13 @@ pub trait Routing {
         args: &[Value],
         traversal: Option<&exact_route::Traversal>,
     ) -> Option<Value>;
+    /// A browser link with no app handler keeps earlier visits (LLP 1115.000 D4.3).
+    fn follow(
+        &self,
+        plan: &Plan,
+        args: &[Value],
+        traversal: Option<&exact_route::Traversal>,
+    ) -> Option<Value>;
     /// Journal a refused intent once per commit.
     fn refuse(&self, intent: &str, message: &str);
     /// The router value a boot starts from: the carried router when the
@@ -172,9 +179,6 @@ pub trait Routing {
     fn traversed(&self, value: &Value) -> Option<exact_route::Traversed>;
     /// A refused commit's navigation goes with it.
     fn forget_activation(&self);
-    /// Whether this runner boots on a web host (`BootPlatform::host`), where
-    /// ordinary `go` follows without popping to a visit beneath (LLP 1115.000 D4.3).
-    fn set_web(&mut self, web: bool);
 }
 
 /// The plan's router, if it declares one (LLP 1038 D2): what a host that
@@ -262,7 +266,6 @@ pub struct RouterContext {
     /// Earlier browser entries replayed by the initial launch, published once
     /// on the boot [`RouterChange`] and cleared on commit (LLP 1038 D7).
     pub(super) launched: RefCell<Vec<Option<LaunchedEntry>>>,
-    pub(super) web: bool,
 }
 
 /// One router value, validated, and what has been read of it.
@@ -352,7 +355,6 @@ impl RouterContext {
             claims: RefCell::new(crate::time::launch_claims()),
             rooted: crate::time::launch_rooted(),
             launched: RefCell::new(Vec::new()),
-            web: false,
         }))
     }
 
@@ -617,7 +619,16 @@ impl Routing for RouterContext {
         args: &[Value],
         traversal: Option<&exact_route::Traversal>,
     ) -> Option<Value> {
-        self.call_verb(plan, f, args, traversal)
+        self.call_verb(plan, f, args, traversal, false)
+    }
+
+    fn follow(
+        &self,
+        plan: &Plan,
+        args: &[Value],
+        traversal: Option<&exact_route::Traversal>,
+    ) -> Option<Value> {
+        self.call_verb(plan, Stdlib::Go, args, traversal, true)
     }
 
     fn refuse(&self, intent: &str, message: &str) {
@@ -987,10 +998,6 @@ impl Routing for RouterContext {
         self.traversals.borrow_mut().clear();
     }
 
-    fn set_web(&mut self, web: bool) {
-        self.web = web;
-    }
-
     fn take_refusals(&self) -> Vec<String> {
         std::mem::take(&mut *self.refusals.borrow_mut())
     }
@@ -1321,16 +1328,12 @@ impl<D: DataSource> Runner<D> {
     /// The platform's own navigation to `location` under a navigation root
     /// with no `navigate` handler, such as a same-origin link to a declared
     /// route (LLP 1115.000 D4.3). Native Forward uses [`Runner::host_forward`].
-    /// It is the router's `go`, written as one commit, as the app's
-    /// `nav = go(nav, location)` would be — journaled as `host go`, refused
-    /// like any commit. `None` (nothing done) without a router, or when
-    /// `go` leaves the router as it is: no route matches `location`, or it
-    /// is already the selected top. With the web's Back or Forward it
-    /// answers (`traversal`), a `go` to the entry's location returns to the
-    /// visit the entry holds, or makes it again where the entry recorded it
-    /// (LLP 1038 §3, a traversal's `go`), and its change carries the receipt
-    /// the history settles the traversal by; it commits a return to the
-    /// visit already shown too, for that receipt.
+    /// A browser link adds a visit even for a URL beneath the top. Native
+    /// navigation uses `go`. Both run as one commit journaled as `host go`.
+    /// Returns `None` without a router or when navigation leaves the router
+    /// unchanged. Back and Forward restore the entry's visit or recreate
+    /// it where the entry recorded it (LLP 1038 §3). Even a return to the
+    /// current visit commits so history gets the traversal receipt.
     pub fn host_go(
         &mut self,
         location: &str,
@@ -1353,20 +1356,19 @@ impl<D: DataSource> Runner<D> {
         let Some(router) = context.read(&current) else {
             return Ok(None);
         };
-        let next = context
-            .call(
-                &self.plan,
-                Stdlib::Go,
-                &[current.clone(), Value::str(location)],
-                traversal,
-            )
-            .filter(|next| {
-                context.read(next).is_some_and(|r| r != router)
-                    || context.activated()
-                    || context.traversed(next).is_some()
-                    // Forward must commit even when only its history changes.
-                    || (forward && !crate::compare::same(&current, next))
-            });
+        let args = [current.clone(), Value::str(location)];
+        let next = if self.platform.host == crate::page::Platform::Web {
+            context.follow(&self.plan, &args, traversal)
+        } else {
+            context.call(&self.plan, Stdlib::Go, &args, traversal)
+        };
+        let next = next.filter(|next| {
+            context.read(next).is_some_and(|r| r != router)
+                || context.activated()
+                || context.traversed(next).is_some()
+                // Forward must commit even when only its history changes.
+                || (forward && !crate::compare::same(&current, next))
+        });
         self.log_router_refusals();
         match next {
             Some(next) => self.host_commit(slot, next, "host go"),

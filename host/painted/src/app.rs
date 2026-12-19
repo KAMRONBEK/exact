@@ -1137,6 +1137,7 @@ pub fn run_headless<D: DataSource + Default>(
     config: &mut Config,
     started: Instant,
     clipboard: Option<Box<dyn crate::presenter::clipboard::Clipboard>>,
+    keep_running: bool,
 ) -> i32 {
     let t_boot = Instant::now();
     let size = config.size;
@@ -1147,6 +1148,7 @@ pub fn run_headless<D: DataSource + Default>(
             return 1;
         }
     };
+    p.headless_keep_running = config.agent && keep_running;
     if let Some(clipboard) = clipboard {
         p.set_clipboard(clipboard);
     }

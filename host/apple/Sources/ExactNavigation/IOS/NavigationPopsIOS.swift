@@ -62,9 +62,9 @@ extension NavigationHost {
         return route.held && !route.inStack && stacks[ObjectIdentifier(last)] != nil
     }
 
-    /// Whether `route` is in flight from a pop UIKit committed: any but a
-    /// swipe still under way, which commits only at its end, and a route UIKit
-    /// took out with its tab's root, to move the tab.
+    /// A stack snapshot alone cannot distinguish a committed swipe from one
+    /// UIKit can still cancel. The zoom callback supplies its committed source
+    /// directly. Moving a route with its tab's root also takes it out of the stack.
     private func committed(_ route: RouteController) -> Bool {
         inFlight(route) && popCoordinator(of: route)?.initiallyInteractive != true && !leftWithRoot(route)
     }
@@ -89,9 +89,8 @@ extension NavigationHost {
     /// the app pushed meanwhile, or on a tab the router has left and UIKit
     /// does not select) is not followed, and the router's stack is written
     /// back.
-    /// While UIKit moves a split, the pops are recorded instead, and the pass
-    /// after the move follows them in order, each record on its own
-    /// (`recorded`, LLP 1127 D23).
+    /// `recorded` names the routes known to have popped, either at a zoom's
+    /// interaction change or in the ordered replay after a split moves (LLP 1127 D23).
     @discardableResult
     func followPops(recorded: [RouteController]? = nil, withDetail: Bool = false) -> Bool {
         guard !syncing else { return false }
@@ -329,8 +328,19 @@ extension NavigationHost {
         stackWrites[id] = (routes, token)
         nav.setViewControllers(routes, animated: animated)
         let transition = nav.transitionCoordinator.flatMap { $0 === running ? nil : $0 }
-        let ends = transition?.animate(alongsideTransition: nil) { [weak self] _ in
+        let ends = transition?.animate(alongsideTransition: nil) { [weak self, weak presenter = livePresenter, weak nav] _ in
             if self?.stackWrites[id]?.token == token { self?.stackWrites[id] = nil }
+            #if os(iOS)
+            guard let self, presenter != nil, let nav else { return }
+            if !self.syncing {
+                self.reconcileBackHistory(in: nav, settling: true)
+            } else {
+                DispatchQueue.main.async { [weak self, weak presenter = self.livePresenter, weak nav] in
+                    guard let self, presenter != nil, let nav else { return }
+                    self.reconcileBackHistory(in: nav)
+                }
+            }
+            #endif
         } ?? false
         if !ends { stackWrites[id] = (running != nil && nav.transitionCoordinator === running) ? prior : nil }
         let held = nav.viewControllers
@@ -341,6 +351,13 @@ extension NavigationHost {
             if transition == nil {
                 for gone in before where !routes.contains(where: { $0 === gone }) {
                     if let view = gone.viewIfLoaded { presenter.flightHost.dropHolds(leaving: view) }
+                }
+                if !animated { reconcileBackHistory(in: nav) }
+            }
+            if !ends, animated || transition != nil {
+                DispatchQueue.main.async { [weak self, weak presenter = livePresenter, weak nav] in
+                    guard let self, presenter != nil, let nav else { return }
+                    self.reconcileBackHistory(in: nav)
                 }
             }
             finishCoveredSearchDetaches(in: routes, nav: nav, transition: transition)

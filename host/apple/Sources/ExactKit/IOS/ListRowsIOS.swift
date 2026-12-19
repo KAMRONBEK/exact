@@ -868,7 +868,7 @@ extension Presenter {
                 }
             // Each op kind is named so a new one does not compile until placed.
             case .roots, .renew, .roles, .command, .hold, .region, .router, .title, .language,
-                 .activity, .auth, .presence, .shareAck, .heightDrag, .transformDrag, .retireMotion,
+                 .activity, .auth, .presence, .shareAck, .guestCall, .heightDrag, .transformDrag, .retireMotion,
                  .reorder, .exit, .flight, .land, .sticky, .sound, .midi:
                 nav = false; menu = false
             }

@@ -50,7 +50,7 @@ function check(actual, platform) {
 
 test("the web service sends wire.json's bodies", async () => {
   const storage = new Map([['expo.eas-client-id', fixture.clientId]]);
-  const sent = {};
+  const sent = {}, bytes = [];
   const names = ['localStorage', 'navigator', 'setTimeout', 'fetch'];
   const saved = Object.fromEntries(names.map(n => [n, Object.getOwnPropertyDescriptor(globalThis, n)]));
   const randomUUID = crypto.randomUUID;
@@ -58,15 +58,18 @@ test("the web service sends wire.json's bodies", async () => {
     localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, String(v)) },
     navigator: { platform: 'MacIntel', language: 'en-US', onLine: true, connection: { type: 'wifi' } },
     setTimeout: () => 0,
-    fetch: async (url, init) => { sent[url.split('/').pop()] = JSON.parse(init.body); return new Response(null, { status: 200 }); },
+    fetch: async (url, init) => { bytes.push(init.body); sent[url.split('/').pop()] = JSON.parse(init.body); return new Response(null, { status: 200 }); },
   });
   crypto.randomUUID = () => fixture.session;
   try {
     const { start } = await import('../web/service.js');
-    const service = start({ 'app.CFBundleIdentifier': fixture.app.id, 'app.CFBundleName': fixture.app.name, 'app.CFBundleShortVersionString': fixture.app.version, environment: fixture.environment, projectId: 'p', endpoint: 'https://example.com' });
-    for (const e of fixture.events) service.event({ ...e, wall: e.wall * 1000 });
-    service.background();
-    await new Promise(r => saved.setTimeout.value(r, 0));
+    for (const options of [{}, { redact: false }]) {
+      const service = start({ ...options, 'app.CFBundleIdentifier': fixture.app.id, 'app.CFBundleName': fixture.app.name, 'app.CFBundleShortVersionString': fixture.app.version, environment: fixture.environment, projectId: 'p', endpoint: 'https://example.com' });
+      for (const e of fixture.events) service.event({ ...e, wall: e.wall * 1000 });
+      await service.background();
+    }
+    expect(bytes).toHaveLength(4);
+    expect(bytes.slice(2)).toEqual(bytes.slice(0, 2));
   } finally {
     for (const n of names) saved[n] ? Object.defineProperty(globalThis, n, saved[n]) : delete globalThis[n];
     crypto.randomUUID = randomUUID;
@@ -365,6 +368,26 @@ test.skipIf(process.platform !== 'darwin')('the Apple service sends wire.json\'s
     // Out of the sample, only feedback is sent and acknowledged, and every row is processed.
     // An EAS build id is sent only as a UUID Observe's ingest accepts (service.rs `rules::uuid`).
     expect(out.buildIds).toEqual([true, true, false, false]);
+    expect(out.sameBytes).toBe(true);
+    for (const { recovered, stored, requests } of out.redacted) {
+      expect(recovered).toHaveLength(1);
+      expect(JSON.parse(recovered[0])['exception.type']).toBe('panic');
+      expect(requests.map(r => r.path)).toEqual(['metrics', 'logs']);
+      const records = requests[1].body.resourceLogs.flatMap(r => r.scopeLogs[0].logRecords);
+      expect(records).toHaveLength(6);
+      expect(records.every(r => !('body' in r))).toBe(true);
+      const frames = records.flatMap(r => r.attributes.filter(a => a.key === 'exception.stacktrace').map(a => a.value.stringValue));
+      expect(frames).toEqual(Array(2).fill('0D9C8B7A-6E5F-4A3B-8C2D-1E0F9A8B7C6D + 42'));
+      for (const data of [recovered, stored, ...requests]) {
+        const text = JSON.stringify(data);
+        expect(fixture.markers.filter(m => text.includes(m))).toEqual([]);
+        expect(text).not.toMatch(/SIG31|messageOnly|legacy|raw-stack/);
+      }
+      for (const text of [JSON.stringify(stored), JSON.stringify(requests)]) {
+        for (const kept of ['/entry/:id', '(not found)', 'chosen', 'gold', 'rated', 'expo.feedback.rating',
+          'SIG30', 'EXC_13', 'panic', '0D9C8B7A-6E5F-4A3B-8C2D-1E0F9A8B7C6D + 42']) expect(text).toContain(kept);
+      }
+    }
     expect(out.outOfSample).toEqual({ requests: ['logs'], names: Array(3).fill('expo.feedback'), delivered: Array(3).fill('expo.feedback'), processed: true });
     // MetricKit completes an unsent crash row with its stack and keeps the row's type and message,
     // a panic's location above the frames, also for a session stored before sessions named their

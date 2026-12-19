@@ -51,8 +51,9 @@ Seek in ms since launch after settling motion:
 
 ## Before you call it done
 
-`verify` checks launch, test ends and light/dark relaunch on web and iOS
-(`verify ios <glob>`, `--duo none`; end full). End a test per screen. Shots go in `.exact/verify/`.
+`verify` checks launch, test ends and relaunch in light and dark.
+End a test per screen. Run in full after `verify ios <glob>` or `--duo none`.
+Shots in `.exact/verify/`.
 Check alerts at largest text. `squeezed` reports scroller extents.
 Web reloads flag changed saved values. `aria-invalid` marks drafts.
 `app.json`: `"verify": {"accept": [{"finding": "contrast", "node": "<testId>", "why": "…"}]}`.

@@ -121,7 +121,7 @@ const mapLaunched = list => list;
  * navigation root, which the compiler writes none for: LLP 1116.009 D2), the first screen's (`/`), the refusal journaled;
  * the runner's `RouterContext::launch` (runner/src/runner/router.rs). The app boots, and its first commit puts `/` in the
  * address bar. After a reload the page's earlier visits (`before`), which Back returns to, are beneath it, as the
- * runner's own `go` to each in turn leaves them; `Launched` records each entry's visit, tab, fragment and stack for the
+ * runner's `follow` to each in turn leaves them; `Launched` records each entry's visit, tab, fragment and stack for the
  * history's first commit (LLP 1038 D7). */
 export function launch(location, before = launchVisits()) {
   const external = location && location !== "/"; // of the location as given, as the web host's boot judges it (host/web/src/abi.rs)
@@ -199,16 +199,14 @@ function open_(r, location) {
 }
 function dest(r, location) { const url = canonical(location), m = matchRoute(url); return m && { name: Routes[m[0]].name, params: m[1], url, tab: r[0] }; }
 function push_(r, location) {
-  if (!r[1].length) return open_(r, location);
-  const d = dest(r, location), i = sel(r);
+  const d = dest(r, location);
   if (!d) return refuse(r, `no route matches ${canonical(location)}`);
-  if (i < 0) return refuse(r, "router has no selected stack");
-  const top = r[1][i][1].at(-1), fragment = fragmentOf(location);
-  if (top?.[2] === d.url) { // the location on top: no new visit, a new fragment on it (route/src/router.rs)
-    if (top[5] === fragment) return r;
-    const out = copy(r), s = out[1][i][1]; s[s.length - 1] = arrive(top, fragment); return out;
-  }
-  const out = copy(r); out[1][i][1].push(mint(out, d, fragment)); return out;
+  const top = top_(r), fragment = fragmentOf(location), same = top[2] === d.url;
+  if (same && top[5] === fragment) return r;
+  const out = copy(r), s = stack_(out);
+  if (same) s[s.length - 1] = arrive(top, fragment);
+  else s.push(mint(out, d, fragment));
+  return out;
 }
 function replace_(r, location) {
   if (!r[1].length) return open_(r, location);
@@ -224,15 +222,18 @@ function select_(r, name) {
   const out = copy(r); if (r[0] === name) out[1][i][1].length = 1; out[0] = name; return out;
 }
 function go_(r, location, returns = true) {
-  const url = canonical(location), fragment = fragmentOf(location);
-  if (!matchRoute(url)) return refuse(r, `no route matches ${url}`);
-  const s = stack_(r), at = s.map(e => e[2]).lastIndexOf(url);
-  if (at === s.length - 1 && s[at][5] === fragment) return r;
-  // The top takes the location's fragment; a visit returned to takes it only when the location has one (route/src/router.rs).
-  if (at >= 0 && (returns || at === s.length - 1)) { const i = sel(r); if (i < 0) return r; const out = copy(r), t = out[1][i][1]; if (at === t.length - 1 || fragment) t[at] = arrive(t[at], fragment); t.length = at + 1; return out; }
-  const other = r[1].findIndex(t => t[0] !== r[0] && t[1].at(-1)?.[2] === url);
-  if (other < 0) return push_(r, location);
-  const out = copy(r), t = out[1][other][1]; if (fragment) t[t.length - 1] = arrive(t.at(-1), fragment); return select_(out, out[1][other][0]);
+  const url = canonical(location), s = stack_(r);
+  // At the top, push already updates the fragment without adding a visit.
+  if (s.at(-1)[2] === url) return push_(r, location);
+  const at = returns ? s.findLastIndex(e => e[2] === url) : -1;
+  const other = at < 0 && r[1].find(t => t[1].at(-1)[2] === url);
+  if (at < 0 && !other) return push_(r, location);
+  const out = other ? select_(r, other[0]) : copy(r), t = stack_(out);
+  if (at >= 0) t.length = at + 1;
+  // A visit returned to keeps its fragment unless the location supplies one.
+  const fragment = fragmentOf(location);
+  if (fragment) t[t.length - 1] = arrive(t.at(-1), fragment);
+  return out;
 }
 /** `go_` without popping to a visit beneath on the selected stack (LLP 1115.000 D4.3). */
 const follow_ = (r, location) => go_(r, location, false);
@@ -286,13 +287,13 @@ function traverse_(r, t, dest) {
 // What each traversal's `go` returned, with its receipt, which the history settles the Back or Forward by when the
 // router is assigned that very value (`changeOf`)
 const Traversed = new WeakMap();
-/** `go` in answer to the Back or Forward `t`, when one delivers it; otherwise `follow_`, which adds a visit for a link
- * instead of popping to one beneath (LLP 1115.000 D4.3). */
-const traversing = t => (r, location) => {
+/** Back and Forward prefer the recorded visit. A browser link that answers an unpaired entry
+ * uses the same URL lookup as an authored `go` (LLP 1038 §3). */
+const traversing = (t, verb) => !t ? verb : (r, location) => {
   const dest = answers(r, t, location);
-  return traverse_(r, t, dest) ?? (dest ? go_(r, location) : follow_(r, location));
+  const move = dest && verb === follow_ ? go_ : verb;
+  return traverse_(r, t, dest) ?? move(r, location);
 };
-const opening = t => (r, location) => traverse_(r, t, answers(r, t, location)) ?? open_(r, location);
 const stack_ = r => r[1].find(t => t[0] === r[0])?.[1] ?? [];
 const top_ = r => stack_(r).at(-1) ?? [0, "", "", "", empty(), ""];
 const depth_ = r => stack_(r).length;
@@ -333,7 +334,10 @@ function hostBack(id, t) { const r = RouterSlot?.n.v; if (r && isValid(r) && top
  * entry's visit by id (LLP 1038 §3, a traversal's `go`); otherwise `follow_` adds a visit as a browser link does. */
 function hostGo(location, t) {
   const r = RouterSlot?.n.v; if (!r || !isValid(r)) return;
-  const next = navigating(traversing(t), r, location); if (next === r) return; if (t) Delivered.set(next, t); Origin.as(Origin.person(), () => commit(() => W(RouterSlot, next), "host go"));
+  const next = navigating(traversing(t, follow_), r, location);
+  if (next === r) return;
+  if (t) Delivered.set(next, t);
+  Origin.as(Origin.person(), () => commit(() => W(RouterSlot, next), "host go"));
 }
 // @ref LLP 1153 D5 — the scroll to a fragment, the browser's own step made once the route's data has arrived (the
 // runner's `fragment_command`): no resource waiting for its source and no owned request in flight, a mutation's
@@ -559,10 +563,10 @@ function routerValid() {
 function check(r) {
   if (!isValid(r)) throw new Refusal("a router verb or read of an invalid router");
 }
-export function x_open(r, location) { check(r); return navigating(opening(Answering), r, location); }
+export function x_open(r, location) { check(r); return navigating(traversing(Answering, open_), r, location); }
 export function x_push(r, location) { check(r); return navigating(push_, r, location); }
 export function x_replace(r, location) { check(r); return navigating(replace_, r, location); }
-export function x_go(r, location) { check(r); return navigating(traversing(Answering), r, location); }
+export function x_go(r, location) { check(r); return navigating(traversing(Answering, go_), r, location); }
 export function x_back(r) { check(r); return back_(r); }
 export function x_select(r, name) { check(r); return select_(r, name); }
 export function x_stack(r) { check(r); return stack_(r); }

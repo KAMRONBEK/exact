@@ -1060,7 +1060,7 @@ fn timer_demand_collection_feedback_still_refines_after_empty_advance() {
     let source = "component App\n  resource rows = timerRows() as shape number[]\n  view\n    list virtualized=true width=320 height=180 testId=\"port\"\n      for x in rows key=x\n        text `${x}` height=24\n";
     let (mut p, error) = Presenter::boot_with_fixture_fonts(
         &crate::test_plan(source),
-        TimerRows,
+        crate::test_source(TimerRows),
         (320., 240.),
         1.,
         PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/caltrain")),

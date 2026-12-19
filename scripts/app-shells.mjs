@@ -105,7 +105,8 @@ export function namePlatform(dir, platform) {
 
 /** Stop naming `platform`: its `host`, `deploy.store` and `deploy.binaries` keys go. Returns the keys removed. */
 export function withoutPlatformKeys(dir, platform) {
-  if (platform === 'web') throw new Error('update --without web: the web host is the dev loop\'s and the agent\'s (`web`, `test web`, `agent web`), so it stays');
+  if (platform === 'web') throw new Error('update --without web: the web host is the dev loop\'s and the agent\'s (`web`, `test web`, `agent web`), so it stays. ' +
+    'For native-only verification, keep a native target in app.json and remove web from host, deploy.store and deploy.binaries wherever present.');
   if (!(platform in PLATFORMS)) throw new Error(`update --without ${platform}: the platforms are ${Object.keys(PLATFORMS).join(', ')}`);
   const manifest = readBaseManifest(dir), removed = [];
   for (const [key, table] of [['host', manifest.host], ['deploy.store', manifest.deploy?.store], ['deploy.binaries', manifest.deploy?.binaries]]) {

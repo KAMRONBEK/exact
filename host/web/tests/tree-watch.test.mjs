@@ -17,6 +17,7 @@ async function watchPage(browser) {
     window.treeWatch = treeWatch;
     window.withId = withId;
     window.panelsOf = panelsOf;
+    window.tabsFor = nav => navTabsOf(nav);
     window.after = () => new Promise(done => setTimeout(done));
     window.ready = true;</script>`);
   await page.waitForFunction('window.ready === true');
@@ -331,7 +332,18 @@ check('panelsOf honors id shadowing inside routes without re-querying on route t
         <div role="tabpanel" id="p2"><div navigationKey="first"></div></div>
       </main>`;
       const nav = document.getElementById('nav'), route = nav.querySelector('[navigationKey="second"]');
-      const ids = () => panelsOf(nav).map(p => p.id);
+      const ids = () => {
+        const panels = panelsOf(nav).map(p => p.id);
+        const tabs = () => tabsFor(nav).map(tab => tab.getAttribute('aria-controls'));
+        const cached = tabs();
+        const observer = window.MutationObserver;
+        try {
+          window.MutationObserver = undefined;
+          return [panels, cached, tabs()];
+        } finally {
+          window.MutationObserver = observer;
+        }
+      };
       const before = ids();
       const all = Document.prototype.querySelectorAll;
       let queries = 0;
@@ -349,11 +361,12 @@ check('panelsOf honors id shadowing inside routes without re-querying on route t
       } finally { Document.prototype.querySelectorAll = all; }
       return { before, afterText, shadowed, restored, queries };
     });
+    const both = ['p1', 'p2'];
     expect(got).toEqual({
-      before: ['p1', 'p2'],
-      afterText: ['p1', 'p2'],
-      shadowed: ['p1'],
-      restored: ['p1', 'p2'],
+      before: [both, both, both],
+      afterText: [both, both, both],
+      shadowed: [['p1'], ['p1'], ['p1']],
+      restored: [both, both, both],
       queries: 0,
     });
     await page.close();

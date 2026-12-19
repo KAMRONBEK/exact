@@ -66,10 +66,14 @@ pub fn apple_uses(plan: &Plan) -> Uses {
             _ => false,
         }),
     );
-    // An event-only or a view-only package reaches the module seam too.
+    // An event-only or a view-only package reaches the module seam too, and so does a guest
+    // app's call of a capability its page passed it, which runs one of the page's `tools`
     add(
         Capability::Modules,
-        !plan.modules.is_empty() || !plan.views.is_empty() || !plan.module_events.is_empty(),
+        !plan.modules.is_empty()
+            || !plan.views.is_empty()
+            || !plan.module_events.is_empty()
+            || hosts_guests(plan),
     );
     add(Capability::Tools, !plan.tools.is_empty());
     let images = image_sources(plan);
@@ -487,6 +491,23 @@ pub fn dialog_cancel_prevents_default(plan: &Plan) -> bool {
                 .iter()
                 .map(|h| plan.handler(h))
                 .any(|h| h.event == EventKind::Cancel && action_prevents_default(plan, h.action))
+    })
+}
+
+/// The reserved native tag of a guest app a page hosts, whose name says that guest apps are
+/// experimental
+pub(crate) const GUEST_TAG: &str = "exact-app_experimental";
+
+/// Whether `plan` hosts guest apps: a native view of [`GUEST_TAG`], whose guests call the page's
+/// `tools` through the module seam
+pub(crate) fn hosts_guests(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        NodeType::from_wire(node.node_type) == Some(NodeType::NativeView)
+            && node.bindings.iter().map(|b| plan.binding(b)).any(|b| {
+                b.kind == BindingKind::Prop
+                    && b.id == PropId::NativeViewModuleName as u16
+                    && constant_str(plan, plan.code(b.expr)) == Some(GUEST_TAG)
+            })
     })
 }
 

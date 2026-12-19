@@ -3,21 +3,7 @@ use super::*;
 #[test]
 fn entry_refresh_answers_without_mutating_the_preview() {
     // Picker roots are process-global; isolate this check from parallel picker tests.
-    if std::env::var_os("EXACT_ENTRY_ROOTS_TEST").is_none() {
-        let result = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "entry_refresh_answers_without_mutating_the_preview",
-                "--test-threads=1",
-            ])
-            .env("EXACT_ENTRY_ROOTS_TEST", "1")
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&result.stdout),
-            String::from_utf8_lossy(&result.stderr)
-        );
+    if !crate::own_process() {
         return;
     }
     #[derive(Default)]

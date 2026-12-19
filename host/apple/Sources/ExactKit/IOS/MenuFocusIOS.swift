@@ -175,13 +175,13 @@ final class MenuButton: InvokerButton {
     /// True from configuration until the menu finishes ending (including while
     /// UIKit prepares the presentation before `willDisplayMenuFor`).
     var isPresentingMenu: Bool { isMenuOpen || menuConfiguration != nil }
-    var canPark: Bool { !touched && !isPresentingMenu && !isTracking && !isHighlighted && pressing == nil && lentFrom == nil }
+    var canPark: Bool { !touched && !isPresentingMenu && !isTracking && !isHighlighted && pressing == nil && fillLoan == nil }
     func markTouched() {
         touched = true
         menus?.noteTouchedMenuInvoker(invoker)
     }
-    /// The invoker whose fill this menu lent (`NodeExtras.lentFill`).
-    private weak var lentFrom: NodeView?
+    /// The hold on the invoker's fill this menu lent (`NodeView.lendFill`)
+    private var fillLoan: FillLoan?
     func dismissMenu() {
         let wasOpen = isMenuOpen
         guard wasOpen || menuConfiguration != nil else { return }
@@ -191,7 +191,7 @@ final class MenuButton: InvokerButton {
             menuConfiguration = nil
             menus?.kept.end(endedPresentation)
             releasePress()
-            returnFill()
+            fillLoan = nil
             if wasOpen { focus?.restore() }
         }
         if wasOpen { toggled?(false) }
@@ -206,7 +206,7 @@ final class MenuButton: InvokerButton {
             menus?.kept.end(endedPresentation)
             releasePress()
             if wasOpen { toggled?(false) }
-            returnFill()
+            fillLoan = nil
             if wasOpen { focus?.restore() }
             contextMenuInteraction?.dismissMenu()
         }
@@ -225,39 +225,6 @@ final class MenuButton: InvokerButton {
         markTouched()
         return super.menuAttachmentPoint(for: configuration)
     }
-    /// The invoker's own layer fill (not a glass material's) lent to a
-    /// sublayer of its shape, under its children, until `returnFill`. The
-    /// box paints it there meanwhile (`applyBoxLayer`), so a style change or
-    /// a new size while the menu shows reaches the stand-in. An extension's
-    /// picture holds the fill while the box extends (`pictureHost`, LLP 1123
-    /// D13), and the extension ends while the fill is lent.
-    private func lendFill() {
-        guard lentFrom == nil, let node = invoker, node.glassBody == nil, node.extras?.lentFill == nil,
-              let fill = node.pictureHost.backgroundColor, fill.alpha > 0 else { return }
-        let lent = CAShapeLayer()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        node.layer.insertSublayer(lent, at: 0)
-        node.more.lentFill = lent
-        node.applyBoxLayer()
-        node.applyExtension()
-        CATransaction.commit()
-        lentFrom = node
-    }
-    /// The fill back on the invoker's layer as the box paints it now: a
-    /// background the page changed or cleared meanwhile stays as it is.
-    private func returnFill() {
-        guard let node = lentFrom else { return }
-        lentFrom = nil
-        guard let lent = node.extras?.lentFill else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        node.more.lentFill = nil
-        lent.removeFromSuperlayer()
-        node.applyBoxLayer()
-        node.applyExtension()
-        CATransaction.commit()
-    }
     // An invoker hidden or out of the window (unmounted while its menu
     // showed) has no preview: UIKit's default, nil outside a window. If this
     // overlay itself left its window before presentation finished, dismiss
@@ -267,7 +234,7 @@ final class MenuButton: InvokerButton {
         guard window != nil else { interaction.dismissMenu(); return nil }
         let preview: UITargetedPreview?
         if let lifted = invoker.flatMap({ LiftTarget.preview(of: $0) }) {
-            lendFill()
+            if fillLoan == nil { fillLoan = invoker?.lendFill() }
             preview = lifted
         } else {
             preview = super.contextMenuInteraction(interaction, previewForHighlightingMenuWithConfiguration: configuration)
@@ -305,7 +272,7 @@ final class MenuButton: InvokerButton {
             self.menus?.kept.end(endedPresentation)
             guard self.menuConfiguration === configuration else { return }
             self.menuConfiguration = nil
-            self.returnFill()
+            self.fillLoan = nil
             self.focus?.restore()
         }
         guard let animator else { ended(); return }

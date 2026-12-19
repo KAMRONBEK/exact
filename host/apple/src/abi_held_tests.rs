@@ -44,13 +44,16 @@ impl DataSource for Holding {
     }
 }
 
-fn press(bridge: &mut Bridge<Holding>, test_id: &str) {
+fn view_id(bridge: &Bridge<Holding>, test_id: &str) -> u32 {
     let kernel = bridge.host.as_ref().unwrap().runner().kernel();
-    let view = kernel
+    kernel
         .node_by_key(kernel.find_by_test_id(test_id)[0])
         .unwrap()
-        .id;
-    bridge.dispatch(view, 0, 0, 0.0);
+        .id
+}
+
+fn press(bridge: &mut Bridge<Holding>, test_id: &str) {
+    bridge.dispatch(view_id(bridge, test_id), 0, 0, 0.0);
 }
 
 /// A held request newer arguments replaced goes with them; the one still in
@@ -376,4 +379,91 @@ fn dialog_cancel_emits_cancelable_prop_and_filters_non_arrival_prevent_default()
         !has_prevent(&b3),
         "due change's preventDefault must not masquerade as cancel's: {b3}"
     );
+}
+
+#[test]
+fn clock_data_only_discards_reports_for_views_the_launch_answer_removed() {
+    let plan = contract::compile(
+        r#"routes nav
+  home "/"
+  profile "/profile"
+component App
+  resource member = feed() as shape number
+  state reports = 0
+  task gate when member == 1 key=member
+    change(open)
+  action open
+    nav = push(nav, "/profile")
+  action report
+    reports = reports + 1
+  action failedImage(reason: string)
+    reports = reports + 1
+  action scrolled(x: number, y: number)
+    reports = reports + 1
+  view
+    main
+      image "https://example.com/logo.png" load=report testId="logo"
+      if top(nav).name == "home"
+        scroll height=100 scroll=scrolled scrollend=report testId="port"
+          image "https://example.com/a.png" load=report error=failedImage testId="picture"
+          button "Continue" press=report testId="button"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` navigationPresentation=(e.name == "profile" ? "modal" : "") testId=e.name
+          text e.name
+"#,
+    )
+    .unwrap()
+    .encode();
+    let scroll = "0,10,390,300,390,100";
+    for (target, kind, payload, refused) in [
+        ("picture", 8, "", false),
+        ("picture", 19, "error\ndecode failed", false),
+        ("port", 13, scroll, false),
+        ("port", 51, "", false),
+        ("logo", 8, "", false),
+        ("button", 0, "", true),
+        ("port", 13 | Event::ACT_KIND, scroll, true),
+        ("unknown", 8, "", true),
+    ] {
+        let mut b = Bridge::new();
+        let feed = Holding(Arc::new(Mutex::new((0, Some(0)))));
+        b.boot(&plan, feed, Hooks::none(), 390., 844.);
+        b.data_ready();
+        b.pump(0.);
+        let id = if target == "unknown" {
+            0
+        } else {
+            view_id(&b, target)
+        };
+
+        // The launch answer's change runs ahead of this event and yields its sheet.
+        let n = b.input_write(payload.as_bytes());
+        let len = b.dispatch(id, kind, n, 0.);
+        let batch: serde_json::Value =
+            serde_json::from_slice(b.output_bytes(len as usize)).unwrap();
+        assert_eq!(batch["needsApply"], true, "{batch}");
+        assert!(batch["error"].is_null(), "{batch}");
+        let kernel = b.host.as_ref().unwrap().runner().kernel();
+        assert!(kernel.find_first_by_test_id("profile").is_some());
+        assert_eq!(kernel.node(id).is_some(), target == "logo");
+
+        let len = b.advance(0., 5);
+        let batch: serde_json::Value =
+            serde_json::from_slice(b.output_bytes(len as usize)).unwrap();
+        let runner = b.host.as_ref().unwrap().runner();
+        assert_eq!(runner.now_ms(), 0.);
+        assert_eq!(runner.timer_due_ms(), None);
+        let reports = if target == "logo" { 1. } else { 0. };
+        assert_eq!(runner.slot("reports"), Some(&Value::Number(reports)));
+        let expected = refused.then(|| format!("UnknownView({id})"));
+        assert_eq!(
+            batch["error"],
+            serde_json::json!(expected),
+            "{target} kind {kind}: {batch}"
+        );
+        assert_eq!(
+            runner.journal().any(|line| line.contains("UnknownView")),
+            refused
+        );
+    }
 }

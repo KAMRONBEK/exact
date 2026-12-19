@@ -388,6 +388,24 @@ test('end-to-end composite production genesis bake, deploy --yes, and EXACT_UPDA
     expect(receiptedCompat.embedded.seq).toBe(1);
     expect(receiptedCompat.embedded.genesis).toBe(false);
 
+    // An edit can keep both the stream and the plan length while changing the signed bytes.
+    writeFileSync(join(appDir, 'app.contract'), 'component App\n  view\n    text "ho"\n');
+    const stale = runProductionBake('stale', { EXACT_UPDATE_RECEIPT: recordFile });
+    const planFile = join(stale.outDir, 'app.plan');
+    const edited = readFileSync(planFile);
+    expect(edited.length).toBe(genesisPlan.length);
+    expect(sha256(edited)).not.toBe(head.json.plan.sha256);
+    expect(stale.res.status).toBe(1);
+    const error = stale.res.stderr;
+    expect(error).toContain(recordFile);
+    expect(error).toContain(planFile);
+    expect(error).toContain(target);
+    expect(error).toContain(`signed SHA-256 ${head.json.plan.sha256} (${genesisPlan.length} bytes)`);
+    expect(error).toContain(`baked SHA-256 ${sha256(edited)} (${edited.length} bytes)`);
+    expect(error).toContain(`bun exact.mjs push --stream ${genesisCompat.id}`);
+    expect(error).toContain('EXACT_UPDATE_RECEIPT');
+    expect(existsSync(join(stale.bakeOut, `linux-${target}.json`))).toBe(false);
+
     // A pretty-printed or BOM-prefixed copy of a record still names the seq its signed envelope does.
     for (const [name, copy] of [['r-pretty', Buffer.from(`${JSON.stringify({ release: 'r-pretty', envelope: head.json }, null, 2)}\n`)], ['r-bom', Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), recordBytes])]]) {
       const reformatted = memoryOrigin();

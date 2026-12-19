@@ -17,6 +17,29 @@ pub struct Paired {
     pub module: Module,
 }
 
+/// A guest app's heap: a page may host several guests, each with an engine of its own (LLP 1217 G4)
+const GUEST_MAX_HEAP: u32 = 16 << 20;
+
+/// A guest app's TypeScript source (LLP 1217 G1): its plan, receipt and bytecode admitted as a producer's are,
+/// under the plan's own app id and no grants, so it fetches, stores and keeps secrets not at all. [`Module::new`]
+/// offers it to the runner as `exact_runner::GUEST_LOGIC`.
+pub(crate) fn guest(
+    plan: &[u8],
+    receipt: &str,
+    bytecode: Vec<u8>,
+) -> Result<Box<dyn exact_runner::DataSource>, exact_runner::DataError> {
+    let unavailable = exact_runner::DataError::Unavailable;
+    let app = Plan::decode(plan)
+        .map_err(|e| unavailable(format!("guest plan: {e:?}")))?
+        .app_id;
+    if app.is_empty() {
+        return Err(unavailable("a guest's plan names no app".into()));
+    }
+    let mut paired = Paired::decode(receipt, plan, bytecode, &app, "").map_err(unavailable)?;
+    paired.module.set_max_heap(GUEST_MAX_HEAP);
+    Ok(Box::new(paired.module))
+}
+
 impl Paired {
     /// Verify the artifact pair against a client's already-admitted identity,
     /// grants, and this executor's ABI/bytecode version. All checks precede app

@@ -72,11 +72,22 @@ export function appIconProblems(manifest, dir) {
   return [...iconListProblems(manifest, dir), ...alternateProblems(manifest, dir)];
 }
 
-/** An installed phone binary keeps its declared path across signed updates. */
-export function missingMediaArtwork(inputs, assets) {
-  const cover = inputs.capabilities?.defaultMediaArtwork;
-  return cover && !assets.some(asset => asset.name === cover)
-    ? [`media_session.default_artwork: this binary requires ${cover}`] : [];
+/** A media cover can change at its installed path. The system app icon is compiled into the binary. */
+export function artworkChanges(installed, candidate, assets) {
+  const changes = [];
+  const cover = installed.capabilities?.defaultMediaArtwork;
+  if (cover && !assets.some(asset => asset.name === cover))
+    changes.push(`media_session.default_artwork: this binary requires ${cover}`);
+  const before = installed.appIcon, after = candidate?.appIcon;
+  if (!before && !after) return changes;
+  for (const slot of Object.keys({ ...before, ...after })) {
+    const old = before?.[slot], next = after?.[slot];
+    // A file can change between the compatibility query and the bundle capture.
+    if (!old || !next || old.src !== next.src || old.sha256 !== next.sha256 ||
+        assets.some(asset => asset.name === old.src && asset.sha256 !== old.sha256))
+      changes.push(`appIcon.${slot}: ${next?.src ?? old?.src} requires a new binary`);
+  }
+  return changes;
 }
 
 export function mediaArtworkProblems(manifest, dir) {

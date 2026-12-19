@@ -28,45 +28,41 @@ enum ObserveMetricKit {
         let message: String
     }
 
-    /// What a diagnostic says, from its `jsonRepresentation()`: the crash row's attributes, the
-    /// type and message when it knows more than a signal does, and its process and build.
+    /// Crash attributes and any more specific cause the diagnostic supplies.
     struct Report {
         var attributes: [String: Any] = [:]
         var type: String?
         var message: String?
         var signal: Int?
-        var processId: Int?
-        var appVersion: String?
-        var appBuildNumber: String?
     }
 
-    static func report(_ diagnostic: [String: Any], objc: ObjCReason?) -> Report {
+    static func report(_ diagnostic: [String: Any], objc: ObjCReason?, redact: Bool) -> Report {
         let meta = diagnostic["diagnosticMetaData"] as? [String: Any] ?? [:]
         var r = Report()
-        r.signal = meta["signal"] as? Int
-        r.processId = (meta["pid"] as? Int).flatMap { $0 > 0 ? $0 : nil }
-        r.appVersion = meta["appVersion"] as? String
-        r.appBuildNumber = meta["appBuildVersion"] as? String
+        let number = { (key: String) in redact ? ObserveRules.integer(meta[key]) : meta[key] as? Int }
+        r.signal = number("signal")
         var a: [String: Any] = [:]
-        if let type = meta["exceptionType"] as? Int {
+        if let type = number("exceptionType") {
             a["expo.crash.exception_type"] = exceptionName(type)
             a["expo.crash.exception_type_code"] = type
         }
-        if let code = meta["exceptionCode"] as? Int { a["expo.crash.exception_code"] = code }
+        if let code = number("exceptionCode") { a["expo.crash.exception_code"] = code }
         if let signal = r.signal {
             a["expo.crash.signal"] = signalName(signal)
             a["expo.crash.signal_number"] = signal
         }
-        let termination = (meta["terminationReason"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        if let termination { a["expo.crash.termination_reason"] = termination }
-        if let region = meta["virtualMemoryRegionInfo"] as? String { a["expo.crash.virtual_memory_region"] = region }
-        if let objc {
-            a["expo.crash.objc_exception_type"] = objc.type
-            a["expo.crash.objc_exception_message"] = objc.message
-            r.type = objc.name
+        if !redact {
+            let termination = (meta["terminationReason"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            if let termination { a["expo.crash.termination_reason"] = termination }
+            if let region = meta["virtualMemoryRegionInfo"] as? String { a["expo.crash.virtual_memory_region"] = region }
+            if let objc {
+                a["expo.crash.objc_exception_type"] = objc.type
+                a["expo.crash.objc_exception_message"] = objc.message
+                r.type = objc.name
+            }
+            let message = [termination, objc?.message].compactMap { $0 }.filter { !$0.isEmpty }
+            if !message.isEmpty { r.message = message.joined(separator: "\n") }
         }
-        let message = [termination, objc?.message].compactMap { $0 }.filter { !$0.isEmpty }
-        if !message.isEmpty { r.message = message.joined(separator: "\n") }
         let stacks = (diagnostic["callStackTree"] as? [String: Any])?["callStacks"] as? [[String: Any]] ?? []
         a["expo.crash.thread_count"] = stacks.count
         let attributed = stacks.filter { $0["threadAttributed"] as? Bool == true }
@@ -80,15 +76,26 @@ enum ObserveMetricKit {
             }
         }
         for s in attributed.isEmpty ? stacks : attributed { collect(s["callStackRootFrames"] as? [[String: Any]] ?? [], top: true) }
-        var lines = frames.map { render($0.frame, top: $0.top) }
-        if total > frames.count { lines.append("… +\(total - frames.count) more frames") }
+        var uuids: [String: String] = [:]
+        var lines: [String] = []
+        for (f, top) in frames {
+            if redact {
+                // Use the canonical UUID itself as the image key. A binary name can contain arbitrary text.
+                guard let id = f["binaryUUID"] as? String, let uuid = UUID(uuidString: id)?.uuidString,
+                      let offset = ObserveRules.integer(f["offsetIntoBinaryTextSegment"]), offset >= 0 else { continue }
+                uuids[uuid] = uuid
+                lines.append("\(uuid) + \(offset)")
+            } else {
+                lines.append(render(f, top: top))
+                if let name = f["binaryName"] as? String, let uuid = f["binaryUUID"] as? String { uuids[name] = uuid }
+            }
+        }
+        if !redact && total > frames.count { lines.append("… +\(total - frames.count) more frames") }
         if !lines.isEmpty {
             a["exception.stacktrace"] = lines.joined(separator: "\n")
-            a["expo.crash.rendered_frame_count"] = frames.count
+            a["expo.crash.rendered_frame_count"] = redact ? lines.count : frames.count
             a["expo.crash.total_frame_count"] = total
         }
-        var uuids: [String: String] = [:]
-        for (f, _) in frames { if let name = f["binaryName"] as? String, let uuid = f["binaryUUID"] as? String { uuids[name] = uuid } }
         if !uuids.isEmpty { a["expo.crash.binary_uuids"] = uuids.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value)" } }
         r.attributes = a
         return r
@@ -186,7 +193,8 @@ extension ObserveService {
     /// Stores a diagnostic of a payload from `begin` to `end` (seconds since 1970). On the queue.
     func ingestDiagnostic(_ diagnostic: [String: Any], objc: ObserveMetricKit.ObjCReason?, begin: Double, end: Double) {
         guard let store else { return }
-        let report = ObserveMetricKit.report(diagnostic, objc: objc)
+        let facts = diagnostic["diagnosticMetaData"] as? [String: Any] ?? [:]
+        let pid = (facts["pid"] as? Int).flatMap { $0 > 0 ? $0 : nil }
         let sessions = store.rows("SELECT id, start, metadata FROM sessions WHERE id != ?", [session]).compactMap { row -> (id: String, start: Double, processId: Int?)? in
             guard let id = row[0] as? String, let start = row[1] as? Double else { return nil }
             let meta = (try? JSONSerialization.jsonObject(with: Data((row[2] as? String ?? "{}").utf8))) as? [String: Any]
@@ -197,13 +205,13 @@ extension ObserveService {
         #else
         let oneInstance = true
         #endif
-        var crashed = ObserveMetricKit.session(begin: begin, end: end, processId: report.processId, in: sessions, oneInstance: oneInstance)
-        if crashed == nil, let pid = report.processId {
+        var crashed = ObserveMetricKit.session(begin: begin, end: end, processId: pid, in: sessions, oneInstance: oneInstance)
+        if crashed == nil, let pid {
             // A process that stored no session, such as one the watchdog killed during launch.
             let id = UUID().uuidString
             var meta = metadata
-            meta["appVersion"] = report.appVersion
-            meta["appBuildNumber"] = report.appBuildNumber
+            meta["appVersion"] = facts["appVersion"] as? String
+            meta["appBuildNumber"] = facts["appBuildVersion"] as? String
             meta["easBuildId"] = nil
             meta["processId"] = pid
             store.saveSession(id, start: begin, metadata: meta)
@@ -213,6 +221,9 @@ extension ObserveService {
             fputs("observe: a MetricKit crash matches no session and is dropped\n", stderr)
             return
         }
+        // A different build may complete the row. Either launch can require redaction.
+        let protected = redact || ObserveRules.redactCrash(store.metadata(crashed))
+        let report = ObserveMetricKit.report(diagnostic, objc: objc, redact: protected)
         let existing = store.rows("""
             SELECT id, attributes FROM logs WHERE session = ? AND name = 'native.exception' AND severity = 'fatal'
             AND json_extract(attributes, '$."expo.error.source"') = 'nativeCrash' ORDER BY id LIMIT 1
@@ -232,7 +243,16 @@ extension ObserveService {
         // A row already sent, or one a diagnostic completed (MetricKit gives a payload again), stays.
         // A row in a request that is still sending goes without the stack.
         guard id > store.cursor("logs"), row["expo.crash.thread_count"] == nil else { return }
-        let attrs = ObserveMetricKit.completed(row, with: report)
+        var base = row
+        if protected {
+            // No text from an earlier panic note or an unverified stack can survive an update.
+            let signal = report.signal ?? ObserveRules.integer(row["expo.crash.signal_number"])
+            let type = row["exception.type"] as? String == "panic" ? "panic" : signal.map(ObserveMetricKit.signalName) ?? "NativeCrash"
+            base = ["exception.type": type, "exception.message": signal.map { "fatal signal \($0)" } ?? type,
+                    "expo.error.source": "nativeCrash", "expo.error.is_fatal": true]
+            base["expo.crash.signal_number"] = signal
+        }
+        let attrs = ObserveMetricKit.completed(base, with: report)
         let json = String(decoding: (try? JSONSerialization.data(withJSONObject: attrs, options: [.sortedKeys])) ?? Data("{}".utf8), as: UTF8.self)
         _ = store.run("UPDATE logs SET attributes = ? WHERE id = ?", [json, id])
     }

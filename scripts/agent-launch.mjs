@@ -1015,13 +1015,15 @@ export function notBuildInput(dir, keep = [], contracts = null, imports) {
     for (let at = dirname(path); at !== dir && within(dir, at); at = dirname(at)) if (existsSync(resolve(at, 'Cargo.toml'))) return true;
     return false;
   };
-  return path => {
+  return (path, directory) => {
     const rel = slashRelative(dir, path);
     if ((AGENT_TREE.test(rel) && !under(path, keep)) || TEST_FILE.test(rel) || rel === DECLARATIONS || pkgTest(path)) return true;
     const native = INPUT_TREE.test(rel) || under(path, keep) || inCrate(path) || manifest.includes(rel);
     if (graph && MODULE_FILE.test(rel) && !CONFIG_JSON.test(rel) && !native && !graph.has(path)) return true;
     if (contracts && rel.endsWith('.contract') && rel !== 'app.contract' && !native && !contracts.has(path)) return true;
     if (BUILD_SOURCE.test(rel) || native) return false;
+    // Only the app walk tags files with false. A compiler read or watched subtree still counts.
+    if (/\.css$/i.test(rel)) return directory === false && !graph?.has(path);
     if (HELPER.test(rel) && !SCRIPT_TREE.test(rel)) return true;
     return OUTPUT.test(rel) || ignored(path);
   };
@@ -1105,7 +1107,7 @@ export function receiptChanges(receipt, app, { hashed = false, launch, retained 
   const skip = path => ignored(path) || game(path);
   // The Apple crates are read by digest below; every other host's are no input.
   const hosts = otherHosts(app);
-  const own = newerThan(since, [app.dir], path => hosts(path) || skip(path));
+  const own = newerThan(since, [app.dir], (path, directory) => hosts(path) || ignored(path, directory) || game(path));
   // Platform-local modules live under the host crate directory skipped above,
   // but their separate dylib's sources are absent from the binary receipt.
   const platform = target.includes('-ios') ? 'ios' : 'macos';
@@ -1165,7 +1167,7 @@ export function webInputs(app, js, since = -Infinity, roots = webSourceRoots(app
   const ignored = notBuildInput(app.dir, shaderWatchRoots(app), null, existsSync(resolve(app.dir,'app.ts')) ? new Set(files) : null);
   const backend = resolve(app.dir, '.exact/backend-origin');
   const hosts = otherHosts(app, ['web']);
-  const appFiles = newerThan(since, [app.dir], path => hosts(path) || ignored(path) || skipTarget(path));
+  const appFiles = newerThan(since, [app.dir], (path, directory) => hosts(path) || ignored(path, directory) || skipTarget(path));
   const loaded = files.filter(file => since === -Infinity || statSync(file, {throwIfNoEntry:false})?.mtimeMs > since);
   appFiles.push(...loaded.filter(file => within(app.dir,file)).map(shown));
   const extra = dependencies();

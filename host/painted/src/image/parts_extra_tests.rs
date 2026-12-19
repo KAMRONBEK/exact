@@ -284,7 +284,7 @@ fn an_optional_whole_decode_above_ordinary_cap_is_not_pinned_by_an_ordinary_view
     assert!(!i.has_parts());
     assert_eq!(i.stats().pinned_bytes, 2048 * 1536 * 4);
     // An ordinary whole decode above 2,048 px (such as Android's DCT-snapped
-    // 2200×1650 for a 4400×3300 JPEG) remains reusable by another ordinary view.
+    // 2200×1650 for a 4400×3300 JPEG) can be shared by a view requesting that size.
     let (g2, _w2, mut i2) = iso(assets(vec![], stub_png(4400, 3300)));
     let k2 = tree(&[(1, "big.png", (2048., 1536.))]);
     place(&mut i2, &k2, &[1], stage);
@@ -317,17 +317,18 @@ fn an_optional_whole_decode_above_ordinary_cap_is_not_pinned_by_an_ordinary_view
         .unwrap();
     assert!(deliver(&g2, &i2));
     let _lease = i2.backend.session.take_ready(req).unwrap();
+    let session = &i2.backend.session;
+    let generation = i2.generation;
+    let variant = snapped.storage();
+    let smaller = px(1920, 1440);
+    let held = Some(px(2200, 1650));
     assert_eq!(
-        sizing::covering(
-            &i2.backend.session,
-            src,
-            i2.generation,
-            snapped.storage(),
-            px(1920, 1440),
-        ),
-        Some(px(2200, 1650)),
-        "ordinary >2048 px decode must remain reusable by ordinary covering"
+        session.covering(src, generation, variant, smaller, 2200 * 1650),
+        held
     );
+    let cover = |size| sizing::covering(session, src, generation, variant, size);
+    assert_eq!(cover(smaller), None, "the smaller view keeps its cap");
+    assert_eq!(cover(snapped.pixels), held);
 }
 
 #[test]

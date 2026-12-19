@@ -483,7 +483,7 @@ extension Presenter {
     }
 
     private func wakeScrollers(above target: NodeView) {
-        for case let node as NodeView in sequence(first: target.superview, next: { $0?.superview }) {
+        for case let node as NodeView in sequence(first: target.superview, next: { $0 is ExactView ? nil : $0?.superview }) {
             #if os(iOS) || os(tvOS)
             if node.scrollDormant { node.needScroll() }
             #endif
@@ -518,7 +518,8 @@ extension Presenter {
         // UIKit's `scrollToRow` lands on the row: estimated rows on the way would not.
         if let grouped { groupedLists?.measure(toward: target, in: grouped) }
         var scrollers: [UIScrollView] = []
-        for view in sequence(first: target.superview, next: { $0?.superview }).compactMap({ $0 }) {
+        // A guest's scroll stays inside its view
+        for view in sequence(first: target.superview, next: { $0 is ExactView ? nil : $0?.superview }).compactMap({ $0 }) {
             if let sv = view as? UIScrollView, sv.isScrollEnabled { scrollers.append(sv) }
             // A standard cell's authored original is a sibling of the native
             // collection. Insert that port at its owner, after any nested one.

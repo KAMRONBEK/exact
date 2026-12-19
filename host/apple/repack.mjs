@@ -33,10 +33,9 @@
 // (its id and name) reaches no compiled code, only the bundle, executable and framework names and Info.plists,
 // entitlements, the receipt, the signatures and compat.json's `inputs.app`, all of which this writes again. Nor do its
 // grants: what they link is `inputs.linked` (a development archive links every capability), they are enforced at run
-// time from the fitted compat.json, and what they reach (usage keys, entitlements) is written again here. Nor do its
-// icons: `inputs.icons` names the manifest's icon files only so that a new icon is a new binary cohort (an update
-// cannot redraw one); no compiled code reads it, and the icons themselves (Assets.car, AppIcon*.png, CFBundleIcons)
-// are drawn again here, as a full build draws them. compat.json's other inputs must still be the base's.
+// time from the fitted compat.json, and what they reach (usage keys, entitlements) is written again here.
+// The icon fields `inputs.icons` and `inputs.appIcon` identify artwork an update cannot redraw. Repacking rebuilds
+// Assets.car, AppIcon*.png and CFBundleIcons. compat.json's other inputs must still be the base's.
 import { experimental, spawnSync } from './toolchain.mjs';
 import { appleCargo } from '../../scripts/cargo-check.mjs';
 import { createHash } from 'node:crypto';
@@ -114,7 +113,7 @@ const bindingOf = (compat, key) => key === 'embedded' && compat.embedded && type
 /** compat.json's inputs but for the app's identity, its icons and its grants, which reach no compiled code
  * (`inputs.linked` says what the grants link; the icons are bundle resources repack draws again): the base may be
  * another app's, such as a template built with the placeholder icon. */
-export const withoutApp = ({ app: _app, icons: _icons, grantCeiling: _c, rustGrants: _r, javascriptGrants: _j, ...inputs }) => inputs;
+export const withoutApp = ({ app: _app, icons: _icons, appIcon: _appIcon, grantCeiling: _c, rustGrants: _r, javascriptGrants: _j, ...inputs }) => inputs;
 /** The compat.json fields a bake changed that the base's binary was built to provide: none, or what refuses a repack. */
 export const bindingChanges = (baseCompat, compat) => {
   const differs = BINDING.filter(key => canonical(bindingOf(baseCompat, key)) !== canonical(bindingOf(compat, key)));

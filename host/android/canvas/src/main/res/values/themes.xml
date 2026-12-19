@@ -8,7 +8,7 @@
     <style name="ExactLaunch" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar" />
     <!-- Package-private host activity (LLP 1133.030 D9): transparent window over the app so a library
          requiring a ComponentActivity (bottom sheet, payment sheet) presents without a flash. -->
-    <style name="ExactTranslucent" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+    <style name="ExactTranslucentBase" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:colorBackgroundCacheHint">@null</item>
@@ -17,6 +17,8 @@
         <item name="android:backgroundDimEnabled">false</item>
         <item name="android:windowDisablePreview">true</item>
         <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+    </style>
+    <style name="ExactTranslucent" parent="ExactTranslucentBase">
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>

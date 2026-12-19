@@ -127,17 +127,15 @@ final class CollectionFillIOSTests: XCTestCase {
             let scroll = try XCTUnwrap(node.scrollView)
             settleAnimated(session)
             waitForMainQueue("initial grid continuations")
-            var time = CACurrentMediaTime(), landings = 0, retirements = 0
-            let feedback = p.listHost.onFeedback
-            p.listHost.onFeedback = { bytes in
+            var time = CACurrentMediaTime(), remainder: CGFloat = 0
+            var landings = 0, retirements = 0, rescues = 0
+            p.listHost.onFeedback = { [feedback = p.listHost.onFeedback] bytes in
                 if bytes.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 92, as: UInt32.self) }) & 4 != 0 { retirements += 1 }
                 feedback?(bytes)
             }
             p.scrollPump.clock = { time }
             session.onLandForTests = { kind, _ in if case .fill = kind { landings += 1 } }
-            var rescues = 0
-            let rescue = p.listHost.rescued
-            p.listHost.rescued = { rescues += 1; rescue?() }
+            p.listHost.rescued = { [rescue = p.listHost.rescued] in rescues += 1; rescue?() }
             let encoded = CollectionFacts.encodedReports, flushes = p.listHost.flushes
             let posts = Owner.shared.postedJobsForTests
             let entries = Owner.shared.sync { session.runtime.collectionFeedbackEntries }
@@ -148,8 +146,12 @@ final class CollectionFillIOSTests: XCTestCase {
                 for frame in 0..<60 {
                     time += 1.0 / 60
                     let step = direction * 3000 * pow(0.998, Double(frame) * 1000 / 60) / 60
-                    let maximum = scroll.contentSize.height - scroll.bounds.height
-                    scroll.contentOffset.y = min(maximum, max(0, scroll.contentOffset.y + step))
+                    let maximum = max(0, (scroll.contentSize.height - scroll.bounds.height).rounded(.down))
+                    // Keep sub-point travel across frames while following any offset change the host made.
+                    let offset = min(maximum, max(0, scroll.contentOffset.y + remainder + step))
+                    let sample = offset.rounded()
+                    remainder = offset - sample
+                    scroll.contentOffset.y = sample
                     p.scrollPump.slice(until: .infinity)
                     Owner.shared.sync {}
                     waitForMainQueue("frame's owner publication and pump")
@@ -710,8 +712,10 @@ final class CollectionFillIOSTests: XCTestCase {
         let changed = try XCTUnwrap(update.ops.flatMap { $0.collections ?? [] }.first { $0.view == node.id })
         XCTAssertEqual(changed.count, 119, "the data update deletes the former anchor")
         XCTAssertEqual(try XCTUnwrap(changed.correction?.from), Double(before), accuracy: 0.01)
+        let expected = before - CGFloat(size)
+        XCTAssertEqual(try XCTUnwrap(changed.correction?.offset), Double(expected), accuracy: 0.01)
         session.apply(update)
-        XCTAssertEqual(scroll.contentOffset.y, before - CGFloat(size), accuracy: 0.01)
+        XCTAssertEqual(scroll.contentOffset.y, PixelGrid.round(expected, scale: scroll.traitCollection.displayScale), accuracy: 0.01)
         XCTAssertTrue(p.listHost.covers(node.id))
     }
 

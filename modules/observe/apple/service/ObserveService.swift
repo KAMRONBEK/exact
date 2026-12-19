@@ -10,6 +10,7 @@ import UIKit
 final class ObserveService {
     let queue = DispatchQueue(label: "exact.observe.service")
     let config: [String: Any]
+    let redact: Bool
     let session: String
     private(set) var store: ObserveStore?
     let clientId: UUID
@@ -46,6 +47,7 @@ final class ObserveService {
     /// `root` and `clientId` are for tests: `root` holds the store and the crash records.
     init(config: [String: Any], handoff: Data, root: URL? = nil, clientId fixedId: UUID? = nil) {
         self.config = config
+        redact = config["redact"] as? Bool == true
         session = config["session"] as? String ?? UUID().uuidString
         if let fixedId {
             clientId = fixedId
@@ -64,7 +66,7 @@ final class ObserveService {
         }
         if Self.logEnabled { fputs("observe: service started, session \(session)\n", stderr) }
         queue.async { [self] in
-            store = ObserveStore(directory: directory)
+            store = ObserveStore(directory: directory, redact: redact)
             store?.saveSession(session, start: config["sessionStart"] as? Double ?? Date().timeIntervalSince1970, metadata: metadata)
             ingestCrashes()
             #if canImport(MetricKit) && !os(tvOS)
@@ -136,7 +138,7 @@ final class ObserveService {
         // data module (and how many polls), its ready call, its first batch.
         if let b = e["boot"] as? [String: Any] {
             for key in ["runner", "apply"] { if let v = b[key] as? Double { phases["exact.boot.\(key)"] = Self.seconds(v) } }
-            if let parts = b["parts"] as? String { phases["exact.boot.apply_parts"] = parts }
+            if !redact, let parts = b["parts"] as? String { phases["exact.boot.apply_parts"] = parts }
         }
         if let d = e["data"] as? [String: Any] {
             for (key, name) in [("receipt", "draw_receipt"), ("appModule", "app_module"), ("waited", "wait"), ("ready", "ready"), ("apply", "apply")] {
@@ -144,22 +146,23 @@ final class ObserveService {
             }
             if let polls = d["polls"] as? Int { phases["exact.data.polls"] = polls }
         }
-        if let path = e["bootPath"] { phases["exact.boot.path"] = path }
+        if !redact, let path = e["bootPath"] { phases["exact.boot.path"] = path }
         // Cold or warm, by Observe's heuristic (a reboot since the last launch).
-        if let type = e["launchType"] { phases["exact.launch.type"] = type }
+        if let type = e["launchType"], !redact || ["cold", "warm"].contains(type as? String ?? "") { phases["exact.launch.type"] = type }
         if e["debugger"] as? Bool == true { phases["exact.launch.debugger"] = true }
-        for (name, value) in metrics {
+        for (name, value) in metrics where !redact || ObserveWire.names["appStartup/\(name)"] != nil {
             var params = globals
             for (k, v) in phases { params[k] = v }
             if name == "timeToInteractive" {
                 for (k, v) in device { params[k] = v }
-                params["exact.tti.reason"] = e["tti"] ?? "settled"
+                let reason = e["tti"] ?? "settled"
+                if !redact || ["settled", "declared", "failed"].contains(reason as? String ?? "") { params["exact.tti.reason"] = reason }
                 // What was outstanding over time, ms from process start: shows what held TTI.
-                if let trace = e["trace"] as? [String], !trace.isEmpty { params["exact.tti.trace"] = trace.joined(separator: " → ") }
+                if !redact, let trace = e["trace"] as? [String], !trace.isEmpty { params["exact.tti.trace"] = trace.joined(separator: " → ") }
                 // Batches that still changed the screen once nothing was outstanding.
-                if let changes = e["changes"] as? [String], !changes.isEmpty { params["exact.tti.changes"] = changes.joined(separator: "; ") }
+                if !redact, let changes = e["changes"] as? [String], !changes.isEmpty { params["exact.tti.changes"] = changes.joined(separator: "; ") }
                 // Each item that held it, ms from process start, the latest to clear first.
-                if let items = e["items"] as? [[String: Any]], !items.isEmpty {
+                if !redact, let items = e["items"] as? [[String: Any]], !items.isEmpty {
                     let ordered = items.sorted { ($0["to"] as? Double ?? .infinity) > ($1["to"] as? Double ?? .infinity) }
                     params["exact.tti.items"] = ordered.map { item -> String in
                         let from = String(format: "%.0f", item["from"] as? Double ?? 0)
@@ -178,8 +181,15 @@ final class ObserveService {
         guard let store, let name = e["name"] as? String, let value = e["value"] as? Double else { return }
         navigatedBeforeStartup = true
         var params = navigationParams(e, launch: false)
-        for (k, v) in e where k.hasPrefix("exact.") { params[k] = v }
-        store.addMetric(session: session, time: wall, category: "navigation", name: name, value: value, route: e["route"] as? String, params: params)
+        if redact {
+            guard ObserveWire.names["navigation/\(name)"] != nil else { return }
+            if let cause = e["exact.nav.cause"] as? String, ["input", "program"].contains(cause) { params["exact.nav.cause"] = cause }
+            if e["exact.nav.platform"] as? Bool == true { params["exact.nav.platform"] = true }
+            params["exact.tti.failed"] = ObserveRules.integer(e["exact.tti.failed"])
+        } else {
+            for (k, v) in e where k.hasPrefix("exact.") { params[k] = v }
+        }
+        store.addMetric(session: session, time: wall, category: "navigation", name: name, value: value, route: routePattern(e), params: params)
     }
 
     /// The launch route's `cold_ttr` and `tti`, measured from boot. Observe measures from
@@ -189,17 +199,25 @@ final class ObserveService {
         var params = navigationParams(route, launch: true)
         params["exact.nav.anchor"] = "boot"
         if let present = marks["present"] {
-            store.addMetric(session: session, time: wall, category: "navigation", name: "cold_ttr", value: (present - boot) / 1000, route: route["route"] as? String, params: params)
+            store.addMetric(session: session, time: wall, category: "navigation", name: "cold_ttr", value: (present - boot) / 1000, route: routePattern(route), params: params)
         }
         if let interactive = marks["interactive"], !navigatedBeforeStartup, (e["metrics"] as? [String: Any])?["timeToInteractive"] != nil {
-            store.addMetric(session: session, time: wall, category: "navigation", name: "tti", value: (interactive - boot) / 1000, route: route["route"] as? String, params: params)
+            store.addMetric(session: session, time: wall, category: "navigation", name: "tti", value: (interactive - boot) / 1000, route: routePattern(route), params: params)
         }
+    }
+
+    private func routePattern(_ event: [String: Any]) -> String? {
+        let pattern = event["route"] as? String
+        if redact && (event["notfound"] as? Bool == true || pattern?.isEmpty != false) { return "(not found)" }
+        return pattern
     }
 
     /// Observe's navigation params, on top of the global attributes.
     func navigationParams(_ e: [String: Any], launch: Bool) -> [String: Any] {
-        var params = globals.merging(["isAppLaunch": launch, "routeParams": e["routeParams"] ?? [:]]) { $1 }
-        if let url = e["url"] { params["url"] = url }
+        var params = globals
+        params["isAppLaunch"] = launch
+        params["routeParams"] = redact ? [:] : e["routeParams"] ?? [:]
+        if !redact, let url = e["url"] { params["url"] = url }
         return params
     }
 
@@ -207,6 +225,10 @@ final class ObserveService {
     /// The update id is Exact's envelope digest, not an Expo update id.
     func updateDownload(_ e: [String: Any], wall: Double) {
         guard let store, let seconds = e["seconds"] as? Double else { return }
+        if redact {
+            store.addMetric(session: session, time: wall, category: "updates", name: "updateDownloadTime", value: seconds, params: [:])
+            return
+        }
         store.run("INSERT INTO metrics (session, time, category, name, value, updateId, params) VALUES (?, ?, ?, ?, ?, ?, ?)",
                   [session, wall, "updates", "updateDownloadTime", seconds, e["entry"] as? String,
                    String(decoding: (try? JSONSerialization.data(withJSONObject: ["exact.update.files_fetched": e["files"] ?? 0, "exact.update.seq": e["seq"] ?? 0, "exact.update.id_kind": "digest"], options: [.sortedKeys])) ?? Data(), as: UTF8.self)])
@@ -215,9 +237,15 @@ final class ObserveService {
     func log(_ e: [String: Any], wall: Double, error: Bool) {
         guard let store else { return }
         if error {
-            var attrs: [String: Any] = ["expo.error.source": e["source"] as? String ?? "reportedByUser", "expo.error.is_fatal": false,
-                                        "exception.type": e["type"] as? String ?? "Error", "exception.message": e["message"] as? String ?? ""]
-            if let stack = e["stack"] as? String { attrs["exception.stacktrace"] = stack }
+            var type = e["type"] as? String ?? "Error"
+            var source = e["source"] as? String ?? "reportedByUser"
+            if redact {
+                if !ObserveRules.errorTypes.contains(type) { type = "Error" }
+                if source != "global" { source = "reportedByUser" }
+            }
+            var attrs: [String: Any] = ["expo.error.source": source, "expo.error.is_fatal": false,
+                                        "exception.type": type, "exception.message": redact ? type : e["message"] as? String ?? ""]
+            if !redact, let stack = e["stack"] as? String { attrs["exception.stacktrace"] = stack }
             store.addLog(session: session, time: wall, severity: "error", name: "js.exception", body: nil, attributes: attrs, dropped: 0)
             return
         }
@@ -225,16 +253,16 @@ final class ObserveService {
         let user = ObserveRules.attributes(e["attributes"] as? [String: Any] ?? [:])
         var attrs = globals
         for (k, v) in user.kept { attrs[k] = v }
-        if let display = ObserveRules.displayName(e["displayName"] as? String) { attrs["expo.log.display_name"] = display }
+        if !redact, let display = ObserveRules.displayName(e["displayName"] as? String) { attrs["expo.log.display_name"] = display }
         let severity = (e["severity"] as? String).flatMap { ObserveWire.severities[$0] != nil ? $0 : nil } ?? "info"
-        store.addLog(session: session, time: wall, severity: severity, name: name, body: ObserveRules.body(e["body"] as? String),
+        store.addLog(session: session, time: wall, severity: severity, name: name, body: redact ? nil : ObserveRules.body(e["body"] as? String),
                      attributes: attrs, dropped: user.dropped)
     }
 
     /// Stores feedback as expo-observe's `expo.feedback` log: the message is the body, and the
     /// `expo.feedback.*` attributes are added after the user's, so none can replace them.
     func feedback(_ e: [String: Any], wall: Double) {
-        guard let store, let f = ObserveRules.feedback(e) else { return }
+        guard let store, let f = ObserveRules.feedback(e), !redact || f.rating != nil else { return }
         let user = ObserveRules.attributes(e["attributes"] as? [String: Any] ?? [:])
         var attrs = globals
         for (k, v) in user.kept { attrs[k] = v }
@@ -244,7 +272,7 @@ final class ObserveService {
             attrs["expo.feedback.scale.min"] = r["min"]
             attrs["expo.feedback.scale.max"] = r["max"]
         }
-        store.addLog(session: session, time: wall, severity: "info", name: ObserveRules.feedbackName, body: ObserveRules.body(f.message),
+        store.addLog(session: session, time: wall, severity: "info", name: ObserveRules.feedbackName, body: redact ? nil : ObserveRules.body(f.message),
                      attributes: attrs, dropped: user.dropped)
     }
 
@@ -258,7 +286,7 @@ final class ObserveService {
             let modified = (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date)?.timeIntervalSince1970
             guard let data = FileManager.default.contents(atPath: path),
                   let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-                  let crashed = o["session"] as? String, let signal = o["signal"] as? Int else {
+                  let crashed = o["session"] as? String, let signal = ObserveRules.integer(o["signal"]) else {
                 // Another Mac instance may be writing it; a minute is long enough to finish.
                 if Date().timeIntervalSince1970 - (modified ?? 0) > 60 {
                     fputs("observe: an incomplete pending crash record cannot be read and is removed\n", stderr)
@@ -279,6 +307,8 @@ final class ObserveService {
             let start = o["sessionStart"] as? Double ?? 0
             // A record names the build that crashed; one from before it did is this build's.
             var crashedMetadata = metadata
+            let protected = redact || o["redaction"] as? Int == 1 || ObserveRules.redactCrash(store.metadata(crashed))
+            if protected { crashedMetadata["redaction"] = 1 }
             if let build = o["build"] as? [String: Any] {
                 for key in ["appVersion", "appBuildNumber", "easBuildId"] { crashedMetadata[key] = build[key] }
                 if let environment = build["environment"] { crashedMetadata["environment"] = environment }
@@ -286,6 +316,12 @@ final class ObserveService {
             // MetricKit names the crashed process; this process is not it.
             crashedMetadata["processId"] = o["processId"]
             store.saveSession(crashed, start: start, metadata: crashedMetadata)
+            // A session that predates redaction can have other, unprotected rows. Only its
+            // recovered crash must stay protected when a later build adds the diagnostic.
+            if protected && !store.run("""
+                UPDATE sessions SET metadata = json_set(metadata, '$.redactCrash', 1)
+                WHERE id = ? AND json_extract(metadata, '$.redaction') IS NULL
+                """, [crashed]) { continue }
             var attrs: [String: Any] = ["exception.type": ObserveMetricKit.signalName(signal), "exception.message": "fatal signal \(signal)",
                                         "expo.error.source": "nativeCrash", "expo.error.is_fatal": true, "expo.crash.signal_number": signal]
             // A Rust panic aborts, so a note names an abort, and not a later fault after a
@@ -293,8 +329,10 @@ final class ObserveService {
             if signal == SIGABRT, let data = FileManager.default.contents(atPath: notePath),
                let note = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
                 attrs["exception.type"] = "panic"
-                attrs["exception.message"] = note["message"] as? String ?? ""
-                if let at = note["location"] as? String { attrs["exception.stacktrace"] = "at \(at)" }
+                if !protected {
+                    attrs["exception.message"] = note["message"] as? String ?? ""
+                    if let at = note["location"] as? String { attrs["exception.stacktrace"] = "at \(at)" }
+                }
             }
             if store.addLog(session: crashed, time: modified ?? start, severity: "fatal", name: "native.exception", body: nil, attributes: attrs, dropped: 0) {
                 try? FileManager.default.removeItem(atPath: path)
@@ -427,11 +465,16 @@ final class ObserveService {
     func chunk(_ signal: String, limit: Int) -> (rows: [[Any?]], body: [String: Any])? {
         guard let store else { return nil }
         let cursor = store.cursor(signal)
+        // A protected reader skips older sessions, including rows after the last eligible one.
+        let end = redact ? store.maxId(signal) : cursor
         let rows = signal == "metrics"
-            ? store.rows("SELECT id, session, time, category, name, value, route, updateId, params FROM metrics WHERE id > ? ORDER BY id LIMIT ?", [cursor, limit])
-            : only.map { store.rows("SELECT id, session, time, severity, name, body, attributes, dropped FROM logs WHERE id > ? AND name = ? ORDER BY id LIMIT ?", [cursor, $0, limit]) }
-                ?? store.rows("SELECT id, session, time, severity, name, body, attributes, dropped FROM logs WHERE id > ? ORDER BY id LIMIT ?", [cursor, limit])
-        guard !rows.isEmpty else { return nil }
+            ? store.rows("SELECT id, session, time, category, name, value, route, updateId, params FROM metrics WHERE id > ?\(store.eligible) ORDER BY id LIMIT ?", [cursor, limit])
+            : only.map { store.rows("SELECT id, session, time, severity, name, body, attributes, dropped FROM logs WHERE id > ? AND name = ?\(store.eligible) ORDER BY id LIMIT ?", [cursor, $0, limit]) }
+                ?? store.rows("SELECT id, session, time, severity, name, body, attributes, dropped FROM logs WHERE id > ?\(store.eligible) ORDER BY id LIMIT ?", [cursor, limit])
+        guard !rows.isEmpty else {
+            if end > cursor { store.setCursor(signal, end) }
+            return nil
+        }
         var sessions: [String: [String: Any]] = [:]
         for r in rows { if let s = r[1] as? String, sessions[s] == nil { sessions[s] = store.metadata(s) } }
         let id = clientId.uuidString.lowercased()
@@ -479,6 +522,7 @@ final class ObserveService {
         m["deviceName"] = "Mac"
         #endif
         let app = { (k: String) in config["app." + k] ?? info[k] }
+        if config["redact"] as? Bool == true { m["redaction"] = 1 }
         m["appIdentifier"] = app("CFBundleIdentifier")
         m["appVersion"] = app("CFBundleShortVersionString")
         m["appBuildNumber"] = app("CFBundleVersion")
