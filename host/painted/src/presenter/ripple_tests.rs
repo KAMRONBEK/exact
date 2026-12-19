@@ -247,6 +247,16 @@ fn a_press_in_what_scrolls_waits_the_tap_timeout() {
     assert!(!p.needs_animation_frame());
     p.pointer_down(at.0, at.1, 2000.).unwrap();
     assert_eq!(p.brush.ripples.keys().count(), 1, "a ripple waits");
+    // Waiting, it shows nothing and so owes no frame: a swipe that takes the
+    // touch meanwhile moves without a paint. The loop wakes when it starts.
+    p.clock(2040.);
+    assert!(!p.brush.moving(), "a waiting ripple asks for no frames");
+    assert_eq!(p.brush.ripples.starts_at(2040.), Some(2100.));
+    assert!(
+        p.wake_due_ms().is_some_and(|due| due <= 2100.),
+        "the loop wakes by its start: {:?}",
+        p.wake_due_ms()
+    );
     p.clock(2090.);
     assert_eq!(red(&mut p, at.0, at.1), 255, "not yet");
     assert_eq!(p.brush.ripples.keys().count(), 1, "it still waits");

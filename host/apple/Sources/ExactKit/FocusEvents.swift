@@ -96,7 +96,7 @@ final class FocusEvents {
             run = presenter.inlineText(current.parent)
         }
         var cursor: FocusPlatformView? = view
-        while let next = cursor {
+        while let next = cursor, !(next is ExactView) {
             if let node = next as? NodeView {
                 path.append(node.id)
                 if node.handlers.contains("focusin") { inbound.append(node.id) }

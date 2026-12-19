@@ -1090,15 +1090,15 @@ test('a profile allows aps-environment only with the value the build signs under
   assert.throws(() => profile('PHONE', 'com.exact.test', ['aps-environment'], {installed:[], named:devProduction}), /EXACT_PROFILE \(Push\) does not allow it/);
 });
 
-test('a HealthKit grant signs with its entitlement, tvOS drops it, and a device build takes only a profile that allows it', async () => {
+test('HealthKit grants sign with their entitlements, tvOS drops them, and a device build takes only a profile that allows them', async () => {
   // LLP 1069.008.000 D2, D4, D5.
   const {entitlements, tvReach} = await import('../host/apple/build.mjs');
   const {allows} = await import('../host/apple/devices.mjs');
   const app = {id:'com.exact.test',manifest:{host:{ios:{}}}};
-  const health = 'com.apple.developer.healthkit';
-  const reach = {base:'en', locales:['en'], entitlements:[health], tvOmits:['NSHealthShareUsageDescription','NSHealthUpdateUsageDescription',health],
+  const health = 'com.apple.developer.healthkit', background = `${health}.background-delivery`;
+  const reach = {base:'en', locales:['en'], entitlements:[health, background], tvOmits:['NSHealthShareUsageDescription','NSHealthUpdateUsageDescription',health, background],
     usage:{NSHealthShareUsageDescription:{en:'Reads.'}, NSHealthUpdateUsageDescription:{en:'Reads.'}, NSMicrophoneUsageDescription:{en:'Hears.'}}};
-  for (const plist of [entitlements(app, null, true, reach, {simulator:true}), entitlements(app, 'TEAM', true, reach)]) assert.match(plist, /<key>com.apple.developer.healthkit<\/key><true\/>/);
+  for (const plist of [entitlements(app, null, true, reach, {simulator:true}), entitlements(app, 'TEAM', true, reach)]) assert.match(plist, /<key>com\.apple\.developer\.healthkit<\/key><true\/>.*<key>com\.apple\.developer\.healthkit\.background-delivery<\/key><true\/>/s);
   const tv = tvReach(reach);
   assert.deepEqual(tv.entitlements, []);
   assert.deepEqual(Object.keys(tv.usage), ['NSMicrophoneUsageDescription']);
@@ -1106,7 +1106,7 @@ test('a HealthKit grant signs with its entitlement, tvOS drops it, and a device 
   assert.equal(tvReach({usage:{A:{en:'x'}}}).usage.A.en, 'x', 'nothing to omit leaves reach alone');
   const wildcard = {entitlements:['application-identifier','get-task-allow','keychain-access-groups']}, explicit = {entitlements:[...wildcard.entitlements, health]};
   assert.ok(allows(wildcard, []) && allows(explicit, [health]));
-  assert.ok(!allows(wildcard, [health]) && !allows(null, []));
+  assert.ok(!allows(wildcard, [health]) && !allows(null, []) && !allows(explicit, [health, background]) && allows({entitlements:[...explicit.entitlements, background]}, [health, background]));
 });
 
 test('Swift under modules/apple is the app module even when it has no views', async () => {

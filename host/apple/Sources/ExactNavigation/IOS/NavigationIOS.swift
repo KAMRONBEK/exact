@@ -1,9 +1,8 @@
 // @ref LLP 1008 §9 — Contract routes projected into UIKit's navigation
 // controller. UIKit owns recognition, arbitration, progress and cancellation.
-// A pop UIKit commits invokes the Contract back control
-// (NavigationPopsIOS.swift); a swipe commits only when it completes. The bar
-// a stack shows, what a route projects into it and when the app module's
-// hatches run are LLP 1075.003's (NavigationBarIOS.swift, NativeHatches.swift).
+// A committed pop invokes the Contract back control (NavigationPopsIOS.swift,
+// SwipeActsIOS.swift). LLP 1075.003 governs the bar and the app module's
+// hatches (NavigationBarIOS.swift, NativeHatches.swift).
 #if os(iOS) || os(tvOS)
 import UIKit
 import ExactKit
@@ -273,17 +272,17 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     var stackWritesOwed: Bool { !stackWriteRefusals.isEmpty }
     /// A refused setter has a retry pending or running (`retryStackWrite`).
     var stackWriteRetry = false
-    /// A tab resync, yielded projection or refused-write retry is scheduled.
-    var syncScheduled: Bool { resyncOwed || syncContinuation != nil || stackWriteRetry }
+    /// A resync, yielded projection or retry is queued, or UIKit still owes the tab handoff an appearance callback.
+    var syncScheduled: Bool { resyncOwed || syncContinuation != nil || stackWriteRetry || tabAppearancePending }
     /// The press whose commit a deferred sync still owes (PressHandoffIOS).
     private weak var pendingPress: PressHandoff?
     private var transitionUnsettled: Bool {
         syncing || resyncOwed || tapping != nil || presenter.modalHost.inTransition
             || routerStacks.contains(where: routesInFlight) || restDifference != nil
     }
-    /// A deferred projection, removed owner, active transition, or post-transition stack mismatch still owes a sync.
+    /// A deferred projection, owner change, tab appearance or post-transition stack mismatch still owes a sync.
     var syncOwed: Bool {
-        heldSync != nil || pendingSync || modalWaiting || tabsHeld || stackWritesOwed || hasSelectedRouteInFlight
+        heldSync != nil || pendingSync || modalWaiting || tabsHeld || tabAppearancePending || stackWritesOwed || hasSelectedRouteInFlight
             || holdsAgentTargets || windowless || nativeMove == .ownerRemoved || !settled || splitAskOwed
             || primaryNavigation?.transitionCoordinator != nil || split?.inTransition == true
             || presentedNavigations.contains(where: { $0.transitionCoordinator != nil })
@@ -1201,8 +1200,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
             return
         }
         #endif
-        // Follow a pop UIKit committed (its Back button, a tap on the selected tab, More's pop to its list) as it
-        // begins, before the call's other work; a swipe commits only at its end
+        // A Back button press commits immediately. A swipe can still be cancelled.
         if navigationController.transitionCoordinator?.initiallyInteractive != true { followPops() }
         if navigationController === more { followMore(viewController, animated: animated) }
         // A column's call while UIKit moves its split records its transition's end for the pass after the move, and
@@ -1210,11 +1208,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         // scheduled expansion early (LLP 1127 D23)
         if adaptingSplit(holding: navigationController) != nil {
             if let transition = pushOrPop(on: navigationController), transition.viewController(forKey: .to) === viewController {
-                let swipe: Swipe? = transition.initiallyInteractive ? popSource(transition, on: navigationController) : nil
-                endingSwipe(transition, on: navigationController) { [weak self, weak presenter = presenterRef, weak navigationController] cancelled in
-                    guard let self, presenter != nil, let navigationController else { return }
-                    transitionEnded(navigationController, swipe: swipe, cancelled: cancelled)
-                }
+                endingSwipe(transition, on: navigationController)
             }
             return
         }
@@ -1236,27 +1230,19 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         // @ref LLP 1038 D6/D11; LLP 1035.001 D2 — a cancelled swipe calls
         // willShow again for its source, in the transition already begun.
         guard let transition = pushOrPop(on: navigationController), transition.viewController(forKey: .to) === viewController else { return }
-        // A swipe, UIKit's own: the router follows at its end, so Observe's
-        // render mark is this transition's first frame, unless it is
-        // cancelled. A pop UIKit commits at once was followed above.
+        // The first frame counts toward a swipe only if it commits.
         if !syncing, navigationController.transitionCoordinator?.initiallyInteractive == true {
             NavigationMarks.shared.platformBeganShowing()
             transition.animate(alongsideTransition: nil) { context in
                 if context.isCancelled { NavigationMarks.shared.platformCancelled() }
             }
         }
-        // As the swipe begins: an update may remove its source's node while
-        // the finger is down
-        let swipe: Swipe? = transition.initiallyInteractive ? popSource(transition, on: navigationController) : nil
         if let split, split.detail === navigationController, let key = inspectorKey,
            (transition.viewController(forKey: .from) as? RouteController)?.key ==
             NavigationRules.poppedTop(selected: key, inspecting: key, shownKeys: shownKeys) {
             split.closeInspector(along: transition)
         }
-        endingSwipe(transition, on: navigationController) { [weak self, weak presenter = presenterRef, weak navigationController] cancelled in
-            guard let self, presenter != nil, let navigationController else { return }
-            transitionEnded(navigationController, swipe: swipe, cancelled: cancelled)
-        }
+        endingSwipe(transition, on: navigationController)
         #if os(iOS)
         crossFlights(transition, to: viewController, in: navigationController)
         #endif
@@ -1327,10 +1313,8 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     /// An interactive pop's source and the stack's depth before it began.
     typealias Swipe = (node: NodeView, key: String, depth: Int)
 
-    /// A push or pop of the stack navigation follows is over: a swipe that
-    /// completed reaches the router (LLP 1035.001 D2), and the deferred work
-    /// runs. One on a stack navigation stopped following (another tab was
-    /// selected, or the stacks were reset) is not navigation's.
+    /// At animation completion, deliver any outstanding Back and run deferred work
+    /// for stacks navigation still follows (LLP 1035.001 D2).
     func transitionEnded(_ navigationController: UINavigationController, swipe: Swipe?, cancelled: Bool) {
         // Ended while UIKit moves its split, inside D23's call included, or before the pass after a move has replayed
         // what it recorded: the pass completes it
@@ -1364,7 +1348,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         }
         defer {
             #if os(iOS)
-            if !syncing { reconcileBackHistory(in: navigationController) }
+            if !syncing { reconcileBackHistory(in: navigationController, settling: true) }
             #endif
             let left = leaveToTabsChange {
                 $0.fit = true

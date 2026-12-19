@@ -181,16 +181,18 @@ extension MenuHost {
         case none
         case symbol(String)
         case viewImage(ObjectIdentifier?)
-        case raster(ObjectIdentifier, template: Bool)
+        case raster(ObjectIdentifier, template: Bool, size: CGSize)
     }
     /// Identity of what `image(of:)` draws, so callers that run every batch
     /// can skip allocating a fresh `NSImage` and redrawing unchanged items.
     func imageKey(of row: NodeView) -> MenuImageKey {
         guard row.isButton else { return .none }
-        if let symbol = row.face?.symbol { return .symbol(symbol) }
+        let face = row.face
+        if let symbol = face?.symbol { return .symbol(symbol) }
         guard !row.isNativeButton, let img = Self.firstImage(in: row) else { return .none }
         if img.imageSource?.hasPrefix("symbol:") == true { return .viewImage(img.image.map(ObjectIdentifier.init)) }
-        return img.raster.map { .raster(ObjectIdentifier($0.image.image), template: Self.isTemplateRaster(img)) } ?? .none
+        let size = face?.image?.size ?? CGSize(width: img.number("width"), height: img.number("height"))
+        return img.raster.map { .raster(ObjectIdentifier($0.image.image), template: Self.isTemplateRaster(img), size: size) } ?? .none
     }
     /// A row's item image: its symbol, custom or native (LLP 1069.011.000
     /// D5), else its `img` — a provider's own icon, or a template when

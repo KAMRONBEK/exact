@@ -28,6 +28,7 @@ impl Walk<'_, '_> {
             played: Default::default(),
             field_clip: None,
             in_drag_transform: false,
+            split: false,
             boxes: Vec::new(),
             text: BTreeMap::new(),
             fields: HashMap::new(),

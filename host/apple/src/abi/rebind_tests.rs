@@ -382,27 +382,29 @@ fn data_ready_releases_statements_when_the_app_module_binds_nothing() {
     assert_eq!(ATTENTIONS.get(), 0);
 }
 
+thread_local! {
+    static BADGES: std::cell::RefCell<Vec<(String, u64)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+extern "C" fn capture_badge(
+    _: *mut c_void,
+    bytes: *const u8,
+    len: usize,
+    reply: *mut c_void,
+    generation: u64,
+) {
+    if reply.is_null() {
+        return;
+    }
+    let body = crate::app_module::text(bytes, len);
+    if body.contains("\"send\":\"setAppBadge\"") {
+        BADGES.with_borrow_mut(|log| log.push((body, generation)));
+    }
+    crate::app_module::reply(reply, 200, b"null".as_ptr(), 4);
+}
+
 #[test]
 fn contract_set_app_badge_reaches_later_without_rounding_numeric_arguments() {
-    thread_local! {
-        static SENT: std::cell::RefCell<Vec<(String, u64)>> = Default::default();
-    }
-    extern "C" fn capture(
-        _: *mut c_void,
-        bytes: *const u8,
-        len: usize,
-        reply: *mut c_void,
-        generation: u64,
-    ) {
-        if reply.is_null() {
-            return;
-        }
-        let body = crate::app_module::text(bytes, len);
-        SENT.with(|log| log.borrow_mut().push((body, generation)));
-        crate::app_module::reply(reply, 200, b"null".as_ptr(), 4);
-    }
-
-    SENT.with(|log| log.borrow_mut().clear());
+    BADGES.with_borrow_mut(Vec::clear);
     // `0.000000000000000000000010000000000000022` (`1.0000000000000022e-23`)
     // drifts by another ULP if `serde_json` parses it again after the runner's
     // `with_authority` pass, proving the Apple bridge did not re-serialize the body.
@@ -417,7 +419,7 @@ component App
 "#,
     );
     let mut bridge = Bridge::new();
-    bridge.set_app_module(Some(capture), None, std::ptr::null_mut());
+    bridge.set_app_module(Some(capture_badge), None, std::ptr::null_mut());
     bridge.boot(&plan, ReviewSource::Ready, Hooks::none(), 390., 844.);
     let len = bridge.input_write(b"notifications");
     bridge.bind_extensions(len);
@@ -428,11 +430,9 @@ component App
         k.node_by_key(k.find_by_test_id("badge")[0]).unwrap().id
     };
     bridge.dispatch(view, 0, 0, 0.);
-    let sent = SENT.with(std::cell::RefCell::take);
-    let (text, generation) = sent
-        .into_iter()
-        .find(|(text, _)| text.contains("\"send\":\"setAppBadge\""))
-        .expect("setAppBadge send must reach LaterFn");
+    let mut sent = BADGES.with(std::cell::RefCell::take);
+    assert_eq!(sent.len(), 1, "setAppBadge must reach LaterFn exactly once");
+    let (text, generation) = sent.pop().unwrap();
     let once = serde_json::json!(1.0000000000000022e-23_f64).to_string();
     let after_runner_authority = serde_json::from_str::<serde_json::Value>(&once)
         .unwrap()
@@ -455,13 +455,26 @@ component App
 
 #[test]
 fn content_region_activation_waits_for_the_app_module_instead_of_the_substitute() {
-    let source = r#"use requestAttention from "@exact/dock"
+    fn check_badges(bridge: &Bridge<ReviewSource>, delivered: usize) {
+        assert_eq!(BADGES.with_borrow(Vec::len), delivered);
+        let runner = bridge.host.as_ref().unwrap().runner();
+        assert!(!runner
+            .journal()
+            .any(|line| line.contains("setAppBadge: badge")));
+        let state: serde_json::Value =
+            serde_json::from_str(&exact_runner::agent::handle(runner, r#"{"op":"state"}"#))
+                .unwrap();
+        assert!(state["badge"].is_null());
+    }
+
+    // Activation runs at boot, before a test could select a Mac-only module.
+    let source = r#"use setAppBadge from "@exact/notifications"
 
 component App
   state active = false
   action activate
     active = true
-    requestAttention(critical=true)
+    setAppBadge(contents=1)
   view
     column width="100%" height="100%"
       view id="owner" width=320 height=200 overflow-x="hidden" overflow-y="hidden"
@@ -478,60 +491,43 @@ component App
     };
 
     // Fresh boot: activation statement waits until `bind_extensions`, never reaching the substitute.
-    ATTENTIONS.set(0);
+    BADGES.with_borrow_mut(Vec::clear);
     let mut bridge = Bridge::new();
-    bridge.set_app_module(Some(attention), None, std::ptr::null_mut());
+    bridge.set_app_module(Some(capture_badge), None, std::ptr::null_mut());
     bridge.set_content_region(Some(region));
     bridge.boot(&plan, ReviewSource::Ready, Hooks::none(), 390., 844.);
     assert!(bridge.host.is_some(), "content region boot must succeed");
-    assert_eq!(
-        ATTENTIONS.get(),
-        0,
-        "boot activation must wait for module bind"
-    );
-    assert_eq!(substitute_attentions(&bridge), 0);
+    check_badges(&bridge, 0);
 
-    let len = bridge.input_write(b"dock");
+    let len = bridge.input_write(b"notifications");
     bridge.bind_extensions(len);
-    assert_eq!(
-        ATTENTIONS.get(),
-        1,
-        "bind delivers the held activation statement"
-    );
-    assert_eq!(substitute_attentions(&bridge), 0);
+    check_badges(&bridge, 1);
 
     // Plan reload after extensions are already bound: candidate holds during activation,
     // and `commit_plan` rebinds before releasing so the reload's statement also reaches the module.
     bridge.input_write(&plan);
     bridge.prepare_plan(plan.len(), ReviewSource::Ready, Hooks::none(), 390., 844.);
     assert!(bridge.prepared.is_some());
-    assert_eq!(ATTENTIONS.get(), 1);
-    assert_eq!(substitute_attentions(&bridge), 0);
+    check_badges(&bridge, 1);
     bridge.commit_plan();
-    assert_eq!(
-        ATTENTIONS.get(),
-        2,
-        "rebound replacement delivers activation to module"
-    );
-    assert_eq!(substitute_attentions(&bridge), 0);
+    check_badges(&bridge, 2);
 
     // Plan prepared before `bind_extensions`, then bound before `commit_plan`:
     // `replace_host` rebinds before releasing so the candidate's held activation
     // statement reaches the module, never the substitute.
-    ATTENTIONS.set(0);
+    BADGES.with_borrow_mut(Vec::clear);
     let plain = compile("component App\n  view\n    text \"Hi\"\n");
     let mut bridge2 = Bridge::new();
-    bridge2.set_app_module(Some(attention), None, std::ptr::null_mut());
+    bridge2.set_app_module(Some(capture_badge), None, std::ptr::null_mut());
     bridge2.boot(&plain, ReviewSource::Ready, Hooks::none(), 390., 844.);
     bridge2.set_content_region(Some(region));
     bridge2.input_write(&plan);
     bridge2.prepare_plan(plan.len(), ReviewSource::Ready, Hooks::none(), 390., 844.);
     assert!(bridge2.prepared.is_some());
-    assert_eq!(ATTENTIONS.get(), 0);
-    let len = bridge2.input_write(b"dock");
+    check_badges(&bridge2, 0);
+    let len = bridge2.input_write(b"notifications");
     bridge2.bind_extensions(len);
-    assert_eq!(ATTENTIONS.get(), 0);
+    check_badges(&bridge2, 0);
     bridge2.commit_plan();
-    assert_eq!(ATTENTIONS.get(), 1);
-    assert_eq!(substitute_attentions(&bridge2), 0);
+    check_badges(&bridge2, 1);
 }

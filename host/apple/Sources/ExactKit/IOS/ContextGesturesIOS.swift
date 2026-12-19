@@ -94,7 +94,7 @@ extension NodeView {
     package func contextMenuSource(at point: CGPoint?) -> NodeView? {
         guard let presenter, presenter.menus.eligible(self, contextMenu: true) else { return nil }
         var next: UIView? = self
-        while let view = next {
+        while let view = next, !(view is ExactView) { // a guest app's menus stop at its view
             if let node = view as? NodeView,
                node.hasOwnContextMenu || point.map({ node.inlineContextTarget(at: node.convert($0, from: self)) != nil }) == true { return node }
             next = presenter.groupedLists?.logicalParent(of: view) ?? presenter.listenerParent(of: view)

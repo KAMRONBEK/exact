@@ -975,7 +975,7 @@ test('the Back and Forward buttons swap directly without blank frames, restore s
   }
 }));
 
-registerDocsRouteTests({ visit, withPage, visitWithTools, headingInView, getOrigin: () => origin });
+registerDocsRouteTests({ visit, withPage, visitWithTools, headingInView, headTags, headBecomes, getOrigin: () => origin });
 
 test('Open in AI uses the public page or its repository source', () => withPage({}, async page => {
   await visit(page, '/docs/recipes/website');
@@ -1125,11 +1125,11 @@ test('WebMCP reads headings after an inline code span that starts with three bac
   const path = '/docs/reference/developer/generate-typescript-data-source-types';
   const call = await visitWithTools(page, path);
   const info = await call('get_page_info', { path });
-  const section = await call('get_page_markdown', { path, section: 'Notifications' });
-  expect(JSON.parse(info.value).headings).toContainEqual({ level: 2, text: 'Notifications' });
-  expect(section).toMatchObject({ outcome: 'ok', value: expect.stringContaining('\n## Notifications\n') });
-  await page.getByRole('heading', { level: 2, name: 'Notifications', exact: true }).waitFor();
-  expect(await page.getByTestId('toc').getByRole('link', { name: 'Notifications', exact: true }).getAttribute('href')).toBe(`${path}#notifications`);
+  const section = await call('get_page_markdown', { path, section: 'What a data module can use' });
+  expect(JSON.parse(info.value).headings).toContainEqual({ level: 2, text: 'What a data module can use' });
+  expect(section).toMatchObject({ outcome: 'ok', value: expect.stringContaining('\n## What a data module can use\n') });
+  await page.getByRole('heading', { level: 2, name: 'What a data module can use', exact: true }).waitFor();
+  expect(await page.getByTestId('toc').getByRole('link', { name: 'What a data module can use', exact: true }).getAttribute('href')).toBe(`${path}#what-a-data-module-can-use`);
 }));
 
 test('WebMCP page info uses metadata and headings from one build', () => withPage({}, async page => {
@@ -1465,7 +1465,7 @@ test('analytics posts page views, home page clicks and section views, and page v
   expect(await page.context().cookies()).toEqual([]);
 }));
 
-registerWebMcpTests({ withPage, withProduction, visitProduction, visitWithTools, until, named, production: PRODUCTION });
+registerWebMcpTests({ dist, withPage, withProduction, visitProduction, visitWithTools, until, named, production: PRODUCTION });
 
 test('analytics posts nothing away from exact.expo.dev, or under Global Privacy Control', async () => {
   for (const [label, open] of [

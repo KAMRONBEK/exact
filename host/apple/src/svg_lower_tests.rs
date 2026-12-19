@@ -1,25 +1,13 @@
 use super::*;
 use exact_kernel::MonospaceMeasurer;
-use exact_runner::{DataError, Event};
+use exact_runner::Event;
 
-#[derive(Clone, Default)]
-struct NoData;
-impl exact_runner::DataSource for NoData {
-    fn query(
-        &mut self,
-        source: &str,
-        _: &[exact_plan::Value],
-    ) -> Result<exact_plan::Value, DataError> {
-        Err(DataError::UnknownSource(source.into()))
-    }
-}
-
-fn id(host: &crate::Host<NoData>, test_id: &str) -> u32 {
+fn id(host: &crate::Host<()>, test_id: &str) -> u32 {
     let k = host.runner.kernel();
     k.node_by_key(k.find_by_test_id(test_id)[0]).unwrap().id
 }
 
-fn motion_key(host: &crate::Host<NoData>, test_id: &str) -> u64 {
+fn motion_key(host: &crate::Host<()>, test_id: &str) -> u64 {
     exact_kernel::motion::motion_node(host.runner.kernel().find_by_test_id(test_id)[0])
 }
 
@@ -143,7 +131,7 @@ component App
     let plan = contract::compile(app).unwrap().encode();
     let (mut host, _) = crate::Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         390.0,
         844.0,
@@ -207,7 +195,7 @@ fn standalone_glass_opacity_transitions_stay_sampled_while_non_glass_hands_off()
     let plan = contract::compile(app).unwrap().encode();
     let (mut host, _) = crate::Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         390.0,
         844.0,
@@ -319,7 +307,7 @@ component App
     let plan = contract::compile(app).unwrap().encode();
     let (mut host, _) = crate::Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         390.0,
         844.0,

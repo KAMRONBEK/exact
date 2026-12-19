@@ -97,9 +97,9 @@ mod source;
 mod tabs;
 pub use source::{
     names_app, Announce, BackgroundState, Changed, DataError, DataSource, DataSourceWrapper,
-    GrantsData, InFlight, Interrupt, Native, NativeCall, NativeHandler, Overlaid, PreloadWake,
-    QueuedSendReplacer, RenderWeb, Report, Reporter, ResourceChange, SnapshotModule, Target, Write,
-    BACKGROUND, RENDER_CREDENTIALS_REFUSAL,
+    GrantsData, GuestLogic, HostedSource, InFlight, Interrupt, Native, NativeCall, NativeHandler,
+    Overlaid, PreloadWake, QueuedSendReplacer, RenderWeb, Report, Reporter, ResourceChange,
+    SnapshotModule, Target, Write, BACKGROUND, GUEST_LOGIC, RENDER_CREDENTIALS_REFUSAL,
 };
 mod delivery;
 mod links;
@@ -909,13 +909,10 @@ impl<D: DataSource> Runner<D> {
             })
             .collect();
         let platform = crate::page::BootPlatform::resolve()?;
-        let mut router = match links.router {
+        let router = match links.router {
             Some(routing) => routing(plan)?,
             None => None,
         };
-        if let Some(router) = router.as_mut() {
-            router.set_web(platform.host == crate::page::Platform::Web);
-        }
         let (launched_place, sites) = (crate::time::launch_place(), program.sites(links.keyframes));
         let strings = program.strings_for(platform.page.keyboard());
         // Its own buffers before its role overrides, which forget the token

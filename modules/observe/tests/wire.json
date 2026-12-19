@@ -16,6 +16,20 @@
   "app": {"id":"com.example.wire","name":"Wire","version":"1.2.0"},
   "environment": "production",
   "device": {"expo.network.connected":true,"expo.network.type":"wifi"},
+  "markers": ["e-123", "q-42", "row-c15", "row-i25", "row-t88", "row-b72", "e-789", "EXC_872", "e-330", "e-554"],
+  "redaction": [
+    {"kind":"app.attributes","attributes":{"tier":"gold"}},
+    {"kind":"navigation.launch","route":"/entry/:id","routeParams":{"id":"e-123"},"url":"/entry/e-123?q=q-42"},
+    {"kind":"startup","metrics":{"timeToInteractive":0.2,"row-t88":1},"marks":{"boot":4,"present":104,"interactive":204},
+     "changes":["180 row-c15"],"items":[{"item":"row-i25","from":11,"to":85}],"trace":["11 [busy:row-t88]"],
+     "boot":{"parts":"row-b72"},"bootPath":"row-b72","tti":"row-t88","presentMethod":"row-t88"},
+    {"kind":"navigation","name":"tti","value":0.1,"route":"/entry/e-123/old","notfound":true,"url":"/entry/e-123/old","exact.other":"e-789","exact.nav.cause":"q-42"},
+    {"kind":"app.error","source":"global","type":"EXC_872","message":"GET /entry/e-789 failed","stack":"at /entry/e-789"},
+    {"kind":"app.error","source":"SIG31","type":"SIG31","message":"e-330","stack":"e-554"},
+    {"kind":"app.event","name":"chosen","attributes":{"count":7},"body":"e-789","displayName":"e-789"},
+    {"kind":"app.feedback","id":"messageOnly","message":"e-789"},
+    {"kind":"app.feedback","id":"rated","message":"e-789","rating":0}
+  ],
   "events": [
     {"kind":"app.attributes","wall":1700000000.1,"attributes":{"tier":"gold","count":2,"expo.plan":"dropped"}},
     {"kind":"navigation.launch","wall":1700000000.2,"route":"/stations/[id]","routeParams":{"id":"sf"},"url":"/stations/sf"},

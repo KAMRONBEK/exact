@@ -3,8 +3,10 @@ package dev.exact.video
 import android.app.Activity
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.os.Looper
 import android.view.View
+import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
@@ -26,6 +28,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 
@@ -473,7 +476,9 @@ class MediaPlayerTest {
         activity.finish()
     }
 
-    @Test fun releasingWhileFullscreenEmitsNothingAndSkipsPostReleaseReattach() {
+    @Test
+    @Config(sdk = [29, 31])
+    fun releasingWhileFullscreenEmitsNothingAndSkipsPostReleaseReattach() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val p = MediaPlayer(activity).also { made += it }
         val events = Events()
@@ -482,6 +487,9 @@ class MediaPlayerTest {
         p.update(props("controls" to true, "fullscreen" to 1), 640, 360, null)
         assertTrue("fullscreenchange(true)" in events.names)
         assertTrue(events.states.last().getBoolean("fullscreen"))
+        val cutout = if (Build.VERSION.SDK_INT >= 30) WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        assertEquals(cutout, ShadowDialog.getLatestDialog().window!!.attributes.layoutInDisplayCutoutMode)
         val inline = p.controller as PlayerView
         p.release()
         made.remove(p)

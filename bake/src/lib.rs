@@ -205,12 +205,12 @@ pub(crate) fn bun_output_with_stdin(
 /// The manifest subset `shaderRoots`, `shaderPreludeFiles` and `shaderFiles`
 /// read (`game` and `gpu`), passed on stdin rather than argv so a large key
 /// table or manifest never hits Linux's `MAX_ARG_STRLEN` (`E2BIG`).
-pub(crate) fn shader_manifest_json(manifest: &contract::Manifest) -> String {
+pub(crate) fn shader_manifest(manifest: &contract::Manifest) -> serde_json::Value {
     let subset: serde_json::Map<_, _> = ["game", "gpu"]
         .into_iter()
         .filter_map(|k| manifest.json.get(k).map(|v| (k.into(), v.clone())))
         .collect();
-    serde_json::Value::Object(subset).to_string()
+    serde_json::Value::Object(subset)
 }
 
 /// A test's directory, removed when dropped, so a test that fails or panics

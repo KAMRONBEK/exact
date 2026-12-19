@@ -302,6 +302,11 @@ impl<D: DataSource> Runner<D> {
                 return Effect::Now(json!({ "error": "TypeError", "message": message }));
             }
         }
+        if self.substitute(row)["shortcuts"] == "set" {
+            if let Some(refusal) = self.refuse_shortcuts(row, &args["shortcuts"]) {
+                return Effect::Now(refusal);
+            }
+        }
         if let Some(refusal) = self.effect_refusal(row, &args, non_finite) {
             self.log(format!(
                 "{declared}: refused: {}",

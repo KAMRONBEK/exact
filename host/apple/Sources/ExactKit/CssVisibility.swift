@@ -95,7 +95,10 @@ extension NodeView {
         if hidden { materialView?.effect = nil }
         else if materialView != nil, materialView?.effect == nil { updateMaterial() }
         #endif
-        presenter?.boxAnimations.boxVisibility(id, hidden: hidden, clock: presenter?.session?.clock)
+        if let presenter, presenter.leaving[id]?.view !== self,
+           presenter.views[id] == nil || presenter.views[id] === self {
+            presenter.boxAnimations.boxVisibility(id, hidden: hidden || flightLook?.hideBoxFill == true, clock: presenter.session?.clock)
+        }
         symbolView?.isHidden = hidden
         #if os(iOS) || os(tvOS)
         symbolLayer?.isHidden = hidden
@@ -113,6 +116,13 @@ extension NodeView {
         // raster blank afterwards; a visible run draws through TextEngine.
         if hidden { retireHiddenText() }
         if hidden || inlineText.contains(where: { $0.paints && $0.run(dark: drawsDark).hidden }) { updateTextAccessibility() }
+    }
+
+    /// Suppresses or restores running `backgroundColor` Core Animation specs on a live view
+    /// to match CSS visibility and `flightLook?.hideBoxFill` without touching retired ghosts.
+    func syncBoxFillVisibility() {
+        guard let presenter, presenter.views[id] === self else { return }
+        presenter.boxAnimations.boxVisibility(id, hidden: cssVisibilityHidden || flightLook?.hideBoxFill == true, clock: presenter.session?.clock)
     }
 
     #if os(macOS)

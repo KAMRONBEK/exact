@@ -149,13 +149,18 @@ function spacedTarget(target, targets, min) {
   return true;
 }
 
+// Apply the spacing exception at the target size the host reports.
+const DESKTOP = new Set(['web', 'windows']);
+// The painted presenter draws a scheme change on the next settled turn.
+const PAINTED = new Set(['android', 'windows']);
+
 /** The findings for one observation (`obs`, the host's reply) and its capture (`png`, decoded; null skips what needs pixels),
  *  with node types from the tree shown in the same scheme (`nodes`, by id). */
 export function judge(obs, png, { host = 'web', nodes = new Map(), capture = obs.capture ?? obs.viewport } = {}) {
   const vp = obs.viewport, items = (obs.items ?? []).filter((it) => readBox(it)), found = [], palette = paletteOf(obs);
   const pixel = png && capture ? sampler(png, capture) : null;
   const add = (kind, it, detail, hint) => found.push({ kind, id: it.id ?? null, ...(it.of != null ? { of: it.of } : {}), name: it.name, text: it.text, box: [r0(it.x), r0(it.y), r0(it.w), r0(it.h)], detail, ...(hint ? { hint } : {}) });
-  const unit = host === 'web' ? 'px' : host === 'android' ? 'dp' : 'pt';
+  const unit = DESKTOP.has(host) ? 'px' : host === 'android' ? 'dp' : 'pt';
   const targets = new Map(items.filter(it => it.control && !it.disabled).map(it => [it, tapTarget(it)]));
   // A control observed by its slop alone (`tapAreaOnly`) shows none of its box: it holds no label and stays over nothing.
   const controls = items.filter((it) => it.control && !it.overlay && !it.tapAreaOnly);
@@ -187,13 +192,12 @@ export function judge(obs, png, { host = 'web', nodes = new Map(), capture = obs
       ? 'fit the graphic (`width="100%"`), or clip it in its containing box (`overflow="hidden"`)'
       : 'let it wrap (`flex-wrap: wrap` with a `flex-basis` in rem, `min-width: 0`, `max-width: 100%`), or scroll it inside its own box');
     else if (it.spill) add('overflow', it, { past: r0(it.spill.dx), of: it.spill.by, unit }, 'a flex item\'s width stops at its content: let it shrink (`min-width: 0`, a smaller `padding`), or let the row wrap (`flex-wrap: wrap`) or scroll');
-    // A target the author sized under the platform's minimum (on the web 44 px on a touch device, `any-pointer: coarse`, and otherwise WCAG 2.5.8's 24 px, with its spacing exception; 44 pt on iOS).
-    // One passing its scroller's end, under a bar or not, which scrolling shows whole (`passing`), is judged by its box
+    // Judge a target passing its scroller's edge by its full box when scrolling can reveal it.
     const tap = targets.get(it);
     const [dx, dy] = it.scrollGain ?? [0, 0];
     if (tap && !it.inline && it.sized === 'author' && (it.reach?.length || !covers(it, obs.keyboard)) &&
         Math.min(tap.w + dx, tap.h + dy) < obs.target - 0.5 && !(it.passing && Math.min(it.w, it.h) >= obs.target - 0.5) &&
-        (host !== 'web' || !tap.rects.length || !spacedTarget(tap, targets, obs.target))) {
+        (!DESKTOP.has(host) || !tap.rects.length || !spacedTarget(tap, targets, obs.target))) {
       const keyboardCuts = obs.keyboard != null && it.y < obs.keyboard && it.y + it.h > obs.keyboard && it.w >= obs.target && it.h >= obs.target;
       add('target', it, { min: obs.target, unit, tap: [r0(tap.w), r0(tap.h)] },
         keyboardCuts ? 'scroll the control above the software keyboard so a finger can reach its full height' : `give it a ${obs.target}×${obs.target} tap area with padding, \`min-height\`/\`min-width\`, or \`-exact-hit-slop\` to keep the drawn size`);
@@ -430,8 +434,10 @@ export function report(runs, trees, host) {
     const nodes = trees[i];
     const head = `check ${host} · ${run.scheme}${run.asked && run.asked !== run.scheme ? ` (asked ${run.asked}: the app keeps its own scheme)` : ''}${run.accepted?.length ? ` (${run.accepted.length} accepted)` : ''}`;
     if (run.incomplete) out.push(`${head}: incomplete (${run.incomplete})`);
-    else if (!run.findings.length) out.push(`${head}: no findings (text fits, nothing covered or overlapping, targets ≥ ${run.target}, no horizontal overflow${run.regions ? ', nothing outside the safe area or across a hinge' : ''}, contrast ≥ 4.5:1 or 3:1 large, cards show)`);
-    else {
+    else if (!run.findings.length) {
+      const target = DESKTOP.has(host) ? `${run.target} px or spaced apart` : run.target;
+      out.push(`${head}: no findings (text fits, nothing covered or overlapping, targets ≥ ${target}, no horizontal overflow${run.regions ? ', nothing outside the safe area or across a hinge' : ''}, contrast ≥ 4.5:1 or 3:1 large, cards show)`);
+    } else {
       out.push(`${head}: ${run.findings.length} finding${run.findings.length === 1 ? '' : 's'}`);
       for (const f of run.findings.slice(0, SHOWN)) out.push(line(f, nodes));
       if (run.findings.length > SHOWN) out.push(`  … and ${run.findings.length - SHOWN} more (--json lists them all)`);
@@ -447,7 +453,7 @@ export function report(runs, trees, host) {
 export async function checkOp(s, args = [], { shots, accept = [] } = {}) {
   const word = args[0] ?? 'current';
   if (!['current', 'light', 'dark', 'both'].includes(word) || args.length > 1) throw new MalformedOperation('check [light|dark|both]: the presented screen, judged in text; `check dark` under prefers-color-scheme dark, `check both` under each');
-  if (!['web', 'ios', 'host-ios', 'android'].includes(s.host)) throw new Error(`check: the web, iOS and Android hosts carry it, not ${s.host}`);
+  if (!['web', 'ios', 'host-ios', 'android', 'windows'].includes(s.host)) throw new Error(`check: the web, iOS, Android and Windows hosts carry it, not ${s.host}`);
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-check-'));
   // The web's wasm target answers the runner's op table, which has no `check`: name that, not the wire's reply.
   const first = await s.op({ op: 'check' }).catch((e) => {
@@ -462,7 +468,7 @@ export async function checkOp(s, args = [], { shots, accept = [] } = {}) {
       let obs = first;
       if (scheme !== first.scheme || preferred) {
         await s.prefer({ 'prefers-color-scheme': scheme });
-        if (s.host === 'android') await s.clock('settle').catch(() => {});
+        if (PAINTED.has(s.host)) await s.clock('settle').catch(() => {});
         preferred = scheme;
         obs = await s.op({ op: 'check' });
       }
@@ -484,7 +490,7 @@ export async function checkOp(s, args = [], { shots, accept = [] } = {}) {
       // The tree as this scheme shows it: a view only one scheme shows is named, and accepted, by its own testId.
       const nodes = new Map(((await s.op({ op: 'tree' })).nodes ?? []).map((n) => [n.id, n]));
       trees.push(nodes);
-      const judgeHost = s.host === 'web' ? 'web' : s.host === 'android' ? 'android' : 'ios';
+      const judgeHost = s.host === 'host-ios' ? 'ios' : s.host;
       runs.push({ ...run, findings: judge(obs, png, { host: judgeHost, nodes, capture }), ...(obs.advice ? { advice: obs.advice } : {}) });
       // A capture kept for a person or an agent to look at is a pixel a point once judged, as `agent`'s are: a third of an iPhone's pixels each way.
       const scale = taken?.scale ?? (capture?.w > 0 ? png.width / capture.w : 1);
@@ -496,7 +502,7 @@ export async function checkOp(s, args = [], { shots, accept = [] } = {}) {
   } finally {
     if (preferred && preferred !== first.scheme) {
       await s.prefer({ 'prefers-color-scheme': first.scheme }).catch(() => {});
-      if (s.host === 'android') await s.clock('settle').catch(() => {});
+      if (PAINTED.has(s.host)) await s.clock('settle').catch(() => {});
     }
     rmSync(dir, { recursive: true, force: true });
   }

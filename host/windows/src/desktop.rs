@@ -1,6 +1,7 @@
 //! The desktop modules' host services on Windows (LLP 1133.025 D11 item 2,
 //! `exact_painted::desktop`): hot keys by `RegisterHotKey`, attention by
-//! `FlashWindowEx`, and the login item as a development build's `Run` value.
+//! `FlashWindowEx`, the app's shortcuts as jump list tasks, and the login
+//! item as a development build's `Run` value.
 //!
 //! - **Hot keys** are registered to a message-only window, so `WM_HOTKEY`
 //!   reaches its procedure from the event loop and from any modal loop on
@@ -33,6 +34,8 @@
 //!   author's `windows.count` times, which beats `critical`
 //!   ([FlashWindowEx](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-flashwindowex)).
 //!   A hidden window has no taskbar button, so nothing is asked.
+//! - **The app's shortcuts** are the jump list's tasks after the
+//!   manifest's (`jump_list.rs`).
 //! - **The login item** is a value under `HKCU\…\CurrentVersion\Run` named
 //!   for the app, whose command line carries `--login` (and `hidden`);
 //!   Settings › Apps › Startup turning it off writes `StartupApproved\Run`,
@@ -245,6 +248,7 @@ mod imp {
     /// The host's one hot-key table, taskbar button and launch.
     pub(crate) struct Desktop {
         name: String,
+        pub(crate) jump_list: crate::jump_list::JumpList,
         hwnd: Cell<isize>,
         /// The message-only window hot keys are registered to, or 0 for the
         /// thread when it could not be made.
@@ -424,6 +428,7 @@ mod imp {
             let args: Vec<String> = std::env::args().collect();
             let desktop = Rc::new(Desktop {
                 name: name.to_owned(),
+                jump_list: Default::default(),
                 hwnd: Cell::new(0),
                 listener: Cell::new(0),
                 chords: RefCell::new(Vec::new()),
@@ -769,6 +774,10 @@ mod imp {
 
         fn open_login_settings(&self) -> Result<(), String> {
             crate::url::open(self.hwnd.get(), "ms-settings:startupapps")
+        }
+
+        fn set_shortcuts(&self, items: &[serde_json::Value]) -> Result<(), String> {
+            self.jump_list.set_app(items)
         }
     }
 

@@ -303,6 +303,9 @@ mod axes_tests {
 
     #[test]
     fn in_memory_app_font_resolves_to_a_materialized_file_for_fields() {
+        if !crate::own_process() {
+            return;
+        }
         const INTER: &[u8] = include_bytes!("../tests/fonts/Inter-Regular.ttf");
         let mut engine = crate::text::TextEngine::from_font_bytes(&[INTER], "Inter");
         // Simulate a runtime-installed / declared family backed only by in-memory bytes

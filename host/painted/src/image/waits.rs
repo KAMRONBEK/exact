@@ -66,6 +66,7 @@ impl Images {
                                         | RequestStatus::Decoding,
                                     ) => true,
                                     Some(RequestStatus::Ready) => v.accepted != Some(id),
+                                    Some(RequestStatus::Failed(_)) => true,
                                     _ => false,
                                 },
                                 None => matches!(
@@ -74,7 +75,9 @@ impl Images {
                                 ),
                             }
                     }
-                    Some(Prepared::Failed(_)) => false,
+                    // A worker can finish after poll. Keep the failure pending until
+                    // the view consumes it, even if it schedules a later retry.
+                    Some(Prepared::Failed(e)) => v.refusal != Some(e),
                     _ => v.visible || !exact_plan::has_http_scheme(&v.source),
                 }
         })
@@ -342,20 +345,7 @@ impl Images {
     }
     /// Wait for available work until the deadline, without spinning on capacity.
     pub fn wait(&mut self, timeout: Duration) -> Vec<Report> {
-        let start = Instant::now();
-        let mut seen = self.revision();
-        let mut reports = self.poll();
-        while self.pending() && start.elapsed() < timeout {
-            self.pause_wait(
-                seen,
-                timeout
-                    .saturating_sub(start.elapsed())
-                    .min(Duration::from_millis(20)),
-            );
-            seen = self.revision();
-            reports.extend(self.poll());
-        }
-        reports
+        self.wait_until(timeout, |images| !images.pending())
     }
     /// The workers' revision: it moves at every result they publish.
     pub(super) fn revision(&self) -> u64 {

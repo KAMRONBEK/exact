@@ -20,6 +20,7 @@ mod ecdsa;
 mod entropy;
 mod error_events;
 mod forget;
+mod guest;
 mod heap;
 mod inputs;
 mod interrupt;

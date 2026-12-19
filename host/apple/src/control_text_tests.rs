@@ -7,16 +7,6 @@ use exact_kernel::{
 };
 use std::collections::HashSet;
 
-struct NoData;
-impl exact_runner::DataSource for NoData {
-    fn query(
-        &mut self,
-        name: &str,
-        _: &[exact_runner::Value],
-    ) -> Result<exact_runner::Value, exact_runner::DataError> {
-        Err(exact_runner::DataError::UnknownSource(name.into()))
-    }
-}
 fn styles(size: f32) -> ControlTextStyles {
     let font = ControlFont {
         family: "UIKit body".into(),
@@ -77,7 +67,7 @@ const SOURCE: &str = r#"component Fields
       svg testId="mark" width=150 height=40 box-sizing="border-box" padding-left="10%"
         rect width=10 height=10
 "#;
-fn field(host: &Host<NoData>, name: &str) -> u32 {
+fn field(host: &Host<()>, name: &str) -> u32 {
     let kernel = host.runner().kernel();
     kernel
         .node_by_key(kernel.find_by_test_id(name)[0])
@@ -85,17 +75,17 @@ fn field(host: &Host<NoData>, name: &str) -> u32 {
         .id
 }
 
-fn boot(measurer: CachedChrome) -> Result<(Host<NoData>, String), crate::HostError> {
+fn boot(measurer: CachedChrome) -> Result<(Host<()>, String), crate::HostError> {
     boot_source(SOURCE, measurer)
 }
 fn boot_source(
     source: &str,
     measurer: CachedChrome,
-) -> Result<(Host<NoData>, String), crate::HostError> {
+) -> Result<(Host<()>, String), crate::HostError> {
     let plan = contract::compile(source).unwrap().encode();
     Host::boot_stored_after_decode(
         crate::host::PlanBytes::Copied(&plan),
-        NoData,
+        (),
         Box::new(measurer),
         crate::host::LaunchLayout::NONE,
         exact_runner::Viewport::sized(400.0, 800.0),
@@ -278,7 +268,7 @@ fn running_session_chrome_failure_keeps_updates_but_withholds_staged_geometry() 
     }
     // Promotion may already have memoized this guessed editor rect. A
     // settled answer equal to that guess must still reach the presenter.
-    let published = |host: &Host<NoData>, id| {
+    let published = |host: &Host<()>, id| {
         let kernel = host.runner().kernel();
         super::layout::published_content_box(&kernel.node(id).unwrap(), kernel)
     };
@@ -334,7 +324,7 @@ fn provisional_field_layout_retry_reemits_withheld_plain_and_viewport_translates
     let failure = std::rc::Rc::new(std::cell::Cell::new(false));
     let (mut host, _) = Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(CachedChrome {
             failure: Some(failure.clone()),
             ..Default::default()
@@ -457,14 +447,8 @@ fn resolved_button_geometry_has_one_measurement_and_presentation_payload() {
 "#;
     let plan = contract::compile(source).unwrap().encode();
     let captured = Rc::new(RefCell::new(Vec::new()));
-    let (mut host, _) = Host::boot(
-        &plan,
-        NoData,
-        Box::new(Capture(captured.clone())),
-        400.,
-        800.,
-    )
-    .unwrap();
+    let (mut host, _) =
+        Host::boot(&plan, (), Box::new(Capture(captured.clone())), 400., 800.).unwrap();
     host.set_insets(31., 0., 0., 0.);
     let kernel = host.runner().kernel();
     let id = kernel
@@ -515,7 +499,7 @@ fn control_size_fonts_feed_em_resolution_and_the_shared_face_payload() {
     .encode();
     let (host, _) = Host::boot_stored_after_decode(
         crate::host::PlanBytes::Copied(&plan),
-        NoData,
+        (),
         Box::new(MonospaceMeasurer::default()),
         crate::host::LaunchLayout::NONE,
         exact_runner::Viewport::sized(400., 800.),
@@ -601,7 +585,7 @@ fn control_font_stack_is_not_in_the_runtime_catalog() {
         std::ptr::from_ref(&stacks).cast_mut().cast(),
     );
     bridge.set_control_text(Some(record_asks), None);
-    let len = bridge.boot(&plan.encode(), NoData, Hooks::none(), 400., 800.);
+    let len = bridge.boot(&plan.encode(), (), Hooks::none(), 400., 800.);
     let batch: Value = serde_json::from_slice(bridge.output_bytes(len as usize)).unwrap();
     assert!(batch["error"].is_null(), "{batch}");
     let mut asked = ASKED.take();
@@ -679,7 +663,7 @@ fn trait_notification_remeasures_buttons_when_control_fonts_are_unchanged() {
     bridge.set_control_text(Some(platform_font), None);
     bridge.set_button_measure(Some(button));
     SCALE.set(1.0);
-    let n = bridge.boot(&plan, NoData, hooks, 400.0, 800.0);
+    let n = bridge.boot(&plan, (), hooks, 400.0, 800.0);
     assert!(String::from_utf8_lossy(bridge.output_bytes(n as usize)).contains("\"error\":null"));
     assert!(CALLS.get() > 0, "the fixture must boot a native button");
     CALLS.set(0);
@@ -740,7 +724,7 @@ fn a_field_in_a_grouped_row_is_asked_for_and_published_as_the_cells_field() {
     let plan = contract::compile(source).unwrap().encode();
     let kinds = Rc::new(RefCell::new(Vec::new()));
     let (host, batch) =
-        crate::Host::boot(&plan, NoData, Box::new(Kinds(kinds.clone())), 400., 800.).unwrap();
+        crate::Host::boot(&plan, (), Box::new(Kinds(kinds.clone())), 400., 800.).unwrap();
     let asked = kinds.borrow().clone();
     assert!(
         asked.contains(&4) && asked.contains(&(3 | 4)) && asked.contains(&0),
@@ -963,7 +947,7 @@ fn field_fonts_and_chrome_request_carry_control_size_for_single_line_fields() {
     let plan = contract::compile(src).unwrap().encode();
     let seen = Rc::new(RefCell::new(Vec::new()));
     let (mut host, first) =
-        crate::Host::boot(&plan, NoData, Box::new(Capture(seen.clone())), 400., 600.).unwrap();
+        crate::Host::boot(&plan, (), Box::new(Capture(seen.clone())), 400., 600.).unwrap();
     let asked = seen.borrow().clone();
     assert!(asked.contains(&(0, 0)), "mini text input: {asked:?}");
     assert!(asked.contains(&(2, 3)), "large search input: {asked:?}");
@@ -1025,7 +1009,7 @@ fn mac_control_size_em_and_unsized_field_styles_update_consistently() {
 "#;
     let plan = contract::compile(src).unwrap().encode();
     let (mut host, _) =
-        crate::Host::boot(&plan, NoData, Box::new(CachedChrome::default()), 400., 600.).unwrap();
+        crate::Host::boot(&plan, (), Box::new(CachedChrome::default()), 400., 600.).unwrap();
     let sized = |px| ControlFont {
         family: "Platform 42".into(),
         family_id: 42,

@@ -1448,7 +1448,7 @@ test('Android compilers and GPU bakes use the requested x86_64 ABI', async () =>
     for (const target of ['aarch64-linux-android', 'x86_64-linux-android'])
       writeFileSync(resolve(bin, `${target}29-clang`), '');
     const target = 'x86_64-linux-android';
-    const env = androidToolchainEnv({ ANDROID_NDK_HOME: dir }, 'darwin', 29, target);
+    const env = androidToolchainEnv({ ANDROID_NDK_HOME: dir, EXACT_HERMES_ANDROID_CACHE: dir }, 'darwin', 29, target);
     expect(env.CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER).toBe(resolve(bin, `${target}29-clang`));
     expect(env.CXX_x86_64_linux_android).toBe(resolve(bin, `${target}29-clang++`));
     expect(env.HERMES_LEAN_SYS_DIR_x86_64_linux_android).toBeUndefined();

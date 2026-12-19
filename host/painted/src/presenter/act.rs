@@ -25,6 +25,7 @@ impl<D: DataSource> Presenter<D> {
             self.host.log(error);
         }
         self.host.open_act();
+        self.stage.moved_only = false;
         let out = f(self);
         self.run_commands_now();
         self.end_act(now_ms);
@@ -217,7 +218,11 @@ impl<D: DataSource> Presenter<D> {
         }
         self.host.renew_at_end(false);
         self.host.keep_held_end(ended);
-        let after = self.after_commit();
+        // A sheet's drag moves it 60 or more times a second and commits nothing.
+        let after = match self.stage_moved_alone() {
+            true => None,
+            false => self.after_commit(),
+        };
         if let Some(error) = settled.or(error).or(after) {
             self.host.log(error);
         }

@@ -173,22 +173,10 @@ fn choose(
     if owner.is_null() {
         return Outcome::Refused("no window for the file dialog".into());
     }
-    let mut unmatched = Vec::new();
-    let filters = super::filters(&request.types, mime_extension, &mut unmatched);
-    if !unmatched.is_empty() {
-        // With none of the declared types to offer, the dialog would offer every file.
-        if filters.is_empty() {
-            return Outcome::Refused(format!(
-                "Windows registers no extension for {}, the only types the app declares",
-                unmatched.join(", ")
-            ));
-        }
-        lines.push(format!(
-            "{}: types: Windows registers no extension for {}, so the dialog cannot offer it",
-            request.command,
-            unmatched.join(", ")
-        ));
-    }
+    let filters = match super::offered(request, mime_extension, content_types, lines) {
+        Ok(filters) => filters,
+        Err(why) => return Outcome::Refused(why),
+    };
     unsafe {
         if let Err(error) = CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok() {
             return Outcome::Refused(format!("COM did not start for the file dialog ({error})"));
@@ -222,6 +210,9 @@ fn ask(
             dialog.GetOptions()?.0,
         )))?;
         set_file_types(&dialog, picker, filters)?;
+        if request.command == "picker" && filters.len() > 1 {
+            dialog.SetFileTypeIndex(1)?;
+        }
         if picker.kind == Kind::Save {
             dialog.SetFileName(&HSTRING::from(&picker.suggested_name))?;
         }
@@ -272,6 +263,51 @@ fn set_file_types(
         }
     }
     Ok(())
+}
+
+/// The MIME types Windows registers
+/// (`HKEY_CLASSES_ROOT\MIME\Database\Content Type`'s subkeys).
+fn content_types() -> Vec<String> {
+    use windows_sys::Win32::{
+        Foundation::ERROR_SUCCESS,
+        System::Registry::{
+            RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, HKEY, HKEY_CLASSES_ROOT, KEY_READ,
+        },
+    };
+    let path: Vec<u16> = r"MIME\Database\Content Type"
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    let mut key: HKEY = std::ptr::null_mut();
+    if unsafe { RegOpenKeyExW(HKEY_CLASSES_ROOT, path.as_ptr(), 0, KEY_READ, &mut key) }
+        != ERROR_SUCCESS
+    {
+        return Vec::new();
+    }
+    let mut types = Vec::new();
+    for index in 0.. {
+        // A key name is at most 255 characters.
+        let mut name = [0u16; 256];
+        let mut length = name.len() as u32;
+        let status = unsafe {
+            RegEnumKeyExW(
+                key,
+                index,
+                name.as_mut_ptr(),
+                &mut length,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        if status != ERROR_SUCCESS {
+            break;
+        }
+        types.extend(String::from_utf16(&name[..length as usize]).ok());
+    }
+    unsafe { RegCloseKey(key) };
+    types
 }
 
 /// The extension Windows registers for a MIME type
@@ -436,7 +472,7 @@ mod tests {
             suffixes: vec![suffix.into()],
             mimes: Vec::new(),
         });
-        let filters = super::super::filters(&types, |_| None, &mut Vec::new());
+        let filters = super::super::filters(&types, |_| Vec::new(), &mut Vec::new());
         for (suggested, index) in [("Today.MD", 2), ("Bundle.zip", 3), ("Untitled", 1)] {
             let picker = Picker {
                 kind: Kind::Save,
@@ -462,5 +498,127 @@ mod tests {
     fn a_registered_mime_type_names_its_extension() {
         assert_eq!(mime_extension("image/png").as_deref(), Some(".png"));
         assert_eq!(mime_extension("application/x-exact-unregistered"), None);
+        let registered = content_types();
+        let images = super::super::wildcard_extensions("image", &registered, mime_extension);
+        for registered in [".png", ".jpg", ".gif", ".bmp"] {
+            assert!(images.iter().any(|e| e == registered), "{images:?}");
+        }
+        assert!(images.iter().all(|e| !e.contains(['*', ';'])), "{images:?}");
+        assert!(!images.iter().any(|e| e == ".mp4"), "{images:?}");
+        assert!(super::super::wildcard_extensions(
+            "x-exact-unregistered",
+            &registered,
+            mime_extension
+        )
+        .is_empty());
+    }
+
+    /// Check the order and selection in the visible dialog's type box.
+    fn check_type_box(
+        thread: u32,
+        labels: &[String],
+        closed: std::sync::mpsc::Receiver<()>,
+    ) -> bool {
+        use std::sync::mpsc::RecvTimeoutError;
+        use std::time::{Duration, Instant};
+        use windows_sys::Win32::Foundation::{LPARAM, TRUE};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            EnumChildWindows, EnumThreadWindows, GetClassNameW, IsWindowVisible, SendMessageW,
+            CB_FINDSTRINGEXACT, CB_GETCOUNT, CB_GETCURSEL, WM_CLOSE,
+        };
+        unsafe extern "system" fn top(window: RawWindow, found: LPARAM) -> i32 {
+            if unsafe { IsWindowVisible(window) } != 0 {
+                unsafe { &mut *(found as *mut Vec<RawWindow>) }.push(window);
+            }
+            TRUE
+        }
+        unsafe extern "system" fn each(window: RawWindow, found: LPARAM) -> i32 {
+            let mut class = [0u16; 32];
+            let n = unsafe { GetClassNameW(window, class.as_mut_ptr(), 32) } as usize;
+            if String::from_utf16_lossy(&class[..n]) == "ComboBox" {
+                unsafe { &mut *(found as *mut Vec<RawWindow>) }.push(window);
+            }
+            TRUE
+        }
+        // Shell startup can outlast the filter timeout. Keep watching until
+        // there is a window to close or Show returns without one.
+        let mut visible_since = None;
+        while closed.recv_timeout(Duration::from_millis(50)) == Err(RecvTimeoutError::Timeout) {
+            let mut dialogs: Vec<RawWindow> = Vec::new();
+            unsafe { EnumThreadWindows(thread, Some(top), &raw mut dialogs as LPARAM) };
+            if dialogs.is_empty() {
+                continue;
+            }
+            let start = visible_since.get_or_insert_with(Instant::now);
+            let mut boxes: Vec<RawWindow> = Vec::new();
+            for dialog in &dialogs {
+                unsafe { EnumChildWindows(*dialog, Some(each), &raw mut boxes as LPARAM) };
+            }
+            let matched = boxes.into_iter().any(|combo| unsafe {
+                SendMessageW(combo, CB_GETCOUNT, 0, 0) == labels.len() as isize
+                    && SendMessageW(combo, CB_GETCURSEL, 0, 0) == 0
+                    && labels.iter().enumerate().all(|(i, label)| {
+                        let text = HSTRING::from(label);
+                        SendMessageW(
+                            combo,
+                            CB_FINDSTRINGEXACT,
+                            usize::MAX,
+                            text.as_ptr() as LPARAM,
+                        ) == i as isize
+                    })
+            });
+            if matched || start.elapsed() >= Duration::from_secs(20) {
+                for dialog in dialogs {
+                    unsafe { PostMessageW(dialog, WM_CLOSE, 0, 0) };
+                }
+                return matched;
+            }
+        }
+        false
+    }
+
+    #[test]
+    #[ignore = "shows the open dialog on this desktop"]
+    fn the_open_dialog_lists_a_file_inputs_accept() {
+        use exact_painted::presenter::file_dialog::accept_types;
+        use exact_runner::file_pickers::Picker;
+        let request = FileDialog {
+            command: "picker",
+            picker: Picker {
+                kind: Kind::Open,
+                id: "photo".into(),
+                multiple: false,
+                suggested_name: String::new(),
+                start_in: None,
+            },
+            types: accept_types(&["image/*".into(), ".exactshot".into()]),
+        };
+        let filters =
+            super::super::offered(&request, mime_extension, content_types, &mut Vec::new())
+                .unwrap();
+        let thread = unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() };
+        let expected: Vec<_> = filters.iter().map(|f| f.label.clone()).collect();
+        assert_eq!(expected.len(), 3);
+        assert!(expected[1].split(';').any(|p| p == "*.png"));
+        assert_eq!(expected[2], "*.exactshot");
+        assert_eq!(expected[0], format!("{};*.exactshot", expected[1]));
+        let (showing, closed) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || check_type_box(thread, &expected, closed));
+        let shown = unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
+            let shown = ask(
+                &request,
+                &filters,
+                HWND::default(),
+                &Schedule::default(),
+                &mut Vec::new(),
+            );
+            CoUninitialize();
+            shown
+        };
+        drop(showing);
+        let matched = reader.join().unwrap();
+        assert_eq!(shown.unwrap_err().code(), ERROR_CANCELLED.to_hresult());
+        assert!(matched, "expected the first filter selected in {filters:?}");
     }
 }

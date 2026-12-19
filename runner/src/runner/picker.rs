@@ -244,11 +244,16 @@ pub fn extension(name: &str) -> String {
 /// The MIME type a file's name says, as a browser guesses it; unknown is
 /// `application/octet-stream`.
 pub fn mime_for(name: &str) -> &'static str {
-    let ext = extension(name);
+    name.rsplit_once('.')
+        .and_then(|(_, ext)| mime_for_extension(ext))
+        .unwrap_or("application/octet-stream")
+}
+
+fn mime_for_extension(ext: &str) -> Option<&'static str> {
     MIME_TYPES
         .iter()
-        .find(|(e, _)| *e == ext)
-        .map_or("application/octet-stream", |(_, m)| m)
+        .find(|(e, _)| e.eq_ignore_ascii_case(ext))
+        .map(|(_, mime)| *mime)
 }
 
 /// Keep a matching name extension; otherwise use the delivered MIME's extension.
@@ -308,19 +313,16 @@ pub fn accepts(accept: &[String], name: &str, mime: &str) -> bool {
     if accept.is_empty() || accept.iter().any(|t| t == "*/*") {
         return true;
     }
-    let ext = format!(".{}", extension(name));
+    let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
     accept.iter().any(|t| {
-        t == &ext
-            || (t.starts_with('.')
-                && mime_for(t) != "application/octet-stream"
-                && mime_for(t) == mime
-                && (!name
-                    .rsplit(['/', '\\'])
-                    .next()
-                    .unwrap_or(name)
-                    .contains('.')
-                    || mime_for(name) == mime))
-            || t == mime
+        if let Some(ext) = t.strip_prefix('.') {
+            // A provider's JPEG may be named photo.jpeg or just photo. Look up
+            // the whole token so .config.json never inherits the type of .json.
+            return exact_plan::drag_accept::matches_file_ending(name, t)
+                || (mime_for_extension(ext) == Some(mime)
+                    && (!name.contains('.') || mime_for(name) == mime));
+        }
+        t == mime
             || t.strip_suffix("/*")
                 .is_some_and(|kind| mime.split('/').next() == Some(kind))
     })
@@ -564,6 +566,27 @@ mod tests {
             assert!(accepts(&[mime.into()], name, mime_for(name)), "{name}");
         }
         assert_eq!(mime_for("page.xhtml"), "application/xhtml+xml");
+    }
+
+    #[test]
+    fn file_input_matches_the_whole_extension() {
+        for (token, name, expected) in [
+            (".tar.gz", "archive.tar.gz", true),
+            (".TaR.Gz", "archive.TAR.gz", true),
+            (".gz", "archive.tar.gz", true),
+            (".tar.gz", "archive.gz", false),
+            (".tar.gz", "archivetar.gz", false),
+            (".tar.gz", "archive.tar.gz.txt", false),
+            (".tar.gz", "archive", false),
+            (".bin", "archive", false),
+            (".config.json", "data.json", false),
+        ] {
+            assert_eq!(
+                accepts(&[token.into()], name, mime_for(name)),
+                expected,
+                "{token} against {name}"
+            );
+        }
     }
 
     #[test]

@@ -222,6 +222,7 @@ export function appleCommand(command, args, { macDevelopmentSign, ...options } =
   if (platform === 'darwin' && command === 'codesign' && args.includes('--sign') && args.includes('--timestamp=none') && valueAfter(args, '--sign') !== '-') {
     options = { timeout: 30_000, ...options, killSignal: 'SIGKILL' };
   }
+  if (command === 'plutil' && (platform === 'linux' || platform === 'win32')) return [...plistCommand(args), options];
   if (platform !== 'linux') return [command, args, options];
   const env = options.env ?? process.env;
   if (command === 'cargo') return [command, args, cargoEnvironment(args, options, env)];
@@ -232,7 +233,6 @@ export function appleCommand(command, args, { macDevelopmentSign, ...options } =
     return ['zip', ['-q', '-r', '-y', output, 'Payload'], { ...options, cwd: dirname(source) }];
   }
   if (command === 'codesign' && args.includes('--sign')) return [...portableSigning(args, env), options];
-  if (command === 'plutil') return [...plistCommand(args), options];
   if (command === 'swift' && args[0] === 'build') {
     const triple = valueAfter(args, '--triple'), name = sdkForTriple(triple);
     if (!name) return [command, args, options];

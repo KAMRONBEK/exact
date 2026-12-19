@@ -13,7 +13,8 @@ const compat = (inputs, rest = {}) => ({ id: 'c', target: 'aarch64-apple-ios', i
 const template = compat({ app: 'dev.exact.template', icons: ['icon.png'], rustGrants: 'g1' });
 
 test('an app with its own icons repacks onto a base drawn with others', () => {
-  expect(bindingChanges(template, compat({ app: 'com.example.photos', icons: ['assets/icon.png', 'assets/icon-dark.png'], rustGrants: 'g2' }))).toEqual([]);
+  const appIcon = { light: { src: 'assets/icon.png', sha256: 'a'.repeat(64) } };
+  expect(bindingChanges(template, compat({ app: 'com.example.photos', icons: ['assets/icon.png', 'assets/icon-dark.png'], appIcon, rustGrants: 'g2' }))).toEqual([]);
   expect(bindingChanges(template, compat({ app: 'com.example.photos' }))).toEqual([]);
   // The plan's and assets' digests are the bundle's own.
   expect(bindingChanges(template, compat({ app: 'dev.exact.template', icons: ['icon.png'] }, { embedded: { trust: 'development', plan: 'p2', assets: 'a2' } }))).toEqual([]);

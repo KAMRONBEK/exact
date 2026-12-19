@@ -376,12 +376,6 @@ export async function reloadEnd(s, t, persisted = []) {
 async function checkHere(s, { screen, sizes = [null], shot, state, ax = true }) {
   const [{ checkOp }, { axHere }] = await Promise.all([import('./agent-check.mjs'), import('./verify-ax.mjs')]);
   const failed = Object.entries(state?.failed ?? {}).map(([name, why]) => `  failed   resource ${name}: ${why}; the screen shows its placeholder or last value`);
-  // The Windows host has no `check` observation yet: the screen's capture alone, `unchecked`, its failed resources still said.
-  if (s.host === 'windows') {
-    const vp = (await s.layout().catch(() => null))?.viewport ?? {}, kept = shot?.(vp, 'light');
-    if (kept) await s.screenshot(kept);
-    return [{ screen, size: [vp.w, vp.h], scheme: 'light', unchecked: true, ...(kept ? { shot: kept } : {}), findings: [], accepted: [], lines: failed, hidden: 0, advice: [] }];
-  }
   const read = ax ? await axHere(s, screen, ACCEPT) : null;
   const runs = [];
   for (const size of sizes) {
@@ -523,7 +517,7 @@ export async function largestText(s, screen, { baseline = null, manifest, record
       for (const a of obs.advice ?? []) if (a.kind === 'menu') omit(a.id);
       const before = found.size;
       const compared = { ...obs, items: (obs.items ?? []).filter(it => !projected.has(it.id) && !projected.has(it.of)) };
-      for (const f of judge(compared, null, { host: web ? 'web' : android ? 'android' : 'ios' })) {
+      for (const f of judge(compared, null, { host: s.host })) {
         const key = `${f.kind} ${f.id} ${f.detail?.axis ?? ''}`;
         if (LARGE_KINDS.has(f.kind) && !accepts(ACCEPT, f, nodes) && !found.has(key)) found.set(key, f);
       }
@@ -953,8 +947,7 @@ export function report({ host, built, compiler = [], server, tested, checks, ax 
     broken++;
     out.push(`check ${e.label ?? `${screenOf(e)} · ${schemeOf(e)}`}: ${e.error ? `could not drive: ${firstLine(e.error)}` : `incomplete: ${firstLine(e.incomplete)}`}`);
   }
-  const runs = checks.filter((c) => !c.error && !c.incomplete && !c.unchecked);
-  for (const l of new Set(checks.filter((c) => c.unchecked).flatMap((c) => c.lines))) { out.push(l); findings++; counted('failed resource'); }
+  const runs = checks.filter((c) => !c.error && !c.incomplete);
   if (runs.length) {
     const shown = distinctFindings(runs), count = shown.length + Math.max(0, ...runs.map((r) => r.hidden));
     const kept = runs.some((r) => r.asked && r.asked !== r.scheme) ? '; the app keeps its own scheme' : '';
@@ -1074,7 +1067,7 @@ export function report({ host, built, compiler = [], server, tested, checks, ax 
   }
   // Windows: the drives above are headless (DejaVu Sans, no frame); the desktop's picture is one more, never counted.
   if (desktop) out.push(desktop.error ? `window: not captured (${firstLine(desktop.error)})` : `window: ${relative(cwd, desktop.shot)}, the app opened on the desktop at ${desktop.size?.join('x')} with the system's font, title bar and theme${desktop.foreground ? '' : ' (not the foreground window: its title bar is drawn inactive)'}`,
-    '  not on Windows yet: check\'s findings (the host has no check observation; each screen is captured unjudged), a read of the accessibility tree (tree --ax), the largest text size, the scrolling probe (iOS\'s), a test end\'s reload (the web\'s)');
+    '  Windows checks run headless. They skip tree --ax, the largest text size, the scrolling probe and reload at each test end.');
   // How a person opens what ran (LLP 1116.008 D2): the dev loop serves the web app, the simulator build launches on iOS.
   if (!failedTests && !broken) out.push(host === 'ios' ? 'open it: bun exact.mjs ios --run (launches what verify checked)' : host === 'windows' ? 'open it: bun exact.mjs windows --run (opens what verify checked)' : host === 'android' ? 'open it: bun exact.mjs android --run (installs and launches what verify checked)' : 'open it: bun exact.mjs web (serves what verify checked)');
   // Every finding, one a line, where the groups above left any out.

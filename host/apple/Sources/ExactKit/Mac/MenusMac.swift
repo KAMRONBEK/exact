@@ -113,7 +113,7 @@ package final class MenuHost: NSObject {
     /// Popovers AppKit is still taking away (PopoversMac.swift).
     var leaving: [NativePopover] = []
     /// The click with which AppKit closed an invoker's own popover.
-    var dismissedByClick: (source: ObjectIdentifier, click: Int)?
+    var dismissedByClick: (source: ObjectIdentifier, click: Int, at: TimeInterval)?
     /// Confirmations whose chosen item awaits its turn (ChooserMac.swift),
     /// and picked button-menu items: each batch revalidates them, and one
     /// that stops showing what is there is cancelled for good.

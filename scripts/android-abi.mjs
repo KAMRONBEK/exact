@@ -93,21 +93,28 @@ export function androidToolchainEnv(env = process.env, platform = process.platfo
   for (const tool of [cc, linker]) if (!existsSync(tool)) throw new Error(`the NDK at ${ndk} has no ${basename(tool)}`);
   // The pinned bundle is named only against a developer's HERMES_LEAN_SYS_DIR: hermes-lean-sys checks a bundle it finds
   // itself against the pin's digest, and takes a named one as it is.
-  const key = target.replaceAll('-', '_'), local = target === ANDROID_TARGET ? hermesAndroidBundle() : null;
-  const hermes = env[`HERMES_LEAN_SYS_DIR_${key}`] || local || (env.HERMES_LEAN_SYS_DIR === undefined ? null : androidHermesDir(env, local, target));
+  const key = target.replaceAll('-', '_');
+  const hermes = androidHermesOverride(env, target) || (env.HERMES_LEAN_SYS_DIR === undefined ? null : pinnedAndroidHermes(env, target));
   return { ...cargoEnvironment(env), ANDROID_NDK_HOME: ndk, [`CARGO_TARGET_${key.toUpperCase()}_LINKER`]: linker, [`CC_${key}`]: cc,
     [`CXX_${key}`]: resolve(bin, `${clang}${API}-clang++${script}`), [`AR_${key}`]: resolve(bin, `llvm-ar${exe}`),
     // Match Hermes's static C++ runtime; c++_shared would need another library in the APK.
     [`CXXSTDLIB_${key}`]: 'c++_static', ...(hermes ? { [`HERMES_LEAN_SYS_DIR_${key}`]: hermes } : {}) };
 }
 
-/** A TypeScript data module's lean Hermes VM, for the target only (the host keeps its pinned one): the bundle
- * HERMES_LEAN_SYS_DIR_<target> names, else the arm64 one `hermes-android.mjs` installed, else the pinned
- * release's when it is installed (null when it is not). The pinned one is looked for without HERMES_LEAN_SYS_DIR, a
- * host bundle a developer names, which would otherwise answer for Android too. */
-export function androidHermesDir(env = process.env, local = hermesAndroidBundle(), target = ANDROID_TARGET) {
-  const named = env[`HERMES_LEAN_SYS_DIR_${target.replaceAll('-', '_')}`] ?? (target === ANDROID_TARGET ? local : null);
+/** Preflight and Cargo must select the same target override before falling back to the pin. */
+export function androidHermesDir(env = process.env, arm64, target = ANDROID_TARGET) {
+  return androidHermesOverride(env, target, arm64) || pinnedAndroidHermes(env, target);
+}
+
+function androidHermesOverride(env, target, arm64) {
+  const named = env[`HERMES_LEAN_SYS_DIR_${target.replaceAll('-', '_')}`];
   if (named) return named;
+  if (arm64 !== undefined) return target === ANDROID_TARGET ? arm64 : null;
+  return hermesAndroidBundle(target, env.EXACT_HERMES_ANDROID_CACHE);
+}
+
+// A host override would otherwise answer for Android too.
+function pinnedAndroidHermes(env, target) {
   const { HERMES_LEAN_SYS_DIR, ...unhosted } = env;
   try {
     const pinned = hermesBundle(target, unhosted);

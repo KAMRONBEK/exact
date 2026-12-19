@@ -1013,9 +1013,12 @@ fn data_matches(
     let mut first = true;
     while let Some(slot) = stack.pop() {
         let props = arena.props(slot);
-        let blocked =
-            arena.style(slot).display == Display::None || arena.flags(slot).has(NodeFlags::HIDDEN);
-        if blocked {
+        // A native alert can open without asking layout to measure its dialog.
+        if arena.style(slot).display == Display::None
+            || (arena.flags(slot).has(NodeFlags::HIDDEN)
+                && !(kernel.is_closed_dialog(arena.local_id(slot))
+                    && scrolled.is_open(arena.key(slot))))
+        {
             continue;
         }
         if let (Some(id), Some(dataset)) = (props.str(PropId::Id), props.str(PropId::Dataset)) {

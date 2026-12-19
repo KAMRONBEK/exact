@@ -105,9 +105,10 @@ component App
 |`action name(arg: T)`|component|what an event runs: assignments and sends, landing when it ends|
 
 A route's entry `e` (from `for e in stack(nav)`) has `e.name`, `e.id` and `e.params.id`;
-`top(nav)` is the page shown. `path("item", id)` writes a route's path, `go(nav, url)` follows
-a link (on the web, a link to a page beneath on the selected stack selects another tab whose
-top matches, or else pushes a new visit and history entry rather than stepping back),
+`top(nav)` is the page shown. `path("item", id)` writes a route's path, `go(nav, url)` returns
+to the nearest matching visit on the selected stack, selects another tab whose top
+matches, or pushes a new visit. Use `push(nav, url)` to add a visit even when the URL
+is already beneath the current page.
 `replace(nav, url)` changes the location in place, `searchParam(top(nav), "q")` reads the query
 and `fragment(top(nav))` what follows `#`.
 

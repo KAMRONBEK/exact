@@ -916,6 +916,9 @@ fn cold_launch_on_dark_phone_with_saved_light_scheme_paints_startup_keyframes_li
     use exact_runner::{DataError, DataSource};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    if !crate::own_process() {
+        return;
+    }
     static SEQ: AtomicUsize = AtomicUsize::new(0);
     std::thread_local! {
         static APP_ID: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };

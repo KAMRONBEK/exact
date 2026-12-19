@@ -918,7 +918,9 @@ impl<D: DataSource> Presenter<D> {
             "ArrowLeft" | "ArrowRight" => self.surface_horizontal(name == "ArrowLeft", now_ms),
             "Home" | "End" if self.top.overlay.enabled => self.surface_edge(name == "End"),
             "Enter" | " " => {
-                if let Some(index) = self.top.open.as_ref().and_then(|open| open.focused) {
+                let focused = self.top.open.as_ref().and_then(|open| open.focused);
+                let default = (name == "Enter").then(|| self.alert_default()).flatten();
+                if let Some(index) = focused.or(default) {
                     self.choose_with_keyboard(index, now_ms);
                 } else if manual {
                     return false;

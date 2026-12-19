@@ -45,7 +45,7 @@ fn vh_style(row: StyleId, vh: f32) -> StyleProps {
     s.written.set(row);
     s
 }
-fn apply_vp(r: &mut Runner<NoData>, ps: &[Patch<'_>]) -> CommitReceipt {
+fn apply_vp(r: &mut Runner<()>, ps: &[Patch<'_>]) -> CommitReceipt {
     let (k, mut ops) = (r.kernel(), Vec::with_capacity(ps.len()));
     for &(n, row, vh) in ps {
         let id = k.node_by_key(k.find_by_test_id(n)[0]).unwrap().id;
@@ -55,7 +55,7 @@ fn apply_vp(r: &mut Runner<NoData>, ps: &[Patch<'_>]) -> CommitReceipt {
     let next = k.epoch() + 1;
     r.kernel_mut().apply(0, next, &ops).unwrap()
 }
-fn boot_vp(p: &[u8], h: f32, mode: u8, ps: &[Patch<'_>]) -> (Host<NoData>, String) {
+fn boot_vp(p: &[u8], h: f32, mode: u8, ps: &[Patch<'_>]) -> (Host<()>, String) {
     let (vp, b, e) = (RVp::sized(400., h as f64), PlanBytes::Copied(p), vec![]);
     let (ll, lk) = (scale::LaunchLayout::NONE, crate::link::Links::ALL);
     let reg = Reg {
@@ -67,19 +67,37 @@ fn boot_vp(p: &[u8], h: f32, mode: u8, ps: &[Patch<'_>]) -> (Host<NoData>, Strin
     let (f, r) = (mode == 1, (mode == 2).then_some(reg));
     let l = (mode == 2).then(Default::default);
     let m = Box::new(MonospaceMeasurer::default());
-    let i = |r: &mut Runner<NoData>| {
+    let i = |r: &mut Runner<()>| {
         (!ps.is_empty()).then(|| apply_vp(r, ps));
         Ok(())
     };
     let (mut host, batch) = Host::boot_stored_after_decode_mode(
-        b, NoData, m, ll, vp, None, e, None, None, None, None, "/", f, r, l, None, lk, None, None,
+        b,
+        (),
+        m,
+        ll,
+        vp,
+        None,
+        e,
+        None,
+        None,
+        None,
+        None,
+        "/",
+        f,
+        r,
+        l,
+        None,
+        lk,
+        None,
+        None,
         i,
     )
     .unwrap();
     host.commit_boot();
     (host, batch)
 }
-fn view_at(h: &mut Host<NoData>, s: Option<(f32, f32)>, (ins, sz): ViewOpt, at: f64) -> String {
+fn view_at(h: &mut Host<()>, s: Option<(f32, f32)>, (ins, sz): ViewOpt, at: f64) -> String {
     let (sc, o, at) = (Some(s), Default::default(), Some(at));
     h.set_view_at(sc, ins, None, sz, None, None, None, None, &[], &[], o, at)
 }
@@ -96,7 +114,7 @@ fn style_of(b: &str, v: u32) -> Option<Json> {
     ops(b).into_iter().rev().find(f).map(|o| o["style"].clone())
 }
 /// A view's `style`, `props` and `animations` ops in a batch, sorted, and its mirrored style.
-fn looks(h: &Host<NoData>, b: &str, n: &str) -> (Vec<String>, Json) {
+fn looks(h: &Host<()>, b: &str, n: &str) -> (Vec<String>, Json) {
     let (v, ks) = (id(h, n), ["style", "props", "animations"]);
     let f = |o: &Json| o["id"] == v && ks.iter().any(|k| o["op"] == *k);
     let mut seen = Vec::from_iter(ops(b).into_iter().filter(f).map(|o| o.to_string()));
@@ -111,7 +129,7 @@ fn looks(h: &Host<NoData>, b: &str, n: &str) -> (Vec<String>, Json) {
         },
     )
 }
-fn tr_y(h: &Host<NoData>, v: u32, tgt: bool) -> f64 {
+fn tr_y(h: &Host<()>, v: u32, tgt: bool) -> f64 {
     let k = motion_node(h.runner.kernel().node(v).unwrap().key);
     let f = if tgt { Engine::target } else { Engine::value };
     f(&h.engine, k, Property::Translate).unwrap().y
@@ -205,7 +223,7 @@ fn batch_rec(raw: &str) -> Json {
     let v = parse(raw);
     json!({"ops": v["ops"], "clock": v["clock"], "timer_due_ms": v["timer_due_ms"], "error": v["error"], "motion": v["motion"]})
 }
-fn run_cell((p, o, ps): CellCfg<'_>, vc: usize, t: f64) -> (Host<NoData>, [String; 4], f64) {
+fn run_cell((p, o, ps): CellCfg<'_>, vc: usize, t: f64) -> (Host<()>, [String; 4], f64) {
     let (mut h, _) = boot_vp(p, 200., 0, ps);
     let _other = o.map(|o| boot_vp(o, 200., 0, &[]));
     let s6 = Some((400., 600.));
@@ -220,7 +238,7 @@ fn run_cell((p, o, ps): CellCfg<'_>, vc: usize, t: f64) -> (Host<NoData>, [Strin
     let [b1, b2, b3] = [h.advance(t), h.advance(t), h.tick(t + 100.)];
     (h, [b0, b1, b2, b3], s0)
 }
-fn samples4(h: &mut Host<NoData>, s0: f64, t: f64) -> [f64; 4] {
+fn samples4(h: &mut Host<()>, s0: f64, t: f64) -> [f64; 4] {
     let m = id(h, "mover");
     let s1 = tr_y(h, m, false);
     h.tick(t + 500.);
@@ -228,7 +246,7 @@ fn samples4(h: &mut Host<NoData>, s0: f64, t: f64) -> [f64; 4] {
     h.tick(t + 1000.);
     [s0, s1, s2, tr_y(h, m, false)]
 }
-fn settle_region(h: &mut Host<NoData>) -> String {
+fn settle_region(h: &mut Host<()>) -> String {
     let (mut last, mut m) = (String::from(r#"{"ops":[]}"#), MonospaceMeasurer::default());
     for _ in 0..8 {
         if let Some((r, q)) = h.pending_region_request() {
@@ -244,7 +262,7 @@ fn table_a_and_b_match_origin_main_and_twin_px() {
     let (ps, mut size_samples) = ([("mover", Tr, 50.), ("btn", Pr, 10.)], BTreeMap::new());
     let snap: Vec<&str> = TABLE_A_SNAP.lines().collect();
     assert_eq!(snap.len(), 400);
-    let slots = |h: &Host<NoData>| {
+    let slots = |h: &Host<()>| {
         let f = |k| Some((k, format!("{:?}", h.runner.slot(k)?)));
         let ks = ["done", "shown", "armed", "n", "rseen"];
         json!(ks.into_iter().filter_map(f).collect::<BTreeMap<_, _>>())
@@ -393,7 +411,7 @@ fn issue_case_boot_retarget_press_restore_and_mount() {
     let (a, b) = (Op::CreateView { id, node_type }, Op::SetStyle { id, patch });
     let ops3 = [a, b, Op::SetChildren { id: root, children }];
     let next = m.runner.kernel().epoch() + 1;
-    let put = |r: &mut Runner<NoData>| r.kernel_mut().apply(0, next, &ops3);
+    let put = |r: &mut Runner<()>| r.kernel_mut().apply(0, next, &ops3);
     let receipt = m.commit_viewport_basis((400., 1000.), put).unwrap();
     m.viewport = (400., 1000.);
     let mounted = m.commit_into(&[Timed { at_ms: 0., receipt }], None, Batch::new());
@@ -456,7 +474,7 @@ fn consumers_keyframes_svg_paint_and_native_regions() {
 }
 /// A transform drag on `dragt` held at 200 pt, bound as the boot batch says
 /// (v3 packets, `transform_drag_tests.rs`): its geometry, then the hold.
-fn hold(h: &mut Host<NoData>, boot: &str) {
+fn hold(h: &mut Host<()>, boot: &str) {
     let is = |o: &Json| o["op"] == "transform-drag";
     let td = ops(boot).into_iter().find(is).unwrap();
     let key = |k: &str| td[k].as_str().unwrap().parse::<u64>().unwrap();
@@ -513,7 +531,7 @@ component App
     let pressed = ["inh", "grand", "red", "edge", "par"];
     let ps = pressed.map(|n| (n, Pr, 10.));
     let (white, red) = (json!([255, 255, 255, 255]), json!([255, 0, 0, 255]));
-    let shown = |h: &Host<NoData>, n| parse(&h.mirror[&id(h, n)].style);
+    let shown = |h: &Host<()>, n| parse(&h.mirror[&id(h, n)].style);
     for settled in [true, false] {
         let mut h = boot_vp(&plan(if settled { "1s" } else { "10s" }), 200., 0, &ps).0;
         h.tick(1000.);

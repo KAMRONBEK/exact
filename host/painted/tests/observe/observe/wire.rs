@@ -5,7 +5,7 @@ use super::*;
 
 const FIXTURE: &str = include_str!("../../../../../modules/observe/tests/wire.json");
 
-fn fixture() -> Value {
+pub(super) fn fixture() -> Value {
     serde_json::from_str(FIXTURE).unwrap()
 }
 
@@ -130,24 +130,35 @@ fn expected(signal: &str, platform: &str) -> Value {
 #[test]
 fn the_linux_service_sends_wire_json_s_bodies() {
     let f = fixture();
-    let dir = crate::TestDir::new("exact-observe-wire");
-    std::fs::write(dir.join("eas-client-id"), f["clientId"].as_str().unwrap()).unwrap();
-    let config = json!({ "environment": f["environment"] });
-    let app = &f["app"];
-    let mut s = Service::new(
-        config.as_object().unwrap().clone(),
-        app,
-        false,
-        dir.to_path_buf(),
-        f["session"].as_str().unwrap().into(),
-        f["sessionStart"].as_f64().unwrap(),
-    );
-    s.device = || fixture()["device"].as_object().unwrap().clone();
-    for e in f["events"].as_array().unwrap() {
-        s.event(e);
-    }
-    drop(dir);
-    for (signal, rows) in [("metrics", &s.metrics), ("logs", &s.logs)] {
+    let encode = |config: Value| {
+        let dir = crate::TestDir::new("exact-observe-wire");
+        std::fs::write(dir.join("eas-client-id"), f["clientId"].as_str().unwrap()).unwrap();
+        let app = &f["app"];
+        let mut s = Service::new(
+            object(config),
+            app,
+            false,
+            dir.to_path_buf(),
+            f["session"].as_str().unwrap().into(),
+            f["sessionStart"].as_f64().unwrap(),
+        );
+        s.device = || fixture()["device"].as_object().unwrap().clone();
+        for e in f["events"].as_array().unwrap() {
+            s.event(e);
+        }
+        drop(dir);
+        s
+    };
+    let s = encode(json!({ "environment": f["environment"] }));
+    let off = encode(json!({ "environment": f["environment"], "redact": false }));
+    for (signal, rows, disabled) in [
+        ("metrics", &s.metrics, &off.metrics),
+        ("logs", &s.logs, &off.logs),
+    ] {
+        assert_eq!(
+            s.body(signal, rows).to_string(),
+            off.body(signal, disabled).to_string()
+        );
         assert_eq!(
             normalize(s.body(signal, rows), "linux"),
             expected(signal, "linux"),

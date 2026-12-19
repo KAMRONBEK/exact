@@ -117,6 +117,12 @@ final class StatusItemHost: NSObject {
         if had != placed { onPlacedChange?(placed) }
     }
 
+    /// An image can arrive after the last batch, including in an app with no visible window.
+    func imageChanged(_ image: NodeView) {
+        guard placed, let owner = sequence(first: image, next: \.nodeSuperview).first(where: places) else { return }
+        place(owner)
+    }
+
     private func place(_ node: NodeView) {
         node.rejectNativeActiveProperties(on: "NSStatusBarButton")
         let item = items[node.id] ?? {
@@ -134,14 +140,26 @@ final class StatusItemHost: NSObject {
         button.tag = Int(node.id)
         let drawn = presenter.menus.title(of: node)
         let spoken = node.accessibleName
-        let imageKey = presenter.menus.imageKey(of: node)
+        var imageKey = presenter.menus.imageKey(of: node)
+        var glyph: NSImage?
+        // A rendered symbol already has the authored point size and weight. The menu face has only its name.
+        if case let .symbol(name) = imageKey, let child = MenuHost.firstImage(in: node),
+           child.faceSymbol == name, let image = child.image {
+            glyph = image
+            imageKey = .viewImage(ObjectIdentifier(image))
+        }
         if images[node.id] != imageKey {
             images[node.id] = imageKey
-            let template = presenter.menus.image(of: node)?.copy() as? NSImage
-            // The menu bar tints a template image (D7, Apple's HIG).
+            let template = (glyph ?? presenter.menus.image(of: node))?.copy() as? NSImage
             template?.isTemplate = true
-            if let template, template.size.height > 18 {
-                template.size = NSSize(width: template.size.width * 18 / template.size.height, height: 18)
+            if let template {
+                let size = template.size
+                if case let .raster(_, _, box) = imageKey, box.width > 0, box.height > 0 {
+                    let fit = min(box.width / size.width, min(box.height, 18) / size.height)
+                    template.size = CGSize(width: size.width * fit, height: size.height * fit)
+                } else if size.height > 18 {
+                    template.size = CGSize(width: size.width * 18 / size.height, height: 18)
+                }
             }
             button.image = template
         }

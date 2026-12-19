@@ -75,6 +75,17 @@ fn resolve_hoist(
     HoistTarget::Owner(owner)
 }
 
+type Hoists = IdMap<NodeId, Vec<(usize, NodeId)>>;
+
+fn ordered_hoists(hoists: Hoists) -> impl Iterator<Item = (NodeId, Vec<NodeId>)> {
+    hoists.into_iter().map(|(owner, mut nodes)| {
+        // Placing an outer box records the static position of its nested fixed boxes.
+        // Slot reuse can give the outer box a larger ID, so use IDs only to break ties.
+        nodes.sort_unstable_by_key(|&(depth, node)| (depth, u64::from(node)));
+        (owner, nodes.into_iter().map(|(_, node)| node).collect())
+    })
+}
+
 impl LayoutTree {
     // @ref LLP 1074 T1; LLP 1083.001 D3 — an `absolute` box's containing block
     // is its nearest ancestor that is not `static`, or the top of its tree. A
@@ -84,13 +95,11 @@ impl LayoutTree {
         if !std::mem::take(&mut self.hoists_stale) {
             return;
         }
-        let mut owners: IdMap<NodeId, Vec<NodeId>> = IdMap::default();
-        let mut fixed_owners: IdMap<NodeId, Vec<NodeId>> = IdMap::default();
-        let mut absolutes: Vec<NodeId> = self.absolutes.iter().copied().collect();
-        absolutes.sort_unstable_by_key(|node| u64::from(*node));
+        let mut owners = Hoists::default();
+        let mut fixed_owners = Hoists::default();
         std::mem::swap(&mut self.hoist_paths, &mut self.hoist_paths_prior);
         self.hoist_paths.clear();
-        for node in absolutes {
+        for &node in &self.absolutes {
             let Some(parent) = self.taffy.parent(node) else {
                 continue;
             };
@@ -101,16 +110,20 @@ impl LayoutTree {
             if style.rare.bar.is_some() {
                 continue;
             }
-            match resolve_hoist(&self.taffy, parent, style.position, |anc| {
+            let mut depth = 0;
+            let target = resolve_hoist(&self.taffy, parent, style.position, |anc| {
+                depth += 1;
                 self.hoist_paths.insert(anc);
-            }) {
-                HoistTarget::Parent(_) => {}
-                HoistTarget::Owner(owner) => owners.entry(owner).or_default().push(node),
-                HoistTarget::FixedRoot(owner) => fixed_owners.entry(owner).or_default().push(node),
-            }
+            });
+            let entry = match target {
+                HoistTarget::Parent(_) => continue,
+                HoistTarget::Owner(owner) => owners.entry(owner),
+                HoistTarget::FixedRoot(owner) => fixed_owners.entry(owner),
+            };
+            entry.or_default().push((depth, node));
         }
-        self.taffy.set_hoisted_absolutes(owners);
-        self.taffy.set_hoisted_fixed(fixed_owners);
+        self.taffy.set_hoisted_absolutes(ordered_hoists(owners));
+        self.taffy.set_hoisted_fixed(ordered_hoists(fixed_owners));
     }
 
     /// For every live node whose X or Y layout position comes from a containing block rather

@@ -961,7 +961,7 @@ call outside them fails. The capabilities are:
 
 | Grant | Allows |
 |---|---|
-| `net.fetch https://api.example.com` | `fetch` to that origin (`https://*.example.com` for its subdomains; `https:` or `http:` for every origin of the scheme, as a CSP scheme source). Native checks each redirect before contact. Web checks the final response URL. On render-server pages, `connect-src` uses app grants: a hop outside the page origin and app grants is blocked before contact (`Network`); a hop the app grants but this source does not can receive a 307 POST body and return to a source-granted final URL, succeeding on web while native refuses. Static and dev pages have no such CSP, so even an app-ungranted hop can be contacted and a return chain can succeed. Without CSP, an ungranted final URL fails after contact, naming where it led: `outside the app's grants (net.fetch): redirected to https://other.example` |
+| `net.fetch https://api.example.com` | `fetch` to that origin (`https://*.example.com` for its subdomains; `https:` or `http:` for every origin of the scheme, as a CSP scheme source, except a literal cloud metadata address such as `169.254.169.254`). Native checks each redirect before contact. Web checks the final response URL. On render-server pages, `connect-src` uses app grants: a hop outside the page origin and app grants is blocked before contact (`Network`); a hop the app grants but this source does not can receive a 307 POST body and return to a source-granted final URL, succeeding on web while native refuses. Static and dev pages have no such CSP, so even an app-ungranted hop can be contacted and a return chain can succeed. Without CSP, an ungranted final URL fails after contact, naming where it led: `outside the app's grants (net.fetch): redirected to https://other.example` |
 | `net.websocket wss://api.example.com` | a WebSocket to that origin (`wss:` or `ws:` for every origin of the scheme) |
 | `sqlite.open app:/data/name.db` | `storage.sqlite.open` on that path |
 | `fs.read app:/data/dir`, `fs.write app:/data/dir` | `storage.fs` under that prefix (`app:/data`, `app:/cache`, `app:/tmp`) |
@@ -1227,6 +1227,11 @@ would draw a WOFF2 family in a fallback face, so the first WOFF2 face a native
 app's `app.contract` declares moves its compatibility id and ships in a new
 binary, not as an update. A face only its watch entry declares leaves the id as
 it is, and the web's id does not move.
+On the web JS target, each declared face is `font-display: optional`: a font
+that arrives after its short block period is not drawn in that page view.
+`app.json`'s `host.web.fontDisplay` (`swap`, `fallback`, `block` or `auto`)
+replaces it. `swap` and `block` show the font when it arrives, and `fallback`
+shows it only if it arrives within its short swap period (CSS Fonts 4 §2.4).
 A face is an `@font-face` rule: one weight, or for a variable file a range
 (`100 1000`), which draws every `font-weight` in it on the file's `wght` axis.
 The one-line form takes the file's own ranges, so a variable file declared
@@ -1642,10 +1647,11 @@ fields are strings; absent fields for another route are the empty string.
 the result to `nav`. `select` selects a tab by name. `top`, `stack`, and `depth`
 read the router; `params(nav, name)` lists one parameter across the stack, and
 `searchParam(entry, name)` reads an entry's query. Pushing the same URL already on
-top does not add a duplicate visit. On the web, `go` outside a Back or Forward
-traversal adds a visit even for a URL already beneath on the stack so browser history
-records every link followed, while Back and Forward return to each entry's visit and
-`back` still pops; native hosts keep `go`'s pop. The [router corpus](../contract/corpus/routes.contract)
+top does not add a duplicate visit. On every host, `go(nav, url)` returns to the
+nearest visit at that URL on the selected stack. On the web a link the browser
+follows without an app handler adds a visit even if its destination is beneath
+the current page. Back and Forward restore the visit recorded in each entry.
+The [router corpus](../contract/corpus/routes.contract)
 shows a full retained navigation stack and tab UI.
 
 A `head` element declares document metadata: `title`, `description`, `canonical`,
@@ -1913,7 +1919,11 @@ attributes. On the web JS target the two are literals: the page's HTML fixes the
 viewport policy before the app runs, so the build refuses a computed value.
 `exactViewport` also carries `prefersReducedMotion`,
 `prefersReducedTransparency`, `prefersContrast` and `prefersColorScheme`: facts
-for the app to honor, not automatic engine policy. `displayMode: string` reads
+for the app to honor, not automatic engine policy. On Android
+`prefersReducedMotion` is true while the animator duration scale is 0, which
+Remove animations, Developer options and some battery savers set. Where an
+app's motion does not play on a phone, read the scale first:
+`adb shell settings get global animator_duration_scale`. `displayMode: string` reads
 CSS's current `display-mode`: the browser's media query on the web (in Chrome,
 an agent's `prefer display-mode` replaces the reading and leaves the query
 alone). macOS, Windows and desktop Linux windows report `fullscreen` while the

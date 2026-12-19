@@ -157,7 +157,7 @@ enum ResetGate {
         "moduleEvent(_:)": "never held: `deliverModuleEvents` holds first, keeps the events and is replayed (.modules); the session's end journals its own",
         // The session's own steps, which run outside the hold: never set off by a teardown.
         "boot(width:height:)": "the session's boot, outside any hold",
-        "bootPlan(_:width:height:)": "the session's boot, outside any hold",
+        "bootPlan(_:width:height:guest:)": "the session's boot, or a guest app's, outside any hold",
         "bootEntry(_:kind:props:configuration:width:height:)": "a widget entry's boot, outside any hold",
         "preparePlan(_:width:height:token:)": "a restart's own preparation, before its reset",
         "prepareModule(_:module:token:width:height:letGo:)": "a restart's own preparation, before its reset",

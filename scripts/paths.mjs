@@ -8,6 +8,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { takeLock } from '../host/web/build-lock.mjs';
 
+export const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)/i;
+
 const CHECKOUT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
 /** Whether a checkout's node_modules is missing, read by the shim of rolldown, which every build's type check

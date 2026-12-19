@@ -59,7 +59,6 @@ struct App<D: DataSource> {
     fullscreen: WindowFullscreen<crate::fullscreen::native::Placement>,
     surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
     preparing: Option<exact_ink::device::d3d11::Startup>,
-    jump_list_started: bool,
     direct: bool,
     presenter: Option<Presenter<D>>,
     timers: crate::timers::Timers,
@@ -266,7 +265,7 @@ pub(super) fn run<D: DataSource + Default + 'static, const DEVELOPMENT: bool>(
     let windowed_agent = config.agent && std::env::var("EXACT_DISPLAY").as_deref() == Ok("window");
     if DEVELOPMENT && !config.windowed() && !windowed_agent {
         crate::displays::install_headless();
-        return crate::clipboard::run_headless::<D>(&mut config, started);
+        return crate::clipboard::run_headless::<D>(&mut config, started, opening.keep_running);
     }
     // A live window marks the person's acts; a measured run's window is a test's
     if !windowed_agent
@@ -275,7 +274,7 @@ pub(super) fn run<D: DataSource + Default + 'static, const DEVELOPMENT: bool>(
     {
         config.mark_the_persons_acts();
     }
-    let args = crate::instance::arguments();
+    let args = crate::instance::arguments(crate::instance::takes_folders(compat));
     let instance =
         match lifecycle::claim(frame_limit.is_some() || windowed_agent, compat, name, &args) {
             Ok(instance) => instance,
@@ -349,7 +348,6 @@ pub(super) fn run<D: DataSource + Default + 'static, const DEVELOPMENT: bool>(
         fullscreen: WindowFullscreen::new(),
         surface: None,
         preparing,
-        jump_list_started: false,
         direct: painter.direct_d3d11().is_some(),
         presenter: None,
         timers,
@@ -818,10 +816,7 @@ impl<D: DataSource + Default + 'static> App<D> {
             }
         }
         let logged_at = frame_started.elapsed().as_secs_f64() * 1000.;
-        if !self.jump_list_started && p.last_frame_succeeded() {
-            self.jump_list_started = true;
-            crate::jump_list::start(self.config.compat.clone());
-        }
+        self.desktop.jump_list.after_frame(&self.config, p);
         apply_title(&mut self.title, p, window, &self.name);
         if let Some(access) = &mut self.accessibility {
             access.sync(p, window, self.title.caption(&self.name));
@@ -1048,6 +1043,7 @@ impl<D: DataSource + Default + 'static> App<D> {
                     }
                     boot_phase("composition-ready");
                 }
+                p.set_wakelock(crate::wakelock::handler());
                 p.host_mut().runner_mut().set_row_reuse(true);
                 if let Some(scale) = self.appearance.text_scale() {
                     if let Some(error) = p.set_text_scale(scale) {
@@ -1387,10 +1383,7 @@ impl<D: DataSource + Default + 'static> App<D> {
                         None
                     }
                     MouseButton::Right => {
-                        p.pointer_aux(2, down, x, y, now);
-                        (released && buttons == 0)
-                            .then(|| p.edit_menu_at((x, y)))
-                            .flatten()
+                        edit_menu::secondary_button(p, down, (x, y), now, buttons)
                     }
                     MouseButton::Middle => {
                         p.pointer_aux(4, down, x, y, now);
