@@ -192,6 +192,46 @@ fn android_links_refuse_missing_canvas_effects() {
 }
 
 #[test]
+fn android_links_accept_what_its_check_admits_but_does_not_play() {
+    for (fixture, refusal) in [
+        (
+            r#"scroll id="items" height="100%" refresh=reload refreshing=false:
+        text `Refreshed ${count}`"#,
+            "Table::Refresh",
+        ),
+        (
+            r#"button "Press" press=reload -exact-press-opacity=0.5"#,
+            "Table::PressFeedback",
+        ),
+        (
+            r#"text "Pulse" animation="breathe 1s infinite""#,
+            "Table::KeyframeAnim",
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"keyframes breathe:
+  0%, 100% opacity=1
+  50% opacity=0.4
+
+component App:
+  state count = 0
+  action reload:
+    count = count + 1
+  view:
+    column:
+      {fixture}
+"#
+        ))
+        .unwrap();
+        for target in android_targets() {
+            assert_eq!(require_presenters(&plan, Some(target)), Ok(()), "{fixture}");
+        }
+        let refused = require_presenters(&plan, None).unwrap_err();
+        assert!(refused.contains(refusal), "{fixture}: {refused}");
+    }
+}
+
+#[test]
 fn android_placement_keeps_the_screen_and_clipboard_providers() {
     let plan = contract::compile(
         r#"component App:

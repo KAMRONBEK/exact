@@ -4,6 +4,9 @@
 //! delegating text input, accessibility, scroll physics, and networking to native Android
 //! platform primitives. Every mutable state hangs off [`Session`] (P12).
 
+// Generated product links name `alloc::` paths, as the Apple session's do.
+extern crate alloc;
+
 #[cfg(exact_native)]
 use exact_engine_api::InsetViewport;
 use exact_engine_api::{

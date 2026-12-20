@@ -480,7 +480,9 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
     if !presents_gradients_and_rotation && p.bindings.iter().any(|b| rotates(&b)) {
         return Err("Select the native UIKit transform presenter, use a z rotation on AppKit or an Android canvas leaf, or remove `rotate`.".into());
     }
-    if scene.is_none() && host != Some(AdmissionHost::UIKit) {
+    // Android admits pull to refresh, press feedback and keyframes and does not play them
+    // yet, as its check does (docs/site/pages/interactions.md, motion.md).
+    if !android && scene.is_none() && host != Some(AdmissionHost::UIKit) {
         if super::plan_uses_refresh(p) {
             return Err(
                 "pull-to-refresh (`refresh=` / `refreshing=`) requires a native Table::Refresh presenter"
