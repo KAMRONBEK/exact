@@ -766,7 +766,24 @@ fn build_mobile(
     outcome.result["blockers"] = json!(blockers);
     outcome.result["build_mode"] = json!(mode);
     outcome.findings = check.findings;
+    if !ios {
+        outcome
+            .findings
+            .extend(android_omits_delivery(&request.cwd));
+    }
     outcome
+}
+
+/// The Android hybrid builder does not bundle signed updates yet, so an APK built beside a
+/// `delivery.json` cannot take one: say so rather than drop it silently (P13).
+fn android_omits_delivery(app: &Path) -> Option<Diagnostic> {
+    app.join("delivery.json").is_file().then(|| {
+        Diagnostic::new(
+            ids::CHECK_WARNING,
+            "The Android APK leaves out delivery.json: the hybrid builder does not bundle signed updates yet, so this build cannot take one (toolchain/guides/app.md).",
+        )
+        .actual("delivery.json")
+    })
 }
 
 // A plan only inspects the pin. The actual build resolves it against the
@@ -868,6 +885,7 @@ fn build_android(
         ),
     );
     result.findings = findings;
+    result.findings.extend(android_omits_delivery(app));
     result.artifacts.push(exact_op::Artifact {
         path: dest.display().to_string(),
         revision: exact_toolchain::digest(&bytes),

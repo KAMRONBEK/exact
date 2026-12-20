@@ -854,6 +854,17 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
     prepared();
     std::fs::rename(platform, sdk.join("platforms/android-37")).unwrap();
     prepared();
+    // The hybrid builder does not bundle signed updates: the plan says so.
+    let warned = |build: &serde_json::Value| {
+        build["findings"].as_array().unwrap().iter().any(|f| {
+            f["actual"] == "delivery.json" && f["message"].as_str().unwrap().contains("app.md")
+        })
+    };
+    assert!(!warned(&run(&["build", "android", "--plan"]).1));
+    std::fs::write(scratch.path().join("delivery.json"), "{}").unwrap();
+    let (status, build) = run(&["build", "android", "--plan"]);
+    assert_eq!(status, 0);
+    assert!(warned(&build), "{build}");
     assert!(!scratch.path().join("jdk/invoked").exists());
 }
 
