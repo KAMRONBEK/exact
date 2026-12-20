@@ -5,6 +5,7 @@ use crate::startup::AppPlan;
 use crate::test_faults::Faults;
 use crate::{Carrying, Hosts, Started};
 use contract_syntax::{LayoutOperand, StateComparison, Step, TapForm, TestDecl};
+use exact_core_engine::{Compiled, CoreEngine};
 use exact_engine_api::{Answered, Event, Question, TestClock, Verdict, Viewport, DEFAULT_VIEWPORT};
 use exact_origin_state::time::WallTime;
 use exact_plan::{Plan, SlotsId, Value};
@@ -28,7 +29,7 @@ pub enum CompileMode {
 }
 
 impl CompileMode {
-    pub(crate) fn compiled(self, app: &Path) -> Result<exact_core_engine::Compiled, String> {
+    pub(crate) fn compiled(self, app: &Path) -> Result<Compiled, String> {
         self.compiled_with_refusal(app, |error| error.to_string())
     }
 
@@ -36,8 +37,7 @@ impl CompileMode {
         self,
         app: &Path,
         refuse: impl FnOnce(contract::CompileError) -> String,
-    ) -> Result<exact_core_engine::Compiled, String> {
-        use exact_core_engine::Compiled;
+    ) -> Result<Compiled, String> {
         let entry = entry(app);
         match self {
             Self::Development => Compiled::with_refusal(&entry, refuse),
@@ -51,19 +51,15 @@ impl CompileMode {
     }
 
     /// Start a source-backed engine with this mode's development records.
-    pub fn engine(self, app: &Path) -> Result<exact_core_engine::CoreEngine, String> {
+    pub fn engine(self, app: &Path) -> Result<CoreEngine, String> {
         self.start(&self.compiled(app)?, crate::identity(app))
     }
 
-    pub(crate) fn start(
-        self,
-        app: &exact_core_engine::Compiled,
-        session: u64,
-    ) -> Result<exact_core_engine::CoreEngine, String> {
-        if matches!(self, Self::Authored) {
-            exact_core_engine::CoreEngine::compiled_for_test(app, session, false)
-        } else {
-            exact_core_engine::CoreEngine::compiled(app, session)
+    pub(crate) fn start(self, app: &Compiled, session: u64) -> Result<CoreEngine, String> {
+        match self {
+            Self::Development => CoreEngine::compiled(app, session),
+            Self::Verification => CoreEngine::compiled_for_verification(app, session),
+            Self::Authored => CoreEngine::compiled_for_test(app, session, false),
         }
     }
 }
@@ -80,7 +76,7 @@ pub(crate) fn entry(app: &Path) -> std::path::PathBuf {
 
 /// A component `root` tested standalone has no app directory, so no data
 /// module to answer the app's own sources: one that asks any is refused.
-pub(crate) fn standalone(root: &str, engine: &exact_core_engine::CoreEngine) -> Result<(), String> {
+pub(crate) fn standalone(root: &str, engine: &CoreEngine) -> Result<(), String> {
     let asked = engine.own_app_sources();
     if asked.is_empty() {
         return Ok(());

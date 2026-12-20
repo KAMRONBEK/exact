@@ -15,6 +15,8 @@ use std::path::Path;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IosAdmissionRefusal {
     pub key: Option<String>,
+    /// A manifest value has an app-relative source range instead of plan nodes.
+    pub range: Option<Range>,
     pub message: String,
     pub guidance: Option<String>,
     pub nodes: Vec<exact_plan::NodesId>,
@@ -222,6 +224,7 @@ pub fn check_ios_plan(
     check_links: bool,
 ) -> Result<Vec<String>, Vec<IosAdmissionRefusal>> {
     let app_error = |key, message, guidance| IosAdmissionRefusal {
+        range: None,
         nodes: Vec::new(),
         binding: None,
         key,
@@ -251,6 +254,11 @@ pub fn check_ios_plan(
         ));
     }
     let tier2 = !is_origin && crate::selection::needs_tier2_text(plan);
+    if let Err(finding) = crate::build::check_worlds(app_dir, &manifest.json) {
+        let mut error = app_error(finding.actual, finding.message, finding.expected);
+        error.range = finding.range;
+        refusals.push(error);
+    }
     let has_world = manifest
         .json
         .get("worlds")
@@ -298,6 +306,7 @@ pub fn check_ios_plan(
             .iter()
             .find(|&id| exact_core_plan::button_size_binding(&plan.binding(id)));
         refusals.push(IosAdmissionRefusal {
+            range: None,
             nodes: vec![node],
             binding,
             key: Some("style.control_size".into()),
@@ -324,6 +333,7 @@ pub fn check_ios_plan(
             vector_refusals
                 .into_iter()
                 .map(|issue| IosAdmissionRefusal {
+                    range: None,
                     key: Some("host.ios.vector".into()),
                     message: format!("UIKit cannot draw {}", issue.what),
                     guidance: Some(issue.fix),
@@ -336,6 +346,7 @@ pub fn check_ios_plan(
         let action = touch_action_refusal(plan, site, name);
         let touch_binding = action.as_ref().map(|&(id, _)| id);
         refusals.push(IosAdmissionRefusal {
+            range: None,
             nodes: touch_binding.map(|_| NodesId(site)).into_iter().collect(),
             binding: touch_binding,
             key: Some(format!("host.ios.node.{site}.style.{name}")),
@@ -460,6 +471,7 @@ pub fn check_ios_plan(
         if !paint_gaps.is_empty() {
             for (node, id) in paint_sites(plan, &paint_gaps) {
                 refusals.push(IosAdmissionRefusal {
+                    range: None,
                     key: Some("style-binding.computed".into()),
                     message: err.clone(),
                     guidance: Some(exact_core_link::UIKIT_PAINT_REPAIR.into()),
@@ -496,6 +508,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
     for r in crate::selection::kind_refusals(plan, canvas || has_world) {
         catalogued.extend(r.nodes.iter().copied());
         refusals.push(IosAdmissionRefusal {
+            range: None,
             message: r.message(),
             key: Some(r.key),
             guidance: Some(r.guidance),
@@ -512,6 +525,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
     let popovers = popovers::inspect(plan, inactive_site);
     if popovers.invalid_command || !popovers.refused.is_empty() {
         refusals.push(IosAdmissionRefusal {
+            range: None,
             key: Some("host.ios.unpresented-popover".into()),
             message: popovers::MESSAGE.into(),
             guidance: Some(popovers::GUIDANCE.into()),
@@ -535,6 +549,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                 }
             } else {
                 refusals.push(IosAdmissionRefusal {
+                    range: None,
                     key: Some(key),
                     message,
                     guidance: Some(guidance.into()),
@@ -698,6 +713,7 @@ impl From<local::ViewRefusal> for IosAdmissionRefusal {
             RefusalCause::Configuration => ("host.ios.native-views.configuration".into(), None),
         };
         Self {
+            range: None,
             nodes: error.node.into_iter().collect(),
             binding: None,
             key: Some(key),

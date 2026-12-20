@@ -258,6 +258,14 @@ fn user_info_binds_a_standard_bearer_to_the_configured_provider() {
     ] {
         assert!(user_info(token, profile.as_bytes()).is_err());
     }
+    for failure in [AuthError::TokenHttp(401), AuthError::TokenTransport] {
+        let error = TokenResponse::with_user_info(token, "https://issuer.test", |_| Err(failure))
+            .err()
+            .unwrap();
+        let outcome = crate::AuthOutcome::from(error);
+        assert!(outcome.message.contains("UserInfo"), "{outcome:?}");
+        assert_eq!(outcome.retryable, failure == AuthError::TokenTransport);
+    }
     let conflict = br#"{"access_token":"fixture-access","token_type":"Bearer","subject":"bob"}"#;
     assert!(user_info(conflict, br#"{"sub":"alice"}"#).is_err());
     let bad = br#"{"access_token":"fixture-access\n","token_type":"Bearer"}"#;

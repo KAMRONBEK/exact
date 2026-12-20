@@ -161,6 +161,18 @@ fn hostless_engines_record_clipboard_writes_and_url_requests() {
 }
 
 #[test]
+fn verification_preserves_a_boot_error_after_portable_admission() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = compile(&dir, "component App:\n  view:\n    text \"Diary\"\n");
+    let refusal = CoreEngine::compiled_for_verification(&app, 0)
+        .err()
+        .unwrap();
+    assert!(refusal.contains("nonzero identities"), "{refusal}");
+    assert!(matches!(app.portable[0].get(), Some(Ok(_))));
+    assert!(app.native[0].get().is_none());
+}
+
+#[test]
 #[cfg(not(any(exact_host_appkit, target_os = "ios")))]
 fn preview_cannot_answer_a_url_request_or_present_a_share_sheet() {
     let dir = tempfile::tempdir().unwrap();

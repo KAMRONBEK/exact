@@ -1,7 +1,7 @@
 use super::*;
 use crate::{child::Journal, replay, urls::Projection, Options};
 use exact_core_engine::{Compiled, CoreEngine};
-use exact_engine_api::Reply;
+use exact_engine_api::{Engine, Reply};
 use std::time::Instant;
 
 fn failure_law(seed: Option<Seed>) -> Result<(), String> {
@@ -355,7 +355,7 @@ component Badge:
     engine.open("/").unwrap();
     let schema = crate::key::Schema::of(plan);
     let work = engine.take_work().pop().unwrap();
-    assert!(!crate::failure_view::failure_read(&mut engine, target, schema).unwrap());
+    assert!(!crate::failure_view::failure_read(&engine, target, schema).unwrap());
     assert_eq!(
         engine.deliver(
             &work.capability,
@@ -366,7 +366,7 @@ component Badge:
         ),
         exact_engine_api::Verdict::Accepted
     );
-    assert!(crate::failure_view::failure_read(&mut engine, target, schema).unwrap());
+    assert!(crate::failure_view::failure_read(&engine, target, schema).unwrap());
     assert_eq!(crate::failure_view::witness(plan, target).as_deref(), Some("failure"));
 }
 
@@ -413,7 +413,7 @@ component Badge:
         engine.open("/").unwrap();
         let schema = crate::key::Schema::of(plan);
         let work = engine.take_work().pop().unwrap();
-        assert!(!crate::failure_view::failure_read(&mut engine, target, schema).unwrap());
+        assert!(!crate::failure_view::failure_read(&engine, target, schema).unwrap());
         assert_eq!(
             engine.deliver(
                 &work.capability,
@@ -424,7 +424,7 @@ component Badge:
             ),
             exact_engine_api::Verdict::Accepted
         );
-        assert!(crate::failure_view::failure_read(&mut engine, target, schema).unwrap());
+        assert!(crate::failure_view::failure_read(&engine, target, schema).unwrap());
         assert_eq!(
             crate::failure_view::witness(plan, target).as_deref(),
             Some("failure"),
@@ -536,6 +536,42 @@ component App:
                 actual[0], actual[1], start.elapsed());
         }
     }
+}
+
+#[test]
+fn verify_distinguishes_a_missing_data_crate_from_a_carrier_launch_failure() {
+    let dir = replay::Dir(replay::fresh().unwrap());
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"type Item = { title: string }
+
+source loadItem() -> Item:
+  url "https://fixture.invalid/item"
+
+component App:
+  resource item = loadItem() as shape Item else empty(title="")
+  resource label = formatTitle(item.title) as shape string else empty()
+  view:
+    text label
+"#,
+    )
+    .unwrap();
+    let verify = |carrier| crate::verify(&dir.0, &Options::default(), carrier, None);
+    let refused = verify(exact_session::built_carrier());
+    let Err(crate::Refusal::NoApp(message)) = refused else {
+        panic!("expected an app refusal for the missing data crate, got {refused:?}");
+    };
+    let manifest = dir.0.join("data").join("Cargo.toml");
+    assert!(message.contains(manifest.to_string_lossy().as_ref()), "{message}");
+
+    let refused = verify(std::sync::Arc::new(|app| {
+        let missing = app.join("missing-carrier");
+        Ok(Box::new(move || std::process::Command::new(&missing)))
+    }));
+    let Err(crate::Refusal::Failed(message)) = refused else {
+        panic!("expected a carrier launch failure, got {refused:?}");
+    };
+    assert!(message.contains("the carrier did not start"), "{message}");
 }
 
 #[test]

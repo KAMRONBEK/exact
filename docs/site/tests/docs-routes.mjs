@@ -241,6 +241,24 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
       expect(layout.belowIntro).toBe(true);
       expect(width === 320 ? layout.platformsBelow : layout.platformsInline).toBe(true);
       expect(layout.overflows).toBe(false);
+
+      // The rectangle bounds omit the stroke, which keeps its width in CSS pixels as the grid shrinks.
+      const grid = await page.locator('#landing-grid-trace').evaluate(svg => {
+        const frame = svg.getBoundingClientRect();
+        const outline = svg.querySelector('rect[data-trace-phase="0"]');
+        const edge = outline.getBoundingClientRect();
+        const bounds = rect => ['x', 'y', 'width', 'height'].map(key => rect[key].baseVal.value);
+        return {
+          inset: Math.min(edge.top - frame.top, frame.right - edge.right, frame.bottom - edge.bottom, edge.left - frame.left),
+          halfStroke: parseFloat(getComputedStyle(outline).strokeWidth) / 2,
+          outline: bounds(outline),
+          rounded: bounds(svg.querySelector('rect[data-trace-phase="3"]')),
+          clip: bounds(svg.querySelector('clipPath rect')),
+        };
+      });
+      expect(grid.inset).toBeGreaterThanOrEqual(grid.halfStroke);
+      expect(grid.rounded).toEqual(grid.outline);
+      expect(grid.clip).toEqual(grid.outline);
     }
     await page.setViewportSize(viewport);
     const icons = await page.locator('#landing-platforms img, #landing-footer img').evaluateAll(async images => {

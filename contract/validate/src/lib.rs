@@ -278,8 +278,12 @@ fn eval_ast_stmts(
                 let else_w = ctx.slot_vals.clone();
                 ctx.slot_vals = arena.merge_writes(c, &before, &then_w, &else_w);
             }
-            Stmt::Command { name, args, .. } => {
-                let vs = eval_ast_list(arena, ctx, args)?;
+            Stmt::Command { name, args, span } => {
+                let none = Expr::None(*span);
+                let vs = contract_lower::expr::command_args(name, args)
+                    .into_iter()
+                    .map(|arg| eval_ast_expr(arena, ctx, arg.unwrap_or(&none)))
+                    .collect::<Result<_, _>>()?;
                 eff.push((pc, EffectObs::Command(name.clone(), vs)));
             }
             Stmt::Send {

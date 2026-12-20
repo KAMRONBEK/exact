@@ -1047,17 +1047,8 @@ class ExactCanvasView(
             if (more) postInvalidateOnAnimation()
         } else if (node.children.isNotEmpty() && node.kind != KIND_SVG) {
             val clipSave = if (node.clipEnabled) {
-                canvas.save().also {
-                    canvas.clipRect(
-                        node.clipX * density,
-                        node.clipY * density,
-                        (node.clipX + node.clipW) * density,
-                        (node.clipY + node.clipH) * density,
-                    )
-                }
-            } else {
-                -1
-            }
+                canvas.save().also { primitives.clipChildren(canvas, node, wPx, hPx, hasRadius) }
+            } else -1
             val cullX = clipLeftDp.isFinite() && clipRightDp.isFinite()
             val cullY = clipTopDp.isFinite() && clipBottomDp.isFinite()
             for (cid in node.children) {

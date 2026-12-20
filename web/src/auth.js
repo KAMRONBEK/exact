@@ -12,7 +12,7 @@ let accountOpening=Promise.resolve(null),accountStage=0,accountAsked=0,accountSe
 let accountLease=null,accountPaused=false,accountRefusals=0,accountRetryTimer=null,accountCheck=null,accountVerify=false,accountSubject='';
 const accountPendingLeaves=new Map();
 function accountClearLeaves(){for(const id of accountPendingLeaves.values())clearTimeout(id);accountPendingLeaves.clear();}
-const accountChannel=new BroadcastChannel('exact-auth:'+accountApp+':'+accountIssuer);
+const accountChannel=new BroadcastChannel('exact-auth:'+accountApp+':'+accountIssuer/*public{*/+':'+accountTab/*}else{*//*}public*/);
 accountChannel.onmessage=e=>accountHeard(e.data);
 
 // A tab holds a shared lock while it uses a login. An account POST queues an exclusive lock
@@ -72,7 +72,7 @@ function accountSend(request,change=false){
   request.login=accountLogin;
   if(change){
     accountFence();
-    request.change=true;
+    request.change=change;
     accountTell=true;
     queueMicrotask(()=>{
       if(mutations.some(m=>m.active.some(e=>e.request===request)))return;
@@ -87,11 +87,16 @@ function accountSend(request,change=false){
 // copy, so the development request trace never holds it.
 async function accountFetch(request,options){
   const url=new URL(request.url,location.href);
+  if(url.origin!==accountOrigin){options.credentials='omit';return fetch(url.href,options);}
+  /*public{*/
+  const send=()=>publicSend(request,options);
+  if(request.check)request.ask=++accountAsked;
+  /*}else{*/
   const send=()=>fetch(url.href,options);
-  if(url.origin!==accountOrigin){options.credentials='omit';return send();}
   if(accountOrigin!==location.origin)options.credentials='include';
   if(request.check)request.ask=++accountAsked;
   else options.headers=[...options.headers,[loginHeader,request.login]];
+  /*}public*/
   const gen=accountGen;
   let response;
   if(request.change){

@@ -87,10 +87,10 @@ fn lower_leaves_other_plans_and_manifests_unchanged() {
 fn page_fence_drops_the_previous_login_even_when_the_query_stays_the_same() {
     let auth = include_str!("auth.js");
     assert_eq!(super::account_script(false).unwrap(), auth);
-    let auth = super::account_script(true)
-        .unwrap()
-        .replace("/*account.rows*/[]", "[0]")
-        .replace("/*account.scoped*/[]", "[1,2]");
+    let auth =
+        crate::routes::select_template(&super::account_script(true).unwrap(), "public", false)
+            .replace("/*account.rows*/[]", "[0]")
+            .replace("/*account.scoped*/[]", "[1,2]");
     let transaction = crate::mutation::full_transaction();
     let release = &transaction[transaction.find("function release(").unwrap()
         ..transaction.find("function schedule(").unwrap()];
@@ -164,4 +164,38 @@ fn account_hooks_require_one_template_location() {
     for invalid in [String::new(), super::RAW_REPLY.repeat(2)] {
         assert!(super::reply_fields(&plan, &template.replace(super::RAW_REPLY, &invalid)).is_err());
     }
+}
+
+#[test]
+fn static_pkce_needs_a_browser_client_userinfo_and_a_single_api_origin() {
+    let mut config: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
+    config["auth"]["userInfoEndpoint"] = "https://issuer.example/profile".into();
+    config["auth"]["web"] = serde_json::json!({
+        "kind": "oauth2-pkce",
+        "clientId": "web-client",
+        "origin": "https://api.example"
+    });
+    let (dir, built) = crate::tests::build_app(&config.to_string(), SOURCE, false);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let out = dir.path().join("out");
+    let html = std::fs::read_to_string(out.join("index.html")).unwrap();
+    assert!(html.contains("exact-oauth-worker.js"));
+    assert!(out.join("exact-oauth.html").is_file());
+    assert!(out.join("exact-oauth-worker.js").is_file());
+    for (field, value) in [
+        ("origin", "https://user@example.org"),
+        ("origin", "https://example.org/api"),
+        ("clientId", ""),
+        ("clientSecret", "forbidden"),
+        ("session", "/session"),
+    ] {
+        let mut broken = config.clone();
+        broken["auth"]["web"][field] = value.into();
+        assert!(contract::web_auth(&broken).is_err(), "{field}");
+    }
+    config["auth"]
+        .as_object_mut()
+        .unwrap()
+        .remove("userInfoEndpoint");
+    assert!(contract::web_auth(&config).is_err());
 }

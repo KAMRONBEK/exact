@@ -505,7 +505,7 @@ impl Links {
                 && (IMAGE_NODES || SELECT & self.property_mask & IMAGES != 0))
             || (host == AdmissionHost::Portable && self.property_mask & IMAGE_ERRORS != 0);
         move |key| {
-            // Only the authored runner installs UIKIT_TEST. A native presenter
+            // Hostless engines install UIKIT_TEST. A native presenter
             // still needs its own source of resize events.
             #[cfg(any(not(exact_native), not(exact_core_product)))]
             if host == AdmissionHost::UIKit

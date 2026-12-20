@@ -84,7 +84,7 @@ mod sdui;
 mod world;
 mod world_target;
 pub use canvas::typecheck_caltrain_canvas_inputs;
-pub use world::{link_swift_product, world_surface_selector};
+pub use world::{check_worlds, link_swift_product, world_surface_selector};
 pub use world_target::{build_target_world_archive, build_target_world_archive_with_options};
 pub(crate) mod button_metrics;
 mod captured_inputs;
@@ -265,9 +265,9 @@ fn build_at(
         .transpose()
         .map_err(|error| Failure::check(error.message))?;
     let launch_link = launch_link(&manifest.json)?;
-    let app_worlds = worlds(&manifest.json)?;
+    let (app_worlds, contact_surfaces) = check_worlds(app_dir, &manifest.json)
+        .map_err(|finding| Failure::Admission(vec![finding]))?;
     let default_world = app_worlds.keys().next().map_or("world", String::as_str);
-    let contact_surfaces = world::contact_surfaces(&manifest.json, &app_worlds)?;
     let Options {
         simulator,
         development,

@@ -454,6 +454,27 @@ impl<'a> Lowerer<'a> {
                 };
                 tables.resources.push(root_resources[i as usize]);
             }
+            // Only the root owns the media-query viewport: `component_scope` gives every other
+            // component an unbound `@exact_rm`, so bind the root's resource here.
+            let mut scope = scope;
+            if let (
+                Some((contract_types::Ref::Resource(u32::MAX), ty)),
+                Some((contract_types::Ref::Resource(i), _)),
+            ) = (
+                scope.lookup(contract_syntax::EXACT_RM_RESOURCE),
+                self.sharing
+                    .root_scope
+                    .lookup(contract_syntax::EXACT_RM_RESOURCE),
+            ) {
+                let bound = contract_types::Ref::Resource(tables.resources.len() as u32);
+                let frame = vec![(
+                    contract_syntax::EXACT_RM_RESOURCE.to_owned(),
+                    bound,
+                    ty.clone(),
+                )];
+                tables.resources.push(root_resources[i as usize]);
+                scope.push(frame);
+            }
             self.swap_mappings(&mut tables);
             self.derives = vec![DerivesId(0); c.derives.len()];
             for &di in &def.derives {

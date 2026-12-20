@@ -3623,6 +3623,7 @@ seeded = "cargo test -p exact-auth-oauth seeded_"
 interface = "auth/oauth/src/lib.rs"
 ceiling = 1338
 grow = [
+  [10, "Identify UserInfo failures separately from the token exchange and preserve retryability (LLP 1172.009 E5)."],
   [43, "Let a session follow another session's sign-out or sign-in over the same credential store without waiting for its lease, publish an unreadable store's state, read the committed login's persisted revision under a lease, read a header's credential without waiting for the lease, and count a deferred token's lifetime from its answer (LLP 1172.009 E11, E15)."],
   [438, "Refresh the committed login: prepare under the lease holding the store's flight for the login's revision until the answer is committed, send once with none held, commit the rotated pair only over the login it began under in the store it began in whatever became of its caller and again while the store does not take it, keep such an answer on the controller for its next refresh of that login's revision, keep a rotated token beside an expired access token, sign out only on an error object naming invalid_grant as its one error, and follow a refresh without a change of login (LLP 1146 D2, LLP 1172.009 E5, E15)."],
   [6, "Name the scheme a system sign-in sheet waits on by the callback rule the configuration applies, for the Apple sheet's launch check (LLP 1172.009 E5)."],

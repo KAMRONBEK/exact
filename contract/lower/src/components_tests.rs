@@ -265,6 +265,38 @@ component Badge(label: string = "New")
     assert_eq!(plan, lower(&explicit));
 }
 
+// A shared body's width query read `@exact_rm` through the `Ref::Resource(u32::MAX)`
+// placeholder and panicked when the root's own `exactViewport()` answered the query.
+#[test]
+fn a_shared_body_reads_the_root_viewport_behind_a_width_query() {
+    let source = r#"type Viewport = { width: number }
+component App
+  resource viewport = exactViewport() as shape Viewport
+  view
+    column
+      Badge(label="A")
+      Badge(label="B")
+
+style Wide
+  opacity=1
+  @media (max-width: 744.9px)
+    opacity=0.5
+
+component Badge(label: string)
+  view
+    row
+      text(label, class=Wide)
+"#;
+    let lower = |src| lower_with_census(src, None, crate::ComponentTier::Frames, false).0;
+    assert_eq!(lower(source).component_defs.len(), 1);
+    // Without an authored viewport the queries read a synthetic one on the root.
+    let synthetic = source.replace(
+        "  resource viewport = exactViewport() as shape Viewport\n",
+        "",
+    );
+    assert_eq!(lower(&synthetic).component_defs.len(), 1);
+}
+
 #[test]
 fn framing_census_is_off_by_default_and_reports_stages_reasons_and_counts() {
     let design = "forma app\n\ntheme\n  brand = #2563eb\n";

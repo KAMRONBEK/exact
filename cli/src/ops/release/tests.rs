@@ -13,10 +13,11 @@ component Dashboard
   view
     column
       Face()
+      for row in [1, 2] key=row
+        Face()
+        Face()
       if true
-        Face()
-        Face()
-      Badge()
+        Badge()
 component Badge
   task expire mount
     after(500, dismiss)

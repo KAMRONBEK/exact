@@ -470,10 +470,12 @@ pub(crate) fn validation(plan: &Plan) -> Result<(String, String, String), String
     let ids = reply_order(plan, false)?;
     for (rank, &id) in ids.iter().enumerate() {
         let derive = &plan.derives[id];
-        if !candidate(plan, id as u32) {
+        // An assertion can still read the derive after its last view unmounts.
+        let observed = plan.facts.test_hooks && settled_root(plan, id);
+        if !observed && !candidate(plan, id as u32) {
             continue;
         }
-        if indexed_range(plan, derive) {
+        if !observed && indexed_range(plan, derive) {
             let initial = range_may_refuse(plan, derive.body, std::iter::empty());
             let deps = dependencies(plan, derive.body);
             let mut edits = deps.intersection(crate::active::writable(plan)).peekable();
@@ -489,7 +491,7 @@ pub(crate) fn validation(plan: &Plan) -> Result<(String, String, String), String
                     ranges.entry(index).or_default().push(rank);
                 }
             }
-        } else if active_on_route(plan, id as u32) {
+        } else if observed || active_on_route(plan, id as u32) {
             if standalone(plan) && range_may_refuse(plan, derive.body, action_bodies(plan)) {
                 crate::expr::Helper::RangeLimit.require(plan);
             }

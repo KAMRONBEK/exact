@@ -25,7 +25,8 @@ mod build_entry;
 pub(crate) use build_entry::build_for;
 pub use build_entry::{
     build, build_dev, build_in_session, build_recorded, build_recorded_with_measure,
-    build_unmeasured, build_with_cold_entries, build_with_page_drawer_for_lab, check, DevSession,
+    build_recorded_with_test_hooks, build_unmeasured, build_with_cold_entries,
+    build_with_page_drawer_for_lab, build_with_test_hooks, check, DevSession,
 };
 use build_entry::{compile_publication, compile_publication_warned};
 pub mod build_record;
@@ -94,6 +95,7 @@ mod shapes;
 pub(crate) mod snapshot;
 mod static_pages;
 mod tab_keys;
+pub(crate) mod test_hooks;
 mod texts;
 pub(crate) mod tokens;
 pub(crate) mod turn_work;
@@ -265,6 +267,7 @@ fn prepare_for(
         census.asset_cache = previous.asset_cache;
         census.app_bundle = previous.app_bundle;
         census.agent_manifest = previous.agent_manifest;
+        census.test_hooks = previous.test_hooks;
         census.compile_session = previous.compile_session;
         #[cfg(test)]
         {
@@ -569,7 +572,7 @@ fn prepare_inner(
     let mut type_warning = None;
     let app_data_wasm_sha256 =
         match resource::sources::preserve_viewport_rows(&mut compiled, |plan| {
-            app_data::specialize(plan, map, &app, manifest, resolve)
+            app_data::specialize(plan, map, &app, manifest, census.test_hooks, resolve)
         })? {
             Some(app_data::Input::Owned(module)) => {
                 app_module = module;
@@ -1036,9 +1039,6 @@ fn prepare_inner(
         };
         route_documents::project(&shared, &plan, census, &routes, alone, &mut out)?;
     }
-    if let Some((path, script)) = census.inspector.take().and_then(|i| i.asset) {
-        out.files.insert(path, script);
-    }
     OpenStage::Assemble.report(options, census)?;
     let route_documents::Out {
         mut files,
@@ -1096,6 +1096,12 @@ fn prepare_inner(
             bytes.reserve_exact(output::DOCUMENT_END.len());
             bytes.extend_from_slice(output::DOCUMENT_END.as_bytes());
         }
+    }
+    if admission::auth::declared(&plan)
+        && census.web_auth.as_ref().is_some_and(|a| a.pkce.is_some())
+    {
+        admission::auth::publish_client(&mut files)
+            .map_err(|why| refusal(INPUT, why, "Move the colliding route or asset"))?;
     }
     let static_route_reasons = native_route::settle_reasons(
         &plan,

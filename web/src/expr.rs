@@ -5,7 +5,6 @@
 use crate::plan::Plan;
 use crate::projection::props::idref::IdText;
 use crate::resource::{guarded, quote, slots, transactional};
-use exact_plan::bytecode::instructions;
 use exact_plan::{Code, Opcode, Stdlib, TypeKind, TypesId, Value};
 
 #[path = "expr_alternatives.rs"]
@@ -1450,21 +1449,20 @@ fn lower_checked(
     match (statements.is_empty(), stack.len()) {
         (true, 0)
             if action
-                && instructions(plan.code(code)).all(|i| {
-                    i.is_ok_and(|i| {
-                        matches!(
-                            i.op,
-                            Opcode::Bool
-                                | Opcode::Number
-                                | Opcode::Str
-                                | Opcode::Unit
-                                | Opcode::BindLocal
-                                | Opcode::LoadLocal
-                                | Opcode::DropLocal
-                                | Opcode::Pop
-                                | Opcode::Return
-                        )
-                    })
+                && ops.iter().all(|i| {
+                    matches!(
+                        i.op,
+                        Opcode::Bool
+                            | Opcode::Number
+                            | Opcode::Str
+                            | Opcode::Unit
+                            | Opcode::BindLocal
+                            | Opcode::LoadLocal
+                            | Opcode::LoadParam
+                            | Opcode::DropLocal
+                            | Opcode::Pop
+                            | Opcode::Return
+                    )
                 }) =>
         {
             Ok(entry(String::new(), false))

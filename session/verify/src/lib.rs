@@ -97,6 +97,10 @@ pub enum Built {
 pub const DEPTH: u32 = 6;
 pub const BUDGET: u64 = 400;
 
+/// The portable preview cannot run the replay commands for this model.
+pub const UIKIT_MODEL: &str =
+    "hostless UIKit model at 390 x 844 with monospace text. The portable preview refused this plan";
+
 /// Each seeded failure the checks refuse (LLP 1177.010 W1).
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -276,7 +280,10 @@ fn walked(
             Some(worker) => World::new(Some(Box::new(move |source: &str, args: &[u8]| {
                 worker(source.to_owned(), args.to_vec())
             }))),
-            None => World::new(Some(Box::new(Process::start(carrying(app)?())?))),
+            None => {
+                let starts = carrying(app).map_err(Refusal::NoApp)?;
+                World::new(Some(Box::new(Process::start(starts())?)))
+            }
         },
     };
     let program = verification_program(app);
@@ -297,6 +304,7 @@ fn walked(
             .filter(|k| matches!(k, PropertyKind::After(_) | PropertyKind::Clock))
             .collect();
     }
+    let development = || CoreEngine::compiled_for_verification(compiled, SESSION);
     let walk = match (calls, options.seed, options.built) {
         (_, _, Built::Host(build)) => {
             let bytes = plan.encode();
@@ -304,13 +312,10 @@ fn walked(
             walk::walk(&make, &mut world, &roots, &context, options)
         }
         (false, Some(Seed::RestoresPanic), _) => {
-            let make = || CoreEngine::compiled(compiled, SESSION).map(seed::Panics);
+            let make = || development().map(seed::Panics);
             walk::walk(&make, &mut world, &roots, &context, options)
         }
-        _ => {
-            let make = || CoreEngine::compiled(compiled, SESSION);
-            walk::walk(&make, &mut world, &roots, &context, options)
-        }
+        _ => walk::walk(&development, &mut world, &roots, &context, options),
     }
     .map_err(|error| match world.unanswered {
         Some(source) => Refusal::Unanswered(source),
@@ -329,6 +334,7 @@ fn walked(
     let mut props: Vec<Claim<String>> =
         tests.iter().map(|t| authored::check(t, sessions, supplied && calls, &journal)).collect();
     let engine = match options.built {
+        Built::Development if compiled.preview_refused() => UIKIT_MODEL,
         Built::Development => "the session's own engine, with no host, at a 390 x 844 viewport, text measured monospace",
         Built::Host(_) => "a host's engine, built from the delivered plan with the links its registry selects, at a 390 x 844 viewport, text measured by the host's platform",
     };

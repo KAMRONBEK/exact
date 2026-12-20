@@ -1,10 +1,6 @@
-//! The web target's account sign-in (LLP 1172.009 E5, E15). One account backend
-//! keeps the tokens and sets an `HttpOnly` session cookie, so no script on the page
-//! reads a credential. The build answers `exactAccount()`, `exactSignIn()` and
-//! `exactSignOut()` as declared requests to the endpoints `auth.web` names, carried by the
-//! page's request runtime with the session cookie. The account
-//! runtime (`auth.js`) is emitted only into a page that declares web sign-in, so every other
-//! page keeps every byte (P9).
+//! Web sign-in (LLP 1172.009 E5, E15). Account calls use the page's
+//! request runtime. A backend or a dedicated worker keeps tokens outside
+//! the page. Only pages with account operations link this runtime (P9).
 
 use crate::events::Template;
 use crate::plan::Plan;
@@ -131,7 +127,7 @@ pub(crate) fn factory(plan: &Plan, f: &FetchesRow, request: String) -> String {
     let make = format!("({request})(args)");
     match plan.str(plan.sources[f.source.0 as usize].name) {
         "exactAccount" => format!("args=>({{...{make},check:true}})"),
-        "exactSignIn" | "exactSignOut" => format!("args=>accountSend({make},true)"),
+        name @ ("exactSignIn" | "exactSignOut") => format!("args=>accountSend({make},'{name}')"),
         _ => format!("args=>accountSend({make})"),
     }
 }
@@ -193,6 +189,7 @@ pub(crate) fn runtime(
     };
     let rows = indices("exactAccount");
     let script = account_script(!plan.resource_pages.is_empty())?;
+    let script = crate::routes::select_template(&script, "public", web.pkce.is_some());
     let script = crate::routes::select_template(&script, "development", plan.facts.development);
     let mut script = crate::routes::select_template(&script, "routed", plan.router.is_some());
     for (from, to) in [
@@ -211,6 +208,24 @@ pub(crate) fn runtime(
         ("/*account.sign-out*/-1", fetch("exactSignOut")),
     ] {
         script = script.replacen(from, &to, 1);
+    }
+    if let Some(provider) = &web.pkce {
+        let config = serde_json::json!({
+            "client": provider.client_id,
+            "scope": provider.scopes.join(" "),
+            "issuer": provider.issuer,
+            "authorization": provider.authorization_endpoint,
+            "token": provider.token_endpoint,
+            "userInfo": provider.user_info_endpoint,
+            "origin": web.origin,
+        });
+        let quoted = crate::resource::quote(&config.to_string());
+        let public = replace_once(
+            include_str!("auth-public.js"),
+            "/*public.client*/{}",
+            &format!("JSON.parse({quoted})"),
+        )?;
+        script.push_str(&public);
     }
     let mut edit = |from: &str, to: &str| -> Result<(), String> {
         template.patch(from, to)?;
@@ -249,3 +264,36 @@ pub(crate) fn runtime(
 #[cfg(test)]
 #[path = "auth_tests.rs"]
 mod tests;
+
+/// Keep the redirect separate from the router. A normal route may consume
+/// the provider's query before the window that opened it sees the code.
+pub(crate) fn publish_client(
+    files: &mut std::collections::BTreeMap<String, Vec<u8>>,
+) -> Result<(), String> {
+    let callback = br#"<!doctype html><meta name="referrer" content="no-referrer"><link rel="icon" href="data:,"><title>Completing sign-in</title>"#;
+    let worker = include_bytes!("async-oauth.js");
+    for (path, bytes) in [
+        ("exact-oauth-worker.js", worker.as_slice()),
+        ("exact-oauth.html", callback.as_slice()),
+    ] {
+        if files.insert(path.into(), bytes.to_vec()).is_some() {
+            return Err(format!("Browser sign-in reserves /{path}"));
+        }
+    }
+    if let Some(table) = files.get_mut("routes.json") {
+        let mut rows: Vec<serde_json::Value> =
+            serde_json::from_slice(table).map_err(|e| e.to_string())?;
+        for row in &rows {
+            for path in ["/exact-oauth.html", "/exact-oauth-worker.js"] {
+                if row["url"] == path || row["pattern"] == path {
+                    return Err(format!("Browser sign-in reserves {path}"));
+                }
+            }
+        }
+        rows.push(serde_json::json!({
+            "url":"/exact-oauth.html", "document":"exact-oauth.html", "head_path":true
+        }));
+        *table = serde_json::to_vec(&rows).unwrap();
+    }
+    Ok(())
+}

@@ -161,7 +161,8 @@ pub(crate) fn selection_by(plan: &Plan, controls: fn(&Plan) -> bool) -> (bool, b
         .filter(|i| i.op == Opcode::StoreSlot)
         .map(|i| i.args[0] as u32)
         .collect::<BTreeSet<_>>();
-    let derive = ops.iter().any(|i| i.op == Opcode::LoadDerive)
+    let derive = plan.facts.test_hooks && !plan.derives.is_empty()
+        || ops.iter().any(|i| i.op == Opcode::LoadDerive)
         || plan
             .derives
             .iter()

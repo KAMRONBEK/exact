@@ -1021,6 +1021,14 @@ pub(crate) fn component_args<'a>(plan: &'a Plan) -> impl Iterator<Item = Code> +
 }
 pub(crate) fn reached(plan: &Plan) -> Vec<u32> {
     let mut reached = writable(plan).clone();
+    if plan.facts.test_hooks {
+        reached.extend(
+            plan.slots
+                .iter()
+                .enumerate()
+                .filter_map(|(id, slot)| slot.owner.is_none().then_some(id as u32)),
+        );
+    }
     reached.extend(plan.mutations.iter().map(|m| m.slot.0));
     let mut codes = plan
         .view_bindings()

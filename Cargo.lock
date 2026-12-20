@@ -754,6 +754,7 @@ dependencies = [
  "exact-core-route",
  "exact-data-crypto",
  "exact-data-seam",
+ "exact-diag",
  "exact-engine-api",
  "exact-filesystem",
  "exact-forma",
@@ -886,6 +887,8 @@ dependencies = [
 name = "contract-validate"
 version = "0.1.0"
 dependencies = [
+ "contract",
+ "contract-lower",
  "contract-syntax",
  "exact-plan",
 ]

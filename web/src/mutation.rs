@@ -1250,6 +1250,9 @@ pub(crate) fn script(
             js,
             "const hostSlots={slots_js},hostTargets={targets},hostStateSchema={state_schema};"
         );
+        if plan.facts.test_hooks {
+            js.push_str(&crate::test_hooks::runtime(plan, reached, root_only)?);
+        }
         let inline = js.len();
         host::push_host_style_schema(plan, &mut js);
         js.push_str(if routed {

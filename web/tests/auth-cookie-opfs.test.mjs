@@ -1,5 +1,6 @@
 // Cookie sessions and account partitions (LLP 1172.009 E5, E11, E15).
 import {signOutCases} from './auth-cookie/sign-out.mjs';
+import {publicClient} from "./auth-cookie/public.mjs";
 import {staticSite} from './auth-cookie/static.mjs';
 import {login, session, withLogin} from './auth-cookie/login.mjs';
 import assert from 'node:assert/strict';
@@ -279,6 +280,7 @@ async function openTab(context, violations, path = '/', before = async () => {})
 const text = (tab, id) => tab.getByTestId(id).textContent();
 const until = (tab, expected, id = 'state') => tab.waitForFunction(
   ([id, text]) => document.querySelector(`[data-testid="${id}"]`)?.textContent === text, [id, expected], {timeout: patience});
+test("static public client uses a worker without an account server", () => publicClient({publish, served, MANIFEST, until}), 60000);
 test('static routed page uses a separate cookie backend', () => staticSite({publish, served, MANIFEST, until}), 60000);
 const HANDLE = "[...document.querySelectorAll('*')].find(n => n.exactAccount)?.exactAccount";
 const account = (tab, call, ...args) => tab.evaluate(`${HANDLE}.${call}(...${JSON.stringify(args)})`);
