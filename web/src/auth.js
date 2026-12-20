@@ -153,7 +153,10 @@ function accountFence(error=''){
   accountLogin=null;
   accountReaders({state:error?'error':'signed-out',subject:'',error});
   for(const i of accountScoped){
-    const row=resources[i],blank={value:accountBlank[i],pending:false,failed:false,failure:null,active:null};
+    const row=resources[i],blank={value:accountBlank[i],pending:false,failed:false,failure:null,active:null};/*esm{*/
+    if(row.appEsm||row.appMember){
+      Object.assign(blank,{seq:null,lastKey:null,signature:null,identity:null,answered:null,current:false});
+    }/*}else{*//*}esm*/
     Object.assign(row,blank);
     for(const j of row.members||[])Object.assign(resources[j],blank,{value:row.initial()});
   }

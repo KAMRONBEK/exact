@@ -1,4 +1,5 @@
 // Cookie sessions and account partitions (LLP 1172.009 E5, E11, E15).
+import {typescriptCases} from './auth-cookie/typescript.mjs';
 import {signOutCases} from './auth-cookie/sign-out.mjs';
 import {publicClient} from "./auth-cookie/public.mjs";
 import {staticSite} from './auth-cookie/static.mjs';
@@ -30,8 +31,6 @@ let work, publisher, server, patience = 10000;
 // The tabs a case opened, whose page errors a failure reports.
 let tabs = [];
 
-// Pages beside the fixture, each with the fixture's runtime: one that only reads who is
-// signed in, one that only signs out (no reader), and the fixture under another issuer.
 const READING = `type Account = { state: string, subject: string, error: string }
 component Reader:
   resource account = exactAccount() as shape Account
@@ -201,12 +200,11 @@ function held() {
   return {promise, release};
 }
 
-// Publishes `source` with `manifest` against the backend's origin, whose declared sources name
-// the origin that serves the page so the browser sends the session cookie with them, and the
-// envelope the publisher records beside the site.
-function publish(name, source, manifest, development = false) {
+// Match the declared sources to the server origin so the browser sends the session cookie.
+function publish(name, source, manifest, development = false, typescript) {
   const app = join(work, name + '-app');
   mkdirSync(app);
+  if (typescript) writeFileSync(join(app, 'app.ts'), typescript);
   writeFileSync(join(app, 'app.contract'), source.replaceAll('http://127.0.0.1:8787', server.url.origin));
   writeFileSync(join(app, 'app.json'), JSON.stringify(manifest));
   const out = join(work, name);
@@ -1317,6 +1315,8 @@ const routedCases = new Set([changing, routed, ...Object.values(generationCases)
 routedCases.delete(plainRedirect);
 routedCases.delete(plainSignOut);
 const cases = {
+  ...typescriptCases({backend, install, openTab, pressed, text, until,
+    publishPage: (mode, source, app) => served(publish('greetings-' + mode, source, MANIFEST, mode === 'development', app))}),
   ...generationCases,
   ...logout.plain,
   'blocks writes and fresh tabs throughout a routed login change': changing,
