@@ -632,6 +632,8 @@ component App:
         let runtime =
             super::super::spent(&plan, template, true, &Default::default(), false).unwrap();
         let runtime = crate::bindings::rollback(&runtime, false).unwrap();
+        let runtime = crate::app_data::esm::wire(&plan, runtime, true).unwrap();
+        let app = crate::app_data::esm::runtime(&plan);
         let runtime = crate::admission::clock::wire(&plan, runtime, true, false, false).unwrap();
         let clock = "globalThis.exactClock={now:()=>0,set(){},clear(){}};";
         let journal = include_str!("binding-journal.js");
@@ -676,7 +678,7 @@ if(log.includes('commit')===rejectRecovery)throw Error('recovery commit');
 if(!wakeQueue||!Number.isFinite(mutations[0].next))throw Error('stranded write, refused='+rejectRecovery);
 "#;
         let cases = format!(
-            "for(const rejectRecovery of [false,true]){{{journal}{transaction}{failed}{test}}}"
+            "for(const rejectRecovery of [false,true]){{{journal}{app}{transaction}{failed}{test}}}"
         );
         let output = crate::tests::bun::run(&format!("{clock}{cases}"));
         assert!(
