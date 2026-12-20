@@ -182,6 +182,28 @@ fn preview_cannot_answer_a_url_request_or_present_a_share_sheet() {
 }
 
 #[test]
+fn hostless_engines_carry_a_layout_transition() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = compile(
+        &dir,
+        r#"component App:
+  state shown = true
+  action toggle:
+    shown = !shown
+  view:
+    column padding=16 gap=8:
+      button "Toggle" press=toggle testId="toggle"
+      box width=48 height=48 margin-left=(shown ? 0 : 100) -exact-layout-transition="320ms ease"
+"#,
+    );
+    let mut engine = CoreEngine::compiled(&app, 1).unwrap();
+    engine.open("/").unwrap();
+    let node = find(&mut engine, "toggle");
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+}
+
+#[test]
 fn hostless_engines_carry_a_gradient_background() {
     let dir = tempfile::tempdir().unwrap();
     let app = compile(
