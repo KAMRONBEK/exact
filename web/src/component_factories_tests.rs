@@ -216,3 +216,54 @@ component Quote(points: number):
         result.findings
     );
 }
+
+#[test]
+fn a_derive_in_a_slot_fill_reads_the_callers_match_value() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"dev.example.sample","name":"Sample"}}"#,
+    )
+    .unwrap();
+    // `Frame` is compiled once, so its fill runs in the match arm that binds `c`.
+    let source = r#"type Item = { id: number, title: string }
+
+api store:
+  url "https://api.example.com"
+  source items() -> Item[]:
+    get "/items"
+
+component App:
+  resource feed = store.items()
+  view:
+    main:
+      Frame(testId="one"):
+        text("One")
+      match feed.find(i => i.id == 1):
+        some(c):
+          Frame(testId="two"):
+            if c.title != "":
+              Words(words=c.title)
+        none:
+          text("None")
+
+component Frame(testId: string):
+  slot
+  view:
+    column(padding=16, testId=testId):
+      children
+
+component Words(words: string):
+  view:
+    text(words)
+"#;
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    let out = app.path().join("dist");
+    let result = build_unmeasured(&Build {
+        app: app.path().to_path_buf(),
+        out: out.clone(),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+}
