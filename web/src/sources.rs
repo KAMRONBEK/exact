@@ -271,12 +271,18 @@ fn spent(
     } else {
         "scan(true);schedule();"
     };
+    // Only the turn restores the enclosing turn's jobs. The account fence
+    // calls release() without a snapshot.
+    let jobs = pick(
+        crate::app_data::esm::enabled(plan),
+        "$appPending=saved?.jobs??[];",
+    );
     // Replaying the failure through the ordinary turn also releases the
     // queued writes and timers it makes ready. A read never needs a scan.
     let release = if !recovery || reuse {
-        format!("{scan}{clock}release();verdict='Accepted';")
+        format!("{scan}{clock}release();{jobs}verdict='Accepted';")
     } else {
-        format!("if(!retry){{{scan}{clock}release();}}verdict='Accepted';")
+        format!("if(!retry){{{scan}{clock}release();{jobs}}}verdict='Accepted';")
     };
     let preserve_refresh =
         recovery && reuse && plan.mutations.iter().any(|m| !m.refreshes.is_empty());

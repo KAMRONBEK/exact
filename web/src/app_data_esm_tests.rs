@@ -113,19 +113,29 @@ if(!observed?.aborted||calls.length!==1)throw Error("retired resource called a p
 #[test]
 fn the_turn_releases_its_jobs_beside_an_account_runtime() {
     let compiled = contract::compile(
-        "component App:\n  resource hello = greet(\"x\") as shape string else empty()\n  view:\n    text hello\n",
+        r#"component App:
+  state label = "release();"
+  resource hello = greet(label) as shape string else empty()
+  action clear:
+    label = ""
+  task expiry when label == "release();":
+    after(50, clear)
+  view:
+    text hello
+"#,
     )
     .unwrap();
     let mut plan = Plan::new(&compiled);
-    plan.facts.app_module.asset_path = "app.mjs".into();
-    // The account runtime is inlined before the turn and releases on its own.
+    plan.facts.app_module.exports.insert("greet".into());
     let account = "function accountFenceTurn(){release();}";
-    let runtime = crate::mutation::full_transaction().replacen("/*account.runtime*/", account, 1);
-    assert!(runtime.contains(account));
+    let mut runtime = crate::mutation::plan_transaction(&plan);
+    runtime.patch("/*account.runtime*/", account).unwrap();
     let runtime =
         crate::resource::sources::wire(&plan, runtime, &Default::default(), false, false).unwrap();
+    let runtime = crate::admission::clock::wire(&plan, runtime, false, false, false).unwrap();
     let runtime = wire(&plan, runtime, true).unwrap();
-    assert!(runtime.contains(account), "{runtime}");
+    assert!(runtime.contains(account));
+    assert!(runtime.contains(r#""release();""#));
     assert_eq!(
         runtime
             .matches("release();$appPending=saved?.jobs??[];")
