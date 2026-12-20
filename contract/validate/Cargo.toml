@@ -10,4 +10,4 @@ contract-syntax = { path = "../syntax" }
 exact-plan = { path = "../../plan" }
 
 [dev-dependencies]
-contract = { path = "../cli" }
+contract = { path = "../cli", default-features = false }
