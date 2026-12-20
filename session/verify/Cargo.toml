@@ -17,6 +17,7 @@ exact-module-door = { path = "../../modules/door" }
 exact-module-doubles = { path = "../../modules/doubles" }
 exact-style-api = { path = "../../engine/style/api" }
 exact-core-engine = { path = "../../engine/core-engine", features = ["development", "state-schema"] }
+exact-core-link = { path = "../../engine/core-link" }
 exact-core-plan = { path = "../../engine/core-plan" }
 exact-core-route = { path = "../../engine/core-route" }
 exact-diag = { path = "../../diag" }
@@ -37,7 +38,6 @@ sha2 = "0.10"
 [dev-dependencies]
 exact-apple-inputs = { path = "../../apple/inputs" }
 exact-apple-session = { path = "../../apple" }
-exact-core-link = { path = "../../engine/core-link" }
 exact-data-actor-api = { path = "../../data/actor-api" }
 exact-data-seam = { path = "../../data/seam" }
 exact-module-schema = { path = "../../modules/schema" }

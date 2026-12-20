@@ -218,6 +218,9 @@ pub fn verify(
         app.canonicalize().map_err(|e| Refusal::NoApp(e.to_string()))?,
     )
     .map_err(Refusal::NoApp)?;
+    // `exact check` refuses this too; no model can run `copyText` without the grant.
+    exact_core_link::app_clipboard_writer(compiled.plan(), &app.join("app.json"))
+        .map_err(Refusal::NoApp)?;
     let host = match options.built {
         Built::Host(build) => Some(build),
         Built::Development => None,

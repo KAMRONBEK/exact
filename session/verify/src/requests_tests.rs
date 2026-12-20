@@ -575,6 +575,23 @@ component App:
 }
 
 #[test]
+fn verify_refuses_copy_text_without_the_clipboard_grant_as_the_apps() {
+    let dir = replay::Dir(replay::fresh().unwrap());
+    std::fs::write(
+        dir.0.join("app.contract"),
+        "component App:\n  action copy:\n    copyText(\"A1\")\n  view:\n    button(\"Copy\", press=copy)\n",
+    )
+    .unwrap();
+    std::fs::write(dir.0.join("app.json"), r#"{"app":{"name":"Copy","id":"dev.example.copy"}}"#)
+        .unwrap();
+    let refused = crate::verify(&dir.0, &Options::default(), exact_session::built_carrier(), None);
+    let Err(crate::Refusal::NoApp(message)) = refused else {
+        panic!("expected an app refusal for the missing grant, got {refused:?}");
+    };
+    assert!(message.contains("clipboard.write"), "{message}");
+}
+
+#[test]
 fn verify_walks_isolated_origin_and_account_collections() {
     for (fixture, test) in [
         (
