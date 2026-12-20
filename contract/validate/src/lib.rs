@@ -75,33 +75,20 @@ struct PlanIdx {
     resources: BTreeMap<String, u32>,
     mutations: BTreeMap<String, u32>,
     str_slots: BTreeSet<u32>,
+    format: Option<u32>,
 }
 
 impl PlanIdx {
     fn from_plan(plan: &Plan) -> Self {
-        let idx = |it: Vec<String>| {
-            it.into_iter()
-                .enumerate()
-                .map(|(i, s)| (s, i as u32))
-                .collect()
-        };
+        fn index<'a>(names: impl Iterator<Item = &'a str>) -> BTreeMap<String, u32> {
+            names.map(str::to_owned).zip(0..).collect()
+        }
         Self {
-            slots: idx(plan.slots.iter().map(|s| plan.str(s.name).into()).collect()),
-            derives: idx(plan
-                .derives
-                .iter()
-                .map(|d| plan.str(d.name).into())
-                .collect()),
-            resources: idx(plan
-                .resources
-                .iter()
-                .map(|r| plan.str(r.name).into())
-                .collect()),
-            mutations: idx(plan
-                .mutations
-                .iter()
-                .map(|m| plan.str(m.name).into())
-                .collect()),
+            slots: index(plan.slots.iter().map(|s| plan.str(s.name))),
+            derives: index(plan.derives.iter().map(|d| plan.str(d.name))),
+            resources: index(plan.resources.iter().map(|r| plan.str(r.name))),
+            mutations: index(plan.mutations.iter().map(|m| plan.str(m.name))),
+            format: plan.format.map(|slot| slot.0),
             str_slots: plan
                 .slots
                 .iter()
@@ -443,11 +430,16 @@ fn eval_ast_expr(arena: &mut DagArena, ctx: &AstCtx<'_>, expr: &Expr) -> Result<
             let f =
                 Stdlib::from_name(name).ok_or_else(|| format!("call `{name}` outside Stage 2"))?;
             let mut vs = eval_ast_list(arena, ctx, args)?;
-            // The compiled call carries the full arity (LLP 1088 D2).
-            for d in f.omitted(args.len()) {
-                vs.push(arena.mk(match *d {
+            for &d in f.omitted(args.len()) {
+                vs.push(arena.mk(match d {
                     exact_plan::StdlibDefault::Number(n) => DagNode::Number(n.to_bits()),
                     exact_plan::StdlibDefault::Str(s) => DagNode::Str(s.into()),
+                }));
+            }
+            if f.localized() {
+                vs.push(arena.mk(match ctx.px.format {
+                    Some(slot) => DagNode::Slot(slot),
+                    None => DagNode::Str(String::new()),
                 }));
             }
             Ok(arena.mk(DagNode::StdlibCall(f as u8, vs)))
