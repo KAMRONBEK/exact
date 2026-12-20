@@ -112,6 +112,14 @@ component App:
     assert_eq!(text(&mut first), "Inactive");
     assert_eq!(text(&mut second), "Key");
 
+    // A focus-only reader loses focus before stop and stays idle until start.
+    assert!(!first.set_window_visibility(false, true).unwrap());
+    assert_eq!(first.set_window_focus(true), Verdict::Accepted);
+    assert!(first.take_revision().unwrap().is_none());
+    assert!(first.set_window_visibility(true, false).unwrap());
+    take_and_ack(&mut first);
+    assert_eq!(text(&mut first), "Key");
+
     // A page without the field never subscribes, even with a live exactPage row.
     let unread = app(&SOURCE
         .replace("hasFocus: bool, ", "")

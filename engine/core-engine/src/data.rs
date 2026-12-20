@@ -295,12 +295,12 @@ where
         Ok(())
     }
 
+    fn window_sample(&self) -> Option<Page> {
+        self.host.facts.as_ref().and_then(|f| f.window_page)
+    }
+
     pub(super) fn window_page(&self) -> Page {
-        self.host
-            .facts
-            .as_ref()
-            .and_then(|f| f.window_page)
-            .unwrap_or_default()
+        self.window_sample().unwrap_or_default()
     }
 
     /// Focus alone cannot make a hidden window visible.
@@ -337,25 +337,30 @@ where
     }
 
     fn publish_window_page(&mut self, page: Page) -> Result<bool, ActionError> {
-        let current = self.window_page();
+        let previous = self.window_sample();
+        let current = previous.unwrap_or_default();
         if !DATA || current == page {
             return Ok(false);
         }
-        if let Some(session) = self.session.as_mut() {
-            if !session.set_window_page(page)? {
-                return Ok(false);
+        let changed = if let Some(session) = self.session.as_mut() {
+            let changed = session.set_window_page(page)?;
+            if changed {
+                self.view.status.changed(false);
             }
-            self.view.status.changed(false);
-        } else if !self.plan.resources.iter().any(|row| {
-            exact_core_plan::host_facts::reads_window(&self.plan, row, Some((current, page)))
-        }) {
-            return Ok(false);
+            changed
+        } else {
+            self.plan.resources.iter().any(|row| {
+                exact_core_plan::host_facts::reads_window(&self.plan, row, Some((current, page)))
+            })
+        };
+        // A focus-only reader still needs to reject focus between stop and start.
+        if changed || previous.is_some() {
+            self.host
+                .facts
+                .get_or_insert_with(Default::default)
+                .window_page = Some(page);
         }
-        self.host
-            .facts
-            .get_or_insert_with(Default::default)
-            .window_page = Some(page);
-        Ok(true)
+        Ok(changed)
     }
 
     /// A check has no arguments. All requests in a turn join the same transfer.
