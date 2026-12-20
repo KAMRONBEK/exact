@@ -279,7 +279,14 @@ fn eval_ast_stmts(
                 ctx.slot_vals = arena.merge_writes(c, &before, &then_w, &else_w);
             }
             Stmt::Command { name, args, .. } => {
-                let vs = eval_ast_list(arena, ctx, args)?;
+                // The positions the compiler emits, `none` where an option is absent.
+                let mut vs = Vec::new();
+                for arg in contract_lower::expr::command_args(name, args) {
+                    vs.push(match arg {
+                        Some(arg) => eval_ast_expr(arena, ctx, arg)?,
+                        None => arena.mk(DagNode::None),
+                    });
+                }
                 eff.push((pc, EffectObs::Command(name.clone(), vs)));
             }
             Stmt::Send {

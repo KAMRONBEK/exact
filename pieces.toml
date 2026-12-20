@@ -3448,6 +3448,9 @@ check = "cargo test -p exact-session-verify --test s4_protocol_validate_scene"
 seeded = "cargo test -p exact-session-verify --test s4_protocol_validate_scene d5a_"
 interface = "contract/validate/src/lib.rs"
 ceiling = 900
+grow = [
+  [2, "Compare a command's arguments in the positions the compiler emits (P11)."],
+]
 
 [[piece]]
 path = "android"

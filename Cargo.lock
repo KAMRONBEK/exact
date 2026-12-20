@@ -886,6 +886,8 @@ dependencies = [
 name = "contract-validate"
 version = "0.1.0"
 dependencies = [
+ "contract",
+ "contract-lower",
  "contract-syntax",
  "exact-plan",
 ]
