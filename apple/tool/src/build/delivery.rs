@@ -153,17 +153,11 @@ pub(super) fn write_bundle(
     ibc: Option<&[u8]>,
     exls: Option<&[u8]>,
 ) -> Result<()> {
-    match origin {
-        Some(origin) => record(
-            bundle,
-            canonical,
-            origin_product::RESOURCE,
-            &origin.envelope,
-            ibc,
-            None,
-        ),
-        None => record(bundle, canonical, "hello.plan", plan, ibc, exls),
-    }
+    let (name, plan, exls) = match origin {
+        Some(origin) => (origin_product::RESOURCE, origin.envelope.as_slice(), None),
+        None => ("hello.plan", plan, exls),
+    };
+    record(bundle, canonical, name, plan, ibc, exls)
 }
 
 pub fn record(
@@ -183,11 +177,10 @@ pub fn record(
         bytes: bytes.len() as u64,
     };
     let mut map = BTreeMap::from([(name, blob(plan))]);
-    if let Some(ibc) = ibc {
-        map.insert("app.ibc", blob(ibc));
-    }
-    if let Some(exls) = exls {
-        map.insert("launch.exls", blob(exls));
+    for (name, bytes) in [("app.ibc", ibc), ("launch.exls", exls)] {
+        if let Some(bytes) = bytes {
+            map.insert(name, blob(bytes));
+        }
     }
     let assets =
         serde_json::to_vec(&map).map_err(|e| format!("serialize delivery-assets.json: {e}"))?;
