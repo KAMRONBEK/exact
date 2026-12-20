@@ -57,12 +57,15 @@ pub fn preflight() -> Result<()> {
     sdk::Sdk::resolve(&workspace()?, true).map(|_| ())
 }
 
-/// Resolves what `android/hybrid/build.sh` and its APK verification run, before
-/// anything compiles: a build from source also compiles Rust for Android with
-/// the workspace's pinned toolchain (P13).
+/// Check the hybrid APK verifier's tools. A source build also needs the
+/// workspace's pinned Rust toolchain and Android target.
 pub fn hybrid_preflight(from_source: bool) -> Result<()> {
-    let workspace = from_source.then(workspace).transpose()?;
-    sdk::Sdk::for_verification(workspace.as_deref()).map(drop)
+    hybrid_sdk(from_source).map(drop)
+}
+
+fn hybrid_sdk(needs_rust: bool) -> Result<(sdk::Sdk, Option<std::path::PathBuf>)> {
+    let root = needs_rust.then(workspace).transpose()?;
+    Ok((sdk::Sdk::for_verification(root.as_deref())?, root))
 }
 
 pub use build::build;

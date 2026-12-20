@@ -69,8 +69,8 @@ fn current_target() -> Target {
     Target::parse(TARGET).unwrap_or(Target::MacArm64)
 }
 
-/// Android readiness is the Android builder's own resolver, so setup, a plan
-/// and a build refuse the same missing prerequisite with its fix (P11, P13).
+/// Keep the platform refusal distinct from a missing build tool. Installed
+/// Android builders supply prebuilt libraries and need no local Rust toolchain.
 fn plan_host(platform: ReleasePlatform) -> exact_toolchain_api::Result<HostBuildMode> {
     let mode = plan_host_target(current_target(), platform, detect_host_env(platform))?;
     #[cfg(unix)]
