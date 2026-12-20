@@ -334,13 +334,18 @@ extension SessionView {
           return
         }
         let target = pressTarget(n.node, n.generation, in: snapshot)
-        guard let shown = snapshot.shown(target) else { return }
+        #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
+          guard let shown = snapshot.shown(target) else { return }
+          let captured = shown.target
+        #else
+          let shown: CapturedPress? = nil
+          let captured = target
+        #endif
         heldDialogPresses.append { [weak self, weak control] in
           guard let self, let control, control.window != nil else { return }
           if let front = self.dialogues.owner(), front !== self.dialogues.hostController() {
             guard let view = front.viewIfLoaded, control.isDescendant(of: view) else { return }
           }
-          let captured = shown.target
           let node = self.snapshot.flatMap { snapshot -> UInt32? in
             guard let node = snapshot.node(captured.node), node.generation == captured.generation,
               !snapshot.inert(node.node), node.flags & SceneFlag.disabled == 0

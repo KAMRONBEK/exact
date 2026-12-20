@@ -56,7 +56,12 @@ pub(crate) fn row(plan: &Plan, page: &exact_plan::ResourcePagesRow) -> Checked<S
     let app = crate::app_data::esm::resource(plan, row);
     let (request, origin, selected) = if app {
         let args = crate::app_data::esm::arguments(plan, row)?;
-        (format!("({{pageArgs:[{args}]}})"), "", "v".into())
+        let generation = pick(crate::admission::auth::declared(plan), "gen:accountGen,");
+        (
+            format!("({{{generation}pageArgs:[{args}]}})"),
+            "",
+            "v".into(),
+        )
     } else {
         let source = fetch_index(plan, name).ok_or("paginated resource needs a declared source")?;
         let fetch = &plan.fetches[source];
@@ -93,7 +98,7 @@ pub(super) fn members(gates: &mut String, app_families: bool) -> Checked<()> {
     }
 }
 
-pub(super) fn wire(mut runtime: String, keyed: bool, app: bool) -> Checked<String> {
+pub(super) fn wire(mut runtime: String, keyed: bool, app: bool, account: bool) -> Checked<String> {
     if keyed {
         runtime.patch("if(!f.entries)return;",
             concat!(
@@ -135,12 +140,15 @@ pub(super) fn wire(mut runtime: String, keyed: bool, app: bool) -> Checked<Strin
         scalar,
         &format!("if(row.pageLimit)pageAnswer(row,entry,answer);else{{{scalar}}}"),
     )?;
+    let mut helpers = page_helpers(app);
     if app {
+        let login = pick(account, "entry.request.gen===accountGen&&");
+        helpers.patch("/*page.login*/", login)?;
         let launch = "for(const entry of wanted)if(!entry.capability){";
         let send = "if(entry.request.pageArgs)continue;";
         runtime.patch(launch, &format!("{launch}{send}"))?;
     }
-    runtime.push_str(&page_helpers(app));
+    runtime.push_str(&helpers);
     Ok(runtime)
 }
 

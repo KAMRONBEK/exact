@@ -107,6 +107,27 @@ or `prefer permission.notifications denied`. The permission belongs to
 one test. The denied case reports `PermissionDenied` and the test never
 shows a system prompt.
 
+### Test an account collection
+
+For an app with `partition account keep-sealed`, set the account before
+the first data reply. This example uses the release Notes app.
+
+```contract-test
+test "Show the signed-in controls":
+  at "/"
+  answer call "exactAccount" with { "state": "signed-in", "subject": "fixture", "error": "" }
+  expect tree has "sign-out"
+  expect tree missing "sign-in"
+```
+
+The same test runs in `exact test` and hostless `exact verify`. Each case
+has one isolated partition. Reloading in the case keeps its rows. Use
+separate cases for different identities. The fixture controls the
+account answer only. It does not contact a provider, switch stores or
+supply a bearer token. Use `answer fetch` for API data. Without an
+override, `exactAccount` returns signed out, `exactSignIn` returns
+cancelled and `exactSignOut` succeeds.
+
 ## Set up a test server
 
 Run a disposable test server on loopback. Set `EXACT_TEST_SERVER` to its
@@ -271,7 +292,7 @@ Each claim is `held`, `false` or `unknown`. The verdict is `verified (hostless)`
 
 The walk stops at 6 inputs after an open and 400 states. Change those bounds with `--depth` and `--states`. A long walk can return a handle at once (`--handle`); take its receipt with `exact wait`.
 
-The walk has no host. It withholds HTTP replies in its main run, holds time still unless the app declares timers (when it may advance to the next timer deadline), and measures text in a monospace font. Apps that declare an origin collection are refused by `exact verify` (run their tests with `exact test` instead). Run the app on a host to check what it looks like.
+The walk has no host. It withholds HTTP replies in its main run, holds time still unless the app declares timers (when it may advance to the next timer deadline), and measures text in a monospace font. For an origin collection, each hostless replay starts a fresh writer in a temporary directory. The walk begins signed out and treats sign-in as cancelled. Run the app on a host to check what it looks like.
 
 ## State properties
 

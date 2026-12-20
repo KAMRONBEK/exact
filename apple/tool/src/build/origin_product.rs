@@ -188,6 +188,8 @@ pub(super) fn product_archive(
                 paged: selected.paged_code,
                 images: origin.account_images,
                 sources: origin.account_sources,
+                clipboard: origin.account_clipboard,
+                gestures: origin.account_gestures,
             }),
             development,
         ),

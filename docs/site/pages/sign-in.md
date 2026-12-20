@@ -5,7 +5,7 @@ An app can sign a person in to its own service and send that person's access tok
 The sign-in flow depends on the host.
 
 - **iOS** signs in with OAuth 2.0 and PKCE, in an app that keeps its records per account (see [Keep records per account](#keep-records-per-account)). The host stores the tokens in the Keychain.
-- **The web** signs in through a cookie session that the account server keeps. The page never sees a token (see [Sign in on the web](#sign-in-on-the-web)).
+- **The web** can use a public OAuth client on a static site or a server-managed cookie session. The page never sees a token (see [Sign in on the web](#sign-in-on-the-web)).
 - **Linux** supports a local provider for testing with an account-partitioned collection. Use `http://127.0.0.1:<port>` as the issuer, `/oauth/authorize` and `/oauth/token` on that issuer as the endpoints and `<app.id>:/oauth` as the callback. The only API request allowed is `GET <issuer>/api/me` with `Authorization: Bearer {secret:<auth.secret>}`.
 - **macOS** can build a [single-window account app](#try-sign-in-on-macos). The AppKit flow is **unverified for distribution**.
 - **Android** refuses an app that reads the account.
@@ -43,7 +43,7 @@ The `auth` block requires all the keys shown above and refuses unknown keys.
 | `callback` | The redirect URI registered with the provider: a private scheme in reverse-DNS form, such as `com.example.books:/oauth` or `com.example.books://oauth`. Its query cannot name `code`, `state`, `iss`, `error`, `error_description` or `error_uri`. |
 | `secret` | The name that requests use for the access token, such as `auth.access_token`: 1 to 64 lowercase letters, digits, `.`, `_` or `-`, without a leading `.`. |
 
-On iOS and macOS, add these optional fields inside `auth` when your provider uses them.
+On iOS, macOS and the web with a public client, add these fields as needed inside `auth` when your provider uses them.
 
 ```json
 {
@@ -162,7 +162,7 @@ The token endpoint answers with JSON of at most 32 KiB, with these fields:
 
 With `userInfoEndpoint`, a standard bearer response is enough. After both sign-in and refresh the host sends a GET to the configured endpoint with the new bearer token. It requires HTTP 200 and a JSON object of at most 32 KiB containing a nonempty string `sub`. The host refuses redirects. The subject must agree with any subject in the token response and stay the same on refresh.
 
-The host pairs that subject with `auth.issuer`. Any [authorization response issuer](https://www.rfc-editor.org/rfc/rfc9207) in the callback, token response issuer or UserInfo `iss` must match. The host ignores `id_token`. Without UserInfo, include both identity fields in the token response.
+The host pairs that subject with `auth.issuer`. Any [authorization response issuer](https://www.rfc-editor.org/rfc/rfc9207) in the callback, token response issuer or UserInfo `iss` must match. The host ignores `id_token`. If you see `invalid_userinfo`, check that the endpoint accepts the access token issued for this resource and returns the same subject on refresh. Without UserInfo, include both identity fields in the token response.
 
 ## Keep records per account
 
@@ -228,7 +228,14 @@ offline data in the account collection. Use the declared request header
 for credentials. TypeScript receives only the arguments you pass it.
 Include both `origin.plan` and `app.ibc` when signing a release.
 
-This host also excludes gestures, drag handles, reorder lists, vector drawings (`svg`), alerts, dialogs, back guards, `copyText`, `orientationlock`, wake lock, list placement, share commands and `-exact-control-size`. Run `exact check ios app.contract` to find unsupported features.
+The standalone iOS account host supports SVG, alerts, dialogs, gestures,
+drag handles, reorder lists and `share`. For `copyText`, declare
+`@exact/clipboard` in `packages` and `clipboard.write` in `grants`.
+For a sign-out confirmation, call `showModal("confirm")` from the first
+button. Call `exactSignOut()` only in the dialog's confirmation action.
+
+Back guards, `orientationlock`, wake lock, list placement and
+`-exact-control-size` remain unavailable. Run `exact check ios app.contract` to find unsupported features.
 
 ## Try sign-in on macOS
 
@@ -249,7 +256,49 @@ We tested Notes against the loopback provider with stand-ins for the system shee
 
 ## Sign in on the web
 
-On the web, the account server signs the person in and keeps the tokens, and the browser holds only an `HttpOnly` session cookie. Add a `web` entry to the `auth` block, beside the keys above:
+Use the same `exactAccount()`, `exactSignIn()` and `exactSignOut()` operations on a single page or a routed site. Choose one of these two entries for `auth.web`.
+
+### Sign in from a static site
+
+Register a public browser client with the provider. For a site at
+`https://app.example.org`, register the exact redirect URI
+`https://app.example.org/exact-oauth.html`. Keep the native callback and
+the provider settings in `auth`. Set `auth.userInfoEndpoint` and add this
+`web` entry beside it.
+
+```json
+"web": {
+  "kind": "oauth2-pkce",
+  "clientId": "books-browser",
+  "origin": "https://api.example.org"
+}
+```
+
+Set `origin` to the API origin that should receive the bearer token.
+Use absolute URLs there for private Contract sources. Omit the
+`Authorization` header. The worker adds it for signed-in requests.
+Keep the client public. Never put a client secret in the site.
+
+- The provider must accept authorization code grants with S256 PKCE from
+  this browser client. Allow the site's origin through CORS at the token,
+  UserInfo and API endpoints, including preflights for `Authorization`.
+  UserInfo must accept **the API's access token** and return its owner's
+  `sub`. If a resource-specific token fails there, check its audience
+  and scopes with the provider.
+- Publish at the origin root over HTTPS. Serve `/exact-oauth-worker.js`
+  as JavaScript and `/exact-oauth.html` as its own document. Preserve
+  the callback query and exclude it from logs. Start sign-in on a press.
+  Allow popups and keep the popup in the same browsing context group.
+- A dedicated worker holds the access token in memory for that document.
+  Moving between routes in the same document keeps the login. A reload,
+  a new tab or an expired token needs a fresh sign-in. Sign-out clears
+  this tab. The provider can still have a browser session. For a login
+  that survives reloads, use a cookie session.
+
+### Use an account server
+
+The account server keeps the tokens and the browser holds only an
+`HttpOnly` session cookie. Add this `web` entry to the `auth` block.
 
 ```json
 "web": {

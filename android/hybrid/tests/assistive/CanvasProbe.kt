@@ -113,6 +113,7 @@ class CanvasProbe : Instrumentation() {
             var fields: Result<Unit>? = null
             runOnMainSync {
                 fields = runCatching {
+                    checkBoxClips(targetContext)
                     checkDefaultSheetDrag(targetContext)
                     checkFieldScrolling(targetContext)
                     checkFieldScrolling(targetContext, sheet = true)
@@ -185,6 +186,72 @@ class CanvasProbe : Instrumentation() {
         }
         return null
     }
+}
+
+private fun checkBoxClips(context: Context) {
+    val density = context.resources.displayMetrics.density
+    fun px(dp: Int) = (dp * density).roundToInt()
+    val scene = SceneState()
+    scene.roots = intArrayOf(1, 3, 5)
+    fun box(boxId: Int, left: Float) = SceneNode(boxId).apply {
+        x = left
+        width = 64f
+        height = 64f
+        radiusTL = 32f
+        radiusTR = 32f
+        radiusBR = 32f
+        radiusBL = 32f
+        clipEnabled = true
+        clipW = width
+        clipH = height
+        children = intArrayOf(boxId + 1)
+        scene.nodes[boxId] = this
+        scene.nodes[boxId + 1] = SceneNode(boxId + 1).apply {
+            parentId = boxId
+            width = 64f
+            height = 64f
+            bgColor = Color.BLUE
+        }
+    }
+    box(1, 0f)
+    box(3, 64f).clipEnabled = false
+    box(5, 128f).apply {
+        radiusTL = 128f
+        radiusTR = 0f
+        radiusBR = 0f
+        radiusBL = 128f
+        borderLeft = 16f
+        borderTop = 8f
+        clipX = borderLeft
+        clipY = borderTop
+        clipW = width - clipX
+        clipH = height - clipY
+    }
+    val view = ExactCanvasView(
+        context, scene, TextMeasurer(density),
+        ImageStore(context, context.assets, HttpTransport({ error("no requests") }, false), { it }, {}),
+        ExactVectorRenderer(context.assets), ExactThemeState(),
+        onPress = { _, _, _ -> }, onScrollReport = { _, _ -> },
+        onGestureCommit = { _, _, _, _, _ -> }, onLocalScroll = {},
+    )
+    val pixels = Bitmap.createBitmap(px(192), px(64), Bitmap.Config.ARGB_8888)
+    view.layout(0, 0, pixels.width, pixels.height)
+    view.draw(Canvas(pixels))
+    fun expect(x: Int, y: Int, color: Int) {
+        val actual = pixels.getPixel(px(x), px(y))
+        check(actual == color) { "At ($x, $y) expected $color, got $actual" }
+    }
+    expect(32, 32, Color.BLUE)
+    expect(96, 32, Color.BLUE)
+    for (x in listOf(2, 62)) for (y in listOf(2, 62)) {
+        expect(x, y, Color.TRANSPARENT)
+        expect(64 + x, y, Color.BLUE)
+    }
+    // Both left corners fit at 32 dp. The top-left inner arc has radii (16, 24).
+    expect(128 + 18, 10, Color.TRANSPARENT)
+    expect(128 + 22, 16, Color.BLUE)
+    expect(128 + 2, 32, Color.TRANSPARENT)
+    expect(128 + 62, 10, Color.BLUE)
 }
 
 internal fun checkDefaultSheetDrag(context: Context) {

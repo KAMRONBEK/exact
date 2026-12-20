@@ -8,7 +8,7 @@ pub(crate) fn select(
     standalone: bool,
 ) -> std::result::Result<bool, String> {
     let selected = exact_apple_stamp::clipboard_writer(plan, manifest)?;
-    if selected && !standalone {
+    if selected && !standalone && plan.account_call().is_none() {
         return Err(
             "copyText requires a standalone UIKit product with the clipboard writer linked".into(),
         );

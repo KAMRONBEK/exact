@@ -150,7 +150,15 @@ pub(crate) struct ClassifiedCompiled {
 }
 
 pub fn classify(req: &ClassifyRequest<'_>) -> Result<PlanClassification, StampError> {
-    Ok(classify_and_compile(req)?.classification)
+    classify_with_manifest(req).map(|(classification, _)| classification)
+}
+
+/// Let the source builder check native inputs against the same manifest as the stamp plan.
+pub fn classify_with_manifest(
+    req: &ClassifyRequest<'_>,
+) -> Result<(PlanClassification, contract::Manifest), StampError> {
+    let compiled = classify_and_compile(req)?;
+    Ok((compiled.classification, compiled.manifest))
 }
 
 pub(crate) fn classify_and_compile(

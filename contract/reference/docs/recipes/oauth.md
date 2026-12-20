@@ -20,7 +20,7 @@ For an app that signs in to its own service, use the
   On iOS that same app can use images and functions exported by `app.ts`.
   Build a standalone app with the account partition. Each login has a
   separate TypeScript runtime. macOS distribution remains unverified.
-- **Web** uses a cookie session through `auth.web` on both single pages and routed sites.
+- **Web** can use [browser PKCE](../../../../docs/site/pages/sign-in.md#sign-in-from-a-static-site) with `auth.web.kind="oauth2-pkce"` for a login that lasts one document. For a cookie session, choose `cookie-session`.
   A static site can set [`auth.web.origin`](../../../../docs/site/pages/sign-in.md#sign-in-on-the-web)
   to its account server and enable credentialed CORS for the site.
   For a popup that returns a callback URL, the web also supports

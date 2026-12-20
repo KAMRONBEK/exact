@@ -1,7 +1,7 @@
 use super::*;
 use crate::{child::Journal, replay, urls::Projection, Options};
 use exact_core_engine::{Compiled, CoreEngine};
-use exact_engine_api::Reply;
+use exact_engine_api::{Engine, Reply};
 use std::time::Instant;
 
 fn failure_law(seed: Option<Seed>) -> Result<(), String> {
@@ -355,7 +355,7 @@ component Badge:
     engine.open("/").unwrap();
     let schema = crate::key::Schema::of(plan);
     let work = engine.take_work().pop().unwrap();
-    assert!(!crate::failure_view::failure_read(&mut engine, target, schema).unwrap());
+    assert!(!crate::failure_view::failure_read(&engine, target, schema).unwrap());
     assert_eq!(
         engine.deliver(
             &work.capability,
@@ -366,7 +366,7 @@ component Badge:
         ),
         exact_engine_api::Verdict::Accepted
     );
-    assert!(crate::failure_view::failure_read(&mut engine, target, schema).unwrap());
+    assert!(crate::failure_view::failure_read(&engine, target, schema).unwrap());
     assert_eq!(crate::failure_view::witness(plan, target).as_deref(), Some("failure"));
 }
 
@@ -413,7 +413,7 @@ component Badge:
         engine.open("/").unwrap();
         let schema = crate::key::Schema::of(plan);
         let work = engine.take_work().pop().unwrap();
-        assert!(!crate::failure_view::failure_read(&mut engine, target, schema).unwrap());
+        assert!(!crate::failure_view::failure_read(&engine, target, schema).unwrap());
         assert_eq!(
             engine.deliver(
                 &work.capability,
@@ -424,7 +424,7 @@ component Badge:
             ),
             exact_engine_api::Verdict::Accepted
         );
-        assert!(crate::failure_view::failure_read(&mut engine, target, schema).unwrap());
+        assert!(crate::failure_view::failure_read(&engine, target, schema).unwrap());
         assert_eq!(
             crate::failure_view::witness(plan, target).as_deref(),
             Some("failure"),
@@ -575,18 +575,36 @@ component App:
 }
 
 #[test]
-fn verify_refuses_an_origin_collection_app_naming_the_tests_that_reach_its_writer() {
-    let dir = replay::Dir(replay::fresh().unwrap());
-    let fixture =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/origin-notes");
-    for name in ["app.contract", "app.json"] {
-        std::fs::copy(fixture.join(name), dir.0.join(name)).unwrap();
+fn verify_walks_isolated_origin_and_account_collections() {
+    for (fixture, test) in [
+        (
+            "../tests/fixtures/origin-notes",
+            "test \"notes\":\n  at \"/\"\n  expect tree has \"add\"\n",
+        ),
+        (
+            "../../apps/notes/release",
+            r#"test "signed in":
+  at "/"
+  answer call "exactAccount" with { "state": "signed-in", "subject": "fixture", "error": "" }
+  expect tree has "sign-out"
+"#,
+        ),
+    ] {
+        let dir = replay::Dir(replay::fresh().unwrap());
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture);
+        for name in ["app.contract", "app.json"] {
+            std::fs::copy(fixture.join(name), dir.0.join(name)).unwrap();
+        }
+        std::fs::write(dir.0.join("app.test.contract"), test).unwrap();
+        let receipt = crate::verify(
+            &dir.0,
+            &Options { depth: 1, ..Options::default() },
+            exact_session::built_carrier(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(receipt.properties()[0].verdict(), "held", "{receipt:?}");
+        assert!(receipt.world().iter().any(|line| line.contains("isolated")));
+        assert!(!dir.0.join(".exact/data").exists());
     }
-    let refused = crate::verify(&dir.0, &Options::default(), exact_session::built_carrier(), None);
-    let Err(crate::Refusal::NoApp(message)) = refused else {
-        panic!("an origin collection app is refused before the walk");
-    };
-    assert!(message.contains("lower-collection-port"), "{message}");
-    assert!(message.contains("exact test"), "{message}");
-    assert!(!dir.0.join(".exact/data").exists());
 }

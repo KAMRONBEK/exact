@@ -237,7 +237,7 @@ impl super::SwiftHooks {
         if self.window_host {
             sources.push(root.join("apple/swift/Navigation.swift"));
             sources.push(root.join("apple/swift/ModalPresent.swift"));
-            sources.push(root.join("apple/swift/WindowHost.swift"));
+            sources.swift(!self.account_view, "swift/WindowHost");
             sources.swift(self.route_split, "swift/SplitHost");
         }
         sources.swift(
@@ -284,6 +284,8 @@ impl super::SwiftHooks {
 /// Emit `SessionView` extension methods for `WindowHost`, `SplitHost`, and `ExactApp` session
 /// creation (compiling to `@inline(__always)` zero-cost stubs when unselected, `P9`).
 pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
+    // An account scene lives for one mount. Never export its navigation to another login.
+    let activity = hooks.window_host && !hooks.account_view;
     if hooks.window_host {
         let cases: Vec<String> = hooks
             .route_detents
@@ -310,19 +312,21 @@ pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
             }
             out.push_str("    default: return nil\n    }\n  }\n");
         }
-        out.push_str("  private func ensureWindowHost() -> WindowHost { if let h = windowHost as? WindowHost { return h }; let h = WindowHost(); windowHost = h; return h }\n");
+        if activity {
+            out.push_str("  private func ensureWindowHost() -> WindowHost { if let h = windowHost as? WindowHost { return h }; let h = WindowHost(); windowHost = h; return h }\n");
+        }
     } else {
         out.push_str("  @inline(__always) func declaredRouteDetents(_ route: UInt32, visit: UInt64) -> [UISheetPresentationController.Detent]? { nil }\n");
     }
     methods! { out;
-        hooks.window_host, "publishWindowActivity()" => "ensureWindowHost().publishActivity(self)";
-        hooks.window_host, "drainWindowIntents()" => "ensureWindowHost().drainIntents(self)";
-        hooks.window_host, "syncWindowAuthFence()" => "ensureWindowHost().syncAuthFence(self)";
-        hooks.window_host, "exportWindowRestorationActivity() -> NSUserActivity?" =>
+        activity, "publishWindowActivity()" => "ensureWindowHost().publishActivity(self)";
+        activity, "drainWindowIntents()" => "ensureWindowHost().drainIntents(self)";
+        activity, "syncWindowAuthFence()" => "ensureWindowHost().syncAuthFence(self)";
+        activity, "exportWindowRestorationActivity() -> NSUserActivity?" =>
             "ensureWindowHost().exportRestorationActivity(self)", "nil";
-        hooks.window_host, "restoreWindowActivity(_ activity: NSUserActivity) -> Bool" =>
+        activity, "restoreWindowActivity(_ activity: NSUserActivity) -> Bool" =>
             "ensureWindowHost().restoreActivity(self, activity)", "false";
-        hooks.window_host, "isWindowAtURL(_ url: String) -> Bool" => "ensureWindowHost().committedWebpageURL == url", "false";
+        activity, "isWindowAtURL(_ url: String) -> Bool" => "ensureWindowHost().committedWebpageURL == url", "false";
     }
     let split = hooks.window_host && hooks.route_split;
     if split {

@@ -209,7 +209,7 @@ impl CapturedInputs {
 
 #[derive(Clone, Copy)]
 pub(super) struct DialogEntries {
-    prefix: &'static str,
+    pub(super) prefix: &'static str,
     pub commands: bool,
     pub guards: bool,
     resident: bool,

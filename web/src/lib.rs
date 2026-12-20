@@ -1039,9 +1039,6 @@ fn prepare_inner(
         };
         route_documents::project(&shared, &plan, census, &routes, alone, &mut out)?;
     }
-    if let Some((path, script)) = census.inspector.take().and_then(|i| i.asset) {
-        out.files.insert(path, script);
-    }
     OpenStage::Assemble.report(options, census)?;
     let route_documents::Out {
         mut files,
@@ -1099,6 +1096,12 @@ fn prepare_inner(
             bytes.reserve_exact(output::DOCUMENT_END.len());
             bytes.extend_from_slice(output::DOCUMENT_END.as_bytes());
         }
+    }
+    if admission::auth::declared(&plan)
+        && census.web_auth.as_ref().is_some_and(|a| a.pkce.is_some())
+    {
+        admission::auth::publish_client(&mut files)
+            .map_err(|why| refusal(INPUT, why, "Move the colliding route or asset"))?;
     }
     let static_route_reasons = native_route::settle_reasons(
         &plan,

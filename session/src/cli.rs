@@ -547,7 +547,8 @@ pub fn open(request: &Request) -> Outcome {
     if request.flag("handle") && request.host.is_none() {
         return conflicting("--handle needs a named host, such as web or ios");
     }
-    let connected = app(request).and_then(|app| start(&app, request.host));
+    let deferred = request.host.is_some_and(crate::is_web).then_some("web");
+    let connected = app(request).and_then(|app| start(&app, deferred));
     acted(request, connected, |client| {
         let url = target(request).to_string();
         if let Some(host) = request.host {
@@ -571,7 +572,7 @@ pub fn open(request: &Request) -> Outcome {
 
 /// Attach to the app's session, or start this executable in session mode.
 /// It prints one line once it answers.
-fn start(app: &Path, host: Option<&str>) -> Result<Client, Diagnostic> {
+fn start(app: &Path, deferred: Option<&str>) -> Result<Client, Diagnostic> {
     let dir = crate::default_dir(app).map_err(|e| internal(&e.to_string()))?;
     if let Ok(client) = Client::connect(&dir) {
         return Ok(client);
@@ -579,9 +580,7 @@ fn start(app: &Path, host: Option<&str>) -> Result<Client, Diagnostic> {
     let exe = std::env::current_exe().map_err(|e| internal(&e.to_string()))?;
     let mut command = Command::new(&exe);
     command.arg("--session").args([app, &dir]);
-    if host.is_some_and(crate::is_web) {
-        command.arg("web");
-    }
+    command.args(deferred);
     command.stderr(Stdio::null());
     let child = command.stdout(Stdio::piped()).spawn();
     let mut child = child.map_err(|e| internal(&format!("{}: {e}", exe.display())))?;
@@ -1305,7 +1304,7 @@ const VERIFY_WAIT_MS: u64 = 5_000;
 /// (LLP 1172.025 A8), attaching or starting it; a walk that outlasts a short wait, or one
 /// asked with `--handle`, answers with its handle, and `exact wait` takes the receipt.
 pub fn verify(request: &Request) -> Outcome {
-    let connected = app(request).and_then(|app| start(&app, None));
+    let connected = app(request).and_then(|app| start(&app, Some("verify")));
     acted(request, connected, |client| {
         let op = Op::StartVerify(api::VerifyRequest {
             depth: request.integer("depth").map(|d| d as u32),

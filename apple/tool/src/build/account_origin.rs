@@ -66,18 +66,21 @@ pub(super) fn record(
 
 /// What of `plan` the account archive does not carry yet: each entry the session view would
 /// call from another archive, by what the author wrote.
-pub(super) fn unsupported(plan: &exact_plan::Plan) -> Vec<&'static str> {
+fn unsupported(plan: &exact_plan::Plan, ios: bool) -> Vec<&'static str> {
     use crate::selection;
     use exact_plan::EventKind;
     let gestures =
         swift_hooks::needs_gesture_bridge(plan) || swift_hooks::plan_uses_gesture_commits(plan);
-    let dialogs = selection::alerts(plan)
-        || exact_core_plan::dialog_commands_required(plan)
+    let dialogs = (!ios
+        && (selection::alerts(plan) || exact_core_plan::dialog_commands_required(plan)))
         || exact_core_plan::back_guards_required(plan);
     let hover = plan.handlers.iter().any(|h| h.event == EventKind::Hover);
     [
-        (gestures, "gestures, drag handles or reorder lists"),
-        (selection::native(plan, "Svg"), "vector drawings (`svg`)"),
+        (!ios && gestures, "gestures, drag handles or reorder lists"),
+        (
+            !ios && selection::native(plan, "Svg"),
+            "vector drawings (`svg`)",
+        ),
         (dialogs, "alerts, dialogs or back guards"),
         (
             selection::geometry_scroll(plan),
@@ -142,6 +145,14 @@ let setAppScrollInteractive = exact_account_view_scroll_interactive
 
 /// Both hosts refuse unsupported features at the account declaration before selecting an archive.
 pub fn select(dir: &Path, plan: &CollectionPlan) -> std::result::Result<Option<Account>, String> {
+    select_for(dir, plan, false)
+}
+
+pub(super) fn select_for(
+    dir: &Path,
+    plan: &CollectionPlan,
+    ios: bool,
+) -> std::result::Result<Option<Account>, String> {
     let name = &plan.declaration().name;
     if plan.account_partition().is_none() {
         return Ok(None);
@@ -152,7 +163,7 @@ pub fn select(dir: &Path, plan: &CollectionPlan) -> std::result::Result<Option<A
     let auth = manifest.auth()?.ok_or_else(|| format!(
         "{partition}, but app.json has no `auth` block. Add an `oauth2-pkce` `auth` block or remove the account partition."
     ))?;
-    let unsupported = unsupported(plan.plan());
+    let unsupported = unsupported(plan.plan(), ios);
     if !unsupported.is_empty() {
         return Err(format!(
             "{partition}, but the app uses {}, which the Apple account product does not carry yet. Remove it from the app, or remove the account partition.",
@@ -202,6 +213,10 @@ pub(super) fn startup(
 ) {
     *header += "#include \"Origin.h\"\n";
     *header += C_HEADER;
+    *header += "bool exact_account_view_back(void *);\n\
+        bool exact_account_view_dismiss_modal(void *, uint64_t, uint32_t);\n\
+        int32_t exact_account_view_set_modal_bounds(void *, uint32_t, float, float);\n\
+        const uint8_t *exact_account_view_url(void *, size_t *);\n";
     let mut registry = false;
     *swift = swift
         .lines()
@@ -221,6 +236,10 @@ pub(super) fn startup(
     *swift += r#"@inline(__always) func appSceneDelegate(_: SceneDelegate.Type) -> AnyClass {
   AccountOriginStartup.self
 }
+let exact_session_back = exact_account_view_back
+let exact_session_dismiss_modal = exact_account_view_dismiss_modal
+let exact_session_set_modal_bounds = exact_account_view_set_modal_bounds
+let exact_session_url = exact_account_view_url
 @inline(__always) func defersAppSession(_: SessionView.Type) -> Bool { true }
 "#;
     *swift += &hooks(record);

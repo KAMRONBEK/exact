@@ -141,6 +141,23 @@ for name in ["escape", "../bad", ".hidden", "bad\\x", "/tmp/test", "", "a\n"] {
 }
 let names = try files.locked {try $0.list()}
 precondition(names == ["photo.jpg", "queue"])
+let migrated = AppFiles(root: root.deletingLastPathComponent().appendingPathComponent("new"))
+let missing = try? migrated.importIfAbsent(from: root, keys: ["queue", "missing"])
+precondition(missing == nil && !FileManager.default.fileExists(atPath: migrated.root.path))
+let link = try? migrated.importIfAbsent(from: root, keys: ["escape"])
+precondition(link == nil)
+let first = try migrated.importIfAbsent(from: root, keys: ["queue", "photo.jpg"])
+precondition(first)
+try migrated.locked {
+    let copy = try $0.read("photo.jpg")
+    precondition(copy == data)
+    try $0.write("queue", data, append: false)
+}
+let repeated = try migrated.importIfAbsent(from: root, keys: ["queue", "photo.jpg"])
+precondition(!repeated)
+let kept = try migrated.read("queue")
+let original = try files.read("queue")
+precondition(kept == data && original == log)
 let removed = try files.locked { try $0.remove("photo.jpg") }
 precondition(removed)
 let again = try files.locked { try $0.remove("photo.jpg") }

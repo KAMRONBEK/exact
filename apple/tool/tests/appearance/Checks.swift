@@ -1,5 +1,12 @@
 import UIKit
 
+#if SNAP
+  private final class NarrowRail: SnapScroll {
+    var coasting = false
+    override var isDecelerating: Bool { coasting }
+  }
+#endif
+
 final class ReferenceSnap: NSObject, UIScrollViewDelegate {
   var mode = 0
   func scrollViewWillEndDragging(
@@ -216,6 +223,9 @@ final class AppearanceChecks {
           check(
             page.x == expected && pages.snapDragOrigin == nil,
             "page at \(page.x) expected \(expected)")
+          if stage == 0 {
+            checkNarrowRail(host, pages, reverse: reverse)
+          }
         }
       } else {
         check(false, "pager missing")
@@ -276,6 +286,30 @@ final class AppearanceChecks {
       finish()
     }
   }
+  #if SNAP
+    private func checkNarrowRail(_ host: SessionView, _ pages: UIScrollView, reverse: Bool) {
+      // Use the same five 100-point cards in a port wide enough to disable native paging.
+      let rail = NarrowRail(frame: CGRect(x: 0, y: 0, width: 200, height: 40))
+      rail.tag = pages.tag
+      rail.contentSize = pages.contentSize
+      func x(_ offset: CGFloat) -> CGFloat { reverse ? 300 - offset : offset }
+      func flick(_ start: CGFloat, interrupting: Bool = false) -> CGFloat {
+        rail.contentOffset.x = x(start)
+        rail.coasting = interrupting
+        MainActor.assumeIsolated { beginSnapDrag(host, rail) }
+        rail.contentOffset.x = x(start + 20)
+        var target = CGPoint(x: x(300), y: 0)
+        host.scrollViewWillEndDragging(
+          rail, withVelocity: CGPoint(x: reverse ? -1 : 1, y: 0), targetContentOffset: &target)
+        return target.x
+      }
+      check(flick(0) == x(100), "first narrow stop")
+      check(flick(60) == x(100), "a fresh drag starts at the current offset")
+      check(flick(90, interrupting: true) == x(200), "interrupted flick advances past \(x(100))")
+      check(flick(200) == x(300), "a drag at the stop advances once")
+    }
+  #endif
+
   func checkGroupedLines(_ host: SessionView, _ snapshot: Snapshot) {
     let labels = host.views.values.compactMap { $0 as? UILabel }
     guard let label = labels.first(where: { $0.text == "Atlas" }),

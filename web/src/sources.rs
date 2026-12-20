@@ -271,12 +271,18 @@ fn spent(
     } else {
         "scan(true);schedule();"
     };
+    // Only the turn restores the enclosing turn's jobs. The account fence
+    // calls release() without a snapshot.
+    let jobs = pick(
+        crate::app_data::esm::enabled(plan),
+        "$appPending=saved?.jobs??[];",
+    );
     // Replaying the failure through the ordinary turn also releases the
     // queued writes and timers it makes ready. A read never needs a scan.
     let release = if !recovery || reuse {
-        format!("{scan}{clock}release();verdict='Accepted';")
+        format!("{scan}{clock}release();{jobs}verdict='Accepted';")
     } else {
-        format!("if(!retry){{{scan}{clock}release();}}verdict='Accepted';")
+        format!("if(!retry){{{scan}{clock}release();{jobs}}}verdict='Accepted';")
     };
     let preserve_refresh =
         recovery && reuse && plan.mutations.iter().any(|m| !m.refreshes.is_empty());
@@ -546,11 +552,14 @@ pub(crate) fn wire(
         if app_families {
             let request =
                 "row.active=enabled?{resource:index,request:f.request(args),forced:force}:null;";
-            let launch = "row.seq=++$appSeq;if(enabled)$appPending.push([index,row.seq,f.source,args,null]);";
+            let id = crate::app_data::esm::request_id(plan);
+            let launch = format!(
+                "row.seq={id};if(enabled)$appPending.push([index,row.seq,f.source,args,null]);"
+            );
             let dispatch = if plan.resource_pages.is_empty() {
                 format!("if(f.appMember){{{launch}}}else{{{request}}}")
             } else {
-                launch.to_owned()
+                launch
             };
             gates.patch(request, &dispatch)?;
         }
@@ -588,7 +597,12 @@ pub(crate) fn wire(
     if !plan.resource_pages.is_empty() {
         let app = crate::app_data::esm::page_calls(plan);
         crate::expr::Helper::Equal.require(plan);
-        runtime = pages::wire(runtime, keyed(plan), app)?;
+        runtime = pages::wire(
+            runtime,
+            keyed(plan),
+            app,
+            crate::admission::auth::declared(plan),
+        )?;
     }
     let operations = graphql(plan).map(quote).collect::<Vec<_>>();
     if !operations.is_empty() {

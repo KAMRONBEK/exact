@@ -820,9 +820,11 @@ Both forms pass `exact check` without a host. The host checks differ.
 
 ### Timers
 
-Declare a timer with `task`. A child component can declare its own task when every use is outside `if` and `match` arms, `for` rows, tab panels and route screens. Each use runs a separate timer. For a child inside one of these regions, declare the task in the root and pass values and actions to the child as props.
+Declare a timer with `task`. Each use of a child component gets its own timer. In an `if` or view `match` arm, hiding the child stops the timer and preserves the child's state. The task and state initializers can only use values available at the root.
 
-`every(ms, action)` calls the action again and again, and `after(ms, action)` calls it once. A task that says `mount` starts when the app launches. `when cond` runs the task only while the condition is true, so you start and stop it with a state.
+For a child in a `for` row, an optional `match` arm, a tab panel or a route screen, declare the task in the root and pass values and actions as props.
+
+`every(ms, action)` calls the action again and again, and `after(ms, action)` calls it once. A `mount` task starts at launch or when its arm appears. `when cond` runs the task only while the condition is true, so you start and stop it with a state.
 
 ```contract
 component App:

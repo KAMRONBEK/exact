@@ -1362,18 +1362,37 @@ style Card:
     opacity=1
 component App:
   view:
-    text("card", class=Card, testId="card")
+    column:
+      text("card", class=Card, testId="card")
+      Badge(label="a")
+      Badge(label="b")
+component Badge(label: string):
+  view:
+    text(label, class=Card, testId=label)
 "#;
     let (plan, mut r) = boot(src, EmptySource);
     assert_eq!(plan.resources.len(), 1);
-    r.set_viewport(600.0, 800.0).unwrap();
-    for (reduced_motion, expected) in [(false, 0.6), (true, 1.0), (false, 0.6)] {
+    assert_eq!(plan.component_defs.len(), 1);
+    assert_eq!(plan.component_uses.len(), 2);
+    for (width, reduced_motion, expected) in [
+        (599.0, false, 0.2),
+        (600.0, false, 0.6),
+        (600.0, true, 1.0),
+        (600.0, false, 0.6),
+    ] {
+        r.set_viewport(width, 800.0).unwrap();
         r.set_preferences(exact_plan_analysis::viewport::Preferences {
             reduced_motion,
             ..Default::default()
         })
         .unwrap();
-        assert_eq!(opacity(&r, "card"), expected);
+        for id in ["card", "a", "b"] {
+            assert_eq!(
+                opacity(&r, id),
+                expected,
+                "{id} at {width}, reduce={reduced_motion}"
+            );
+        }
     }
 }
 

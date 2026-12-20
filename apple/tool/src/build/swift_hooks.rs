@@ -437,6 +437,7 @@ pub(super) struct SwiftHooks {
     pub gesture_commits: bool,
     pub layout_pan: bool,
     pub window_host: bool,
+    pub account_view: bool,
     pub in_app_abi: bool,
     pub in_app_styled: bool,
     pub route_split: bool,

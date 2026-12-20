@@ -25,6 +25,8 @@ pub(super) struct Origin {
     pub(super) account: Option<String>,
     pub(super) account_images: bool,
     pub(super) account_sources: bool,
+    pub(super) account_gestures: bool,
+    pub(super) account_clipboard: bool,
 }
 
 pub(super) fn compile(
@@ -136,13 +138,15 @@ pub(super) fn select_collection(
     compiled: CompiledCollection,
     qualify: bool,
 ) -> Result<((Plan, SourceMap), Origin)> {
-    let account = super::account_origin::select(&compiled.directory, &compiled.plan)
+    let account = super::account_origin::select_for(&compiled.directory, &compiled.plan, true)
         .map_err(|why| refusal(source, collection_declaration_range(&compiled.map), why))?;
     let (plan, mut origin) =
         Origin::select(source, target, compiled, collection_declaration_range)?;
     origin.account = account.map(|account| account.record);
     if qualify || origin.account.is_some() {
         if origin.account.is_some() {
+            origin.account_gestures = super::swift_hooks::needs_gesture_bridge(&plan.0);
+            origin.account_clipboard = exact_core_plan::clipboard_writer_required(&plan.0);
             origin.account_images = crate::selection::native(&plan.0, "Image");
             origin.account_sources = !exact_core_plan::app_sources(&plan.0).is_empty()
                 && plan.1.compiled_app_root().join("app.ts").is_file();
@@ -219,6 +223,8 @@ impl Origin {
                             account: None,
                             account_images: false,
                             account_sources: false,
+                            account_gestures: false,
+                            account_clipboard: false,
                         },
                     ));
                 }
