@@ -569,6 +569,8 @@ On the iOS 27.2 Duo simulator, open `card-1016`, tap Info and leave Map selected
 
 The reference returned to the start. The port kept the reader at the end in both presentations. To distinguish restoration from following the end, repeat with a 69 point scroll. The inspector could show 33 points of travel. Folding restored all 69. Repeat once more and scroll back 26 points in the inspector. Both the sheet and inspector then showed 7 points of travel. A new choice supersedes the saved distance (LLP 1263.001 D1).
 
+On a 3× Duo simulator running iOS 27.2, start 69 points down the sheet and open a column with 49⅔ points of travel. Fold without scrolling and the sheet returns to 69. Repeat and scroll back one physical pixel in the column. The map starts six points below the list’s top in both the column and the returning sheet. Relative to the resting position of 55⅓ points, that retains 49⅓ points of scroll. Treating half a point as rounding restored 69 and put the map 13⅔ points above the top.
+
 The picker in the port measured 44 points high in both presentations, compared with 34.3 in the reference. Tap 21 points above and below the center of each segment before folding, in the sheet and after reopening. Each tap switched the visible list. These checks cover settled positions and touch targets on the simulator. They do not measure the transition on hardware.
 
 ### R83. Does the list move with the sheet?
@@ -809,6 +811,30 @@ In both directions, both applications started with `eu` and a marked `u`. Each s
 On Duo with iOS 27.2, use the primary for collapse while search has no selected detail. Keep the split attached even during the interval when UIKit has expanded and the projection still has no columns. Repeat R104. All twelve stops had one keyboard and a reachable first result. The field measured 362 points folded and 587 open. The visible list ended at 374 and 405 respectively. The count of detached Close buttons stayed at one across six round trips. With the sidebar detached on each fold it reached seven.
 
 Check the selection separately. By the expansion delegate callback the old field had left its window. UIKit focused its replacement with the caret at the end and typing `e` changed a selected `europe` to `europee`. Capturing before the size transition and restoring the selection into a replacement at the end caret gave `e` after both moves. In separate trials, opening Alps while folded and returning kept the query and results. Closing search while folded and reopening left the keyboard and results dismissed.
+
+### R107. What clips a card before the context menu opens?
+
+Hold Mount Fuji in the Asia row on the iPhone 17 Pro simulator with iOS 27.2. The card widened while its top and bottom stayed at the original row edges. The rounded corners returned as the menu appeared. Returning a preview with the default target reproduced the same cut.
+
+Target the enclosing controller and convert the live center and axes as for a drag. Both edges and the shadow clear the row during the initial lift. In the link menu probe, scroll and scale the strip between configuration and highlight. Require the original control, a clear background and the transformed target outside the clipping strip. Disable the link and require no custom highlight.
+
+### R108. Can the gallery fill the bottom band without moving a card?
+
+On the iOS 27.2 simulator the gallery cut off the second row at y = 840 on a 402 by 874 phone and at y = 635 on a 951 by 669 open Duo. Extend the page through the bottom band. Leave the scroll view on automatic adjustment and give the stationary badge overlay its own local bottom padding. In a nested controller the window can report zero while the overlay needs 34 points.
+
+The taller pane also enlarged the photo by 17 points. For this full-height gallery, subtract half the window bottom inset from the photo height and a fifth from the strip height before applying the 140-point minimum. Compare the initial screen, scroll to the last row and toggle badges. The first card stayed at y = 449 on the phone and 377⅔ on Duo. The last row still ended at 840 and 635. The photos filled the bottom band in both Duo postures. On a 375 by 667 simulator with iOS 26.5 the last row ended at 667 in both builds. A tap at the badge button’s center opened and closed the badges even though the automation query reported the button as unhittable.
+
+### R109. Can a scrolled caption obscure a stationary button?
+
+On the SE simulator from R108, scroll to the last row. The badge toggle kept its 48 by 46 frame at (298, 605). The caption behind it filled a 196 by 66 rectangle at (238, 601). XCTest reported the button as unhittable. Dragging just that strip sideways by 200½ points restored the hit. Tapping the button's center worked in both positions.
+
+Order the existing automation entries using the window hit (LLP 1172.015). With the same app plan and bytecode, XCTest found one hittable toggle at launch, at the last row, after opening badges and after closing them. Check the button by identifier at each stop. This measures automation. The container test checks the accessibility list separately.
+
+### R110. Can AppKit observe the map in a release build?
+
+Search for Fuji in Landmarks and select Map. In a stripped release with conditional Swift runtime records, AppKit started tracking the scroll separator as the map entered the window. Objective-C could not find the class for the map subclass's metaclass and aborted. The development build opened the map.
+
+With LLP 1258.002 D3, the signed release opened both the main map and the map in Mount Fuji's Info pane. At 900 by 700, scroll the gallery by 435 points, resize to 390 by 550 and return. The gallery captures before and after matched byte for byte. Repeat the resize with Activities selected in Info. Those captures matched too. These checks cover settled content. They do not measure the animation between sizes.
 
 ## Confidence and exit criteria
 

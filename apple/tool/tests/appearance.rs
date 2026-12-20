@@ -265,7 +265,18 @@ const uint8_t *exact_snapshot_side_text(const void *s, uint32_t t, uint64_t k, s
 "#;
     let stubs_c = r#"#include "HitProbe.h"
 const uint8_t *exact_snapshot_side_text(const void *s, uint32_t t, uint64_t k, size_t *n) {
-    (void)s; (void)t; (void)k; *n = 0; return (const uint8_t *)"";
+    (void)t;
+    if (k == 90 && *(const uint8_t *)s == 1) {
+        static const uint8_t links[] = "4:8:https://example.org/peak\n0:3:file:///tmp\n3:9876543210:https://example.org/\n";
+        *n = sizeof(links) - 1;
+        return links;
+    }
+    if (k == 90 && *(const uint8_t *)s == 2) {
+        static const uint8_t next[] = "4:8:https://example.org/trail\n";
+        *n = sizeof(next) - 1;
+        return next;
+    }
+    *n = 0; return (const uint8_t *)"";
 }
 "#;
     let id = "org.exact.scene-content-hit-probe".to_string();
@@ -427,11 +438,10 @@ final class Snapshot {
     }
 }
 
-// The fixture presents the sheet directly, outside the route stack.
-struct ProbeSheets {
+final class ProbeSheets {
     func group(of nav: UINavigationController) -> UInt32? { nil }
     let dismissalOwners: [UInt32: (UInt64, UInt32, UInt32)] = [:]
-    let navigation: [UInt32: UINavigationController] = [:]
+    var navigation: [UInt32: UINavigationController] = [:]
 }
 
 final class DialogStub {
@@ -643,13 +653,30 @@ final class SessionView: UIView {
             s.reader = nil
             views.removeValue(forKey: id)
         }
-        style(id)
+        func showLinks(_ revision: UInt8) {
+            s.raw.storeBytes(of: revision, as: UInt8.self)
+            style(id)
+        }
+        func destination() -> String? {
+            (reader.textStorage.attribute(.link, at: 4, effectiveRange: nil) as? URL)?.absoluteString
+        }
+        showLinks(1)
         check(!reader.isEditable && reader.isSelectable && !reader.isScrollEnabled, "unexpected editor or scroll owner")
         check(reader.contentInsetAdjustmentBehavior == .never && reader.textContainerInset == .zero
               && reader.textContainer.lineFragmentPadding == 0, "reader inset its own lines")
+        check(destination() == "https://example.org/peak", "missing reader link")
+        check(reader.textStorage.attribute(.link, at: 0, effectiveRange: nil) == nil, "unsafe reader link")
         reader.selectedRange = NSRange(location: 4, length: 8)
         style(id)
         check(reader.selectedTextRange.flatMap { reader.text(in: $0) } == "mountain", "restyle dropped the selected word")
+        showLinks(2)
+        check(destination() == "https://example.org/trail", "reader kept the old destination")
+        check(reader.selectedRange == NSRange(location: 4, length: 8), "changing the link lost selection")
+        showLinks(0)
+        check(destination() == nil, "reader kept a link after opt-out")
+        check(reader.selectedRange == NSRange(location: 4, length: 8), "opting out lost selection")
+        showLinks(1)
+        check(destination() == "https://example.org/peak", "reader did not restore the link")
         reader.isAccessibilityElement = false
         reader.accessibilityTraits = []
         resetRecycledParagraph(self, reader)
@@ -659,6 +686,7 @@ final class SessionView: UIView {
         reader.selectedRange = NSRange(location: 4, length: 8)
         s.readerText = "Two lakes"
         style(id)
+        check(reader.textStorage.attribute(.link, at: 4, effectiveRange: nil) == nil, "stale link")
         check(reader.text == "Two lakes" && reader.selectedRange.length == 0 && reader.frame == frame,
               "replacing text kept the old range or moved the reader")
     }
@@ -1186,12 +1214,17 @@ final class SessionView: UIView {
         sheetContent.tag = 20
         sheetContent.backgroundColor = .systemBackground
         sheetVC.view = sheetContent
-        sheetVC.modalPresentationStyle = .pageSheet
+        let sheet = UINavigationController(rootViewController: sheetVC)
+        sheet.setNavigationBarHidden(true, animated: false)
+        sheet.modalPresentationStyle = .pageSheet
+        modals.navigation[1] = sheet
         s.add(20, parent: -1, kind: .box, flags: 0, frame: bounds)
         let (sBtn, sField, sLink, sUnder, sHover, _, sRestored) = mountControls(in: sheetContent, base: 20, s: s)
 
-        rootVC.present(sheetVC, animated: false) {
+        check(published().contains(rBtn), "an unpresented sheet hid the route")
+        rootVC.present(sheet, animated: false) {
             window.layoutIfNeeded()
+            check(published().isEmpty, "the sheet exposed its presenter to accessibility")
             check(!sheetContent.isDescendant(of: self), "sheet setup: expected sheet outside SessionView")
             let hitSheetBtn = window.hitTest(self.center(of: sBtn, in: window), with: nil)
             check(hitSheetBtn === sBtn || hitSheetBtn?.isDescendant(of: sBtn) == true,
@@ -1208,7 +1241,10 @@ final class SessionView: UIView {
             let hitSheetRestored = window.hitTest(self.center(of: sRestored, in: window), with: nil)
             check(hitSheetRestored === sRestored || hitSheetRestored?.isDescendant(of: sRestored) == true,
                   "sheet pointer-events:auto child unhittable: got \(String(describing: hitSheetRestored))")
-            self.writeResult(failures)
+            sheet.dismiss(animated: false) {
+                check(published().contains(rBtn), "the dismissed sheet hid the route")
+                self.writeResult(failures)
+            }
         }
     }
 
@@ -1290,6 +1326,14 @@ final class SessionView: UIView {
                 .to_string(),
             root()
                 .join("apple/swift/ScrollButton.swift")
+                .display()
+                .to_string(),
+            root()
+                .join("apple/selection/ParagraphStorage.swift")
+                .display()
+                .to_string(),
+            root()
+                .join("apple/selection/ParagraphLinks.swift")
                 .display()
                 .to_string(),
             root()

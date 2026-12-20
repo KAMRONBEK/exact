@@ -29,7 +29,7 @@ extension SessionView {
       }
     #endif
     let prevAnim = UIView.areAnimationsEnabled
-    let inheritResize = prevAnim && resizingWindowOwner(self)
+    let inheritResize = prevAnim && (animatingKeyboardResize(self) || resizingWindowOwner(self))
     UIView.setAnimationsEnabled(false)
     defer { UIView.setAnimationsEnabled(prevAnim) }
     #if NOTES && DEVELOPMENT && !RESIDENT
@@ -510,7 +510,7 @@ extension SessionView {
     applyFoldLayout(self, enabled: prevAnim && !whole, frames: frames, replaced: replacedSet) {
       // Only the retained frames join UIKit’s resize. Keep configuration
       // and navigation changes out of the surrounding animation.
-      let animateFrames = inheritResize && !whole && !navChanged
+      let animateFrames = inheritResize && !whole && !navChanged && !UIView.areAnimationsEnabled
       if animateFrames { UIView.setAnimationsEnabled(true) }
       defer { if animateFrames { UIView.setAnimationsEnabled(false) } }
       orderIndex = [:]
@@ -1198,7 +1198,7 @@ extension SessionView {
           placed = frameNewNativeView(self, object, frame)
         }
       }
-      if ordering && !tail {
+      if ordering && !tail && !fixedTextRoot(self) {
         let (prev, prevL) = (lastView[key], lastLayer[key])
         let keeps = object.superview === target && orderIndex != nil ? keeping(target) : []
         if !keeps.contains(ObjectIdentifier(object.layer))
@@ -1419,3 +1419,5 @@ private func applyFoldLayout<T: UIView>(
 ) { layout() }
 
 private func resizingWindowOwner(_: some UIView) -> Bool { false }
+private func animatingKeyboardResize(_: some UIView) -> Bool { false }
+private func fixedTextRoot(_: some UIView) -> Bool { false }
