@@ -337,6 +337,9 @@ fn walked(
     }
     .map_err(|error| match world.unanswered {
         Some(source) => Refusal::Unanswered(source),
+        None if compiled.verification_refused() => Refusal::NoApp(format!(
+            "neither the portable preview nor the hostless UIKit model admits the app: {error}"
+        )),
         None => Refusal::Failed(error),
     })?;
     let sessions =

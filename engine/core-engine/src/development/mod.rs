@@ -172,6 +172,11 @@ impl Compiled {
         self.portable[0].get().is_some_and(Result::is_err)
     }
 
+    /// Whether the hostless UIKit model refused admission after the preview did.
+    pub fn verification_refused(&self) -> bool {
+        self.preview_refused() && self.native[0].get().is_some_and(Result::is_err)
+    }
+
     /// An app compiled elsewhere: `plan` with the source `map` and its capture mode,
     /// named against the app's canonical `directory`.
     pub fn mapped<D: Into<PathBuf>>(

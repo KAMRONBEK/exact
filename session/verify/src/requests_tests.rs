@@ -575,6 +575,25 @@ component App:
 }
 
 #[test]
+fn verify_refuses_an_app_no_hostless_model_admits_as_the_apps() {
+    let dir = replay::Dir(replay::fresh().unwrap());
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"component App:
+  view:
+    column position="relative":
+      text "3" position="absolute" inset-block-start=0 inset-inline-end=8
+"#,
+    )
+    .unwrap();
+    let refused = crate::verify(&dir.0, &Options::default(), exact_session::built_carrier(), None);
+    let Err(crate::Refusal::NoApp(message)) = refused else {
+        panic!("expected an app refusal for styles no hostless model admits, got {refused:?}");
+    };
+    assert!(message.contains("inset_block_start"), "{message}");
+}
+
+#[test]
 fn verify_walks_isolated_origin_and_account_collections() {
     for (fixture, test) in [
         (

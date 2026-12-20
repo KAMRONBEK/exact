@@ -2261,6 +2261,7 @@ grow = [
   [1, "Admit image properties in the account archive when the plan uses images (LLP 1172.026.006 §8)."],
   [465, "Emit Table::ButtonFace surgical overrides, decouple control size from mandatory metrics refusal, and size unmeasured column/row button captions in CoreLeaf (LLP 1069.011.001, LLP 1258.004)."],
   [23, "Select public account reads and sends for the Android host without enabling private account partitions (LLP 1172.009 E5)."],
+  [3, "Tell a verification walk that both hostless models refused the app, so exact verify reports it as the app's (LLP 1172.025 A8)."],
 ]
 
 [[piece]]
