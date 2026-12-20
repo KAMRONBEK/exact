@@ -106,57 +106,179 @@ pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
     })
 }
 
+fn word_binding_active(p: &Plan, b: &exact_plan::BindingsRow, pred: fn(&str) -> bool) -> bool {
+    if literal_none(p, b) {
+        return false;
+    }
+    if let Some(val) = exact_core_plan::literal_value(p, b) {
+        return val.as_str().is_some_and(pred);
+    }
+    let mut active = false;
+    let closed = exact_core_plan::closed_words(p, b, |w| active |= pred(w));
+    !closed || active
+}
+
 /// Whether `p` declares any active `backgroundMaterial`, `glassGroup`, `glassInteractive`,
-/// `-exact-glass-tint`, or `buttonStyle` binding (`LLP 1053.000`, `LLP 1069.011`).
+/// or non-button `-exact-glass-tint` binding (`LLP 1053.000`).
 pub fn plan_uses_material(p: &Plan) -> bool {
     use exact_kernel_style::generated::PropId;
     let is_active_material = |name: &str| exact_kernel_style::generated::material(name).is_some();
-    let is_active_button_style =
-        |name: &str| exact_kernel_style::generated::button_style(name).is_some();
-    let word_binding_active = |b: &exact_plan::BindingsRow, pred: fn(&str) -> bool| -> bool {
-        if literal_none(p, b) {
-            return false;
-        }
-        if let Some(val) = exact_core_plan::literal_value(p, b) {
-            return val.as_str().is_some_and(pred);
-        }
-        let mut active = false;
-        let closed = exact_core_plan::closed_words(p, b, |w| active |= pred(w));
-        !closed || active
-    };
-    p.bindings.iter().any(|b| match b.kind {
-        BindingKind::Prop => match PropId::from_wire(b.id) {
-            Some(PropId::BackgroundMaterial) => word_binding_active(&b, is_active_material),
-            Some(PropId::GlassGroup) => {
-                if literal_none(p, &b) {
-                    false
-                } else {
-                    match exact_core_plan::literal_value(p, &b) {
-                        Some(Value::Number(n)) => n.is_finite(),
-                        Some(_) => false,
-                        None => true,
+    p.nodes.iter().any(|n| {
+        let is_button = exact_core_plan::button(p, &n);
+        n.bindings.iter().any(|id| {
+            let b = p.binding(id);
+            match b.kind {
+                BindingKind::Prop => match PropId::from_wire(b.id) {
+                    Some(PropId::BackgroundMaterial) => {
+                        word_binding_active(p, &b, is_active_material)
                     }
+                    Some(PropId::GlassGroup) => {
+                        !literal_none(p, &b)
+                            && match exact_core_plan::literal_value(p, &b) {
+                                Some(Value::Number(v)) => v.is_finite(),
+                                Some(_) => false,
+                                None => true,
+                            }
+                    }
+                    Some(PropId::GlassInteractive) => {
+                        !literal_none(p, &b)
+                            && match exact_core_plan::literal_value(p, &b) {
+                                Some(Value::Bool(v)) => v,
+                                Some(_) => false,
+                                None => true,
+                            }
+                    }
+                    _ => false,
+                },
+                BindingKind::Style => {
+                    !is_button
+                        && b.id == StyleId::GlassTint as u16
+                        && word_binding_active(p, &b, active_text)
                 }
             }
-            Some(PropId::GlassInteractive) => {
-                if literal_none(p, &b) {
-                    false
-                } else {
-                    match exact_core_plan::literal_value(p, &b) {
-                        Some(Value::Bool(v)) => v,
-                        Some(_) => false,
-                        None => true,
-                    }
-                }
-            }
-            Some(PropId::ButtonStyle) => word_binding_active(&b, is_active_button_style),
-            _ => false,
-        },
-        BindingKind::Style => {
-            exact_core_plan::button_size_binding(&b)
-                || b.id == StyleId::GlassTint as u16 && word_binding_active(&b, active_text)
-        }
+        })
     })
+}
+
+/// Whether `p` declares any glass `buttonStyle` (`glass`, `prominent-glass`, `clear-glass`,
+/// `prominent-clear-glass`), used by hosts that back glass buttons with a backdrop view.
+pub fn plan_uses_glass_button(p: &Plan) -> bool {
+    use exact_kernel_style::generated::PropId;
+    let is_glass_style = |name: &str| {
+        matches!(
+            name,
+            "glass" | "prominent-glass" | "clear-glass" | "prominent-clear-glass"
+        )
+    };
+    p.bindings.iter().any(|b| {
+        b.kind == BindingKind::Prop
+            && PropId::from_wire(b.id) == Some(PropId::ButtonStyle)
+            && word_binding_active(p, &b, is_glass_style)
+    })
+}
+
+/// Whether `p` declares any native `<button>` carrying non-default `Table::ButtonFace`
+/// overrides (`LLP 1069.011.001`). Plain default buttons emit zero rows and stay off `exact_native`.
+pub fn plan_uses_button_face(p: &Plan) -> bool {
+    use exact_kernel_style::generated::{NodeType, PropId};
+    let mut buttons = vec![false; p.nodes.len()];
+    let mut any_button = false;
+    for (idx, n) in p.nodes.iter().enumerate() {
+        if !exact_core_plan::button(p, &n) {
+            continue;
+        }
+        any_button = true;
+        buttons[idx] = true;
+        let has_override = n.bindings.iter().any(|id| {
+            let b = p.binding(id);
+            match b.kind {
+                BindingKind::Prop => {
+                    PropId::from_wire(b.id) == Some(PropId::ButtonStyle)
+                        && word_binding_active(p, &b, |name| {
+                            exact_kernel_style::generated::button_style(name).is_some()
+                        })
+                }
+                BindingKind::Style => {
+                    b.written
+                        && matches!(
+                            StyleId::from_bit(b.id.into()),
+                            Some(
+                                StyleId::ControlSize
+                                    | StyleId::ControlCornerStyle
+                                    | StyleId::FlexDirection
+                                    | StyleId::RowGap
+                                    | StyleId::ColumnGap
+                                    | StyleId::PaddingTop
+                                    | StyleId::PaddingRight
+                                    | StyleId::PaddingBottom
+                                    | StyleId::PaddingLeft
+                                    | StyleId::BorderRadiusTopLeft
+                                    | StyleId::BorderRadiusTopRight
+                                    | StyleId::BorderRadiusBottomRight
+                                    | StyleId::BorderRadiusBottomLeft
+                                    | StyleId::TextAlign
+                                    | StyleId::WhiteSpace
+                                    | StyleId::LineClamp
+                                    | StyleId::GlassTint
+                            )
+                        )
+                }
+            }
+        });
+        if has_override {
+            return true;
+        }
+    }
+    if !any_button {
+        return false;
+    }
+    let mut seen_text = vec![false; p.nodes.len()];
+    for (cidx, child) in p.nodes.iter().enumerate() {
+        let is_text = child.node_type == NodeType::Text as u8;
+        let is_image = child.node_type == NodeType::Image as u8;
+        if !is_text && !is_image {
+            continue;
+        }
+        let child_text_override = is_text
+            && child.bindings.iter().any(|id| {
+                let b = p.binding(id);
+                b.kind == BindingKind::Style
+                    && b.written
+                    && matches!(
+                        StyleId::from_bit(b.id.into()),
+                        Some(StyleId::TextAlign | StyleId::WhiteSpace | StyleId::LineClamp)
+                    )
+            });
+        let mut check_owner = |oi: usize| -> bool {
+            if !buttons[oi] {
+                return false;
+            }
+            if is_text {
+                if child_text_override {
+                    return true;
+                }
+                seen_text[oi] = true;
+                false
+            } else {
+                seen_text[oi]
+            }
+        };
+        if let Some(parent) = exact_core_plan::enclosing_row(p, &child) {
+            if check_owner(parent.0 as usize) {
+                return true;
+            }
+        } else {
+            for owner in
+                exact_core_plan::ancestor_nodes(p, Some(exact_plan::NodesId(cidx as u32)), None)
+            {
+                let oi = owner.0 as usize;
+                if oi != cidx && check_owner(oi) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 /// A list seek also needs the native scroll view to reveal the mounted row.

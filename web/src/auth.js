@@ -87,11 +87,12 @@ function accountSend(request,change=false){
 // copy, so the development request trace never holds it.
 async function accountFetch(request,options){
   const url=new URL(request.url,location.href);
-  if(url.origin!==accountOrigin){options.credentials='omit';return fetch(url.href,options);}
   /*public{*/
+  if(!publicOrigins.has(url.origin)){options.credentials='omit';return fetch(url.href,options);}
   const send=()=>publicSend(request,options);
   if(request.check)request.ask=++accountAsked;
   /*}else{*/
+  if(url.origin!==accountOrigin){options.credentials='omit';return fetch(url.href,options);}
   const send=()=>fetch(url.href,options);
   if(accountOrigin!==location.origin)options.credentials='include';
   if(request.check)request.ask=++accountAsked;

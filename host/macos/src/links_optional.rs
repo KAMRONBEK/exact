@@ -1056,6 +1056,18 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   @inline(__always) func remove(_ id: UInt32) {}
 }
 "#);
+    if selected.button_face && selected.native_hints {
+        swift.push_str(
+            "func macButtonFaceSpec(_ snapshot: Snapshot, _ id: UInt32) -> MacButtonFaceSpec? {\n\
+             guard let row: ExactSceneButtonFace = snapshot.row(id, .buttonface) else { return nil }\n\
+             return MacButtonFaceSpec(style: row.style, controlSize: row.control_size, imagePlacement: row.image_placement, textAlign: row.text_align, lineBreak: row.line_break)\n\
+             }\n",
+        );
+    } else {
+        swift.push_str(
+            "@inline(__always) func macButtonFaceSpec(_ snapshot: Snapshot, _ id: UInt32) -> MacButtonFaceSpec? { nil }\n",
+        );
+    }
     if selected.material && selected.native_hints {
         emit_materials(swift);
     } else {
@@ -1152,7 +1164,7 @@ fn emit_materials(swift: &mut String) {
         };
         writeln!(swift, "  case {}: return {material}", index + 1).unwrap();
     }
-    swift.push_str("  default: break\n  }\n  switch row.button_style {\n");
+    swift.push_str("  default: return nil\n  }\n}\n\nprivate func macButtonBackdrop(_ row: ExactSceneButtonFace) -> MacMaterial? {\n  switch row.style {\n");
     for (index, name) in exact_schema::BUTTON_STYLES.iter().enumerate() {
         let style = exact_schema::button_style(name).unwrap();
         if let Some(glass) = style.macos.trim_start_matches('~').strip_prefix("glass") {

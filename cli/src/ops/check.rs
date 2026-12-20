@@ -453,6 +453,11 @@ pub(super) fn check_source(
                     .with_orientationlock(host == "ios")
             }
             .with_clipboard_writer(exact_core_plan::clipboard_writer_required(&plan));
+            let links = if host == "android" {
+                exact_core_link::android_accounts(links, &plan)
+            } else {
+                links
+            };
             let admission_host = match host {
                 "macos" => AdmissionHost::AppKit,
                 "ios" => AdmissionHost::UIKit,
@@ -570,6 +575,16 @@ pub(super) fn check_source(
                 }
             }
         } else if host == "android" {
+            if plan.account_call().is_some() {
+                if let Err(reason) = exact_android_tool::account_provider(app_dir) {
+                    refuse(
+                        reason,
+                        Some("auth.android".into()),
+                        None,
+                        Default::default(),
+                    );
+                }
+            }
             for issue in exact_core_link::android_presenter_refusals(&plan) {
                 refuse(
                     issue.message,

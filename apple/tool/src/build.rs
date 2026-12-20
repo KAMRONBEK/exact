@@ -386,6 +386,10 @@ fn build_at(
         (own.config.bar_menus, own.packages) = crate::admit::check_product(
             &compiled, app_dir, has_canvas, has_world, refusals, &check,
         )?;
+        if origin.as_ref().is_some_and(|o| o.account_files) {
+            own.account_files = true;
+            own.packages = Default::default();
+        }
         own.configure_plan_providers(
             &compiled.0,
             &manifest.json,
@@ -715,6 +719,8 @@ fn build_at(
         native_hints |= main_thread_host
             || crate::selection::native_hints(&plan)
             || markdown
+            || reloadable
+            || exact_core_link::plan_uses_button_face(&plan)
             || hooks.padded_fields
             || hooks.native_views
             || hooks.hatches
@@ -1073,7 +1079,7 @@ fn build_at(
                 || hooks.window_tint,
             "swift/Control",
         );
-        sources.swift(button || hooks.material, "swift/ButtonCaption");
+        sources.swift(button, "swift/ButtonCaption");
         sources.swift(button, "swift/Button");
         sharing::emit(
             selected_inputs,
@@ -1180,6 +1186,7 @@ fn build_at(
             appearance,
             typography,
             button,
+            button_face: native_hints,
             field_input: flags.field_input || resident.is_some_and(|(_, _, kind)| kind.draws()),
             field_keys,
             textarea,

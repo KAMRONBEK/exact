@@ -157,6 +157,10 @@ fn from_plan(
         let mut links = exact_core_link::dynamic(host.column)
             .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
             .with_wakelock(cfg!(exact_wakelock));
+        #[cfg(exact_local_calls)]
+        {
+            links = exact_core_link::android_accounts(links, plan);
+        }
         links.property_mask =
             links.property_mask & !exact_core_plan::TABS | exact_core_plan::tabs(plan);
         CoreEngine::selected(plan.clone(), session_id, host, links)?

@@ -14,6 +14,7 @@ pub struct SourceLinks {
     pub(crate) host_facts: Option<exact_core_data::host_facts::Project>,
     page: bool,
     pub(crate) accounts: bool,
+    pub(crate) public_account: bool,
     pub(crate) members: bool,
     pub(crate) paginated: bool,
     pub(crate) failures: bool,
@@ -91,6 +92,14 @@ impl SourceLinks {
         }
     }
 
+    /// Activity-scoped account calls bypass the sealed partition's answer cache.
+    pub const fn with_public_account(&self) -> Self {
+        Self {
+            public_account: true,
+            ..*self
+        }
+    }
+
     const fn select(mut self) -> Self {
         use exact_core_data::{paginated, sends_link, MEMBER_READS, READS};
         self.lower = match (self.failures, self.paginated) {
@@ -131,6 +140,7 @@ pub const READS: &SourceLinks = &SourceLinks {
     host_facts: None,
     page: false,
     accounts: false,
+    public_account: false,
     members: false,
     paginated: false,
     failures: false,

@@ -216,6 +216,7 @@ pub(super) fn select_opt_in_hosts(
     }
     let reloadable = resident || dynamic_core;
     let app_accent = exact_core_link::app_accent(plan);
+    let button = reloadable || crate::selection::native(plan, "Button");
     let mut hooks = swift_hooks::SwiftHooks {
         video,
         app_accent,
@@ -251,7 +252,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.date_picker.day, "swift/DatePicker");
     sources.swift(hooks.date_picker.time, "swift/TimePicker");
     sources.swift(
-        hooks.material || (hooks.radio_segments && hooks.window_tint),
+        button || hooks.material || (hooks.radio_segments && hooks.window_tint),
         "glass/ButtonConfiguration",
     );
     sources.swift(hooks.material, "glass/GlassHost");

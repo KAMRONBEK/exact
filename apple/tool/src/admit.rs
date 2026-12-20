@@ -44,7 +44,7 @@ const TRANSITION_HINT: &str = "Use a literal transition list or `none`. On iOS, 
 
 const SCALE_ORIGIN_HINT: &str = "Remove `transform-origin` from this node. For a scale pivot on iOS or macOS, put `scale` and a literal `transform-origin` on a wrapper. Keep rotation, translation, gestures and layout transitions on the child.";
 
-pub const CONTROL_SIZE_HINT: &str = "Choose small, regular or large for a plain, bordered or bordered-prominent button. With host.ios.minimumOS of 26.0 or later, you can also use glass, prominent-glass, clear-glass or prominent-clear-glass.";
+pub const CONTROL_SIZE_HINT: &str = "Choose mini, small, regular or large on a native button.";
 
 /// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
 pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
@@ -313,13 +313,6 @@ pub fn check_ios_plan(
             message: message.into(),
             guidance: Some(message.into()),
         });
-    }
-    if !standalone && crate::build::button_metrics::sized(plan) {
-        refusals.push(app_error(
-            Some("style.control_size".into()),
-            crate::build::button_metrics::UNSUPPORTED.into(),
-            Some("omit -exact-control-size or use a standalone UIKit product".into()),
-        ));
     }
     let scene = inspect_scene(plan, canvas, has_world);
     refusals.extend(scene.refusals);

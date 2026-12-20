@@ -1562,6 +1562,7 @@ dependencies = [
 name = "exact-apple-account-origin"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "contract",
  "exact-apple-auth",
  "exact-apple-session",
@@ -1571,6 +1572,8 @@ dependencies = [
  "exact-engine-api",
  "exact-js-ibex",
  "exact-js-ibex-compile",
+ "exact-js-ts-build",
+ "exact-module-schema",
  "exact-plan",
  "exact-scene",
  "exact-secrets",

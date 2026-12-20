@@ -1,13 +1,13 @@
 // This worker owns one document's public client. Only the authorization URL,
 // public account record and API replies can cross back to the page.
-let config, login = 'none', subject = '', token, expires, authorizing;
+let config, login = 'none', subject = '', tokens, expires, authorizing;
 const base64 = bytes => btoa(String.fromCharCode(...bytes))
   .replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
 const random = () => base64(crypto.getRandomValues(new Uint8Array(32)));
 const redirect = self.location.origin + '/exact-oauth.html';
 function clear() {
   authorizing?.abort();
-  authorizing = token = expires = undefined;
+  authorizing = tokens = expires = undefined;
   login = 'none';
   subject = '';
 }
@@ -41,14 +41,13 @@ async function read(url, signal, options) {
   }
   return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes.subarray(0, offset)));
 }
-async function signIn(port, controller) {
-  requireValue(!authorizing);
-  authorizing = controller;
+async function authorize(port, controller, api) {
   const signal = controller.signal;
   const state = random(), verifier = random();
   const challenge = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
   const url = new URL(config.authorization);
-  const client = {client_id: config.client, redirect_uri: redirect};
+  if (api.resource) url.searchParams.set('resource', api.resource);
+  const client = {client_id: api.clientId, redirect_uri: redirect};
   for (const [key, value] of Object.entries({...client, state, scope: config.scope,
       response_type: 'code', code_challenge_method: 'S256', code_challenge: base64(new Uint8Array(challenge))})) {
     url.searchParams.set(key, value);
@@ -87,15 +86,33 @@ async function signIn(port, controller) {
   checkIdentity(reply, info.sub);
   checkIdentity(info, info.sub);
   signal.throwIfAborted();
+  return {subject: info.sub, token: reply.access_token, deadline};
+}
+async function signIn(port, controller) {
+  requireValue(!authorizing);
+  authorizing = controller;
+  const pending = new Map();
+  let owner, deadline = Infinity;
+  for (const api of [config, ...config.additionalClients]) {
+    const origin = new URL(api.origin).origin;
+    requireValue(!pending.has(origin));
+    const result = await authorize(port, controller, api);
+    owner ??= result.subject;
+    requireValue(result.subject === owner);
+    pending.set(origin, result.token);
+    deadline = Math.min(deadline, result.deadline);
+  }
+  controller.signal.throwIfAborted();
+  requireValue(deadline > Date.now());
   login = random();
-  token = reply.access_token;
+  tokens = pending;
   expires = deadline;
-  subject = info.sub;
+  subject = owner;
 }
 async function dispatch(data, port, controller) {
-  if (token && Date.now() >= expires) clear();
+  if (tokens && Date.now() >= expires) clear();
   if (data.check) {
-    port.postMessage({login, record: {state: token ? 'signed-in' : 'signed-out', subject, error: ''}});
+    port.postMessage({login, record: {state: tokens ? 'signed-in' : 'signed-out', subject, error: ''}});
     return;
   }
   if (data.login !== login) return port.postMessage({changed: true});
@@ -119,7 +136,9 @@ async function dispatch(data, port, controller) {
     return;
   }
   const target = new URL(data.url);
-  requireValue(target.origin === config.origin && !target.username && !target.password);
+  requireValue(!target.username && !target.password && [config, ...config.additionalClients]
+    .some(api => new URL(api.origin).origin === target.origin));
+  const token = tokens?.get(target.origin);
   const headers = new Headers(data.headers);
   headers.delete('Exact-Login');
   if (token) headers.set('Authorization', 'Bearer ' + token);

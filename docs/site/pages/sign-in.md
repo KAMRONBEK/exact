@@ -8,7 +8,7 @@ The sign-in flow depends on the host.
 - **The web** can use a public OAuth client on a static site or a server-managed cookie session. The page never sees a token (see [Sign in on the web](#sign-in-on-the-web)).
 - **Linux** supports a local provider for testing with an account-partitioned collection. Use `http://127.0.0.1:<port>` as the issuer, `/oauth/authorize` and `/oauth/token` on that issuer as the endpoints and `<app.id>:/oauth` as the callback. The only API request allowed is `GET <issuer>/api/me` with `Authorization: Bearer {secret:<auth.secret>}`.
 - **macOS** can build a [single-window account app](#try-sign-in-on-macos). The AppKit flow is **unverified for distribution**.
-- **Android** refuses an app that reads the account.
+- **Android** can [sign in and read an account](#sign-in-on-android) for the current activity using a browser Auth Tab.
 
 ## Configure sign-in
 
@@ -43,7 +43,7 @@ The `auth` block requires all the keys shown above and refuses unknown keys.
 | `callback` | The redirect URI registered with the provider: a private scheme in reverse-DNS form, such as `com.example.books:/oauth` or `com.example.books://oauth`. Its query cannot name `code`, `state`, `iss`, `error`, `error_description` or `error_uri`. |
 | `secret` | The name that requests use for the access token, such as `auth.access_token`: 1 to 64 lowercase letters, digits, `.`, `_` or `-`, without a leading `.`. |
 
-On iOS, macOS and the web with a public client, add these fields as needed inside `auth` when your provider uses them.
+Public clients on iOS, macOS, Android and the web can set these fields in `auth`. Android and static web clients require `userInfoEndpoint`.
 
 ```json
 {
@@ -75,7 +75,7 @@ component Books:
   derive signedIn = account.state == "signed-in"
 ```
 
-- `state` is `"signed-out"`, `"signed-in"`, `"locked"` or `"unavailable"` on iOS, macOS and Linux. On the web, the page's server answers it (see [Sign in on the web](#sign-in-on-the-web)).
+- `state` is `"signed-out"`, `"signed-in"`, `"locked"` or `"unavailable"` on iOS, macOS and Linux. Android and static web clients report `"signed-in"` or `"signed-out"`. With a [cookie session](#sign-in-on-the-web), the server answers it.
 - `subject` is the account's identifier at the provider, or `""` when no one is signed in.
 - `error` gives the error code if the host cannot read the account store.
 - Another field is refused with `type-account-shape`, so a token never reaches a Contract value. The resource takes no arguments and no `keep` (`type-account-keep`).
@@ -127,7 +127,7 @@ source me() -> Profile:
 - A placeholder works only in a header, never in the URL.
 - On iOS and macOS the host fills the placeholder from the Keychain as the request leaves. With no token stored, as when no one is signed in, the request is refused before anything is sent. The Keychain item stays on the device and can be read only after the device is first unlocked.
 - When a request gets a 401, or the token has expired, the host refreshes the token once and sends the request again. A refusal of the refresh token (`invalid_grant`) signs the person out.
-- The web refuses a `{secret:…}` header with `web.static-required`. Send the request to the page's own server instead, and let it add the token (see [Sign in on the web](#sign-in-on-the-web)).
+- The web refuses a `{secret:…}` header with `web.static-required`. A public client sends the token to the configured API origin. With a cookie session the server adds it (see [Sign in on the web](#sign-in-on-the-web)).
 
 ### Use another secret in a header
 
@@ -228,6 +228,12 @@ offline data in the account collection. Use the declared request header
 for credentials. TypeScript receives only the arguments you pass it.
 Include both `origin.plan` and `app.ibc` when signing a release.
 
+For files, run `exact module install storage` and add `storage.files` to
+`grants`. Call `local/storage` from `app.ts` while signed in. On this iOS
+host, file access follows the account partition. A second account cannot
+open the first account's files. Signing out retains the files for the next
+login to that account. Delete them before sign-out if required.
+
 The standalone iOS account host supports SVG, alerts, dialogs, gestures,
 drag handles, reorder lists and `share`. For `copyText`, declare
 `@exact/clipboard` in `packages` and `clipboard.write` in `grants`.
@@ -236,6 +242,23 @@ button. Call `exactSignOut()` only in the dialog's confirmation action.
 
 Back guards, `orientationlock`, wake lock, list placement and
 `-exact-control-size` remain unavailable. Run `exact check ios app.contract` to find unsupported features.
+
+## Sign in on Android
+
+Configure a public native client in `auth`. Use HTTPS endpoints, set
+`userInfoEndpoint` and register a private scheme callback without a query.
+Use a browser with [Auth Tab support](https://developer.chrome.com/docs/android/custom-tabs/guide-auth-tab).
+Call `exactSignIn()` from a button press. The browser returns the callback
+to that activity. The host exchanges the code, reads UserInfo and keeps
+the subject in memory. `exactAccount()` updates after sign-in and sign-out.
+If sign-in returns `invalid_userinfo`, check the bearer and the returned
+subject. For `userinfo_unavailable`, retry when the service recovers.
+
+This supports displaying the current identity. The host discards the
+access token after UserInfo. It cannot fill secret headers, open account
+collections or restore a login after activity recreation. Use
+`exactSignOut()` to clear the local identity. The browser may still
+have a provider session.
 
 ## Try sign-in on macOS
 
@@ -294,6 +317,34 @@ Keep the client public. Never put a client secret in the site.
   a new tab or an expired token needs a fresh sign-in. Sign-out clears
   this tab. The provider can still have a browser session. For a login
   that survives reloads, use a cookie session.
+
+### Request two resources from one issuer
+
+For a second public client, set `auth.resource` for the first one and add
+`additionalClients` inside `auth.web`. Give each API a distinct origin.
+Both clients must register the same browser callback.
+
+```json
+"web": {
+  "kind": "oauth2-pkce",
+  "clientId": "books-browser",
+  "origin": "https://api.example.org",
+  "additionalClients": [
+    {
+      "clientId": "editor-browser",
+      "resource": "https://editor.example.org/edits",
+      "origin": "https://editor.example.org"
+    }
+  ]
+}
+```
+
+One press starts the authorizations in order in the same popup. The
+provider must return the same UserInfo `sub` for each client. A provider
+that assigns different subject identifiers per client cannot use this
+flow. The worker publishes a login only after every exchange succeeds.
+Each origin receives only its own token. Sign-out or expiration of any
+one token ends the whole login. This option applies to browser clients.
 
 ### Use an account server
 

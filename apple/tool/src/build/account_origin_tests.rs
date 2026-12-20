@@ -763,6 +763,44 @@ fn account_product_accepts_bundled_typescript_and_images_together() {
 }
 
 #[test]
+fn account_files_require_the_storage_grant_and_standard_shape() {
+    let app = account_app_with(&[
+        ("  resource account =", "  resource greeting = welcome() as shape Profile else empty(subject=\"\")\n  resource account ="),
+        ("      button \"Sign in\"", "      text greeting.subject\n      button \"Sign in\""),
+    ]);
+    let dir = app.path();
+    let module = dir.join("modules/storage");
+    for (file, content) in exact_module_schema::local::install::files("storage").unwrap() {
+        let path = module.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    fs::write(
+        dir.join("app.ts"),
+        r#"import {listFiles} from "local/storage";
+export async function welcome() { return {subject: (await listFiles({cache:false})).join(",")} }"#,
+    )
+    .unwrap();
+    let path = dir.join("app.json");
+    let mut m: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    m["packages"] = serde_json::json!(["local/storage"]);
+    fs::write(&path, m.to_string()).unwrap();
+    assert!(super::selected(dir).unwrap_err().contains("storage.files"));
+    m["grants"] = serde_json::json!(["storage.files"]);
+    fs::write(&path, m.to_string()).unwrap();
+    assert!(super::selected(dir).unwrap().is_some());
+    let schema = module.join("module.contract");
+    fs::write(
+        &schema,
+        fs::read_to_string(&schema)
+            .unwrap()
+            .replace("removeFile", "erase"),
+    )
+    .unwrap();
+    assert!(super::selected(dir).is_err());
+}
+
+#[test]
 fn ios_account_confirmation_and_chart_keep_the_partition() {
     let confirm = (
         "  action signOut:",

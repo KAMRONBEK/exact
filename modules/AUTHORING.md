@@ -142,11 +142,22 @@ write each item under a unique name and list them with
 when the file was already absent.
 
 A name has 1 to 191 ASCII letters, digits, hyphens, underscores or dots.
-Start with a character other than a dot. Each directory belongs to
-one app. Signing out does not clear or partition these files. Keep private
-records in an account collection. The standalone iOS account host can
-run TypeScript but does not attach this local Swift provider. Store
-credentials with the account host.
+Start with a character other than a dot. Ordinary apps share one directory
+across logins. Keep credentials in the account host.
+
+### Files for a signed-in account on iOS
+
+In a standalone app with `partition account keep-sealed`, install storage
+and declare the same grant. Call the functions above from `app.ts` after
+sign-in. The host selects a directory for the current account. Signing out
+closes it and rejects pending operations from that login. Files stay on
+the device and reopen when the same account signs in again. A signed-out
+operation fails. Remove files before sign-out if the app must delete them.
+
+The account worker implements the standard `local/storage` interface.
+It uses separate `Files` and `FileCache` directories inside the partition.
+It does not run changes to the installed Swift provider or import files
+from the app-wide directory. Keep other local modules out of this product.
 
 ### Import Exact 2 files on Apple platforms
 

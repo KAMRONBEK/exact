@@ -1,17 +1,14 @@
 use crate::root;
 use exact_plan::{BindingKind, NodesId, Plan};
-use exact_schema::{PropId, StyleId};
+use exact_schema::PropId;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
 };
 
-pub(crate) const UNSUPPORTED: &str =
-    "-exact-control-size requires a standalone UIKit product. Omit it or build the app with the per-app Core archive.";
-
 pub(crate) use exact_core_plan::needs_button_metrics as sized;
 
-/// Capture the sizes and styles each button can select.
+/// Capture the sizes and styles each metrics-eligible button can select.
 fn configurations_for(plan: &Plan, node: &exact_plan::NodesRow) -> Vec<(u32, u32)> {
     let mut sizes = BTreeSet::new();
     let mut styles = Vec::new();
@@ -47,14 +44,22 @@ pub(super) struct Content {
     pub(super) titles: BTreeMap<(u32, u32), BTreeSet<String>>,
 }
 
-/// Qualify the face before generating its preparation set. Only images inside
-/// sized native buttons need a symbol measurement before the first layout.
+/// Collect pre-capture faces, titles, and symbols for buttons that qualify for `ButtonMetrics`
+/// (`LLP 1258.004`). Buttons with custom face overrides or runtime text fall back to `CoreLeaf`.
 pub(super) fn content(plan: &Plan) -> Result<Content, (NodesId, &'static str)> {
     let mut content = Content::default();
+    let eligible = exact_core_plan::button_metrics_eligible_nodes(plan);
     let by_node: Vec<_> = plan
         .nodes
         .iter()
-        .map(|n| configurations_for(plan, &n))
+        .enumerate()
+        .map(|(index, n)| {
+            if eligible[index] {
+                configurations_for(plan, &n)
+            } else {
+                Vec::new()
+            }
+        })
         .collect();
     for (index, faces) in by_node.iter().enumerate() {
         for &face in faces {
@@ -68,40 +73,16 @@ pub(super) fn content(plan: &Plan) -> Result<Content, (NodesId, &'static str)> {
     for (index, node) in plan.nodes.iter().enumerate() {
         let image = node.node_type == exact_schema::NodeType::Image as u8;
         let text = node.node_type == exact_schema::NodeType::Text as u8;
-        let custom_face = node.bindings.iter().map(|id| plan.binding(id)).any(|b| {
-            b.written
-                && b.kind == BindingKind::Style
-                && match StyleId::from_bit(b.id.into()) {
-                    Some(
-                        StyleId::FontSize
-                        | StyleId::FontWeight
-                        | StyleId::FontFamily
-                        | StyleId::FontStyle
-                        | StyleId::LetterSpacing
-                        | StyleId::LineHeight
-                        | StyleId::WhiteSpace
-                        | StyleId::LineClamp,
-                    ) => true,
-                    Some(StyleId::FlexDirection) => {
-                        !exact_core_plan::binding_literal_value(plan, &b)
-                            .is_some_and(|v| v.as_str() == Some("row"))
-                    }
-                    _ => false,
-                }
-        });
-        if !text && !image && !custom_face {
+        if !text && !image {
             continue;
         }
         let owners = exact_core_plan::ancestor_nodes(plan, Some(NodesId(index as u32)), None);
-        let Some(&owner) = owners.iter().find(|id| !by_node[id.0 as usize].is_empty()) else {
-            continue;
-        };
         let faces: Vec<_> = owners
             .into_iter()
             .flat_map(|id| &by_node[id.0 as usize])
             .collect();
-        if custom_face {
-            return Err((owner, "A sized button uses the platform title font, word wrapping and a leading symbol. Omit the face override or omit -exact-control-size."));
+        if faces.is_empty() {
+            continue;
         }
         for binding in node
             .bindings
@@ -112,7 +93,7 @@ pub(super) fn content(plan: &Plan) -> Result<Content, (NodesId, &'static str)> {
             if text && binding.id == PropId::Text as u16 {
                 // Core Text metrics alone do not identify UIKit's caption insets.
                 // Prepare every reachable spelling, including both arms of a choice.
-                if !exact_core_plan::closed_string_words(plan, &binding, |title| {
+                exact_core_plan::closed_string_words(plan, &binding, |title| {
                     for &face in &faces {
                         let parts = content.titles.get_mut(face).unwrap();
                         parts.extend(
@@ -123,33 +104,24 @@ pub(super) fn content(plan: &Plan) -> Result<Content, (NodesId, &'static str)> {
                                 .map(str::to_owned),
                         );
                     }
-                }) {
-                    return Err((owner, "A sized button needs a literal title or a choice between known titles. Omit -exact-control-size for a runtime title."));
-                }
+                });
             }
             if !image || binding.id != PropId::ImageSource as u16 {
                 continue;
             }
-            let mut valid = true;
-            let closed = exact_core_plan::closed_string_words(plan, &binding, |source| {
+            exact_core_plan::closed_string_words(plan, &binding, |source| {
                 let Some(role) = source.strip_prefix("symbol:") else {
-                    valid = false;
                     return;
                 };
                 let key = exact_schema::apple_symbol_name(role);
-                if key.is_empty()
-                    || [role, key]
+                if !key.is_empty()
+                    && ![role, key]
                         .iter()
                         .any(|name| name.chars().any(char::is_control))
                 {
-                    valid = false;
-                    return;
+                    content.symbols.insert((role.to_owned(), key.to_owned()));
                 }
-                content.symbols.insert((role.to_owned(), key.to_owned()));
             });
-            if !closed || !valid {
-                return Err((owner, "A sized button needs a literal system symbol or a choice between known symbols. Use a custom button for a runtime image."));
-            }
         }
     }
     Ok(content)
@@ -223,7 +195,6 @@ pub(super) fn emit(
          let admittedButtons: [ButtonFace: [String]] = [{faces}]\n\
          @MainActor func buttonOpening(_ view: SessionView, _ open: Bool) -> Bool {{ false }}\n\
          @MainActor func prepareButtonMetrics(_ view: SessionView, _ raw: UnsafeMutableRawPointer, _ open: Bool) throws {{ try ButtonEnvironment.install(view, raw, open) }}\n\
-         @MainActor func refreshButtonMetrics(_ view: SessionView) {{ ButtonEnvironment.refresh(view) }}\n\
-         @MainActor func measuredButton(_ view: SessionView, _ style: UInt32, _ size: UInt32) -> Bool {{ admittedButtons.keys.contains(ButtonFace(style: style, size: size)) }}\n"
+         @MainActor func refreshButtonMetrics(_ view: SessionView) {{ ButtonEnvironment.refresh(view) }}\n"
     );
 }

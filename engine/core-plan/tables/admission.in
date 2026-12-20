@@ -184,6 +184,7 @@ admission! {
         ("style.font_weight", Style(P::WEIGHT)),
         ("style.appearance", Style(P::APPEARANCE)),
         ("style.control_size", Style(P::CONTROL_SIZE)),
+        ("style.control_corner_style", Style(P::CONTROL_CORNER_STYLE)),
         ("style.field_sizing", Style(P::FIELD_SIZING)),
         ("style.resize", Metadata),
         ("style.box_sizing", Style(P::BOX_SIZING)),

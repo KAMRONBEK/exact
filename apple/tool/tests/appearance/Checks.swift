@@ -190,13 +190,17 @@ final class AppearanceChecks {
       if native == nil && disabled && host.seeded("css-disabled-dims") { actual.alpha *= 0.5 }
       check(actual.isEnabled == expected.isEnabled, "disabled state")
       check(abs(actual.alpha - expected.alpha) < 0.000001, "disabled alpha")
-      let a = colour(native?.currentTitleColor ?? label?.textColor, host.traitCollection)
+      let a = colour(
+        native?.titleLabel?.textColor ?? native?.currentTitleColor ?? label?.textColor,
+        host.traitCollection)
       let b = colour(expected.currentTitleColor, host.traitCollection)
       check(
         a != nil && b != nil && zip(a!, b!).allSatisfy { abs($0 - $1) < 0.000001 },
         "authored disabled ink")
       if let native {
-        check(!native.adjustsImageWhenDisabled, "automatic image dimming")
+        check(
+          native.configuration != nil || !native.adjustsImageWhenDisabled, "automatic image dimming"
+        )
       } else {
         check(
           actual.accessibilityTraits.contains(.notEnabled) == !expected.isEnabled,

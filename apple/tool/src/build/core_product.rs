@@ -44,6 +44,7 @@ impl Own {
 #[derive(Default)]
 pub(super) struct Selected {
     pub(super) module_host: bool,
+    pub(super) account_files: bool,
     pub(super) packages: super::native_views::local::Packages,
     pub(super) config: CoreArchivePlan,
     development: bool,
@@ -220,13 +221,13 @@ impl Selected {
         if standalone && self.config.timer_delays && self.own.is_none() {
             self.own = Some(Own::Core);
         }
-        self.config.button_metrics = super::button_metrics::sized(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
-        self.config.audio = crate::admit::audio(plan, manifest, per_app)?;
-        if self.config.button_metrics && !per_app {
-            return Err(super::button_metrics::UNSUPPORTED.into());
+        self.config.button_metrics = per_app && super::button_metrics::sized(plan);
+        if self.config.button_metrics && self.own.is_none() {
+            self.own = Some(Own::Core);
         }
-        let local = super::native_views::local::has_calls(plan)
+        self.config.audio = crate::admit::audio(plan, manifest, per_app)?;
+        let local = (!self.account_files && super::native_views::local::has_calls(plan))
             || super::native_views::local::has_views(plan);
         if local && !standalone {
             return Err("Local Swift providers require a standalone UIKit app".into());

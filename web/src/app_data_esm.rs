@@ -5,7 +5,7 @@ use crate::{plan::Plan, resource::quote};
 use exact_js_ts_build::GrantedCapabilities;
 use exact_plan::{ResourcesRow, TypeKind, TypesId};
 use oxc_ast::{ast, AstKind};
-use oxc_span::{GetSpan, SourceType};
+use oxc_span::{GetSpan, SourceType, Span};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -328,12 +328,7 @@ fn check_pure_top_const_init(expr: &ast::Expression<'_>) -> Result<(), String> {
         | ast::Expression::ArrowFunctionExpression(_)
         | ast::Expression::FunctionExpression(_) => Ok(()),
         ast::Expression::Identifier(id) if id.name == "undefined" => Ok(()),
-        ast::Expression::TemplateLiteral(tpl) => {
-            for e in &tpl.expressions {
-                check_pure_top_const_init(e)?;
-            }
-            Ok(())
-        }
+        ast::Expression::TemplateLiteral(tpl) => tpl.expressions.iter().try_for_each(check_pure_top_const_init),
         ast::Expression::UnaryExpression(u) => check_pure_top_const_init(&u.argument),
         ast::Expression::BinaryExpression(b) => {
             check_pure_top_const_init(&b.left)?;
@@ -362,51 +357,38 @@ fn check_pure_top_const_init(expr: &ast::Expression<'_>) -> Result<(), String> {
 }
 
 fn check_frozen_literal(expr: &ast::Expression<'_>) -> Result<(), String> {
-    let expr = expr.get_inner_expression();
-    match expr {
+    const SPREAD: &str = "spread inside top-level Object.freeze literal is forbidden in app.ts";
+    match expr.get_inner_expression() {
         ast::Expression::ArrayExpression(arr) => {
             for elem in &arr.elements {
-                match elem {
-                    ast::ArrayExpressionElement::Elision(_) => {}
-                    ast::ArrayExpressionElement::SpreadElement(_) => {
-                        return Err(
-                            "spread inside top-level Object.freeze literal is forbidden in app.ts"
-                                .into(),
-                        );
-                    }
-                    other => {
-                        if let Some(e) = other.as_expression() {
-                            check_pure_top_const_init(e)?;
-                        }
-                    }
+                if matches!(elem, ast::ArrayExpressionElement::SpreadElement(_)) {
+                    return Err(SPREAD.into());
+                }
+                if let Some(e) = elem.as_expression() {
+                    check_pure_top_const_init(e)?;
                 }
             }
-            Ok(())
         }
         ast::Expression::ObjectExpression(obj) => {
             for prop in &obj.properties {
-                match prop {
-                    ast::ObjectPropertyKind::ObjectProperty(p) => {
-                        if p.computed {
-                            return Err("computed key inside top-level Object.freeze literal is forbidden in app.ts".into());
-                        }
-                        if matches!(p.kind, ast::PropertyKind::Get | ast::PropertyKind::Set) {
-                            return Err("accessors inside top-level Object.freeze literal are forbidden in app.ts".into());
-                        }
-                        check_pure_top_const_init(&p.value)?;
-                    }
-                    ast::ObjectPropertyKind::SpreadProperty(_) => {
-                        return Err(
-                            "spread inside top-level Object.freeze literal is forbidden in app.ts"
-                                .into(),
-                        );
-                    }
+                let ast::ObjectPropertyKind::ObjectProperty(p) = prop else {
+                    return Err(SPREAD.into());
+                };
+                if p.computed {
+                    return Err("computed key inside top-level Object.freeze literal is forbidden in app.ts".into());
                 }
+                if matches!(p.kind, ast::PropertyKind::Get | ast::PropertyKind::Set) {
+                    return Err(
+                        "accessors inside top-level Object.freeze literal are forbidden in app.ts"
+                            .into(),
+                    );
+                }
+                check_pure_top_const_init(&p.value)?;
             }
-            Ok(())
         }
-        other => check_pure_top_const_init(other),
+        other => return check_pure_top_const_init(other),
     }
+    Ok(())
 }
 
 fn check_top_const_decls(v: &ast::VariableDeclaration<'_>) -> Result<(), String> {
@@ -426,21 +408,16 @@ fn check_top_const_decls(v: &ast::VariableDeclaration<'_>) -> Result<(), String>
 fn static_string_expr(expr: &ast::Expression<'_>) -> Option<String> {
     match expr.get_inner_expression() {
         ast::Expression::StringLiteral(s) => s.value.as_str().map(ToOwned::to_owned),
-        ast::Expression::TemplateLiteral(tpl) if tpl.expressions.is_empty() => {
-            tpl.quasis.first().and_then(|q| {
-                q.value
-                    .cooked
-                    .as_ref()
-                    .and_then(|c| c.as_str())
-                    .map(ToOwned::to_owned)
-            })
-        }
+        ast::Expression::TemplateLiteral(tpl) if tpl.expressions.is_empty() => tpl
+            .quasis
+            .first()?
+            .value
+            .cooked
+            .as_ref()?
+            .as_str()
+            .map(str::to_owned),
         ast::Expression::BinaryExpression(b) if b.operator == ast::BinaryOperator::Addition => {
-            Some(format!(
-                "{}{}",
-                static_string_expr(&b.left)?,
-                static_string_expr(&b.right)?
-            ))
+            Some(static_string_expr(&b.left)? + &static_string_expr(&b.right)?)
         }
         _ => None,
     }
@@ -470,6 +447,18 @@ fn is_object_or_reflect_ident(expr: &ast::Expression<'_>) -> bool {
     )
 }
 
+fn restricted_object(expr: &ast::Expression<'_>) -> bool {
+    is_math_ident(expr) || is_object_or_reflect_ident(expr)
+}
+
+fn key_name<'a>(key: &'a ast::PropertyKey<'_>) -> Option<&'a str> {
+    match key {
+        ast::PropertyKey::StaticIdentifier(id) => Some(id.name.as_str()),
+        ast::PropertyKey::StringLiteral(s) => s.value.as_str(),
+        _ => None,
+    }
+}
+
 fn check_object_pattern_purity(
     pat: &ast::ObjectPattern<'_>,
     rhs_is_math: bool,
@@ -478,12 +467,7 @@ fn check_object_pattern_purity(
         if prop.computed {
             return Err("computed destructuring key is forbidden in app.ts".into());
         }
-        let key_name = match &prop.key {
-            ast::PropertyKey::StaticIdentifier(id) => Some(id.name.as_str()),
-            ast::PropertyKey::StringLiteral(s) => s.value.as_str(),
-            _ => None,
-        };
-        if let Some(name) = key_name {
+        if let Some(name) = key_name(&prop.key) {
             if is_forbidden_prop_name(name) {
                 return Err(format!("app.ts cannot destructure property `{name}`"));
             }
@@ -502,15 +486,13 @@ fn transpile_and_admit(
 ) -> Result<(String, BTreeSet<String>), String> {
     let source = semantic.source_text();
     let mut exports = BTreeSet::new();
-    let mut remove: Vec<(usize, usize)> = Vec::new();
-    let mut replace: Vec<(usize, usize, String)> = Vec::new();
+    let mut edits = Vec::new();
 
     for stmt in &semantic.nodes().program().body {
         match stmt {
             ast::Statement::ImportDeclaration(import) => {
                 if import.import_kind.is_type() {
-                    let sp = import.span();
-                    remove.push((sp.start as usize, sp.end as usize));
+                    edits.push((import.span, String::new()));
                 } else {
                     if import.with_clause.is_some() || import.phase.is_some() {
                         return Err("app.ts requires ordinary named TypeScript imports".into());
@@ -528,8 +510,7 @@ fn transpile_and_admit(
                         };
                         if !spec.import_kind.is_type() {
                             names.push(spec.imported.name().as_str().to_owned());
-                            bindings
-                                .push(&source[spec.span.start as usize..spec.span.end as usize]);
+                            bindings.push(spec.span.source_text(source));
                         }
                     }
                     let js = if names.is_empty() {
@@ -540,7 +521,7 @@ fn transpile_and_admit(
                         let path = resolve_import(specifier, names)?;
                         format!("import {{{}}} from {};", bindings.join(","), quote(&path))
                     };
-                    replace.push((import.span.start as usize, import.span.end as usize, js));
+                    edits.push((import.span, js));
                 }
             }
             ast::Statement::ExportAllDeclaration(_) | ast::Statement::ExportFromDeclaration(_) => {
@@ -555,8 +536,7 @@ fn transpile_and_admit(
             ast::Statement::ExportDeclaration(decl) => match &decl.declaration {
                 ast::Declaration::TSTypeAliasDeclaration(_)
                 | ast::Declaration::TSInterfaceDeclaration(_) => {
-                    let sp = decl.span();
-                    remove.push((sp.start as usize, sp.end as usize));
+                    edits.push((decl.span, String::new()));
                 }
                 ast::Declaration::FunctionDeclaration(f) => {
                     if let Some(id) = &f.id {
@@ -578,23 +558,35 @@ fn transpile_and_admit(
             },
             ast::Statement::ExportNamedDeclaration(decl) => {
                 if decl.export_kind.is_type() {
-                    let sp = decl.span();
-                    remove.push((sp.start as usize, sp.end as usize));
+                    edits.push((decl.span, String::new()));
                     continue;
                 }
-                for spec in &decl.specifiers {
-                    if !spec.export_kind.is_type() {
-                        exports.insert(spec.exported.name().as_str().to_owned());
+                let mixed = decl.specifiers.iter().any(|s| s.export_kind.is_type());
+                let mut values = Vec::new();
+                for spec in decl.specifiers.iter().filter(|s| !s.export_kind.is_type()) {
+                    let name = spec.exported.name();
+                    exports.insert(name.as_str().to_owned());
+                    if mixed {
+                        let local = spec.local.name();
+                        values.push(if local == name {
+                            local.to_string()
+                        } else {
+                            format!("{local} as {name}")
+                        });
                     }
                 }
+                if mixed {
+                    let js = if values.is_empty() {
+                        String::new()
+                    } else {
+                        format!("export {{{}}};", values.join(","))
+                    };
+                    edits.push((decl.span, js));
+                }
             }
-            ast::Statement::TSTypeAliasDeclaration(d) => {
-                let sp = d.span();
-                remove.push((sp.start as usize, sp.end as usize));
-            }
-            ast::Statement::TSInterfaceDeclaration(d) => {
-                let sp = d.span();
-                remove.push((sp.start as usize, sp.end as usize));
+            ast::Statement::TSTypeAliasDeclaration(_)
+            | ast::Statement::TSInterfaceDeclaration(_) => {
+                edits.push((stmt.span(), String::new()));
             }
             ast::Statement::FunctionDeclaration(_)
             | ast::Statement::ClassDeclaration(_)
@@ -686,7 +678,7 @@ fn transpile_and_admit(
                 }
             }
             AstKind::ComputedMemberExpression(m) => {
-                if is_math_ident(&m.object) || is_object_or_reflect_ident(&m.object) {
+                if restricted_object(&m.object) {
                     return Err("computed member access on `Math`/`Object`/`Reflect` is forbidden in app.ts".into());
                 }
                 if let Some(prop) = static_string_expr(&m.expression) {
@@ -709,46 +701,33 @@ fn transpile_and_admit(
             }
             AstKind::VariableDeclarator(d) => {
                 if let ast::BindingPattern::ObjectPattern(pat) = &d.id {
-                    let rhs_is_math = d.init.as_ref().is_some_and(is_math_ident);
-                    check_object_pattern_purity(pat, rhs_is_math)?;
+                    check_object_pattern_purity(pat, d.init.as_ref().is_some_and(is_math_ident))?;
+                } else if d.init.as_ref().is_some_and(restricted_object) {
+                    return Err(
+                        "aliasing `Math`, `Object`, or `Reflect` is forbidden in app.ts".into(),
+                    );
                 }
-                if let Some(init) = &d.init {
-                    if is_math_ident(init) || is_object_or_reflect_ident(init) {
-                        if !matches!(d.id, ast::BindingPattern::ObjectPattern(_)) {
+            }
+            AstKind::ObjectPattern(pat) => check_object_pattern_purity(pat, false)?,
+            AstKind::AssignmentExpression(assign) => {
+                use ast::AssignmentTargetProperty::*;
+                let ast::AssignmentTarget::ObjectAssignmentTarget(pat) = &assign.left else {
+                    continue;
+                };
+                let rhs_is_math = is_math_ident(&assign.right);
+                for prop in &pat.properties {
+                    let name = match prop {
+                        AssignmentTargetPropertyProperty(p) if p.computed => {
                             return Err(
-                                "aliasing `Math`, `Object`, or `Reflect` is forbidden in app.ts"
-                                    .into(),
+                                "computed destructuring assignment is forbidden in app.ts".into()
                             );
                         }
-                    }
-                }
-            }
-            AstKind::ObjectPattern(pat) => {
-                check_object_pattern_purity(pat, false)?;
-            }
-            AstKind::AssignmentExpression(assign) => {
-                if let ast::AssignmentTarget::ObjectAssignmentTarget(pat) = &assign.left {
-                    let rhs_is_math = is_math_ident(&assign.right);
-                    for prop in &pat.properties {
-                        if let ast::AssignmentTargetProperty::AssignmentTargetPropertyProperty(p) = prop {
-                            if p.computed {
-                                return Err("computed destructuring assignment is forbidden in app.ts".into());
-                            }
-                            let key_name = match &p.name {
-                                ast::PropertyKey::StaticIdentifier(id) => Some(id.name.as_str()),
-                                ast::PropertyKey::StringLiteral(s) => s.value.as_str(),
-                                _ => None,
-                            };
-                            if let Some(name) = key_name {
-                                if is_forbidden_prop_name(name) || (rhs_is_math && name == "random") {
-                                    return Err(format!("app.ts cannot destructure property `{name}`"));
-                                }
-                            }
-                        } else if let ast::AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(p) = prop {
-                            let name = p.binding.name.as_str();
-                            if is_forbidden_prop_name(name) || (rhs_is_math && name == "random") {
-                                return Err(format!("app.ts cannot destructure property `{name}`"));
-                            }
+                        AssignmentTargetPropertyProperty(p) => key_name(&p.name),
+                        AssignmentTargetPropertyIdentifier(p) => Some(p.binding.name.as_str()),
+                    };
+                    if let Some(name) = name {
+                        if is_forbidden_prop_name(name) || (rhs_is_math && name == "random") {
+                            return Err(format!("app.ts cannot destructure property `{name}`"));
                         }
                     }
                 }
@@ -762,12 +741,12 @@ fn transpile_and_admit(
                         "calling a computed member expression is forbidden in app.ts".into(),
                     );
                 }
-                for arg in &call.arguments {
-                    if let Some(e) = arg.as_expression() {
-                        if is_math_ident(e) || is_object_or_reflect_ident(e) {
-                            return Err("passing `Math`, `Object`, or `Reflect` as an argument is forbidden in app.ts".into());
-                        }
-                    }
+                if call
+                    .arguments
+                    .iter()
+                    .any(|arg| arg.as_expression().is_some_and(restricted_object))
+                {
+                    return Err("passing `Math`, `Object`, or `Reflect` as an argument is forbidden in app.ts".into());
                 }
             }
             AstKind::NewExpression(ne) => {
@@ -787,83 +766,34 @@ fn transpile_and_admit(
             AstKind::ImportExpression(_) => {
                 return Err("dynamic import is forbidden in app.ts".into());
             }
-            AstKind::TSTypeAnnotation(ann) => {
-                let sp = ann.span();
-                remove.push((sp.start as usize, sp.end as usize));
+            AstKind::TSTypeAnnotation(_)
+            | AstKind::TSTypeParameterDeclaration(_)
+            | AstKind::TSTypeParameterInstantiation(_) => edits.push((node.span(), String::new())),
+            AstKind::TSAsExpression(e) => erase_suffix(&mut edits, e.expression.span(), e.span),
+            AstKind::TSSatisfiesExpression(e) => {
+                erase_suffix(&mut edits, e.expression.span(), e.span)
             }
-            AstKind::TSTypeParameterDeclaration(tp) => {
-                let sp = tp.span();
-                remove.push((sp.start as usize, sp.end as usize));
+            AstKind::TSNonNullExpression(e) => {
+                erase_suffix(&mut edits, e.expression.span(), e.span)
             }
-            AstKind::TSTypeParameterInstantiation(tp) => {
-                let sp = tp.span();
-                remove.push((sp.start as usize, sp.end as usize));
+            AstKind::TSTypeAssertion(e) => {
+                edits.push((
+                    Span::new(e.span.start, e.expression.span().start),
+                    String::new(),
+                ));
             }
-            AstKind::TSAsExpression(as_expr) => {
-                let inner_end = as_expr.expression.span().end as usize;
-                let outer_end = as_expr.span().end as usize;
-                remove.push((inner_end, outer_end));
-            }
-            AstKind::TSSatisfiesExpression(sat) => {
-                let inner_end = sat.expression.span().end as usize;
-                let outer_end = sat.span().end as usize;
-                remove.push((inner_end, outer_end));
-            }
-            AstKind::TSNonNullExpression(nn) => {
-                let inner_end = nn.expression.span().end as usize;
-                let outer_end = nn.span().end as usize;
-                remove.push((inner_end, outer_end));
-            }
-            AstKind::TSTypeAssertion(ta) => {
-                let outer_start = ta.span().start as usize;
-                let inner_start = ta.expression.span().start as usize;
-                remove.push((outer_start, inner_start));
-            }
-            AstKind::FormalParameter(param) => {
-                if param.optional {
-                    let pat_end = param.pattern.span().end as usize;
-                    if let Some(q) = source[pat_end..param.span().end as usize].find('?') {
-                        remove.push((pat_end + q, pat_end + q + 1));
-                    }
-                }
-            }
-            AstKind::ObjectProperty(prop) => {
-                let _ = prop;
-            }
-            AstKind::ExportNamedDeclaration(decl) if !decl.export_kind.is_type() => {
-                let has_type_spec = decl.specifiers.iter().any(|s| s.export_kind.is_type());
-                if has_type_spec {
-                    let value_specs: Vec<String> = decl
-                        .specifiers
-                        .iter()
-                        .filter(|s| !s.export_kind.is_type())
-                        .map(|s| {
-                            let local = s.local.name();
-                            let exp = s.exported.name();
-                            if local == exp {
-                                local.to_string()
-                            } else {
-                                format!("{local} as {exp}")
-                            }
-                        })
-                        .collect();
-                    let sp = decl.span();
-                    if value_specs.is_empty() {
-                        remove.push((sp.start as usize, sp.end as usize));
-                    } else {
-                        replace.push((
-                            sp.start as usize,
-                            sp.end as usize,
-                            format!("export {{{}}};", value_specs.join(",")),
-                        ));
-                    }
+            AstKind::FormalParameter(param) if param.optional => {
+                let tail = Span::new(param.pattern.span().end, param.span.end);
+                if let Some(offset) = tail.source_text(source).find('?') {
+                    let at = tail.start + offset as u32;
+                    edits.push((Span::new(at, at + 1), String::new()));
                 }
             }
             _ => {}
         }
     }
 
-    let js = apply_edits(source, remove, replace);
+    let js = apply_edits(source, edits);
 
     // Fail-closed: verify stripped output parses cleanly as standard browser ESM.
     let js_alloc = oxc_allocator::Allocator::default();
@@ -874,40 +804,29 @@ fn transpile_and_admit(
     Ok((js, exports))
 }
 
-fn apply_edits(
-    source: &str,
-    mut remove: Vec<(usize, usize)>,
-    replace: Vec<(usize, usize, String)>,
-) -> String {
-    let mut edits: Vec<(usize, usize, String)> = replace;
-    remove.sort_unstable();
-    for (s, e) in remove {
-        if s < e {
-            edits.push((s, e, String::new()));
-        }
-    }
-    edits.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)));
-    let mut merged: Vec<(usize, usize, String)> = Vec::new();
-    for (s, e, rep) in edits {
-        if let Some(last) = merged.last_mut() {
-            if s < last.1 {
-                // Nested removal inside an outer removal/replacement: keep the outer edit.
-                if e > last.1 && last.2.is_empty() && rep.is_empty() {
-                    last.1 = e;
-                }
-                continue;
-            }
-        }
-        merged.push((s, e, rep));
-    }
+fn erase_suffix(edits: &mut Vec<(Span, String)>, inner: Span, outer: Span) {
+    edits.push((Span::new(inner.end, outer.end), String::new()));
+}
+
+fn apply_edits(source: &str, mut edits: Vec<(Span, String)>) -> String {
+    // Outer edits own nested syntax. For equal spans a replacement takes priority.
+    edits.sort_by_key(|(span, text)| (span.start, std::cmp::Reverse(span.end), text.is_empty()));
     let mut out = String::with_capacity(source.len());
-    let mut at = 0usize;
-    for (s, e, rep) in merged {
-        out.push_str(&source[at..s]);
-        out.push_str(&rep);
-        at = e;
+    let mut at = 0;
+    let mut removed = false;
+    for (span, text) in edits {
+        if span.start < at {
+            if removed && text.is_empty() {
+                at = at.max(span.end);
+            }
+            continue;
+        }
+        out.push_str(&source[at as usize..span.start as usize]);
+        out.push_str(&text);
+        at = span.end;
+        removed = text.is_empty();
     }
-    out.push_str(&source[at..]);
+    out.push_str(&source[at as usize..]);
     out
 }
 

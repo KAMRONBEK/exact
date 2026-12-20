@@ -54,7 +54,7 @@ pub(super) fn enclosing(p: &Plan, n: NodesId) -> Option<NodesId> {
     enclosing_row(p, &p.node(n))
 }
 
-pub(super) fn enclosing_row(p: &Plan, node: &exact_plan::NodesRow) -> Option<NodesId> {
+pub fn enclosing_row(p: &Plan, node: &exact_plan::NodesRow) -> Option<NodesId> {
     if node.parent.is_some() {
         return node.parent;
     }
@@ -431,8 +431,174 @@ pub fn button_size_binding(b: &exact_plan::BindingsRow) -> bool {
     b.written && control_size(b)
 }
 
+/// Whether a binding customizes a native button's face geometry beyond UIKit's stock
+/// `UIButton.Configuration` metrics (`LLP 1258.004`).
+pub fn button_custom_face_binding(p: &Plan, b: &exact_plan::BindingsRow) -> bool {
+    use crate::vocab::StyleId;
+    if !b.written || b.kind != BindingKind::Style {
+        return false;
+    }
+    match StyleId::from_bit(b.id.into()) {
+        Some(
+            StyleId::FontSize
+            | StyleId::FontWeight
+            | StyleId::FontFamily
+            | StyleId::FontStyle
+            | StyleId::FontVariantNumeric
+            | StyleId::LetterSpacing
+            | StyleId::LineHeight
+            | StyleId::WhiteSpace
+            | StyleId::LineClamp
+            | StyleId::PaddingTop
+            | StyleId::PaddingRight
+            | StyleId::PaddingBottom
+            | StyleId::PaddingLeft
+            | StyleId::RowGap
+            | StyleId::ColumnGap
+            | StyleId::TextAlign
+            | StyleId::ControlCornerStyle
+            | StyleId::BorderRadiusTopLeft
+            | StyleId::BorderRadiusTopRight
+            | StyleId::BorderRadiusBottomRight
+            | StyleId::BorderRadiusBottomLeft,
+        ) => true,
+        Some(StyleId::FlexDirection) => {
+            !crate::binding_literal_value(p, b).is_some_and(|v| v.as_str() == Some("row"))
+        }
+        _ => false,
+    }
+}
+
+fn button_self_metrics_eligible(p: &Plan, n: &exact_plan::NodesRow) -> bool {
+    if !button(p, n) {
+        return false;
+    }
+    let mut has_size = false;
+    for id in n.bindings.iter() {
+        let b = p.binding(id);
+        if button_custom_face_binding(p, &b) {
+            return false;
+        }
+        if button_size_binding(&b) {
+            if !button_sizes(p, &b, |_| {}) {
+                return false;
+            }
+            has_size = true;
+        }
+        if b.kind == BindingKind::Prop && b.id == PropId::ButtonStyle as u16 {
+            let mut valid = true;
+            if !crate::closed_string_words(p, &b, |word| {
+                valid &= measured_button_style(word).is_some();
+            }) || !valid
+            {
+                return false;
+            }
+        }
+    }
+    has_size
+}
+
+fn button_child_metrics_eligible(
+    p: &Plan,
+    child: &exact_plan::NodesRow,
+    is_text: bool,
+    is_image: bool,
+) -> bool {
+    for bid in child.bindings.iter() {
+        let b = p.binding(bid);
+        if button_custom_face_binding(p, &b) {
+            return false;
+        }
+        if b.kind == BindingKind::Prop
+            && is_text
+            && b.id == PropId::Text as u16
+            && !crate::closed_string_words(p, &b, |_| {})
+        {
+            return false;
+        }
+        if b.kind == BindingKind::Prop && is_image && b.id == PropId::ImageSource as u16 {
+            let mut valid = true;
+            let closed = crate::closed_string_words(p, &b, |source| {
+                let Some(role) = source.strip_prefix("symbol:") else {
+                    valid = false;
+                    return;
+                };
+                let key = exact_schema::apple_symbol_name(role);
+                if key.is_empty()
+                    || [role, key]
+                        .iter()
+                        .any(|name| name.chars().any(char::is_control))
+                {
+                    valid = false;
+                }
+            });
+            if !closed || !valid {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// For every node in `p`, whether it is a native button qualifying for pre-captured
+/// `ButtonMetrics` (`LLP 1258.004`), computed in one linear pass over `p.nodes`.
+pub fn button_metrics_eligible_nodes(p: &Plan) -> Vec<bool> {
+    let mut eligible = Vec::with_capacity(p.nodes.len());
+    let mut any = false;
+    for n in p.nodes.iter() {
+        let ok = button_self_metrics_eligible(p, &n);
+        any |= ok;
+        eligible.push(ok);
+    }
+    if !any {
+        return eligible;
+    }
+    let mut seen_text = alloc::vec![false; p.nodes.len()];
+    for (idx, child) in p.nodes.iter().enumerate() {
+        let is_image = child.node_type == NodeType::Image as u8;
+        let is_text = child.node_type == NodeType::Text as u8;
+        if !is_image && !is_text {
+            continue;
+        }
+        let mut visit = |oi: usize| {
+            if !eligible[oi] {
+                return;
+            }
+            if is_image && seen_text[oi] {
+                eligible[oi] = false;
+                return;
+            }
+            if is_text {
+                seen_text[oi] = true;
+            }
+            if !button_child_metrics_eligible(p, &child, is_text, is_image) {
+                eligible[oi] = false;
+            }
+        };
+        if let Some(parent) = enclosing_row(p, &child) {
+            visit(parent.0 as usize);
+        } else {
+            for owner in ancestor_nodes(p, Some(NodesId(idx as u32)), None) {
+                let oi = owner.0 as usize;
+                if oi != idx {
+                    visit(oi);
+                }
+            }
+        }
+    }
+    eligible
+}
+
+/// Whether a native button node in `p` qualifies for pre-captured `ButtonMetrics` (`LLP 1258.004`).
+pub fn button_metrics_eligible(p: &Plan, button_idx: usize) -> bool {
+    button_metrics_eligible_nodes(p)
+        .get(button_idx)
+        .copied()
+        .unwrap_or(false)
+}
+
 pub fn needs_button_metrics(p: &Plan) -> bool {
-    p.bindings.iter().any(|b| button_size_binding(&b))
+    button_metrics_eligible_nodes(p).into_iter().any(|ok| ok)
 }
 
 /// The layout operand of a directly authored button size.
@@ -481,8 +647,7 @@ pub(super) fn control_sizing<const SELECT: u32>(
             && crate::direct(&p.code_at(b.expr), Opcode::Str)
                 .is_some_and(|id| p.str(StrId(id)) == "-exact-grouped-switch-size");
     }
-    BUTTON_METRICS
-        && SELECT & crate::PROPERTY_WORDS != 0
+    SELECT & crate::PROPERTY_WORDS != 0
         && button(p, n)
         && button_sizes(p, b, |_| {})
         && node_bindings(p, n).all(|style| {
@@ -632,7 +797,7 @@ pub fn range_inputs(p: &Plan) -> impl Iterator<Item = NodesId> + '_ {
     controls_of_kind(p, LayoutKind::Range)
 }
 
-pub(super) fn button(p: &Plan, n: &exact_plan::NodesRow) -> bool {
+pub fn button(p: &Plan, n: &exact_plan::NodesRow) -> bool {
     n.node_type == NodeType::Control as u8 && literal_text(p, n, PropId::Type) == Some("button")
 }
 /// The initial progress kind. A timed bar becomes indeterminate when

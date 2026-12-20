@@ -86,9 +86,7 @@ macro_rules! admission {
                 || env::var_os("CARGO_CFG_EXACT_GEOMETRY_OBSERVERS").is_some();
             $(if (geometry || !matches!($key, "handlers.event.resize" | "handlers.event.intersect"))
                 && (image_nodes || $key != "node.Image")
-                && (vectors || $key != "style.transform")
-                && ($key != "style.control_size" || env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
-                    || env::var_os("CARGO_CFG_EXACT_BUTTON_METRICS").is_some()) {
+                && (vectors || $key != "style.transform") {
                 emit($key, stringify!($lower));
             })*
             if native { $(emit($native, "Metadata");)* }

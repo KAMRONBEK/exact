@@ -597,15 +597,21 @@ fn grouped_switch_leaves_button_metrics_to_authored_buttons() {
     let admission = exact_core_link::admit_ios(&mixed, false).unwrap();
     assert_eq!(admission.used["style.control_size"], 1);
     assert!(button_metrics::sized(&mixed));
-    assert!(exact_core_link::plan_uses_material(&mixed));
+    assert!(!exact_core_link::plan_uses_material(&mixed));
+    assert!(exact_core_link::plan_uses_button_face(&mixed));
     assert_eq!(
         button_metrics::content(&mixed)
             .unwrap()
             .titles
             .into_keys()
             .collect::<Vec<_>>(),
-        [(1, 1)]
+        [(1, 2)]
     );
+    let child_text_face = contract::compile(
+        "component App:\n  view:\n    button appearance=\"auto\":\n      text \"OnlyChild\" text-align=\"start\" line-clamp=1\n",
+    )
+    .unwrap();
+    assert!(exact_core_link::plan_uses_button_face(&child_text_face));
 
     let size = plan
         .bindings

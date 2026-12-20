@@ -35,6 +35,7 @@ const val FLAG_FIELD_FOCUS = 1 shl 12
 const val FLAG_FIELD_BLUR = 1 shl 13
 const val FLAG_FIELD_SUBMIT = 1 shl 16
 const val FLAG_FIELD_BARE = 1 shl 17
+const val FLAG_LAYOUT_RTL = 1 shl 18
 const val FLAG_FIELD_MULTILINE = 1 shl 19
 const val FLAG_AX_SELECTED = 1 shl 20
 const val FLAG_AX_CHECKED = 1 shl 21
@@ -56,8 +57,7 @@ const val AX_VALUE_MAX = 1_000_000
 const val PRESENTATION_SHEET = 1
 
 // Flags that affect HWUI canvas drawing so pure ARIA state flips do not dirty RenderNodes (P1).
-private const val VISUAL_FLAGS_MASK = FLAG_SCROLLS or FLAG_COVERED or FLAG_DIALOG_ROOT
-
+private const val VISUAL_FLAGS_MASK = FLAG_SCROLLS or FLAG_COVERED or FLAG_DIALOG_ROOT or FLAG_LAYOUT_RTL
 // Bitmask flags recorded in `SceneState.axStateChanged` for targeted virtual accessibility
 // state-change events when accessibility services are active.
 const val AX_CHANGE_EXPANDED = 1 shl 0
@@ -767,7 +767,7 @@ class SceneState : PlacementOwner() {
                 if (DATE_PICKERS) removePicker(id)
                 node.fieldHints = when (val tag = buf.get().toInt() and 0xFF) {
                     0 -> null
-                    1, 3, 5, 6 -> buf.readFieldHints(tag)
+                    1, 3, 5, 6, 7 -> buf.readFieldHints(tag)
                     2 -> {
                         check(DATE_PICKERS && mask and MASK_TEXT_STR != 0)
                         readPicker(node, buf)
@@ -891,7 +891,7 @@ class SceneState : PlacementOwner() {
 
             val textChanged =
                 oldText != node.text ||
-                (node.kind == KIND_TEXT && oldHints != node.fieldHints) ||
+                ((node.kind == KIND_TEXT || node.kind == KIND_BUTTON) && oldHints != node.fieldHints) ||
                 oldTextColor != node.textColor ||
                 oldFontSize != node.fontSize ||
                 oldFontWeight != node.fontWeight ||

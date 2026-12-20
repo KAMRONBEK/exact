@@ -24,8 +24,9 @@ sha2 = "0.10"
 tempfile = "3"
 toml = "1"
 
+contract = { path = "../../contract/cli", default-features = false }
+
 [dev-dependencies]
-contract = { path = "../../contract/cli" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 ring = "0.17"
 exact-pkg-notifications = { path = "../../modules/packages/notifications" }

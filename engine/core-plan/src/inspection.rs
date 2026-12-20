@@ -1122,8 +1122,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                 site(at, key);
                 a.count_str(key, usize::from(count), true);
             };
-            if (SELECT & LISTS != 0 || sites::BUTTON_METRICS)
-                && b.is_style(StyleId::ControlSize)
+            if b.is_style(StyleId::ControlSize)
                 && rule.is_some()
                 && !sites::control_sizing::<SELECT>(p, &n, &b)
             {

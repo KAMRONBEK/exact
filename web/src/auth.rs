@@ -32,17 +32,12 @@ pub(crate) fn lower(plan: &mut exact_plan::Plan, manifest: &serde_json::Value) {
         if plan.fetch_named(name).is_some() {
             continue;
         }
-        let headers = if method == "POST" {
-            // A header a cross-site form cannot send: a cross-origin caller is preflighted.
-            vec![("X-Exact-Account", name)]
-        } else {
-            vec![]
-        };
         let start = plan.fetch_parts.len() as u32;
-        for (header, value) in headers {
+        if method == "POST" {
+            // A header a cross-site form cannot send. A cross-origin caller is preflighted.
             let row = FetchPartsRow {
-                name: intern(plan, header),
-                value: intern(plan, value),
+                name: intern(plan, "X-Exact-Account"),
+                value: intern(plan, name),
             };
             plan.fetch_parts.push(row);
         }
@@ -141,22 +136,20 @@ pub(crate) fn reply_fields(plan: &Plan, template: &str) -> Result<String, String
 }
 
 fn account_script(paginated: bool) -> Result<String, String> {
-    let template = include_str!("auth.js");
-    if !paginated {
-        return Ok(template.to_owned());
+    let mut script = include_str!("auth.js").to_owned();
+    if paginated {
+        // An account switch can reopen the same query in this turn. Close it
+        // first so a forced refresh cannot preserve the previous login's pages.
+        script.patch(
+            "resources.map(row=>row.value)",
+            "resources.map(row=>row.pageLimit?null:row.value)",
+        )?;
+        script.patch(
+            "    Object.assign(row,blank);",
+            "    if(row.pageLimit){pageGate(row,i,false);continue;}Object.assign(row,blank);",
+        )?;
     }
-    // An account switch can reopen the same query in this turn. Close it
-    // first so a forced refresh cannot preserve the previous login's pages.
-    let script = crate::active::events::replace_once(
-        template,
-        "resources.map(row=>row.value)",
-        "resources.map(row=>row.pageLimit?null:row.value)",
-    )?;
-    crate::active::events::replace_once(
-        &script,
-        "    Object.assign(row,blank);",
-        "    if(row.pageLimit){pageGate(row,i,false);continue;}Object.assign(row,blank);",
-    )
+    Ok(script)
 }
 
 const ACCOUNT_RUNTIME: &str = "/*account.runtime*/";
@@ -182,12 +175,9 @@ pub(crate) fn runtime(
             scoped.push(i.to_string());
         }
     }
-    let fetch = |name: &str| {
-        let found = plan
-            .fetches
-            .iter()
-            .position(|f| plan.str(plan.sources[f.source.0 as usize].name) == name);
-        found.map_or("-1".into(), |i| i.to_string())
+    let fetch = |name| {
+        crate::resource::sources::fetch_index(plan, name)
+            .map_or_else(|| "-1".into(), |i| i.to_string())
     };
     let script = account_script(!plan.resource_pages.is_empty())?;
     let script = crate::routes::select_template(&script, "public", web.pkce.is_some());
@@ -211,7 +201,8 @@ pub(crate) fn runtime(
     }
     if let Some(provider) = &web.pkce {
         let config = serde_json::json!({
-            "client": provider.client_id,
+            "clientId": provider.client_id,
+            "additionalClients": web.additional_clients,
             "scope": provider.scopes.join(" "),
             "issuer": provider.issuer,
             "authorization": provider.authorization_endpoint,
@@ -227,34 +218,30 @@ pub(crate) fn runtime(
         )?;
         script.push_str(&public);
     }
-    let mut edit = |from: &str, to: &str| -> Result<(), String> {
-        template.patch(from, to)?;
-        Ok(())
-    };
     // The action can copy a private reply before it asks to change the login.
     // Discard that turn's buffered writes while keeping later navigation live.
     if plan.fetch_named("exactSignIn").is_some() || plan.fetch_named("exactSignOut").is_some() {
-        edit(
+        template.patch(
             "for(const [i,v]of edits)applyWrite(i,v);",
             "if(!accountLeaving(true))for(const [i,v]of edits)applyWrite(i,v);",
         )?;
     }
-    edit("credentials:'omit'", "credentials:'same-origin'")?;
-    edit(
+    template.patch("credentials:'omit'", "credentials:'same-origin'")?;
+    template.patch(
         "const session=crypto.randomUUID()",
         "const session=accountId()",
     )?;
     if !plan.resources.is_empty() {
-        edit(
+        template.patch(
             "options.cache=forced?'reload':'default';",
             "options.cache='no-store';",
         )?;
     }
-    edit(
+    template.patch(
         "fetch(request.url,options)",
         "accountFetch(request,options)",
     )?;
-    edit(
+    template.patch(
         "const result=turn(apply(decodeReply(entry,reply)));",
         "const result=accountReceive(entry,reply,apply);",
     )?;

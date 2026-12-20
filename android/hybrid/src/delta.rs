@@ -5,7 +5,7 @@ use exact_scene::{
     Table, Text, TextColour, TextStyle,
 };
 #[cfg(exact_native)]
-use exact_scene::{Effect, FieldHints, Gesture, Material, ScrollPosition, SnapArea, SnapPort};
+use exact_scene::{ButtonFace, Effect, FieldHints, Gesture, ScrollPosition, SnapArea, SnapPort};
 #[cfg(exact_canvas_images)]
 use exact_scene::{ImageSource, ImageStyle};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -419,6 +419,10 @@ impl Session {
             for row in &rev.materials {
                 add_mask(row.node, MASK_PAINT);
             }
+            #[cfg(exact_native)]
+            for row in &rev.button_faces {
+                add_mask(row.node, MASK_PAINT | MASK_META_STR);
+            }
             #[cfg(all(exact_native, exact_scene_admission))]
             let need_scope_reparent =
                 had_sent_scopes || !self.sent_scopes.is_empty() || !rev.scopes.is_empty();
@@ -564,6 +568,8 @@ impl Session {
                     Some(Table::Effect) => MASK_TEXT_STYLE,
                     #[cfg(exact_native)]
                     Some(Table::Material) => MASK_PAINT,
+                    #[cfg(exact_native)]
+                    Some(Table::ButtonFace) => MASK_PAINT | MASK_META_STR,
                     #[cfg(exact_dynamic_colours)]
                     Some(Table::ColourRoles) => MASK_PAINT | MASK_TEXT_STYLE,
                     #[cfg(exact_canvas_images)]
@@ -613,6 +619,17 @@ impl Session {
                     }
                     if item.node.flags & flag::SCROLLS != 0 {
                         mask |= MASK_SCROLL;
+                    }
+                    #[cfg(exact_native)]
+                    if (mask & MASK_GEOM) != 0
+                        && self
+                            .snapshot
+                            .row::<ButtonFace>(id)
+                            .is_some_and(|(face, _)| {
+                                face.corner_style == 5 && (face.flags & (1 << 5)) == 0
+                            })
+                    {
+                        mask |= MASK_PAINT;
                     }
                 }
                 if mask != 0 {
@@ -891,15 +908,16 @@ impl Session {
                     borders = channels.borders;
                 }
                 #[cfg(exact_native)]
-                if let Some((mat, _)) = self.snapshot.row::<Material>(id) {
-                    material::apply_material_fallback(
-                        mat,
-                        dark,
-                        &mut bg,
-                        &mut widths,
-                        &mut borders,
-                    );
-                }
+                material::apply_paint_fallbacks(
+                    &self.snapshot,
+                    id,
+                    n,
+                    dark,
+                    &mut bg,
+                    &mut widths,
+                    &mut borders,
+                    &mut corners,
+                );
                 if (bg & 0xFF) == 0 && !bare && crate::fields::field_surface(n.kind) {
                     #[cfg(exact_dynamic_colours)]
                     let fallback = self.dynamic_colours.palette.map(|p| {

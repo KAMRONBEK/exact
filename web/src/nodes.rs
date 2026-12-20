@@ -399,7 +399,7 @@ pub(crate) fn scoped_ids(plan: &crate::plan::Plan) -> bool {
 pub(crate) struct LiveRows {
     pub image: bool,
     pub media: bool,
-    pub href: bool,
+    pub needs_href: bool,
     pub motion: bool,
     pub symbols: bool,
     pub artwork: bool,
@@ -418,7 +418,7 @@ impl LiveRows {
     }
 
     pub fn href(&mut self, value: &str) -> String {
-        self.href = true;
+        self.needs_href = true;
         format!("$href({value})")
     }
 
@@ -427,7 +427,7 @@ impl LiveRows {
         Self {
             image: self.has_image() && other.has_image(),
             media: self.media && other.media,
-            href: self.href && other.href,
+            needs_href: self.needs_href && other.needs_href,
             motion: self.motion && other.motion,
             symbols: self.symbols && other.symbols,
             artwork: self.has_artwork() && other.has_artwork(),
@@ -457,7 +457,7 @@ impl LiveRows {
         if self.media && !shared.media {
             helpers.push_str(&super::props::media_runtime(plan));
         }
-        if self.href && !shared.href {
+        if self.needs_href && !shared.needs_href {
             helpers.push_str(&crate::sanitize::href_runtime_js(&[]));
         }
         if self.motion && !shared.motion {

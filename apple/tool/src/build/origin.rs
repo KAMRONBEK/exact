@@ -27,6 +27,39 @@ pub(super) struct Origin {
     pub(super) account_sources: bool,
     pub(super) account_gestures: bool,
     pub(super) account_clipboard: bool,
+    pub(super) account_files: bool,
+}
+
+/// Only the standard storage interface can use the account worker's file codec.
+fn check_files(plan: &Plan, dir: &Path) -> std::result::Result<(), String> {
+    let manifest = contract::Manifest::read(dir)?;
+    if !manifest.json["grants"]
+        .as_array()
+        .is_some_and(|rows| rows.iter().any(|g| g == "storage.files"))
+    {
+        return Err("Account files require storage.files in app.json grants.".into());
+    }
+    if plan
+        .modules
+        .iter()
+        .any(|row| plan.str(row.package) != "local/storage")
+        || !plan.views.is_empty()
+        || exact_core_plan::app_sources(plan).is_empty()
+        || !dir.join("app.ts").is_file()
+    {
+        return Err("The iOS account host supports local/storage from app.ts only.".into());
+    }
+    let schema = std::fs::read_to_string(dir.join("modules/storage/module.contract"))
+        .map_err(|e| e.to_string())?;
+    let standard = exact_module_schema::local::install::files("storage")?
+        .into_iter()
+        .find(|(path, _)| path == "module.contract")
+        .expect("storage has a contract")
+        .1;
+    if !schema.split_whitespace().eq(standard.split_whitespace()) {
+        return Err("Account files require the standard local/storage interface.".into());
+    }
+    Ok(())
 }
 
 pub(super) fn compile(
@@ -145,6 +178,11 @@ pub(super) fn select_collection(
     origin.account = account.map(|account| account.record);
     if qualify || origin.account.is_some() {
         if origin.account.is_some() {
+            if super::native_views::local::has_calls(&plan.0) {
+                check_files(&plan.0, plan.1.compiled_app_root())
+                    .map_err(|why| refusal(source, origin.range.clone(), why))?;
+                origin.account_files = true;
+            }
             origin.account_gestures = super::swift_hooks::needs_gesture_bridge(&plan.0);
             origin.account_clipboard = exact_core_plan::clipboard_writer_required(&plan.0);
             origin.account_images = crate::selection::native(&plan.0, "Image");
@@ -223,6 +261,7 @@ impl Origin {
                             account: None,
                             account_images: false,
                             account_sources: false,
+                            account_files: false,
                             account_gestures: false,
                             account_clipboard: false,
                         },

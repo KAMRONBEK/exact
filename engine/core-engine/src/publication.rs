@@ -595,6 +595,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         let reader = core.reader();
         #[cfg(exact_tier2_text)]
         let updates = self.with_text_ancestors(core, updates);
+        #[cfg(exact_native)]
+        let updates = self.with_button_parents(core, numbers, last, updates);
         let changes = next.rows.changes(updates);
         for (at, row) in changes.map_err(fault)? {
             let node = numbers.number(&reader, row.id).map_err(fault)?;
@@ -661,6 +663,8 @@ impl<const SELECT: u32> Sites<SELECT> {
     ) -> Result<Option<Staged>, String> {
         #[cfg(all(exact_native, exact_tier2_text))]
         let updates = self.with_text_ancestors(core, updates);
+        #[cfg(exact_native)]
+        let updates = self.with_button_parents(core, numbers, last, updates);
         let Some(stacking_updates) =
             self.check_stacking_updates(core, Some(numbers), last, &updates)
         else {
@@ -903,6 +907,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 paint.as_ref(),
                 text_like,
                 symbol,
+                cfg!(exact_native) && kind == Kind::Button,
             )? {
                 side(sides, p);
             }
@@ -949,7 +954,6 @@ impl<const SELECT: u32> Sites<SELECT> {
         let has_material = SELECT & exact_core_plan::CARRIED != 0
             && crate::carried::material_row_in(
                 node,
-                kind,
                 carried_ref,
                 computed_style.as_deref(),
                 paint.as_ref().and_then(|p| p.glass_tint),
@@ -959,6 +963,60 @@ impl<const SELECT: u32> Sites<SELECT> {
                 side(sides, mat);
                 isolates
             });
+        #[cfg(exact_native)]
+        if kind == Kind::Button {
+            let reader = core.reader();
+            let order = reader.child_order(row.id);
+            let mut seen_text = false;
+            let mut seen_image = false;
+            let mut symbol_after_text = false;
+            let mut first_text_style = None;
+            for i in 0..order.len() {
+                let Some(cid) = order.get(i) else { continue };
+                let Some((_, csite)) = self.site(core, cid) else {
+                    continue;
+                };
+                if csite.node_type != NodeType::Text as u8
+                    && csite.node_type != NodeType::Image as u8
+                {
+                    continue;
+                }
+                let cstyle = (SELECT & exact_core_plan::STYLED != 0)
+                    .then(|| core.computed_style(cid))
+                    .flatten();
+                if cstyle
+                    .as_deref()
+                    .is_some_and(|s| s.display == Display::None)
+                {
+                    continue;
+                }
+                if csite.node_type == NodeType::Text as u8 {
+                    let non_empty = reader
+                        .get(cid)
+                        .is_some_and(|cn| cn.text.with_str(|t| !t.trim().is_empty()));
+                    if non_empty {
+                        if first_text_style.is_none() {
+                            first_text_style = cstyle;
+                        }
+                        seen_text = true;
+                    }
+                } else if !seen_image {
+                    seen_image = true;
+                    symbol_after_text = seen_text;
+                }
+            }
+            if let Some(face) = crate::carried::button_face_row(
+                node,
+                kind,
+                carried_ref,
+                computed_style.as_deref(),
+                first_text_style.as_deref(),
+                paint.as_ref(),
+                symbol_after_text,
+            ) {
+                side(sides, face);
+            }
+        }
         #[cfg(not(exact_native))]
         let has_material = carried_ref.is_some_and(|c| {
             matches!(

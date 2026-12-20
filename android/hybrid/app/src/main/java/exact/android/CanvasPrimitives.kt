@@ -102,27 +102,74 @@ internal class CanvasPrimitives(
             return (alpha.roundToInt() shl 24) or (color and 0xffffff)
         }
         val paint = measurer.drawPaintFor(face, tint(face))
+        val hints = node.fieldHints
+        val packed = hints?.traits ?: 0
+        val placement = packed and 7
+        val faceFlags = packed ushr 3
+        val textAlign = (packed ushr 10) and 7
+        val padTop = if ((faceFlags and 1) != 0) hints!!.top * density else 0f
+        val padRight = if ((faceFlags and 2) != 0) hints!!.right * density else 0f
+        val padBottom = if ((faceFlags and 4) != 0) hints!!.bottom * density else 0f
+        val padLeft = if ((faceFlags and 8) != 0) hints!!.left * density else 0f
+        val availW = (wPx - padLeft - padRight).coerceAtLeast(0f)
+        val availH = (hPx - padTop - padBottom).coerceAtLeast(0f)
         val size = if (symbol == null) 0f else {
             val points = if (symbol.fontSize > 0f) symbol.fontSize else 18f
-            minOf(wPx, hPx, points * density)
+            minOf(availW, availH, points * density)
         }
-        val gap = if (symbol == null || caption.title.isEmpty()) 0f else 4f * density
-        val room = (wPx - size - gap).coerceAtLeast(0f)
-        val label = TextUtils.ellipsize(caption.title, paint, room, TextUtils.TruncateAt.END).toString()
-        val textWidth = paint.measureText(label)
-        val spacing = if (label.isEmpty()) 0f else gap
-        val left = (wPx - textWidth - spacing - size) / 2
+        val gap = if (symbol == null || caption.title.isEmpty()) 0f else {
+            val dp = if ((faceFlags and 16) != 0) hints!!.scrollMarginTop else 4f
+            dp * density
+        }
+        val isRtl = (node.flags and FLAG_LAYOUT_RTL) != 0
+        fun alignedX(itemW: Float): Float = when (textAlign) {
+            1 -> if (isRtl) padLeft + availW - itemW else padLeft
+            2 -> if (isRtl) padLeft else padLeft + availW - itemW
+            3 -> padLeft
+            4 -> padLeft + availW - itemW
+            else -> padLeft + (availW - itemW) / 2f
+        }
         val save = canvas.save()
         canvas.clipRect(0f, 0f, wPx, hPx)
-        if (label.isNotEmpty()) {
-            val x = if (caption.leading) left + size + spacing else left
-            canvas.drawText(label, x, (hPx - paint.ascent() - paint.descent()) / 2, paint)
-        }
-        if (symbol != null) {
-            val x = if (caption.leading) left else left + textWidth + spacing
-            canvas.translate(x, (hPx - size) / 2)
-            val symTint = tint(symbol)
-            if ((symTint ushr 24) != 0) symbols.draw(canvas, symbol.imageUrl, symTint, size, size)
+        if (placement == 3 || placement == 4) {
+            val label = TextUtils.ellipsize(caption.title, paint, availW, TextUtils.TruncateAt.END).toString()
+            val textWidth = paint.measureText(label)
+            val textHeight = if (label.isEmpty()) 0f else paint.descent() - paint.ascent()
+            val spacing = if (label.isEmpty() || symbol == null) 0f else gap
+            val topY = padTop + (availH - size - spacing - textHeight) / 2f
+            if (label.isNotEmpty()) {
+                val y = if (placement == 3) topY + size + spacing else topY
+                canvas.drawText(label, alignedX(textWidth), y - paint.ascent(), paint)
+            }
+            if (symbol != null) {
+                val y = if (placement == 3) topY else topY + textHeight + spacing
+                canvas.translate(alignedX(size), y)
+                val symTint = tint(symbol)
+                if ((symTint ushr 24) != 0) symbols.draw(canvas, symbol.imageUrl, symTint, size, size)
+            }
+        } else {
+            val logicalLeading = when (placement) {
+                1 -> true
+                2 -> false
+                else -> caption.leading
+            }
+            val leading = if (isRtl) !logicalLeading else logicalLeading
+            val room = (availW - size - gap).coerceAtLeast(0f)
+            val label = TextUtils.ellipsize(caption.title, paint, room, TextUtils.TruncateAt.END).toString()
+            val textWidth = paint.measureText(label)
+            val spacing = if (label.isEmpty()) 0f else gap
+            val left = alignedX(textWidth + spacing + size)
+            val midY = padTop + availH / 2f
+            if (label.isNotEmpty()) {
+                val x = if (leading) left + size + spacing else left
+                canvas.drawText(label, x, midY - (paint.ascent() + paint.descent()) / 2f, paint)
+            }
+            if (symbol != null) {
+                val x = if (leading) left else left + textWidth + spacing
+                canvas.translate(x, midY - size / 2f)
+                val symTint = tint(symbol)
+                if ((symTint ushr 24) != 0) symbols.draw(canvas, symbol.imageUrl, symTint, size, size)
+            }
         }
         canvas.restoreToCount(save)
     }

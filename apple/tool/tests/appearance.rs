@@ -1313,6 +1313,7 @@ final class SessionView: UIView {
             source("swift/NativeAppearance.swift"),
             source("swift/Hover.swift"),
             source("swift/ButtonCaption.swift"),
+            source("glass/ButtonConfiguration.swift"),
             source("swift/Button.swift"),
             source("swift/Href.swift"),
             source("transform/TransitionTiming.swift"),

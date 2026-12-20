@@ -368,11 +368,10 @@ pub(super) fn parse_keyboard_event(payload: &str) -> Option<(String, exact_plan:
     Some((key.to_owned(), record))
 }
 
-/// Carried material / Liquid Glass / native button-style state (`LLP 1053.000`, `LLP 1069.011`).
+/// Carried material / Liquid Glass backdrop state (`LLP 1053.000`).
 #[cfg(exact_native)]
 pub(super) fn material_row_in(
     node: u32,
-    kind: exact_scene::Kind,
     set: Option<&dyn Set>,
     computed_style: Option<&exact_core::style_ir::ComputedStyle>,
     glass_tint: Option<[u32; 2]>,
@@ -412,19 +411,9 @@ pub(super) fn material_row_in(
         Some(Value::Int(v)) => (2, (*v as f32).clamp(0.0, 10000.0)),
         _ => (0, 0.0),
     };
-    let button_style = if kind == exact_scene::Kind::Button {
-        style_index(PropId::ButtonStyle, exact_schema::BUTTON_STYLES)
-    } else {
-        0
-    };
-    #[cfg(exact_button_metrics)]
-    let control_size = computed_style.map_or(0, |s| s.button_configuration()[1]);
-    #[cfg(not(exact_button_metrics))]
-    let control_size = 0;
-    let button_style = button_style.max(u32::from(control_size != 0));
     // `-exact-glass-tint` and `glassInteractive` apply only while a glass material
-    // (`glass` = 21, `glass-clear` = 22) or glass button style (`9..=12`) is active.
-    let is_glass = matches!(material, 21 | 22) || matches!(button_style, 9..=12);
+    // (`glass` = 21, `glass-clear` = 22) is active.
+    let is_glass = matches!(material, 21 | 22);
     let interactive = match (
         is_glass,
         set.and_then(|s| s.get(PropId::GlassInteractive as u16)),
@@ -437,7 +426,7 @@ pub(super) fn material_row_in(
         (true, Some([l, d])) => (1, l, d),
         _ => (0, 0, 0),
     };
-    (material != 0 || group != 0 || button_style != 0).then(|| {
+    (material != 0 || group != 0).then(|| {
         exact_scene::Material::new(
             node,
             material,
@@ -447,10 +436,170 @@ pub(super) fn material_row_in(
             tinted,
             tint_light,
             tint_dark,
-            button_style,
-            control_size,
         )
     })
+}
+
+/// Platform-native button face overrides (`Table::ButtonFace`, `LLP 1069.011.001`).
+/// Emits a row only when at least one non-default authored override is active.
+#[cfg(exact_native)]
+pub(super) fn button_face_row(
+    node: u32,
+    kind: exact_scene::Kind,
+    set: Option<&dyn Set>,
+    computed_style: Option<&exact_core::style_ir::ComputedStyle>,
+    caption_style: Option<&exact_core::style_ir::ComputedStyle>,
+    paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
+    symbol_after_text: bool,
+) -> Option<exact_scene::ButtonFace> {
+    use exact_core::style_ir::{FlexDirection, StylePropId as P, StyleValue};
+    if kind != exact_scene::Kind::Button {
+        return None;
+    }
+    let [mut style, control_size] = computed_style.map_or([0, 0], |s| s.button_configuration());
+    if style == 0 {
+        style = set
+            .and_then(|s| column_text(s, PropId::ButtonStyle))
+            .and_then(|text| {
+                text.with_str(|name| exact_schema::BUTTON_STYLES.iter().position(|&s| s == name))
+            })
+            .map_or(0, |index| (index + 1) as u32);
+    }
+    let image_placement = match (computed_style.map(|s| s.flex_direction), symbol_after_text) {
+        (Some(FlexDirection::Column), false) | (Some(FlexDirection::ColumnReverse), true) => 3,
+        (Some(FlexDirection::Column), true) | (Some(FlexDirection::ColumnReverse), false) => 4,
+        (Some(FlexDirection::RowReverse), true) => 1,
+        (Some(FlexDirection::RowReverse), false) | (_, true) => 2,
+        _ => 0,
+    };
+    let mut flags = 0u32;
+    let mut image_padding = 0.0f32;
+    let mut insets = [0.0f32; 4];
+    let mut corner_style = 0u32;
+    let mut corner_radius = 0.0f32;
+    let mut text_align = 0u32;
+    let mut line_break = 0u32;
+    let px = |v: StyleValue| -> Option<f32> {
+        match v {
+            StyleValue::Length(units) => Some((units as f32 / 64.0).max(0.0)),
+            StyleValue::Points(bits) => {
+                let value = f32::from_bits(bits);
+                (value.is_finite() && value >= 0.0).then_some(value)
+            }
+            _ => None,
+        }
+    };
+    if let Some(s) = computed_style {
+        let all_pad = s.written(P::PADDING);
+        for (i, prop) in [P::PAD_TOP, P::PAD_RIGHT, P::PAD_BOTTOM, P::PAD_LEFT]
+            .into_iter()
+            .enumerate()
+        {
+            if all_pad || s.written(prop) {
+                if let Some(val) = px(s.padding[i]) {
+                    insets[i] = val;
+                    flags |= 1 << i;
+                }
+            }
+        }
+        let is_col = matches!(
+            s.flex_direction,
+            FlexDirection::Column | FlexDirection::ColumnReverse
+        );
+        let (gap_prop, gap_val) = if is_col {
+            (P::ROW_GAP, s.gap[0])
+        } else {
+            (P::COLUMN_GAP, s.gap[1])
+        };
+        if s.written(P::GAP) || s.written(gap_prop) {
+            if let Some(val) = px(gap_val) {
+                image_padding = val;
+                flags |= 1 << 4;
+            }
+        }
+    }
+    let align_style = computed_style
+        .filter(|s| s.written(P::TEXT_ALIGN))
+        .or_else(|| caption_style.filter(|s| s.written(P::TEXT_ALIGN)));
+    if let Some(s) = align_style {
+        text_align = match s.text.alignment {
+            5 => 1,
+            6 => 2,
+            1 => 3,
+            3 => 4,
+            2 => 5,
+            _ => 0,
+        };
+    }
+    let break_style = computed_style
+        .filter(|s| s.written(P::LINE_CLAMP) || s.written(P::WHITE_SPACE))
+        .or_else(|| {
+            caption_style.filter(|s| s.written(P::LINE_CLAMP) || s.written(P::WHITE_SPACE))
+        });
+    if let Some(s) = break_style {
+        let clamp = s.written(P::LINE_CLAMP) && s.typography().clamp == 1;
+        let ws = s.written(P::WHITE_SPACE);
+        if clamp || (ws && s.white_space() == 2) {
+            line_break = 1;
+        } else if ws && matches!(s.white_space(), 0 | 1 | 3) {
+            line_break = 2;
+        }
+    }
+    if let Some(r) = paint
+        .filter(|p| p.corners_written)
+        .map(|p| p.corners[0][0])
+        .filter(|&r| r.is_finite() && r >= 0.0)
+    {
+        corner_style = 6;
+        corner_radius = r;
+        flags |= 1 << 5;
+    } else if let Some(cs) = computed_style
+        .map(|s| s.control_corner_style())
+        .filter(|&c| c != 0)
+    {
+        corner_style = cs;
+    }
+    let (tint_light, tint_dark) = if matches!(style, 9..=12) {
+        if let Some([l, d]) = paint
+            .and_then(|p| p.glass_tint)
+            .filter(|&[l, d]| (l | d) & 255 != 0)
+        {
+            flags |= 1 << 6;
+            (l, d)
+        } else {
+            (0, 0)
+        }
+    } else {
+        (0, 0)
+    };
+    if style == 0
+        && control_size == 0
+        && image_placement == 0
+        && flags == 0
+        && corner_style == 0
+        && text_align == 0
+        && line_break == 0
+    {
+        return None;
+    }
+    Some(exact_scene::ButtonFace::new(
+        node,
+        style,
+        control_size,
+        image_placement,
+        flags,
+        image_padding,
+        insets[0],
+        insets[1],
+        insets[2],
+        insets[3],
+        corner_style,
+        corner_radius,
+        text_align,
+        line_break,
+        tint_light,
+        tint_dark,
+    ))
 }
 
 /// All visible outer & `inset` `box-shadow` layers (1..=8) encoded via schema-generated `EXSH`

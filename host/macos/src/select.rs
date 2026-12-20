@@ -229,6 +229,7 @@ selection_flags! {
         local_drops: true,
         spring_links: true,
         material: true => "macosHasMaterial",
+        button_face: true,
         box_shadow: true,
         gradient: true,
         text_selection: true,
@@ -384,7 +385,9 @@ pub(crate) fn select_with_modules(
     s.form_controls = plan_uses_form_controls(plan);
     s.nav_chrome = selection::navigation_chrome(plan);
     s.hrefs = selection::hrefs(plan);
-    s.material = exact_core_link::plan_uses_material(plan);
+    s.button_face = exact_core_link::plan_uses_button_face(plan);
+    s.material =
+        exact_core_link::plan_uses_material(plan) || exact_core_link::plan_uses_glass_button(plan);
     s.box_shadow = exact_core_link::plan_uses_box_shadow(plan);
     s.fades = exact_core_link::plan_uses_animations(plan);
     (s.layout_transitions, s.transitions, s.transform) = selection::appkit::motion(plan);
@@ -475,6 +478,7 @@ pub(crate) fn select_with_modules(
         || s.snap
         || s.nav_chrome
         || s.material
+        || s.button_face
         || s.box_shadow
         || s.fades
         || s.transform

@@ -178,24 +178,15 @@ fn decode_reply(
                         let f = &plan.fields[id.0 as usize];
                         let field = path.map(|path| format!("{path}.{}", plan.str(f.name)));
                         let name = quote(plan.str(f.name));
-                        if strict {
-                            Ok(format!(
-                                "[{},v=>{},{}]",
-                                name,
-                                child(f.ty, "v", field.as_deref())?,
-                                plan.type_(f.ty).kind == TypeKind::Option
-                            ))
+                        let decode = child(f.ty, "v", field.as_deref())?;
+                        Ok(if strict {
+                            let optional = plan.type_(f.ty).kind == TypeKind::Option;
+                            format!("[{name},v=>{decode},{optional}]")
                         } else if structured {
-                            Ok(format!(
-                                "field({value},{name},v=>{})",
-                                child(f.ty, "v", field.as_deref())?
-                            ))
+                            format!("field({value},{name},v=>{decode})")
                         } else {
-                            Ok(format!(
-                                "[{name},v=>{}]",
-                                child(f.ty, "v", field.as_deref())?
-                            ))
-                        }
+                            format!("[{name},v=>{decode}]")
+                        })
                     })
                     .collect::<Checked<Vec<_>>>()?
                     .join(",");
@@ -873,21 +864,10 @@ fn encode(plan: &Plan, ty: TypesId, v: &str, depth: usize) -> Checked<String> {
 pub(crate) const REQUEST_HELPERS: &str = "const $encode=v=>encodeURIComponent(String(v)).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());function $jsonNumber(n){if(!Number.isFinite(n))throw Error('source argument is not finite');return String(n)}function $headers(h){for(const [n,v]of h)if(/[\\r\\n\\0]/.test(v))throw Error('the header `'+n+'` would have a line break');return h}";
 
 pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String> {
-    let exact_plan::FetchesRow {
-        source,
-        method,
-        url,
-        origin,
-        params,
-        headers,
-        body,
-        document,
-        pointer: _,
-    } = *f;
     carrier(Carrier::Method)?;
     carrier(Carrier::Pointer)?;
-    let names: Vec<_> = plan.fetch_parts(params).map(|(n, _)| n).collect();
-    let body_kind = match plan.str(body) {
+    let names: Vec<_> = plan.fetch_parts(f.params).map(|(n, _)| n).collect();
+    let body_kind = match plan.str(f.body) {
         "" => Carrier::EmptyBody,
         "json" => Carrier::JsonBody,
         "graphql" => Carrier::GraphqlBody,
@@ -895,7 +875,7 @@ pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String
     };
     carrier(body_kind)?;
     let mut hs = vec![];
-    for (n, v) in plan.fetch_parts(headers) {
+    for (n, v) in plan.fetch_parts(f.headers) {
         carrier(if v.contains("{secret:") {
             Carrier::SecretHeader
         } else if v.contains('{') {
@@ -903,27 +883,26 @@ pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String
         } else {
             Carrier::ConstantHeader
         })?;
-        hs.push((n.to_string(), template(v, &names, false)?));
+        hs.push((n, template(v, &names, false)?));
     }
-    if !hs.iter().any(|(n, _)| n.eq_ignore_ascii_case("accept")) {
-        hs.push(("Accept".into(), quote("application/json")));
-    }
-    if !plan.str(body).is_empty()
-        && !hs
-            .iter()
-            .any(|(n, _)| n.eq_ignore_ascii_case("content-type"))
-    {
-        hs.push(("Content-Type".into(), quote("application/json")));
+    let has_body = !plan.str(f.body).is_empty();
+    for header in ["Accept", "Content-Type"] {
+        if header == "Content-Type" && !has_body {
+            continue;
+        }
+        if !hs.iter().any(|(name, _)| name.eq_ignore_ascii_case(header)) {
+            hs.push((header, quote("application/json")));
+        }
     }
     let headers = hs
         .into_iter()
-        .map(|(n, v)| format!("[{},{}]", quote(&n), v))
+        .map(|(n, v)| format!("[{},{}]", quote(n), v))
         .collect::<Vec<_>>()
         .join(",");
-    let body = if plan.str(body).is_empty() {
+    let body = if !has_body {
         "''".into()
     } else {
-        let start = plan.sources[source.0 as usize].params.start as usize;
+        let start = plan.sources[f.source.0 as usize].params.start as usize;
         let fields = names
             .iter()
             .enumerate()
@@ -931,20 +910,20 @@ pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String
         encode_object(plan, fields, "args", 0)?
     };
     let body = if matches!(body_kind, Carrier::GraphqlBody) {
-        let document = serde_json::to_string(plan.str(document)).unwrap();
+        let document = serde_json::to_string(plan.str(f.document)).unwrap();
         let head = quote(&format!(r#"{{"query":{document},"variables":"#));
         format!("{head}+{body}+'}}'")
     } else {
         body
     };
-    let mut url = template(plan.str(url), &names, true)?;
-    if plan.str(origin) == exact_plan::Plan::SERVING_ORIGIN {
+    let mut url = template(plan.str(f.url), &names, true)?;
+    if plan.str(f.origin) == exact_plan::Plan::SERVING_ORIGIN {
         // Resolve against the document origin even when markup supplies a different base URL.
         url = format!("((path)=>{{const origin=globalThis.origin;if(!origin?.startsWith('https://')&&!origin?.startsWith('http://'))throw Error({});return new URL(origin+path).href}})({url})",quote(exact_plan::Plan::MISSING_SERVING_ORIGIN));
     }
     Ok(format!(
         "args=>({{method:{},url:{url},body:{body},headers:$headers([{headers}])}})",
-        quote(plan.str(method)),
+        quote(plan.str(f.method)),
     ))
 }
 

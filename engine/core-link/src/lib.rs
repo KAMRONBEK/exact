@@ -45,13 +45,14 @@ pub use fonts::{
 };
 pub use predicates::{
     literal_gesture, plan_paints_accent, plan_uses_accent_color, plan_uses_android_transforms,
-    plan_uses_border_patterns, plan_uses_color_scheme, plan_uses_colour_roles, plan_uses_dialogs,
-    plan_uses_element_scroll, plan_uses_field_commands, plan_uses_growing_textarea,
-    plan_uses_host_commands, plan_uses_hrefs, plan_uses_image_events, plan_uses_images,
-    plan_uses_material, plan_uses_native_tab_bar, plan_uses_native_views, plan_uses_open_window,
-    plan_uses_paragraphs, plan_uses_refresh, plan_uses_scroll_edge, plan_uses_set_scheme,
-    plan_uses_standalone_translate, plan_uses_vectors, plan_uses_video, plan_uses_video_controls,
-    plan_uses_window_commands, refresh_sites, video_control_sites,
+    plan_uses_border_patterns, plan_uses_button_face, plan_uses_color_scheme,
+    plan_uses_colour_roles, plan_uses_dialogs, plan_uses_element_scroll, plan_uses_field_commands,
+    plan_uses_glass_button, plan_uses_growing_textarea, plan_uses_host_commands, plan_uses_hrefs,
+    plan_uses_image_events, plan_uses_images, plan_uses_material, plan_uses_native_tab_bar,
+    plan_uses_native_views, plan_uses_open_window, plan_uses_paragraphs, plan_uses_refresh,
+    plan_uses_scroll_edge, plan_uses_set_scheme, plan_uses_standalone_translate, plan_uses_vectors,
+    plan_uses_video, plan_uses_video_controls, plan_uses_window_commands, refresh_sites,
+    video_control_sites,
 };
 pub use style::paint_values::{
     animation_bindings, plan_uses_animations, plan_uses_box_shadow, plan_uses_foreground_blur,
@@ -265,6 +266,14 @@ pub const fn dynamic(column: StyleColumn) -> Links {
 /// `--cfg exact_canvas_images` (such as Apple companion image archives).
 pub const fn dynamic_images(column: StyleColumn) -> Links {
     dynamic_for::<IMAGE_ROWS>(column)
+}
+
+/// Android can answer account calls in an Auth Tab without opening a partition.
+pub fn android_accounts(mut links: Links, plan: &Plan) -> Links {
+    if plan.account_call().is_some() {
+        links.data = Some(&const { development::DATA.with_public_account() });
+    }
+    links
 }
 
 const fn dynamic_for<const ROWS: u32>(column: StyleColumn) -> Links {
@@ -493,6 +502,10 @@ fn emit_for_with_sites(
     if with_images {
         base_links.property_mask |= exact_core_plan::IMAGES;
     }
+    let public_account = host == AdmissionHost::AndroidCanvas && p.account_call().is_some();
+    if public_account {
+        base_links = android_accounts(base_links, p);
+    }
     let providers = native::provider_mask(host, p);
     base_links.property_mask |= providers;
     let admission = base_links.admit_on(target, p, |_, _| {})?;
@@ -633,7 +646,7 @@ fn emit_for_with_sites(
             .any(|pkg| pkg.starts_with("local/"));
         let activity =
             has("send.startActivity") || has("send.updateActivity") || has("send.endActivity");
-        let link = if local {
+        let link = if local || public_account {
             "SOURCES"
         } else if !has("opcode.Send") {
             "READS"
@@ -647,6 +660,9 @@ fn emit_for_with_sites(
             }
         };
         let mut selectors = String::new();
+        if public_account {
+            selectors.push_str(".with_public_account()");
+        }
         if p.resources.iter().any(|r| r.each.len != 0) {
             selectors.push_str(".with_members()");
         }

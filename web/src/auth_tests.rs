@@ -199,3 +199,27 @@ fn static_pkce_needs_a_browser_client_userinfo_and_a_single_api_origin() {
         .remove("userInfoEndpoint");
     assert!(contract::web_auth(&config).is_err());
 }
+
+#[test]
+fn public_clients_have_distinct_api_origins_and_explicit_resources() {
+    let mut config: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
+    config["auth"]["userInfoEndpoint"] = "https://issuer.example/profile".into();
+    config["auth"]["web"] = serde_json::json!({
+        "kind": "oauth2-pkce", "clientId": "reader", "origin": "https://books.example",
+        "additionalClients": [
+            {"clientId": "editor", "origin": "https://edits.example", "resource": "https://api.example/edits"}
+        ]
+    });
+    contract::web_auth(&config).unwrap();
+    for (key, value) in [
+        ("origin", "https://books.example/"),
+        ("origin", "https://edits.example/private"),
+        ("resource", "http://edits.example"),
+        ("clientId", " "),
+        ("clientSecret", "invalid"),
+    ] {
+        let mut invalid = config.clone();
+        invalid["auth"]["web"]["additionalClients"][0][key] = value.into();
+        assert!(contract::web_auth(&invalid).is_err(), "{key}");
+    }
+}

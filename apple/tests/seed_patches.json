@@ -899,8 +899,8 @@
         "button-ignores-colour"
       ],
       "infrastructure": false,
-      "find": "    button.setTitleColor(ink.map { packedControlColour($0.light, $0.dark) }, for: .normal)\n",
-      "replace": "    if !seeded(\"button-ignores-colour\") {\n      button.setTitleColor(ink.map { packedControlColour($0.light, $0.dark) }, for: .normal)\n    }\n"
+      "find": "    if let ink {\n      config.baseForegroundColor = packedControlColour(ink.light, ink.dark)\n    }\n",
+      "replace": "    if let ink, !seeded(\"button-ignores-colour\") {\n      config.baseForegroundColor = packedControlColour(ink.light, ink.dark)\n    }\n"
     },
     {
       "file": "Chrome.swift",
@@ -1863,13 +1863,13 @@
       "replace": "    let r: ExactSceneEffect? = s.row(id, .effect)\n    let alpha = seeded(\"css-alpha\") ? CGFloat(1) : CGFloat(r?.opacity ?? 1)\n    if let view = views[id] {\n      if view.alpha != alpha { view.alpha = alpha }\n      let (cssPtr, cssAuto) = (seeded(\"css-pointer\"), seeded(\"css-pointer-auto\"))\n      if !nativeSearchField(view) && !(gated && r == nil && !cssPtr && !cssAuto) {\n        let interactive = cssPtr || (!(cssAuto && r?.interactive == 1) && r?.interactive != 0)\n        #if HOVER\n"
     },
     {
-      "file": "NativeAppearance.swift",
+      "file": "Button.swift",
       "seeds": [
         "css-disabled-dims"
       ],
       "infrastructure": false,
-      "find": "        if let button = view as? SceneButton, button.configuration == nil {\n          let styled = r?.disabled_styled == 1\n          (button.adjustsImageWhenDisabled, button.tintAdjustmentMode) = (\n",
-      "replace": "        if let button = view as? SceneButton, button.configuration == nil {\n          let styled = r?.disabled_styled == 1 && !seeded(\"css-disabled-dims\")\n          (button.adjustsImageWhenDisabled, button.tintAdjustmentMode) = (\n"
+      "find": "      let disabledStyled =\n        (node?.flags ?? 0) & SceneFlag.disabled != 0\n        && (snapshot.row(id, .effect) as ExactSceneEffect?)?.disabled_styled == 1\n",
+      "replace": "      let disabledStyled =\n        (node?.flags ?? 0) & SceneFlag.disabled != 0\n        && (snapshot.row(id, .effect) as ExactSceneEffect?)?.disabled_styled == 1\n        && !seeded(\"css-disabled-dims\")\n"
     },
     {
       "file": "NativeInput.swift",

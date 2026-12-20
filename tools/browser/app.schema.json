@@ -2430,7 +2430,20 @@
       "properties": {
         "kind": { "enum": ["oauth2-pkce"] },
         "clientId": { "type": "string", "minLength": 1 },
-        "origin": { "$ref": "#/$defs/pkceEndpoint" }
+        "origin": { "$ref": "#/$defs/pkceEndpoint" },
+        "additionalClients": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["clientId", "origin", "resource"],
+            "properties": {
+              "clientId": { "type": "string", "minLength": 1 },
+              "origin": { "$ref": "#/$defs/pkceEndpoint" },
+              "resource": { "$ref": "#/$defs/pkceEndpoint" }
+            },
+            "additionalProperties": false
+          }
+        }
       },
       "additionalProperties": false
     },

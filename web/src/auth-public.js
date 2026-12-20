@@ -1,6 +1,8 @@
 // An account is local to this tab. The worker never returns credentials.
 const clientWorker = new Worker('/exact-oauth-worker.js');
-clientWorker.postMessage(/*public.client*/{});
+const publicClient = /*public.client*/{};
+const publicOrigins = new Set([publicClient, ...publicClient.additionalClients].map(c => new URL(c.origin).origin));
+clientWorker.postMessage(publicClient);
 const clientFailed = new AbortController();
 clientWorker.onerror = () => clientFailed.abort();
 function publicSend(request, options) {
@@ -35,7 +37,7 @@ function publicSend(request, options) {
           try { callback = new URL(popup.location.href); } catch { return; }
           if (callback.origin + callback.pathname !== location.origin + '/exact-oauth.html') return;
           clearInterval(timer);
-          popup.close();
+          popup.location.replace("about:blank");
           port1.postMessage({href: callback.href});
         }, 100);
         return;
