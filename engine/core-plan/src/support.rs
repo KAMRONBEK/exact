@@ -122,8 +122,14 @@ pub(crate) fn named(field: Field) -> Option<&'static str> {
 }
 
 /// Android shares linear fills, layout motion, planar rotation and growing textareas
-/// with the Apple hosts. Only the Apple hosts read property transitions.
-pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> Option<Lower> {
+/// with the Apple hosts, and a portable preview carries the fills it does not paint.
+/// Only the Apple hosts read property transitions.
+pub(crate) fn lookup_for(
+    key: &str,
+    uikit: bool,
+    host: crate::AdmissionHost,
+    preview: bool,
+) -> Option<Lower> {
     let appkit = host == crate::AdmissionHost::AppKit;
     let apple = uikit || appkit;
     let canvas = host == crate::AdmissionHost::AndroidCanvas;
@@ -141,7 +147,8 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         "style.resize" if !appkit => None,
         #[cfg(any(not(exact_core_product), exact_vectors))]
         "style.transform" if !canvas => None,
-        "style.background_image" | "style.field_sizing" if !apple_canvas => None,
+        "style.background_image" if !apple_canvas && !preview => None,
+        "style.field_sizing" if !apple_canvas => None,
         "style.layout_transition" if !apple_canvas => None,
         "style.scroll_snap_stop" if !uikit => None,
         "style.press_haptic" if host != crate::AdmissionHost::UIKit => Some(Metadata),

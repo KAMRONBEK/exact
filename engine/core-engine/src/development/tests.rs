@@ -182,6 +182,30 @@ fn preview_cannot_answer_a_url_request_or_present_a_share_sheet() {
 }
 
 #[test]
+fn hostless_engines_carry_a_gradient_background() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = compile(
+        &dir,
+        r#"component App:
+  state warm = true
+  action flip:
+    warm = !warm
+  view:
+    main width="100%" height="100%":
+      column padding=16 background-image="linear-gradient(90deg, #c8102e, #1d4ed8)":
+        button "Flip" press=flip testId="flip"
+      column padding=16 background-image=(warm ? "linear-gradient(#f97316, #facc15)" : "none"):
+        text "Two"
+"#,
+    );
+    let mut engine = CoreEngine::compiled(&app, 1).unwrap();
+    engine.open("/").unwrap();
+    let node = find(&mut engine, "flip");
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+}
+
+#[test]
 fn clipboard_package_writes_share_the_committed_command_order() {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("app.contract");
