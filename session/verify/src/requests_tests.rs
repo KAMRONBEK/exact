@@ -539,6 +539,31 @@ component App:
 }
 
 #[test]
+fn verify_refuses_an_app_source_without_a_data_crate_as_the_app_s_own() {
+    let dir = replay::Dir(replay::fresh().unwrap());
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"type Item = { title: string }
+
+source loadItem() -> Item:
+  url "https://fixture.invalid/item"
+
+component App:
+  resource item = loadItem() as shape Item else empty(title="")
+  resource label = formatTitle(item.title) as shape string else empty()
+  view:
+    text label
+"#,
+    )
+    .unwrap();
+    let refused = crate::verify(&dir.0, &Options::default(), exact_session::built_carrier(), None);
+    let Err(crate::Refusal::NoApp(message)) = refused else {
+        panic!("a missing data crate is the app's to supply, not a defect: {refused:?}");
+    };
+    assert!(message.contains("data/Cargo.toml"), "{message}");
+}
+
+#[test]
 fn verify_refuses_an_origin_collection_app_naming_the_tests_that_reach_its_writer() {
     let dir = replay::Dir(replay::fresh().unwrap());
     let fixture =
