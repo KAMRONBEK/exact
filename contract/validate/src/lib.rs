@@ -373,26 +373,24 @@ fn eval_ast_expr(arena: &mut DagArena, ctx: &AstCtx<'_>, expr: &Expr) -> Result<
             let v = eval_ast_expr(arena, ctx, x)?;
             Ok(arena.mk(DagNode::Unary(u8::from(matches!(op, UnOp::Not)), v)))
         }
-        // The compiler keeps the deciding left operand: `a && b` is `a ? b : a`
-        // and `a || b` is `!a ? b : a`.
-        Expr::Binary(op @ (BinOp::And | BinOp::Or), a, b, _) => {
-            let (va, vb) = (eval_ast_expr(arena, ctx, a)?, eval_ast_expr(arena, ctx, b)?);
-            let c = match op {
-                BinOp::And => va,
-                _ => arena.mk(DagNode::Unary(1, va)),
-            };
-            Ok(arena.mk(DagNode::Ternary(c, vb, va)))
-        }
         Expr::Binary(op, a, b, _) => {
             let (va, vb) = (eval_ast_expr(arena, ctx, a)?, eval_ast_expr(arena, ctx, b)?);
-            if *op == BinOp::Add && (ctx.is_str(arena, va) || ctx.is_str(arena, vb)) {
-                return Ok(arena.mk(DagNode::Concat(va, vb)));
-            }
-            Ok(arena.mk(DagNode::Binary(
-                bin_code(*op).ok_or("unsupported op")?,
-                va,
-                vb,
-            )))
+            // The compiler keeps the left operand when it decides the result.
+            Ok(match op {
+                BinOp::And => arena.mk_ternary(va, vb, va),
+                BinOp::Or => {
+                    let negated = arena.mk(DagNode::Unary(1, va));
+                    arena.mk_ternary(negated, vb, va)
+                }
+                BinOp::Add if ctx.is_str(arena, va) || ctx.is_str(arena, vb) => {
+                    arena.mk(DagNode::Concat(va, vb))
+                }
+                _ => arena.mk(DagNode::Binary(
+                    bin_code(*op).ok_or("unsupported op")?,
+                    va,
+                    vb,
+                )),
+            })
         }
         Expr::Ternary(c, t, e, _) => {
             let (vc, vt, ve) = (
@@ -400,7 +398,7 @@ fn eval_ast_expr(arena: &mut DagArena, ctx: &AstCtx<'_>, expr: &Expr) -> Result<
                 eval_ast_expr(arena, ctx, t)?,
                 eval_ast_expr(arena, ctx, e)?,
             );
-            Ok(arena.mk(DagNode::Ternary(vc, vt, ve)))
+            Ok(arena.mk_ternary(vc, vt, ve))
         }
         Expr::Template(parts, _) => {
             let mut acc: Option<NodeId> = None;
@@ -722,6 +720,10 @@ fn exec_range(
                 if st_t.stack.len() != st_e.stack.len() {
                     return Err("stack height mismatch".into());
                 }
+                if st_t.locals != st_e.locals {
+                    return Err("local bindings differ at branch join".into());
+                }
+                st.locals = st_t.locals;
                 st.stack = st_t
                     .stack
                     .iter()
