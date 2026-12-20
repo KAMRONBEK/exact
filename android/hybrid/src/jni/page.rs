@@ -1,4 +1,3 @@
-//! The selected page bridge: `ExactPage.kt` reports `onStart`, `onStop` and window focus.
 use super::{JBoolean, JClass, JLong, JNIEnv};
 use crate::Session;
 

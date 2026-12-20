@@ -203,6 +203,19 @@ fn project_time(plan: &Plan, ty: TypesId, facts: &HostFacts) -> Option<Value> {
     })
 }
 
+/// Select only subscriptions that change when a live window goes into the background.
+pub fn reads_window_visibility(plan: &Plan) -> bool {
+    let visible = Page::default();
+    let hidden = Page {
+        hidden: true,
+        has_focus: false,
+        ..visible
+    };
+    plan.resources
+        .iter()
+        .any(|row| reads_window(plan, row, Some((visible, hidden))))
+}
+
 /// At link time select any window field. At delivery refresh only the rows
 /// whose declared fields changed, without allocating the strings they project.
 pub fn reads_window(plan: &Plan, row: &ResourcesRow, change: Option<(Page, Page)>) -> bool {

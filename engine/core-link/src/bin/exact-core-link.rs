@@ -50,10 +50,7 @@ fn main() {
                 "--has-field-sizing" => exact_core_link::plan_uses_growing_textarea(&plan),
                 "--has-paragraphs" => exact_core_link::plan_uses_paragraphs(&plan),
                 "--has-routes" => plan.router.is_some(),
-                "--has-page" => plan
-                    .resources
-                    .iter()
-                    .any(|row| exact_core_plan::host_facts::reads_window(&plan, row, None)),
+                "--has-page" => exact_core_plan::host_facts::reads_window_visibility(&plan),
                 "--has-tier2" => exact_core_link::plan_needs_tier2_text(&plan),
                 "--tier2-text" => {
                     let promotions = exact_core_link::plan_tier2_text_promotions(&plan);

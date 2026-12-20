@@ -1,55 +1,47 @@
 package exact.android
 
-internal const val EXACT_PAGE = true
-internal typealias PageSlot = ExactPage
+import exact.android.power.WakeActivity
 
-internal fun pageHost(
-    owner: OwnerGate,
-    handleProvider: () -> Long,
-    elapsedMs: () -> Long,
-    onChanged: () -> Unit,
-): PageSlot = ExactPage(owner, handleProvider, elapsedMs, onChanged)
+internal const val EXACT_PAGE = true
 
 internal object PageNative {
     @JvmStatic external fun set(handle: Long, nowMs: Long, focused: Boolean, hidden: Boolean): Boolean
 }
 
-/**
- * Reports the activity to `exactPage()`: hidden from `onStop` until `onStart`, as a web page is
- * while its tab is in the background, and focused while its window has input focus.
- */
-internal class ExactPage(
-    private val owner: OwnerGate,
-    private val handleProvider: () -> Long,
-    private val elapsedMs: () -> Long,
-    private val onChanged: () -> Unit,
-) {
+/** Only windows that read visibility or focus need lifecycle callbacks. */
+open class PageActivity : WakeActivity() {
     private var started = false
-    private var focused = false
+    private lateinit var publish: (focused: Boolean, hidden: Boolean) -> Unit
 
-    fun onStart() {
-        started = true
-        publish()
-    }
-
-    fun onStop() {
-        started = false
-        publish()
-    }
-
-    fun onWindowFocusChanged(hasFocus: Boolean) {
-        focused = hasFocus
-        publish()
-    }
-
-    private fun publish() {
-        val hidden = !started
-        val hasFocus = focused
-        owner.post {
-            if (owner.isClosed()) return@post
-            val handle = handleProvider()
-            if (handle == 0L) return@post
-            if (PageNative.set(handle, elapsedMs(), hasFocus, hidden)) onChanged()
+    internal fun bindPage(
+        owner: OwnerGate,
+        handleProvider: () -> Long,
+        elapsedMs: () -> Long,
+        onChanged: () -> Unit,
+    ) {
+        publish = { focused, hidden ->
+            owner.post {
+                if (owner.isClosed()) return@post
+                val handle = handleProvider()
+                if (handle != 0L && PageNative.set(handle, elapsedMs(), focused, hidden)) onChanged()
+            }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        started = true
+        publish(hasWindowFocus(), false)
+    }
+
+    override fun onStop() {
+        started = false
+        publish(false, true)
+        super.onStop()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (started) publish(hasFocus, false)
     }
 }

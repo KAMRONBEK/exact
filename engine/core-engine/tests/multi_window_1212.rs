@@ -151,8 +151,7 @@ component App:
         assert!(window.take_revision().unwrap().is_none());
     }
 
-    // An app in the background is hidden but not kept: its restores stay, and it
-    // cannot have focus until it is shown again.
+    // Backgrounding preserves the restore count. A late focus sample must leave it hidden.
     assert_eq!(window.set_window_page(true, false, 3), Verdict::Accepted);
     take_and_ack(&mut window);
     for (focused, hidden, expected) in [
@@ -160,16 +159,14 @@ component App:
         (true, true, "hidden live 3 idle"),
         (true, false, "visible live 3 key"),
     ] {
-        assert_eq!(
-            window.set_window_visibility(focused, hidden),
-            Verdict::Accepted
-        );
+        assert!(window.set_window_visibility(focused, hidden).unwrap());
         take_and_ack(&mut window);
         assert_eq!(text(&mut window), expected);
-        assert_eq!(
-            window.set_window_visibility(focused, hidden),
-            Verdict::Accepted
-        );
+        if hidden {
+            assert_eq!(window.set_window_focus(true), Verdict::Accepted);
+            assert!(window.take_revision().unwrap().is_none());
+        }
+        assert!(!window.set_window_visibility(focused, hidden).unwrap());
         assert!(window.take_revision().unwrap().is_none());
     }
 }
