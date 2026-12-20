@@ -219,27 +219,19 @@ component Quote(points: number):
 
 #[test]
 fn a_derive_in_a_slot_fill_reads_the_callers_match_value() {
-    let app = tempfile::tempdir().unwrap();
-    std::fs::write(
-        app.path().join("app.json"),
-        r#"{"app":{"id":"dev.example.sample","name":"Sample"}}"#,
-    )
-    .unwrap();
-    // `Frame` is compiled once, so its fill runs in the match arm that binds `c`.
     let source = r#"type Item = { id: number, title: string }
 
-api store:
-  url "https://api.example.com"
-  source items() -> Item[]:
-    get "/items"
-
 component App:
-  resource feed = store.items()
+  state feed = [Item(id=1, title="First"), Item(id=2, title="Second")]
+  state pick = 1
+  action switchItem:
+    pick = 3 - pick
   view:
     main:
+      button "Switch" press=switchItem
       Frame(testId="one"):
         text("One")
-      match feed.find(i => i.id == 1):
+      match feed.find(i => i.id == pick):
         some(c):
           Frame(testId="two"):
             if c.title != "":
@@ -250,20 +242,22 @@ component App:
 component Frame(testId: string):
   slot
   view:
-    column(padding=16, testId=testId):
+    column(testId=testId):
       children
 
 component Words(words: string):
   view:
     text(words)
 "#;
-    std::fs::write(app.path().join("app.contract"), source).unwrap();
-    let out = app.path().join("dist");
-    let result = build_unmeasured(&Build {
-        app: app.path().to_path_buf(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let js = extract_scripts(&crate::expr_tests::build(source).unwrap());
+    assert!(js.contains("function _c0("), "Frame must be shared");
+    super::component_dom::run(
+        &js,
+        r#"
+const assert = require('node:assert/strict');
+assert.deepEqual(walk(root), ['Switch', 'One', 'First']);
+buttons(root)[0].onclick(ev());
+assert.deepEqual(walk(root), ['Switch', 'One', 'Second']);
+"#,
+    );
 }
