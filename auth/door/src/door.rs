@@ -66,6 +66,8 @@ pub type Directories<D> = Arc<dyn Fn(u128) -> D + Send + Sync>;
 /// What the door is given once.
 pub struct DoorConfig {
     pub auth: exact_auth_oauth::AuthConfig,
+    /// Client ID and resource for a second API at the same issuer.
+    pub second_client: Option<(String, String)>,
     /// The account envelope, as the build emitted it.
     pub envelope: Vec<u8>,
     /// The product's reader of the inner origin.
@@ -253,6 +255,11 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
         let transport = Deferred(slot.clone());
         let mut controller = AuthSessionController::new(config.auth.clone(), backend, transport)
             .map_err(|e| e.to_string())?;
+        if let Some((client, resource)) = &config.second_client {
+            controller = controller
+                .with_second_client(client, resource)
+                .map_err(|e| e.to_string())?;
+        }
         let mut id = [0; 16];
         getrandom::fill(&mut id).map_err(|_| AuthError::RandomUnavailable.to_string())?;
         // A store that cannot be read is reported by kind in the snapshot (E11).

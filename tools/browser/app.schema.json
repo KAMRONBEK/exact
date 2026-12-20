@@ -2184,6 +2184,27 @@
             "tokenEndpoint": {
               "$ref": "#/$defs/pkceEndpoint"
             },
+            "apple": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["additionalClients"],
+              "properties": {
+                "additionalClients": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 1,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["clientId", "resource"],
+                    "properties": {
+                      "clientId": { "type": "string", "minLength": 1 },
+                      "resource": { "$ref": "#/$defs/pkceEndpoint" }
+                    }
+                  }
+                }
+              }
+            },
             "userInfoEndpoint": {
               "$ref": "#/$defs/pkceEndpoint"
             },

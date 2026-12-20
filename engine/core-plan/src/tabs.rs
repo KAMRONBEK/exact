@@ -85,6 +85,10 @@ const FNS: rows::Fns = rows::Fns {
         Some(t) => t.install(patch, live),
         None => (rows::FNS.install)(kept, patch, live),
     },
+    staged: |patch| match patch.downcast_ref::<TabPatch>() {
+        Some(t) => (rows::FNS.staged)(t.rows.as_ref()),
+        None => (rows::FNS.staged)(patch),
+    },
     reads_any: |kept, changed| match kept.downcast_ref::<TabRows>() {
         Some(t) => {
             (rows::FNS.reads_any)(t.rows.as_ref(), changed)

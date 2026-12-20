@@ -523,6 +523,10 @@ impl<'a> Lowerer<'a> {
                 inner.push(params);
                 self.action_body(def.local_actions[ai], &a.body, &inner)?;
             }
+            if !c.tasks.is_empty() {
+                self.def_timers(def.id, &c.tasks, &scope)
+                    .map_err(|mut errors| errors.remove(0))?;
+            }
             let mut view = std::borrow::Cow::Borrowed(c.view.as_slice());
             if def.context.a11y_merged {
                 crate::a11y_merge::mark_merged_view(view.to_mut(), c.span)?;

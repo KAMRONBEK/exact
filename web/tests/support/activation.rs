@@ -2,12 +2,19 @@ use base64::Engine;
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
 
+pub fn external_scripts(html: &str) -> impl Iterator<Item = (&str, &str)> {
+    html.split("<script").skip(1).filter_map(|part| {
+        let attrs = part.split_once('>').unwrap().0;
+        let (_, src) = attrs.split_once(r#" src="/"#)?;
+        Some((attrs, src.split_once('"').unwrap().0))
+    })
+}
+
 // Measure the same script and check the same source in either delivery form.
 // The inspector table has its own byte budget.
 pub fn expand(html: &str, read: impl Fn(&str) -> String) -> String {
     let mut result = html.to_owned();
-    for part in html.split("<script").skip(1) {
-        let attrs = part.split_once('>').unwrap().0;
+    for (attrs, path) in external_scripts(html) {
         let Some((marker, tag)) = attrs.split_once(r#" src="/regions/"#) else {
             continue;
         };
@@ -21,7 +28,7 @@ pub fn expand(html: &str, read: impl Fn(&str) -> String) -> String {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
         );
-        let body = read(&format!("regions/{hash}.js"));
+        let body = read(path);
         let digest = Sha256::digest(body.as_bytes());
         assert_eq!(
             hash,

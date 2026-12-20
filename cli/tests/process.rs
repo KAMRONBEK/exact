@@ -832,12 +832,23 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
         let mut setup: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         setup["result"]["targets"]["android"].take()
     };
-    let missing_zip = installed("empty");
-    assert_eq!(missing_zip["ready"], false, "{missing_zip}");
-    let remedy = missing_zip["remedy"].as_str().unwrap();
+    let empty_path = installed("empty");
+    android_builder_prerequisites(scratch.path(), &tools, &run);
+    assert_eq!(empty_path["ready"], false);
+    let remedy = empty_path["remedy"].as_str().unwrap();
+    if cfg!(windows) {
+        assert!(remedy.contains("package-hybrid"), "{remedy}");
+        assert_eq!(installed("bin"), empty_path);
+        assert_eq!(
+            run(&["setup", "--check"]).1["result"]["targets"]["android"],
+            empty_path
+        );
+        assert_android_blocked(&run, remedy);
+        assert!(!scratch.path().join("jdk/invoked").exists());
+        return;
+    }
     assert!(remedy.contains("install zip"), "{remedy}");
     assert_eq!(installed("bin")["ready"], true);
-    android_builder_prerequisites(scratch.path(), &tools, &run);
     assert_eq!(
         run(&["setup", "--check"]).1["result"]["targets"]["android"]["ready"],
         true
@@ -850,11 +861,52 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
         assert_eq!(status, 0);
         assert_eq!(build["result"]["build_mode"], "local-android-sdk");
         assert_eq!(build["result"]["state"], "prepared");
+        build
     };
     prepared();
     std::fs::rename(platform, sdk.join("platforms/android-37")).unwrap();
-    prepared();
+    assert_eq!(prepared()["findings"], serde_json::json!([]));
+    #[cfg(unix)]
+    assert!(direct_build_warnings(scratch.path()).is_empty());
+
+    std::fs::write(scratch.path().join("delivery.json"), "{}").unwrap();
+    let plan = prepared();
+    let [warning] = plan["findings"].as_array().unwrap().as_slice() else {
+        panic!("expected one warning: {plan}");
+    };
+    assert_eq!(warning["id"], "check.warning");
+    assert_eq!(warning["actual"], "delivery.json");
+    let message = warning["message"].as_str().unwrap();
+    assert!(message.contains("signed updates") && message.contains("app.md"));
+
+    let (status, refused) = run(&["build", "android", "--strict"]);
+    assert_eq!(status, 1, "{refused}");
+    assert_eq!(refused["findings"], plan["findings"]);
+    assert_eq!(refused["artifacts"], serde_json::json!([]));
+    assert!(!scratch.path().join(".exact").exists());
     assert!(!scratch.path().join("jdk/invoked").exists());
+    #[cfg(unix)]
+    assert_eq!(direct_build_warnings(scratch.path()), [message]);
+}
+
+#[cfg(unix)]
+fn direct_build_warnings(app: &std::path::Path) -> Vec<String> {
+    // Use a file as the output directory to stop before any compiler runs.
+    let direct = Command::new("sh")
+        .arg("../android/hybrid/build.sh")
+        .arg(app)
+        .args(["--pkg", "com.exact.test", "--name", "Test"])
+        .arg("--out")
+        .arg(app.join("app.contract/probe.apk"))
+        .output()
+        .unwrap();
+    assert!(!direct.status.success());
+    String::from_utf8(direct.stderr)
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.strip_prefix("warning: "))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Lays out what the Android builder resolves, as executables that fail if run.
@@ -894,17 +946,7 @@ fn android_builder_prerequisites(
     let target = format!("rustup target add --toolchain {channel} aarch64-linux-android");
     let missing = remedy();
     assert!(missing.contains(&target), "{missing}");
-    let (status, plan) = run(&["build", "android", "--plan"]);
-    assert_eq!(status, 0);
-    assert_eq!(plan["result"]["state"], "blocked");
-    assert_eq!(plan["result"]["build_mode"], serde_json::Value::Null);
-    assert_eq!(plan["result"]["blockers"], serde_json::json!([missing]));
-    let (status, build) = run(&["build", "android", "--profile", "app-drop"]);
-    assert_eq!(status, 3);
-    let finding = &build["findings"][0];
-    assert_eq!(finding["id"], "build.host-unavailable");
-    assert_eq!(finding["actual"], "setup.missing-android-prerequisite");
-    assert_eq!(finding["message"], missing);
+    assert_android_blocked(run, &missing);
     assert!(!root.join(".exact").exists());
     let android_std = toolchain.join("lib/rustlib/aarch64-linux-android/lib/libstd-x.rlib");
     std::fs::create_dir_all(android_std.parent().unwrap()).unwrap();
@@ -921,6 +963,20 @@ fn android_builder_prerequisites(
         #[cfg(unix)]
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
+}
+
+fn assert_android_blocked(run: &dyn Fn(&[&str]) -> (i32, serde_json::Value), missing: &str) {
+    let (status, plan) = run(&["build", "android", "--plan"]);
+    assert_eq!(status, 0);
+    assert_eq!(plan["result"]["state"], "blocked");
+    assert_eq!(plan["result"]["build_mode"], serde_json::Value::Null);
+    assert_eq!(plan["result"]["blockers"], serde_json::json!([missing]));
+    let (status, build) = run(&["build", "android", "--profile", "app-drop"]);
+    assert_eq!(status, 3);
+    let finding = &build["findings"][0];
+    assert_eq!(finding["id"], "build.host-unavailable");
+    assert_eq!(finding["actual"], "setup.missing-android-prerequisite");
+    assert_eq!(finding["message"], missing);
 }
 
 #[test]

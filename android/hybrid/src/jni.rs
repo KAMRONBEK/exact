@@ -1304,6 +1304,23 @@ pub unsafe extern "C" fn Java_exact_android_Native_setClockPaused(
 
 #[cfg(all(exact_native, exact_dialogs))]
 #[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_DialogNative_resizeSheet(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    node: JInt,
+    generation: JInt,
+    width: JFloat,
+    height: JFloat,
+) -> JBoolean {
+    let Some(session) = (handle as *mut Session).as_mut() else {
+        return 0;
+    };
+    session.resize_sheet(node as u32, generation as u32, width, height) as JBoolean
+}
+
+#[cfg(all(exact_native, exact_dialogs))]
+#[no_mangle]
 pub unsafe extern "C" fn Java_exact_android_DialogNative_activateDialogAction(
     _env: JNIEnv,
     _class: JClass,

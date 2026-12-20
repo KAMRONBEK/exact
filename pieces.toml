@@ -649,6 +649,7 @@ seeded = "cargo test -p exact-apple-tool --lib seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 34750
 grow = [
+  [32, "Carry the second client and API resource from the manifest to the account worker (LLP 1172.009 E5)."],
   [107, "Keep gestures, sharing, dialogs and vector controls in the iOS account host alongside native button overrides (LLP 1172.026.006 §8)."],
   [149, "Run standard storage calls under the active iOS account lease, including binary writes from TypeScript (LLP 1172.026.006 §8)."],
   [85, "Check UIKit panel targets before building or stamping an app and keep the panel anchored at compact widths (LLP 1258.003)."],
@@ -3282,7 +3283,7 @@ grow = [
 [[piece]]
 path = "engine/core"
 check = "cargo test -p exact-core"
-seeded = "cargo test -p exact-core --test slot_identity seeded_refused_turn"
+seeded = "cargo test -p exact-core --test all slot_identity::seeded_refused_turn"
 interface = "engine/api"
 ceiling = 28000
 grow = [
@@ -3619,6 +3620,7 @@ seeded = "cargo test -p exact-auth-test-idp --test protocol seeded_"
 interface = "auth/test-idp/src/lib.rs"
 ceiling = 642
 grow = [
+  [5, "Return a UserInfo subject under the same bearer checks as the profile API (LLP 1172.009 E5)."],
   [179, "Count refresh grants, set the access lifetime, expire access and revoke refresh tokens, refuse every bearer, hold a refresh answer after its rotation until released, and answer the token endpoint with a chosen status and body without spending a grant (LLP 1146 D2)."],
   [26, "List every request the provider answered, in order, with its method, path and status, so a check can tell a refresh answering a 401 from one made ahead of it (LLP 1172.026.006 §8)."],
   [3, "Use the installed app scheme when running the loopback provider (LLP 1231.000 D24)."],
@@ -3631,6 +3633,7 @@ seeded = "cargo test -p exact-auth-oauth seeded_"
 interface = "auth/oauth/src/lib.rs"
 ceiling = 1338
 grow = [
+  [119, "Commit two authorizations for the same subject and select each bearer by HTTPS origin (LLP 1172.009 E5)."],
   [10, "Identify UserInfo failures separately from the token exchange and preserve retryability (LLP 1172.009 E5)."],
   [43, "Let a session follow another session's sign-out or sign-in over the same credential store without waiting for its lease, publish an unreadable store's state, read the committed login's persisted revision under a lease, read a header's credential without waiting for the lease, and count a deferred token's lifetime from its answer (LLP 1172.009 E11, E15)."],
   [438, "Refresh the committed login: prepare under the lease holding the store's flight for the login's revision until the answer is committed, send once with none held, commit the rotated pair only over the login it began under in the store it began in whatever became of its caller and again while the store does not take it, keep such an answer on the controller for its next refresh of that login's revision, keep a rotated token beside an expired access token, sign out only on an error object naming invalid_grant as its one error, and follow a refresh without a change of login (LLP 1146 D2, LLP 1172.009 E5, E15)."],
@@ -3646,6 +3649,7 @@ seeded = "cargo test -p exact-auth-door seeded_"
 interface = "auth/door/src/lib.rs"
 ceiling = 1750
 grow = [
+  [29, "Retire the first authorization ticket before presenting a second client (LLP 1172.009 E5)."],
   [22, "Check the current refusal, login generation and writer lifetime before retrying an account partition (LLP 1172.026.006 §8)."],
   [36, "Collect all account work after following the login once and include requests released by writer answers (LLP 1172.026.006 §8)."],
   [480, "Park bearer requests answered 401 or expired behind one ticketed refresh step without a scan while their engine admits them, give each one shared second chance that a duplicate answer, a cancel before or after it is handed out again, or a retirement ends, send each again once under a newer token whoever committed it, keep a completion landing under a held lease until the record reads, hand any refusal but invalid_grant a retryable failure for the requests of its turn, and keep an answer the store did not take for the next refresh (LLP 1146 D2, LLP 1172.009 E5, E15)."],

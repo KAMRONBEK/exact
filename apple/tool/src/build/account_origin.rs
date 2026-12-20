@@ -30,7 +30,7 @@ func closeOriginDelivery(_ startup: AccountOriginStartup) { DeliveryHost.detach(
 
 /// The sign-in record an account product carries: the manifest's validated `auth` block, one
 /// field per line in the order the unit reads (`exact_apple_account_origin::RECORD`), the
-/// scopes separated by spaces, an optional UserInfo URL, then each secret the app keeps, once: the `auth` block's, then
+/// scopes separated by spaces, an optional UserInfo URL and second client, then each secret the app keeps, once: the `auth` block's, then
 /// every `secret.keep` grant's.
 pub(super) fn record(
     auth: &contract::AuthManifest,
@@ -54,6 +54,11 @@ pub(super) fn record(
         .as_ref()
         .map(|url| format!("userinfo {url}"));
     fields.extend(profile.as_deref());
+    let client = auth
+        .apple_client
+        .as_ref()
+        .map(|(id, resource)| format!("client {resource} {id}"));
+    fields.extend(client.as_deref());
     fields.extend(grants.into_iter().map(String::as_str));
     if fields.iter().any(|s| s.chars().any(char::is_control)) {
         return Err(

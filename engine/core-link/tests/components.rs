@@ -542,3 +542,28 @@ component ShellIcon(size: number, color: string):
         "expected distinct resolved tint colors on mounted SVG nodes: {pf:?}"
     );
 }
+
+#[test]
+fn component_timers_link_on_native_hosts() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      Beat()
+      Beat()
+component Beat:
+  state n = 0
+  action tick:
+    n = n + 1
+  task beat mount:
+    every(100, tick)
+  view:
+    text n.toString()
+"#,
+    )
+    .unwrap();
+    assert_eq!(plan.component_def_timers.len(), 1);
+    exact_core_link::emit_appkit(&plan, false, false, true, true).unwrap();
+    exact_core_link::emit_uikit(&plan, false, false, true, true).unwrap();
+    exact_core_link::emit_native(&plan, false, false, true, true).unwrap();
+}

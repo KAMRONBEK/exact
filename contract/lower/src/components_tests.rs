@@ -266,6 +266,69 @@ component Badge(label: string = "New")
 }
 
 #[test]
+fn a_shared_body_admits_an_own_role_and_an_element_command() {
+    let source = r#"component App
+  view
+    column
+      Field(id="a")
+      Field(id="b")
+
+component Field(id: string)
+  action go
+    focus(id)
+  view
+    row role="region" aria-label=id
+      input id=id aria-label=id
+      button press=go appearance="none"
+        text id
+"#;
+    let reason = |src: &str| {
+        let (plan, census) = lower_with_census(src, None, crate::ComponentTier::Frames, true);
+        let reason = census.unwrap().components[0].rejection_reason.clone();
+        assert_eq!(
+            plan.component_defs.len(),
+            usize::from(reason.is_none()),
+            "{src}"
+        );
+        reason
+    };
+    for role in [
+        "img",
+        "log",
+        "none",
+        "presentation",
+        "progressbar",
+        "region",
+        "separator",
+    ] {
+        assert_eq!(reason(&source.replace("region", role)), None, "{role}");
+    }
+    for command in [
+        "blur(id)",
+        "selectText(id)",
+        "setSelectionRange(id, 0, 1)",
+        r#"setSelectionRange(id, 0, 1, "forward")"#,
+    ] {
+        assert_eq!(
+            reason(&source.replace("focus(id)", command)),
+            None,
+            "{command}"
+        );
+    }
+    for command in ["focus()", "blur()", "openURL(id)"] {
+        assert_eq!(
+            reason(&source.replace("focus(id)", command)).as_deref(),
+            Some("incomplete-types-or-impure-action"),
+            "{command}"
+        );
+    }
+    assert_eq!(
+        reason(&source.replace("region", "tab")).as_deref(),
+        Some("placed-or-ambient-attr")
+    );
+}
+
+#[test]
 fn an_untyped_action_prop_called_with_no_arguments_is_shared() {
     let source = r#"component App
   state taps = 0

@@ -213,6 +213,7 @@ fn seeded_probe_waits_only_for_the_named_mount() {
   state playing = false
   state ready = false
   state label = "Ready"
+  state query = ""
   action play:
     playing = true
   action receive(value: string):
@@ -223,10 +224,12 @@ fn seeded_probe_waits_only_for_the_named_mount() {
     column:
       button "Play" testId="playtest" press=play
       button "Locked" testId="locked" disabled=true press=step
+      input bind=query aria-label="Query" testId="query" width=120 height=24
+      input bind=query aria-label="Frozen" testId="frozen" disabled=true width=120 height=24
       sample-panel phase=playing message=receive width=50 height=50
       if ready:
         button "Step" testId="Step" press=step
-      text label
+      text label testId="label"
 "#,
     )
     .unwrap();
@@ -261,6 +264,16 @@ final class Panel: ExactNativeInstance {
     for metric in ["median_ms", "p95_ms", "max_ms"] {
         assert_eq!(refused["script"][metric].as_f64(), Some(0.0), "{refused}");
     }
+
+    // A field that already owns its editor still counts. Refusals keep it focused.
+    let focus = run("focus:query;focus:query;focus:frozen;focus:label");
+    assert_eq!(
+        focus["script"]["missed"],
+        serde_json::json!(["focus:frozen", "focus:label"]),
+        "{focus}"
+    );
+    assert_eq!(focus["script"]["steps"], 2);
+    assert_eq!(focus["focused_test_id"], "query", "{focus}");
 
     // An already mounted target must not yield to the queued callback.
     let misses = [

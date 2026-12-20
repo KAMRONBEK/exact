@@ -8,7 +8,7 @@ use exact_kernel_style::{PropId, PropValue};
 pub(crate) mod destructive;
 #[path = "idref.rs"]
 pub(crate) mod idref;
-use idref::{instance_id, repeated_site};
+use idref::instance_id;
 pub(crate) use idref::{target_site, MountedIds};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1063,7 +1063,7 @@ pub(crate) fn expression_scoped(
     }
     if id == PropId::Id {
         if let Some(name) = idref::repeated_id(plan, site) {
-            return Ok(format!("id:{}", instance_id(plan, site, &name)));
+            return Ok(format!("id:{}", instance_id(plan, site, site, &name)));
         }
     }
     if id == PropId::AlertPart {
@@ -1073,11 +1073,7 @@ pub(crate) fn expression_scoped(
             return Ok("...{}".into());
         }
         let name = idref::alert_id(plan, site)?;
-        return Ok(if repeated_site(plan, site) {
-            format!("id:{}", instance_id(plan, site, &name))
-        } else {
-            format!("id:{}", crate::resource::quote(&name))
-        });
+        return Ok(format!("id:{}", instance_id(plan, site, site, &name)));
     }
     if id == PropId::AccessibilityLabel
         && literal(plan, site, PropId::AlertPart).as_deref() == Some("message")
@@ -1097,14 +1093,8 @@ pub(crate) fn expression_scoped(
     if id == PropId::AccessibilityRole && value == "\"alertdialog\"" {
         for (attr, target) in alert_targets(plan, site)? {
             let name = idref::alert_id(plan, target)?;
-            out.push_str(&format!(
-                ",'{attr}':{}",
-                if repeated_site(plan, target) {
-                    instance_id(plan, target, &name)
-                } else {
-                    crate::resource::quote(&name)
-                }
-            ));
+            let target = instance_id(plan, site, target, &name);
+            out.push_str(&format!(",'{attr}':{target}"));
         }
     }
     if id == PropId::ImageSource {

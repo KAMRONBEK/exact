@@ -342,9 +342,9 @@ impl Session {
         let renewed = self.engine_mut().take_renewed_views();
         #[cfg(all(exact_native, exact_dialogs))]
         {
-            let (_retired, changed) = self.dialogs.reconcile(&self.snapshot);
+            let (retired, changed) = self.dialogs.reconcile(&self.snapshot);
             if changed {
-                self.sync_presented_dialogs_to_engine();
+                self.sync_presented_dialogs_to_engine(&retired);
             }
             if !self.dialogs.dialog_commands_enabled && !self.dialogs.deferred_invokers.is_empty() {
                 self.flush_deferred_invokers(self.dialogs.last_now_ms);

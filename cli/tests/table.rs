@@ -22,6 +22,9 @@ mod support;
 mod updates;
 #[path = "table/vectors.rs"]
 mod vectors;
+#[cfg(unix)]
+#[path = "table/web_tests.rs"]
+mod web_tests;
 
 use exact_cli::table::{BUDGET, OPERATIONS};
 use exact_op::{Envelope, Verdict};
@@ -90,7 +93,15 @@ fn migration_checklist_inspects_the_named_project_without_writing() {
         .map(|s| s.as_str().unwrap())
         .collect::<Vec<_>>()
         .join("\n");
-    for keyword in ["hold", "expect request", "scrollIntoView", "expect layout"] {
+    for keyword in [
+        "hold",
+        "expect request",
+        "scrollIntoView",
+        "expect layout",
+        "auth.web.origin",
+        "auth.web.additionalClients",
+        "auth.apple.additionalClients",
+    ] {
         assert!(steps.contains(keyword), "{keyword}: {steps}");
     }
     let manifest_steps: Vec<_> = steps
@@ -119,7 +130,6 @@ fn migration_checklist_inspects_the_named_project_without_writing() {
         std::fs::read(dir.0.join("port/app.json")).unwrap(),
         manifest
     );
-    assert!(steps.contains("auth.web.origin"), "{steps}");
     assert!(steps.contains("views/welcome.contract: ready"), "{steps}");
     assert!(steps.contains("broken.contract:1:"), "{steps}");
     assert!(steps.contains("copy.contract: ready"), "{steps}");

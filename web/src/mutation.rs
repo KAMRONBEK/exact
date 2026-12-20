@@ -1268,6 +1268,8 @@ pub(crate) fn script(
         edit_tables = host::install_inspector(census, &mut js, inline);
         js.push_if(routed, "r.routeCheck.open=raw=>{const result=hostOpen(raw);if(result.Err)throw result.Err;return verdict;};");
     }
+    // Instance gates, keys and delays are read before the view commits (`clock-instances.js`).
+    js.push_if(!plan.component_def_timers.is_empty(), "const timedCommit=commitView;commitView=(...args)=>{const staged=clockStage();timedCommit(...args);clockStaged=staged;};");
     js.push_if(drawing && delivery, "const drawCommit=commitView;commitView=(...args)=>{const n=drawBatch.length;try{drawCommit(...args);}catch(e){drawBatch.length=n;throw e;}finishDraw();};");
     if platform && (controls.ordinary || !remove_script) {
         js.push_str(remove);

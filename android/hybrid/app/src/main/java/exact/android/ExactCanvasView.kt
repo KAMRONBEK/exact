@@ -632,7 +632,10 @@ class ExactCanvasView(
             val end = if (landing != null && scroller.isFinished) landing() ?: return stopFling() else null
             val across = activeScrollAxis == SCROLL_AXIS_X
             val newX = end?.first ?: if (across || landing != null) (scroller.currX / density).coerceIn(0f, node.maxScrollX) else node.scrollX
-            val newY = end?.second ?: if (!across || landing != null) (scroller.currY / density).coerceIn(0f, node.maxScrollY) else node.scrollY
+            val newY = end?.second ?: if (!across || landing != null) {
+                val limit = if (LIST_PLACEMENT) scene.placements.gestureMaxY(node) else node.maxScrollY
+                (scroller.currY / density).coerceIn(0f, limit)
+            } else node.scrollY
             val moved = newX != node.scrollX || newY != node.scrollY
             if (moved) {
                 val report = node.moveScroll(newX, newY)
@@ -1263,7 +1266,7 @@ class ExactCanvasView(
                         val across = activeScrollAxis == SCROLL_AXIS_X
                         val delta = if (across) event.x - lastX else event.y - lastY
                         val prev = if (across) node.scrollX else node.scrollY
-                        val limit = if (across) node.maxScrollX else node.maxScrollY
+                        val limit = if (across) node.maxScrollX else if (LIST_PLACEMENT) scene.placements.gestureMaxY(node) else node.maxScrollY
                         val next = (prev - delta / density).coerceIn(0f, limit)
                         if (next != prev) {
                             val report = if (across) node.moveScroll(next, node.scrollY)

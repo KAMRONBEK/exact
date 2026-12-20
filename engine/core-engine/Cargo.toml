@@ -1,9 +1,32 @@
 [package]
 name = "exact-core-engine"
+# Add new suites to tests/all.rs. Keep column and the allocator tests in separate processes.
+autotests = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+# This suite changes the metric column for the entire process.
+[[test]]
+name = "column"
+path = "tests/column.rs"
+
+[[test]]
+name = "scroll_allocation"
+path = "tests/scroll_allocation.rs"
+
+[[test]]
+name = "unmount_heap_reclamation"
+path = "tests/unmount_heap_reclamation.rs"
+
+[[test]]
+name = "wake_allocations"
+path = "tests/wake_allocations.rs"
 
 [features]
 desktop-audio = ["exact-core-plan/desktop-audio"]

@@ -40,7 +40,6 @@ const FRAMED_PLACED_ATTRS: &[&str] = &[
     "listStyle",
     "navigate",
     "popover",
-    "role",
     "surface",
     "swipeLeading",
     "swipeTrailing",
@@ -48,7 +47,22 @@ const FRAMED_PLACED_ATTRS: &[&str] = &[
     "wrap-flow",
 ];
 
+/// Lowering reads these roles only on the element itself. A tab, for example,
+/// needs its enclosing tablist.
+const FRAMED_ROLES: &[&str] = &[
+    "img",
+    "log",
+    "none",
+    "presentation",
+    "progressbar",
+    "region",
+    "separator",
+];
+
 fn framed_placed(a: &Attr) -> bool {
+    if a.name == "role" {
+        return !matches!(&a.value, Expr::Str(r, _) if FRAMED_ROLES.contains(&r.as_str()));
+    }
     FRAMED_PLACED_ATTRS.contains(&a.name.as_str()) || a.name.starts_with("navigation")
 }
 
@@ -200,15 +214,19 @@ fn called_without_arguments(c: &Component, untyped: &BTreeSet<&str>) -> bool {
     reads.is_disjoint(untyped)
 }
 
-/// A shared action can write its own state and call an action supplied by the caller.
 fn framed_statements(stmts: &[Stmt], action_props: &BTreeMap<&str, usize>) -> bool {
     let allowed = |s: &[Stmt]| framed_statements(s, action_props);
     stmts.iter().all(|s| match s {
         Stmt::Assign { .. } | Stmt::Let { .. } => true,
-        Stmt::Command { name, args, .. } => {
-            action_props.get(name.as_str()) == Some(&args.len())
-                && !contract_syntax::HOST_COMMANDS.contains(&name.as_str())
-        }
+        Stmt::Command { name, args, .. } => match name.as_str() {
+            // Bare focus() brings a window forward and blur() acts on the active field.
+            "blur" | "focus" | "selectText" => args.len() == 1,
+            "setSelectionRange" => matches!(args.len(), 3 | 4),
+            name => {
+                !contract_syntax::HOST_COMMANDS.contains(&name)
+                    && action_props.get(name) == Some(&args.len())
+            }
+        },
         Stmt::If {
             then, otherwise, ..
         } => allowed(then) && allowed(otherwise),
@@ -410,6 +428,15 @@ pub(crate) fn extra_framed_reads<'a>(c: &'a Component, names: &mut BTreeSet<&'a 
     }
     for a in &c.actions {
         collect_stmt_idents(&a.body, names);
+    }
+    // A task's gate, key and delay run in the instance's frame (`component_def_timers`).
+    for t in &c.tasks {
+        for e in [t.gate.as_ref(), t.key.as_ref(), Some(&t.timer.0)]
+            .into_iter()
+            .flatten()
+        {
+            collect_expr_idents(e, names);
+        }
     }
     // Handler attributes on elements (e.g. `press=open(card.handle)`) and `Node::Use` args.
     // Use `attribute_values` so style-name references like `class=unused` are never misread

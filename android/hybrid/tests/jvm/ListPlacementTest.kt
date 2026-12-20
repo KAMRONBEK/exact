@@ -185,6 +185,51 @@ object ListPlacementTest {
             check(writes == listOf(15f, 20f) && answers().size == 2)
         }
 
+        for (start in listOf(7700f, 7750f)) for (delta in listOf(10f, 0f)) with(Trace()) {
+            extent = 8000f
+            publish(top = start)
+            val drag = Any()
+            begin(drag)
+            fun move(distance: Float) {
+                val next = (node.scrollY - distance).coerceIn(0f, scene.placements.gestureMaxY(node))
+                if (node.moveScroll(node.scrollX, next)) check(scene.placements.move(scene, node, false))
+            }
+            move(50f)
+            extent -= 320f
+            publish(1, 1, -320f)
+            val held = start - 50f
+            check(node.scrollY == held && scene.shownScrollY(node) == held - 320f)
+            move(delta)
+            val raw = held - delta
+            val shown = scene.shownScrollY(node)
+            rest(drag)
+            val answer = answers().single()
+            check(shown == raw - 320f && node.scrollY == shown) {
+                "drag from $start by 50 then $delta showed $shown and settled at ${node.scrollY}"
+            }
+            check(!answer.cancelled && answer.applied == -320f && answer.offset == shown)
+            check(reports.single { it.completed }.let { it.offset == raw && it.maximum == 7800f })
+            check(reports.last().maximum == 7480f)
+        }
+
+        with(Trace()) {
+            extent = 8000f
+            publish(top = 7700f)
+            extent -= 40f
+            publish(1, 1, -40f)
+            val drag = Any()
+            begin(drag)
+            extent -= 280f
+            publish(2, 1, -320f)
+            val fling = android.widget.OverScroller(null)
+            check(fling.releaseScroll(scene, node, false, 800f, 50, 1f))
+            check(fling.finalY == 7760) { "the fling must reserve only the remaining 280 points" }
+            node.scrollY = fling.finalY.toFloat()
+            check(scene.placements.move(scene, node, false))
+            rest(drag)
+            check(node.scrollY == 7480f && answers().last().applied == -320f)
+        }
+
         with(Trace()) {
             viewport = 380f
             extent = 8000f

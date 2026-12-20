@@ -821,12 +821,11 @@ impl<const SELECT: u32> Sites<SELECT> {
             .flatten();
         let carried_ref = carried.as_deref();
         let carried_flag = |id: PropId| {
-            carried_ref.is_some_and(|s| {
-                matches!(
-                    s.get(id as u16),
-                    Some(exact_core::scene_delta::columns::Value::Bool(true))
-                )
-            })
+            use exact_core::scene_delta::columns::Value;
+            matches!(
+                carried_ref.and_then(|s| s.get(id as u16)),
+                Some(Value::Bool(true))
+            )
         };
         let paint = (SELECT & exact_core_plan::MOUNTED_STYLE != 0)
             .then(|| core.paint(site.declaration, row, [width, height]))
@@ -968,17 +967,15 @@ impl<const SELECT: u32> Sites<SELECT> {
             let reader = core.reader();
             let order = reader.child_order(row.id);
             let mut seen_text = false;
-            let mut seen_image = false;
-            let mut symbol_after_text = false;
+            let mut symbol_after_text = None;
             let mut first_text_style = None;
             for i in 0..order.len() {
                 let Some(cid) = order.get(i) else { continue };
                 let Some((_, csite)) = self.site(core, cid) else {
                     continue;
                 };
-                if csite.node_type != NodeType::Text as u8
-                    && csite.node_type != NodeType::Image as u8
-                {
+                let text = csite.node_type == NodeType::Text as u8;
+                if !text && csite.node_type != NodeType::Image as u8 {
                     continue;
                 }
                 let cstyle = (SELECT & exact_core_plan::STYLED != 0)
@@ -990,41 +987,31 @@ impl<const SELECT: u32> Sites<SELECT> {
                 {
                     continue;
                 }
-                if csite.node_type == NodeType::Text as u8 {
-                    let non_empty = reader
-                        .get(cid)
-                        .is_some_and(|cn| cn.text.with_str(|t| !t.trim().is_empty()));
-                    if non_empty {
-                        if first_text_style.is_none() {
-                            first_text_style = cstyle;
-                        }
-                        seen_text = true;
-                    }
-                } else if !seen_image {
-                    seen_image = true;
-                    symbol_after_text = seen_text;
+                if !text {
+                    symbol_after_text.get_or_insert(seen_text);
+                } else if reader
+                    .get(cid)
+                    .is_some_and(|cn| cn.text.with_str(|t| !t.trim().is_empty()))
+                {
+                    first_text_style = first_text_style.or(cstyle);
+                    seen_text = true;
                 }
             }
             if let Some(face) = crate::carried::button_face_row(
                 node,
-                kind,
                 carried_ref,
                 computed_style.as_deref(),
                 first_text_style.as_deref(),
                 paint.as_ref(),
-                symbol_after_text,
+                symbol_after_text.unwrap_or(false),
             ) {
                 side(sides, face);
             }
         }
         #[cfg(not(exact_native))]
-        let has_material = carried_ref.is_some_and(|c| {
-            matches!(
-                c.get(exact_schema::PropId::BackgroundMaterial as u16),
-                Some(exact_core::scene_delta::columns::Value::Str(s))
-                    if s.with_str(|w| exact_schema::MATERIALS.contains(&w))
-            )
-        });
+        let has_material = carried_ref
+            .and_then(|c| crate::carried::column_text(c, PropId::BackgroundMaterial))
+            .is_some_and(|s| s.with_str(|w| exact_schema::MATERIALS.contains(&w)));
         if !self.stacking {
             let button = kind == Kind::Button
                 && site.node_type == NodeType::Control as u8
@@ -1319,13 +1306,12 @@ impl<const SELECT: u32> Sites<SELECT> {
                     insert(sides, exact_scene::AdvisoryTitle::new(node), help);
                 }
             }
-            let menu_placement = crate::carried::column_text(carried, PropId::MenuPlacement)
-                .and_then(|s| s.try_string().ok())
-                .unwrap_or_default();
-            let key_shortcuts =
-                crate::carried::column_text(carried, PropId::AccessibilityKeyShortcuts)
-                    .and_then(|s| s.try_string().ok())
-                    .unwrap_or_default();
+            let [menu_placement, key_shortcuts] =
+                [PropId::MenuPlacement, PropId::AccessibilityKeyShortcuts].map(|id| {
+                    crate::carried::column_text(carried, id)
+                        .and_then(|s| s.try_string().ok())
+                        .unwrap_or_default()
+                });
             if !menu_placement.is_empty() || !key_shortcuts.is_empty() {
                 let title = sides
                     .labels

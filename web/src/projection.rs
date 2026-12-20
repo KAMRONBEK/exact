@@ -976,12 +976,7 @@ fn emit_checked(
         (NodeType::Control, _) => Some("button"),
         _ => None,
     };
-    let symbol = if node.node_type == NodeType::Image && tag == "svg" {
-        let source = node.props.str(PropId::ImageSource).unwrap_or_default();
-        Some(props::symbol(plan, source).map_err(needs)?)
-    } else {
-        None
-    };
+    let mut symbol = None;
     let mut region_link = None;
     let mut img_src_at = None;
     for (id, value) in node.props.iter() {
@@ -991,13 +986,16 @@ fn emit_checked(
             continue;
         }
         let attribute = || {
-            if let (PropId::ImageSource, Some(art)) = (id, &symbol) {
-                return Ok(art.attributes(plan, site.0 as usize, node.props));
-            }
             props::attribute_at(plan, runner, node, id, value, (tag, namespace), ids).map_err(needs)
         };
         let result = (|| -> Result<(), Box<Diagnostic>> {
             match id {
+                PropId::ImageSource if node.node_type == NodeType::Image && tag == "svg" => {
+                    let art =
+                        props::symbol(plan, value.as_str().unwrap_or_default()).map_err(needs)?;
+                    attrs.push_str(&art.attributes(plan, site.0 as usize, node.props));
+                    symbol = Some(art);
+                }
                 PropId::Min if stepped_range => {}
                 PropId::NativeViewModuleName | PropId::NativeViewProps if native_view.is_some() => {
                 }

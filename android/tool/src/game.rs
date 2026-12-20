@@ -11,8 +11,6 @@ use crate::verify::{
 use crate::{Result, PAGE};
 use std::collections::HashSet;
 use std::ffi::OsString;
-use std::fs::Permissions;
-use std::os::unix::fs::PermissionsExt;
 use std::{env, fs, path::Path, path::PathBuf, process::Command};
 
 const PACKAGE: &str = "com.exact.game";
@@ -248,9 +246,16 @@ pub(crate) fn not_the_package(keystore: &Path, apk: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
+fn keep_key(_: &Path, _: impl FnOnce(&Path) -> Result<()>) -> Result<PathBuf> {
+    Err("Creating a persistent game key requires a Unix build host.".into())
+}
+
 /// Makes a key with `make` in an owner-only directory beside `keystore`, leaves it readable and
 /// writable by its owner alone, and links it as `keystore`.
+#[cfg(unix)]
 pub(crate) fn keep_key(keystore: &Path, make: impl FnOnce(&Path) -> Result<()>) -> Result<PathBuf> {
+    use std::{fs::Permissions, os::unix::fs::PermissionsExt};
     let made = io(
         tempfile::Builder::new()
             .permissions(Permissions::from_mode(0o700))
@@ -325,7 +330,7 @@ impl Tools for Signed<'_> {
         )?;
         let dynamic = run(
             self.sdk
-                .command(&self.sdk.nm.with_file_name("llvm-readelf"))
+                .command(&self.sdk.readelf)
                 .arg("--dynamic")
                 .arg(&library),
             "read libexact_surface.so dynamic section",

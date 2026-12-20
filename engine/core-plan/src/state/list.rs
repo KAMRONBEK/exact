@@ -395,6 +395,7 @@ const FNS: rows::Fns = rows::Fns {
     install: |stored, patch, live| {
         (*patch.downcast::<Patch>().expect("window patch")).install(list_mut(stored), live);
     },
+    staged: |patch| patch.downcast_ref::<Patch>().map(|p| &p.live),
     reads_any: |stored, cells| list(stored).reads_any(cells),
     reads_index: rows::reads_index,
     #[cfg(test)]

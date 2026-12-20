@@ -667,7 +667,7 @@ fn ensure_media_resource(file: &mut File, needed: &[(&str, &str)]) {
             placeholder: None,
             each: None,
             pages: None,
-            transient: true,
+            transient: false,
             keep: false,
             gate: None,
             span,

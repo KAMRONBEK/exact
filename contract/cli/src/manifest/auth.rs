@@ -14,6 +14,7 @@ pub struct AuthManifest {
     pub authorization_endpoint: String,
     pub token_endpoint: String,
     pub user_info_endpoint: Option<String>,
+    pub apple_client: Option<(String, String)>,
     pub client_id: String,
     pub scopes: Vec<String>,
     pub callback: String,
@@ -104,6 +105,7 @@ impl Manifest {
             return Ok(None);
         }
         auth.remove("web");
+        let apple = auth.remove("apple");
         let scopes = auth.remove("scopes");
         let parameters = auth.remove("authorizationParameters");
         let has_resource = auth.contains_key("resource");
@@ -144,6 +146,16 @@ impl Manifest {
         let user_info_endpoint = has_user_info
             .then(|| endpoint("userInfoEndpoint"))
             .transpose()?;
+        let apple_client = apple
+            .map(|entry| {
+                second_client(
+                    entry,
+                    &client_id,
+                    resource.as_deref(),
+                    user_info_endpoint.is_some(),
+                )
+            })
+            .transpose()?;
         authorization_query(&mut authorization_endpoint, resource, parameters)?;
         let token_endpoint = endpoint("tokenEndpoint")?;
         if let Some(key) = auth.keys().next() {
@@ -162,12 +174,49 @@ impl Manifest {
             authorization_endpoint,
             token_endpoint,
             user_info_endpoint,
+            apple_client,
             client_id,
             scopes,
             callback,
             secret,
         }))
     }
+}
+
+fn second_client(
+    entry: serde_json::Value,
+    client: &str,
+    resource: Option<&str>,
+    user_info: bool,
+) -> Result<(String, String), String> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Apple {
+        additional_clients: [Client; 1],
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Client {
+        client_id: String,
+        resource: String,
+    }
+    let invalid = "auth.apple.additionalClients needs one other clientId, userInfoEndpoint and two HTTPS resources with distinct origins";
+    let Apple {
+        additional_clients: [other],
+    } = serde_json::from_value(entry).map_err(|_| invalid)?;
+    let primary = resource.ok_or(invalid)?;
+    if !user_info
+        || other.client_id.trim().is_empty()
+        || other.client_id.chars().any(char::is_control)
+        || other.client_id == client
+        || !primary.starts_with("https://")
+        || !other.resource.starts_with("https://")
+        || !endpoint_ok(&other.resource)
+        || exact_grants::origin_of(primary)? == exact_grants::origin_of(&other.resource)?
+    {
+        return Err(invalid.to_owned());
+    }
+    Ok((other.client_id, other.resource))
 }
 
 /// Authorize with public provider parameters. Only the resource indicator also

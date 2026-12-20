@@ -706,6 +706,7 @@ fn account_origin_refuses_client_id_newline_injection_and_bundled_ibc() {
             authorization_endpoint: "https://id.example/authorize".into(),
             token_endpoint: "https://id.example/token".into(),
             user_info_endpoint: None,
+            apple_client: None,
             client_id: bad_client_id.into(),
             scopes: vec!["openid".into()],
             callback: "com.exact.notebook:/oauth".into(),
@@ -725,6 +726,27 @@ fn account_origin_refuses_client_id_newline_injection_and_bundled_ibc() {
         err.contains("app.ibc"),
         "expected app.ibc refusal, got: {err}"
     );
+}
+
+#[test]
+fn a_second_resource_is_bound_to_a_distinct_origin_in_the_record() {
+    let app = account_app(true);
+    let path = app.path().join("app.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    manifest["auth"]["userInfoEndpoint"] = "https://id.example/me".into();
+    manifest["auth"]["resource"] = "https://api.example/notes".into();
+    manifest["auth"]["apple"] = serde_json::json!({"additionalClients":[{"clientId":"catalog","resource":"https://API.example:443/catalog"}]});
+    fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    assert!(
+        matches!(contract::Manifest::read(app.path()), Err(reason) if reason.contains("distinct origins"))
+    );
+    manifest["auth"]["apple"]["additionalClients"][0]["resource"] =
+        "https://catalog.example/items".into();
+    fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    let plan = collection(app.path()).unwrap();
+    let selected = select(app.path(), &plan).unwrap().unwrap();
+    assert!(selected.record.ends_with("userinfo https://id.example/me\nclient https://catalog.example/items catalog\nauth.access_token"));
 }
 
 #[test]

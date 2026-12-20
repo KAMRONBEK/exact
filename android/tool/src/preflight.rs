@@ -1,7 +1,5 @@
 use std::path::Path;
 
-// Windows resolves the same tools without compiling Unix packaging and signing.
-#[cfg_attr(windows, allow(dead_code))]
 mod sdk;
 const MIN_SDK: u32 = 31;
 pub type Result<T> = std::result::Result<T, String>;

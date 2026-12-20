@@ -1029,8 +1029,10 @@ fn lower_checked(
                     id_text: prove_id_text
                         .then(|| {
                             let arg = scope.command_args?.iter().nth(id as usize)?;
-                            let proof = Plan::new(plan);
-                            id_text(&proof, plan.arg(arg).expr, scope).map(Box::new)
+                            plan.with_dialog_arguments(|proof| {
+                                id_text(proof, plan.arg(arg).expr, scope)
+                            })
+                            .map(Box::new)
                         })
                         .flatten(),
                     ..entry(format!("p{id}"), false)

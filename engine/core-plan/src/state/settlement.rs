@@ -714,6 +714,29 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 })
                 .map(SlotsId)
                 .collect();
+            // Each instance's gate, key and delay read the turn's candidate state, so a
+            // refusal refuses the turn as a root timer's does.
+            let instance_timers = (const { SELECT & crate::TIMERS != 0 }
+                && !self.plan.component_def_timers.is_empty())
+            .then(|| {
+                let lives = super::instance_lives::<SELECT>(state, region_reads.as_ref());
+                // Unread local writes reach the standing frames only at the commit.
+                let unread = match &region_reads {
+                    Some(RegionChange::Unread(writes)) => writes,
+                    _ => &LocalWrites::new(),
+                };
+                timers::reconcile::<DATA>(
+                    &self.plan,
+                    state,
+                    &lives,
+                    &candidate.changes,
+                    unread,
+                    Some(&questions),
+                    state.now_ms,
+                )
+            })
+            .transpose()
+            .map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
             let timer_updates = if const { SELECT & crate::TIMERS != 0 } && !state.timers.is_empty()
             {
                 timers::gate_step::<DATA>(
@@ -777,11 +800,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             let effects = (!commands.is_empty()
                 || !timer_updates.is_empty()
+                || instance_timers.is_some()
                 || live_times.is_some())
             .then(|| {
                 Box::new(PreparedEffects {
                     commands,
                     timer_updates,
+                    instance_timers,
                     live_times,
                 })
             });

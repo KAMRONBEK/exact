@@ -53,7 +53,7 @@ Public clients on iOS, macOS, Android and the web can set these fields in `auth`
 }
 ```
 
-- `resource` gives the API's absolute HTTPS URL for [RFC 8707](https://www.rfc-editor.org/rfc/rfc8707). The host sends it on authorization, code exchange and refresh. Use one resource per login.
+- `resource` gives the API's absolute HTTPS URL for [RFC 8707](https://www.rfc-editor.org/rfc/rfc8707). The host sends it on authorization, code exchange and refresh. Use one resource per client.
 - `authorizationParameters` adds public string values to the authorization request only. Give the original values and let the host encode them. Avoid secrets, repeated names and fields the host controls, including state, scope, redirect and PKCE parameters.
 - `userInfoEndpoint` selects the provider's [UserInfo endpoint](https://openid.net/specs/openid-connect-core-1_0.html#UserInfo). Choose a provider that accepts this API's access token there. See [What the token endpoint returns](#what-the-token-endpoint-returns).
 
@@ -111,7 +111,7 @@ derive signInWhy = match signInAttempt { case some(r) => r.ok ? "" : r.message, 
 
 ## Send the token with a request
 
-A source adds the access token to a request with a `{secret:<name>}` placeholder in a header:
+With a single client, a source adds the access token to a request with a `{secret:<name>}` placeholder in a header:
 
 ```contract
 type Profile = {
@@ -128,6 +128,41 @@ source me() -> Profile:
 - On iOS and macOS the host fills the placeholder from the Keychain as the request leaves. With no token stored, as when no one is signed in, the request is refused before anything is sent. The Keychain item stays on the device and can be read only after the device is first unlocked.
 - When a request gets a 401, or the token has expired, the host refreshes the token once and sends the request again. A refusal of the refresh token (`invalid_grant`) signs the person out.
 - The web refuses a `{secret:…}` header with `web.static-required`. A public client sends the token to the configured API origin. With a cookie session the server adds it (see [Sign in on the web](#sign-in-on-the-web)).
+
+### Sign in to two APIs on Apple hosts
+
+Register two public clients with the same provider, callback and scopes.
+Set `auth.clientId` and `auth.resource` for the first API. Add the second
+client in `auth.apple.additionalClients`. For example, add these fields
+inside the existing `auth` block.
+
+```json
+{
+  "resource": "https://api.example.com/books",
+  "userInfoEndpoint": "https://id.example.com/userinfo",
+  "apple": {
+    "additionalClients": [
+      { "clientId": "catalog", "resource": "https://catalog.example.com/items" }
+    ]
+  }
+}
+```
+
+Use the same `Authorization` header with `{secret:auth.access_token}` for
+both sources. Exact selects the token by the HTTPS origin of each request.
+The two resources must have different origins. Requests with that header
+to any other origin fail before they leave the device.
+
+One `exactSignIn()` opens two authorization sheets in sequence. UserInfo
+must accept each API's token and return the same `sub`. Exact saves both
+tokens together in the Keychain. Cancelling either sheet leaves the
+previous login intact. Sign out before switching an installed app to a
+different client configuration.
+
+The pair requires a new sign-in when either token expires or an API
+rejects it. Exact discards both refresh tokens so it cannot refresh only
+half of the login. Configure [web clients](#sign-in-from-a-static-site)
+separately.
 
 ### Use another secret in a header
 
@@ -163,6 +198,22 @@ The token endpoint answers with JSON of at most 32 KiB, with these fields:
 With `userInfoEndpoint`, a standard bearer response is enough. After both sign-in and refresh the host sends a GET to the configured endpoint with the new bearer token. It requires HTTP 200 and a JSON object of at most 32 KiB containing a nonempty string `sub`. The host refuses redirects. The subject must agree with any subject in the token response and stay the same on refresh.
 
 The host pairs that subject with `auth.issuer`. Any [authorization response issuer](https://www.rfc-editor.org/rfc/rfc9207) in the callback, token response issuer or UserInfo `iss` must match. The host ignores `id_token`. If you see `invalid_userinfo`, check that the endpoint accepts the access token issued for this resource and returns the same subject on refresh. Without UserInfo, include both identity fields in the token response.
+
+### Test UserInfo in the iOS simulator
+
+From a source checkout, run the local provider with your callback scheme.
+
+```sh
+cargo run --locked -p exact-auth-test-idp --bin exact-auth-idp -- \
+  --port 8787 --callback-scheme com.example.books
+```
+
+For the simulator build, use `http://127.0.0.1:8787` as the issuer, with
+`/oauth/authorize`, `/oauth/token` and `/userinfo` on that issuer.
+Register `com.example.books:/oauth` as the callback in `app.json`.
+Choose the same test account on both sheets, then repeat with different
+accounts. Only the matching pair should sign in. The provider checks
+PKCE and the bearer for UserInfo. It does not serve your resource APIs.
 
 ## Keep records per account
 

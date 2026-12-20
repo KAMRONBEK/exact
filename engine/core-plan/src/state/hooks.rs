@@ -85,13 +85,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         hooked || used.contains_key("stdlib.frame") || used.contains_key("stdlib.measure")
     }
 
-    /// Update the laid-out border-box frames (`[x, y, width, height]`) indexed by element `id`,
-    /// used to answer `measure(id)` and `frame(id)` calls during action evaluation.
-    pub fn set_geometry_frames(&mut self, layout: BTreeMap<String, [f64; 4]>) {
-        self.set_action_frames(layout, BTreeMap::new());
-    }
-
-    /// Install the layout boxes and their viewport overrides from one publication.
+    /// Install each element's border box `[x, y, width, height]` and viewport override
+    /// from one publication for `measure(id)` and `frame(id)` during action evaluation.
     pub fn set_action_frames(
         &mut self,
         layout: BTreeMap<String, [f64; 4]>,
@@ -188,6 +183,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .enumerate()
             .filter(|(_, slot)| slot.armed && slot.next_ms.is_finite())
             .map(|(i, slot)| (i, slot.next_ms))
+            .chain((state.instance_timers.iter()).filter_map(|((i, _), t)| {
+                (t.slot.armed && t.slot.next_ms.is_finite()).then_some((*i, t.slot.next_ms))
+            }))
             .collect()
     }
 
@@ -198,23 +196,21 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 
     /// Read a root slot's committed value by its declared Contract name.
     pub fn slot_by_name(&self, name: &str) -> Option<&Value> {
-        let (index, _) = self
+        let index = self
             .plan
             .slots
             .iter()
-            .enumerate()
-            .find(|(_, row)| row.owner.is_none() && self.plan.str(row.name) == name)?;
+            .position(|row| row.owner.is_none() && self.plan.str(row.name) == name)?;
         self.slot(SlotsId(index as u32))
     }
 
     /// Read a root derive's committed value by its declared Contract name.
     pub fn derive_by_name(&self, name: &str) -> Option<&Value> {
-        let (index, _) = self
+        let index = self
             .plan
             .derives
             .iter()
-            .enumerate()
-            .find(|(_, row)| row.owner.is_none() && self.plan.str(row.name) == name)?;
+            .position(|row| row.owner.is_none() && self.plan.str(row.name) == name)?;
         self.derive(exact_plan::DerivesId(index as u32))
     }
 
@@ -237,21 +233,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Read a scalar resource's settled value by its declared Contract name.
     pub fn resource_by_name(&self, name: &str) -> Option<&Value> {
         self.resource_value(self.resource_index(name)?)
-    }
-
-    /// Read a scalar resource's settled value (excluding failed or never-loaded resources).
-    pub fn resource_settled_value(&self, name: &str) -> Option<&Value> {
-        let index = self.resource_index(name)?;
-        let state = self.state.as_ref()?;
-        let data = state.data.as_ref()?;
-        if state.resource_flag(index, ResourcePart::Failed) {
-            return None;
-        }
-        let value = self.resource_value(index)?;
-        if state.resource_flag(index, ResourcePart::Pending) && value == data.stand_in(index) {
-            return None;
-        }
-        Some(value)
     }
 
     /// Committed tail cells for a paginated resource in the development snapshot.
@@ -984,6 +965,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     out.push(u8::from(t.armed));
                     if t.armed {
                         out.extend_from_slice(&t.next_ms.to_bits().to_le_bytes());
+                    }
+                }
+                if !state.instance_timers.is_empty() {
+                    out.extend_from_slice(&(state.instance_timers.len() as u64).to_le_bytes());
+                    for ((i, address), t) in &state.instance_timers {
+                        out.extend_from_slice(&(*i as u64).to_le_bytes());
+                        out.extend_from_slice(&(address.len() as u64).to_le_bytes());
+                        out.extend_from_slice(address.as_bytes());
+                        out.push(u8::from(t.slot.armed));
+                        if t.slot.armed {
+                            out.extend_from_slice(&t.slot.next_ms.to_bits().to_le_bytes());
+                        }
                     }
                 }
             }

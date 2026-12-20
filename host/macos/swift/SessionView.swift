@@ -881,7 +881,7 @@ final class SessionView: SessionViewBase {
             let target = ExactSceneTarget(
               revision: snapshot.header.revision, node: id, generation: node.generation)
             timed { if postAppText(session, target, value ?? "", snapshot) { take() } }
-          case "focus": focusMacNodeById(id, notifyEngine: true)
+          case "focus": return focusMacNodeById(id, notifyEngine: true)
           case "blur":
             _ = window?.makeFirstResponder(self)
             deliverMacNodeFocus(id, focused: false)

@@ -2,9 +2,9 @@
 //! first-class typed AST, zero-silent-drop styles/@media/list/grid/chrome/a11y,
 //! shared view `let`, `out` retirement, hygienic `Outcome`, and zero-opcode exhaustive `match`.
 
-use crate::exact_runner::Kernel;
-use crate::exact_runner::{Event, FailureKind, Outcome, Response, Runner};
-use crate::{boot, text_of, view_id, EmptySource};
+use super::exact_runner::Kernel;
+use super::exact_runner::{Event, FailureKind, Outcome, Response, Runner};
+use super::{boot, text_of, view_id, EmptySource};
 use exact_kernel_style::{Display, PositionType, PropId, StyleId};
 use exact_plan::Plan;
 use std::path::{Path, PathBuf};
@@ -1247,7 +1247,8 @@ component App:
         .expect("a width block reads the viewport");
     let fields: Vec<&str> = shape.fields.iter().map(|f| f.name.as_str()).collect();
     assert_eq!(fields, ["width"], "only the width is read");
-    let (_plan, mut r) = boot(src, EmptySource);
+    let (plan, mut r) = boot(src, EmptySource);
+    exact_core_link::emit(&plan).expect("native links accept the synthesized viewport");
     for (width, card, narrow) in [
         (599.0, 0.2, 0.5),
         (600.0, 0.6, 1.0),

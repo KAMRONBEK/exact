@@ -42,6 +42,12 @@ private final class MacMaterialView: NSView {
     return next
   }
 
+  func configure(_ material: MacMaterial, row: ExactSceneMaterial, radius: CGFloat, active: Bool) {
+    configure(
+      material, tinted: row.tinted != 0, tintLight: row.tint_light, tintDark: row.tint_dark,
+      interactive: row.interactive, radius: radius, active: active)
+  }
+
   func configure(
     _ material: MacMaterial, tinted: Bool, tintLight: UInt32, tintDark: UInt32,
     interactive: UInt32, radius: CGFloat, capsule: Bool = false, active: Bool
@@ -259,8 +265,7 @@ func macHasMaterial(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   let active = box.isPressable && !box.isDisabled
   if let row {
     background.configure(
-      material, tinted: row.tinted != 0, tintLight: row.tint_light, tintDark: row.tint_dark,
-      interactive: row.interactive, radius: CGFloat(box.paint?.top_left_x ?? 0), active: active)
+      material, row: row, radius: CGFloat(box.paint?.top_left_x ?? 0), active: active)
   } else if let face {
     let fixed = (face.flags & (1 << 5)) != 0
     let paintRadius = CGFloat(box.paint?.top_left_x ?? 0)

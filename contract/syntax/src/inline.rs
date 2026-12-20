@@ -1343,14 +1343,20 @@ fn map_positional(tag: &str, e: &Expr, f: impl FnOnce(&Expr) -> Expr) -> Expr {
 
 /// Whether a statement of `body`, in a called action's too, is `name(…)`.
 pub fn commands(body: &[Stmt], name: &str) -> bool {
+    any_command(body, &|n, _| n == name)
+}
+
+/// Test each host command, including those in called actions.
+pub fn any_command(body: &[Stmt], test: &impl Fn(&str, &[Expr]) -> bool) -> bool {
+    let nested = |body: &[Stmt]| any_command(body, test);
     body.iter().any(|s| match s {
-        Stmt::Command { name: n, .. } => n == name,
+        Stmt::Command { name, args, .. } => test(name, args),
         Stmt::If {
             then, otherwise, ..
-        } => commands(then, name) || commands(otherwise, name),
-        Stmt::Match { some, none, .. } => commands(&some.1, name) || commands(none, name),
-        Stmt::MatchArms { arms, .. } => arms.iter().any(|arm| commands(&arm.body, name)),
-        Stmt::Call { body, .. } => commands(body, name),
+        } => nested(then) || nested(otherwise),
+        Stmt::Match { some, none, .. } => nested(&some.1) || nested(none),
+        Stmt::MatchArms { arms, .. } => arms.iter().any(|arm| nested(&arm.body)),
+        Stmt::Call { body, .. } => nested(body),
         _ => false,
     })
 }

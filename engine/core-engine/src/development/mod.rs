@@ -172,6 +172,11 @@ impl Compiled {
         self.portable[0].get().is_some_and(Result::is_err)
     }
 
+    /// Both hostless models refused the plan before either engine booted.
+    pub fn verification_refused(&self) -> bool {
+        self.preview_refused() && self.native[0].get().is_some_and(Result::is_err)
+    }
+
     /// An app compiled elsewhere: `plan` with the source `map` and its capture mode,
     /// named against the app's canonical `directory`.
     pub fn mapped<D: Into<PathBuf>>(
@@ -265,6 +270,13 @@ impl DevState {
             site.range,
             &mut self.files,
         ))
+    }
+
+    fn display_file(&self, path: &Path) -> String {
+        path.strip_prefix(&self.directory)
+            .unwrap_or(path)
+            .display()
+            .to_string()
     }
 }
 
@@ -551,12 +563,7 @@ where
         };
         dev.files
             .iter()
-            .map(|p| {
-                p.strip_prefix(&dev.directory)
-                    .unwrap_or(p)
-                    .display()
-                    .to_string()
-            })
+            .map(|path| dev.display_file(path))
             .collect()
     }
 
@@ -582,17 +589,10 @@ where
         let source = dev.source(0, u64::from(declaration))?;
         let instance = use_id.and_then(|u| {
             let (path, range) = dev.locations.uses.as_ref()?.get(ComponentUsesId(u))?;
-            let path = path.to_path_buf();
-            let source = intern_location(&path, range, &mut dev.files);
-            let file = dev
-                .files
-                .get(source.file as usize)
-                .and_then(|p| p.to_str())
-                .map(str::to_owned);
             Some(exact_engine_api::ComponentUseSource {
                 use_id: u,
-                file,
-                source,
+                file: path.to_str().map(str::to_owned),
+                source: intern_location(path, range, &mut dev.files),
             })
         });
         let contract_revision = instance
@@ -896,11 +896,7 @@ where
         let before = text.get(..source.start as usize)?;
         let line = before.matches('\n').count() as u32 + 1;
         let col = (before.len() - before.rfind('\n').map_or(0, |i| i + 1)) as u32 + 1;
-        let file = file
-            .strip_prefix(&dev.directory)
-            .unwrap_or(file)
-            .display()
-            .to_string();
+        let file = dev.display_file(file);
         Some(Place { file, line, col })
     }
 
@@ -917,13 +913,8 @@ where
 
     /// The public extents of a shared use's enclosing callers when unique.
     pub fn enclosing_callers(&self, id: u32) -> Option<impl Iterator<Item = (&Path, [u32; 2])>> {
-        self.inspect
-            .dev
-            .as_ref()?
-            .locations
-            .uses
-            .as_ref()?
-            .enclosing(ComponentUsesId(id))
+        let (_, uses) = self.development_locations()?;
+        uses?.enclosing(ComponentUsesId(id))
     }
 
     /// Node and call locations from the mounted development publication.
@@ -979,13 +970,8 @@ where
         line: u32,
         col: u32,
     ) -> Option<(DevelopmentLocation, Vec<u64>, Vec<Mounted>)> {
-        let declared = self
-            .inspect
-            .dev
-            .as_ref()?
-            .locations
-            .table
-            .nodes_at(file, line, col);
+        let (table, _) = self.development_locations()?;
+        let declared = table.nodes_at(file, line, col);
         let location = declared.first()?.1.clone();
         let sites: Vec<_> = declared.into_iter().map(|(site, _)| site).collect();
         let nodes = self.mounted(&sites);
@@ -1088,7 +1074,6 @@ where
             .ok()
             .map_or_else(BTreeSet::new, |snap| snap.active_regions().clone());
         let mut out = Vec::new();
-        let mut files = Vec::new();
         for node in declared {
             let mut frame_reads = Vec::new();
             for (depth, scope) in node.arms().iter().enumerate() {
@@ -1113,15 +1098,13 @@ where
                     (RegionKind::Match, _) => ("match", "some"),
                 };
                 let caller = node.use_id.and_then(|id| {
-                    let source = if let Some(uses) = &dev.locations.uses {
-                        let (path, range) = uses.get(id)?;
-                        intern_location(path, range, &mut files)
+                    let (path, [start, end]) = if let Some(uses) = &dev.locations.uses {
+                        uses.get(id)?
                     } else {
                         let site = dev.locations.table.component_use(id)?;
-                        intern_location(Path::new(&site.path), site.range, &mut files)
+                        (Path::new(&site.path), site.range)
                     };
-                    let file = files.get(source.file as usize)?.to_str()?;
-                    Some((file.to_owned(), source.start..source.end))
+                    Some((path.to_str()?.to_owned(), start..end))
                 });
                 out.push(Exclusion {
                     site: u64::from(node.node.0),
@@ -1137,13 +1120,7 @@ where
         }
         Some(out)
     }
-}
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
-{
     /// Replace only the design/theme publication of the running plan while preserving state
     /// and mounted node identities. Refuses any structural plan change.
     pub fn replace_design_plan(&mut self, bytes: &[u8]) -> Result<(), String> {

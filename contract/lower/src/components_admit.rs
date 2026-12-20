@@ -130,6 +130,7 @@ fn shared_inputs<'a>(
     types: &contract_types::ComponentTypes,
     file: &contract_syntax::File,
     family_tokens: &FamilyTokens<'_>,
+    keep_ids: bool,
 ) -> Option<SharedInputs<'a>> {
     use crate::{
         tags::{self, AttrTarget},
@@ -173,6 +174,11 @@ fn shared_inputs<'a>(
             return None;
         }
         for a in attrs {
+            // The web publisher counts literal targets after substituting the caller's props.
+            // A shared declaration would hide repeated IDs from that check.
+            if keep_ids && a.name == "id" {
+                return None;
+            }
             if matches!(
                 a.value,
                 Expr::Str(..) | Expr::Number(..) | Expr::Bool(..) | Expr::None(..)
@@ -600,6 +606,34 @@ pub(crate) fn prepare(
     )
 }
 
+fn needs_expanded_ids(file: &contract_syntax::File, expanded: &contract_syntax::Expanded) -> bool {
+    // Scan the expanded view only for commands with a literal target.
+    let duplicates = std::cell::LazyCell::new(|| {
+        let mut seen = HashSet::new();
+        let mut repeated = HashSet::new();
+        for node in Node::walk(&expanded.root.view) {
+            let Node::Element { attrs, .. } = node else {
+                continue;
+            };
+            for a in attrs {
+                if let ("id", Expr::Str(id, _)) = (a.name.as_str(), &a.value) {
+                    if !seen.insert(id) {
+                        repeated.insert(id);
+                    }
+                }
+            }
+        }
+        repeated
+    });
+    file.components.iter().flat_map(|c| &c.actions).any(|a| {
+        contract_syntax::inline::any_command(&a.body, &|name, args| {
+            matches!(name, "focus" | "selectText" | "scrollIntoView")
+                && matches!(args.first(), Some(Expr::Str(id, _))
+                    if !expanded.unexpanded.is_empty() || duplicates.contains(id))
+        })
+    })
+}
+
 pub(crate) fn prepare_with_expanded_tier(
     file: &contract_syntax::File,
     types: &contract_types::Types,
@@ -630,6 +664,7 @@ pub(crate) fn prepare_with_expanded_tier(
             *entry = (*entry).max(count);
         }
     }
+    let keep_ids = needs_expanded_ids(file, expanded);
     let classes = !file.styles.iter().any(|s| s.attrs.iter().any(placed));
     let style_map: BTreeMap<&str, &[Attr]> = file
         .styles
@@ -693,7 +728,6 @@ pub(crate) fn prepare_with_expanded_tier(
             .iter()
             .all(contract_syntax::inline::reads_device)
             && c.mutations.is_empty()
-            && c.tasks.is_empty()
             && c.sequences.is_empty()
             && c.tools.is_empty()
             && c.provides.is_empty()
@@ -707,6 +741,12 @@ pub(crate) fn prepare_with_expanded_tier(
             Err("has-state-action-or-host-decls")
         } else if !shareable {
             Err("has-host-or-ambient-decls")
+        } else if c.tasks.iter().any(|t| {
+            c.states.is_empty()
+                || t.kind == contract_syntax::TaskKind::Change
+                || !t.options.is_empty()
+        }) {
+            Err("task-needs-inline-owner")
         } else if stateless && typed && display_only(c, classes) {
             Ok((false, BTreeSet::new()))
         } else if allow_frames {
@@ -720,7 +760,8 @@ pub(crate) fn prepare_with_expanded_tier(
             if derive_depth(c) > DERIVE_DEPTH {
                 return Err("derive-depth-exceeded");
             }
-            let inputs = shared_inputs(c, ct, file, &family_tokens).ok_or("literal-input")?;
+            let inputs =
+                shared_inputs(c, ct, file, &family_tokens, keep_ids).ok_or("literal-input")?;
             Ok((framed, untyped, inputs))
         });
         match admission {

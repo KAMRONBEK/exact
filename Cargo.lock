@@ -1536,6 +1536,7 @@ name = "exact-android-tool"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "dunce",
  "exact-core-link",
  "exact-core-plan",
  "exact-core-route",
@@ -2019,6 +2020,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "signal-hook",
  "syn 2.0.119",
  "tempfile",
  "toml",
@@ -3888,6 +3890,7 @@ dependencies = [
  "exact-session-host-conformance",
  "exact-session-host-engine",
  "exact-static-web",
+ "rustix",
  "serde_json",
  "tempfile",
 ]

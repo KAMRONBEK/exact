@@ -927,7 +927,8 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
         moveToMeasuredEnd()
       }
     } else if original != nil || shift != 0 {
-      shiftReadingRow(contentView.scrollPosition, by: shift, from: original?.offset)
+      let position = contentView.scrollPosition
+      moveReadingRow(x: position.x, y: (original?.offset ?? position.y) + shift)
     }
     if align && macosHasSnap && snapAxis != 0, let host {
       let cur = contentView.scrollPosition
@@ -995,7 +996,8 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       }
       return (0, false)
     }
-    // A reader who moved more than a viewport has left the anchor's window.
+    // A reader already at the start when the rows arrived should see the new first row.
+    let keepStart = state.deferred.map { $0.offset <= 0 } ?? false
     let left = leavingEnd ?? (state.end == .left)
     let distance = state.deferred.map { abs(contentView.scrollPosition.y - $0.offset) } ?? 0
     let cancelled = row.kind == 0 ? stale || left : distance > contentView.bounds.height
@@ -1008,7 +1010,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     }
     state.sequence = row.sequence
     answerPlacement(state, sequence: row.sequence, cancelled: cancelled)
-    return (shift, !cancelled && row.kind == 0)
+    return (keepStart ? 0 : shift, !cancelled && row.kind == 0)
   }
 
   // Only live gestures need a separate rest notice for their input epoch.
@@ -1036,11 +1038,6 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
         run: sequence == 0 ? 0 : state.run, applied: sequence == 0 ? 0 : state.total,
         cancelled: cancelled))
     host?.armMacScrollFlush()
-  }
-
-  private func shiftReadingRow(_ position: CGPoint, by shift: Double, from offset: CGFloat? = nil) {
-    let y = offset ?? position.y
-    if y > 0 { moveReadingRow(x: position.x, y: y + shift) }
   }
 
   private func moveReadingRow(x: CGFloat, y: CGFloat) {
@@ -1131,7 +1128,9 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       if correction != 0 {
         // Keep the unclamped destination and edge flags until navigation settles credit.
         beforeResize?.origin.y += correction
-        if !primary || padding == 0 { shiftReadingRow(position, by: correction) }
+        if position.y > 0, !primary || padding == 0 {
+          moveReadingRow(x: position.x, y: position.y + correction)
+        }
       } else if isLiveScrolling {
         pendingPosition = pendingPosition ?? end
       } else if end != nil {

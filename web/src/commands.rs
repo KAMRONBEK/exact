@@ -270,22 +270,52 @@ pub(crate) fn dialog_command(plan: &Plan, i: &exact_plan::bytecode::Instruction)
         )
 }
 
+pub(crate) struct DialogRows {
+    ids: std::collections::BTreeMap<usize, String>,
+    handlers: std::collections::BTreeSet<u32>,
+    copies: Option<std::sync::Arc<[idref::ComponentCopy]>>,
+}
+
 pub(crate) fn prove_row_ids(plan: &Plan) {
     if !selected(plan).dialog {
         return;
     }
+    let rows = plan
+        .facts
+        .view
+        .dialog_rows
+        .get_or_init(|| dialog_rows(plan));
+    plan.facts.dialog_row_ids.replace(rows.ids.clone());
+    plan.facts
+        .dialog_row_handlers
+        .replace(rows.handlers.clone());
+    if let Some(copies) = &rows.copies {
+        plan.facts.dialog_copies.get_or_init(|| copies.clone());
+    }
+}
+
+// Only the compiled arms and component copies determine which handlers
+// capture a row. Each document still assigns IDs to its mounted instances.
+fn dialog_rows(plan: &Plan) -> DialogRows {
+    #[cfg(test)]
+    crate::census::record_visit(&plan.facts.publication_work.dialog_row_scans);
     let mut proof = Plan::new(plan);
+    #[cfg(test)]
+    {
+        proof.facts.publication_work = plan.facts.publication_work.clone();
+    }
     proof.idref_sources = plan.idref_sources;
-    for (site, node) in plan.view_nodes() {
-        if node.handlers.len == 0 || !idref::repeated_site(plan, site) {
+    let mut handlers = std::collections::BTreeSet::new();
+    for (site, node) in proof.view_nodes() {
+        if node.handlers.len == 0 || !idref::repeated_site(&proof, site) {
             continue;
         }
-        let mut scope = crate::expr::Scope::at_arm(plan, node.arm);
+        let mut scope = crate::expr::Scope::at_arm(&proof, node.arm);
         scope.turns = true;
         for id in node.handlers.iter() {
-            let handler = plan.handler(id);
-            let body = plan.action(handler.action).body;
-            if !body_shows_dialog(plan, body) {
+            let handler = proof.handler(id);
+            let body = proof.action(handler.action).body;
+            if !body_shows_dialog(&proof, body) {
                 continue;
             }
             let mut scope = scope.with_command_args(handler.args);
@@ -298,15 +328,14 @@ pub(crate) fn prove_row_ids(plan: &Plan) {
             });
             let _ = crate::expr::collect_with_sites(&proof, body, &scope);
             if captures_row.get() {
-                plan.facts.dialog_row_handlers.borrow_mut().insert(id.0);
+                handlers.insert(id.0);
             }
         }
     }
-    plan.facts
-        .dialog_row_ids
-        .replace(proof.facts.dialog_row_ids.into_inner());
-    if let Some(copies) = proof.facts.dialog_copies.into_inner() {
-        plan.facts.dialog_copies.get_or_init(|| copies);
+    DialogRows {
+        ids: proof.facts.dialog_row_ids.into_inner(),
+        handlers,
+        copies: proof.facts.dialog_copies.into_inner(),
     }
 }
 
@@ -525,7 +554,7 @@ pub(crate) fn lower(
                 .dialog_row_ids
                 .borrow_mut()
                 .insert(dialog.site, target.clone());
-            idref::instance_id(plan, dialog.site, &target)
+            idref::instance_id(plan, handler.node, dialog.site, &target)
         } else {
             argument.clone()
         };

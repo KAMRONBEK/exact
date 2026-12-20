@@ -102,12 +102,12 @@ pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use sites::{
     ancestor_nodes, bound_overflow, bound_overflows, button_box, clock_minutes, enclosing_row,
-    file_inputs, needs_clips, needs_date_picker, needs_switch, range_inputs, Site,
+    file_inputs, mount_parents, needs_clips, needs_date_picker, needs_switch, node_bindings,
+    range_inputs, BindingKey, Site,
 };
 pub use sites::{
-    button, button_custom_face_binding, button_metrics_eligible, button_metrics_eligible_nodes,
-    button_size, button_size_binding, button_sizes, implicit_control_size, measured_button_style,
-    needs_button_metrics,
+    button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
+    implicit_control_size, measured_button_style, needs_button_face, needs_button_metrics,
 };
 pub mod visibility;
 pub use exact_scroll_placement::{
@@ -506,11 +506,11 @@ impl Links {
                 && (IMAGE_NODES || SELECT & self.property_mask & IMAGES != 0))
             || (host == AdmissionHost::Portable && self.property_mask & IMAGE_ERRORS != 0);
         move |key| {
-            // Hostless engines install UIKIT_TEST. A native presenter
-            // still needs its own source of resize events.
+            // UIKIT_TEST drives resize events and walks controls without a text selection
+            // interaction. A native presenter still has to implement each capability.
             #[cfg(any(not(exact_native), not(exact_core_product)))]
             if host == AdmissionHost::UIKit
-                && key == "handlers.event.resize"
+                && matches!(key, "handlers.event.resize" | "value.style.user_select")
                 && self.native.and_then(|t| t.host) == Some(AdmissionHost::UIKit)
             {
                 return Some(Lower::Metadata);

@@ -21,6 +21,42 @@ struct MacPlaced: Equatable {
   let cancelled: Bool
 }
 
+// Two 40-point rows arrive during a drag in a 200-point viewport.
+MainActor.assumeIsolated {
+  let cases: [(CGFloat, CGFloat, Double)] = [
+    (100, 0, 80), (100, 1, 81), (0, 0, 0), (200, 0, 80), (201, 0, 0),
+  ]
+  for (atEdit, release, expected) in cases {
+    let host = SessionView()
+    let list = SceneScrollView(nodeId: 8, frame: NSMakeRect(0, 0, 320, 200))
+    list.host = host
+    host.views[8] = list
+    host.rowCount = 200
+    list.updateExtent(CGSize(width: 320, height: 8000))
+    list.contentView.scrollToPosition(CGPoint(x: 0, y: 100))
+    host.flushMacScrollReports()
+    NotificationCenter.default.post(
+      name: NSScrollView.willStartLiveScrollNotification, object: list)
+    list.contentView.scrollToPosition(CGPoint(x: 0, y: atEdit))
+    host.anchorShift = 80
+    host.rowCount += 2
+    list.updateExtent(CGSize(width: 320, height: 8080))
+    host.flushMacScrollReports()
+    precondition(list.mainAxis().offset == atEdit)
+    precondition(host.placed.allSatisfy { $0.sequence == 0 })
+    list.contentView.scrollToPosition(CGPoint(x: 0, y: release))
+    NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
+    host.flushMacScrollReports()
+    let rest = list.mainAxis().offset
+    precondition(
+      rest == expected,
+      "edit at \(atEdit), release at \(release), rested at \(rest), expected \(expected)")
+    let answer = host.placed.last
+    precondition(answer?.sequence == host.sequence && answer?.offset == expected)
+    precondition(answer?.cancelled == (atEdit > 200))
+  }
+}
+
 // The scene's placement requests are the only writer of a list's keyed displacement
 // and of the end a list opens at or follows (LLP 1172.002.001). Each request is
 // applied at most once per sequence of a node generation and answered with the

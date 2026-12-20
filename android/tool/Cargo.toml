@@ -30,3 +30,6 @@ contract = { path = "../../contract/cli", default-features = false }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 ring = "0.17"
 exact-pkg-notifications = { path = "../../modules/packages/notifications" }
+
+[target.'cfg(windows)'.dependencies]
+dunce = "1"

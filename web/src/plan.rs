@@ -185,6 +185,7 @@ pub(crate) struct ViewIndex {
     route_index: OnceLock<exact_route::PatternIndex>,
     children: OnceLock<ChildrenIndex>,
     pub(crate) constant_guards: OnceLock<Vec<(u32, usize)>>,
+    pub(crate) dialog_rows: OnceLock<crate::commands::DialogRows>,
     baked_arms: OnceLock<BTreeMap<exact_plan::RegionsId, usize>>,
     pub(crate) row_labels:
         OnceLock<BTreeMap<exact_plan::NodesId, crate::resource::range_rows::ButtonLabel>>,
@@ -206,8 +207,8 @@ pub(crate) struct Facts {
     pub(crate) development: bool,
     pub(crate) test_hooks: bool,
     pub(crate) id_declarations: OnceCell<crate::projection::props::idref::Declarations>,
-    pub(crate) dialog_copies:
-        OnceCell<std::rc::Rc<[crate::projection::props::idref::ComponentCopy]>>,
+    dialog_arguments: Cell<Option<Box<Facts>>>,
+    pub(crate) dialog_copies: OnceCell<Arc<[crate::projection::props::idref::ComponentCopy]>>,
     pub(crate) part_rules: RefCell<BTreeSet<String>>,
     pub(crate) dialog_row_ids: RefCell<BTreeMap<usize, String>>,
     pub(crate) dialog_row_handlers: RefCell<BTreeSet<u32>>,
@@ -539,6 +540,22 @@ impl<'p> Plan<'p> {
             locations: None,
             facts,
         }
+    }
+
+    /// Argument proofs share slot and arithmetic scans. Their helper selections
+    /// must stay out of the script, and each argument keeps its caller's scope.
+    pub(crate) fn with_dialog_arguments<T>(&self, check: impl FnOnce(&Plan) -> T) -> T {
+        let cache = &self.facts.dialog_arguments;
+        let mut facts = cache.take().unwrap_or_else(|| {
+            #[cfg(test)]
+            crate::census::record_visit(&self.facts.publication_work.dialog_argument_plans);
+            Box::default()
+        });
+        let proof = Plan::with_facts(self.plan, *facts);
+        let result = check(&proof);
+        *facts = proof.facts;
+        cache.set(Some(facts));
+        result
     }
 
     /// Index reads depend on the underlying bytecode, even in an isolated ID proof.
