@@ -25,7 +25,8 @@ mod build_entry;
 pub(crate) use build_entry::build_for;
 pub use build_entry::{
     build, build_dev, build_in_session, build_recorded, build_recorded_with_measure,
-    build_unmeasured, build_with_cold_entries, build_with_page_drawer_for_lab, check, DevSession,
+    build_recorded_with_test_hooks, build_unmeasured, build_with_cold_entries,
+    build_with_page_drawer_for_lab, build_with_test_hooks, check, DevSession,
 };
 use build_entry::{compile_publication, compile_publication_warned};
 pub mod build_record;
@@ -94,6 +95,7 @@ mod shapes;
 pub(crate) mod snapshot;
 mod static_pages;
 mod tab_keys;
+pub(crate) mod test_hooks;
 mod texts;
 pub(crate) mod tokens;
 pub(crate) mod turn_work;
@@ -265,6 +267,7 @@ fn prepare_for(
         census.asset_cache = previous.asset_cache;
         census.app_bundle = previous.app_bundle;
         census.agent_manifest = previous.agent_manifest;
+        census.test_hooks = previous.test_hooks;
         census.compile_session = previous.compile_session;
         #[cfg(test)]
         {
@@ -569,7 +572,7 @@ fn prepare_inner(
     let mut type_warning = None;
     let app_data_wasm_sha256 =
         match resource::sources::preserve_viewport_rows(&mut compiled, |plan| {
-            app_data::specialize(plan, map, &app, manifest, resolve)
+            app_data::specialize(plan, map, &app, manifest, census.test_hooks, resolve)
         })? {
             Some(app_data::Input::Owned(module)) => {
                 app_module = module;
@@ -601,6 +604,7 @@ fn prepare_inner(
     plan.facts.development = options.development;
     census.app_id = manifest["app"]["id"].as_str().map(str::to_owned);
     plan.facts.app_id = census.app_id.clone();
+    output::check_declared_paths(&plan, manifest)?;
     routes::codec::read_options(&mut plan, manifest)
         .map_err(|why| refusal(INPUT, why, "Check web route options in app.json"))?;
     census.read_settings(manifest, &plan)?;

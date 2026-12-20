@@ -58,6 +58,13 @@ fn replay_argv(input: &str) -> Option<Vec<String>> {
 
 /// A counterexample gets replay commands only when every input can be repeated by name.
 fn replays(result: &Value) -> Vec<exact_op::Next> {
+    let uikit = |model: &Value| model == exact_session_verify::UIKIT_MODEL;
+    if result["world"]
+        .as_array()
+        .is_some_and(|world| world.iter().any(uikit))
+    {
+        return vec![];
+    }
     let claims = ["claims", "properties"]
         .into_iter()
         .flat_map(|k| result[k].as_array().into_iter().flatten());

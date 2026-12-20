@@ -33,10 +33,25 @@ fn first_binding(
     kind: BindingKind,
     id: u16,
 ) -> Option<BindingsRow> {
-    node.bindings
-        .iter()
-        .map(|id| plan.binding(id))
-        .find(|b| b.kind == kind && b.id == id)
+    bindings(plan, node).find(|b| b.kind == kind && b.id == id)
+}
+
+pub(crate) fn has_prop(mut rows: impl Iterator<Item = BindingsRow>, id: PropId) -> bool {
+    rows.any(|b| b.kind == BindingKind::Prop && b.id == id as u16)
+}
+
+pub(crate) fn bindings<'a>(
+    plan: &'a RawPlan,
+    node: &NodesRow,
+) -> impl Iterator<Item = BindingsRow> + 'a {
+    node.bindings.iter().map(move |id| plan.binding(id))
+}
+
+pub(crate) fn decode(
+    plan: &RawPlan,
+    code: Code,
+) -> Result<Vec<Instruction>, exact_plan::bytecode::DecodeError> {
+    exact_plan::bytecode::instructions(plan.code(code)).collect()
 }
 
 /// Only a single instruction followed by Return is a direct expression.
@@ -44,6 +59,13 @@ pub(crate) fn direct(plan: &RawPlan, code: Code) -> Option<Instruction> {
     let mut ops = exact_plan::bytecode::instructions(plan.code(code));
     let op = ops.next()?.ok()?;
     (ops.next()?.ok()?.op == Opcode::Return && ops.next().is_none()).then_some(op)
+}
+
+/// Match two instructions followed by Return, with no trailing bytecode.
+pub(crate) fn pair(plan: &RawPlan, code: Code) -> Option<[Instruction; 2]> {
+    let mut ops = exact_plan::bytecode::instructions(plan.code(code));
+    let pair = [ops.next()?.ok()?, ops.next()?.ok()?];
+    (ops.next()?.ok()?.op == Opcode::Return && ops.next().is_none()).then_some(pair)
 }
 
 pub(crate) fn literal_string(plan: &RawPlan, code: Code) -> Option<&str> {
@@ -148,7 +170,7 @@ impl SharedRouting {
 }
 
 type Children = (Vec<usize>, Vec<usize>, Vec<usize>, Vec<usize>);
-type ChildrenIndex = BTreeMap<(Option<u32>, Option<u32>), Children>;
+type ChildrenIndex = BTreeMap<(Option<exact_plan::NodesId>, Option<ArmsId>), Children>;
 
 #[derive(Default)]
 pub(crate) struct ViewIndex {
@@ -182,6 +204,7 @@ pub(crate) struct Facts {
     pub(crate) motion: crate::motion::Motion,
     pub(crate) media: crate::media::Media,
     pub(crate) development: bool,
+    pub(crate) test_hooks: bool,
     pub(crate) id_declarations: OnceCell<crate::projection::props::idref::Declarations>,
     pub(crate) dialog_copies:
         OnceCell<std::rc::Rc<[crate::projection::props::idref::ComponentCopy]>>,
@@ -370,6 +393,7 @@ impl Facts {
             motion,
             media,
             development,
+            test_hooks,
             authored_tab_keys,
             route_options,
             app_id,
@@ -386,6 +410,7 @@ impl Facts {
         target.asset_dims.clone_from(&self.asset_dims);
         target.asset_urls.clone_from(&self.asset_urls);
         target.app_module.clone_from(&self.app_module);
+        target.test_hooks = self.test_hooks;
         target.route_options.clone_from(&self.route_options);
         target.dead_length_arms.clone_from(&self.dead_length_arms);
         #[cfg(test)]
@@ -598,6 +623,13 @@ impl<'p> Plan<'p> {
         } else {
             std::borrow::Cow::Borrowed(row)
         }
+    }
+
+    pub(crate) fn events(
+        &self,
+        node: &NodesRow,
+    ) -> impl Iterator<Item = exact_plan::EventKind> + '_ {
+        node.handlers.iter().map(move |id| self.handler(id).event)
     }
 
     fn cached_routes(&self, cache: &RouterCache) -> Result<Option<Rc<Routes>>, String> {
@@ -873,7 +905,7 @@ impl<'p> Plan<'p> {
 
     pub(crate) fn view_bindings(&self) -> impl Iterator<Item = exact_plan::BindingsRow> + '_ {
         self.view_nodes()
-            .flat_map(move |(_, node)| node.bindings.iter().map(move |id| self.binding(id)))
+            .flat_map(move |(_, node)| bindings(self, &node))
     }
 
     // An action prop has an empty body. Its callers supply the actions that run,
@@ -906,64 +938,31 @@ impl<'p> Plan<'p> {
         self.view_nodes()
             .flat_map(move |(_, node)| node.handlers.iter().map(move |id| self.handler(id)))
     }
-    pub(crate) fn children_all(
-        &self,
-        parent: Option<exact_plan::NodesId>,
-        arm: Option<exact_plan::ArmsId>,
-    ) -> (&[usize], &[usize], &[usize], &[usize]) {
+    fn children_all(&self, parent: Option<exact_plan::NodesId>, arm: Option<ArmsId>) -> &Children {
+        static EMPTY: Children = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         if arm.is_some_and(|id| !self.baked_arm(id)) {
-            return (&[], &[], &[], &[]);
+            return &EMPTY;
         }
-        self.facts
-            .view
-            .children
-            .get_or_init(|| {
-                let mut index = ChildrenIndex::new();
-                for (i, n) in self.nodes.iter().enumerate() {
-                    index
-                        .entry((n.parent.map(|p| p.0), n.arm.map(|a| a.0)))
-                        .or_default()
-                        .0
-                        .push(i);
+        let children = self.facts.view.children.get_or_init(|| {
+            let mut index = ChildrenIndex::new();
+            for (i, row) in self.nodes.iter().enumerate() {
+                index.entry((row.parent, row.arm)).or_default().0.push(i);
+            }
+            let components = self.component_regions();
+            for (i, row) in self.regions.iter().enumerate() {
+                if !components[i] {
+                    index.entry((row.parent, row.arm)).or_default().1.push(i);
                 }
-                for (i, r) in self.regions.iter().enumerate() {
-                    if self.is_component_region(exact_plan::RegionsId(i as u32)) {
-                        continue;
-                    }
-                    index
-                        .entry((r.parent.map(|p| p.0), r.arm.map(|a| a.0)))
-                        .or_default()
-                        .1
-                        .push(i);
-                }
-                for (i, u) in self.component_uses.iter().enumerate() {
-                    index
-                        .entry((u.parent.map(|p| p.0), u.arm.map(|a| a.0)))
-                        .or_default()
-                        .2
-                        .push(i);
-                }
-                for (i, sl) in self.component_slots.iter().enumerate() {
-                    index
-                        .entry((sl.parent.map(|p| p.0), sl.arm.map(|a| a.0)))
-                        .or_default()
-                        .3
-                        .push(i);
-                }
-                index
-            })
-            .get(&(parent.map(|p| p.0), arm.map(|a| a.0)))
-            .map_or(
-                (&[][..], &[][..], &[][..], &[][..]),
-                |(nodes, regions, uses, slots)| {
-                    (
-                        nodes.as_slice(),
-                        regions.as_slice(),
-                        uses.as_slice(),
-                        slots.as_slice(),
-                    )
-                },
-            )
+            }
+            for (i, row) in self.component_uses.iter().enumerate() {
+                index.entry((row.parent, row.arm)).or_default().2.push(i);
+            }
+            for (i, row) in self.component_slots.iter().enumerate() {
+                index.entry((row.parent, row.arm)).or_default().3.push(i);
+            }
+            index
+        });
+        children.get(&(parent, arm)).unwrap_or(&EMPTY)
     }
     pub(crate) fn children(
         &self,

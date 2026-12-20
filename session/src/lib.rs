@@ -69,8 +69,9 @@ pub use carried::{
 use directories::{canonical_destination, ignore_session_root, socket_at, under_session_root};
 pub use directories::{default_dir, id, socket};
 pub use hosts::Hosts;
+pub use start_deferred as start_web;
 use startup::{app_calls, start_chosen};
-pub use startup::{start_app, start_app_verifying, start_app_with_data, start_web};
+pub use startup::{start_app, start_app_verifying, start_app_with_data, start_deferred};
 use test_driver::CompileMode;
 /// The verifier receives only the app directory and request so the walk cannot
 /// move the session's checkpoint (LLP 1172.025 A8).
@@ -967,7 +968,7 @@ fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
         if let Ok(Msg::Call(seq, Ok(op), tell)) = &msg {
             if local.is_none()
                 && handles::Handles::target(op).is_none()
-                && !matches!(op, Op::Handles | Op::WaitHandle { .. })
+                && !matches!(op, Op::StartVerify(_) | Op::Handles | Op::WaitHandle { .. })
             {
                 match demand.expect("deferred engine")(&begun) {
                     Ok(engine) => local = Some(engine),
