@@ -128,7 +128,6 @@ class ExactActivity : PageActivity() {
             check(!ROOT_SETTINGS) { "Persisted state requires a shared Android app session" }
         }
         if (EXACT_LOCAL_CALLS) localCalls?.restoreRequests(savedInstanceState)
-        if (EXACT_PAGE) bindPage(owner, { sessionHandle }, { nowMs() }) { drainOwner() }
         if (EXACT_WALL_CLOCK) wallClock?.register()
         bootStartMs = SystemClock.uptimeMillis()
 
@@ -466,7 +465,7 @@ class ExactActivity : PageActivity() {
                 }
             }
         }.also { it.start() }
-
+        if (EXACT_PAGE) bindPage(owner, { sessionHandle }, { nowMs() }) { drainOwner() }
         windowInsets.attach(rootLayout)
         window.applySystemBarAppearance(darkMode)
     }
