@@ -850,22 +850,52 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
         assert_eq!(status, 0);
         assert_eq!(build["result"]["build_mode"], "local-android-sdk");
         assert_eq!(build["result"]["state"], "prepared");
+        build
     };
     prepared();
     std::fs::rename(platform, sdk.join("platforms/android-37")).unwrap();
-    prepared();
-    // The hybrid builder does not bundle signed updates: the plan says so.
-    let warned = |build: &serde_json::Value| {
-        build["findings"].as_array().unwrap().iter().any(|f| {
-            f["actual"] == "delivery.json" && f["message"].as_str().unwrap().contains("app.md")
-        })
-    };
-    assert!(!warned(&run(&["build", "android", "--plan"]).1));
+    assert_eq!(prepared()["findings"], serde_json::json!([]));
+    #[cfg(unix)]
+    assert!(direct_build_warnings(scratch.path()).is_empty());
+
     std::fs::write(scratch.path().join("delivery.json"), "{}").unwrap();
-    let (status, build) = run(&["build", "android", "--plan"]);
-    assert_eq!(status, 0);
-    assert!(warned(&build), "{build}");
+    let plan = prepared();
+    let [warning] = plan["findings"].as_array().unwrap().as_slice() else {
+        panic!("expected one warning: {plan}");
+    };
+    assert_eq!(warning["id"], "check.warning");
+    assert_eq!(warning["actual"], "delivery.json");
+    let message = warning["message"].as_str().unwrap();
+    assert!(message.contains("signed updates") && message.contains("app.md"));
+
+    let (status, refused) = run(&["build", "android", "--strict"]);
+    assert_eq!(status, 1, "{refused}");
+    assert_eq!(refused["findings"], plan["findings"]);
+    assert_eq!(refused["artifacts"], serde_json::json!([]));
+    assert!(!scratch.path().join(".exact").exists());
     assert!(!scratch.path().join("jdk/invoked").exists());
+    #[cfg(unix)]
+    assert_eq!(direct_build_warnings(scratch.path()), [message]);
+}
+
+#[cfg(unix)]
+fn direct_build_warnings(app: &std::path::Path) -> Vec<String> {
+    // Use a file as the output directory to stop before any compiler runs.
+    let direct = Command::new("sh")
+        .arg("../android/hybrid/build.sh")
+        .arg(app)
+        .args(["--pkg", "com.exact.test", "--name", "Test"])
+        .arg("--out")
+        .arg(app.join("app.contract/probe.apk"))
+        .output()
+        .unwrap();
+    assert!(!direct.status.success());
+    String::from_utf8(direct.stderr)
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.strip_prefix("warning: "))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Lays out what the Android builder resolves, as executables that fail if run.

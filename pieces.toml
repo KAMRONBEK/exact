@@ -512,7 +512,6 @@ grow = [
   [178, "Record a native drawing release and prepare signed content against it without a compiler (LLP 1231.000 D30)."],
   [11, "Link the artwork compositor separately from the button projector (LLP 1231.000 D30)."],
   [3, "Check Android URL commands against the APK builder’s product and reply rules (LLP 1247.000 D2)."],
-  [4, "Report a delivery.json the Android hybrid builder leaves out of the APK (P13)."],
 ]
 
 [[piece]]

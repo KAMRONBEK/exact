@@ -59,6 +59,10 @@ if [ "$origin_set" = "1" ]; then
     fi
 fi
 
+if [ -f "$app_dir/delivery.json" ]; then
+    echo "warning: The Android hybrid builder omits delivery.json, so this build cannot receive signed updates. See toolchain/guides/app.md." >&2
+fi
+
 pkg_override=$pkg
 if [ -f "$app_dir/app.json" ]; then
     if [ -z "$pkg" ]; then
