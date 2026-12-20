@@ -206,6 +206,7 @@ pub(crate) const fn disposition(id: PropId) -> Disposition {
         P::Markup => Elsewhere("constant reader pieces lower into ordinary child elements"),
         P::SemanticTag => Element,
         P::NavigationKey => Route,
+        P::NavigationSelectedDetent | P::NavigationDetentRequest | P::NavigationGrabber => Inert("the browser has no native sheet detents or grabber"),
         P::NavigationBack => Inert("browser history owns Back; the native bar hint emits no element"),
         P::FocusGuide => Inert("browser focus and activation own the web path; the native focus guide emits no element"),
         P::FontShorthand => Elsewhere("the compiler expands font shorthand into its style rows"),
@@ -272,7 +273,7 @@ pub(crate) const fn disposition(id: PropId) -> Disposition {
         P::MenuKeys => Behaviour("menuKeys needs a menu keyboard controller; use authored dialog buttons"),
         P::MenuOrder => Inert("the browser keeps authored menu rows in document order"),
         P::MenuPlacement => Inert("desktop menu placement retains the ordinary button on the web"),
-        P::RetainFocus => Attribute("data-exact-retain-focus", Printer::Presence, Target::HtmlButton),
+        P::RetainFocus => Attribute("data-exact-retain-focus", Printer::Presence, Target::Any),
         P::HeightDragFor => Inert("the validated target site supplies the drag attachment"),
         P::TransformDragFor => Attribute("data-transformdragfor", Printer::Reference, Target::Any),
         P::ReorderFor => Attribute("data-reorderfor", Printer::String, Target::Any),
@@ -302,7 +303,7 @@ pub(crate) const fn disposition(id: PropId) -> Disposition {
         P::LimitingConeAngle | P::GlassGroup | P::SymbolEffectValue | P::SharedElement |
         P::MediaTitle | P::MediaArtist | P::MediaAlbum | P::MediaArtwork | P::SeekbackwardOffset |
         P::SeekforwardOffset | P::ColorSpace | P::ColorType | P::StatusBarStyle | P::StatusBarAnimation |
-        P::ListRows | P::NavigationGrabber | P::Wakelock | P::MidiInputs | P::NavigationInitialDetent |
+        P::ListRows | P::Wakelock | P::MidiInputs | P::NavigationInitialDetent |
         P::Start | P::End | P::TextReservation |
         P::Decorations | P::DecorationStyles | P::Partition | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy | P::Atoms |
         P::AtomStyles | P::AtomFaces | P::Orientationlock |

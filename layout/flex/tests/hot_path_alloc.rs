@@ -65,7 +65,7 @@ fn solve_once(tree: SimpleTree, root: NodeKey, general: bool) -> CanonicalTree {
 
 #[test]
 fn simple_flex_medium_counts_match_general() {
-    for count in [17, 24, 32, 48] {
+    for count in [17, 24, 32, 33, 48, 64, 65] {
         for column in [false, true] {
             let (t1, r1) = build_flex(count, column);
             let (t2, r2) = build_flex(count, column);
@@ -81,9 +81,11 @@ fn simple_flex_medium_counts_match_general() {
 #[test]
 #[ignore = "release measurement"]
 fn bench_simple_flex_medium_allocs() {
-    for (label, count, column, iters) in [
-        ("flex_row_24items", 24, false, 500),
-        ("flex_col_32items", 32, true, 500),
+    for (label, count, column, iters, limit) in [
+        ("flex_row_24items", 24, false, 500, 10),
+        ("flex_col_32items", 32, true, 500, 7),
+        ("flex_row_48items", 48, false, 400, 16),
+        ("flex_col_64items", 64, true, 400, 11),
     ] {
         let (tree, root) = build_flex(count, column);
         let mut job = LayoutReleases::default().into_job(1, 1, tree, make_registry(false));
@@ -118,7 +120,6 @@ fn bench_simple_flex_medium_allocs() {
             allocs as f64 / iters as f64,
             bytes as f64 / iters as f64,
         );
-        let limit = if column { 7 } else { 10 };
         assert!(allocs <= iters * limit, "{label} used {allocs} allocations");
     }
 }

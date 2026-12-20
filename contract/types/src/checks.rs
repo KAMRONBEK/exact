@@ -2,7 +2,7 @@
 
 use super::{err, infer, ComponentTypes, Ref, Scope, Shapes, Sink, Ty, TypeError, Types};
 use contract_syntax::{
-    Attr, Component, Expr, File, Node, Owner, Span, TypeExpr, UnOp, HOST_COMMANDS,
+    class, Attr, Component, Expr, File, Node, Owner, Span, TypeExpr, UnOp, HOST_COMMANDS,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -395,18 +395,16 @@ pub(super) fn infer_owned_state_initializers(
         return Ok(());
     }
     let (scopes, complete) = owner_scopes(c, ct, types);
-    let mut names: Vec<(String, Ref, Ty)> = c
-        .props
-        .iter()
-        .enumerate()
-        .map(|(i, p)| (p.name.clone(), Ref::Prop(i as u32), ct.props[i].clone()))
-        .collect();
+    let mut names = Vec::with_capacity(c.props.len() + c.injects.len());
+    for (i, p) in c.props.iter().enumerate() {
+        names.push((p.name.clone(), Ref::Prop(i as u32), ct.props[i].clone()));
+    }
     for (j, p) in c.injects.iter().enumerate() {
         let i = c.props.len() + j;
         names.push((p.name.clone(), Ref::Prop(i as u32), ct.props[i].clone()));
     }
     // What settled before any instance renders: derives and resources.
-    let mut settled = Vec::new();
+    let mut settled = Vec::with_capacity(c.derives.len() + c.resources.len() + c.mutations.len());
     for (i, d) in c.derives.iter().enumerate() {
         settled.push((d.name.clone(), Ref::Derive(i as u32), ct.derives[i].clone()));
     }
@@ -1355,29 +1353,27 @@ pub(super) fn check_attr(a: &Attr, scope: &Scope, shapes: &Shapes) -> Result<(),
         }
     }
     if a.name == "class" {
-        // `class=Name` names a `style`, resolved at lowering; `class=(cond ?
-        // A : B)` chooses between two, and only its condition is typed here.
-        return match &a.value {
-            Expr::Ident(..) => Ok(()),
-            Expr::Ternary(cond, yes, no, _)
-                if matches!((&**yes, &**no), (Expr::Ident(..), Expr::Ident(..))) =>
-            {
-                let tc = infer(cond, scope, shapes)?;
-                if tc != Ty::Bool {
-                    return crate::err_for_type(&tc,
-                        "type-condition",
-                        format!("a condition must be a bool, given `{tc}`"),
-                        cond.span(),
-                    );
-                }
-                Ok(())
+        if let Err(error) = class::validate(&a.value) {
+            let id = match error {
+                class::ClassError::Invalid(_) => "type-class-name",
+                class::ClassError::TooManyLeaves(..) => "type-class-limit",
+            };
+            return err(id, error.message(), error.span());
+        }
+        let mut conds = Vec::new();
+        class::for_each_cond(&a.value, &mut |cond| conds.push(cond));
+        for cond in conds {
+            let tc = infer(cond, scope, shapes)?;
+            if tc != Ty::Bool {
+                return crate::err_for_type(
+                    &tc,
+                    "type-condition",
+                    format!("a condition must be a bool, given `{tc}`"),
+                    cond.span(),
+                );
             }
-            _ => err(
-                "type-class-name",
-                "`class=` names a style declared with `style Name`, or chooses between two: `class=(cond ? A : B)`",
-                a.span,
-            ),
-        };
+        }
+        return Ok(());
     }
     if shapes.style_attr.is_some_and(|style| style(&a.name)) {
         return style_value(&a.value, scope, shapes).map(|_| ());
@@ -1452,7 +1448,8 @@ fn handler_action(
 
 #[path = "checks/values.rs"]
 mod values;
-use values::{glass_group_value, style_value};
+use values::glass_group_value;
+pub use values::style_value;
 
 #[cfg(test)]
 #[path = "checks/list_maximum_tests.rs"]

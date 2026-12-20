@@ -73,6 +73,112 @@
     applyTheme(localStorage.getItem(`${STATE_PREFIX}theme`) ?? 'system');
   } catch {}
 
+  const landingEntrance = document.getElementById('landing');
+  if (landingEntrance) {
+    const copy = document.getElementById('landing-copy');
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    const listeners = new AbortController();
+    const lineStagger = 200;
+    const fallback = copy.getAnimations().find(animation => animation.animationName === 'landing-copy-reveal');
+    const controls = landingEntrance.getAnimations({ subtree: true }).filter(animation => animation.animationName === 'landing-control-reveal');
+    let settled = false, observer;
+    let replacements = [], words = [];
+    const unwrap = () => {
+      for (const [original, nodes] of replacements) {
+        nodes[0].replaceWith(original);
+        for (const node of nodes.slice(1)) node.remove();
+      }
+      replacements = [];
+      for (const animation of words) animation.cancel();
+      words = [];
+    };
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      for (const animation of [fallback, ...controls, ...words]) {
+        if (animation && animation.playState !== 'idle') animation.finish();
+      }
+      landingEntrance.classList.add('landing-entered');
+      unwrap();
+      observer?.disconnect();
+      listeners.abort();
+    };
+    landingEntrance.addEventListener('focusin', finish, { signal: listeners.signal });
+    addEventListener('pagehide', finish, { signal: listeners.signal });
+    reduced.addEventListener('change', () => { if (reduced.matches) finish(); }, { signal: listeners.signal });
+    if (reduced.matches || landingEntrance.matches(':focus-within')) finish();
+    else {
+      Promise.all(controls.map(animation => animation.finished)).then(finish, finish);
+      if (fallback) document.fonts.ready.then(() => {
+        const timing = fallback.effect.getTiming();
+        if (settled || fallback.playState === 'idle' || fallback.currentTime >= timing.delay) return;
+        const before = copy.getBoundingClientRect();
+        const walker = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT);
+        const originals = [];
+        while (walker.nextNode()) originals.push(walker.currentNode);
+        const spans = [];
+        for (const original of originals) {
+          const nodes = original.textContent.split(/(\s+)/).filter(Boolean).map(text => {
+            if (/^\s+$/.test(text)) return document.createTextNode(text);
+            const span = document.createElement('span');
+            span.className = 'landing-copy-word';
+            span.textContent = text;
+            spans.push(span);
+            return span;
+          });
+          if (!nodes.length) continue;
+          original.replaceWith(...nodes);
+          replacements.push([original, nodes]);
+        }
+        const after = copy.getBoundingClientRect();
+        if (Math.abs(before.height - after.height) > 0.5 || Math.abs(before.width - after.width) > 0.5) {
+          unwrap();
+          return;
+        }
+        const rows = [];
+        const boxes = spans.map(span => span.getBoundingClientRect());
+        const lines = boxes.map(box => {
+          let line = rows.findIndex(row => Math.abs(row.top - box.top) < 1);
+          if (line < 0) {
+            line = rows.length;
+            rows.push({ top: box.top, left: box.left, right: box.right });
+          } else {
+            rows[line].left = Math.min(rows[line].left, box.left);
+            rows[line].right = Math.max(rows[line].right, box.right);
+          }
+          return line;
+        });
+        const start = document.timeline.currentTime;
+        const keyframes = fallback.effect.getKeyframes();
+        fallback.cancel();
+        words = spans.map((span, index) => {
+          const row = rows[lines[index]];
+          const width = row.right - row.left, offset = boxes[index].left - row.left;
+          const frames = keyframes.map(frame => ({
+            ...frame,
+            maskSize: `${2.5 * width}px 100%`,
+            maskPosition: `${-offset - width * (1.5 - 1.25 * frame.computedOffset)}px 0px`,
+          }));
+          const animation = span.animate(frames, { duration: timing.duration, delay: lines[index] * lineStagger, fill: 'backwards' });
+          animation.id = 'landing-line-reveal';
+          animation.startTime = start;
+          return animation;
+        });
+        const controlStart = controls[0].effect.getTiming().delay;
+        const headlineEnd = Number(timing.duration) + (rows.length - 1) * lineStagger;
+        for (const animation of controls) {
+          animation.effect.updateTiming({ delay: headlineEnd - 120 + animation.effect.getTiming().delay - controlStart });
+          animation.startTime = start;
+        }
+        Promise.all(words.map(animation => animation.finished)).then(unwrap, finish);
+        observer = new ResizeObserver(() => {
+          if (Math.abs(copy.getBoundingClientRect().width - before.width) > 0.5) finish();
+        });
+        observer.observe(copy);
+      }).catch(finish);
+    }
+  }
+
   const landingTheme = document.getElementById('landing-theme');
   if (landingTheme) {
     const systemDark = matchMedia('(prefers-color-scheme: dark)');
@@ -84,6 +190,41 @@
       applyTheme(dark() ? 'light' : 'dark');
       updateSwitch();
     });
+  }
+
+  const landingStars = document.getElementById('landing-stars');
+  if (landingStars) {
+    const cacheKey = `${STATE_PREFIX}github-stars`;
+    const validCount = count => Number.isSafeInteger(count) && count >= 0;
+    const showCount = count => {
+      const formatted = count.toLocaleString('en-US');
+      document.getElementById('landing-star-count').textContent = formatted;
+      landingStars.setAttribute('aria-label', `${formatted} GitHub stars for expo/exact`);
+    };
+    const loadStars = async () => {
+      try {
+        const cached = JSON.parse(localStorage.getItem(cacheKey));
+        const age = Date.now() - cached?.at;
+        if (validCount(cached?.count) && Number.isFinite(cached?.at) && age >= 0 && age < 3600000) {
+          showCount(cached.count);
+          return;
+        }
+      } catch {}
+      landingStars.setAttribute('aria-busy', 'true');
+      try {
+        const response = await fetch('https://api.github.com/repos/expo/exact', { signal: AbortSignal.timeout(5000) });
+        if (!response.ok) return;
+        const { stargazers_count: count } = await response.json();
+        if (!validCount(count)) return;
+        showCount(count);
+        try { localStorage.setItem(cacheKey, JSON.stringify({ count, at: Date.now() })); } catch {}
+      } catch {
+        // The link remains available when the count cannot be loaded.
+      } finally {
+        landingStars.setAttribute('aria-busy', 'false');
+      }
+    };
+    loadStars();
   }
 
   let copySeq = 0;
@@ -143,6 +284,25 @@
       }
     }, 1800);
   };
+
+  const landingCopyFeedback = document.querySelector('[data-testid="landing-copy-feedback"]');
+  const landingCopyButton = document.querySelector('#landing [data-testid="agent-prompt-copy"]');
+  const dismissCopyFeedback = () => {
+    if (!landingCopyFeedback) return;
+    clearTimeout(landingCopyFeedback._copyTimer);
+    landingCopyFeedback._copyTimer = undefined;
+    landingCopyFeedback.textContent = '';
+    delete landingCopyButton.dataset.copied;
+  };
+  if (landingCopyFeedback) {
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape') { copySeq++; dismissCopyFeedback(); }
+    });
+    document.addEventListener('pointerdown', event => {
+      if (!event.target.closest('[data-testid="landing-copy-control"]')) { copySeq++; dismissCopyFeedback(); }
+    });
+    window.addEventListener('pagehide', () => { copySeq++; dismissCopyFeedback(); });
+  }
 
   const dialog = document.getElementById('search');
   const searchInput = document.getElementById('search-input');
@@ -481,14 +641,23 @@
 
     const promptCopyBtn = target.closest('[data-testid="agent-prompt-copy"]');
     if (promptCopyBtn) {
-      copySeq++;
+      const seq = ++copySeq;
       const box = promptCopyBtn.closest('[data-testid="agent-prompt"]');
       const source = box?.querySelector('[data-testid="agent-prompt-text"]');
       if (!source) return;
+      dismissCopyFeedback();
       try {
         await copyText(source.textContent);
-        flashButton(promptCopyBtn, 'Copied');
+        if (seq !== copySeq || !promptCopyBtn.isConnected) return;
+        if (landingCopyFeedback) {
+          landingCopyFeedback.textContent = 'prompt copied to clipboard';
+          promptCopyBtn.dataset.copied = 'true';
+          landingCopyFeedback._copyTimer = setTimeout(dismissCopyFeedback, 2000);
+        } else {
+          flashButton(promptCopyBtn, 'Copied');
+        }
       } catch {
+        if (seq !== copySeq || !promptCopyBtn.isConnected) return;
         if (getComputedStyle(source).display === 'none') {
           source.style.display = 'block';
           source.scrollIntoView({ block: 'nearest' });

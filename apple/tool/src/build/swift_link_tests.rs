@@ -1,20 +1,23 @@
 use super::super::swift_hooks::SwiftHooks;
-use super::{
-    entitle_simulator_app_modules, needs_simulator_keychain_entitlements, select_opt_in_hosts,
-};
+use super::{entitle_simulator, select_opt_in_hosts};
+use exact_apple_stamp::{plist::Entitlements, SdkTarget};
 use std::fs;
 use std::path::Path;
 
-fn packages_with(views: bool, calls: bool) -> super::native_views::local::Packages {
-    let mut packages = super::native_views::local::Packages::default();
-    packages.views = views;
-    packages.calls = calls;
-    packages
+fn requirements(packages: &super::native_views::local::Packages, account: bool) -> Entitlements {
+    Entitlements::new(
+        &Default::default(),
+        "dev.exact.vault",
+        SdkTarget::Simulator,
+        true,
+        packages.views || packages.calls,
+        account,
+    )
 }
 
 #[test]
 fn macos_release_keeps_reflection_for_swift_compiled_with_the_host() {
-    let mut packages = packages_with(false, false);
+    let mut packages = super::native_views::local::Packages::default();
     let trims_fields = |packages: &super::native_views::local::Packages, launch| {
         let compile = super::macos_release_swift_flags(super::has_app_swift(packages, launch));
         compile
@@ -70,7 +73,7 @@ fn macos_release_exports_only_compiled_app_and_provider_hooks() {
     let app = dir.join("App.swift");
     fs::write(
         &app,
-        r#"import Darwin
+        r#"import Foundation
 @_cdecl(/* callback */ "app_hook")
 public func appHook() -> Int32 { 42 }
 @_cdecl("exact_mac_bundled_plan")
@@ -84,8 +87,18 @@ public func inactive() -> Int32 { 23 }
 
 struct Entry { let price: Int }
 
+private final class Pane: NSObject {
+  @objc dynamic var inset = 0
+}
+
 @main struct App {
   static func main() {
+    let pane = Pane()
+    print(NSClassFromString(NSStringFromClass(type(of: pane))) === Pane.self)
+    let watch = pane.observe(\.inset, options: .new) { _, change in
+      print(change.newValue ?? -1)
+    }
+    withExtendedLifetime(watch) { pane.inset = 34 }
     let fields = Mirror(reflecting: Entry(price: 13)).children
     print(fields.first?.label ?? "missing")
     for name in ["app_hook", "_provider_hook"] {
@@ -155,7 +168,7 @@ public func deadModuleHelper() -> Int32 { 88 }
         exports.lines().collect::<Vec<_>>(),
         ["__provider_hook", "_app_hook", "_main"]
     );
-    assert_eq!(run(path, &[]).unwrap(), "price\n42\n77");
+    assert_eq!(run(path, &[]).unwrap(), "true\n34\nprice\n42\n77");
 }
 
 #[test]
@@ -175,13 +188,19 @@ fn the_module_worker_wake_forwards_imports_before_requesting_a_take() {
 }
 
 #[test]
-fn simulator_app_modules_embed_and_clean_keychain_entitlements_for_views_and_calls() {
-    for (views, calls) in [(true, false), (false, true), (true, true)] {
-        let packages = packages_with(views, calls);
-        assert!(
-            needs_simulator_keychain_entitlements(true, &packages, false),
-            "expected simulator keychain entitlements for views={views} calls={calls}"
-        );
+fn simulator_embeds_one_keychain_group_for_modules_and_account_origins() {
+    for (views, calls, account) in [
+        (true, false, false),
+        (false, true, false),
+        (true, true, false),
+        (false, false, true),
+        (true, true, true),
+    ] {
+        let mut packages = super::native_views::local::Packages::default();
+        packages.views = views;
+        packages.calls = calls;
+        let required = requirements(&packages, account);
+        assert_eq!(required.keychain_access_groups, ["dev.exact.vault"]);
         if !Path::new("/usr/bin/derq").exists() {
             eprintln!("skipped: /usr/bin/derq not present on this host");
             continue;
@@ -189,15 +208,7 @@ fn simulator_app_modules_embed_and_clean_keychain_entitlements_for_views_and_cal
         let out = tempfile::tempdir().unwrap();
         let bundle = out.path().join("Hello.app");
         let mut args = Vec::new();
-        let entitlements = entitle_simulator_app_modules(
-            &mut args,
-            &bundle,
-            "org.exact.native",
-            true,
-            &packages,
-            false,
-        )
-        .unwrap();
+        let entitlements = entitle_simulator(&mut args, &bundle, true, &required).unwrap();
         assert!(args.iter().any(|a| a == "__entitlements"), "{args:?}");
         assert!(args.iter().any(|a| a == "__ents_der"), "{args:?}");
         let xml = out.path().join("Keychain.entitlements");
@@ -251,16 +262,13 @@ component App:
     assert!(!hosts.native_views);
     assert!(!own.packages.views);
     assert!(own.packages.calls);
-    assert!(needs_simulator_keychain_entitlements(
-        true,
-        &own.packages,
-        false
-    ));
-
     let packed = super::native_views::local::ios(&plan, root).unwrap();
     assert!(!packed.views);
     assert!(packed.calls);
-    assert!(needs_simulator_keychain_entitlements(true, &packed, false));
+    assert_eq!(
+        requirements(&packed, false),
+        requirements(&own.packages, false)
+    );
 
     if !Path::new("/usr/bin/derq").exists() {
         eprintln!("skipped: /usr/bin/derq not present on this host");
@@ -275,15 +283,8 @@ component App:
         let xml = out.path().join("Keychain.entitlements");
         let der = out.path().join("Keychain.entitlements.der");
         let mut args = Vec::new();
-        let entitlements = entitle_simulator_app_modules(
-            &mut args,
-            &bundle,
-            "dev.exact.vault",
-            true,
-            packages,
-            false,
-        )
-        .unwrap();
+        let entitlements =
+            entitle_simulator(&mut args, &bundle, true, &requirements(packages, false)).unwrap();
         assert!(args.iter().any(|a| a == "__entitlements"), "{args:?}");
         assert!(args.iter().any(|a| a == "__ents_der"), "{args:?}");
         assert!(xml.is_file());
@@ -300,15 +301,8 @@ component App:
     let der = out.path().join("Keychain.entitlements.der");
     {
         let mut args = Vec::new();
-        let _guard = entitle_simulator_app_modules(
-            &mut args,
-            &bundle,
-            "dev.exact.vault",
-            true,
-            &packed,
-            false,
-        )
-        .unwrap();
+        let _guard =
+            entitle_simulator(&mut args, &bundle, true, &requirements(&packed, false)).unwrap();
         assert!(xml.is_file());
         assert!(der.is_file());
     }
@@ -317,7 +311,7 @@ component App:
 }
 
 #[test]
-fn app_module_entitlements_skip_plain_hello_device_and_account_origin_builds() {
+fn simulator_sections_skip_plain_hello_and_device_builds() {
     let hello_dir = super::root().join("apps/hello");
     let hello_plan = contract::compile_path(&hello_dir.join("app.contract")).unwrap();
     let mut sources = Vec::new();
@@ -349,57 +343,29 @@ fn app_module_entitlements_skip_plain_hello_device_and_account_origin_builds() {
     let out = tempfile::tempdir().unwrap();
     let bundle = out.path().join("Hello.app");
     for packages in [&own.packages, &hello_packed] {
-        assert!(!needs_simulator_keychain_entitlements(
-            true, packages, false
-        ));
         let mut args = Vec::new();
-        let entitlements = entitle_simulator_app_modules(
-            &mut args,
-            &bundle,
-            "com.exact.hello",
-            true,
-            packages,
-            false,
-        )
-        .unwrap();
+        let files =
+            entitle_simulator(&mut args, &bundle, true, &requirements(packages, false)).unwrap();
         assert!(
             args.is_empty(),
             "apps/hello must add 0 entitlement args: {args:?}"
         );
-        entitlements.remove().unwrap();
+        files.remove().unwrap();
     }
-
-    for (simulator, views, calls, has_account_origin) in [
-        (true, false, false, false),
-        (false, true, false, false),
-        (false, false, true, false),
-        (false, true, true, false),
-        (true, true, false, true),
-        (true, false, true, true),
-        (true, true, true, true),
-    ] {
-        let packages = packages_with(views, calls);
-        assert!(!needs_simulator_keychain_entitlements(
-            simulator,
-            &packages,
-            has_account_origin
-        ));
-        let mut args = Vec::new();
-        let entitlements = entitle_simulator_app_modules(
-            &mut args,
-            &bundle,
-            "org.exact.native",
-            simulator,
-            &packages,
-            has_account_origin,
-        )
+    let mut args = Vec::new();
+    let device = Entitlements::new(
+        &Default::default(),
+        "org.exact.native",
+        SdkTarget::Device,
+        true,
+        true,
+        true,
+    );
+    entitle_simulator(&mut args, &bundle, false, &device)
+        .unwrap()
+        .remove()
         .unwrap();
-        assert!(
-            args.is_empty(),
-            "expected no entitlement args for sim={simulator} views={views} calls={calls} acct={has_account_origin}: {args:?}"
-        );
-        entitlements.remove().unwrap();
-    }
+    assert!(args.is_empty());
     assert!(!out.path().join("Keychain.entitlements").exists());
     assert!(!out.path().join("Keychain.entitlements.der").exists());
 }

@@ -1,5 +1,6 @@
 //! Ordinary app calls are owned by one per-session worker (LLP 1252).
 use crate::MacosAppConfig;
+use exact_apple_tool::swift_sources;
 use exact_js_ts_build::calls;
 pub use exact_js_ts_build::calls::watch_inputs;
 use exact_plan::Plan;
@@ -155,20 +156,15 @@ pub(crate) fn emit(
 }
 "#);
     } else {
-        if selected.workspace {
-            swift.push_str("@MainActor func macDraftReady(_ host: SessionView) -> Bool { macEditsSettled(host) && !macWorkspaceComposing(host) }\n");
-        }
+        swift_sources!(swift; selected.workspace => ["@MainActor func macDraftReady(_ host: SessionView) -> Bool { macEditsSettled(host) && !macWorkspaceComposing(host) }\n"]);
         swift.push_str(r#"@inline(__always) func pauseMacDraft(_ host: SessionView, _ paused: Bool) {}
 @MainActor func discardMacDraft(_ host: SessionView, _ completion: @escaping @MainActor (Bool) -> Void) { completion(true) }
 "#);
     }
     if !calls {
         swift.push_str("@inline(__always) func startMacCalls(_ host: SessionView, _ plan: Data) -> Bool { true }\n");
-        swift.push_str(if selected.archive_plan.app_modules {
-            "@MainActor func pumpMacCalls(_ host: SessionView) { host.pumpAppModules() }\n"
-        } else {
-            "@inline(__always) func pumpMacCalls(_ host: SessionView) {}\n"
-        });
+        swift_sources!(swift; selected.archive_plan.app_modules => ["@MainActor func pumpMacCalls(_ host: SessionView) { host.pumpAppModules() }\n"]
+            else "@inline(__always) func pumpMacCalls(_ host: SessionView) {}\n");
         return;
     }
     header.push_str(
@@ -187,44 +183,26 @@ pub(crate) fn emit(
   if host.callsStorage is MacCalls { return true }
 "#,
     );
-    if selected.archive_plan.ibex_carrier {
-        swift.push_str(
-            r#"  guard let bytes = (NSApp.delegate as? ExactMacAppDelegate)?.macDeliveryIbc else {
+    swift_sources!(swift; selected.archive_plan.ibex_carrier => [r#"  guard let bytes = (NSApp.delegate as? ExactMacAppDelegate)?.macDeliveryIbc else {
     host.presentRefusal("Missing app.ibc. Rebuild the app with app.ts.")
     return false
   }
-"#,
-        );
-    } else {
-        swift.push_str("  let bytes = Data()\n");
-    }
-    if store {
-        swift.push_str(
-            r#"  guard let id = Bundle.main.bundleIdentifier,
+"#] else "  let bytes = Data()\n");
+    swift_sources!(swift; store => [r#"  guard let id = Bundle.main.bundleIdentifier,
     let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
   else { host.presentRefusal("Cannot locate the app's Application Support folder."); return false }
   let library = base.appendingPathComponent(id).appendingPathComponent("library").path
-"#,
-        );
-    } else {
-        swift.push_str("  let library: String? = nil\n");
-    }
+"#] else "  let library: String? = nil\n");
     swift.push_str(
         r#"  return MacCalls.start(host, plan: plan, bytes: bytes, library: library)
 }
 "#,
     );
-    if selected.archive_plan.app_modules {
-        swift.push_str(
-            r#"@MainActor func pumpMacCalls(_ host: SessionView) {
+    swift_sources!(swift; selected.archive_plan.app_modules => [r#"@MainActor func pumpMacCalls(_ host: SessionView) {
   for _ in 0..<2 {
     host.pumpAppModules()
     (host.callsStorage as? MacCalls)?.pump(host)
   }
 }
-"#,
-        );
-    } else {
-        swift.push_str("func pumpMacCalls(_ host: SessionView) { (host.callsStorage as? MacCalls)?.pump(host) }\n");
-    }
+"#] else "func pumpMacCalls(_ host: SessionView) { (host.callsStorage as? MacCalls)?.pump(host) }\n");
 }

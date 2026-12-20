@@ -1,0 +1,294 @@
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
+
+use exact_fs::{run_with_context, DocumentLease, FsContext, FsOp, FsResult};
+use exact_grants::GrantSet;
+use exact_plan::{Plan, Value};
+use exact_windows::{Answer, Calls, Sources};
+use std::{
+    collections::HashMap,
+    fs::File,
+    path::Path,
+    sync::{mpsc, Arc},
+};
+
+#[cfg(test)]
+#[path = "../tests/files/folder.rs"]
+mod tests;
+
+const PAGE: usize = 128;
+const TEXT_BYTES: usize = 12 * 1024;
+
+fn plan() -> Result<Plan, String> {
+    Plan::decode(include_bytes!(concat!(env!("OUT_DIR"), "/files.plan")))
+        .map_err(|e| format!("Cannot load Files: {e:?}"))
+}
+
+struct Folder {
+    root: Arc<File>,
+    name: String,
+    grants: GrantSet,
+    ids: HashMap<String, String>,
+    files: HashMap<String, String>,
+}
+
+struct Entry {
+    id: String,
+    name: String,
+    folder: bool,
+    file: bool,
+    size: u64,
+}
+
+struct Page {
+    location: String,
+    up: String,
+    total: usize,
+    more: bool,
+    entries: Vec<Entry>,
+}
+
+impl Page {
+    fn value(self) -> Value {
+        let rows = self
+            .entries
+            .into_iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                Value::record(vec![
+                    entry.id.into(),
+                    entry.name.into(),
+                    Value::Bool(entry.folder),
+                    Value::Bool(entry.file),
+                    Value::Number(entry.size as f64),
+                    Value::Number(index as f64),
+                ])
+            })
+            .collect();
+        Value::record(vec![
+            self.location.into(),
+            self.up.into(),
+            Value::Number(self.total as f64),
+            Value::Bool(self.more),
+            Value::list(rows),
+        ])
+    }
+}
+
+impl Folder {
+    fn open(path: &Path) -> Result<Self, String> {
+        let mut options = File::options();
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows::Win32::Storage::FileSystem::{
+                FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+            };
+            options.custom_flags((FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).0);
+        }
+        let root = options.open(path).map_err(|e| e.to_string())?;
+        if !root.metadata().map_err(|e| e.to_string())?.is_dir() {
+            return Err("Choose a folder.".into());
+        }
+        Ok(Self {
+            root: Arc::new(root),
+            name: path
+                .file_name()
+                .unwrap_or(path.as_os_str())
+                .to_string_lossy()
+                .into_owned(),
+            grants: GrantSet::parse("fs.read doc:/1").map_err(|e| e.to_string())?,
+            ids: HashMap::new(),
+            files: HashMap::new(),
+        })
+    }
+
+    fn query(&self, op: FsOp, relative: &str) -> Result<FsResult, String> {
+        let lease = DocumentLease::directory(self.root.clone(), relative.to_owned(), Arc::new(()))
+            .map_err(|e| e.to_string())?;
+        let provider = move |_: &str, _| Ok(lease.clone());
+        let mut context = FsContext::new(&self.grants);
+        context.documents = Some(&provider);
+        if op == FsOp::ReadFile {
+            // The filesystem charges for the encoded byte result and its envelope.
+            context.limits.bytes = TEXT_BYTES.div_ceil(3) * 4 + 13;
+        }
+        run_with_context(&context, op, "doc:/1", None, None).map_err(|e| e.to_string())
+    }
+
+    fn read(&mut self, id: &str, page: usize) -> Result<Page, String> {
+        let relative = if id.is_empty() {
+            ""
+        } else {
+            self.ids
+                .get(id)
+                .ok_or("Choose a folder from the current page.")?
+                .as_str()
+        };
+        let FsResult::Names(mut names) = self.query(FsOp::ReadDir, relative)? else {
+            return Err("Expected directory names.".into());
+        };
+        names.sort_by_cached_key(|s| s.to_lowercase());
+        let total = names.len();
+        let start = page
+            .checked_mul(PAGE)
+            .filter(|&n| n < total || n == 0)
+            .ok_or("This page is no longer available.")?;
+        let mut ids = HashMap::new();
+        let mut files = HashMap::new();
+        let prefix = getrandom::u64().map_err(|e| e.to_string())?;
+        let up = if let Some((parent, _)) = relative.rsplit_once('/') {
+            let up = format!("{prefix}-up");
+            ids.insert(up.clone(), parent.to_string());
+            up
+        } else {
+            String::new()
+        };
+        let mut location = self.name.clone();
+        if !relative.is_empty() {
+            ids.insert(id.to_owned(), relative.to_string());
+            location.push_str("  /  ");
+            location.push_str(&relative.replace('/', "  /  "));
+        }
+        let mut entries = Vec::new();
+        for name in names.into_iter().skip(start).take(PAGE) {
+            let child = if relative.is_empty() {
+                name.clone()
+            } else {
+                format!("{relative}/{name}")
+            };
+            let (folder, file, size) = match self.query(FsOp::Stat, &child) {
+                Ok(FsResult::Stat(s)) => (s.is_directory, s.is_file, s.size),
+                _ => (false, false, 0),
+            };
+            let key = format!("{prefix}-{}", entries.len());
+            if folder {
+                ids.insert(key.clone(), child);
+            } else if file {
+                files.insert(key.clone(), child);
+            }
+            entries.push(Entry {
+                id: key,
+                name,
+                folder,
+                file,
+                size,
+            });
+        }
+        self.ids = ids;
+        self.files = files;
+        Ok(Page {
+            location,
+            up,
+            total,
+            more: start + PAGE < total,
+            entries,
+        })
+    }
+
+    fn text(&self, id: &str) -> Result<String, String> {
+        let child = self.files.get(id).ok_or("Select a file on this page.")?;
+        let FsResult::Bytes(bytes) = self.query(FsOp::ReadFile, child)? else {
+            return Err("Expected a file.".into());
+        };
+        let text = String::from_utf8(bytes).map_err(|_| "Expected UTF-8 text.")?;
+        if text.len() > TEXT_BYTES
+            || text
+                .chars()
+                .any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
+        {
+            return Err("Expected a small text file.".into());
+        }
+        Ok(text
+            .strip_prefix('\u{feff}')
+            .map(str::to_owned)
+            .unwrap_or(text))
+    }
+
+    fn worker(mut self) -> Result<DirectoryCalls, String> {
+        let (send, recv) = mpsc::sync_channel::<(Request, Answer)>(2);
+        std::thread::Builder::new()
+            .name("Directory".into())
+            .spawn(move || {
+                for (request, answer) in recv {
+                    answer.give(match request {
+                        Request::Folder(key, page) => self.read(&key, page).map(Page::value),
+                        Request::Text(key) => self.text(&key).map(Value::from),
+                    });
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(DirectoryCalls(send))
+    }
+}
+
+enum Request {
+    Folder(String, usize),
+    Text(String),
+}
+
+struct DirectoryCalls(mpsc::SyncSender<(Request, Answer)>);
+
+impl Sources for DirectoryCalls {
+    const SINGLE_INPUT: bool = true;
+    const NAMES: &'static [&'static str] = &["folder", "fileText"];
+    const MANIFEST: Option<&'static str> = Some(include_str!("../../../apps/files/app.json"));
+}
+
+impl Calls for DirectoryCalls {
+    fn call(&mut self, name: &str, args: &[Value], answer: Answer) {
+        let key = args.first().and_then(Value::as_str);
+        let request = match (name, key, args) {
+            ("folder", Some(key), [_, Value::Number(page), Value::Number(_)])
+                if *page >= 0. && page.fract() == 0. =>
+            {
+                Request::Folder(key.to_owned(), *page as usize)
+            }
+            ("fileText", Some(key), [_]) => Request::Text(key.to_owned()),
+            _ => return answer.give(Err("Invalid file or folder request.".into())),
+        };
+        use mpsc::TrySendError::{Disconnected, Full};
+        match self.0.try_send((request, answer)) {
+            Ok(()) => (),
+            Err(Full((_, answer)) | Disconnected((_, answer))) => {
+                answer.give(Err("The folder is busy. Try again.".into()));
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn main() -> Result<(), String> {
+    Err("Run Files on Windows.".into())
+}
+
+#[cfg(windows)]
+fn launch() -> Result<(), String> {
+    let mut args = std::env::args_os().skip(1);
+    let root = match args.next() {
+        Some(path) if args.len() == 0 => path.into(),
+        Some(_) => return Err("Choose one folder at a time.".into()),
+        None => match exact_windows::choose("Choose a folder to browse", None)
+            .map_err(|e| e.to_string())?
+            .pop()
+        {
+            Some(path) => path,
+            None => return Ok(()),
+        },
+    };
+    exact_windows::run_with_calls(plan()?, Folder::open(&root)?.worker()?)
+}
+
+#[cfg(windows)]
+fn main() -> Result<(), String> {
+    use windows::core::{w, HSTRING};
+    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR};
+    launch().inspect_err(|error| unsafe {
+        MessageBoxW(
+            None,
+            &HSTRING::from(error.as_str()),
+            w!("Files"),
+            MB_ICONERROR,
+        );
+    })
+}

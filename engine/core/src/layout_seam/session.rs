@@ -230,7 +230,7 @@ impl LayoutSeam {
         driver: &mut Option<Box<dyn LayoutDriver>>,
     ) -> Result<(), CoreFault> {
         let row = self.row(id)?;
-        let mut style = row.style.get().try_copy()?;
+        let mut style = row.style.get().clone();
         for (index, property) in [
             StylePropId::TOP,
             StylePropId::RIGHT,
@@ -800,7 +800,7 @@ impl Turn<'_> {
     /// uses the current application style, including edits during a drag.
     pub fn present_height(&mut self, id: SlotId, height: Option<f32>) -> Result<(), CoreFault> {
         self.stage(|s| {
-            let mut style = s.layout.style(id).ok_or(CoreFault::StaleSlot)?.try_copy()?;
+            let mut style = s.layout.style(id).ok_or(CoreFault::StaleSlot)?.clone();
             if let Some(h) = height {
                 if !h.is_finite() || h < 0. || !style.border_box {
                     return Err(CoreFault::InvalidPlan);
@@ -1070,6 +1070,9 @@ impl Turn<'_> {
     ) -> Result<SlotId, CoreFault> {
         let id = self.create_text(text)?;
         self.stage(|s| {
+            if cfg!(exact_text_root) && parent.is_some() {
+                return Err(CoreFault::InvalidPlan);
+            }
             let Some(Write::Create(_, text_val)) = s.scratch.writes.last() else {
                 return Err(CoreFault::StaleSlot);
             };
@@ -1125,6 +1128,9 @@ impl Turn<'_> {
     }
     pub fn selector_state(&mut self, id: SlotId, change: StateChange) -> Result<(), CoreFault> {
         self.stage(|s| {
+            if !s.layout.row(id)?.state.changes(change) {
+                return Ok(());
+            }
             let row = s.layout.edit(id, &mut s.scratch.journal)?;
             if row.site.event(&mut row.state, change)? {
                 s.layout
@@ -1148,6 +1154,10 @@ impl Turn<'_> {
     ) -> Result<(), CoreFault> {
         let run = self.style_run.filter(|(target, _, _)| *target == id);
         let change = self.stage(|s| {
+            let current = s.layout.row(id)?.inline.get(property);
+            if value.is_some() && current == value {
+                return Ok(InlineChanges::Clean);
+            }
             let row = s.layout.edit(id, &mut s.scratch.journal)?;
             let pixel =
                 |operand| matches!(operand, Some(StyleOperand::Value(StyleValue::Length(_))));
@@ -1157,7 +1167,7 @@ impl Turn<'_> {
                     StylePropId::TOP | StylePropId::RIGHT | StylePropId::BOTTOM | StylePropId::LEFT
                 )
                 && pixel(value)
-                && pixel(row.inline.get(property));
+                && pixel(current);
             let initial = run.map_or(1, |(_, _, n)| n);
             Ok(if !row.inline.set(property, value, initial)? {
                 InlineChanges::Clean
@@ -1308,6 +1318,6 @@ impl ViewQuery<'_, '_> {
     }
     pub fn computed_style(&mut self, id: SlotId) -> Result<ComputedStyle, CoreFault> {
         self.turn
-            .guarded(|s| s.layout.style(id).ok_or(CoreFault::StaleSlot)?.try_copy())
+            .guarded(|s| Ok(s.layout.style(id).ok_or(CoreFault::StaleSlot)?.clone()))
     }
 }

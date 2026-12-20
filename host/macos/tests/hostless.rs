@@ -732,8 +732,10 @@ component Detail:
         "SceneTextField must reset placeholder when FieldHints is removed"
     );
     assert!(
-        links_full.contains("scroll.applyRoundedClip(radius: 0, border: NSEdgeInsets())"),
-        "configureMacScrollView must clear rounded clip when Paint is removed"
+        links_full.contains("let paint = snapshot.row(id, .paint) ?? ExactScenePaint()")
+            && links_full.contains("scroll.fill = (paint.background_light, paint.background_dark)")
+            && links_full.contains("scroll.applyRoundedClip("),
+        "configureMacScrollView must clear the fill and clip when Paint is removed"
     );
     assert!(
         links_full.contains("removeAppMaterialFromBox(box)"),
@@ -874,7 +876,7 @@ fn macos_wave4_dogfood_regressions_hold() {
     // 1. Launch-dark appearance + SceneTextView live dark-arm ink resolution.
     assert!(app.contains("view.appearance = explicitAppearance"));
     assert!(text.contains("override func viewDidMoveToWindow()"));
-    assert!(text.contains("hasAuthoredInk ? packedNSColor(dark ? darkInk : lightInk).cgColor"));
+    assert!(text.contains("hasAuthoredInk ? packedCGColor(dark ? darkInk : lightInk)"));
 
     // 2. Default font size parity (`NSFont.systemFontSize`, never hardcoded 15pt).
     assert!(!applier.contains("snapshot.font(id) ?? 15"));

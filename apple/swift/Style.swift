@@ -64,7 +64,7 @@ final class SceneScroll: SceneScrollBase {
 final class SceneControl: SceneControlBase {
   override func traitCollectionDidChange(_ previous: UITraitCollection?) {
     super.traitCollectionDidChange(previous)
-    refreshGradient(self as UIView)
+    refreshGradientForTraits(self as UIView)
   }
   var slop = UIEdgeInsets.zero
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
@@ -77,7 +77,7 @@ final class SceneControl: SceneControlBase {
 class SceneBox: UIView {
   override func traitCollectionDidChange(_ previous: UITraitCollection?) {
     super.traitCollectionDidChange(previous)
-    refreshGradient(self as UIView)
+    refreshGradientForTraits(self as UIView)
     refreshScopedPaint(after: previous)
   }
   weak var host: SessionView?
@@ -185,17 +185,12 @@ extension SessionView {
   }
   private func applyNativeCornerClip(_ scroll: SceneScroll, _ layer: CALayer) -> Bool {
     guard layer.mask == nil, layer.cornerRadius > 0 else { return false }
-    if scroll.layer.mask != nil { scroll.layer.mask = nil }
+    let target = scroll.layer
+    if target.mask != nil { target.mask = nil }
     scroll.hasClipMask = false
-    if scroll.layer.cornerRadius != layer.cornerRadius {
-      scroll.layer.cornerRadius = layer.cornerRadius
-    }
-    if scroll.layer.cornerCurve != layer.cornerCurve {
-      scroll.layer.cornerCurve = layer.cornerCurve
-    }
-    if scroll.layer.maskedCorners != layer.maskedCorners {
-      scroll.layer.maskedCorners = layer.maskedCorners
-    }
+    if target.cornerRadius != layer.cornerRadius { target.cornerRadius = layer.cornerRadius }
+    if target.cornerCurve != layer.cornerCurve { target.cornerCurve = layer.cornerCurve }
+    if target.maskedCorners != layer.maskedCorners { target.maskedCorners = layer.maskedCorners }
     return true
   }
   func paintBounds(_ id: UInt32, _ view: UIView) -> CGRect {
@@ -379,31 +374,27 @@ extension SessionView {
       while at >= 0 && views[UInt32(at)] == nil { at = snapshot.parent(UInt32(at)) }
       if let changed, !changed.contains(at) { continue }
       stacked.insert(at >= 0 ? at : -1)
-      if #available(iOS 26.0, *), at >= 0, let scroll = views[UInt32(at)] as? SceneScroll,
-        let order: ExactScenePaintOrder = snapshot.row(id, .paintorder)
-      {
-        scroll.topPaintRank = max(scroll.topPaintRank, CGFloat(order.rank))
+      if #available(iOS 26.0, *), at >= 0, let scroll = views[UInt32(at)] as? SceneScroll {
+        scroll.topPaintRank = max(scroll.topPaintRank, paintRank(id, snapshot))
       }
     }
     return stacked
   }
 
-  // A transparent positioned wrapper can share its parent's UIKit container.
-  // Follow only the same viewless chain as placement. Its first rank applies
-  // to an unranked child. A mounted parent starts a new sibling list.
+  private func paintRank(_ id: UInt32, _ snapshot: Snapshot) -> CGFloat {
+    CGFloat((snapshot.row(id, .paintorder) as ExactScenePaintOrder?)?.rank ?? 0)
+  }
+
+  // The nearest positioned wrapper supplies the rank up to the next mounted parent.
   func mountedRank(_ id: UInt32, _ snapshot: Snapshot) -> CGFloat {
     guard !paintOrderNodes.isEmpty else { return 0 }
     var node = id
     var rank: CGFloat?
     while true {
-      if rank == nil, paintOrderNodes.contains(node) {
-        rank = CGFloat((snapshot.row(node, .paintorder) as ExactScenePaintOrder?)?.rank ?? 0)
-      }
+      if rank == nil, paintOrderNodes.contains(node) { rank = paintRank(node, snapshot) }
       guard let parent = UInt32(exactly: snapshot.parent(node)) else { return rank ?? 0 }
       if let owner = views[parent] {
-        let z = rank ?? 0
-        guard let scroll = owner as? SceneScroll else { return z }
-        return z - scroll.topPaintRank
+        return (rank ?? 0) - ((owner as? SceneScroll)?.topPaintRank ?? 0)
       }
       node = parent
     }
@@ -462,13 +453,15 @@ extension SessionView {
       if view is UILabel, layer.masksToBounds != (radius > 0) { layer.masksToBounds = radius > 0 }
     }
     guard var p: ExactScenePaint = snapshot.row(id, .paint) else {
+      clearAccent(self, id)
       directBackground(nil)
-      removePaintLayer(id)
+      if views[id] != nil { removePaintLayer(id) }
       clipPaintCorners(id, nil)
       return
     }
     adjustInspectorPaint(self, id, &p)
     adjustSidebarPaint(self, id, &p)
+    dimAccent(self, id, &p)
     #if COLOUR_SCOPES
       let solidDirect = p.background_light == p.background_dark
     #else
@@ -525,6 +518,12 @@ extension SessionView {
     clipMaterialCornersHook(self, id, layer)
     clipBoxCorners(id)
   }
+  func paintChildren(_ id: UInt32, in snapshot: Snapshot) -> [UInt32] {
+    let raw = snapshot.children(id)
+    guard raw.count > 1, !paintOrderNodes.isEmpty, raw.contains(where: paintOrderNodes.contains)
+    else { return raw }
+    return raw.sorted { paintRank($0, snapshot) < paintRank($1, snapshot) }
+  }
   func mountOrder(_ roots: [UInt32]) -> [UInt32] {
     guard let snapshot = snapshot else { return [] }
     var (seen, result) = (Set<UInt32>(), [UInt32]())
@@ -535,18 +534,7 @@ extension SessionView {
     while let id = stack.popLast() {
       guard seen.insert(id).inserted else { continue }
       result.append(id)
-      var children = snapshot.children(id)
-      if !paintOrderNodes.isEmpty && children.count > 1
-        && children.contains(where: paintOrderNodes.contains)
-      {
-        // Stable sorting preserves scene order for equal ranks.
-        children.sort { a, b in
-          let x: ExactScenePaintOrder? = snapshot.row(a, .paintorder)
-          let y: ExactScenePaintOrder? = snapshot.row(b, .paintorder)
-          return (x?.rank ?? 0) < (y?.rank ?? 0)
-        }
-      }
-      stack.append(contentsOf: children.reversed())
+      stack.append(contentsOf: paintChildren(id, in: snapshot).reversed())
     }
     return result
   }
@@ -786,7 +774,7 @@ private func resolvingLocalDrop(_: some UIView) -> Bool { false }
 private func detachBackgroundPaint(_: some UIView, _: UInt32) {}
 
 private func applySelectableParagraph(_: some UIView, _: UInt32, _: UIView) {}
-private func refreshGradient(_: some UIView) {}
+private func refreshGradientForTraits(_: some UIView) {}
 private func syncGradient(_: some UIView, _: UInt32, _: Snapshot) {}
 private func separateTextPaint(_: some UIView, _: UIView) -> Bool { false }
 
@@ -802,6 +790,8 @@ private func adjustInspectorPaint(_: some UIView, _: UInt32, _: inout ExactScene
 
 private func adjustSidebarPaint(_: some UIView, _: UInt32, _: inout ExactScenePaint) {}
 
+private func clearAccent(_: some UIView, _: UInt32) {}
+private func dimAccent(_: some UIView, _: UInt32, _: inout ExactScenePaint) {}
 private func paintGroupedLines(_: some UIView, _: UInt32) {}
 
 @inline(__always) private func stripClipWidth<T: UIView>(_: T, _ width: CGFloat) -> CGFloat {
