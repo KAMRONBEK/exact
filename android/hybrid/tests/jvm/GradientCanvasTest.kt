@@ -176,7 +176,8 @@ object GradientCanvasTest {
         testBorderRadiusClipping()
         testZeroPerFrameShaderAllocation()
         testRemovalsAndMalformedExgrFailClosed()
-        println("GradientCanvasTest: all 6 suites passed")
+        testRoundedOverflowClipsChildren()
+        println("GradientCanvasTest: all 7 suites passed")
     }
 
     private fun testLinearDirectionsAndMultiStops() {
@@ -535,6 +536,34 @@ object GradientCanvasTest {
         requireEquals(0, nonUniform.getPixel(1, 1), "non-uniform rounded top-left corner clipped")
         requireChannelNear(0xFFFF0000.toInt(), nonUniform.getPixel(98, 1), 4, "non-uniform sharp top-right painted")
         requireChannelNear(0xFF0000FF.toInt(), nonUniform.getPixel(98, 98), 4, "non-uniform sharp bottom-right painted")
+    }
+
+    /** `overflow="hidden"` on a rounded box keeps its children inside the curve. */
+    private fun testRoundedOverflowClipsChildren() {
+        val box = SceneNode(1).apply {
+            width = 144f; height = 144f
+            radiusTL = 72f; radiusTR = 72f; radiusBR = 72f; radiusBL = 72f
+            clipEnabled = true; clipX = 0f; clipY = 0f; clipW = 144f; clipH = 144f
+        }
+        val bmp = Bitmap.createBitmap(144, 144, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val save = canvas.save()
+        primitives.clipChildren(canvas, box, 144f, 144f)
+        canvas.drawRect(0f, 0f, 144f, 144f, Paint().apply { color = 0xFF1378CF.toInt() })
+        canvas.restoreToCount(save)
+        for ((x, y) in listOf(12 to 12, 131 to 12, 131 to 131, 12 to 131)) {
+            requireEquals(0, bmp.getPixel(x, y), "rounded clip keeps corner ($x, $y) clear")
+        }
+        requireChannelNear(0xFF1378CF.toInt(), bmp.getPixel(72, 72), 1, "rounded clip paints the centre")
+        val square = SceneNode(2).apply {
+            width = 144f; height = 144f
+            clipEnabled = true; clipX = 0f; clipY = 0f; clipW = 144f; clipH = 144f
+        }
+        val plain = Bitmap.createBitmap(144, 144, Bitmap.Config.ARGB_8888)
+        val plainCanvas = Canvas(plain)
+        primitives.clipChildren(plainCanvas, square, 144f, 144f)
+        plainCanvas.drawRect(0f, 0f, 144f, 144f, Paint().apply { color = 0xFF1378CF.toInt() })
+        requireChannelNear(0xFF1378CF.toInt(), plain.getPixel(12, 12), 1, "a square clip keeps its corners")
     }
 
     private fun testZeroPerFrameShaderAllocation() {

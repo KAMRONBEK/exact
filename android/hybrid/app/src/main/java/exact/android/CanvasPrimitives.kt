@@ -389,6 +389,18 @@ internal class CanvasPrimitives(
         return layout
     }
 
+    /**
+     * Clips a box's children to its clip rectangle and, for a rounded box, to its outer curve,
+     * as CSS `overflow` clips to the rounded border edge.
+     */
+    fun clipChildren(canvas: Canvas, n: SceneNode, wPx: Float, hPx: Float) {
+        canvas.clipRect(n.clipX * density, n.clipY * density, (n.clipX + n.clipW) * density, (n.clipY + n.clipH) * density)
+        if (n.radiusTL > 0f || n.radiusTR > 0f || n.radiusBR > 0f || n.radiusBL > 0f) {
+            fillRoundPath(n, wPx, hPx)
+            canvas.clipPath(tmpPath)
+        }
+    }
+
     private fun uniformRadius(n: SceneNode): Boolean =
         n.radiusTL == n.radiusTR && n.radiusTR == n.radiusBR && n.radiusBR == n.radiusBL
 

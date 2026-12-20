@@ -32,6 +32,9 @@ public class Canvas {
     private Matrix matrix = new Matrix();
     private float clipL, clipT, clipR, clipB;
     private final Deque<Frame> stack = new ArrayDeque<>();
+    /** Rounded clips in local space, each with the inverse transform it was set under. */
+    private final java.util.ArrayList<Object[]> roundClips = new java.util.ArrayList<>();
+    private final Deque<Integer> roundClipCounts = new ArrayDeque<>();
 
     public Canvas() {
         this(256, 256, new int[256 * 256]);
@@ -58,6 +61,7 @@ public class Canvas {
     public int save() {
         int count = stack.size() + 1;
         stack.push(new Frame(matrix, clipL, clipT, clipR, clipB, null, 255));
+        roundClipCounts.push(roundClips.size());
         return count;
     }
 
@@ -65,6 +69,7 @@ public class Canvas {
         int count = stack.size() + 1;
         int[] parent = activePixels;
         stack.push(new Frame(matrix, clipL, clipT, clipR, clipB, parent, Math.max(0, Math.min(255, alpha))));
+        roundClipCounts.push(roundClips.size());
         activePixels = new int[width * height];
         return count;
     }
@@ -81,7 +86,30 @@ public class Canvas {
             clipT = f.clipT;
             clipR = f.clipR;
             clipB = f.clipB;
+            int kept = roundClipCounts.pop();
+            while (roundClips.size() > kept) roundClips.remove(roundClips.size() - 1);
         }
+    }
+
+    public boolean clipPath(Path path) {
+        if (path == null || !path.hasRoundRect) return clipR > clipL && clipB > clipT;
+        Matrix inv = new Matrix();
+        if (!matrix.invert(inv)) return false;
+        roundClips.add(new Object[] {inv, new float[] {path.left, path.top, path.right, path.bottom}, path.radii.clone()});
+        return clipRect(path.left, path.top, path.right, path.bottom);
+    }
+
+    private boolean insideRoundClips(float dx, float dy) {
+        float[] pt = new float[2];
+        for (Object[] c : roundClips) {
+            pt[0] = dx;
+            pt[1] = dy;
+            ((Matrix) c[0]).mapPoints(pt);
+            float[] r = (float[]) c[1];
+            if (pt[0] < r[0] || pt[0] > r[2] || pt[1] < r[1] || pt[1] > r[3]) return false;
+            if (!insideRoundRect(pt[0], pt[1], r[0], r[1], r[2], r[3], (float[]) c[2])) return false;
+        }
+        return true;
     }
 
     public void translate(float dx, float dy) {
@@ -174,6 +202,7 @@ public class Canvas {
         float[] pt = new float[2];
         for (int y = y0; y < y1; y++) {
             for (int x = x0; x < x1; x++) {
+                if (!insideRoundClips(x + 0.5f, y + 0.5f)) continue;
                 pt[0] = x + 0.5f;
                 pt[1] = y + 0.5f;
                 inv.mapPoints(pt);
