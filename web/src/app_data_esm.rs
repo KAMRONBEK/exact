@@ -1308,7 +1308,13 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
             "function snapshot(){return {",
             "function snapshot(){return {jobs:$appPending,",
         )?;
-        runtime.patch("release();", "release();$appPending=saved?.jobs??[];")?;
+        // The account runtime is inlined before the turn and releases on its own.
+        let turn = runtime
+            .find("function turn(")
+            .ok_or("the app module needs the runtime's turn")?;
+        let mut body = runtime.split_off(turn);
+        body.patch("release();", "release();$appPending=saved?.jobs??[];")?;
+        runtime.push_str(&body);
         // Loaded exports can reject even when rollback discards their replies.
         runtime.patch(
             "function putBack(saved){",

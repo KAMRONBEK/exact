@@ -109,3 +109,27 @@ if(!observed?.aborted||calls.length!==1)throw Error("retired resource called a p
     };
     assert!(why.contains("app.ts") && why.contains("number"), "{why}");
 }
+
+#[test]
+fn the_turn_releases_its_jobs_beside_an_account_runtime() {
+    let compiled = contract::compile(
+        "component App:\n  resource hello = greet(\"x\") as shape string else empty()\n  view:\n    text hello\n",
+    )
+    .unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.app_module.asset_path = "app.mjs".into();
+    // The account runtime is inlined before the turn and releases on its own.
+    let account = "function accountFenceTurn(){release();}";
+    let runtime = crate::mutation::full_transaction().replacen("/*account.runtime*/", account, 1);
+    assert!(runtime.contains(account));
+    let runtime =
+        crate::resource::sources::wire(&plan, runtime, &Default::default(), false, false).unwrap();
+    let runtime = wire(&plan, runtime, true).unwrap();
+    assert!(runtime.contains(account), "{runtime}");
+    assert_eq!(
+        runtime
+            .matches("release();$appPending=saved?.jobs??[];")
+            .count(),
+        1
+    );
+}
