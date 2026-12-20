@@ -386,21 +386,15 @@ fn eval_ast_expr(arena: &mut DagArena, ctx: &AstCtx<'_>, expr: &Expr) -> Result<
             let v = eval_ast_expr(arena, ctx, x)?;
             Ok(arena.mk(DagNode::Unary(u8::from(matches!(op, UnOp::Not)), v)))
         }
-        Expr::Binary(BinOp::And, a, b, _) => {
-            let (va, vb, f) = (
-                eval_ast_expr(arena, ctx, a)?,
-                eval_ast_expr(arena, ctx, b)?,
-                arena.mk(DagNode::Bool(false)),
-            );
-            Ok(arena.mk(DagNode::Ternary(va, vb, f)))
-        }
-        Expr::Binary(BinOp::Or, a, b, _) => {
-            let (va, vb, t) = (
-                eval_ast_expr(arena, ctx, a)?,
-                eval_ast_expr(arena, ctx, b)?,
-                arena.mk(DagNode::Bool(true)),
-            );
-            Ok(arena.mk(DagNode::Ternary(va, t, vb)))
+        // The compiler keeps the deciding left operand: `a && b` is `a ? b : a`
+        // and `a || b` is `!a ? b : a`.
+        Expr::Binary(op @ (BinOp::And | BinOp::Or), a, b, _) => {
+            let (va, vb) = (eval_ast_expr(arena, ctx, a)?, eval_ast_expr(arena, ctx, b)?);
+            let c = match op {
+                BinOp::And => va,
+                _ => arena.mk(DagNode::Unary(1, va)),
+            };
+            Ok(arena.mk(DagNode::Ternary(c, vb, va)))
         }
         Expr::Binary(op, a, b, _) => {
             let (va, vb) = (eval_ast_expr(arena, ctx, a)?, eval_ast_expr(arena, ctx, b)?);
