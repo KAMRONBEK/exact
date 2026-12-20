@@ -442,7 +442,14 @@ fn eval_ast_expr(arena: &mut DagArena, ctx: &AstCtx<'_>, expr: &Expr) -> Result<
         Expr::Call(name, args, _) => {
             let f =
                 Stdlib::from_name(name).ok_or_else(|| format!("call `{name}` outside Stage 2"))?;
-            let vs = eval_ast_list(arena, ctx, args)?;
+            let mut vs = eval_ast_list(arena, ctx, args)?;
+            // The compiled call carries the full arity (LLP 1088 D2).
+            for d in f.omitted(args.len()) {
+                vs.push(arena.mk(match *d {
+                    exact_plan::StdlibDefault::Number(n) => DagNode::Number(n.to_bits()),
+                    exact_plan::StdlibDefault::Str(s) => DagNode::Str(s.into()),
+                }));
+            }
             Ok(arena.mk(DagNode::StdlibCall(f as u8, vs)))
         }
         Expr::List(xs, _) => {
