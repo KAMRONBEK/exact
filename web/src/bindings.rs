@@ -1081,7 +1081,7 @@ pub(crate) fn dom(
 }
 #[cfg(test)]
 #[path = "binding_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 pub(crate) fn runtime(scoped: bool) -> Result<String, String> {
     if !scoped {

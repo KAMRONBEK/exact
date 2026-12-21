@@ -356,11 +356,10 @@ fn callable(f: Stdlib) -> bool {
     use Stdlib::*;
     let scalar = matches!(
         f,
+        IsEmpty | StartsWith | EndsWith |
         ToString | Trim | EscapeHtml | Length | IndexOf | Slice | Includes
         // The runner rounds and compares as JavaScript's Math does.
         | Floor | Ceil | Round | Max | Min
-        // Total over well-formed text, with the same answers as the runner.
-        | IsEmpty | StartsWith | EndsWith
     );
     (scalar || f.localized()) && matches!(expr::function(f), Disposition::Lowered(_))
 }
