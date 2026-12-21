@@ -131,6 +131,7 @@ fn hostless_engines_record_clipboard_writes_and_url_requests() {
         r#"{"app":{"id":"org.example.clip","name":"Clip"},"grants":["clipboard.write"]}"#,
     )
     .unwrap();
+    assert_eq!(app.clipboard_writer().unwrap_err(), refusal);
     let app = Compiled::new(&dir.path().join("app.contract")).unwrap();
     for mut engine in [
         CoreEngine::compiled(&app, 1).unwrap(),

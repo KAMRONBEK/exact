@@ -167,6 +167,11 @@ impl Compiled {
         &self.plan
     }
 
+    /// Keep the walk and its engines on the same grant if the manifest changes.
+    pub fn clipboard_writer(&self) -> Result<bool, String> {
+        self.clipboard_writer.clone()
+    }
+
     /// Whether portable admission failed before boot, without authored list simulation.
     pub fn preview_refused(&self) -> bool {
         self.portable[0].get().is_some_and(Result::is_err)
@@ -470,7 +475,7 @@ impl CoreEngine {
     ) -> Result<Self, String> {
         use exact_core_plan::{native_tables::NativeTables, StyleColumn};
         let plan = &app.plan;
-        let writer = app.clipboard_writer.clone()?;
+        let writer = app.clipboard_writer()?;
         let test = matches!(mode, Mode::Authored);
         let hostless = test && exact_core_plan::lists::uses_window(plan);
         let index = usize::from(hostless);

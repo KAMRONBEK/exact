@@ -575,7 +575,7 @@ component App:
 }
 
 #[test]
-fn verify_refuses_copy_text_without_the_clipboard_grant_as_the_apps() {
+fn verify_reports_a_missing_clipboard_grant_as_an_app_error() {
     let dir = replay::Dir(replay::fresh().unwrap());
     std::fs::write(
         dir.0.join("app.contract"),
