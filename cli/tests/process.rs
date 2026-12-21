@@ -102,6 +102,31 @@ fn exit_status_agrees_with_the_verdict_for_every_verb() {
 }
 
 #[test]
+fn explain_names_the_reference_for_compiler_and_web_ids() {
+    for (id, reference) in [
+        (
+            "type-unknown-name",
+            Some("contract/reference/DIAGNOSTICS.md"),
+        ),
+        ("web.static-required", Some("web/README.md#refusals")),
+        ("cli.unknown-verbb", None),
+    ] {
+        let (status, stdout, _) = exact(&["explain", id, "--json"]);
+        let envelope: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        let finding = &envelope["findings"][0];
+        assert_eq!(
+            (status, finding["id"].as_str()),
+            (2, Some("explain.unknown-id"))
+        );
+        let expected = finding["expected"].as_str().unwrap();
+        match reference {
+            Some(reference) => assert!(expected.contains(reference), "{id}: {expected}"),
+            None => assert_eq!(expected, "an id from the diagnostic table"),
+        }
+    }
+}
+
+#[test]
 fn a_terminal_gets_results_on_stdout_and_refusals_on_stderr() {
     let (status, stdout, stderr) = exact(&["version"]);
     assert_eq!(status, 0);
