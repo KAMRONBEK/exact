@@ -262,8 +262,12 @@ fn conditional(plan: &Plan, site: usize) -> bool {
         .any(|(_, id)| plan.region(id).kind != RegionKind::Each)
 }
 
+// `web_mounted_references` resolves the reference in the browser instead.
+const MOUNTED_FIX: &str =
+    "or set \"web_mounted_references\": true in app.json to resolve it after mount";
+
 fn conditional_target(name: &str) -> String {
-    format!("id reference {name:?} target is conditional; place the target outside the conditional")
+    format!("id reference {name:?} target is conditional; place the target outside the conditional, {MOUNTED_FIX}")
 }
 
 const DUPLICATE_DIALOG_FIX: &str = "For alternate layouts, put the conditional inside one dialog. If the dialogs can appear together, give each a distinct id.";
@@ -624,7 +628,7 @@ pub(super) fn expression(
                         })
                         .count();
                     if matches != 1 {
-                        return Err("id reference is not constant; use a literal id or the matching id of a target in the same keyed row".into());
+                        return Err(format!("id reference is not constant; use a literal id or the matching id of a target in the same keyed row, {MOUNTED_FIX}"));
                     }
                     retained()?
                 }
