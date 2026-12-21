@@ -1122,6 +1122,16 @@ fn standalone_action_updates_the_day_label() {
     ));
 }
 
+#[test]
+#[ignore = "Chrome compares floor, ceil, round, max and min labels with the runner across a press."]
+fn standalone_action_updates_number_math_labels() {
+    compare_in_browser(press(
+        "number_math",
+        crate::lowering::tests::MATH_BUTTON,
+        &["price", "rounded", "bounds"],
+    ));
+}
+
 browser_case!(
     standalone_action_reads_the_turn_snapshot,
     snapshot_read,

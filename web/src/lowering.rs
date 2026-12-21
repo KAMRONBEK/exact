@@ -357,6 +357,8 @@ fn callable(f: Stdlib) -> bool {
     let scalar = matches!(
         f,
         ToString | Trim | EscapeHtml | Length | IndexOf | Slice | Includes
+        // The runner rounds and compares as JavaScript's Math does.
+        | Floor | Ceil | Round | Max | Min
     );
     (scalar || f.localized()) && matches!(expr::function(f), Disposition::Lowered(_))
 }
@@ -703,3 +705,7 @@ fn lower_at(
         temporaries: !ctx.used.is_empty(),
     })
 }
+
+#[cfg(test)]
+#[path = "lowering_tests.rs"]
+pub(crate) mod tests;
