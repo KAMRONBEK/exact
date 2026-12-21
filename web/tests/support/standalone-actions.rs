@@ -1132,6 +1132,16 @@ fn standalone_action_updates_number_math_labels() {
     ));
 }
 
+#[test]
+#[ignore = "Chrome compares startsWith, endsWith and isEmpty labels with the runner across a press."]
+fn standalone_action_updates_text_test_labels() {
+    compare_in_browser(press(
+        "text_tests",
+        crate::lowering::tests::TEXT_BUTTON,
+        &["start", "end", "empty"],
+    ));
+}
+
 browser_case!(
     standalone_action_reads_the_turn_snapshot,
     snapshot_read,
