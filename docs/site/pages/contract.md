@@ -72,7 +72,7 @@ target/debug/exact check web apps/web-fixture/counter/app.contract
 
 The web check also reads the folder's `app.json` manifest (see [Files, indentation and literals](#files-indentation-and-literals)). A file can compile and still use something a host refuses. Check each host you ship to.
 
-- The web build refuses some expressions that read state, including the [record update](#records) and the call to `floor` in the [price function](#functions) (`web.static-required`).
+- The web build refuses the [record update](#records) with `web.static-required`.
 - iOS refuses a plain checkbox (`input(type="checkbox", ...)`), while accepting a switch (`input(type="checkbox", switch, ...)`) or `button(role="checkbox", aria-checked=...)`.
 - `exact check` accepts [translated text](#translated-text) with `t` on all five hosts. All five hosts reject `setLocale`.
 
@@ -317,7 +317,7 @@ component App:
       text(price(twice(cents)))
 ```
 
-For this example, `exact check web` refuses the call to `floor` inside `price` (`web.static-required`).
+The two labels show `$12.50` and `$25.00`. On the web, `floor`, `ceil`, `round`, `max` and `min` also work when the number changes.
 
 ### Lists and strings
 
