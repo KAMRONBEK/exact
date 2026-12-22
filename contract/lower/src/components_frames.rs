@@ -593,6 +593,13 @@ fn checked_instances(full: &Expanded, selected: &Expanded) -> Vec<Option<usize>>
                 for (&child, &other) in siblings.iter().zip(original) {
                     corresponding[child] = Some(other);
                 }
+            } else {
+                // A retained use holds its fill once, and the checked expansion once
+                // for each `children` that draws it. A fill reads the caller's scope,
+                // so every copy has the same types.
+                for &child in siblings {
+                    corresponding[child] = Some(original[0]);
+                }
             }
         }
     }

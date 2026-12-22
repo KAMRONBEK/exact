@@ -278,6 +278,62 @@ component Counter(id: string):
 }
 
 #[test]
+fn a_fill_drawn_in_two_places_leaves_shared_bodies_shared() {
+    // `Save` stays inline for its group label. The checked expansion holds it once for
+    // each `children`, and the retained call to `Frame` holds it once.
+    let src = r#"component App:
+  state count = 0
+  state wide = false
+  action add:
+    count = count + 1
+  action turn:
+    wide = !wide
+  view:
+    column:
+      text `${count}`
+      button "Turn" press=turn
+      Frame(wide=wide):
+        Save(label="one", done=add)
+      Frame(wide=!wide):
+        Save(label="two", done=add)
+
+component Frame(wide: bool):
+  slot
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    column:
+      button `${taps}` press=tap
+      if wide:
+        row:
+          children
+      else:
+        column:
+          children
+
+component Save(label: string, done: action):
+  action send:
+    done()
+  view:
+    row role="group" aria-label=label:
+      button "Save" press=send
+"#;
+    let (framed, inline) = lower_frames_and_inline(src, None);
+    let framed = framed.unwrap();
+    assert_eq!(framed.component_uses.len(), 2);
+    compare(
+        "fill in two places",
+        (
+            Outcome::Accepted(framed),
+            Outcome::Accepted(inline.unwrap()),
+        ),
+        &[],
+    )
+    .unwrap();
+}
+
+#[test]
 fn nested_depth_16_and_17_boundary_matches_inline_and_validates() {
     let chain = |depth: usize| -> String {
         let mut s = String::from(
