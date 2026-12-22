@@ -19,7 +19,7 @@ const { parseAst } = await import('rolldown/parseAst');
 const { minifySync, Visitor } = await import('rolldown/utils');
 export const { CEILING, TIERS, LINKED, games, selectGame, readPage, pageSeams, assertTierLinks, embedSource } = await import('./pages.mjs');
 export const NIGHTLY = 'nightly-2026-08-21';
-const stablePage = { flags: ['-Zallow-features=checksum-freshness,proc_macro_span', '-Zchecksum-freshness', '--config', 'build.fingerprint="content"'], env: { RUSTC_BOOTSTRAP: '1' } };
+export const stablePage = { flags: ['-Zallow-features=checksum-freshness,proc_macro_span', '-Zchecksum-freshness', '--config', 'build.fingerprint="content"'], env: { RUSTC_BOOTSTRAP: '1' }, exampleEnv: env => ({ ...env, ...stablePage.env, CARGO_ENCODED_RUSTFLAGS: [env.CARGO_ENCODED_RUSTFLAGS, stablePage.flags[0]].filter(Boolean).join('\x1f') }) };
 export const NIGHTLY_CARGO = ['-Zchecksum-freshness', '-Zbuild-std=std,panic_abort', '-Zbuild-std-features=optimize_for_size'];
 export const NIGHTLY_RUSTC = ['-Zunstable-options', '-Cpanic=immediate-abort', '-Zlocation-detail=none'];
 export const sourcePathFlags = sysroot => [[homedir(), '/home'], [resolve('.'), '/src'], [sysroot, '/rust/sysroot']].map(([a, b]) => `--remap-path-prefix=${a}=${b}`);
@@ -643,7 +643,7 @@ async function buildPage(argv, game, place) {
       assetFiles.push({ file, raw: (await stat(join(dist, file))).size });
     }
   }
-  const pageExample = name => run(['cargo', 'run', ...stablePage.flags, '--config', 'profile.page.inherits="dev"', '--profile', 'page', '--locked', '--manifest-path', place.manifest, '-p', game.package, '--example', name, '--quiet'], { ...schemaEnv, ...stablePage.env });
+  const pageExample = name => run(['cargo', 'run', ...stablePage.flags, '--config', 'profile.page.inherits="dev"', '--profile', 'page', '--locked', '--manifest-path', place.manifest, '-p', game.package, '--example', name, '--quiet'], stablePage.exampleEnv(schemaEnv));
   const schema = seedHeld(await pageExample('schema'), game);
   const commandLine = schema.match(/^export const developmentCommands = (.+);$/m);
   assert(commandLine, 'the schema must print `export const developmentCommands = [...];` (use exact_game_web::schema::print)');
