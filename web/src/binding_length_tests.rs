@@ -460,6 +460,53 @@ fn calculated_lengths_require_whole_number_slots() {
 }
 
 #[test]
+fn a_length_starts_from_a_constant_child_prop() {
+    let boxed = |start: &str, action: &str| {
+        let route = crate::expr_tests::days::BUILD_ROUTE;
+        format!(
+            r#"{route}component App:
+  view:
+    Box(start={start})
+
+component Box(start: number):
+  state size = start
+  state presses = 0
+  action press:
+    {action}
+  view:
+    column:
+      button "Press" press=press
+      view width=size
+      text `${{presses}}`
+"#
+        )
+    };
+    let count = "presses = presses + 1";
+
+    let (_temp, mut request) = fixture(&boxed("20 * 2", count));
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    assert!(html.contains(r#"style:"width:40px;""#), "{html}");
+
+    run_route_document(
+        &boxed("20 * 2", "size = 80"),
+        "index.html",
+        "/",
+        r#"
+const width = () => root.firstElementChild.children[1].getAttribute('style');
+const assert = require('node:assert/strict');
+assert.match(width(), /width:40px;/);
+buttons(root)[0].onclick(ev());
+assert.match(width(), /width:80px;/);
+"#,
+    );
+
+    let (_temp, request) = fixture(&boxed("-5", count));
+    refused(&request, "nonnegative length");
+}
+
+#[test]
 fn numeric_rows_bind_a_changing_number() {
     let (_temp, request) = fixture(include_str!("../tests/numeric-rows.contract.in"));
     crate::prepare(&request).unwrap();

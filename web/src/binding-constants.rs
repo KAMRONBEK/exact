@@ -4,7 +4,7 @@ use exact_core_eval::{lower, run, ResourcePart, Scope, Step, Trap};
 use exact_plan::{Code, Opcode, SlotsId, Stdlib, Value};
 use std::collections::HashSet;
 
-pub(super) fn evaluate(plan: &Plan, code: Code) -> Option<Value> {
+pub(crate) fn evaluate(plan: &Plan, code: Code) -> Option<Value> {
     Constants {
         plan,
         slots: vec![Value::Unit; plan.slots.len()],
@@ -25,6 +25,8 @@ struct Constants<'a> {
 /// that set traps, so the caller keeps the live expression.
 #[derive(Default)]
 pub(crate) struct ConstantScope<'a> {
+    /// Set once the bodies of the derives computed at each read are proved.
+    pub plan: Option<&'a exact_plan::Plan>,
     pub slots: &'a [Value],
     pub derives: &'a [Option<Value>],
     pub resources: &'a [Option<Value>],
@@ -64,8 +66,9 @@ impl Scope for ConstantScope<'_> {
         }
     }
 
-    fn executable(&self, _id: u32) -> Option<std::rc::Rc<[Step]>> {
-        None
+    fn executable(&self, id: u32) -> Option<std::rc::Rc<[Step]>> {
+        let body = self.plan?.derives[id as usize].body;
+        Some(lower(self.plan?.code(body)).ok()?.into())
     }
 
     fn cut(&self, _region: Option<u32>) -> Option<u16> {
@@ -98,13 +101,15 @@ impl Constants<'_> {
                 | Sub | Mul | Div | Rem | Neg | Eq | Ne | Lt | Le | Gt | Ge | Not | Jump
                 | JumpIfFalse | JumpIfNone | Unwrap | Pop | BindLocal | DropLocal | LoadLocal
                 | Return | Map | Filter => {}
-                Call if Stdlib::from_wire(id as u8).is_some_and(pure) => {}
+                // A localized call runs only in `en-US` here and traps in any other locale.
+                Call if Stdlib::from_wire(id as u8).is_some_and(|f| pure(f) || f.localized()) => {}
                 _ => return Option::None,
             }
         }
         self.evaluating.remove(&code);
         let steps = lower(plan.code(code)).ok()?;
         let mut scope = ConstantScope {
+            plan: Some(plan),
             slots: &self.slots,
             derives: &self.derives,
             ..Default::default()

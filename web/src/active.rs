@@ -494,14 +494,14 @@ impl Active {
     fn keep(&mut self, plan: &Plan, ids: &BTreeSet<u32>) -> Result<(), String> {
         for id in ids {
             let slot = &plan.slots[*id as usize];
-            let body = lower(plan, slot.init)?;
-            if slot.persist
-                || !matches!(body.value, Expr::Number(_) | Expr::Text(_) | Expr::Bool(_))
-                || !body.writes.is_empty()
-            {
-                return Err("active state needs a scalar literal initializer".into());
-            }
-            self.slots.insert(*id, body.value);
+            let value = match lower(plan, slot.init) {
+                Ok(body) if body.value.known_value().is_some() => body.value,
+                lowered => crate::bindings::evaluate(plan, slot.init)
+                    .and_then(Expr::from_value)
+                    .ok_or("active state needs a constant scalar initializer")
+                    .map_err(|why| lowered.err().unwrap_or(why.into()))?,
+            };
+            self.slots.insert(*id, value);
         }
         Ok(())
     }

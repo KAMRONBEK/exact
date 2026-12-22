@@ -169,7 +169,7 @@ impl Expr {
         }
     }
 
-    fn known_value(&self) -> Option<Value> {
+    pub fn known_value(&self) -> Option<Value> {
         match self {
             Self::Number(value) => Some(Value::Number(*value)),
             Self::Text(value) => Some(Value::str(value)),
@@ -178,7 +178,7 @@ impl Expr {
         }
     }
 
-    fn from_value(value: Value) -> Option<Self> {
+    pub fn from_value(value: Value) -> Option<Self> {
         match value {
             Value::Number(value) if value.is_finite() => Some(Self::Number(value)),
             Value::Bool(value) => Some(Self::Bool(value)),
