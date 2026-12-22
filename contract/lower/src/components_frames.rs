@@ -560,12 +560,13 @@ pub(crate) fn reachable_component_use_counts<'a>(
     counts
 }
 
-/// Link each selectively inlined use to the same child of the same checked
-/// instance. Retaining a use can remove a whole subtree from the traversal.
-/// A retained use holds its fill once, and the checked expansion once for each
-/// `children` that draws it. A use in that fill links to every instance it
-/// could be.
-fn checked_instances(full: &Expanded, selected: &Expanded) -> Vec<Vec<usize>> {
+/// Number the instances of both expansions, so a selectively inlined use has
+/// the number of the same child of the same checked instance. Retaining a use
+/// can remove a whole subtree from the traversal. It also holds the use's fill
+/// once, where the checked expansion holds it for each `children` that draws it.
+/// When the two hold a call a different number of times, all of those instances
+/// share one number.
+fn checked_instances(full: &Expanded, selected: &Expanded) -> [Vec<Option<usize>>; 2] {
     fn children(ex: &Expanded) -> Vec<BTreeMap<(&str, Option<Span>), Vec<usize>>> {
         let mut children =
             vec![BTreeMap::<(&str, Option<Span>), Vec<usize>>::new(); ex.instances.len()];
@@ -580,27 +581,32 @@ fn checked_instances(full: &Expanded, selected: &Expanded) -> Vec<Vec<usize>> {
         children
     }
 
-    let checked = children(full);
-    let remaining = children(selected);
-    let mut corresponding = vec![Vec::new(); selected.instances.len()];
-    corresponding[0].push(0);
-    for (parent, children) in remaining.iter().enumerate() {
-        let checked_parents = std::mem::take(&mut corresponding[parent]);
-        for (site, siblings) in children {
-            for original in checked_parents.iter().filter_map(|&p| checked[p].get(site)) {
-                for (i, &child) in siblings.iter().enumerate() {
-                    let same = if siblings.len() == original.len() {
-                        &original[i..=i]
-                    } else {
-                        original
-                    };
-                    corresponding[child].extend_from_slice(same);
+    let children = [children(full), children(selected)];
+    let mut numbers = children.each_ref().map(|held| vec![None; held.len()]);
+    let mut pending = vec![[vec![0], vec![0]]];
+    let mut number = 0;
+    while let Some(parents) = pending.pop() {
+        let mut calls = BTreeMap::<_, [Vec<&[usize]>; 2]>::new();
+        for (side, parents) in parents.iter().enumerate() {
+            for &parent in parents {
+                numbers[side][parent] = Some(number);
+                for (call, held) in &children[side][parent] {
+                    calls.entry(call).or_default()[side].push(held);
                 }
             }
         }
-        corresponding[parent] = checked_parents;
+        number += 1;
+        for held in calls.values() {
+            match held.each_ref().map(Vec::as_slice) {
+                [[], _] | [_, []] => {}
+                [[full], [kept]] if full.len() == kept.len() => {
+                    pending.extend(full.iter().zip(*kept).map(|(&a, &b)| [vec![a], vec![b]]));
+                }
+                differ => pending.push(differ.map(|held| held.concat())),
+            }
+        }
     }
-    corresponding
+    numbers
 }
 
 /// A lifted declaration's numeric suffix belongs to one expansion. Its
@@ -632,26 +638,23 @@ pub(crate) fn project_types(
         types: &[T],
         full: impl Iterator<Item = Row<'a>>,
         selected: impl Iterator<Item = Row<'a>>,
-        instances: &[Vec<usize>],
+        [checked, kept]: &[Vec<Option<usize>>; 2],
     ) -> Option<Vec<usize>> {
         let mut by_id = BTreeMap::new();
         for (i, row) in full.enumerate() {
-            let entry = by_id.entry(key(row, row.2 as usize)).or_insert(Some(i));
+            let Some(owner) = checked[row.2 as usize] else {
+                continue;
+            };
+            let entry = by_id.entry(key(row, owner)).or_insert(Some(i));
             // Route-list resources belong to the root and can repeat one source
-            // declaration. A shared key is usable only if every type agrees.
+            // declaration, and several instances can have one number. A shared
+            // key is usable only if every type agrees.
             if entry.is_some_and(|j| types[i] != types[j]) {
                 *entry = None;
             }
         }
         selected
-            .map(|row| {
-                let mut ids = instances[row.2 as usize]
-                    .iter()
-                    .map(|&owner| *by_id.get(&key(row, owner))?);
-                let first = ids.next()??;
-                ids.all(|id| id.is_some_and(|i| types[i] == types[first]))
-                    .then_some(first)
-            })
+            .map(|row| *by_id.get(&key(row, kept[row.2 as usize]?))?)
             .collect()
     }
     fn states(ex: &Expanded) -> impl Iterator<Item = Row<'_>> {
