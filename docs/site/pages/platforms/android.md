@@ -86,8 +86,9 @@ Give a `role="menu"` popover an `aria-label`. Android exposes the menu as a list
 `exact check android` refuses these, which other platforms accept:
 
 - `input type="file"`: Android has no document picker for it yet.
-- A `rotate` whose angle changes with state, rotates outside the z axis, or sits on an element with children. Use a literal z-axis angle on a painted leaf (`view`, `text`, `image` or `button` with no children).
-- `layout-transition` on a container or control: Android only animates layout moves on painted leaves with no children.
+- A `transition` that animates `translate`, `opacity` or `rotate`. Keep only the `scale` entry or omit `transition` for an immediate change.
+- A `rotate` that reads its angle directly from state, rotates outside the z axis or sits on an element with children. On a painted leaf (`view`, `text`, `image` or `button` with no children), state can choose between literal angles, as in `rotate=(picked ? "90deg" : "0deg")`.
+- `-exact-layout-transition` on a container or native control. Android animates layout changes only on painted leaves.
 - `copyText` unless clipboard write access is granted in `app.json`.
 - An SVG `path` whose `d` changes with state. Bind its fill, stroke or color instead.
 
