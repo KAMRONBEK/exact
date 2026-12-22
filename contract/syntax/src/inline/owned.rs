@@ -32,6 +32,12 @@ pub(super) fn names(c: &Component, n: u32) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// Whether the arm that shows a use of `c` starts and stops what it declares:
+/// a state, a request or a task.
+pub(super) fn owns(c: &Component) -> bool {
+    !(c.states.is_empty() && c.tasks.is_empty() && names(c, 0).is_empty())
+}
+
 /// What shows the current site, read in the root's scope: `Some(None)`
 /// outside every region arm, `Some(Some(gate))` under `if` and view `match`
 /// arms only, and `None` under a row, an optional `match` arm or a tab
