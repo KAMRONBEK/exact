@@ -382,7 +382,6 @@ grow = [
   [34, "Share one observer across selected document edges and preserve fractional CSS insets (LLP 1263.000 D2)."],
   [99, "Clip covered route panes and restore focus and pointer input on traversal (LLP 1172.007.000 D6)."],
   [-169, "Share activation flags, input checks and route emitters. Retain 150 of the 319 lines saved (LLP 1177.010 W5)."],
-  [5, "Render reads of record and enum state that nothing writes on the web."],
 ]
 
 [[piece]]

@@ -71,6 +71,61 @@ component App:
 "#;
     let html = build(source).unwrap_or_else(|e| panic!("{e}"));
     for text in ["Fix login", "Closing changes it", "Medium", "Count 0"] {
-        assert!(html.contains(text), "{text}: {html}");
+        assert!(html.contains(&format!(">{text}<")), "{text}: {html}");
     }
+}
+
+#[test]
+fn matching_an_unwritten_enum_needs_no_script() {
+    let html = build(
+        r#"enum Size = Small | Medium
+fn label(s: Size) -> string = match s { case Small => "S", case Medium => "M" }
+component App:
+  state size = Size.Medium
+  view:
+    text(label(size))
+"#,
+    )
+    .unwrap();
+    assert!(html.contains(">M<"), "{html}");
+    assert!(!html.contains("<script"), "{html}");
+}
+
+#[test]
+fn a_managed_input_adopts_the_rendered_record_field() {
+    let html = build(
+        r#"type Ticket = { title: string }
+component App:
+  state ticket = Ticket(title="Fix login")
+  state edits = 0
+  action edit(value: string):
+    edits = edits + 1
+  view:
+    column:
+      input(value=ticket.title, input=edit, aria-label="Title")
+      text(`Edits ${edits}`)
+"#,
+    )
+    .unwrap();
+    let (markup, script) = html.split_once("<script>").unwrap();
+    assert!(markup.contains(r#"value="Fix login""#), "{markup}");
+    assert!(script.contains(r#""Fix login""#), "{script}");
+}
+
+#[test]
+fn seeded_fixed_record_cannot_hide_a_changing_derive() {
+    let error = build(
+        r#"type Ticket = { title: string }
+component App:
+  state ticket = Ticket(title="Fix login")
+  state n = 0
+  derive count = n + 1
+  action add:
+    n = n + 1
+  view:
+    button(`${ticket.title} ${count}`, press=add)
+"#,
+    )
+    .unwrap_err();
+    assert!(error.contains("Field lowering"), "{error}");
 }
