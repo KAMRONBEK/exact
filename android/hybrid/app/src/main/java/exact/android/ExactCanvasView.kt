@@ -20,6 +20,19 @@ import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /**
+ * Draws a label at its box origin. Tier 2 glyph lines carry layout positions that already
+ * start inside the padding and borders; only the Tier 1 text is drawn from the content edges.
+ */
+internal inline fun drawLabel(canvas: Canvas, edges: FieldHints?, density: Float, tier2: () -> Boolean, tier1: () -> Unit) {
+    if (tier2()) return
+    if (edges == null) return tier1()
+    val saved = canvas.save()
+    canvas.translate(edges.left * density, edges.top * density)
+    tier1()
+    canvas.restoreToCount(saved)
+}
+
+/**
  * HWUI RenderNode-backed scene canvas with native OverScroller physics, API 35+ adaptive
  * refresh rate velocity hints, quiet-interval scroll filtering, hardware BitmapShader
  * rounded imagery, and native AccessibilityNodeProvider.
@@ -1005,16 +1018,17 @@ class ExactCanvasView(
             val edges = node.fieldHints
             val textWidth = (node.width - (edges?.left ?: 0f) - (edges?.right ?: 0f)).coerceAtLeast(0f) * density
             val clipped = node.animatingLayout || (node.singleLine && !node.ellipsize)
-            if (clipped || edges != null) canvas.save()
-            if (clipped) canvas.clipRect(0f, 0f, wPx, hPx)
-            if (edges != null) canvas.translate(edges.left * density, edges.top * density)
-            if (!scene.tier2.draw(canvas, node, density, isDarkMode)) {
+            if (clipped) {
+                canvas.save()
+                canvas.clipRect(0f, 0f, wPx, hPx)
+            }
+            drawLabel(canvas, edges, density, { scene.tier2.draw(canvas, node, density, isDarkMode) }) {
                 when {
                     INLINE_PARAGRAPHS && node.children.isNotEmpty() -> primitives.drawParagraph(canvas, scene, node, textWidth, ink())
                     node.text.isNotEmpty() -> primitives.drawTextFast(canvas, node, textWidth, ink())
                 }
             }
-            if (clipped || edges != null) canvas.restore()
+            if (clipped) canvas.restore()
         }
 
         if (node.isScrollable) {

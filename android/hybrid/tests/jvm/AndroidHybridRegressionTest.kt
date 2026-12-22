@@ -81,6 +81,7 @@ object AndroidHybridRegressionTest {
         testParagraphRuns()
         testSingleLineStyleChanges()
         testLabelInsets()
+        testLabelOrigins()
         testPlainLineWidth()
         // A 40px trailing span puts the baseline below the requested 20px line box.
         requireHybridEquals(48f, paragraphHeight(48, 1, 20f, true, true), "retain the larger run's descent")

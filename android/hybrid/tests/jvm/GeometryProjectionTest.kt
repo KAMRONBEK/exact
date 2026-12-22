@@ -1,6 +1,7 @@
 package exact.android
 
 import android.content.res.Resources
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
@@ -92,6 +93,26 @@ internal fun testLabelInsets() {
     change(24f, true)
     change(null, true)
     check(label.fieldHints == null)
+}
+
+internal fun testLabelOrigins() {
+    val edges = FieldHints(traits = 0, placeholderColor = 0, top = 3f, right = 7f, bottom = 5f, left = 19f)
+    val red = 0xffff0000.toInt()
+    val paint = Paint().apply { color = red }
+    for (tier2 in listOf(true, false)) {
+        val bitmap = Bitmap.createBitmap(64, 32, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        // Tier 2 positions start inside the padding; Tier 1 text starts at the content edge.
+        drawLabel(canvas, edges, 2f, { if (tier2) canvas.drawRect(0f, 0f, 1f, 1f, paint); tier2 }) {
+            canvas.drawRect(0f, 0f, 1f, 1f, paint)
+        }
+        canvas.drawRect(63f, 31f, 64f, 32f, paint)
+        val (x, y) = if (tier2) 0 to 0 else 38 to 6
+        val (otherX, otherY) = if (tier2) 38 to 6 else 0 to 0
+        requireHybridEquals(red, bitmap.getPixel(x, y), "tier2=$tier2 label origin at ($x, $y)")
+        requireHybridEquals(0, bitmap.getPixel(otherX, otherY), "tier2=$tier2 nothing at ($otherX, $otherY)")
+        requireHybridEquals(red, bitmap.getPixel(63, 31), "tier2=$tier2 canvas restored after the label")
+    }
 }
 
 internal fun testNativeViewAndVideoGeometryProjectionParity() {
