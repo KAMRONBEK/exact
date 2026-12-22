@@ -667,7 +667,7 @@ where
         match (kind, control) {
             (Input, _) if authored && root && listens(Navigate) => Navigate,
             (Press, Some(Kind::Field)) if authored => Focus,
-            (Press, Some(Kind::Checkbox | Kind::Switch)) if self.hostless_input() => {
+            (Press, Some(Kind::Checkbox | Kind::Switch | Kind::Radio)) if self.hostless_input() => {
                 self.edit_kind(id).unwrap_or(kind)
             }
             _ => kind,

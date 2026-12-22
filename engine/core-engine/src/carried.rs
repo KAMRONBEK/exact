@@ -581,7 +581,7 @@ pub(super) fn box_shadow_row(
 }
 
 /// Sanitize a range value using the HTML `input type="range"` algorithm (`kernel/style/src/control.rs`).
-#[cfg(any(exact_native, feature = "form-controls"))]
+#[cfg(any(not(exact_core_product), exact_native, feature = "form-controls"))]
 pub(super) fn range_bounds_from_props(properties: &Properties) -> (f64, f64, Option<f64>) {
     let Some(set) = properties.carried() else {
         return (0.0, 100.0, Some(1.0));
@@ -602,7 +602,7 @@ pub(super) fn range_bounds_from_props(properties: &Properties) -> (f64, f64, Opt
     (min, max, step)
 }
 
-#[cfg(any(exact_native, feature = "form-controls"))]
+#[cfg(any(not(exact_core_product), exact_native, feature = "form-controls"))]
 pub(super) fn sanitize_range_value(min: f64, max: f64, step: Option<f64>, value: f64) -> f64 {
     let clamped = value.clamp(min, max);
     let Some(step) = step else {

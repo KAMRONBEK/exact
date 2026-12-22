@@ -59,7 +59,7 @@ Put `prefer` lines first to set preferences before the app opens, or between ste
 | `fold 130` | Splits the long axis into adjacent halves by default. Use `fold 0` or `fold 180` for one pane. Set the display size separately with `size` or `resize`. Run `contract vocab exactViewport` for a complete layout test. |
 | `rotate landscapeLeft` | Turns the viewport and its safe area to `landscapeLeft`, `landscapeRight`, `portrait` or `portraitUpsideDown`. |
 | `tap "id"` | Presses the node. A disabled control fails the step. |
-| `type "id" "text"` | Sets a field's text. |
+| `type "id" "text"` | Sets a field's text, or gives a control a value it can report, then runs its `input` and `change` actions. Type `"true"` or `"false"` for a checkbox or switch, an enabled option's value for a `select`, and a number for a range, which clamps to `min` and `max` and snaps to `step`. A value the control already shows runs neither action. Any other value fails the step. |
 | `pick "photo" "photo.jpg"` | Selects a nonempty JPEG or PNG for a file input. Give a path under the test file's directory. |
 | `pick "album" "cover.png" "photo.jpg"` | Selects files in the order given. The input must have `multiple=true`. |
 | `pick "photo" cancel` | Cancels the picker and keeps the previous selection. |

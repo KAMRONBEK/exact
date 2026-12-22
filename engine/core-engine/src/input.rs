@@ -517,6 +517,10 @@ where
                     if let Some((k @ (Kind::Date | Kind::Time), _)) = site {
                         return self.dispatch_date_or_time_text(id, k, text, writes);
                     }
+                    #[cfg(not(exact_core_product))]
+                    if let Some(verdict) = self.dispatch_control_text(id, text, writes) {
+                        return verdict;
+                    }
                     let control = site.and_then(|(_, site)| self.view.sites.control(site));
                     let value = if carried::control_is(Some(props), control, "range") {
                         match text.trim().parse::<f64>() {

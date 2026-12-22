@@ -7,16 +7,42 @@ fn control_event(value: &Value, checked: bool) -> Value {
 }
 
 #[cfg(any(not(exact_core_product), exact_native, feature = "form-controls"))]
-fn toggle_event(props: &Properties, checked: bool) -> Value {
+fn own_value(props: &Properties) -> Value {
     use exact_core::scene_delta::StringProperty;
     // An explicit empty value stays empty. Only an omitted value defaults to "on".
-    let value = props
+    props
         .string(StringProperty::Value)
-        .map_or_else(|| Value::str("on"), |text| text.with_str(Value::str));
-    control_event(&value, checked)
+        .map_or_else(|| Value::str("on"), |text| text.with_str(Value::str))
 }
 
-#[cfg(any(exact_native, all(feature = "form-controls", not(exact_core_no_std))))]
+#[cfg(any(not(exact_core_product), exact_native, feature = "form-controls"))]
+fn toggle_event(props: &Properties, checked: bool) -> Value {
+    control_event(&own_value(props), checked)
+}
+
+/// Whether the control already shows this value, so choosing it again reports nothing.
+/// A control without an authored value keeps none here and always reports.
+#[cfg(not(exact_core_product))]
+fn shows(kind: Kind, props: &Properties, payload: &Value) -> bool {
+    use exact_core::scene_delta::StringProperty;
+    let checked = || props.flag(PropId::Checked as u16);
+    match kind {
+        Kind::Radio => checked() == Some(true),
+        Kind::Checkbox | Kind::Switch => checked().map(Value::Bool).as_ref() == Some(payload),
+        _ => props
+            .string(StringProperty::Value)
+            .and_then(|text| {
+                text.with_str(|text| control_args(Some(kind), text, || Some(props.clone())))
+            })
+            .is_some_and(|(shown, _)| shown == *payload),
+    }
+}
+
+#[cfg(any(
+    not(exact_core_product),
+    exact_native,
+    all(feature = "form-controls", not(exact_core_no_std))
+))]
 pub(crate) fn control_args(
     node_kind: Option<Kind>,
     value: &str,
@@ -63,14 +89,7 @@ pub(crate) fn control_args(
 // Import URLs stay on the device. Each selected file contributes four UTF-8
 // fields. A filename can include newlines but never a NUL. Picked fields
 // follow contract/types/src/selection.rs, including absent media metrics.
-#[cfg(any(
-    all(
-        not(exact_core_product),
-        any(test, exact_native, feature = "development")
-    ),
-    exact_file_input,
-    feature = "form-controls"
-))]
+#[cfg(any(not(exact_core_product), exact_file_input, feature = "form-controls"))]
 fn picked_files(wire: &str, multiple: bool) -> Option<exact_plan::Value> {
     let mut fields = wire.split('\0');
     let mut files = Vec::new();
@@ -564,7 +583,88 @@ where
         )
     }
 
-    /// A native switch sends input and change before its trailing press.
+    /// Whether a `select` offers an enabled option with this value. An option without a
+    /// `value` reports its text with ASCII whitespace stripped and collapsed, as in HTML.
+    #[cfg(not(exact_core_product))]
+    fn offers_option(&self, id: SlotId, text: &str) -> bool {
+        use exact_core::scene_delta::StringProperty::{SemanticTag, Value};
+        let session = self.session.as_ref().expect("mounted target");
+        let reader = session.reader();
+        let mut rows = reader.preorder(&[id]).filter_map(Result::ok);
+        rows.any(|(row, _)| {
+            row.properties
+                .string(SemanticTag)
+                .is_some_and(|tag| tag == "option")
+                && match row.properties.string(Value) {
+                    Some(value) => value == text,
+                    None => row.text.with_str(|label| {
+                        label.split_ascii_whitespace().collect::<Vec<_>>().join(" ") == text
+                    }),
+                }
+                && !self.view.slot_disabled(&reader, row.id)
+                && !self.view.slot_inert(&reader, row.id)
+        })
+    }
+
+    /// Deliver `Event::Text` to a hostless choice or range as the value the control would
+    /// report: `input`, then `change`. Refuse text that the control cannot report, and
+    /// accept the value it already shows without an event.
+    #[cfg(not(exact_core_product))]
+    pub(super) fn dispatch_control_text(
+        &mut self,
+        id: SlotId,
+        text: &str,
+        writes: &mut Vec<Write>,
+    ) -> Option<Verdict> {
+        if !self.hostless_input() {
+            return None;
+        }
+        let session = self.session.as_ref()?;
+        let (kind, _) = self.view.sites.site(session.core(), id)?;
+        let props = session.reader().get(id)?.properties;
+        let parse = || control_args(Some(kind), text, || Some(props.clone()));
+        let (args, takes) = match kind {
+            Kind::Checkbox | Kind::Switch => (
+                ["true", "false", "on", "off", "1", "0"]
+                    .iter()
+                    .any(|word| text.trim().eq_ignore_ascii_case(word))
+                    .then(parse)
+                    .flatten(),
+                "a checkbox or switch takes `true` or `false`",
+            ),
+            Kind::Radio => (
+                Some((own_value(&props), toggle_event(&props, true)))
+                    .filter(|(value, _)| value.as_str() == Some(text)),
+                "a radio takes its own `value`, or `on` without one",
+            ),
+            Kind::Select => (
+                self.offers_option(id, text).then(parse).flatten(),
+                "a `select` takes the value of an enabled `option`",
+            ),
+            Kind::Range => (parse(), "a range takes a finite number"),
+            _ => return None,
+        };
+        let Some((payload, record)) = args else {
+            let reason = crate::refusal::Reason::Named(takes);
+            self.log.refused.push((self.recorded(), reason));
+            return Some(Verdict::CommitRefused);
+        };
+        let events = self.control_events(id, true);
+        if events != (false, false) && shows(kind, &props, &payload) {
+            return Some(Verdict::Accepted);
+        }
+        Some(self.deliver_input_then_change(
+            id,
+            events,
+            |engine, _| kind != Kind::Select || engine.offers_option(id, text),
+            payload,
+            record,
+            writes,
+        ))
+    }
+
+    /// A native switch sends input and change before its trailing press. A radio reports
+    /// its value once: pressing a checked radio changes nothing.
     #[cfg(not(exact_core_product))]
     pub(super) fn dispatch_toggle_press(
         &mut self,
@@ -575,7 +675,9 @@ where
             return None;
         }
         let session = self.session.as_ref()?;
-        let (Kind::Checkbox | Kind::Switch, _) = self.view.sites.site(session.core(), id)? else {
+        let (kind @ (Kind::Checkbox | Kind::Switch | Kind::Radio), _) =
+            self.view.sites.site(session.core(), id)?
+        else {
             return None;
         };
         let events = self.control_events(id, true);
@@ -585,14 +687,12 @@ where
         let props = session.reader().get(id)?.properties;
         let next = SELECT & exact_core_plan::CARRIED == 0
             || props.flag(PropId::Checked as u16) != Some(true);
-        Some(self.deliver_input_then_change(
-            id,
-            events,
-            |_, _| true,
-            Value::Bool(next),
-            toggle_event(&props, next),
-            writes,
-        ))
+        let (payload, record) = match kind {
+            Kind::Radio if !next => return Some(Verdict::Accepted),
+            Kind::Radio => (own_value(&props), toggle_event(&props, true)),
+            _ => (Value::Bool(next), toggle_event(&props, next)),
+        };
+        Some(self.deliver_input_then_change(id, events, |_, _| true, payload, record, writes))
     }
 }
 
