@@ -411,15 +411,16 @@ component App:
 
 #[test]
 fn a_stack_root_without_a_navigate_handler_publishes_its_live_rows() {
-    let moves = [
+    let about = "  about \"/about\" render=build\n";
+    for (route, action, button) in [
         ("", "", ""),
+        (about, "", ""),
         (
-            "  about \"/about\" render=build\n",
+            about,
             "  action open:\n    nav = go(nav, \"/about\")\n",
             "          button \"About\" press=open\n",
         ),
-    ];
-    for (route, action, button) in moves {
+    ] {
         let source = format!(
             r#"routes nav:
   home "/" render=build
@@ -441,6 +442,19 @@ component App:
         let site = crate::prepare(&request).unwrap_or_else(|e| panic!("{e:?}\n{source}"));
         let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
         assert!(html.contains("Count 0"), "{html}");
-        assert!(!html.contains("navigationKey"), "{html}");
+        assert!(!html.contains("navigationKey") && !html.contains("navigationBack"));
+        if route.is_empty() {
+            assert!(
+                !html.contains("data-route-pane"),
+                "The only visit stays visible"
+            );
+        } else {
+            let detail = std::str::from_utf8(&site.files["about/index.html"]).unwrap();
+            assert_eq!(
+                detail.matches("data-route-pane inert").count(),
+                1,
+                "{source}"
+            );
+        }
     }
 }

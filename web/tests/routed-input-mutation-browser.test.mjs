@@ -49,6 +49,44 @@ async function exerciseSource(source, builds, run) {
   }
 }
 
+test('a button moves a keyed stack without a navigate handler and Back restores input', async () => {
+  const source = `routes nav:
+  home "/" render=build
+  about "/about" render=build
+  notfound render=build
+component App:
+  state count = 0
+  action add:
+    count = count + 1
+  action open:
+    nav = go(nav, "/about")
+  view:
+    main navigationKey=top(nav).id.toString():
+      for visit in stack(nav) key=visit.id:
+        column navigationKey=visit.id.toString() testId=visit.name:
+          if visit.name == "home":
+            button press=add:
+              text \`Count \${count}\`
+            button "Open" press=open
+          else:
+            text "About"
+`;
+  await exerciseSource(source, [[], ['--dev']], async (page, {click, show}) => {
+    await page.goto('https://app.test/');
+    await click('Count 0');
+    await click('Open');
+    await page.waitForURL('https://app.test/about');
+    await show('About');
+    const home = page.getByTestId('home');
+    expect(await home.evaluate(node => node.inert)).toBe(true);
+    expect(await home.isVisible()).toBe(false);
+    await page.goBack();
+    await page.waitForURL('https://app.test/');
+    await click('Count 1');
+    await show('Count 2');
+  });
+}, 20000);
+
 test('the text event opening a release session reaches its reader once', async () => {
   const source = `routes nav:
   tab home "/"

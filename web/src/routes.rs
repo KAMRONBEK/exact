@@ -118,12 +118,7 @@ fn has_href(plan: &Plan) -> bool {
 }
 
 pub(crate) fn input(plan: &Plan) -> bool {
-    plan.router.is_some()
-        && *plan
-            .facts
-            .view
-            .route_input
-            .get_or_init(|| has_navigate_handler(plan) || has_href(plan))
+    plan.router.is_some() && (has_navigate_handler(plan) || has_href(plan))
 }
 #[path = "route_locations.rs"]
 mod locations;
@@ -352,7 +347,8 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
             || crate::url_inputs::needed(plan)
             || scalar_session(plan)
             || crate::static_pages::is_scalar_session(plan)
-            || local_move(plan))
+            || local_move(plan)
+            || keyed_stack(plan))
 }
 type DocumentResult =
     Result<(Vec<(String, String)>, Vec<u8>, BTreeSet<String>), Box<exact_diag::Diagnostic>>;
@@ -869,22 +865,36 @@ pub(crate) fn call(
     })
 }
 
-pub(crate) fn joined(plan: &Plan) -> bool {
-    *plan.facts.joined.get_or_init(|| joined_fact(plan))
+// A direct load can include a parent visit even when no action moves the stack.
+fn keyed_stack(plan: &Plan) -> bool {
+    *plan.facts.keyed_stack.get_or_init(|| {
+        let parent = stack_parent(plan);
+        plan.router.is_some()
+            && !plan.handlers.is_empty()
+            && crate::resource::outlet_key(plan).is_some()
+            && reached(plan).stack
+            && (reached(plan).moves || plan.routes.iter().any(|r| parent(r).is_some()))
+            && plan.nodes.iter().any(|node| entry_frame(plan, &node))
+    })
 }
-fn joined_fact(plan: &Plan) -> bool {
-    if plan.handlers.is_empty() {
-        return false;
-    }
-    let keeps_state = plan.slots.len() > 1 || !plan.mutations.is_empty() || back_or_select(plan);
-    retained(plan) && client(plan) && keeps_state
-        || split::selected(plan)
-        || crate::route_window::enabled(plan)
-        || plan.resources.len() == 2
-            && plan.mutations.len() == 1
-            && [TypeKind::List, TypeKind::Record]
-                .into_iter()
-                .all(|kind| plan.resources.iter().any(|r| plan.type_(r.ty).kind == kind))
+
+pub(crate) fn joined(plan: &Plan) -> bool {
+    *plan.facts.joined.get_or_init(|| {
+        if plan.handlers.is_empty() {
+            return false;
+        }
+        let keeps_state =
+            plan.slots.len() > 1 || !plan.mutations.is_empty() || back_or_select(plan);
+        retained(plan) && client(plan) && keeps_state
+            || keyed_stack(plan)
+            || split::selected(plan)
+            || crate::route_window::enabled(plan)
+            || plan.resources.len() == 2
+                && plan.mutations.len() == 1
+                && [TypeKind::List, TypeKind::Record]
+                    .into_iter()
+                    .all(|kind| plan.resources.iter().any(|r| plan.type_(r.ty).kind == kind))
+    })
 }
 
 // Indexed Router fields also work on a single stack. Reading them alone
