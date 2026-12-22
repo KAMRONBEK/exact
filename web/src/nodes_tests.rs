@@ -620,27 +620,32 @@ fn image_sources_refuse_unsafe_constant_urls_by_name() {
 
 #[test]
 fn seeded_symbol_hook_refuses_absent_and_duplicate_contents() {
-    let plan = contract::compile(include_str!(
-        "../../apps/web-fixture/wprops/symbols-live.contract"
-    ))
-    .unwrap();
+    let plan = exact_plan::Plan::default();
     let plan = crate::plan::Plan::new(&plan);
     plan.facts.live_rows.borrow_mut().artwork = true;
     let html = include_str!("resource.js").to_owned();
     nodes::runtime(&plan, &mut html.clone()).unwrap();
     let anchor = "else patch(node,row.children);";
     assert_eq!(html.matches(anchor).count(), 1);
-    for replacement in [String::new(), format!("{anchor}{anchor}")] {
-        assert!(nodes::runtime(&plan, &mut html.replacen(anchor, &replacement, 1)).is_err());
+    let guarded = "else patchRows(node,row.children);";
+    for replacement in [
+        String::new(),
+        format!("{anchor}{anchor}"),
+        format!("{guarded}{guarded}"),
+        format!("{anchor}{guarded}"),
+    ] {
+        let mut broken = html.replacen(anchor, &replacement, 1);
+        let error = nodes::runtime(&plan, &mut broken).unwrap_err();
+        assert!(
+            error.contains("symbol contents"),
+            "{replacement:?}: {error}"
+        );
     }
 }
 
 #[test]
 fn symbol_hook_finds_the_guarded_child_descent() {
-    let plan = contract::compile(include_str!(
-        "../../apps/web-fixture/wprops/symbols-live.contract"
-    ))
-    .unwrap();
+    let plan = exact_plan::Plan::default();
     let plan = crate::plan::Plan::new(&plan);
     plan.facts.live_rows.borrow_mut().artwork = true;
     let mut guarded = crate::events::guard_patch(include_str!("resource.js")).unwrap();
