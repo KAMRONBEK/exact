@@ -19,10 +19,12 @@ fn row_track_independent(track: &GridTrackSize, calc: &CalcTable) -> bool {
     }
 }
 
-fn automatic_height(s: &BoxStyle, calc: &CalcTable) -> bool {
+fn automatic_height(s: &BoxStyle, calc: &CalcTable, allow_fixed_min: bool) -> bool {
     s.aspect_ratio.is_none()
         && s.size[1] == LengthValue::Auto
-        && min_block_is_zero_or_unresolved(s, calc)
+        && (min_block_is_zero_or_unresolved(s, calc)
+            || (allow_fixed_min
+                && matches!(resolve_length(s.min_size[1], None, calc), Ok(Some(v)) if v >= LayoutUnit::ZERO)))
         && s.max_size[1] == LengthValue::Auto
 }
 
@@ -69,15 +71,16 @@ fn reusable(tree: &dyn LayoutTree, parent: Parent<'_>, node: NodeKey, s: &BoxSty
     if let Some(result) = parent.cached(node) {
         return result;
     }
+    let allow_min = matches!(parent, Parent::Grid) && s.display != Display::Grid;
     let result = s.writing.mode == WritingMode::HorizontalTb
-        && automatic_height(s, tree.calc_table())
+        && automatic_height(s, tree.calc_table(), allow_min)
         && if tree.has_measured_leaf(node) {
             tree.leaf_source(node)
                 .flatten()
                 .is_some_and(|src| src.natural_block_is_final())
         } else {
             let mut budget = 64;
-            natural_box(tree, parent, node, s, 12, &mut budget)
+            natural_box(tree, parent, node, s, 12, &mut budget, allow_min)
         };
     parent.record(node, result);
     result
@@ -90,12 +93,13 @@ fn natural_box(
     s: &BoxStyle,
     depth: u8,
     budget: &mut u16,
+    allow_min: bool,
 ) -> bool {
     let calc = tree.calc_table();
     if !matches!(s.position, Position::Static | Position::Relative)
         || s.float != FloatSide::None
         || s.writing.mode != WritingMode::HorizontalTb
-        || !automatic_height(s, calc)
+        || !automatic_height(s, calc, allow_min)
         || !non_scrolling_overflow(s)
         || s.block.is_some()
         || !tree.text(node).is_empty()
@@ -196,12 +200,12 @@ fn natural_box(
             && matches!(cs.display, Display::Block | Display::Flex | Display::Grid)
         {
             true
-        } else if !automatic_height(cs, calc) {
+        } else if !automatic_height(cs, calc, false) {
             false
         } else if parent.cached(c) == Some(true) {
             true
         } else {
-            let ok = natural_box(tree, parent, c, cs, depth - 1, budget);
+            let ok = natural_box(tree, parent, c, cs, depth - 1, budget, false);
             // A failed nested walk may only have run out of its parent's budget.
             if ok {
                 parent.record(c, true);
