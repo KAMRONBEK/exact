@@ -78,7 +78,7 @@ Every host accepts all seven fields of `exactTime()`.
 | `utcOffset` | `number` | Minutes east of UTC |
 | `locale` | `string` | Language, such as `"en-US"` |
 | `formatLocale` | `string` | Locale for dates and numbers |
-| `resolvedLocale` | `string` | Locale of the strings table that `t` reads. Without a table, the device's `locale` on native hosts and `""` on the web |
+| `resolvedLocale` | `string` | Locale of the strings table that `t` reads. Without a table, the device's or browser's `locale` on every host |
 | `timeZone` | `string` | Time zone, such as `"Europe/Paris"` |
 | `seed` | `number` | Random whole number for each launch on the web and Linux. Always 0 on iOS, Android and macOS |
 
