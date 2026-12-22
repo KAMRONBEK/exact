@@ -141,6 +141,66 @@ fn android_links_both_colours_of_a_grouped_button_with_bound_disabled() {
 }
 
 #[test]
+fn android_links_the_reader_for_open_vector_paint_and_colour_scheme() {
+    let app = |scheme: &str, paint: &str| {
+        let src = format!(
+            r##"component App:
+  state tint = "#16a34a"
+  state mode = "dark"
+  state on = false
+  action set(colour: string, scheme: string):
+    tint = colour
+    mode = scheme
+    on = !on
+  view:
+    column color-scheme={scheme}:
+      button "Red" press=set("#dc2626", "light")
+      svg viewBox="0 0 24 24" width=48 height=48:
+        path d="M4 12 L20 12" {paint}
+"##
+        );
+        contract::compile(&src).unwrap()
+    };
+    let closed_fill = r##"fill=(on ? "#dc2626" : "#16a34a")"##;
+    let closed_scheme = r#"(on ? "light" : "dark")"#;
+    for (scheme, paint, open) in [
+        (r#""dark""#, "fill=tint", Some(true)),
+        (r#""dark""#, "stroke=tint", Some(true)),
+        ("mode", closed_fill, Some(false)),
+        (closed_scheme, closed_fill, None),
+    ] {
+        let plan = app(scheme, paint);
+        for target in android_targets() {
+            let (links, _) =
+                emit_for(&plan, false, false, false, Some(target), false, false).unwrap();
+            for srgb in [false, true] {
+                let reader = format!("parse_scalar_open_with::<{srgb}>");
+                let linked = open == Some(srgb);
+                assert_eq!(
+                    links.contains(&reader),
+                    linked,
+                    "{scheme} {paint}: {reader}"
+                );
+            }
+        }
+    }
+    for (paint, id) in [
+        ("fill=tint", StyleId::Fill),
+        ("stroke=tint", StyleId::Stroke),
+    ] {
+        let plan = app(r#""dark""#, paint);
+        let binding = plan.bindings.iter().find(|b| b.is_style(id)).unwrap();
+        for colour in ["blue", "#abc", "rgb(255 0 0 / 50%)", "none", "currentcolor"] {
+            let value = exact_plan::Value::str(colour);
+            let expected = crate::parse_style(&plan, &binding, &value);
+            assert!(expected.is_some(), "{paint}: {colour}");
+            let open = exact_core_plan::parse_scalar_open(&plan, &binding, &value);
+            assert_eq!(open, expected, "{paint}: {colour}");
+        }
+    }
+}
+
+#[test]
 fn android_links_refuse_range_inputs_even_without_explicit_bounds() {
     let plan = contract::compile(
         r#"component App:
