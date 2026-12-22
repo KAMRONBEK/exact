@@ -49,3 +49,28 @@ fn seeded_live_sine_is_still_refused() {
     let error = build(&source).unwrap_err();
     assert!(error.contains("Call lowering (Sin)"), "{error}");
 }
+
+#[test]
+fn unwritten_record_and_enum_state_render_beside_live_state() {
+    let source = r#"type Ticket = { title: string, done: bool }
+enum Size = Small | Medium
+
+component App:
+  state ticket = Ticket(title="Fix login", done=false)
+  state size = Size.Medium
+  state n = 0
+  derive closed = ticket with { done: true }
+  action add:
+    n = n + 1
+  view:
+    column:
+      text ticket.title testId="title"
+      text(closed != ticket ? "Closing changes it" : "Already closed", testId="closed")
+      text(size == Size.Medium ? "Medium" : "Other", testId="size")
+      button `Count ${n}` press=add testId="add"
+"#;
+    let html = build(source).unwrap_or_else(|e| panic!("{e}"));
+    for text in ["Fix login", "Closing changes it", "Medium", "Count 0"] {
+        assert!(html.contains(text), "{text}: {html}");
+    }
+}

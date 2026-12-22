@@ -323,7 +323,7 @@ impl Active {
         // Static expressions are rendered by the runner.
         let body = match lower(plan, binding.expr) {
             Ok(body) => body,
-            Err(_) if !reads_state(plan, binding.expr) => return Ok(None),
+            Err(_) if !reads_changing_state(plan, binding.expr) => return Ok(None),
             Err(why) => return Err(crate::lowering::refusals(plan, binding.expr, why)),
         };
         let mut slots = BTreeSet::new();
@@ -1377,6 +1377,13 @@ pub(crate) fn reads_state(plan: &Plan, code: Code) -> bool {
     access(plan, code, Opcode::LoadSlot)
         .into_iter()
         .any(|id| plan.router != Some(exact_plan::SlotsId(id)))
+}
+
+/// A slot nothing writes keeps its initial value, so the runner can render its reads.
+fn reads_changing_state(plan: &Plan, code: Code) -> bool {
+    access(plan, code, Opcode::LoadSlot).into_iter().any(|id| {
+        plan.router != Some(exact_plan::SlotsId(id)) && !crate::bindings::fixed_slot(plan, id)
+    })
 }
 
 #[cfg(test)]
