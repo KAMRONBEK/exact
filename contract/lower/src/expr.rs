@@ -321,7 +321,7 @@ fn emit(
                 )
             }
             None => {
-                if l.types.shapes.static_data.contains_key(name) {
+                if l.types.shapes.data(name).is_some() {
                     l.emit_static_data_ref(asm, name, *span)?
                 } else {
                     return err(

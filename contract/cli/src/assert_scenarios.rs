@@ -918,10 +918,9 @@ fn build_wrapper_file(
         } else {
             let expr = passed_map
                 .get(p.name.as_str())
-                .copied()
-                .or_else(|| checked.file.prop_default(&target_ref.name, &p.name))
-                .expect("checked scenario supplies all required props")
-                .clone();
+                .map(|&e| e.clone())
+                .or_else(|| checked.file.filled_default(&target_ref.name, &p.name))
+                .expect("checked scenario supplies all required props");
             let expr = match &p.ty {
                 Some(ty) => Expr::Typed(Box::new(expr), ty.clone(), p.span),
                 None => expr,

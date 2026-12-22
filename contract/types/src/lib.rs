@@ -59,6 +59,7 @@ mod persist;
 /// Router declaration checking and compile-time path expansion (LLP 1038 D2/D3).
 pub mod placeholder;
 mod posts;
+mod prop_defaults;
 mod properties;
 pub mod records;
 mod refinements;
@@ -759,7 +760,7 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
             }
             Some((_, t)) => t.clone(),
             None => {
-                if let Some((ty, _)) = shapes.static_data.get(name) {
+                if let Some((ty, _)) = shapes.data(name) {
                     return Ok(ty.clone());
                 }
                 if let Some(collections) = &shapes.collections {
@@ -1412,7 +1413,7 @@ fn check_with_sites(
     posts::check_targets(file, &types.shapes.ambiguous, &mut sink);
     // Each component's calls of its own actions, expanded in its own scope
     // before any body is checked (LLP 1089 D7): a child's body holds them.
-    let (called, refused) = contract_syntax::inline::calls::expand_file(file);
+    let (mut called, refused) = contract_syntax::inline::calls::expand_file(file);
     if !refused.is_empty() {
         for e in refused {
             sink.push(TypeError::new(e.id, e.message, e.span));
@@ -1421,6 +1422,7 @@ fn check_with_sites(
         return (Err(sink.errors), sink.holes);
     }
     vnext::check_children(&called, &mut types, &mut sink);
+    prop_defaults::check(&mut called, &types, &mut sink);
     // The root is checked against its inlined view, so a handler's real call
     // site (behind a child's prop) types the action's parameters.
     // The expanded root (LLP 1017 P4c): the inlined view plus every stateful

@@ -518,7 +518,7 @@ component Choice(label: string, chosen: action(string)):
     button(label, press=chosen(label))
 ```
 
-- Give a prop a default to make it optional. A use that leaves out a required prop is refused (`syntax-missing-prop`).
+- Give a prop a default to make it optional. A default reads only file-level names (`data`, `fn` and enum cases), and an `action` prop takes none. A use that leaves out a required prop is refused (`syntax-missing-prop`).
 - `in label: string` and `event chosen(name: string)` declare one prop each, on their own lines. An `event` is a prop that takes an action.
 - `slot` accepts the nodes indented under a use, and `children` draws them. `@footer: view` declares a named slot, and `@footer` draws it.
 - `provide:` gives a value to every component below, and `inject:` reads it.

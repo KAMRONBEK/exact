@@ -493,6 +493,12 @@ impl crate::NameSpans {
     }
 }
 
+/// The declared name of a file's `data`, from a read of it in an expansion
+/// ([`File::filled_default`](crate::File::filled_default) spells some `name@`).
+pub fn data_name(name: &str) -> &str {
+    name.strip_suffix('@').unwrap_or(name)
+}
+
 impl crate::File {
     /// Read-only access to Contract vNext metadata on this file.
     pub fn vnext(&self) -> Option<&VNextSyntax> {
@@ -540,6 +546,18 @@ impl crate::File {
         self.vnext()?
             .prop_defaults
             .get(&(component.to_string(), prop.to_string()))
+    }
+
+    /// What a use that omits `prop` is given: its default, each file `data`
+    /// it reads spelled `name@`. No author can write that, so no binding where
+    /// the use stands hides the `data`.
+    pub fn filled_default(&self, component: &str, prop: &str) -> Option<Expr> {
+        let default = self.prop_default(component, prop)?;
+        let data = self.data_decls().iter().map(|d| {
+            let kept = Expr::Ident(format!("{}@", d.name), d.span);
+            (d.name.clone(), kept)
+        });
+        Some(crate::inline::subst_values(default, &data.collect()))
     }
 
     /// Build-time static `data` declarations in this file (`LLP 1234`).

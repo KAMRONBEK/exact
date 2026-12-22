@@ -1,0 +1,189 @@
+//! A component prop's default is read at file level and has the prop's type.
+
+use super::{boot, text_of, EmptySource, Kernel, Runner};
+use contract::{compile, compile_at_tier, ComponentTier};
+
+const APP: &str = "component App
+  state title = \"root\"
+  state n = 0
+  action hit
+    n = n + 1
+  view
+    column
+      button `${title}${n}` press=hit
+      Row(a=\"x\")
+      Row(a=\"y\")
+component Row
+  props
+    a: string
+    PROP
+  view
+    text a testId=a
+";
+
+#[test]
+fn the_uses_share_one_body() {
+    let src = APP.replace("PROP", "sub: string = \"t\"");
+    let shared = compile_at_tier(&src, ComponentTier::Frames).unwrap();
+    assert_eq!(shared.component_defs.len(), 1);
+}
+
+/// The one refusal `prop` gets, as (id, message, column) on line 14: the same
+/// first error with inlined bodies and with shared ones.
+fn refusal(prop: &str) -> (&'static str, String, u32) {
+    let src = APP.replace("PROP", prop);
+    let file = contract_syntax::parse(&src).unwrap();
+    let all = contract_types::check_all(&file, false, contract_lower::tags::style, None);
+    let mut all = all.err().unwrap_or_else(|| panic!("`{prop}` was accepted"));
+    assert_eq!(all.len(), 1, "{prop}: {all:?}");
+    let e = all.remove(0);
+    for tier in [ComponentTier::Inline, ComponentTier::Frames] {
+        let first = compile_at_tier(&src, tier).unwrap_err();
+        assert_eq!((first.id.as_str(), first.span), (e.id, e.span), "{prop}");
+    }
+    assert_eq!(e.span.line, 14, "{prop}: {e}");
+    (e.id, e.message, e.span.col)
+}
+
+#[test]
+fn a_default_cannot_read_a_component() {
+    const RULE: &str = "a prop's default reads only file-level names (`data`, `fn` and enum cases)";
+    // `title` is only the root's state; `a` is the prop beside the default.
+    let title = format!("unknown name `title`: {RULE}. Pass `sub` where `Row` is used");
+    let a = format!("{RULE}, and `a` is declared in `Row`. Read `a` in the body of `Row`");
+    for (prop, col, want) in [
+        ("sub: string = title", 19, &title),
+        ("sub: string = `${a}!`", 22, &a),
+    ] {
+        let (id, message, at) = refusal(prop);
+        assert_eq!((id, at), ("type-unknown-name", col), "{message}");
+        assert!(message.starts_with(want), "{message}");
+    }
+    let (id, message, at) = refusal("go: action = hit");
+    assert_eq!((id, at), ("type-prop", 18));
+    let want = "`go` is an `action` prop, which takes no default";
+    assert!(message.starts_with(want), "{message}");
+}
+
+#[test]
+fn a_default_has_its_props_type() {
+    for (prop, col, want) in [
+        (
+            "sub: number = \"q\"",
+            19,
+            "the default of `sub` is `string`, where the prop is declared `number`",
+        ),
+        (
+            "sub: number where 1..5 = \"q\"",
+            30,
+            "the default of `sub` is `string`, where the prop is declared `number`",
+        ),
+        (
+            "sub: enum<\"sm\", \"lg\"> = \"lgg\"",
+            29,
+            "\"lgg\" is not a declared member; did you mean \"lg\"?",
+        ),
+        ("sub: string[] = [1]", 21, "is declared `string[]`"),
+    ] {
+        let (id, message, at) = refusal(prop);
+        assert_eq!((id, at), ("type-prop", col), "{message}");
+        assert!(message.contains(want), "{message}");
+        // The fault is the default's, whatever the uses pass and with no use at all.
+        let src = APP.replace("PROP", prop);
+        let unused = src.replace("      Row(a=\"x\")\n      Row(a=\"y\")\n", "");
+        let e = compile(&unused).unwrap_err();
+        assert_eq!((e.id.as_str(), e.message), ("type-prop", message));
+    }
+    let passed = APP
+        .replace("PROP", "sub: number = \"q\"")
+        .replace("a=\"x\"", "a=\"x\", sub=1")
+        .replace("a=\"y\"", "a=\"y\", sub=2");
+    assert_eq!(compile(&passed).unwrap_err().id, "type-prop");
+}
+
+/// Every use of `Row` stands where `title` also names something else: the
+/// root's state, a loop's item, or the prop of a component holding the use.
+const SHADOWED: &str = "data title: string = \"file\"
+data size: number = 3
+component App
+  state title = \"root\"
+  state size = \"root\"
+  action rename
+    title = \"new\"
+  view
+    column
+      button `${title}${size}` press=rename
+      Row(id=\"state\")
+      for title in [\"item\"] key=title
+        Row(id=title)
+      Card(title=\"card1\")
+      Card(title=\"card2\")
+component Card(title: string)
+  view
+    row
+      Row(id=title)
+component Row(id: string, name: string = title, n: number = size)
+  view
+    text `${name}${n + 1}` testId=id
+";
+
+#[test]
+fn a_default_reads_the_files_data_wherever_its_use_stands() {
+    use ComponentTier::{Defs, Frames, Inline};
+    for tier in [Inline, Defs, Frames] {
+        let plan = compile_at_tier(SHADOWED, tier).unwrap();
+        let (kernel, config) = (Kernel::with_monospace(), Default::default());
+        let r = Runner::boot(plan, EmptySource, kernel, config, "/").unwrap();
+        for id in ["state", "item", "card1", "card2"] {
+            assert_eq!(text_of(&r, id), "file4", "{tier:?} {id}");
+        }
+    }
+}
+
+#[test]
+fn a_scenario_fills_a_default_with_the_files_data() {
+    let src = "data title: string = \"file\"
+component App
+  view
+    Row()
+component Row(name: string = title)
+  state title = \"own\"
+  view
+    text `${name} ${title}`
+assert Row():
+  expect name == \"file\"
+";
+    compile(src).unwrap();
+}
+
+const FILE_LEVEL: &str = "enum Size = \"sm\" | \"lg\"
+data names: string[] = [\"ann\", \"bo\"]
+fn twice(n: number) -> number = n * 2
+type Item = { id: string }
+component App
+  view
+    column
+      Row(id=\"r\")
+      Row(id=\"s\", n=1)
+component Row
+  props
+    id: string
+    n: number = twice(3)
+    who: string = names.map(x => x + \"!\").join(\",\")
+    size: Size = \"lg\"
+    note: string? = none
+    items: Item[] = []
+    sizes: Size[] = [\"sm\"]
+    item: Item = Item(id=\"z\")
+  view
+    text `${n} ${who} ${size} ${note ?? \"-\"} ${items.length}${sizes.length} ${item.id}` testId=id
+";
+
+#[test]
+fn a_default_reads_file_level_names() {
+    let (_, r) = boot(FILE_LEVEL, EmptySource);
+    assert_eq!(text_of(&r, "r"), "6 ann!,bo! lg - 01 z");
+    assert_eq!(text_of(&r, "s"), "1 ann!,bo! lg - 01 z");
+    let shared = compile_at_tier(FILE_LEVEL, ComponentTier::Frames).unwrap();
+    assert_eq!(shared.component_defs.len(), 1);
+}

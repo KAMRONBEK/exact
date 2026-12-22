@@ -245,10 +245,10 @@ pub(super) fn fill_prop_defaults(file: &File, c: &Component, args: &mut Vec<Attr
         if args.iter().any(|a| a.name == p.name) {
             continue;
         }
-        if let Some(def) = file.prop_default(&c.name, &p.name) {
+        if let Some(value) = file.filled_default(&c.name, &p.name) {
             args.push(Attr {
                 name: p.name.clone(),
-                value: def.clone(),
+                value,
                 span: p.span,
                 written: false,
             });
@@ -366,8 +366,8 @@ fn prepare_use<'a>(
         let value = if let Some(a) = args.iter().find(|a| a.name == p.name) {
             // The argument is an expression in the parent's scope: substitute the parent's own substitutions first.
             subst_expr(&a.value, subst)
-        } else if let Some(def) = ctx.file.prop_default(&c.name, &p.name) {
-            def.clone()
+        } else if let Some(def) = ctx.file.filled_default(&c.name, &p.name) {
+            def
         } else {
             child_subst.insert(p.name.clone(), absent(*span));
             continue;
