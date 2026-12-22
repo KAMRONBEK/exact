@@ -520,7 +520,8 @@ component Choice(label: string, chosen: action(string)):
 
 - Give a prop a default to make it optional. A use that leaves out a required prop is refused (`syntax-missing-prop`).
 - `in label: string` and `event chosen(name: string)` declare one prop each, on their own lines. An `event` is a prop that takes an action.
-- `slot` accepts the nodes indented under a use, and `children` draws them. `@footer: view` declares a named slot, and `@footer` draws it.
+- `slot` accepts the nodes indented under a use, and `children` draws them. `@footer: view` declares a named slot, and `@footer` draws it. The view must draw each one (`type-undrawn-slot`), and every use must fill it (`type-missing-slot`) unless it is declared `@footer?: view` or, on its own line, `slot footer`.
+- Fill a named slot directly under the use, with the content indented under `@footer:`, or `@footer when shown:` for a condition. A name the component does not declare is refused (`type-unknown-slot`).
 - `provide:` gives a value to every component below, and `inject:` reads it.
 - Data goes down as props and comes back through actions. Two-way bindings (`in-out`) are refused (`syntax-no-two-way-binding`).
 

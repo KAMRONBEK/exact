@@ -6,6 +6,7 @@
 //! whole: without its view, later passes would refuse the component itself.
 
 use super::*;
+use crate::ast::vnext::NamedSlot;
 use crate::members::MembersLine;
 
 impl Parser<'_> {
@@ -249,7 +250,10 @@ impl Parser<'_> {
                                     .named_slots
                                     .entry(c.name.clone())
                                     .or_default()
-                                    .push(sname);
+                                    .push(NamedSlot {
+                                        name: sname,
+                                        required: false,
+                                    });
                             }
                             self.newline()?;
                             c.slot = true;
