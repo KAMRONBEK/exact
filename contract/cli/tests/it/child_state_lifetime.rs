@@ -589,6 +589,60 @@ component Clock(step: number):
     }
 }
 
+/// Sharing a component's body leaves its `children` closed: what they ask and time
+/// waits for the arm that shows them, as when the component expands inline.
+#[test]
+fn a_shared_components_children_ask_and_run_while_their_arm_shows() {
+    let src = r#"type P = {
+  n: number,
+}
+component App:
+  state beats = 0
+  action beat:
+    beats = beats + 1
+  view:
+    column:
+      Fold(id="a"):
+        Feed(id="a-size", beat=beat)
+      Fold(id="b"):
+        Feed(id="b-size", beat=beat)
+      Fold(id="c"):
+        text("c")
+      Fold(id="d"):
+        text("d")
+      text(beats.toString(), testId="beats")
+component Fold(id: string):
+  slot
+  state open = false
+  action turn:
+    open = !open
+  view:
+    column:
+      button(id, press=turn, testId=id)
+      if open:
+        children
+component Feed(id: string, beat: action()):
+  resource rows = wait() as shape P[]
+  action tick:
+    beat()
+  task refresh mount:
+    every(1000, tick)
+  view:
+    text(rows.length.toString(), testId=id)
+"#;
+    let plan = contract::compile(src).unwrap();
+    assert_eq!(plan.component_uses.len(), 2, "`c` and `d` share a body");
+    let mut r = boot(src);
+    assert!(r.take_requests().is_empty(), "both folds are closed");
+    assert_eq!(r.timer_due_ms(), None);
+    press(&mut r, "b").unwrap();
+    assert_eq!(r.take_requests().len(), 1);
+    r.advance_timed(2_000.0);
+    assert_eq!(text(&r, "beats"), "2");
+    press(&mut r, "b").unwrap();
+    assert_eq!(r.timer_due_ms(), None);
+}
+
 #[test]
 fn a_childs_task_needs_the_outer_arm_the_match_and_its_own_gate() {
     let src = r#"enum Mode =
