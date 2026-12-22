@@ -13,7 +13,7 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 | Checkbox (`input type="checkbox"`) | Yes | Refused | Yes | Not yet | Yes |
 | Radio button (`input type="radio"`) | Refused | Refused | Refused | Not yet | Refused |
 | Picker (`select`) | Yes | Yes | Yes | Not yet | Yes |
-| Slider (`input type="range"`) | Yes | Yes | Yes | Not yet | Yes |
+| Slider (`input type="range"`) | Yes | Yes | Yes | Refused | Yes |
 | Date or time (`input type="date"`, `type="time"`) | Yes | Yes | Yes | Not yet | Yes |
 | Date and time (`input type="datetime-local"`) | Yes | Refused | Refused | Not yet | Refused |
 | Colour (`input type="color"`) | Yes | Not yet | Refused | Not yet | Not yet |
@@ -142,7 +142,7 @@ component App:
       progress aria-label="Loading"
 ```
 
-This app passes `exact check` on the web, iOS, Android, macOS and Linux. A range and a progress bar fill the width they are given. `width="auto"`, or a parent that shrinks to fit its content, gives them their own width instead. A `select` is no wider than the element that holds it.
+This app passes `exact check` on the web, iOS, macOS and Linux. Android refuses the range (`input.range`): use buttons that set the value or change it by one step. A range and a progress bar fill the width they are given. `width="auto"`, or a parent that shrinks to fit its content, gives them their own width instead. A `select` is no wider than the element that holds it.
 
 ## Accessible names and roles
 
@@ -180,7 +180,7 @@ component App:
       input type="range" min=0 max=10 value=5 aria-label="Level"
 ```
 
-With `"host": {"ios": {"minimumOS": "17.0"}, "macos": {"minimumOS": "14.0"}}` in `app.json`, this app passes `exact check` on the web, iOS, Android, macOS and Linux, with a warning that macOS draws the switch and the slider in the system accent. Without the `host` keys, `exact check` does not warn.
+With `"host": {"ios": {"minimumOS": "17.0"}, "macos": {"minimumOS": "14.0"}}` in `app.json`, this app passes `exact check` on the web, iOS, macOS and Linux, with a warning that macOS draws the switch and the slider in the system accent. Android refuses the slider (`input.range`). Without the `host` keys, `exact check` does not warn.
 
 ## Content helpers
 

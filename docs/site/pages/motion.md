@@ -31,15 +31,16 @@ component Card:
 | Transition | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
 | `scale` | Yes | Yes | Yes | Yes | Refused |
-| `opacity`, `background-color` | Yes | Yes | Yes | Not yet | Refused |
-| `translate` | Refused | Yes | Yes | Not yet | Refused |
+| `opacity` | Yes | Yes | Yes | Refused | Refused |
+| `background-color` | Yes | Yes | Yes | Not yet | Refused |
+| `translate` | Refused | Yes | Yes | Refused | Refused |
 | `height` | Yes | Yes | Refused | Not yet | Refused |
 | A bound `rotate` | Yes | Yes | Refused | Refused | Refused |
 | `color`, `box-shadow` | Yes | Refused | Refused | Not yet | Refused |
 | `steps()` or `linear()` easing | Yes | Refused | Refused | Not yet | Refused |
 
 - The web refuses a node whose only bound styles are `opacity`, `background-color` or `color` (`web.static-required`), and accepts it when it also binds `scale`, as the card does. macOS animates `scale` only when the box keeps its size.
-- Android jumps to the new value for every property but `scale`. An entry with a property or easing it does not play ends the list: the entries after it are lost. Linux plays one transition: a literal `height` transition on a [sheet](#resize-a-sheet).
+- Android refuses a `translate`, `opacity` or `rotate` transition (`host.android.transition.<property>`), so it refuses the card above: keep only the `scale` entry for Android. It jumps to the new value for the other properties but `scale`. An entry with a property or easing it does not play ends the list: the entries after it are lost. Linux plays one transition: a literal `height` transition on a [sheet](#resize-a-sheet).
 
 ## Springs
 
@@ -287,6 +288,7 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `web.static-required` | Web | An exit animation, a layout transition, an `:active` scale, a `translate` transition, or a node whose only bound styles are `opacity`, `background-color` or `color`. |
 | `value.style.transition` | iOS, macOS | A transition property or easing the host does not animate. |
 | `value.style.layout_transition` | Android | A layout transition on an element with children. |
+| `host.android.transition.<property>` | Android | A `translate`, `opacity` or `rotate` transition. |
 | `value.style.press_haptic` | macOS, Android, Linux | `-exact-press-haptic`. |
 | `style-binding.computed` | iOS, Android, Linux | A computed `animation` value on iOS, or a bound `transition` on Android and Linux. |
 | `resources.transient` | iOS, macOS, Android, Linux | `when env.reducedMotion:` in a `style` block. |
