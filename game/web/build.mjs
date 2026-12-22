@@ -641,7 +641,7 @@ async function buildPage(argv, game, place) {
       assetFiles.push({ file, raw: (await stat(join(dist, file))).size });
     }
   }
-  const examples = stablePage(schemaEnv);
+  const examples = await stablePage(schemaEnv, run, place.manifest);
   const pageExample = name => run(['cargo', 'run', ...examples.flags, '--config', 'profile.page.inherits="dev"', '--profile', 'page', '--locked', '--manifest-path', place.manifest, '-p', game.package, '--example', name, '--quiet'], examples.env);
   const schema = seedHeld(await pageExample('schema'), game);
   const commandLine = schema.match(/^export const developmentCommands = (.+);$/m);
@@ -649,7 +649,7 @@ async function buildPage(argv, game, place) {
   const commandMarkers = JSON.parse(commandLine[1]);
   const [shapes, namesLine] = schema.replace(commandLine[0] + '\n', '').split('\nexport const names = ');
   const sidecar = JSON.parse(namesLine.replace(/;$/, ''));
-  const wasmCargo = toolchain.nightly ? { flags: NIGHTLY_CARGO, env } : stablePage(env);
+  const wasmCargo = toolchain.nightly ? { flags: NIGHTLY_CARGO, env } : await stablePage(env, run, place.manifest);
   const wasmBuild = (example, { manifest, pkg } = { manifest: place.manifest, pkg: game.package }) => pageWasm(['build', '--manifest-path', manifest, '-p', pkg, ...(example ? ['--example', example] : ['--lib']), ...optimizations, '--target', 'wasm32-unknown-unknown', ...(development ? [] : ['--release']), '--locked', ...wasmCargo.flags], pkg, example, { ...wasmCargo.env, EXACT_GAME_WEB_POST: development || hasPost(sidecar) ? '1' : '0' }, !development, cwd);
   const sourcePath = await ownCopy(await wasmBuild(game.entry));
   const profile = development ? 'debug' : 'release';
