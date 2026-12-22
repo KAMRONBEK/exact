@@ -32,7 +32,6 @@ import {
   withoutCompute,
   verifyByteTable,
   selectToolchain,
-  stablePage,
   assertToolchainsAgree,
   assertRecorded,
   recordedRow,
@@ -66,6 +65,7 @@ import {
   pageSeams,
   games,
 } from '../build.mjs';
+import { stablePage } from '../../dev/place.mjs';
 import { pictureCheck } from './inject.mjs';
 
 test('the shared walk preserves the separate embed and tagged feature rules', () => {
@@ -629,16 +629,17 @@ fn main() {
 `);
       await writeFile(join(dir, 'src/lib.rs'), '#![cfg_attr(unstable, feature(rustc_attrs))]');
       await writeFile(join(dir, 'examples/schema.rs'), 'use probing as _;\nfn main() { print!("schema"); }');
-      const { native } = toolchainEnv({ nightly: false }, { ...process.env, CARGO_ENCODED_RUSTFLAGS: '' }), run = env => Bun.spawnSync(
-        ['cargo', 'run', ...stablePage.flags, '--manifest-path', join(dir, 'Cargo.toml'), '--example', 'schema', '--quiet'],
+      const { native } = toolchainEnv({ nightly: false }, { ...process.env, CARGO_ENCODED_RUSTFLAGS: '' });
+      const { flags, env } = await stablePage(native);
+      const run = env => Bun.spawnSync(
+        ['cargo', 'run', ...flags, '--manifest-path', join(dir, 'Cargo.toml'), '--example', 'schema', '--quiet'],
         { env: { ...env, CARGO_TARGET_DIR: join(dir, 'target') } });
-      const hidden = run({ ...native, ...stablePage.env });
+      const hidden = run({ ...env, CARGO_ENCODED_RUSTFLAGS: '' });
       assert.notEqual(hidden.exitCode, 0, 'a probe that cannot see the list turns the feature on');
       assert.match(hidden.stderr.toString(), /E0725/);
-      const built = run(stablePage.exampleEnv(native));
+      const built = run(env);
       assert.equal(built.exitCode, 0, built.stderr.toString());
       assert.equal(built.stdout.toString(), 'schema');
-      assert.equal(stablePage.exampleEnv({ CARGO_ENCODED_RUSTFLAGS: '--cfg=seed' }).CARGO_ENCODED_RUSTFLAGS, `--cfg=seed\x1f${stablePage.flags[0]}`);
     } finally { await rm(dir, { recursive: true, force: true }); }
   });
 

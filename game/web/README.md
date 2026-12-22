@@ -25,8 +25,6 @@ Both toolchains check input contents before reusing Wasm. The native
 `schema` and `sounds` examples use the same check on stable, even for a
 nightly delivery. Their `page` profile inherits `dev` and keeps its own
 cache so alternating page builds and ordinary tests can reuse both.
-These examples are built with `CARGO_ENCODED_RUSTFLAGS`, so `RUSTFLAGS` and
-configured `rustflags` do not apply to them.
 
 A page build requires at least 15 GiB free on each volume that holds
 Cargo targets, intermediate files, content bake outputs or the delivery
