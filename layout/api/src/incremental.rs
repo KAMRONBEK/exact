@@ -1202,7 +1202,7 @@ impl LayoutJob {
                         }
                         _ => panic!("solver answered a different question"),
                     }
-                    if !w.stack.is_empty() {
+                    if w.record_observations && !w.stack.is_empty() {
                         self.record_observation(
                             frame.caller,
                             frame.node,

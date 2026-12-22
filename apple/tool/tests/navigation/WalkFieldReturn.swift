@@ -341,6 +341,22 @@ extension FrameObserver {
     _ h: SessionView, _ window: UIWindow, _ steps: [[String: String]],
     into reading: inout [String: Any]
   ) throws {
+    if steps.first?["check-controllers"] != nil,
+      let page = h.navigation.values.first?.topViewController
+    {
+      let parents = Array(sequence(first: page, next: { $0.parent }))
+      func controller(_ target: UIViewController?) -> [String: Any]? {
+        guard let target, let index = parents.firstIndex(where: { $0 === target }),
+          let edges = target.viewIfLoaded?.safeAreaInsets
+        else { return nil }
+        return [
+          "entry": index + 1,
+          "insets": [edges.top, edges.right, edges.bottom, edges.left],
+        ]
+      }
+      reading["navigation"] = controller(page.navigationController)
+      reading["tab"] = controller(page.tabBarController)
+    }
     if steps.first?["check-sheet-access"] != nil {
       let sheet = window.rootViewController?.presentedViewController as? UINavigationController
       reading["pageRegions"] = regionActivity(

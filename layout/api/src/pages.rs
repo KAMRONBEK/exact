@@ -174,16 +174,50 @@ impl<V> Pages<V> {
         self.index.place(slot)
     }
 
+    #[cold]
+    #[inline(never)]
+    fn get_overflow(&self, slot: u128) -> Option<&V> {
+        let (i, at) = self.locate(slot)?;
+        self.page(i).slots.get(at)?.as_ref()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn get_mut_overflow(&mut self, slot: u128) -> Option<&mut V> {
+        let (i, at) = self.locate(slot)?;
+        self.page_mut(i).slots.get_mut(at)?.as_mut()
+    }
+
     #[inline(always)]
     pub fn get(&self, key: &impl PageKey) -> Option<&V> {
-        let (i, at) = self.locate(key.slot())?;
-        self.page(i).slots.get(at)?.as_ref()
+        let slot = key.slot();
+        if let Some((pnum, at, tag)) = split_primary(slot) {
+            if tag == 0 || self.overflow == 0 {
+                let i = self.primary_index(pnum)?;
+                let page = self.page(i);
+                if (tag == 0 && page.tags.is_empty()) || page.tag_at(at) == tag {
+                    return page.slots.get(at)?.as_ref();
+                }
+                return None;
+            }
+        }
+        self.get_overflow(slot)
     }
 
     #[inline(always)]
     pub fn get_mut(&mut self, key: &impl PageKey) -> Option<&mut V> {
-        let (i, at) = self.locate(key.slot())?;
-        self.page_mut(i).slots.get_mut(at)?.as_mut()
+        let slot = key.slot();
+        if let Some((pnum, at, tag)) = split_primary(slot) {
+            if tag == 0 || self.overflow == 0 {
+                let i = self.primary_index(pnum)?;
+                let page = self.page_mut(i);
+                if (tag == 0 && page.tags.is_empty()) || page.tag_at(at) == tag {
+                    return page.slots.get_mut(at)?.as_mut();
+                }
+                return None;
+            }
+        }
+        self.get_mut_overflow(slot)
     }
 
     /// `get` as one body for each table and key: for a caller off a solver's path, which
@@ -288,11 +322,20 @@ impl<V> Pages<V> {
     /// the destination slot to avoid intermediate stack copies of large fragments.
     #[inline]
     pub(crate) fn insert_fresh_with(&mut self, key: impl PageKey, make: impl FnOnce() -> V) {
+        self.insert_fresh_cap(key, 0, make);
+    }
+    #[inline]
+    pub(crate) fn insert_fresh_cap(
+        &mut self,
+        key: impl PageKey,
+        page0_cap: usize,
+        make: impl FnOnce() -> V,
+    ) {
         let slot = key.slot();
         if let Some((pnum, at, tag)) = split_primary(slot) {
-            let i = self
-                .primary_index(pnum)
-                .unwrap_or_else(|| self.push_page(pnum));
+            let i = self.primary_index(pnum).unwrap_or_else(|| {
+                self.push_page_with_cap(pnum, if pnum == 0 { page0_cap } else { 0 })
+            });
             let page = &mut self.chunks[i / PAGES_PER_CHUNK][i % PAGES_PER_CHUNK];
             if at == page.slots.len() {
                 page.slots.push(Some(make()));
@@ -613,7 +656,22 @@ impl NodeMarks {
 }
 
 impl<V> Pages<V> {
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn reserve_page0(&mut self, cap: usize) {
+        if let Some(i) = self.primary_index(0) {
+            let slots = &mut self.chunks[i / PAGES_PER_CHUNK][i % PAGES_PER_CHUNK].slots;
+            if cap > slots.capacity() {
+                slots.reserve(cap - slots.len());
+            }
+        }
+    }
+
     fn push_page(&mut self, number: u128) -> usize {
+        self.push_page_with_cap(number, 0)
+    }
+
+    fn push_page_with_cap(&mut self, number: u128, min_cap: usize) -> usize {
         let index = self.pages;
         if self.chunks.len() == index / PAGES_PER_CHUNK {
             let cap = if index == 0 { 4 } else { PAGES_PER_CHUNK };
@@ -626,6 +684,8 @@ impl<V> Pages<V> {
             .is_some_and(|prev| prev.number.checked_add(1) == Some(number) && prev.live >= 64)
         {
             Vec::with_capacity(PAGES_PER_CHUNK)
+        } else if min_cap > 0 {
+            Vec::with_capacity(min_cap)
         } else {
             Vec::new()
         };

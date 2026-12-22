@@ -639,8 +639,9 @@ impl<T: LayoutTree> LayoutJob<T> {
                 .find(|(n, _)| *n == q.node)
                 .map(|(_, id)| *id)
         };
-        let allow_cold =
-            (!work.record_observations || record_tx_cold) && !work.cold_declined.contains(&q.node);
+        let allow_cold = (!work.record_observations || record_tx_cold)
+            && (matches!(q.kind, QuestionKind::Intrinsic(_))
+                || !work.cold_declined.contains(&q.node));
         let ctx = StepContext {
             prior: None,
             tree: &self.tree,

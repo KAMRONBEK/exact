@@ -425,6 +425,20 @@ impl<T: Copy + Default, const N: usize> Default for SmallBuf<T, N> {
 }
 
 impl<T: Copy, const N: usize> SmallBuf<T, N> {
+    pub fn with_capacity(cap: usize) -> Self
+    where
+        T: Default,
+    {
+        if cap <= N {
+            Self::Inline {
+                data: [T::default(); N],
+                len: 0,
+            }
+        } else {
+            Self::Heap(Vec::with_capacity(cap))
+        }
+    }
+
     pub fn from_elem(elem: T, len: usize) -> Self {
         if len <= N {
             Self::Inline {

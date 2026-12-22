@@ -267,3 +267,332 @@ impl Intrinsic {
         FrameStep::Finish(FrameAnswer::Intrinsic(out))
     }
 }
+
+#[inline]
+fn all_zero(edges: &[LengthValue; 4]) -> bool {
+    edges[0].is_zero_px() && edges[1].is_zero_px() && edges[2].is_zero_px() && edges[3].is_zero_px()
+}
+
+#[inline]
+fn resolve_x(
+    v: LengthValue,
+    basis: Option<U>,
+    box_sizing: BoxSizing,
+    edges: U,
+    calc: &CalcTable,
+) -> Option<Option<U>> {
+    if v == LengthValue::Auto {
+        return Some(None);
+    }
+    if matches!(v, LengthValue::Keyword(_)) {
+        return None;
+    }
+    let resolved = resolve_length(v, basis, calc).ok()?;
+    Some(resolved.map(|n| box_sizing.border_size(n.max(ZERO), edges).max(edges)))
+}
+
+/// Synchronous stack-local fast path for `QuestionKind::Intrinsic` on unrecorded flex
+/// subtrees, avoiding `FlexFrame` + `Box<Intrinsic>` heap allocations and `ask` round-trips.
+#[inline(never)]
+pub(crate) fn try_answer_simple_intrinsic(
+    node: NodeKey,
+    input: &IntrinsicInput,
+    ctx: &StepContext<'_>,
+    cold: &mut ColdContext<'_>,
+    budget: &mut Budget,
+) -> Option<MinMaxSizes> {
+    if input.writing != Writing::default()
+        || input.orthogonal_flow
+        || input.stretch_fit != [None; 2]
+        || (input.definite_block.is_some() && ctx.tree.hints(node).intrinsic_depends_on_block != 0)
+    {
+        return None;
+    }
+    let mut state = (budget.remaining, false);
+    let sizes = simple_flex_intrinsic(
+        ctx.tree,
+        node,
+        input.env,
+        input.percent_basis[0],
+        input.ignore_inline_bounds,
+        input.max_content_only,
+        cold.has_builtin_leaf(),
+        cold.leaf_memos,
+        Some(&mut state),
+        48,
+    );
+    if state.1 {
+        cold.mark_transient_decline();
+    }
+    let sizes = sizes?;
+    budget.charge(budget.remaining - state.0);
+    Some(sizes)
+}
+
+/// Pure read-only `max-content` border-box width probe for a simple flex/leaf/empty subtree
+/// (zero fragment allocations, zero arena writes).
+pub(crate) fn simple_max_content_width(
+    tree: &dyn LayoutTree,
+    node: NodeKey,
+    env: EnvRevision,
+    leaf_memos: &mut Pages<LeafMemo>,
+    depth: u8,
+) -> Option<U> {
+    let info = tree.node_info(node);
+    let s = info.style;
+    let calc = tree.calc_table();
+    let pad = if all_zero(&s.padding) {
+        [ZERO; 4]
+    } else {
+        resolve_nonneg_edges(&s.padding, None, calc).ok()?
+    };
+    let edges = pad[3] + pad[1] + s.border.left + s.border.right;
+    let min_x = resolve_x(s.min_size[0], None, s.box_sizing, edges, calc)?.unwrap_or(edges);
+    let max_x = resolve_x(s.max_size[0], None, s.box_sizing, edges, calc)?;
+    let clamp = |v: U| v.min(max_x.unwrap_or(U::MAX)).max(min_x);
+    if let Some(fixed) = resolve_x(s.size[0], None, s.box_sizing, edges, calc)? {
+        return Some(clamp(fixed));
+    }
+    if info.children.is_empty() {
+        if info.has_leaf {
+            let src = tree.leaf_source(node).flatten()?;
+            let (_, max_w, _, _) = measure_leaf_natural(tree, node, src.as_ref(), env, leaf_memos)
+                .ok()
+                .flatten()?;
+            return Some(clamp(max_w + edges));
+        }
+        return Some(clamp(edges));
+    }
+    if depth == 0 || s.display != Display::Flex {
+        return None;
+    }
+    Some(
+        simple_flex_intrinsic(
+            tree, node, env, None, false, true, true, leaf_memos, None, depth,
+        )?
+        .max_content,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn simple_flex_intrinsic(
+    tree: &dyn LayoutTree,
+    node: NodeKey,
+    env: EnvRevision,
+    percent_basis_x: Option<U>,
+    ignore_inline_bounds: bool,
+    max_content_only: bool,
+    allow_leaf: bool,
+    leaf_memos: &mut Pages<LeafMemo>,
+    mut budget: Option<&mut (u32, bool)>,
+    depth: u8,
+) -> Option<MinMaxSizes> {
+    let info = tree.node_info(node);
+    let s = info.style;
+    let is_row = matches!(
+        s.flex_direction,
+        FlexDirection::Row | FlexDirection::RowReverse
+    );
+    if s.display != Display::Flex
+        || s.writing != Writing::default()
+        || (s.flex_wrap != FlexWrap::Nowrap && !is_row)
+        || s.aspect_ratio.is_some()
+        || s.block.is_some()
+        || s.uses_intrinsic_keyword(0)
+        || s.has_intrinsic_bounds(0)
+        || s.flex_item_keywords != FlexItemKeywords::default()
+        || s.gutter_extent(0) != ZERO
+        || info.has_text
+        || info.has_leaf
+        || info.deps.nan_lengths != 0
+    {
+        return None;
+    }
+    let kids = info.children;
+    let probe_only = budget.is_none();
+    if let Some((rem, transient)) = budget.as_deref_mut() {
+        if *rem < (kids.len() as u32).saturating_mul(3).saturating_add(4) {
+            *transient = true;
+            return None;
+        }
+    }
+    let calc = tree.calc_table();
+    let pad = if all_zero(&s.padding) {
+        [ZERO; 4]
+    } else {
+        resolve_nonneg_edges(&s.padding, percent_basis_x, calc).ok()?
+    };
+    let edges = pad[3] + pad[1] + s.border.left + s.border.right;
+    let min_x = if ignore_inline_bounds || s.min_size[0].is_zero_px() {
+        edges
+    } else {
+        resolve_x(s.min_size[0], percent_basis_x, s.box_sizing, edges, calc)?.unwrap_or(edges)
+    };
+    let max_x = if ignore_inline_bounds {
+        None
+    } else {
+        resolve_x(s.max_size[0], percent_basis_x, s.box_sizing, edges, calc)?
+    };
+    let gap = if is_row && !s.gap[0].is_zero_px() {
+        resolve_length(s.gap[0], None, calc)
+            .ok()?
+            .unwrap_or(ZERO)
+            .max(ZERO)
+    } else {
+        ZERO
+    };
+    let sum_min = is_row && s.flex_wrap == FlexWrap::Nowrap;
+    let mut sums = [0i64; 2];
+    let mut count = 0usize;
+
+    for &ch in kids {
+        let cinfo = tree.node_info(ch);
+        let cs = cinfo.style;
+        if cs.display == Display::None || !in_flow(cs) {
+            continue;
+        }
+        if !matches!(cs.display, Display::Flex | Display::Block | Display::Inline)
+            || cs.writing != Writing::default()
+            || cs.aspect_ratio.is_some()
+            || cs.block.is_some()
+            || cs.uses_intrinsic_keyword(0)
+            || cs.has_intrinsic_bounds(0)
+            || cs.flex_item_keywords != FlexItemKeywords::default()
+            || cs.leaf_sizing.is_replaced()
+            || cs.gutter_extent(0) != ZERO
+            || cinfo.has_text
+            || cinfo.deps.nan_lengths != 0
+            || (probe_only && is_row && cs.flex_basis != LengthValue::Auto)
+        {
+            return None;
+        }
+        let cpad = if all_zero(&cs.padding) {
+            [ZERO; 4]
+        } else {
+            resolve_nonneg_edges(&cs.padding, None, calc).ok()?
+        };
+        let cedges = cpad[3] + cpad[1] + cs.border.left + cs.border.right;
+        let cm_x = if all_zero(&cs.margin) {
+            0
+        } else {
+            let cm = resolve_lengths(cs.margin, [None; 4], calc).ok()?;
+            i64::from(cm[3].unwrap_or(ZERO).raw()) + i64::from(cm[1].unwrap_or(ZERO).raw())
+        };
+        let cmin = if cs.min_size[0].is_zero_px() {
+            cedges
+        } else {
+            resolve_x(cs.min_size[0], None, cs.box_sizing, cedges, calc)?.unwrap_or(cedges)
+        };
+        let cmax = resolve_x(cs.max_size[0], None, cs.box_sizing, cedges, calc)?;
+        let csize = resolve_x(cs.size[0], None, cs.box_sizing, cedges, calc)?;
+        let cbasis = if is_row {
+            resolve_x(cs.flex_basis, None, cs.box_sizing, cedges, calc)?
+        } else {
+            None
+        };
+        let auto_min = is_row && cs.automatic_content_minimum(0);
+        let can_skip = csize.is_some()
+            && !cinfo.has_leaf
+            && cinfo.hints.intrinsic_depends_on_block == 0
+            && (!is_row || !auto_min);
+        let clamp_c = |v: U| v.min(cmax.unwrap_or(U::MAX)).max(cmin);
+
+        let child_sizes = if can_skip {
+            MinMaxSizes::default()
+        } else if cinfo.children.is_empty() {
+            if cinfo.has_leaf {
+                if !allow_leaf
+                    || tree.text_style(ch).properties.is_some()
+                    || !crate::item::reusable_leaf(tree, ch, cs)
+                {
+                    return None;
+                }
+                let src = tree.leaf_source(ch).flatten()?;
+                let known_x = csize.filter(|_| !(is_row && auto_min)).map(clamp_c);
+                if let Some(kw) = known_x {
+                    MinMaxSizes::fixed(kw)
+                } else if max_content_only && (!is_row || cbasis.is_none()) {
+                    let (_, mw, _, _) =
+                        measure_leaf_natural(tree, ch, src.as_ref(), env, leaf_memos).ok()??;
+                    MinMaxSizes {
+                        min_content: cmin,
+                        max_content: clamp_c(mw + cedges),
+                    }
+                } else {
+                    let (mn, mw, _, _) =
+                        measure_leaf_cached(tree, ch, src.as_ref(), env, [None, None], leaf_memos)?;
+                    MinMaxSizes {
+                        min_content: clamp_c(mn + cedges),
+                        max_content: clamp_c(mw + cedges),
+                    }
+                }
+            } else {
+                MinMaxSizes::fixed(clamp_c(cedges))
+            }
+        } else if cs.display == Display::Flex && depth > 0 {
+            let child_max_only = max_content_only && (!is_row || cbasis.is_none());
+            simple_flex_intrinsic(
+                tree,
+                ch,
+                env,
+                None,
+                false,
+                child_max_only,
+                allow_leaf,
+                leaf_memos,
+                budget.as_deref_mut(),
+                depth - 1,
+            )?
+        } else {
+            return None;
+        };
+
+        let auto_floor = if auto_min {
+            child_sizes
+                .min_content
+                .min(csize.unwrap_or(U::MAX))
+                .min(cmax.unwrap_or(U::MAX))
+                .max(cedges)
+        } else {
+            cmin
+        };
+        let item_gap = if count == 0 { 0 } else { i64::from(gap.raw()) };
+        for (i, contrib) in [child_sizes.min_content, child_sizes.max_content]
+            .into_iter()
+            .enumerate()
+        {
+            let mut value = csize.unwrap_or(contrib);
+            let sum = is_row && (i == 1 || sum_min);
+            if let Some(base) = cbasis {
+                if cs.flex_grow == 0. && sum {
+                    value = value.min(base);
+                }
+                if cs.flex_shrink == 0. {
+                    value = value.max(base);
+                }
+            }
+            let mut border = clamp_c(value);
+            if is_row {
+                border = border.max(auto_floor);
+            }
+            let outer = i64::from(border.raw()) + cm_x;
+            sums[i] = if sum {
+                sums[i] + outer + item_gap
+            } else {
+                sums[i].max(outer)
+            };
+        }
+        count += 1;
+    }
+
+    if let Some((rem, _)) = budget {
+        *rem = rem.saturating_sub((count as u32).saturating_mul(2).saturating_add(2));
+    }
+    let min = LayoutSum::from_raw(sums[0]).saturate_to_unit().max(ZERO) + edges;
+    let max = (LayoutSum::from_raw(sums[1]).saturate_to_unit().max(ZERO) + edges).max(min);
+    let clamp = |v: U| v.min(max_x.unwrap_or(U::MAX)).max(min_x);
+    Some(MinMaxSizes {
+        min_content: clamp(min),
+        max_content: clamp(max),
+    })
+}

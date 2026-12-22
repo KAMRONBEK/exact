@@ -155,3 +155,16 @@ fn seeded_mixed_selection_respects_each_run_and_its_neighbors() {
     assert_eq!(field.selected_bytes(span(3, 1)), None);
     assert_eq!(field.selected_bytes(span(1, 4)), None);
 }
+
+#[test]
+fn seeded_links_support_assistive_activation() {
+    let link = pressable(exact_scene::Role::Link, "Read article");
+    assert_eq!(link.role(), Role::Link);
+    assert_eq!(
+        pressable(exact_scene::Role::Button, "Open").role(),
+        Role::Button
+    );
+    assert_eq!(link.label(), Some("Read article"));
+    assert!(link.supports_action(Request::Focus));
+    assert!(link.supports_action(Request::Click));
+}

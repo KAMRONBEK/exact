@@ -35,6 +35,24 @@ pub(super) fn font() -> text::Font {
     }
 }
 
+// A direct window has no GTK main loop. Serialize desktop requests off
+// the application worker and start the pool only on the first activation.
+fn web_links() -> impl Fn(String) + Send {
+    use gtk4::gio::{AppInfo, AppLaunchContext};
+    let pool = std::cell::LazyCell::new(|| glib::ThreadPool::shared(Some(1)));
+    move |url| {
+        let open = move || {
+            if let Err(error) = AppInfo::launch_default_for_uri(&url, AppLaunchContext::NONE) {
+                eprintln!("Could not open link: {error}");
+            }
+        };
+        let queue = pool.as_ref().map_err(Clone::clone);
+        if let Err(error) = queue.and_then(|p| p.push(open)) {
+            eprintln!("Could not open link: {error}");
+        }
+    }
+}
+
 pub(super) fn run(
     display: display::Display,
     name: &str,
@@ -50,6 +68,7 @@ pub(super) fn run(
     let (frames, pages) = unbounded();
     let channels = worker::Channels {
         opening: options.first.as_mut().and_then(First::take_handoff),
+        open_web: Box::new(web_links()),
         scale: 1,
         drain_on_close: options.drain_on_close,
         system: Default::default(),

@@ -15,12 +15,12 @@ use patch::{
     flex_prev_keep_serial, record_flex_child_obs, resolve_flex_child_container, try_patch_prev_flex,
 };
 use support::{
-    all_zero_edges, block_has_only_abs_children, child_layout_space, fill_deferred_minimums,
-    fill_minimum, held_max_content_width, insert_childless, leaf_widths, measure_leaf_cross,
-    prebuilt_info, ratio_transfer, reads_incoming_percent, resolve_border_axis, resolve_line_flex,
-    root_container_is_simple, simple_max_content_width, validate_flex_children, ContainerMetrics,
-    OptU, PrebuiltGuard, SimpleItem, SimpleLine, SmallLines, ALLOW_BLOCK, ALLOW_GRID, ALLOW_LEAF,
-    MAX_INLINE_DEPTH, MAX_INLINE_ITEMS, MAX_VEC_INLINE_ITEMS,
+    all_zero_edges, block_has_only_abs_children, child_layout_space, cold_grid_max_content,
+    fill_deferred_minimums, fill_minimum, held_max_content_width, insert_childless, leaf_widths,
+    measure_leaf_cross, prebuilt_info, ratio_transfer, reads_incoming_percent, resolve_border_axis,
+    resolve_line_flex, root_container_is_simple, simple_max_content_width, validate_flex_children,
+    ContainerMetrics, OptU, PrebuiltGuard, SimpleItem, SimpleLine, SmallLines, ALLOW_BLOCK,
+    ALLOW_GRID, ALLOW_LEAF, MAX_INLINE_DEPTH, MAX_INLINE_ITEMS, MAX_VEC_INLINE_ITEMS,
 };
 
 #[inline(never)]
@@ -34,7 +34,17 @@ pub(crate) fn try_answer_simple_flex(
     if budget.flex_paths.is_some() {
         return None;
     }
-    if ctx.provisional.is_some() || !cold.has_builtin(Solver::Flex) || cold.is_declined(ctx.node) {
+    if ctx.provisional.is_some() || !cold.has_builtin(Solver::Flex) {
+        return None;
+    }
+    if let QuestionKind::Intrinsic(input) = kind {
+        if cold.recording_obs() {
+            return None;
+        }
+        return crate::intrinsic::try_answer_simple_intrinsic(ctx.node, input, ctx, cold, budget)
+            .map(|sizes| Ok(FrameAnswer::Intrinsic(sizes)));
+    }
+    if cold.is_declined(ctx.node) {
         return None;
     }
     let (QuestionKind::Layout(space) | QuestionKind::Measure(space)) = kind else {
@@ -626,10 +636,23 @@ fn solve_simple_flex_items(
                 it.set_needs_auto_min(false);
                 ZERO
             } else if a == 0 && cs.flex_grow > 0. && !automatic_min {
-                if cs.display != Display::Flex {
+                let max_w = if cs.display == Display::Flex {
+                    simple_max_content_width(tree, ch, space.env, cold.leaf_memos, depth)?
+                } else if cs.display == Display::Grid && !cold.recording_obs() {
+                    cold_grid_max_content(
+                        ctx,
+                        ch,
+                        cinfo.epoch,
+                        space.env,
+                        item_basis,
+                        provisional,
+                        cs.min_size[0] != LengthValue::Auto || cs.max_size[0] != LengthValue::Auto,
+                        cold,
+                        budget,
+                    )?
+                } else {
                     return None;
-                }
-                let max_w = simple_max_content_width(tree, ch, space.env, cold.leaf_memos, depth)?;
+                };
                 (max_w - edges[0]).max(ZERO)
             } else {
                 // A column item's content height is its flex base size; growing, or held at
@@ -652,13 +675,21 @@ fn solve_simple_flex_items(
                     && (max[0].is_some() || px_min || cdeps.percentage[0] != 0)
                     && cdeps.calc[0] == 0
                 {
-                    Some(simple_max_content_width(
-                        tree,
-                        ch,
-                        space.env,
-                        cold.leaf_memos,
-                        depth,
-                    )?)
+                    Some(if cs.display == Display::Grid && !cold.recording_obs() {
+                        cold_grid_max_content(
+                            ctx,
+                            ch,
+                            cinfo.epoch,
+                            space.env,
+                            item_basis,
+                            provisional,
+                            false,
+                            cold,
+                            budget,
+                        )?
+                    } else {
+                        simple_max_content_width(tree, ch, space.env, cold.leaf_memos, depth)?
+                    })
                 } else {
                     None
                 };

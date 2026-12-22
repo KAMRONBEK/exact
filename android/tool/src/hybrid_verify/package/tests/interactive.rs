@@ -1,18 +1,7 @@
 use super::*;
 use exact_plan::EventKind;
 
-const COUNTER: &str = r##"component Counter:
-  state count = 0
-  action increment:
-    count = count + 1
-  view:
-    column padding=32 gap=16 background-color="#ffffff":
-      button testId="add" press=increment width=220 height=72 background-color="#2040d0":
-        text "Add one" color="#ffffff" font-size=24
-      if count > 0:
-        text "Tapped" testId="status" color="#008000" font-size=24
-      text `Count: ${count}` testId="count" color="#101010" font-size=28
-"##;
+const COUNTER: &str = include_str!("../../../../../../toolchain/android/counter.contract");
 
 #[test]
 fn seeded_source_counter() {
@@ -94,4 +83,55 @@ fn seeded_conditional_inline_background() {
         let error = android::compile(app, None, true).unwrap_err();
         assert!(error.contains("inline text run"), "{error}");
     }
+}
+
+#[test]
+fn seeded_installed_counter_and_card_require_matching_recipes() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = dir.path();
+    let app = core.join("app");
+    let hello = core.join("examples/hello");
+    let image = app.join("assets/sample.png");
+    fs::create_dir_all(app.join("assets")).unwrap();
+    fs::write(&image, b"image").unwrap();
+    fs::create_dir_all(&hello).unwrap();
+    let store = |name: &str, plan: Plan| {
+        let path = core.join("android").join(name);
+        fs::create_dir_all(&path).unwrap();
+        let zip = crate::hybrid_fixture::build_zip(&[(HYBRID_PLAN, &plan.encode(), 0)], false);
+        fs::write(path.join("unsigned.apk"), zip).unwrap();
+    };
+    store("", hello_plan(&hello, r#"text "Hello world""#));
+    write_app(&app, CARD);
+    let source = app.join("app.contract");
+    let check = || android::check_installed(core, Some(&app));
+    let hosts = core.join("android");
+    let prepare = || android::prepare(&app, Some(&hosts), false, false);
+    let card = include_str!("../../../../../../toolchain/android/card.contract");
+    for (name, body, changed) in [
+        (
+            "counter",
+            COUNTER,
+            COUNTER.replace("count + 1", "count + 2"),
+        ),
+        ("card", card, card.replace("padding=8", "padding=9")),
+    ] {
+        fs::write(&source, body).unwrap();
+        assert!(check().is_err());
+        store(name, android::compile(&app, None, true).unwrap());
+        check().unwrap();
+        assert!(prepare().err().unwrap().contains("DEX"));
+        let dex = hosts.join(name).join("dex");
+        fs::create_dir(&dex).unwrap();
+        fs::write(dex.join("classes.dex"), b"dex").unwrap();
+        assert!(prepare().is_ok());
+        assert!(android::prepare(&app, Some(&hosts), true, true).is_err());
+        fs::write(&source, changed).unwrap();
+        assert!(check().unwrap_err().contains("Restage"));
+        assert!(prepare().err().unwrap().contains("Restage"));
+    }
+    write_app(&app, CARD);
+    check().unwrap();
+    fs::remove_file(image).unwrap();
+    assert!(check().unwrap_err().contains("sample.png"));
 }

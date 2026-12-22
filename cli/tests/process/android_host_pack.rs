@@ -4,6 +4,18 @@ use std::process::Command;
 #[test]
 #[ignore = "requires EXACT_ANDROID_INSTALLED_ORIGIN packed with Hello, Android SDK and JDK"]
 fn seeded_installed_android_build() {
+    installed_android(false);
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires EXACT_ANDROID_INSTALLED_ORIGIN packed with plain, Android SDK and JDK"]
+fn seeded_installed_android_plain() {
+    installed_android(true);
+}
+
+#[cfg(windows)]
+fn installed_android(plain: bool) {
     use std::{env, fs, path::PathBuf};
     let origin = PathBuf::from(env::var_os("EXACT_ANDROID_INSTALLED_ORIGIN").unwrap());
     let record: serde_json::Value =
@@ -61,6 +73,15 @@ fn seeded_installed_android_build() {
     .unwrap();
     assert_eq!(plan(), "blocked");
     build(false);
+    let counter = include_str!("../../../toolchain/android/counter.contract");
+    if plain {
+        fs::write(&source, counter.replace("Add one", "Increment")).unwrap();
+        assert_eq!(plan(), "prepared");
+        write_card(&app);
+        assert_eq!(plan(), "prepared");
+        fs::remove_file(app.join("assets/sample.png")).unwrap();
+        assert_eq!(plan(), "blocked");
+    }
     assert!(!part.exists());
     let apk = app.join(".exact/build/android/app.apk");
     assert!(!apk.exists());
@@ -86,7 +107,28 @@ fn seeded_installed_android_build() {
     assert!(explicit["result"]["blockers"]
         .to_string()
         .contains("Restage"));
-    fs::write(part.join("dex/classes.dex"), b"damaged").unwrap();
+    let bytes = if plain {
+        fs::write(&source, counter.replace("Add one", "Increment")).unwrap();
+        assert_eq!(plan(), "prepared");
+        build(true);
+        let counter_apk = fs::read(&apk).unwrap();
+        assert!(counter_apk.windows(9).any(|b| b == b"Increment"));
+        fs::write(&source, counter.replace("count + 1", "count + 2")).unwrap();
+        assert_eq!(plan(), "blocked");
+        build(false);
+        assert_eq!(fs::read(&apk).unwrap(), counter_apk);
+        write_card(&app);
+        assert_eq!(plan(), "prepared");
+        build(true);
+        let card = fs::read(&apk).unwrap();
+        let asset = b"assets/app_assets/sample.png";
+        assert!(card.windows(asset.len()).any(|b| b == asset));
+        fs::write(part.join("card/dex/classes.dex"), b"damaged").unwrap();
+        card
+    } else {
+        fs::write(part.join("dex/classes.dex"), b"damaged").unwrap();
+        bytes
+    };
     build(false);
     assert_eq!(fs::read(apk).unwrap(), bytes);
 }
@@ -397,12 +439,7 @@ fn windows_builds_card_without_a_pack() {
 }
 
 fn write_card(root: &std::path::Path) {
-    let card = r##"component Hello:
-  view:
-    column display="flex" padding=8:
-      text "Card" color="#123456"
-      image "assets/sample.png" width=96 height=48
-"##;
+    let card = include_str!("../../../toolchain/android/card.contract");
     std::fs::create_dir_all(root.join("assets")).unwrap();
     std::fs::write(
         root.join("assets/sample.png"),

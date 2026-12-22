@@ -1,6 +1,7 @@
 //! Keep a pointer preview local to the displayed range. Only release edits the form.
 use super::*;
 use crate::{frame::Rect, keys::Held, paint::slider_track};
+use crate::{host::SliderValue, paint::Control};
 use exact_core_engine::forms::{ControlEdit, FormState};
 use exact_scene::Kind;
 
@@ -24,22 +25,62 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
 where
     CoreEngine<D, E, R, S>: DataPath,
 {
-    fn range_bounds(&self, node: u32) -> Option<Rect> {
+    /// Read the applied form, including disabled controls. A drag preview stays local.
+    pub fn slider_value(&self, node: u32) -> Option<SliderValue> {
+        let item = self.snapshot.item(node)?;
+        if self.live_generation(node)? != item.node.generation
+            || Kind::of(item.node.kind) != Some(Kind::Range)
+        {
+            return None;
+        }
+        let FormState::Range {
+            value,
+            min,
+            max,
+            step,
+        } = self.engine.form_state(node)?
+        else {
+            return None;
+        };
+        let small_change = step.unwrap_or((max - min) / 100.);
+        Some(SliderValue {
+            value,
+            min,
+            max,
+            small_change,
+            large_change: small_change.max((max - min) / 10.),
+        })
+    }
+
+    /// Offer one absolute adjustment to a visible slider without moving focus.
+    /// Return whether the engine delivered an input or change handler.
+    pub fn set_slider_value(&mut self, node: u32, value: f64) -> Result<bool, String> {
+        if self.stale()
+            || self.awaiting_display
+            || self.unshown.is_some()
+            || self.pointer_pressed()
+            || self
+                .range_control(node)
+                .is_none_or(|c| c.rect.intersect(c.clip).is_empty())
+            || !self.slider_value(node).is_some_and(|v| v.accepts(value))
+        {
+            return Ok(false);
+        }
+        self.adjust(node, value)
+    }
+
+    fn range_control(&self, node: u32) -> Option<&Control> {
         let item = self.snapshot.item(node)?;
         if Kind::of(item.node.kind) != Some(Kind::Range) || !self.enabled(node) || self.inert(node)
         {
             return None;
         }
-        self.presented()?
-            .controls
-            .iter()
-            .find(|c| c.node == node)
-            .map(|c| c.rect)
+        self.presented()?.controls.iter().find(|c| c.node == node)
     }
 
     pub(super) fn begin_slider(&mut self, x: f32) {
         let Some(node) = self.pressed else { return };
-        let Some(bounds) = self.range_bounds(node) else {
+        let Some(bounds) = self.range_control(node).map(|c| c.rect) else {
             return;
         };
         self.slider = Some(Slider {
@@ -55,7 +96,9 @@ where
         let drag = self.slider?;
         (Some(drag.node) == self.pressed
             && self.snapshot.header.revision == drag.revision
-            && self.range_bounds(drag.node) == Some(drag.bounds))
+            && self
+                .range_control(drag.node)
+                .is_some_and(|c| c.rect == drag.bounds))
         .then_some((drag.node, drag.fraction))
     }
 
@@ -95,21 +138,20 @@ where
         }
         let Some(node) = self
             .live_focus()
-            .filter(|&n| self.range_bounds(n).is_some())
+            .filter(|&n| self.range_control(n).is_some())
         else {
             return Ok(false);
         };
-        let Some(FormState::Range {
+        let Some(SliderValue {
             value,
             min,
             max,
-            step,
-        }) = self.engine.form_state(node)
+            small_change: small,
+            large_change: large,
+        }) = self.slider_value(node)
         else {
             return Ok(false);
         };
-        let small = step.unwrap_or((max - min) / 100.);
-        let large = small.max((max - min) / 10.);
         let target = match key {
             "ArrowLeft" | "ArrowDown" => value - small,
             "ArrowRight" | "ArrowUp" => value + small,
@@ -127,14 +169,15 @@ where
         Ok(true)
     }
 
-    fn adjust(&mut self, node: u32, value: f64) -> Result<(), String> {
-        self.engine.edit_control(
+    fn adjust(&mut self, node: u32, value: f64) -> Result<bool, String> {
+        let delivered = self.engine.edit_control(
             node,
             ControlEdit::Adjust {
                 value,
                 commit: true,
             },
         )?;
-        self.settle()
+        self.settle()?;
+        Ok(delivered)
     }
 }

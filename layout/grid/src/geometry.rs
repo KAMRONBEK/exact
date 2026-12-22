@@ -773,25 +773,44 @@ impl ItemGeometry {
     }
 
     pub fn offset(&self, axis: usize, child_size: LayoutUnit) -> i64 {
-        let [before, after] = self.margin[axis];
-        let before_raw = i64::from(before.unwrap_or_default().raw());
-        let free = i64::from(self.size[axis].raw())
-            - i64::from(child_size.raw())
-            - before_raw
-            - i64::from(after.unwrap_or_default().raw());
-        let adjust = match (before, after) {
-            (None, None) => free.max(0) / 2,
-            (None, Some(_)) => free.max(0),
-            (Some(_), None) => 0,
-            (Some(_), Some(_)) if self.safe[axis] && free < 0 => 0,
-            (Some(_), Some(_)) => match self.align[axis] {
-                AlignSelf::End | AlignSelf::FlexEnd | AlignSelf::LastBaseline => free,
-                AlignSelf::Center => free / 2,
-                _ => 0,
-            },
-        };
-        self.origin[axis] + before_raw + adjust
+        axis_offset(
+            self.align[axis],
+            self.safe[axis],
+            self.margin[axis],
+            self.origin[axis],
+            self.size[axis],
+            child_size,
+        )
     }
+}
+
+#[inline]
+pub(crate) fn axis_offset(
+    align: AlignSelf,
+    safe: bool,
+    margin: [Option<LayoutUnit>; 2],
+    origin: i64,
+    area_size: LayoutUnit,
+    child_size: LayoutUnit,
+) -> i64 {
+    let [before, after] = margin;
+    let before_raw = i64::from(before.unwrap_or_default().raw());
+    let free = i64::from(area_size.raw())
+        - i64::from(child_size.raw())
+        - before_raw
+        - i64::from(after.unwrap_or_default().raw());
+    let adjust = match (before, after) {
+        (None, None) => free.max(0) / 2,
+        (None, Some(_)) => free.max(0),
+        (Some(_), None) => 0,
+        (Some(_), Some(_)) if safe && free < 0 => 0,
+        (Some(_), Some(_)) => match align {
+            AlignSelf::End | AlignSelf::FlexEnd | AlignSelf::LastBaseline => free,
+            AlignSelf::Center => free / 2,
+            _ => 0,
+        },
+    };
+    origin + before_raw + adjust
 }
 
 #[inline]

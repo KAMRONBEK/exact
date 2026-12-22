@@ -115,7 +115,7 @@ internal fun CanvasAccessibility.collectInline(
         if (node.clipEnabled && !rect.intersect(node.clipX, node.clipY, node.clipX + node.clipW, node.clipY + node.clipH)) {
             return@inlineFragments
         }
-        matrix.mapRect(rect)
+        if (ROUNDED_CLIPS) matrix.mapInlineFragment(rect, density) else matrix.mapRect(rect)
         val pixels = Rect(
             (rect.left * density).roundToInt(), (rect.top * density).roundToInt(),
             (rect.right * density).roundToInt(), (rect.bottom * density).roundToInt(),

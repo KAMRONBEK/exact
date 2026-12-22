@@ -1170,7 +1170,11 @@ pub(crate) fn natural_fragment_matches(
             target == frag.size.height && frag.proof != HeightProof::Unproved
         };
         fits && frag.out_of_flow.is_empty()
-            && (frag.scroll.is_none() || non_scrolling_overflow(style))
+            && (frag.scroll.is_none()
+                || style
+                    .overflow
+                    .iter()
+                    .all(|o| matches!(o, Overflow::Visible | Overflow::Clip | Overflow::Hidden)))
     })
 }
 

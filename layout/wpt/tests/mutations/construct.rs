@@ -1,4 +1,4 @@
-//! Expand a bounded set of detached subtrees before a single class check.
+//! Expand bounded DOM construction before a single class check.
 use super::{columns, css_name, skip_comments, Input, Rule, Selectors, MAX_ACTIONS};
 use scraper::{ElementRef, Html};
 use std::{collections::BTreeSet, fmt::Write, ops::Range};
@@ -152,29 +152,23 @@ pub(crate) fn expand(
     source: &str,
     html: &Html,
     rules: &[Rule],
-) -> Option<(Html, Selectors, Range<usize>)> {
+) -> Option<(Html, Selectors, Construction)> {
     let mut input = Input(source);
     let (wrapper, class, output) = match Input(source).word()? {
         "for" if rules.is_empty() => {
             let (class, output) = columns::parse(&mut input)?;
             (None, class, output)
         }
-        // Only the clones have classes. No rule can reach the authored
-        // wrapper, the harness log or a generated pseudo-element.
+        // Class selectors cannot reach the unstyled wrapper or the preceding log.
         "let" if rules.iter().all(Rule::scoped_to_classes) => {
-            let (id, class, output) = clones(&mut input)?;
+            let Some((id, class, output)) = clones(&mut input) else {
+                return copy_groups(Input(source), html, rules);
+            };
             (Some(id), class, output)
         }
         _ => return None,
     };
-    input.expect("checkLayout(")?;
-    let query = input.literal()?;
-    input.expect(")")?;
-    input.eat(";");
-    if !skip_comments(input.0).ok()?.is_empty() || query.strip_prefix('.')? != class {
-        return None;
-    }
-    let selectors = Selectors::stable_check(query)?;
+    let selectors = final_check(&mut input, class)?;
     let fragment = Html::parse_fragment(&output);
     if !fragment.errors.is_empty() {
         return None;
@@ -242,5 +236,240 @@ pub(crate) fn expand(
     let mut tree = html.clone();
     let root = tree.tree.extend_tree(fragment.tree).first_child()?.id();
     tree.tree.get_mut(parent)?.reparent_from_id_append(root);
-    Some((tree, selectors, start..start + len))
+    Some((
+        tree,
+        selectors,
+        Construction {
+            range: start..start + len,
+            template: String::new(),
+        },
+    ))
+}
+
+// Both groups get positional style rules. The reading starts with a
+// single template so the original script makes the copy and both writes.
+#[derive(Default)]
+pub struct Construction {
+    pub range: Range<usize>,
+    pub template: String,
+}
+
+fn final_check(input: &mut Input<'_>, class: &str) -> Option<Selectors> {
+    input.expect("checkLayout(")?;
+    let query = input.literal()?;
+    input.expect(")")?;
+    input.eat(";");
+    if !skip_comments(input.0).ok()?.is_empty() || query.strip_prefix('.')? != class {
+        return None;
+    }
+    Selectors::stable_check(query)
+}
+
+impl<'a> Input<'a> {
+    fn add_class(&mut self, group: &str) -> Option<&'a str> {
+        self.exact_word(group)?;
+        self.expect(".classList.add(")?;
+        let name = class(self.literal()?)?;
+        self.expect(");")?;
+        Some(name)
+    }
+
+    fn heights(&mut self, group: &str, bindings: &BTreeSet<&'a str>) -> Option<(&'a str, &'a str)> {
+        self.exact_word("for")?;
+        self.expect("(")?;
+        self.exact_word("let")?;
+        let item = self.name()?;
+        if bindings.contains(item) {
+            return None;
+        }
+        self.exact_word("of")?;
+        self.exact_word(group)?;
+        self.expect(".querySelectorAll(")?;
+        let target = class(self.literal()?.strip_prefix('.')?)?;
+        self.expect(")")?;
+        self.expect(")")?;
+        self.expect("{")?;
+        self.exact_word(item)?;
+        self.expect(".dataset.expectedHeight")?;
+        self.expect("=")?;
+        let height = self.literal()?;
+        self.expect(";")?;
+        self.expect("}")?;
+        (!height.is_empty() && height.len() <= 5 && height.bytes().all(|b| b.is_ascii_digit()))
+            .then_some((target, height))
+    }
+}
+
+fn group_size(
+    root: ElementRef<'_>,
+    selectors: &Selectors,
+    group: &str,
+    classes: [&str; 2],
+) -> Option<usize> {
+    // Charge the group query, clone, class additions, two lists, insertion
+    // and final check, plus every cloned node and each dataset write.
+    let mut cost = 8;
+    let mut elements = 0;
+    let mut targets = 0;
+    for node in root.descendants() {
+        cost += 1;
+        if cost > MAX_ACTIONS
+            || node
+                .value()
+                .as_text()
+                .is_some_and(|text| !text.chars().all(crate::css::space))
+        {
+            return None;
+        }
+        let Some(el) = ElementRef::wrap(node) else {
+            continue;
+        };
+        elements += 1;
+        if !matches!(el.value().name(), "div" | "span")
+            || el.value().attrs().any(|(key, value)| match key {
+                "class" => value.split_ascii_whitespace().any(|c| {
+                    class(c).is_none() || classes.contains(&c) || c == group && el.id() != root.id()
+                }),
+                "style" => value.contains('!'),
+                _ => true,
+            })
+        {
+            return None;
+        }
+        if selectors.matches(el) {
+            if el.value().name() != "div" || el.child_elements().next().is_some() {
+                return None;
+            }
+            targets += 1;
+        }
+    }
+    (targets > 0 && cost + 2 * targets <= MAX_ACTIONS).then_some(elements)
+}
+
+fn template<'a>(
+    html: &'a Html,
+    group: &str,
+    selectors: &Selectors,
+    classes: [&str; 2],
+) -> Option<(Range<usize>, ElementRef<'a>)> {
+    let mut found = None;
+    let mut body = None;
+    let mut log = false;
+    let mut elements = html
+        .root_element()
+        .descendants()
+        .filter_map(ElementRef::wrap)
+        .enumerate();
+    while let Some((at, el)) = elements.next() {
+        match el.value().name() {
+            "html" if el.value().attrs.is_empty() => (),
+            "body" if el.value().attrs.is_empty() => {
+                body = Some(el.id());
+                if el.children().any(|node| {
+                    node.value()
+                        .as_text()
+                        .is_some_and(|t| !t.chars().all(crate::css::space))
+                }) {
+                    return None;
+                }
+            }
+            "div" if el.parent()?.id() == body? && found.is_none() => {
+                if el.attr("class") == Some(group) {
+                    let len = group_size(el, selectors, group, classes)?;
+                    found = Some((at..at + 2 * len, el));
+                    for _ in 1..len {
+                        elements.next()?;
+                    }
+                } else if !log
+                    && el.attr("id") == Some("log")
+                    && el.value().attrs.len() == 1
+                    && !el.has_children()
+                {
+                    log = true;
+                } else {
+                    return None;
+                }
+            }
+            name if crate::document::metadata(name)
+                && el.attr("class").is_none()
+                && el.attr("id").is_none()
+                && el.attr("style").is_none() =>
+            {
+                ()
+            }
+            _ => return None,
+        }
+    }
+    found
+}
+
+fn copy_groups(
+    mut input: Input<'_>,
+    html: &Html,
+    rules: &[Rule],
+) -> Option<(Html, Selectors, Construction)> {
+    let mut bindings = BTreeSet::new();
+    let first = input.global_binding("let", &mut bindings)?;
+    input.expect("document.querySelector(")?;
+    let group = class(input.literal()?.strip_prefix('.')?)?;
+    input.expect(");")?;
+    let second = input.global_binding("let", &mut bindings)?;
+    input.exact_word(first)?;
+    input.expect(".cloneNode(true);")?;
+    let classes = [input.add_class(first)?, input.add_class(second)?];
+    let (target, original) = input.heights(first, &bindings)?;
+    let (other, copy) = input.heights(second, &bindings)?;
+    if other != target
+        || BTreeSet::from([group, target, classes[0], classes[1]]).len() != 4
+        || rules
+            .iter()
+            .any(|rule| rule.reads_id() || rule.reads_later_siblings())
+    {
+        return None;
+    }
+    input.exact_word(first)?;
+    input.expect(".after(")?;
+    input.exact_word(second)?;
+    input.expect(");")?;
+    let selectors = final_check(&mut input, target)?;
+    let (range, root) = template(html, group, &selectors, classes)?;
+    let template = crate::reading::group_template(root)?;
+
+    let mut tree = html.clone();
+    let clone = tree.tree.get_mut(root.id())?.clone_subtree().id();
+    tree.tree.get_mut(root.id())?.insert_id_after(clone);
+    for (id, added, value) in [(root.id(), classes[0], original), (clone, classes[1], copy)] {
+        let mut node = tree.tree.get_mut(id)?;
+        let scraper::Node::Element(element) = node.value() else {
+            return None;
+        };
+        // Changing a class also invalidates scraper's memoized class list.
+        let mut updated = scraper::node::Element::new(element.name.clone(), vec![]);
+        updated.attrs = std::mem::take(&mut element.attrs);
+        let (class_attribute, names) = updated
+            .attrs
+            .iter_mut()
+            .find(|(k, _)| k.local.as_str() == "class")?;
+        *names = format!("{group} {added}").into();
+        let mut height_attribute = class_attribute.clone();
+        height_attribute.local = "data-expected-height".into();
+        *element = updated;
+        let selected: Vec<_> = tree
+            .tree
+            .get(id)?
+            .descendants()
+            .filter_map(ElementRef::wrap)
+            .filter(|el| selectors.matches(*el))
+            .map(|el| el.id())
+            .collect();
+        for item in selected {
+            let mut node = tree.tree.get_mut(item)?;
+            let scraper::Node::Element(target) = node.value() else {
+                return None;
+            };
+            target.attrs.push((height_attribute.clone(), value.into()));
+            target.attrs.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        }
+    }
+    Some((tree, selectors, Construction { range, template }))
 }

@@ -1110,8 +1110,9 @@ impl GridFrame {
             return false;
         };
         let writing = self.geometry.as_ref().unwrap().writing;
-        ctx.arena
-            .with(saved.id, |f| logical_size(writing, f.size)[1] == target_h)
+        ctx.arena.with(saved.id, |f| {
+            logical_size(writing, f.size)[1] == target_h && f.out_of_flow.is_empty()
+        })
     }
 
     fn logical_size(&self) -> [LayoutUnit; 2] {

@@ -24,33 +24,46 @@ class PackHost(unittest.TestCase):
         import zipfile
 
         def build(args, *, cwd, env, **kwargs):
-            self.assertEqual(cwd, core / "examples/hello")
+            self.assertEqual(cwd, Path(args[-1]).parent / "core/examples" / cwd.name)
             self.assertNotIn("EXACT_TOOLCHAIN_ROOT", env)
             export = Path(env["EXACT_ANDROID_EXPORT"])
             export.mkdir()
-            (export / "libexact_android.so").write_bytes(b"host")
+            (export / "libexact_android.so").write_bytes(cwd.name.encode())
             out = Path(args[-1])
             out.mkdir()
             with zipfile.ZipFile(out / "app.apk", "w") as apk:
-                apk.writestr("assets/app.plan", b"plan")
+                apk.writestr("assets/app.plan", cwd.name.encode())
                 apk.writestr("classes.dex", b"code")
                 apk.writestr("classes2.dex", b"more")
 
         with tempfile.TemporaryDirectory() as tmp, patch.object(pack.subprocess, "run", build):
             core = Path(tmp) / "core"
             part = Path(tmp) / "android-builder"
-            core.mkdir()
+            hello = core / "examples/hello"
+            hello.mkdir(parents=True)
+            (hello / "app.json").write_text("{}")
             with self.assertRaisesRegex(SystemExit, "toolchain.android-kit"):
                 pack.stage_windows_android(core, part, "exact.exe", "other")
             pack.stage_windows_android(core, part, "exact.exe", "hello")
-            self.assertEqual((part / "unstripped/libexact_android.so").read_bytes(), b"host")
+            self.assertEqual((part / "unstripped/libexact_android.so").read_bytes(), b"hello")
             self.assertEqual((part / "dex/classes.dex").read_bytes(), b"code")
             self.assertEqual((part / "dex/classes2.dex").read_bytes(), b"more")
             recipe = core / "android/unsigned.apk"
             self.assertEqual(recipe.read_bytes(), (part / "unsigned.apk").read_bytes())
             with zipfile.ZipFile(recipe) as apk:
                 self.assertEqual(apk.namelist(), ["assets/app.plan"])
-                self.assertEqual(apk.read("assets/app.plan"), b"plan")
+                self.assertEqual(apk.read("assets/app.plan"), b"hello")
+            self.assertFalse((part / "counter").exists())
+            other = Path(tmp) / "plain"
+            shutil.copytree(core / "examples", other / "core/examples")
+            pack.stage_windows_android(other / "core", other / "part", "exact.exe", "plain")
+            for name in ("counter", "card"):
+                host = other / "part" / name
+                self.assertEqual((host / "unstripped/libexact_android.so").read_bytes(), name.encode())
+                recipe = other / "core/android" / name / "unsigned.apk"
+                self.assertEqual(recipe.read_bytes(), (host / "unsigned.apk").read_bytes())
+                with zipfile.ZipFile(recipe) as apk:
+                    self.assertEqual(apk.read("assets/app.plan"), name.encode())
 
     def test_module_guide_examples_ship_with_the_core(self):
         with tempfile.TemporaryDirectory() as tmp:

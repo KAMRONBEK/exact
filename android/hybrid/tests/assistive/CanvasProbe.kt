@@ -24,6 +24,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import exact.android.images.ImageStore
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
@@ -297,7 +298,15 @@ private fun checkBoxClips(context: Context) {
             bgColor = Color.BLUE
         }
     }
-    box(1, 0f)
+    box(1, 0f).children = intArrayOf(2, 18)
+    scene.nodes[18] = SceneNode(18).apply {
+        kind = KIND_BUTTON
+        parentId = 1
+        flags = FLAG_PRESSABLE
+        width = 8f
+        height = 8f
+        bgColor = Color.RED
+    }
     box(3, 64f).clipEnabled = false
     box(5, 128f).apply {
         radiusTL = Float.MAX_VALUE
@@ -338,19 +347,35 @@ private fun checkBoxClips(context: Context) {
         borderColorRight = Color.RED
         clipW = width - borderRight
     }
-    val view = ExactCanvasView(
+    for (id in listOf(2, 4, 6, 11, 13, 15)) scene.nodes.getValue(id).flags = FLAG_PRESSABLE
+    fun canvas(scene: SceneState) = ExactCanvasView(
         context, scene, TextMeasurer(density),
         ImageStore(context, context.assets, HttpTransport({ error("no requests") }, false), { it }, {}),
         ExactVectorRenderer(context.assets), ExactThemeState(),
         onPress = { _, _, _ -> }, onScrollReport = { _, _ -> },
         onGestureCommit = { _, _, _, _, _ -> }, onLocalScroll = {},
     )
+    val view = canvas(scene)
     val pixels = Bitmap.createBitmap(px(384), px(64), Bitmap.Config.ARGB_8888)
     view.layout(0, 0, pixels.width, pixels.height)
     view.draw(Canvas(pixels))
-    fun expect(x: Int, y: Int, color: Int) {
+    val ax = view.accessibilityNodeProvider as CanvasAccessibility
+    check(ax.createAccessibilityNodeInfo(18) == null) { "Clipped button in the accessibility tree" }
+    check(!ax.performAction(18, AccessibilityNodeInfo.ACTION_CLICK, null))
+    check(ax.performAction(2, AccessibilityNodeInfo.ACTION_CLICK, null))
+    fun expectPixel(x: Int, y: Int, color: Int) {
         val actual = pixels.getPixel(px(x), px(y))
         check(actual == color) { "At ($x, $y) expected $color, got $actual" }
+    }
+    fun expect(x: Int, y: Int, color: Int) {
+        expectPixel(x, y, color)
+        val button = if (color == Color.BLUE) scene.roots[x / 64] + 1 else 0
+        val hit = hitTestScene(scene, 0, { null }, x.toFloat(), y.toFloat())
+        check(hit.pressableId == button) { "At ($x, $y) hit ${hit.pressableId}, expected $button" }
+        val explored = ax.getVirtualViewAt(x * density, y * density)
+        check(explored == button || button == 0 && scene.nodes[explored]?.isPressable != true) {
+            "At ($x, $y) explored $explored, expected button $button"
+        }
     }
     expect(32, 32, Color.BLUE)
     expect(96, 32, Color.BLUE)
@@ -391,6 +416,67 @@ private fun checkBoxClips(context: Context) {
     expect(128 + 22, 16, Color.BLUE)
     expect(128 + 32, 56, Color.TRANSPARENT)
 
+    val changing = SceneState().apply {
+        roots = intArrayOf(1)
+        nodes[1] = SceneNode(1).apply {
+            width = 100f
+            height = 100f
+            clipEnabled = true
+            clipW = width
+            clipH = height
+            children = intArrayOf(2)
+        }
+        nodes[2] = SceneNode(2).apply {
+            parentId = 1
+            kind = KIND_TEXT
+            // The paragraph paints the inline button before clipping its children.
+            width = 100f
+            height = 100f
+            clipEnabled = true
+            clipW = width
+            clipH = height
+            radiusTL = 50f
+            fontSize = 9f
+            children = intArrayOf(3)
+        }
+        nodes[3] = SceneNode(3).apply {
+            parentId = 2
+            kind = KIND_TEXT
+            role = ROLE_BUTTON
+            flags = FLAG_PRESSABLE
+            text = "X"
+            fontSize = 9f
+        }
+    }
+    val changingView = canvas(changing)
+    changingView.layout(0, 0, px(100), px(100))
+    val changingAx = changingView.accessibilityNodeProvider as CanvasAccessibility
+    fun expectInline(visible: Boolean) {
+        check(changingAx.createAccessibilityNodeInfo(2) != null)
+        check((changingAx.createAccessibilityNodeInfo(3) != null) == visible)
+        check((changingAx.getVirtualViewAt(3f * density, 5f * density) == 3) == visible)
+        check((hitTestScene(changing, 0, { null }, 3f, 5f).pressableId == 3) == visible)
+        check(changingAx.performAction(3, AccessibilityNodeInfo.ACTION_CLICK, null) == visible)
+    }
+    expectInline(true)
+    // A paint delta can reveal or hide a button without changing either box.
+    for (radius in listOf(50f, 0f)) {
+        val delta = ByteBuffer.allocate(160).order(ByteOrder.LITTLE_ENDIAN)
+        delta.putLong(changing.revision + 1).putInt(changing.generation).put(0)
+        delta.putInt(changing.roots.size)
+        for (id in changing.roots) delta.putInt(id)
+        delta.putInt(0).putInt(0).putInt(1)
+        delta.putInt(1).put(MASK_PAINT.toByte())
+        repeat(9) { delta.putInt(0) }
+        repeat(4) { delta.putFloat(radius) }
+        repeat(4) { delta.putInt(0) }
+        changing.enableAccessibilityTracking()
+        changing.applyDelta(delta.array().copyOf(delta.position()))
+        check(changing.axTopologyChanged)
+        changingView.onSceneUpdated()
+        expectInline(radius == 0f)
+    }
+
     // The row fits the port but the item overflows it by more than the culling margin.
     scene.roots = intArrayOf(7)
     scene.nodes[7] = SceneNode(7).apply {
@@ -411,7 +497,7 @@ private fun checkBoxClips(context: Context) {
     view.revealRows(reveal.apply { flip() }, finalBatch = true)
     pixels.eraseColor(Color.TRANSPARENT)
     view.draw(Canvas(pixels))
-    expect(32, 32, Color.BLUE)
+    expectPixel(32, 32, Color.BLUE)
     check(CanvasAccessibility.hitVirtualAt(scene, 32f, 32f, 64f, 64f) == 9)
 
     // The window can reuse its pixels after the page shrinks above the keyboard.
@@ -433,23 +519,23 @@ private fun checkBoxClips(context: Context) {
     scene.nodes[composer.id] = composer
     pixels.eraseColor(Color.TRANSPARENT)
     view.draw(Canvas(pixels))
-    expect(32, 40, Color.TRANSPARENT)
+    expectPixel(32, 40, Color.TRANSPARENT)
     page.height = 64f
     composer.y = 48f
     view.draw(Canvas(pixels))
-    expect(32, 56, Color.RED)
+    expectPixel(32, 56, Color.RED)
     page.height = 32f
     composer.y = 16f
     view.draw(Canvas(pixels))
-    expect(32, 24, Color.RED)
-    expect(32, 56, Color.WHITE)
+    expectPixel(32, 24, Color.RED)
+    expectPixel(32, 56, Color.WHITE)
 
     // A new page can reuse the same node ID without ever filling the canvas.
     page.mountedAt++
     pixels.eraseColor(Color.TRANSPARENT)
     view.draw(Canvas(pixels))
-    expect(32, 24, Color.RED)
-    expect(32, 56, Color.TRANSPARENT)
+    expectPixel(32, 24, Color.RED)
+    expectPixel(32, 56, Color.TRANSPARENT)
 }
 
 internal fun checkDefaultSheetDrag(context: Context) {

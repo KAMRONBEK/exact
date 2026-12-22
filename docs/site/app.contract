@@ -150,6 +150,16 @@ routes nav:
   docsReferenceCompilerDiagnosticsLowering "/docs/reference/compiler-diagnostics/lowering" render=build
   docsReferenceCompilerDiagnosticsImportsAndBlocks "/docs/reference/compiler-diagnostics/imports-and-blocks" render=build
   docsReferenceCompilerDiagnosticsFirstFrame "/docs/reference/compiler-diagnostics/first-frame" render=build
+  contractGrammar "/docs/reference/contract-grammar" render=build
+  docsReferenceContractGrammarLexicalRules "/docs/reference/contract-grammar/lexical-rules" render=build
+  docsReferenceContractGrammarDeclarations "/docs/reference/contract-grammar/declarations" render=build
+  docsReferenceContractGrammarComponentsAndActions "/docs/reference/contract-grammar/components-and-actions" render=build
+  docsReferenceContractGrammarViews "/docs/reference/contract-grammar/views" render=build
+  docsReferenceContractGrammarExpressionsAndTypes "/docs/reference/contract-grammar/expressions-and-types" render=build
+  docsReferenceContractGrammarSemanticRestrictions "/docs/reference/contract-grammar/semantic-restrictions" render=build
+  docsReferenceContractGrammarBuiltInTags "/docs/reference/contract-grammar/built-in-tags" render=build
+  docsReferenceContractGrammarEvents "/docs/reference/contract-grammar/events" render=build
+  docsReferenceContractGrammarHostCommands "/docs/reference/contract-grammar/host-commands" render=build
   contractFunctions "/docs/reference/contract-functions" render=build
   controls "/docs/reference/controls" render=build
   elements "/docs/reference/elements" render=build

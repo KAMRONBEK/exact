@@ -11,6 +11,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 internal fun testRoundedBoxClips() {
+    checkClippedTextButton()
     val primitives = CanvasPrimitives(
         1f, TextMeasurer(1f), ExactVectorRenderer(Resources.getSystem().assets), ExactThemeState(),
     )
@@ -54,6 +55,59 @@ internal fun testRoundedBoxClips() {
         requireHybridEquals(1000, canvas.borders, "draw count for right border $right")
         requireHybridEquals(0L, bytes, "bytes allocated by 1000 clips and borders with right width $right")
     }
+}
+
+private fun checkClippedTextButton() {
+    val scene = SceneState()
+    scene.roots = intArrayOf(1)
+    val port = SceneNode(1).apply {
+        flags = FLAG_SCROLLS
+        width = 100f
+        height = 100f
+        contentHeight = 160f
+        scrollY = 40f
+        clipEnabled = true
+        clipW = width
+        clipH = height
+        children = intArrayOf(2)
+    }
+    scene.nodes[1] = port
+    scene.nodes[2] = SceneNode(2).apply {
+        parentId = 1
+        y = 40f
+        width = 100f
+        height = 24f
+        children = intArrayOf(3)
+    }
+    scene.nodes[3] = SceneNode(3).apply {
+        kind = KIND_TEXT
+        parentId = 2
+        flags = FLAG_PRESSABLE
+        role = ROLE_BUTTON
+        text = "Go"
+        width = 24f
+        height = 24f
+    }
+    val transform = GestureController.TransformState().apply { tx = 10f }
+    val sample: (Int) -> GestureController.TransformState? = { if (it == 1) transform else null }
+    fun expect(x: Float, y: Float, visible: Boolean) {
+        val hit = hitTestScene(scene, 0, sample, x, y)
+        requireHybridEquals(visible, hit.pressableId == 3, "text button at ($x, $y)")
+        for (native in listOf(false, true)) {
+            val id = CanvasAccessibility.hitVirtualAt(scene, x, y, 120f, 120f, sample, nativeViewsEnabled = native)
+            requireHybridEquals(visible, id == 3, "exploration at ($x, $y) with native views $native")
+        }
+    }
+    expect(15f, 5f, true)
+    port.radiusTL = 50f
+    expect(15f, 5f, false)
+    expect(30f, 20f, true)
+    transform.rotateDeg = 90f
+    transform.scale = 0.5f
+    expect(82.5f, 27.5f, false)
+    expect(75f, 35f, true)
+    port.clipEnabled = false
+    expect(82.5f, 27.5f, true)
 }
 
 internal fun SceneState.applyTextMetadata(tag: Int, traits: Int = 0, right: Float = 7f, id: Int = 1) {

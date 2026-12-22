@@ -328,7 +328,9 @@ in each `No double for` message. An unanswered call fails the test, even
 when the `app.ts` function catches the rejection, wins a race without it
 or does not await it.
 
-To share state across calls on iOS, see [Keep a client for one iOS session](../docs/site/pages/typescript.md#keep-a-client-for-one-ios-session).
+On iOS, store the client in an instance property of the Swift module to
+share it across calls in one session. See the
+[counter example](https://exact.expo.dev/docs/learn/typescript#keep-a-client-for-one-ios-session).
 
 ### Keep 64-bit IDs and revisions exact
 

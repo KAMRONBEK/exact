@@ -175,6 +175,7 @@ fn verify_columns(
     }
 
     let mut settled_w = [LayoutUnit::ZERO; MAX_SIMPLE_COLS];
+    let mut saved_min = [Breadth::Auto; MAX_SIMPLE_COLS];
     let mut was_auto_mask = 0u32;
     let mut settled_sum = i64::from(col_gap.raw()) * ncols.saturating_sub(1) as i64;
     for c in 0..ncols {
@@ -182,8 +183,11 @@ fn verify_columns(
         let w = recover_clean_col_w(si)?;
         settled_w[c] = w;
         settled_sum += i64::from(w.raw());
-        if cols[c].min == Breadth::Auto && cols[c].max == Breadth::Auto {
+        if matches!(cols[c].min, Breadth::Auto | Breadth::MinContent)
+            && cols[c].max == Breadth::Auto
+        {
             was_auto_mask |= 1u32 << c;
+            saved_min[c] = cols[c].min;
             cols[c].min = Breadth::Fixed(w);
             cols[c].max = Breadth::Fixed(w);
             cols[c].base = w;
@@ -193,7 +197,7 @@ fn verify_columns(
     let inner_x = finalize_simple_tracks(cols, col_gap, geom, 0);
     for c in 0..ncols {
         if (was_auto_mask & (1u32 << c)) != 0 {
-            cols[c].min = Breadth::Auto;
+            cols[c].min = saved_min[c];
             cols[c].max = Breadth::Auto;
         }
     }
@@ -224,8 +228,10 @@ fn verify_columns(
     for &di in dirty {
         let cell = cells[di];
         let (c0, c1) = (usize::from(cell.col_start), usize::from(cell.col_end));
-        let touches_auto =
-            (c0..c1).any(|c| cols[c].min == Breadth::Auto && cols[c].max == Breadth::Auto);
+        let touches_auto = (c0..c1).any(|c| {
+            matches!(cols[c].min, Breadth::Auto | Breadth::MinContent)
+                && cols[c].max == Breadth::Auto
+        });
         if touches_auto {
             if c1 - c0 != 1 {
                 return None;
@@ -322,7 +328,7 @@ fn try_patch_prev_grid_inner(
 
     let mut col_tracks: [Track; MAX_SIMPLE_COLS] = core::array::from_fn(|_| Track::collapsed());
     let (any_auto_min_col, any_auto_col) =
-        init_simple_cols(&s.grid.columns, basis_x, calc, &mut col_tracks)?;
+        init_simple_cols(&s.grid.columns, Some(basis_x), calc, &mut col_tracks)?;
     if is_dense && any_auto_col {
         return None;
     }

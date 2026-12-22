@@ -966,36 +966,7 @@ impl SimpleTree {
     }
 
     pub(crate) fn style_hints(s: &BoxStyle, calc: &CalcTable, deps: &SubtreeDeps) -> SubtreeHints {
-        let natural_ok = matches!(s.display, Display::Block | Display::Flex)
-            && !s.uses_intrinsic_keyword(0)
-            && !s.uses_intrinsic_keyword(1)
-            && (s.display != Display::Flex
-                || s.flex_wrap == FlexWrap::Nowrap
-                || matches!(
-                    s.flex_direction,
-                    FlexDirection::Row | FlexDirection::RowReverse
-                ))
-            // Sticky displacement is projected from the accepted flow geometry.
-            && matches!(s.position, Position::Static | Position::Relative | Position::Sticky)
-            && s.float == FloatSide::None
-            && s.writing.mode == WritingMode::HorizontalTb
-            && matches!(
-                s.leaf_sizing,
-                crate::LeafSizing::Intrinsic | crate::LeafSizing::BlockText
-            )
-            && s.aspect_ratio.is_none()
-            && (s.size[1] == LengthValue::Auto || s.size[1].is_nonneg_finite_px())
-            && (s.min_size[1] == LengthValue::Auto || s.min_size[1].is_zero_px())
-            && s.max_size[1] == LengthValue::Auto
-            && s.flex_basis == LengthValue::Auto
-            && s.flex_item_keywords == FlexItemKeywords::default()
-            && s.overflow
-                .iter()
-                .all(|o| matches!(o, Overflow::Visible | Overflow::Clip))
-            && s.block.is_none()
-            && deps.percentage[1] == 0
-            && deps.calc[1] == 0
-            && !s.gap[1].reads_basis(calc);
+        let natural_ok = crate::natural::style_natural_ok(s, calc, deps);
         SubtreeHints {
             unproven_natural_height: u32::from(!natural_ok),
             intrinsic_depends_on_block: u32::from(

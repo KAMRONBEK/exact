@@ -25,6 +25,9 @@ pub(super) enum ItemNat {
     Container {
         overflow: LayoutRect,
         baselines: Baselines,
+        align: [AlignSelf; 2],
+        safe: [bool; 2],
+        margin: [[Option<LayoutUnit>; 2]; 2],
         probe_avail_x: Available,
         probe_fixed_x: Option<(LayoutUnit, Definite)>,
         probe_percent_x: Option<LayoutUnit>,
@@ -185,28 +188,101 @@ pub(super) fn step_sparse_place(
 
 pub(super) fn init_simple_cols(
     columns: &[GridTrackSize],
-    basis_x: LayoutUnit,
+    basis_x: Option<LayoutUnit>,
     calc: &CalcTable,
     out: &mut [crate::tracks::Track],
 ) -> Option<(bool, bool)> {
     use crate::tracks::{Breadth, Track};
     let ncols = columns.len();
+    let allow_flex = basis_x.is_some();
     let (mut any_auto_min, mut any_auto) = (false, false);
     for (c, spec) in columns.iter().enumerate() {
-        let (tr, cyclic) =
-            Track::new(c as i64, (ncols, Some(spec)), &[], Some(basis_x), calc).ok()?;
+        let (tr, cyclic) = Track::new(c as i64, (ncols, Some(spec)), &[], basis_x, calc).ok()?;
         let ok = !cyclic
             && ((matches!(tr.min, Breadth::Fixed(_))
-                && matches!(tr.max, Breadth::Fixed(_) | Breadth::Flex(_)))
-                || (tr.min == Breadth::Auto && matches!(tr.max, Breadth::Flex(_) | Breadth::Auto)));
+                && (matches!(tr.max, Breadth::Fixed(_))
+                    || (allow_flex && matches!(tr.max, Breadth::Flex(_)))
+                    || (!allow_flex && tr.max == Breadth::Auto)))
+                || (tr.min == Breadth::Auto
+                    && (tr.max == Breadth::Auto
+                        || (allow_flex && matches!(tr.max, Breadth::Flex(_)))))
+                || (tr.min == Breadth::MinContent && tr.max == Breadth::Auto));
         if !ok {
             return None;
         }
         any_auto_min |= tr.min == Breadth::Auto && matches!(tr.max, Breadth::Flex(_));
-        any_auto |= tr.min == Breadth::Auto && tr.max == Breadth::Auto;
+        any_auto |= tr.max == Breadth::Auto;
         out[c] = tr;
     }
     Some((any_auto_min, any_auto))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn accumulate_simple_col(
+    tree: &dyn LayoutTree,
+    ch: NodeKey,
+    cs: &BoxStyle,
+    env: EnvRevision,
+    calc: &CalcTable,
+    leaf_memos: &mut Pages<LeafMemo>,
+    cols: &mut [crate::tracks::Track],
+    col_start: usize,
+    col_end: usize,
+) -> Option<()> {
+    use crate::tracks::Breadth;
+    let touches_auto = (col_start..col_end).any(|c| cols[c].max == Breadth::Auto);
+    let single_auto_min_flex = col_end - col_start == 1
+        && cols[col_start].min == Breadth::Auto
+        && matches!(cols[col_start].max, Breadth::Flex(_));
+    if !touches_auto && !single_auto_min_flex {
+        return Some(());
+    }
+    if col_end - col_start != 1 {
+        return None;
+    }
+    let c = col_start;
+    let m = auto_col_h_margin(cs, calc)?;
+    let (edges_x, _, max_bound) = intrinsic_inline_bounds(cs, calc)?;
+    let spec_x = resolve_length(cs.size[0], None, calc).ok()?;
+    let min_x = resolve_length(cs.min_size[0], None, calc).ok()?;
+    let content_min = matches!(cs.overflow[0], Overflow::Visible | Overflow::Clip);
+    let explicit_min = spec_x
+        .or(min_x)
+        .map(|sz| cs.specified_border_size(sz, 0, edges_x).min(max_bound));
+    let (min_contrib, max_contrib) = if !touches_auto {
+        let min_b = if let Some(em) = explicit_min {
+            em
+        } else if !content_min {
+            edges_x
+        } else {
+            exact_intrinsic_inline(tree, ch, env, leaf_memos, MAX_MIN_PROBE_DEPTH)?.0
+        };
+        (min_b + m, LayoutUnit::ZERO)
+    } else {
+        let (min_c, max_c) =
+            exact_intrinsic_inline(tree, ch, env, leaf_memos, MAX_MIN_PROBE_DEPTH)?;
+        let min_b = match cols[c].min {
+            Breadth::Fixed(_) => LayoutUnit::ZERO,
+            Breadth::MinContent => min_c,
+            _ => explicit_min.unwrap_or(if content_min { min_c } else { edges_x }),
+        };
+        let min_contrib = if matches!(cols[c].min, Breadth::Fixed(_)) {
+            LayoutUnit::ZERO
+        } else {
+            min_b + m
+        };
+        (min_contrib, max_c + m)
+    };
+    if min_contrib > cols[c].base {
+        cols[c].base = min_contrib;
+    }
+    if touches_auto {
+        let lim = cols[c].limit.unwrap_or(cols[c].base).max(cols[c].base);
+        if max_contrib > lim {
+            cols[c].limit = Some(max_contrib);
+        }
+    }
+    Some(())
 }
 
 #[inline]
@@ -290,15 +366,53 @@ pub(super) fn positioned_item_offset(
     size: LayoutSize,
     calc: &CalcTable,
 ) -> Option<(LayoutPoint, i64)> {
-    let ox = fgeo.offset(0, size.width);
-    let oy = fgeo.offset(1, size.height);
+    positioned_offset_parts(
+        fgeo.align,
+        fgeo.safe,
+        fgeo.margin,
+        fgeo.origin,
+        fgeo.size,
+        cs,
+        size,
+        calc,
+    )
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn positioned_offset_parts(
+    align: [AlignSelf; 2],
+    safe: [bool; 2],
+    margin: [[Option<LayoutUnit>; 2]; 2],
+    origin: [i64; 2],
+    area_size: [LayoutUnit; 2],
+    cs: &BoxStyle,
+    size: LayoutSize,
+    calc: &CalcTable,
+) -> Option<(LayoutPoint, i64)> {
+    let ox = axis_offset(
+        align[0],
+        safe[0],
+        margin[0],
+        origin[0],
+        area_size[0],
+        size.width,
+    );
+    let oy = axis_offset(
+        align[1],
+        safe[1],
+        margin[1],
+        origin[1],
+        area_size[1],
+        size.height,
+    );
     let mut offset = LayoutPoint {
         x: crate::tracks::unit(ox),
         y: crate::tracks::unit(oy),
     };
     if cs.position == Position::Relative && cs.inset != [LengthValue::Auto; 4] {
         let delta =
-            relative_offset(cs.inset, fgeo.size.map(Some), Writing::default(), calc).ok()?;
+            relative_offset(cs.inset, area_size.map(Some), Writing::default(), calc).ok()?;
         offset.x = offset.x + delta.x;
         offset.y = offset.y + delta.y;
     }
@@ -398,19 +512,36 @@ pub(super) fn insert_or_reuse_childless(
         (id, 0, true)
     } else {
         let crun = if rec_obs { cold.alloc_serial() } else { 0 };
-        let id = arena.insert_leaf_in_space(
-            space,
-            cinfo.deps,
-            cinfo.hints,
-            cinfo.epoch,
-            ch,
-            sz,
-            pad,
-            cinfo.style.border,
-            bls,
-            (!is_leaf && cinfo.style.display == Display::Block).then_some(LayoutUnit::ZERO),
-            pr,
-        );
+        let bfc = (!is_leaf && cinfo.style.display == Display::Block).then_some(LayoutUnit::ZERO);
+        let id = if !cinfo.style.is_scroll_container() {
+            arena.insert_leaf_in_space(
+                space,
+                cinfo.deps,
+                cinfo.hints,
+                cinfo.epoch,
+                ch,
+                sz,
+                pad,
+                cinfo.style.border,
+                bls,
+                bfc,
+                pr,
+            )
+        } else {
+            let frag = Fragment {
+                node: ch,
+                size: sz,
+                overflow: border_box(sz),
+                scroll: ScrollContent::default().finish(cinfo.style, sz, [false; 2]),
+                padding: pad,
+                border: cinfo.style.border,
+                baselines: bls,
+                bfc_block_offset: bfc,
+                proof: pr,
+                ..Default::default()
+            };
+            arena.insert_in_space(space, cinfo.deps, cinfo.hints, cinfo.epoch, frag)
+        };
         (id, crun, false)
     };
     let ov = LayoutRect {

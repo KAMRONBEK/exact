@@ -310,8 +310,7 @@ pub struct Document<'a> {
     pub calls: usize,
     pub ahem: AhemLoad,
     pub inline_call: bool,
-    /// The script creates this contiguous subtree or list of siblings in preorder.
-    pub constructed: std::ops::Range<usize>,
+    pub constructed: mutations::construct::Construction,
     html: Cow<'a, Html>,
 }
 
@@ -733,7 +732,7 @@ impl<'a> Document<'a> {
             calls: 0,
             ahem: AhemLoad::Unavailable,
             inline_call: false,
-            constructed: 0..0,
+            constructed: Default::default(),
             html: Cow::Borrowed(html),
         };
         let mut stack = vec![(html.root_element(), 1)];
@@ -903,10 +902,10 @@ impl<'a> Document<'a> {
             }
             _ => None,
         };
-        if let Some((tree, selectors, range)) = constructed {
+        if let Some((tree, selectors, construction)) = constructed {
             result.push(tree.root_element(), None);
             result.html = Cow::Owned(tree);
-            result.constructed = range;
+            result.constructed = construction;
             inline_time = Some(When::Here);
             calls.push(Call {
                 selectors,

@@ -527,7 +527,7 @@ impl FragmentArena {
         }
         let id = FragmentId(s.next);
         s.next = s.next.checked_add(1).expect("fragment arena exhausted");
-        s.fragments.insert_fresh(id, (f, 1));
+        s.fragments.insert_fresh_cap(id, 64, || (f, 1));
         id
     }
     /// Interns `space` (normalized against `deps` and `hints`), stamps `f.key = (space_id, epoch)`,
@@ -547,9 +547,8 @@ impl FragmentArena {
             f.clamp_baselines(space.writing);
         }
         let norm = space.normalize_for(deps, hints);
-        let hash = crate::space::fast_hash(&norm);
         let mut s = self.store.borrow_mut();
-        let space_id = s.spaces.intern_hashed(norm, hash);
+        let space_id = s.spaces.intern_norm(norm);
         if let Some(e) = norm.exclusions {
             s.exclusions.retain(e);
         }
@@ -568,7 +567,7 @@ impl FragmentArena {
         }
         let id = FragmentId(s.next);
         s.next = s.next.checked_add(1).expect("fragment arena exhausted");
-        s.fragments.insert_fresh(id, (f, 1));
+        s.fragments.insert_fresh_cap(id, 64, || (f, 1));
         id
     }
     /// Interns `space` (normalized against `deps` and `hints`) and constructs a simple leaf
@@ -591,9 +590,8 @@ impl FragmentArena {
         proof: HeightProof,
     ) -> FragmentId {
         let norm = space.normalize_for(deps, hints);
-        let hash = crate::space::fast_hash(&norm);
         let mut s = self.store.borrow_mut();
-        let space_id = s.spaces.intern_hashed(norm, hash);
+        let space_id = s.spaces.intern_norm(norm);
         if let Some(e) = norm.exclusions {
             s.exclusions.retain(e);
         }
@@ -608,7 +606,7 @@ impl FragmentArena {
             width: size.width,
             height: size.height,
         };
-        s.fragments.insert_fresh_with(id, || {
+        s.fragments.insert_fresh_cap(id, 64, || {
             (
                 Fragment {
                     node,

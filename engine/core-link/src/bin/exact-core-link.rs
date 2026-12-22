@@ -6,7 +6,7 @@ fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
         eprintln!(
-            "usage: exact-core-link <app.plan> <core-links.rs> [--images] [--tier2] [--app-module-development] | --font-stacks <app.plan> <out.json> | <query>... <app.plan>\nqueries: --has-images --has-image-sizes --has-image-events --has-tier2 --has-clock --has-wall-clock --has-wakelock --has-root-settings --has-app-sources --has-video --has-video-controls --has-transforms --has-gradients --has-scene-overflow --has-scroll-snap --has-layout-motion --has-list-reveals --has-field-commands --has-list-placement --has-clipboard-writer=<app.json> --has-hrefs --has-vectors --has-fonts --has-font-typography --has-text-decoration --has-text-box --material-sp --has-color-scheme --has-accent-color --has-colour-roles --has-dialogs --has-popovers --has-invokers --has-date-picker --has-routes --tier2-text --has-markdown --has-paragraphs --has-inline-controls --has-field-sizing --has-page --has-bundle-version"
+            "usage: exact-core-link <app.plan> <core-links.rs> [--images] [--tier2] [--app-module-development] | --font-stacks <app.plan> <out.json> | <query>... <app.plan>\nqueries: --has-images --has-image-sizes --has-image-events --has-tier2 --has-clock --has-wall-clock --has-wakelock --has-root-settings --has-app-sources --has-video --has-video-controls --has-transforms --has-gradients --has-scene-overflow --has-rounded-clips --has-scroll-snap --has-layout-motion --has-list-reveals --has-field-commands --has-list-placement --has-clipboard-writer=<app.json> --has-hrefs --has-vectors --has-fonts --has-font-typography --has-text-decoration --has-text-box --material-sp --has-color-scheme --has-accent-color --has-colour-roles --has-dialogs --has-popovers --has-invokers --has-date-picker --has-routes --tier2-text --has-markdown --has-paragraphs --has-inline-controls --has-field-sizing --has-page --has-bundle-version"
         );
         process::exit(2);
     }
@@ -29,6 +29,7 @@ fn main() {
                 "--has-transforms" => exact_core_link::plan_uses_android_transforms(&plan),
                 "--has-gradients" => exact_core_link::plan_uses_gradient(&plan),
                 "--has-scene-overflow" => exact_core_link::plan_uses_android_overflow(&plan),
+                "--has-rounded-clips" => exact_core_link::plan_uses_android_rounded_clips(&plan),
                 "--has-scroll-snap" => native_tables::uses_scroll_snap(&plan),
                 "--has-list-placement" => exact_core_plan::lists::places(&plan),
                 "--has-layout-motion" => exact_core_plan::presentation::uses_layout_motion(&plan),
@@ -129,25 +130,6 @@ fn material_sp(plan: &exact_plan::Plan) -> String {
     exact_core_link::material_sp(plan).unwrap_or_else(|| "0".into())
 }
 
-#[test]
-fn only_named_text_selects_material_samples() {
-    let samples = |node| {
-        let source = format!("component App:\n  state flag = true\n  view:\n    {node}\n");
-        material_sp(&contract::compile(&source).unwrap())
-    };
-    for node in [
-        r#"text "a""#,
-        r#"text "a" font-size=16"#,
-        r#"text "a" font-size="1rem""#,
-    ] {
-        assert_eq!(samples(node), "0", "{node}");
-    }
-    for node in [
-        r#"h1 "a""#,
-        r#"text "a" font="-exact-title1""#,
-        r#"text "a" font-size="min(-exact-title1, 32px)""#,
-        r#"text "a" font-size=(flag ? "-exact-caption2" : "12px")"#,
-    ] {
-        assert_eq!(samples(node), "11,12,14,16,20,22,24,28,32,36,44", "{node}");
-    }
-}
+#[cfg(test)]
+#[path = "../query_tests.rs"]
+mod tests;

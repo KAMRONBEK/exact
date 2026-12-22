@@ -591,9 +591,8 @@ impl<'a> NodeContext<'a> {
                     if head.is_none()
                         && !inert_key
                         && (nav
-                            && (document_root && crate::routes::has_pattern_shell(plan)
+                            && (plan.router.is_some()
                                 || crate::routes::joined(plan)
-                                || census.development && plan.router.is_some()
                                 || crate::routes::has_navigate_handler(plan))
                             || prop == PropId::Value && tag == "select" && !controlled()
                             || prop == PropId::SemanticTag

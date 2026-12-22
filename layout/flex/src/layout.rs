@@ -440,17 +440,22 @@ impl Layout {
     ) -> Option<Question> {
         let item = self.items.last().unwrap();
         if item.needs_base_measurement(style) {
+            let explicit_cross = item.metrics.size[0].is_some() && !item.stretch;
+            let cross_final = (self.c.definite[0] && item.stretch)
+                || explicit_cross
+                || (!self.c.definite[0] && parent.flex_wrap == FlexWrap::Nowrap);
             let single_pass_column = self.c.main == 1
                 && (self.c.definite[0]
+                    || explicit_cross
                     || (self.c.inner[0].is_none()
                         && self.space.available[0] == Available::MaxContent))
-                && parent.flex_wrap == FlexWrap::Nowrap
+                && (parent.flex_wrap == FlexWrap::Nowrap || explicit_cross)
                 && self.space.fragmentainer.is_none();
             let natural_col = single_pass_column
                 && item.axis == 1
                 && !item.stretch_bound
-                && (self.c.definite[0] && item.stretch || !self.c.definite[0])
-                && item.cross.is_none()
+                && cross_final
+                && (explicit_cross || item.cross.is_none())
                 && !item.basis_definite
                 && fitted_inline.is_none()
                 && (style.flex_grow == 0. || self.c.inner[1].is_none())

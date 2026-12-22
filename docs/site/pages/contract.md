@@ -2,7 +2,7 @@
 
 Contract is the language you write an Exact app's screens in. A `.contract` file declares the data an app shows, the state it keeps, the actions that change that state, and the view each host draws. The compiler checks the whole file before anything runs, and each host, such as the web, iOS or Android, draws the view with its own controls.
 
-This guide teaches the current syntax, Contract Slate v1, one topic at a time. Each chapter's examples compile with the compiler on `main`. [Your first component](#your-first-component) shows how to compile a file, and how to find which hosts run it.
+This guide teaches the current syntax, Contract Slate v1, one topic at a time. Each chapter's examples compile with the compiler on `main`. [Your first component](#your-first-component) shows how to compile a file, and how to find which hosts run it. To look up the exact grammar of a form, or every tag, event and host command, see the [Contract language reference](contract-grammar.md).
 
 - [Your first component](#your-first-component): a counter, and how to run it.
 - [Files, indentation and literals](#files-indentation-and-literals): blocks, comments, imports and literal values.
@@ -72,7 +72,7 @@ target/debug/exact check web apps/web-fixture/counter/app.contract
 
 The web check also reads the folder's `app.json` manifest (see [Files, indentation and literals](#files-indentation-and-literals)). A file can compile and still use something a host refuses. Check each host you ship to.
 
-- The web build refuses the [record update](#records) with `web.static-required`.
+- The web build accepts the [record example](#records) because nothing changes `ticket`. Adding a button that changes `ticket` triggers `web.static-required`.
 - iOS refuses a plain checkbox (`input(type="checkbox", ...)`), while accepting a switch (`input(type="checkbox", switch, ...)`) or `button(role="checkbox", aria-checked=...)`.
 - `exact check` accepts [translated text](#translated-text) with `t` on all five hosts. All five hosts reject `setLocale`.
 
@@ -203,7 +203,7 @@ component App:
       text(changed ? "Closing changes it" : "Already closed")
 ```
 
-Two records are equal when every field is equal. A trailing comma after the last field is optional. For this example, `exact check web` refuses the field read and record update (`web.static-required`).
+Two records are equal when every field is equal. A trailing comma after the last field is optional. The page shows `Fix login` and `Closing changes it` because `closed` and `ticket` differ in `done`.
 
 ### Enums
 
@@ -278,7 +278,7 @@ component App:
 
 ### match
 
-`match` chooses by the case of an enum or an option, or by the state of a resource. As a statement or a view node, each case is a block. As an expression, cases can be written in braces (`match s { case Small => "S", ... }`) or as an indented block (`match s:`).
+`match` chooses by the case of an enum or an option, or by the state of a resource. As a statement or a view node, each case is a block. As an expression, write its cases in braces (`match s { case Small => "S", ... }`). When a `fn` or one of its `if` branches ends in a `match` on an enum, you can also indent the cases under `match s:`.
 
 ```contract
 enum Size = Small | Medium | Large
@@ -295,7 +295,7 @@ component App:
     text(label(size))
 ```
 
-On the web, `exact check web` currently refuses this example because `size` holds a non-scalar state value (`web.static-required`).
+Since `size` never changes, the web compiler writes `M` directly into the HTML.
 
 ### Functions
 

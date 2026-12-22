@@ -844,6 +844,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     Ignore auto-repeat. Use the engine's form edit path for the step
     and for ordered input and change. [Check a scaled track](../host/windows/tests/window/slider.rs)
     across capture loss, a changed revision and a disabled control.
+    For an absolute adjustment require a settled, visible, enabled
+    control and no held press. Reject invalid values before dispatch.
+    Keep keyboard focus and let the same form edit snap to the step.
+    Report committed values and keyboard increments during a drag.
   - A timed presenter may opt into `Sources::MEDIA_SEEK`. Route each
     committed `fastSeek(id, seconds)` to the unique media element in
     the action's input frame. Require finite seconds, the matching

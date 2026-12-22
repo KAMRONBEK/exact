@@ -740,6 +740,9 @@ pub(super) fn child_is_simple_inner(
                     || cs.size[0] != LengthValue::Auto
                     || cs.flex_basis != LengthValue::Auto
                     || (cs.flex_grow >= 1. && cs.flex_shrink >= 1. && known_min)
+                    || (cs.display == Display::Grid
+                        && cs.flex_grow == 0.
+                        && matches!(cs.min_size[0], LengthValue::Px(_)))
                     || (cs.display == Display::Block
                         && ((cs.flex_grow == 0.
                             && crate::item::natural_width_item(tree, arena, ch, cs))
@@ -948,96 +951,50 @@ pub(super) fn held_max_content_width(
     simple_max_content_width(tree, it.node, env, leaf_memos, depth).map(|w| it.clamp(0, w))
 }
 
-/// Pure read-only `max-content` width probe for a simple nested flex subtree (zero
-/// fragment allocations, zero arena writes). Only called for a `flex-grow > 0` nested
-/// flex child whose fragment would otherwise be built and discarded.
-pub(super) fn simple_max_content_width(
-    tree: &dyn LayoutTree,
+/// A grid child's max-content width, from the cold grid path's answer to an
+/// intrinsic question.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn cold_grid_max_content(
+    ctx: &StepContext<'_>,
     node: NodeKey,
+    epoch: Epoch,
     env: EnvRevision,
-    leaf_memos: &mut Pages<LeafMemo>,
-    depth: u8,
+    percent_basis: [Option<U>; 2],
+    provisional: Option<EstimateRevision>,
+    ignore_inline_bounds: bool,
+    cold: &mut ColdContext<'_>,
+    budget: &mut Budget,
 ) -> Option<U> {
-    let info = tree.node_info(node);
-    let s = info.style;
-    let calc = tree.calc_table();
-    let pad = if all_zero_edges(&s.padding) {
-        [ZERO; 4]
-    } else {
-        resolve_nonneg_edges(&s.padding, None, calc).ok()?
+    let child_ctx = StepContext {
+        prior: None,
+        tree: ctx.tree,
+        arena: ctx.arena,
+        node,
+        key: None,
+        child: None,
+        child_proof: None,
+        provisional,
+        shaping: &[],
+        inline_cache: None,
     };
-    let border = s.border;
-    let edges = pad[3] + pad[1] + border.left + border.right;
-    let min_w = if s.min_size[0] != LengthValue::Auto && !s.min_size[0].is_zero_px() {
-        resolve_border_axis(s.min_size[0], None, s.box_sizing, edges, calc)?.unwrap_or(edges)
-    } else {
-        edges
-    };
-    let max_w = if s.max_size[0] != LengthValue::Auto {
-        resolve_border_axis(s.max_size[0], None, s.box_sizing, edges, calc)?
-    } else {
-        None
-    };
-    let clamp = |v: U| v.min(max_w.unwrap_or(U::MAX)).max(min_w);
-    if s.size[0] != LengthValue::Auto {
-        if let Some(fixed) = resolve_border_axis(s.size[0], None, s.box_sizing, edges, calc)? {
-            return Some(clamp(fixed));
-        }
-    }
-    let kids = info.children;
-    if kids.is_empty() {
-        if info.has_leaf {
-            let src = tree.leaf_source(node).flatten()?;
-            // A max-content width reads no minimum.
-            let (_, max_w, _, _) = measure_leaf_natural(tree, node, src.as_ref(), env, leaf_memos)
-                .ok()
-                .flatten()?;
-            return Some(clamp(max_w + edges));
-        }
-        return Some(clamp(edges));
-    }
-    if depth == 0 || s.display != Display::Flex {
+    let q = QuestionKind::Intrinsic(IntrinsicInput {
+        writing: Writing::default(),
+        epoch,
+        env,
+        percent_basis,
+        ignore_inline_bounds,
+        max_content_only: true,
+        ..Default::default()
+    });
+    let Ok(FrameAnswer::Intrinsic(sz)) =
+        cold.try_answer(Solver::Grid, &q, &child_ctx, None, budget)?
+    else {
         return None;
-    }
-    let is_row = s.flex_direction == FlexDirection::Row;
-    let gap = if is_row {
-        resolve_length(s.gap[0], None, calc)
-            .ok()?
-            .unwrap_or(ZERO)
-            .max(ZERO)
-    } else {
-        ZERO
     };
-    let mut acc = 0i64;
-    let mut count = 0usize;
-    for &ch in kids {
-        let cs = tree.style(ch);
-        if cs.display == Display::None || cs.position == Position::Absolute {
-            continue;
-        }
-        if is_row && cs.flex_basis != LengthValue::Auto {
-            return None;
-        }
-        let margin = if all_zero_edges(&cs.margin) {
-            [ZERO; 4]
-        } else {
-            resolve_signed_edges(&cs.margin, None, calc).ok()?
-        };
-        let cw = simple_max_content_width(tree, ch, env, leaf_memos, depth - 1)?;
-        let outer_w = i64::from(cw.raw()) + i64::from(margin[3].raw()) + i64::from(margin[1].raw());
-        if is_row {
-            if count > 0 {
-                acc += i64::from(gap.raw());
-            }
-            acc += outer_w;
-        } else {
-            acc = acc.max(outer_w);
-        }
-        count += 1;
-    }
-    let content = LayoutSum::from_raw(acc).saturate_to_unit();
-    Some(clamp(content + edges))
+    Some(sz.max_content)
 }
+
+pub(super) use crate::intrinsic::simple_max_content_width;
 
 #[inline]
 #[allow(clippy::too_many_arguments)]
@@ -1165,10 +1122,8 @@ pub(super) fn leaf_layout_space(
             space.available[0] != Available::MinContent
                 && crate::item::natural_width_item(ctx.tree, ctx.arena, it.node, style)
         } else {
-            single_line
-                && it.stretch()
-                && m.c_definite[0]
-                && !it.size[0].is_some()
+            ((single_line && it.stretch() && m.c_definite[0] && !it.size[0].is_some())
+                || (it.size[0].is_some() && !it.stretch()))
                 && natural_height_item(ctx.tree, ctx.arena, it.node, style)
         };
     let fitted = a == 1 && !it.stretch() && !it.has_ratio() && m.c_inner[0].is_some();

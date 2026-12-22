@@ -516,7 +516,7 @@ impl ChildList {
     #[inline]
     fn push_inner(&mut self, arena: &FragmentArena, child: PlacedChild) {
         match &mut self.0 {
-            Chunks::Empty { hint } => {
+            Chunks::Empty { hint } if (*hint as usize) <= INLINE_LIST_CAP => {
                 let mut buf = [ZERO_PLACED; INLINE_LIST_CAP];
                 buf[0] = child;
                 let hint = *hint;
@@ -574,8 +574,8 @@ impl ChildList {
         }
         let len = self.len();
         let hint = match self.0 {
-            Chunks::One { hint, .. } | Chunks::Many { hint, .. } => hint,
-            _ => 0,
+            Chunks::Empty { hint } | Chunks::One { hint, .. } | Chunks::Many { hint, .. } => hint,
+            Chunks::Inline { .. } => unreachable!(),
         };
         let last = len / CHUNK_SIZE;
         if len % CHUNK_SIZE == 0 {

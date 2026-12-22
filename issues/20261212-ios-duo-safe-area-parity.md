@@ -170,8 +170,41 @@ points at the first bend and to 374 when closed. The presenter's safe
 width was 867 when wide and 382 when closed. In portrait the two safe
 widths were 653 and 669. Every sampled edge differed by less than 0.01
 point. These comparisons use settled positions between posture changes.
-They cover the adapted route, leaving the full lab's native chain readouts
-and physical device checks open.
+These sheet samples cover the adapted route.
+
+The shipping lab also exercises C3. Open Combinations → Status bar or
+launch `/safe-areas/status-bar` directly. On a phone, use More to reach
+Combinations. Check the first frame before tapping. More owns Back at the
+root and the stack owns it on the detail. Counting both bars on launch
+left 54 extra points until the first status bar change. Go back to Combinations, scroll
+the button above the tab bar, push the detail and repeat the check.
+
+On iOS 27.2 simulators, the SE scroll view’s top moved 74 → 64 → 74
+points as the bar hid and returned. Its bottom inset stayed at 83. The
+Duo reported 82, 84, 34 and 0 points clockwise from the top when closed,
+open and bent to 130°. The scroll width was 382 points on the cover and
+867 on the inner display. All four local comparisons held in each state.
+The 17 Pro simulator on iOS 26.5 also checked the scroll edges against
+UIKit at each sampled commit during both changes. Run
+`cargo test -p exact-apple-tool --test navigation_phase system_bars_follow -- --ignored`.
+Physical device checks remain open.
+
+## Controller insets on 2026-12-22 (C11, C41)
+
+Open Combinations → Controller insets. The page reads each controller by
+kind and displays its position and raw insets. In the three-entry fixture,
+navigation and tab are entries 2 and 3. The app also has a tab slot. On
+the iOS 27.2 SE simulator, More adds a second navigation controller.
+The nearest navigation controller was entry 2 and the tab controller was
+entry 5. Both top insets went from 20 points to zero and back. Their
+bottom insets stayed at 83 and zero respectively.
+
+On the Duo simulator the tab controller was entry 4. With the status bar
+hidden, its right inset changed from zero on the inner display to 84 on
+the cover and back to zero at 130 and 180 degrees. The navigation
+controller kept 84 points throughout. Check both controllers separately
+while folding. All four content edges and both pairs of layout probes
+held across the change. A device run remains open.
 
 ## Scroll Policies on 2026-12-18 (C40)
 

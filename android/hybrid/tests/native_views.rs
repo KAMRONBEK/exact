@@ -1159,6 +1159,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/nativeviews/ExactNativeViewWire.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/NativePlacement.kt"))
             .arg(root.join("app/src/main/java/exact/android/scroll/SceneOverflow.kt"))
+            .arg(root.join("app/src/main/java/exact/android/scroll/RoundedClips.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/NativeViewGeometry.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/NativeViewBackdrop.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/OcclusionSyncCache.kt"))

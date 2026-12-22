@@ -70,6 +70,7 @@ css/css-align/abspos/table-align-self-stretch.html	pass	8	1
 css/css-align/abspos/table-justify-self-stretch.html	pass	8	1
 css/css-align/baseline-rules/synthesized-baseline-inline-block-001.html	pass	3	1
 css/css-align/blocks/align-content-block-float-001.html	pass	4	1
+css/css-align/blocks/justify-self-block-in-inline.html	pass	2	1
 css/css-align/blocks/justify-self-htb-ltr-htb.html	pass	16	1
 css/css-align/blocks/justify-self-htb-ltr-vlr.html	pass	16	1
 css/css-align/blocks/justify-self-htb-ltr-vrl.html	pass	16	1
@@ -582,6 +583,7 @@ css/css-sizing/replaced-min-width-greater-than-max-width.html	pass	1	1
 css/css-sizing/stretch/aspect-ratio-1.html	pass	4	1
 css/css-sizing/stretch/auto-margins-1.html	pass	2	1
 css/css-sizing/stretch/block-height-005.html	pass	4	1
+css/css-sizing/stretch/block-height-011.html	pass	8	1
 css/css-sizing/stretch/content-contribution-001.html	pass	5	1
 css/css-sizing/stretch/flex-basis-1.html	pass	5	1
 css/css-sizing/stretch/flex-item-height-001.html	pass	2	1

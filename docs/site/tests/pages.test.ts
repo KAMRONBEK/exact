@@ -83,6 +83,7 @@ test('a page answers at its path, and every other spelling of it redirects there
     expect(await get(`/docs/learn/${guide}`)).toEqual(page);
   }
   expect(await get('/docs/reference/controls')).toEqual(page);
+  expect(await get('/docs/reference/contract-grammar')).toEqual(page);
   expect(await get('/docs/exact2/reference/controls')).toEqual(page);
   expect(await get('/docs/start/')).toMatchObject({ status: 301, location: '/docs/start' });
   expect(await get('/docs/start.html')).toMatchObject({ status: 308, location: '/docs/start' });
@@ -101,6 +102,8 @@ test('a page answers at its path, and every other spelling of it redirects there
 test('an Exact 2 path goes to the Exact 3 page that covers it, or else to its archived copy', async () => {
   for (const [oldPath, target] of [
     ['/reference/controls', '/docs/reference/controls'],
+    ['/reference/contract-grammar/events', '/docs/reference/contract-grammar/events'],
+    ['/docs/reference/contract-grammar/keys', '/docs/reference/contract-grammar/events#keys'],
     ['/docs/reference/pitfalls/porting-a-mobile-app', '/docs/exact2/reference/pitfalls/porting-a-mobile-app'],
     ['/reference/pitfalls/porting-a-mobile-app', '/docs/exact2/reference/pitfalls/porting-a-mobile-app'],
     ['/docs/recipes/game', '/docs/learn/games'],

@@ -888,6 +888,8 @@ fn a_link_selects_inline_geometry_only_inside_the_paragraph() {
 fn seeded_source_selects_kotlin_sources_by_plan() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
+    let rounded = r#"column border-radius=12 overflow="hidden":
+      text "Row""#;
     let mixed = format!("{PARAGRAPH}\n      image \"assets/sample.png\" width=96 height=48");
     for body in [
         r#"text "Card""#,
@@ -898,6 +900,7 @@ fn seeded_source_selects_kotlin_sources_by_plan() {
         TITLE,
         ROLE,
         PARAGRAPH,
+        rounded,
         &mixed,
     ] {
         let images = body == CARD || body == mixed;
@@ -912,6 +915,10 @@ fn seeded_source_selects_kotlin_sources_by_plan() {
         let input = body.starts_with("input ");
         assert_eq!(has("InputEditText.kt"), input);
         assert_eq!(has("InputEditTextStub.kt"), !input);
+        for name in ["RoundedClips", "VirtualHitTest"] {
+            assert_eq!(has(&format!("{name}.kt")), body == rounded, "{body}");
+            assert_eq!(has(&format!("{name}Stub.kt")), body != rounded, "{body}");
+        }
         assert_eq!(has("Paragraph.kt"), paragraphs);
         assert_eq!(has("ParagraphStub.kt"), !paragraphs);
         for name in [

@@ -191,18 +191,21 @@ impl ConstraintSpace {
 
     #[inline(always)]
     fn has_rare(&self) -> bool {
-        (self.margin_strut.positive.raw() | self.margin_strut.negative.raw()) != 0
-            || self.leading_margin_only
-            || self.margin_origin != LayoutUnit::ZERO
-            || self.adjoining_floats != 0
-            || self.bfc_offset.is_some()
-            || self.clearance_floor.is_some()
-            || self.exclusions.is_some()
-            || self.fragmentainer.is_some()
-            || self.incoming_break.is_some()
-            || self.auto_inline != AutoInline::Normal
-            || self.orthogonal_flow
-            || self.stretch_fit != [None; 2]
+        ((self.margin_strut.positive.raw()
+            | self.margin_strut.negative.raw()
+            | self.margin_origin.raw())
+            != 0)
+            | self.leading_margin_only
+            | (self.adjoining_floats != 0)
+            | (self.auto_inline != AutoInline::Normal)
+            | self.orthogonal_flow
+            | self.bfc_offset.is_some()
+            | self.clearance_floor.is_some()
+            | self.exclusions.is_some()
+            | self.fragmentainer.is_some()
+            | self.incoming_break.is_some()
+            | self.stretch_fit[0].is_some()
+            | self.stretch_fit[1].is_some()
     }
 
     #[cold]
@@ -497,6 +500,8 @@ pub struct SpaceInterner {
     by_value: HashTable<u32>,
     values: Pages<(KeyedSpace, u32)>,
     recent: [(u64, SpaceId); RECENT_SPACES],
+    last_id: SpaceId,
+    last_value: ConstraintSpace,
 }
 impl Default for SpaceInterner {
     fn default() -> Self {
@@ -505,6 +510,8 @@ impl Default for SpaceInterner {
             by_value: HashTable::new(),
             values: Pages::default(),
             recent: [(0, EMPTY_SPACE_SLOT); RECENT_SPACES],
+            last_id: EMPTY_SPACE_SLOT,
+            last_value: ConstraintSpace::default(),
         }
     }
 }
@@ -539,15 +546,25 @@ impl SpaceInterner {
     pub fn intern(&mut self, value: &ConstraintSpace, deps: &SubtreeDeps) -> SpaceId {
         self.intern_for(value, deps, SubtreeHints::UNPROVEN)
     }
+    #[inline]
+    pub fn intern_norm(&mut self, value: ConstraintSpace) -> SpaceId {
+        if self.last_id != EMPTY_SPACE_SLOT && self.last_value == value {
+            self.retain(self.last_id);
+            return self.last_id;
+        }
+        let hash = fast_hash(&value);
+        let id = self.intern_hashed(value, hash);
+        self.last_id = id;
+        self.last_value = value;
+        id
+    }
     pub fn intern_for(
         &mut self,
         value: &ConstraintSpace,
         deps: &SubtreeDeps,
         hints: SubtreeHints,
     ) -> SpaceId {
-        let norm = value.normalize_for(deps, hints);
-        let hash = fast_hash(&norm);
-        self.intern_hashed(norm, hash)
+        self.intern_norm(value.normalize_for(deps, hints))
     }
     #[inline]
     pub fn intern_hashed(&mut self, value: ConstraintSpace, hash: u64) -> SpaceId {
@@ -584,8 +601,16 @@ impl SpaceInterner {
             Entry::Vacant(vac) => {
                 let id = self.next;
                 self.next = id.checked_add(1).expect("interner exhausted");
+                if id == 1 {
+                    // Reserve on the first layout-time space, leaving id == 0 minimal.
+                    values.reserve_page0(64);
+                }
                 values.insert_fresh(id, (KeyedSpace { hash, value }, 1));
                 vac.insert(id);
+                if id == 1 && self.by_value.capacity() < 32 {
+                    self.by_value
+                        .reserve(32, |&oid| values.get(&oid).expect("unknown space").0.hash);
+                }
                 SpaceId(id)
             }
         };
@@ -604,6 +629,9 @@ impl SpaceInterner {
     }
     #[inline]
     fn remove_key(&mut self, id: SpaceId, hash: u64) {
+        if self.last_id == id {
+            self.last_id = EMPTY_SPACE_SLOT;
+        }
         let slot = (hash as usize) & RECENT_SPACES_MASK;
         if self.recent[slot].1 == id {
             self.recent[slot] = (0, EMPTY_SPACE_SLOT);

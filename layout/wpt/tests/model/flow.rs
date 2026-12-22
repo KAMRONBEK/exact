@@ -149,15 +149,11 @@ fn empty_log(doc: &Document<'_>, styles: &[Resolved], body: usize, i: usize) -> 
 
 pub struct LineChecks {
     pub unverified_rows: Vec<usize>,
+    pub split_runs: Vec<usize>,
     pub plain_progress: bool,
 }
 
-pub(super) fn line_checks(
-    doc: &Document<'_>,
-    styles: &[Resolved],
-    generated: bool,
-    unverified_rows: Vec<usize>,
-) -> LineChecks {
+pub(super) fn line_checks(doc: &Document<'_>, styles: &[Resolved], generated: bool) -> LineChecks {
     // Later viewport checks reserve a single line of default serif text.
     let plain_progress = doc.harness_log().is_none_or(|log| {
         !generated
@@ -167,7 +163,8 @@ pub(super) fn line_checks(
                 .is_some_and(|body| styles[body].only_margins && empty_log(doc, styles, body, log))
     });
     LineChecks {
-        unverified_rows,
+        unverified_rows: Vec::new(),
+        split_runs: Vec::new(),
         plain_progress,
     }
 }
