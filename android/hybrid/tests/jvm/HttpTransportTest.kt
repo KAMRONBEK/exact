@@ -61,6 +61,7 @@ object HttpTransportTest {
         testAbortAdoptedLaunchRequest()
         testPreloadStartRefusalDoesNotBlockLaunch()
         testLaunchCleanup()
+        testCancelDuringSetupSendsNoBody()
         if (args.isNotEmpty()) testShopPost(args.single())
         println("HttpTransportTest: all cases passed")
     }
@@ -182,6 +183,49 @@ object HttpTransportTest {
     }
 
     /** Pass the output of gen-launch-exls for apps/shop to replay its real launch request. */
+    // The worker is held inside header setup until cancel() has returned.
+    private fun testCancelDuringSetupSendsNoBody() {
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        val backend = PooledUrlConnectionBackend()
+        val posts = AtomicInteger()
+        val replies = AtomicInteger()
+        server.createContext("/") {
+            it.use { exchange ->
+                if (exchange.requestMethod == "POST" && exchange.requestBody.readBytes().isNotEmpty()) posts.incrementAndGet()
+                exchange.sendResponseHeaders(204, -1)
+            }
+        }
+        server.start()
+        try {
+            val inSetup = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val headers = object : AbstractList<Pair<String, String>>() {
+                override val size = 1
+                override fun get(index: Int): Pair<String, String> {
+                    inSetup.countDown()
+                    val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(4)
+                    while (release.count > 0 && System.nanoTime() < end) Thread.onSpinWait()
+                    return "X-Fixture" to "local"
+                }
+            }
+            val url = "http://127.0.0.1:${server.address.port}/cancelled"
+            val handle = backend.execute("POST", url, headers, requestBody, 1 shl 16, 0) { replies.incrementAndGet() }
+            requireTrue(inSetup.await(2, TimeUnit.SECONDS)) { "worker never reached header setup" }
+            handle.cancel()
+            release.countDown()
+            Thread.sleep(500)
+            requireEquals(0, posts.get(), "POST bodies received after cancel() returned")
+            requireEquals(0, replies.get(), "replies delivered after cancel()")
+            val control = CompletableFuture<HttpReply>()
+            backend.execute("POST", url, emptyList(), requestBody, 1 shl 16, 0) { control.complete(it) }
+            requireEquals(204, control.get(2, TimeUnit.SECONDS).status, "control POST status")
+            requireEquals(1, posts.get(), "control POST received")
+        } finally {
+            backend.shutdown()
+            server.stop(0)
+        }
+    }
+
     private fun testShopPost(path: String) {
         val bytes = java.io.File(path).readBytes()
         val home = ExlsReader.decode(bytes, allowCleartextHttp = false)!!.preUrlRows.single()

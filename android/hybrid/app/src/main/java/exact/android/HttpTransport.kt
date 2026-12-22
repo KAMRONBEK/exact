@@ -415,14 +415,15 @@ class PooledUrlConnectionBackend : HttpBackend {
             for ((name, value) in headers) {
                 conn.addRequestProperty(name, value)
             }
+            // A disconnect before the first connection does not stop a later write: check before each I/O step.
+            val cancelledReply = { HttpReply(0, emptyList(), null, HTTP_FAIL_REFUSED, "cancelled", HTTP_FAIL_CATEGORY_CANCELLED) }
+            if (cancelled.get()) return cancelledReply()
             if (body.isNotEmpty()) {
                 conn.doOutput = true
                 conn.setFixedLengthStreamingMode(body.size)
                 conn.outputStream.use { it.write(body) }
             }
-            if (cancelled.get()) {
-                return HttpReply(0, emptyList(), null, HTTP_FAIL_REFUSED, "cancelled", HTTP_FAIL_CATEGORY_CANCELLED)
-            }
+            if (cancelled.get()) return cancelledReply()
             val code = conn.responseCode
             if (code in 300..399 && code != 304) {
                 drainQuietly(conn)
