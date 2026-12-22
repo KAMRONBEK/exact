@@ -201,6 +201,18 @@ mod seeds {
             &crate::findings::flex_lines::COLUMNS.replace(r#", "column-reverse""#, ""),
         );
         let minimums = scripted(crate::findings::flex_basis::MINIMUMS);
+        let groups = scripted(&format!(
+            "{}{}",
+            crate::findings::block_in_inline::TEMPLATE,
+            crate::findings::block_in_inline::COPY,
+        ));
+        let lost_edge = |name, class: &str| Seed {
+            believed: groups.replace(
+                "</style>",
+                &format!(".{class} span {{ border-left-width:3px !important }}</style>"),
+            ),
+            ..same(name, groups.clone(), "reading-differs")
+        };
         let clones = page(
             "",
             "",
@@ -283,6 +295,16 @@ mod seeds {
             Seed {
                 edit: Some(("width:32px;", "width:40px;")),
                 ..same("changed-flex-offer", minimums, "reading-differs")
+            },
+            same("split-inline-copy", groups.clone(), "pass"),
+            lost_edge("original-inline-edge", "frame"),
+            lost_edge("copied-inline-edge", "line"),
+            Seed {
+                edit: Some((
+                    "body>:nth-child(3)>:nth-child(2)>:nth-child(1)>:nth-child(1){all:revert!important;",
+                    "body>:nth-child(3)>:nth-child(2)>:nth-child(1)>:nth-child(1){all:revert!important;max-height:35px!important;",
+                )),
+                ..same("clamped-copy", groups, "reading-differs")
             },
             same("content-basis-clones", clones.clone(), "pass"),
             Seed {

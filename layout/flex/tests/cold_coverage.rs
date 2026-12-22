@@ -816,7 +816,7 @@ fn a_row_item_with_a_maximum_width_takes_the_fast_path_unless_its_line_shrinks()
         (400., 150., true),
         (400., 300., true),
         (170., 150., false),
-        (140., 300., false),
+        (140., 300., true),
     ];
     for (width, max, fits) in cases {
         for wrapped in [true, false] {
@@ -1127,12 +1127,7 @@ fn a_row_item_reading_percentages_of_its_width_takes_the_fast_path() {
         let (fast, reference, took_fast) = solve(build);
         let case = format!("width {width} bubble {bubble_max:?} chips {chips_max:?}");
         assert_eq!(fast, reference, "{case}");
-        // An uncapped bubble overflows the narrow row, whose line shrinks.
-        assert_eq!(
-            took_fast,
-            width > 200. || bubble_max != LengthValue::Auto,
-            "{case}"
-        );
+        assert!(took_fast, "{case}");
     }
 }
 

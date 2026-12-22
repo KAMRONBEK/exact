@@ -132,7 +132,7 @@ private fun hitVirtualNode(
     if (column != null && (nx < 0f || ny < 0f || nx > column.colW || ny > maxOf(h, localClipBottom))) {
         return hostId
     }
-    val clipped = !node.isScrollable && node.clipEnabled &&
+    val clipped = ROUNDED_CLIPS && scene.outsideRoundedClip(node, nx, ny, h) || !node.isScrollable && node.clipEnabled &&
         (nx < node.clipX || ny < node.clipY || nx > node.clipX + node.clipW || ny > node.clipY + node.clipH)
     val childX = if (node.isScrollable) nx + node.scrollX else nx
     val scrollY = if (node.isScrollable) scene.shownScrollY(node) else 0f

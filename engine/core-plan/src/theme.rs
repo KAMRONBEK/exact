@@ -1,9 +1,10 @@
 //! Read theme entries for admission and mounting. A product without a theme omits the link.
+use crate::{code::Scan, vocab::PropId, Links, ThemeLink, IMAGES, PAINT_ORDER};
 use alloc::{borrow::ToOwned, string::String, vec::Vec};
-use exact_core::{scene_delta::Field, style_ir::StylePropId};
-use exact_plan::{Plan, Value};
+use exact_core::{layout_seam::LayoutKind, scene_delta::Field, style_ir::StylePropId};
+use exact_plan::{BindingsRow, Plan, ThemeRow, Value};
 
-pub(crate) fn entry<'p>(p: &'p Plan, name: &str) -> Option<&'p exact_plan::ThemeRow> {
+pub(crate) fn entry<'p>(p: &'p Plan, name: &str) -> Option<&'p ThemeRow> {
     p.theme.iter().find(|r| p.str(r.name) == name)
 }
 
@@ -19,7 +20,7 @@ pub fn colour<'p>(p: &'p Plan, name: &str) -> Option<&'p str> {
     fixed_colour(p, entry(p, name)?)
 }
 
-fn fixed_colour<'p>(p: &'p Plan, row: &exact_plan::ThemeRow) -> Option<&'p str> {
+fn fixed_colour<'p>(p: &'p Plan, row: &ThemeRow) -> Option<&'p str> {
     let value = p.str(row.value);
     let literal = is_hex(value)
         || value
@@ -51,11 +52,7 @@ pub fn fixed_scalar<'p>(p: &'p Plan, name: &str) -> Option<(u8, &'p str)> {
 }
 
 /// Non-colour values shared by product admission and the baked choice table.
-pub(crate) fn fixed_style<'p>(
-    p: &'p Plan,
-    row: &exact_plan::ThemeRow,
-    allow_scale: bool,
-) -> Option<&'p str> {
+pub(crate) fn fixed_style<'p>(p: &'p Plan, row: &ThemeRow, allow_scale: bool) -> Option<&'p str> {
     if row.slices.len != 0 || !p.str(row.role).is_empty() {
         return None;
     }
@@ -133,7 +130,7 @@ pub fn any_token<'p>(p: &'p Plan, name: &str) -> Option<&'p str> {
 }
 
 /// Full theme link admitting all token kinds and axes for development/origin hosts.
-pub const FULL_THEME: crate::ThemeLink = crate::ThemeLink {
+pub const FULL_THEME: ThemeLink = ThemeLink {
     batch: None,
     colour: any_token,
     rows: rows::<true>,
@@ -142,7 +139,7 @@ pub const FULL_THEME: crate::ThemeLink = crate::ThemeLink {
 };
 
 /// Generated products already have the parser's answers and skip this hook.
-pub(crate) fn in_batch<R>(links: &crate::Links, plan: &Plan, parse: impl FnOnce() -> R) -> R {
+pub(crate) fn in_batch<R>(links: &Links, plan: &Plan, parse: impl FnOnce() -> R) -> R {
     let Some(batch) = links
         .theme
         .and_then(|theme| theme.batch)
@@ -158,7 +155,7 @@ pub(crate) fn in_batch<R>(links: &crate::Links, plan: &Plan, parse: impl FnOnce(
 
 /// Whether `links` carries the full contextual theme (origin / development hosts).
 #[inline(always)]
-pub(crate) fn contextual(links: crate::Links) -> bool {
+pub(crate) fn contextual(links: Links) -> bool {
     links.theme.is_some_and(|t| t.contextual)
 }
 
@@ -170,10 +167,8 @@ pub(crate) fn image_lookup(
 ) -> Option<crate::support::Lower> {
     use crate::support::{Field, Lower};
     match key {
-        "node.Image" => Some(Lower::Node(exact_core::layout_seam::LayoutKind::Image)),
-        "node.Head" if contextual => {
-            Some(Lower::Node(exact_core::layout_seam::LayoutKind::Metadata))
-        }
+        "node.Image" => Some(Lower::Node(LayoutKind::Image)),
+        "node.Head" if contextual => Some(Lower::Node(LayoutKind::Metadata)),
         "prop.imageSource" => Some(Lower::Property(Field::String(
             exact_core::scene_delta::StringProperty::ImageSource,
         ))),
@@ -185,18 +180,16 @@ pub(crate) fn image_lookup(
 
 /// Combined image and contextual-host lookup helper.
 pub(crate) fn lookup_extra<const SELECT: u32>(
-    links: crate::Links,
+    links: Links,
     key: &str,
 ) -> Option<crate::support::Lower> {
-    let images = crate::catalog::IMAGE_NODES
-        || (SELECT & crate::IMAGES != 0 && links.property_mask & crate::IMAGES != 0);
+    let images =
+        crate::catalog::IMAGE_NODES || (SELECT & IMAGES != 0 && links.property_mask & IMAGES != 0);
     let contextual = contextual(links);
     (images || contextual).then(|| {
         image_lookup(
             key,
-            images
-                && SELECT & crate::PAINT_ORDER != 0
-                && links.property_mask & crate::PAINT_ORDER != 0,
+            images && SELECT & PAINT_ORDER != 0 && links.property_mask & PAINT_ORDER != 0,
             contextual,
         )
     })?
@@ -338,25 +331,23 @@ pub(crate) fn font_family_stack(plan: &Plan, text: &str) -> Option<u16> {
 /// Carried string column for dynamic `prop.type` on text inputs.
 pub(crate) fn dynamic_control_field(
     p: &Plan,
-    b: &exact_plan::BindingsRow,
+    b: &BindingsRow,
 ) -> Option<exact_core::scene_delta::Field> {
-    crate::code::Scan::default()
+    Scan::default()
         .literal(&p.code_at(b.expr))
         .is_err()
         .then_some(exact_core::scene_delta::Field::Column(
-            crate::vocab::PropId::Type as u16,
+            PropId::Type as u16,
             exact_core::scene_delta::columns::Kind::Str,
         ))
 }
 
 /// Whether `b` is a non-literal `prop.type` binding attached to a `NodeType::TextInput`
 /// (excluding `textarea`) whose values stay inside text-field keyboard/password kinds (`LLP 1246.000` D1).
-pub(crate) fn dynamic_text_input_type(p: &Plan, b: &exact_plan::BindingsRow) -> bool {
+pub(crate) fn dynamic_text_input_type(p: &Plan, b: &BindingsRow) -> bool {
     b.kind == exact_plan::BindingKind::Prop
-        && b.id == crate::vocab::PropId::Type as u16
-        && crate::code::Scan::default()
-            .literal(&p.code_at(b.expr))
-            .is_err()
+        && b.id == PropId::Type as u16
+        && Scan::default().literal(&p.code_at(b.expr)).is_err()
         && p.nodes.iter().any(|n| {
             n.node_type == crate::vocab::NodeType::TextInput as u8
                 && n.bindings.iter().any(|id| {
@@ -366,7 +357,7 @@ pub(crate) fn dynamic_text_input_type(p: &Plan, b: &exact_plan::BindingsRow) -> 
         })
 }
 
-pub(crate) fn skips_table(links: crate::Links, key: &str) -> bool {
+pub(crate) fn skips_table(links: Links, key: &str) -> bool {
     contextual(links)
         && matches!(
             key,

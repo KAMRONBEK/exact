@@ -176,7 +176,7 @@ component App:
       button("Rate it 5", press=rate)
 ```
 
-The web refuses this example, because its state holds a record and an enum with cases. See [Restrictions on the web](#restrictions-on-the-web).
+The web refuses this example because `rate` changes the record `book`. See [Restrictions on the web](#restrictions-on-the-web).
 
 - Build a record with its type's name and every field: `Book(title="Dune", rating=4)`. A missing field is refused (`type-record-missing`). Contract has no `{ … }` record literal.
 - An enum's cases start with a capital letter and can carry fields. A string enum lists quoted strings instead, and `*` marks its default.
@@ -870,7 +870,7 @@ component App:
       button("Grow", press=grow)
 ```
 
-The web refuses this example, because `size` holds an enum and an expression reads the option `note`. See [Restrictions on the web](#restrictions-on-the-web).
+The web refuses this example because `grow` changes both inputs to the label, the enum `size` and the option `note`. See [Restrictions on the web](#restrictions-on-the-web).
 
 Use the form in braces anywhere an expression goes. For an option, put `case some(x)` first and `case none` second. An indented `match` expression works for an enum as the result of a `fn` block or one of its `if` branches.
 
@@ -972,10 +972,10 @@ If a child cannot own a request or task, declare it in the root and pass the val
 
 The web compiler turns an app into a static page with a small script, and refuses state that the script cannot hold (`web.static-required`):
 
-- A state cannot hold a record or an enum with cases. Keep each field in its own state, or use a string enum. A list of records is fine.
-- A state can hold an option. Read it with a `match` in the view, not with `??` or a `match` expression.
+- The compiler can render [text from a record](contract.md#records) or [an enum](contract.md#match) at build time when it reads only root state that never changes. For values the script must update, keep each field in its own state or use a string enum. A list of records is fine.
+- For an option that can change, use a `match` in the view. The script cannot update a `??` or `match` expression over that option.
 
-`exact check web` names the state and the line.
+`exact check web` points to the expression or action the compiler cannot translate.
 
 ### Compile limits
 

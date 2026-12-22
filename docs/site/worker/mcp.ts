@@ -1,7 +1,7 @@
 import { redirects } from '../constants/redirects.ts';
 import { site } from '../constants/site.ts';
 import { archivedNotice, resolveArchivedIndexAlias, resolveLatestAlias } from '../constants/versions.ts';
-import { pageDetails, type PageInfo, sectionsOf } from '../markdown-sections.ts';
+import { movedTarget, pageDetails, type PageInfo, sectionsOf } from '../markdown-sections.ts';
 import type { Assets } from './redirects.ts';
 import { bodyWithin, edgeCache, hitTitle, MAX_BODY_BYTES, MAX_QUERY_LENGTH, normalized, searchIndex, type Wait } from './ask.ts';
 
@@ -162,19 +162,31 @@ const siteData = async (context: Context): Promise<SiteData> => JSON.parse(await
 
 const pageInfo = async (context: Context, route: string): Promise<PageInfo> => JSON.parse(await textAt(context, `/assets/markdown/tools/${route}.json`));
 
-async function pageRoute(context: Context, page: string) {
-  const { pages } = await siteData(context);
+function pageRoute(page: string, { pages }: SiteData) {
   const entry = pages.find(({ path }) => path === page);
   if (!entry) throw new Error('The headings of that page are unavailable. Read the whole page with get_page_markdown.');
   return entry.route;
 }
 
 async function sectionMarkdown(context: Context, page: string, section: string) {
-  const route = await pageRoute(context, page);
-  const [{ headings }, markdown] = await Promise.all([pageInfo(context, route), textAt(context, `/assets/markdown/${route}.md`)]);
+  const data = await siteData(context);
+  const route = pageRoute(page, data);
+  const [{ headings, moved }, markdown] = await Promise.all([pageInfo(context, route), textAt(context, `/assets/markdown/${route}.md`)]);
   const found = sectionsOf(markdown, headings, section);
-  if (!found) throw new Error('No heading on that page matches section. get_page_info returns the headings of a page.');
-  return archivedNotice(page, site.origin || context.origin) + found;
+  if (found) return archivedNotice(page, site.origin || context.origin) + found;
+  const target = movedTarget(moved, section);
+  if (target) {
+    const targetRoute = pageRoute(target.path, data);
+    const notice = archivedNotice(target.path, site.origin || context.origin);
+    if (!target.fragment) return notice + (await textAt(context, `/assets/markdown/${targetRoute}.md`));
+    const [{ headings: targetHeadings }, targetMarkdown] = await Promise.all([
+      pageInfo(context, targetRoute),
+      textAt(context, `/assets/markdown/${targetRoute}.md`),
+    ]);
+    const movedFound = sectionsOf(targetMarkdown, targetHeadings, target.fragment);
+    if (movedFound) return notice + movedFound;
+  }
+  throw new Error('No heading on that page matches section. get_page_info returns the headings of a page.');
 }
 
 const PATH = {
@@ -243,7 +255,7 @@ const TOOLS: Tool[] = [
     inputSchema: { type: 'object', properties: { path: PATH }, required: ['path'], additionalProperties: false },
     annotations: { title: 'Get Exact docs page details', ...READ_ONLY },
     async answer({ path }, context) {
-      const route = await pageRoute(context, pageOf(path, context));
+      const route = pageRoute(pageOf(path, context), await siteData(context));
       return pageDetails(await pageInfo(context, route));
     },
   },

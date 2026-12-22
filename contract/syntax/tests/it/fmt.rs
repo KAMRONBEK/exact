@@ -1,6 +1,9 @@
 //! Source preservation is independent of AST equivalence: the AST discards
 //! comments, and numbers lose their spelling.
-use contract_syntax::{fmt::format, Lexer, TokenKind};
+use contract_syntax::{
+    fmt::{format, format_canonical},
+    Lexer, TokenKind,
+};
 
 fn trivia(src: &str) -> Vec<String> {
     let tokens = Lexer::tokenize(src, 1).unwrap();
@@ -741,7 +744,7 @@ component Detail:
 
 #[test]
 fn llp1223_cst_formatter_and_canonical() {
-    use contract_syntax::fmt::{format, format_canonical, semantic_eq};
+    use contract_syntax::fmt::semantic_eq;
     use contract_syntax::parse;
 
     let slate_src = r#"app App uses [routes]
@@ -882,6 +885,41 @@ component App(ready: bool, a: string, b: string):
         parse(props_src).unwrap(),
         parse(&props_canon).unwrap()
     ));
+}
+
+#[test]
+fn canonical_format_keeps_a_json_answer_on_its_line() {
+    let source = concat!(
+        "answer fetch \"https://a.test/x\" method GET with 200 {\"title\":\"Breakfast\"}\n",
+        "answer call \"save\" with {\"ok\":true}\n",
+        "answer source \"load\" with {\"count\":1}\n\n",
+        "test \"it loads\":\n",
+        "  request POST \"/items\" {\"title\":\"Milk\"} as grace expect 201\n",
+        "  tap \"reload\"\n",
+    );
+    let canonical = format_canonical(source).unwrap();
+    assert_eq!(
+        canonical,
+        source
+            .replace("{\"title\":\"Breakfast\"}", "{ \"title\": \"Breakfast\" }")
+            .replace("{\"ok\":true}", "{ \"ok\": true }")
+            .replace("{\"count\":1}", "{ \"count\": 1 }")
+            .replace("{\"title\":\"Milk\"}", "{ \"title\": \"Milk\" }")
+    );
+    assert_eq!(format_canonical(&canonical).unwrap(), canonical);
+
+    let spaced = source
+        .replace("answer fetch ", "answer  fetch")
+        .replace("request POST ", "request   POST ");
+    assert_eq!(format_canonical(&spaced).unwrap(), canonical);
+
+    let route =
+        "routes nav\n  answer \"/a\"\n    child \"/c\"\n\ncomponent App\n  view\n    text \"hi\"\n";
+    let formatted_route = format_canonical(route).unwrap();
+    assert!(
+        formatted_route.contains("answer \"/a\":"),
+        "{formatted_route}"
+    );
 }
 
 #[test]

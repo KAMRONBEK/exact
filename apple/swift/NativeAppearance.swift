@@ -72,9 +72,13 @@ extension SessionView {
         applyTextAreaGate(self, view, enabled: enabled, node: n)
       }
     }
-    if let layer = layers[id], layer.opacity != Float(alpha) { layer.opacity = Float(alpha) }
+    if let layer = layers[id], layer.opacity != Float(alpha), !groupedPaint(self, id) {
+      layer.opacity = Float(alpha)
+    }
     for shadow in outerShadowLayers(self, id) where shadow.opacity != Float(alpha) {
       shadow.opacity = Float(alpha)
     }
   }
 }
+
+@_transparent private func groupedPaint<T>(_: T, _: UInt32) -> Bool { false }

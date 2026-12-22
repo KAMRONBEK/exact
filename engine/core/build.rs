@@ -47,21 +47,9 @@ fn main() {
         exact_schema::MetricValue::Text("unset") => 0,
         _ => panic!("heading weight must be numeric or unset"),
     });
-    writeln!(out, "{weights:?};").unwrap();
-    writeln!(
-        out,
-        "const IOS_COLUMN: usize = {};",
-        metrics::column_index(Ios)
-    )
-    .unwrap();
+    let ios = metrics::column_index(Ios);
     let (w, h) = metrics::BUTTON_DEFAULT_SIZE;
-    writeln!(
-        out,
-        "pub(crate) const BUTTON_SIZE: [i32; 2] = [{}, {}];",
-        (w * 64.) as i32,
-        (h * 64.) as i32
-    )
-    .unwrap();
+    let button = [(w * 64.) as i32, (h * 64.) as i32];
     let to_u = |v: f32| (v * 64. + 0.5) as i32;
     let web = |id, fallback| metrics::length_in(id, Web, 16., 16.).unwrap_or(fallback);
     use exact_schema::metric::{MARK_SIZE, RANGE_HEIGHT, SWITCH_HEIGHT, SWITCH_WIDTH};
@@ -77,11 +65,6 @@ fn main() {
         [247., 36.],       // DateTimeLocal
     ]
     .map(|size| size.map(to_u));
-    writeln!(
-        out,
-        "pub(crate) const CONTROL_SIZES: [[i32; 2]; 8] = {controls:?};"
-    )
-    .unwrap();
     // The light and dark colour of each inset side, top first, as the kernel paints it:
     // the core writes no border colour, so an inset side is shaded from the same grey.
     let shadowed = (
@@ -90,14 +73,18 @@ fn main() {
     );
     let lit = (metrics::INSET_CURRENT_RGBA, metrics::INSET_CURRENT_RGBA);
     let shades = [shadowed, lit, lit, shadowed];
-    writeln!(
-        out,
-        "pub(crate) const INSET_SHADES: [(u32, u32); 4] = {shades:?};"
-    )
-    .unwrap();
     let ramps = exact_schema::LENGTH_RAMPS;
     assert!(ramps.len() <= 256);
-    writeln!(out, "const LENGTHS: &[[f32; BODY_COUNT]] = &[").unwrap();
+    writeln!(
+        out,
+        "{weights:?};
+const IOS_COLUMN: usize = {ios};
+pub(crate) const BUTTON_SIZE: [i32; 2] = {button:?};
+pub(crate) const CONTROL_SIZES: [[i32; 2]; 8] = {controls:?};
+pub(crate) const INSET_SHADES: [(u32, u32); 4] = {shades:?};
+const LENGTHS: &[[f32; BODY_COUNT]] = &["
+    )
+    .unwrap();
     for (_, sizes) in ramps {
         writeln!(out, "{sizes:?},").unwrap();
     }
@@ -124,16 +111,13 @@ fn main() {
     sp.dedup();
     let index = |n| sp.binary_search(&n).unwrap();
     let rows: Vec<_> = roles.iter().map(|&(s, h)| (index(s), index(h))).collect();
-    writeln!(out, "pub const MATERIAL_SP: [u8; {}] = {sp:?};", sp.len()).unwrap();
+    let count = sp.len();
+    let body = index(16);
     writeln!(
         out,
-        "#[cfg(any(test, exact_material_type))] const MATERIAL: &[(usize, usize)] = &{rows:?};"
-    )
-    .unwrap();
-    writeln!(
-        out,
-        "#[cfg(any(test, exact_material_type))] const BODY_SP: usize = {};",
-        index(16)
+        "pub const MATERIAL_SP: [u8; {count}] = {sp:?};
+#[cfg(any(test, exact_material_type))] const MATERIAL: &[(usize, usize)] = &{rows:?};
+#[cfg(any(test, exact_material_type))] const BODY_SP: usize = {body};"
     )
     .unwrap();
     let dest = PathBuf::from(env::var_os("OUT_DIR").unwrap());

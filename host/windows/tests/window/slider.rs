@@ -95,3 +95,61 @@ fn seeded_slider_discards_a_drag_on_replacement_resize_or_escape() {
     }
     assert_eq!(app.host.text("readout").as_deref(), Some("2/0/0"));
 }
+
+/// Use the same path for explicit range values and the keyboard. No
+/// adjustment may usurp an active pointer preview or move focus.
+#[test]
+#[cfg(feature = "slider")]
+fn seeded_slider_value_refuses_invalid_or_competing_edits_without_a_press() {
+    let mut app = Display::boot(contract::compile(LEVEL).unwrap(), (640, 480), 192).unwrap();
+    let show = |frame, _| Ok(frame);
+    app.dispatch(Expose, show).unwrap();
+    let node = app.host.find("level").unwrap();
+    let focus = app.host.focus();
+    let level = app.host.slider_value(node).unwrap();
+    assert_eq!((level.min, level.max, level.value), (2., 10., 2.));
+    assert_eq!((level.small_change, level.large_change), (2., 2.));
+    for invalid in [f64::NAN, f64::NEG_INFINITY, 1.999, 10.001, f64::INFINITY] {
+        assert!(!app.host.set_slider_value(node, invalid).unwrap());
+    }
+    assert!(app.host.set_slider_value(node, 5.8).unwrap());
+    assert_eq!(app.host.focus(), focus);
+    assert!(!app.host.set_slider_value(node, 8.).unwrap());
+    app.dispatch(Expose, show).unwrap();
+    assert_eq!(app.host.text("readout").unwrap(), "6/1/1");
+    assert_eq!(app.host.slider_value(node).unwrap().value, 6.);
+    app.dispatch(Down(60, 46), show).unwrap();
+    app.dispatch(Drag(408), show).unwrap();
+    assert_eq!(app.host.slider_value(node).unwrap().value, 6.);
+    assert!(!app.host.set_slider_value(node, 10.).unwrap());
+    app.dispatch(Up(408, 46), show).unwrap();
+    assert_eq!(app.host.text("readout").unwrap(), "10/2/2");
+
+    let disabled = LEVEL.replace("step=2", "step=2 disabled=true");
+    let mut app = Display::boot(contract::compile(&disabled).unwrap(), (320, 240), 96).unwrap();
+    app.dispatch(Expose, show).unwrap();
+    let node = app.host.find("level").unwrap();
+    assert_eq!(app.host.slider_value(node).unwrap().value, 2.);
+    assert!(!app.host.set_slider_value(node, 8.).unwrap());
+    let text = app.host.find("readout").unwrap();
+    assert!(app.host.slider_value(text).is_none());
+    assert!(!app.host.set_slider_value(text, 8.).unwrap());
+    assert_eq!(app.host.text("readout").unwrap(), "2/0/0");
+}
+
+#[test]
+#[cfg(feature = "slider")]
+fn seeded_slider_value_requires_a_visible_presented_control() {
+    let source = LEVEL.replace(
+        "column padding=10:",
+        "column height=60 overflow=\"scroll\":\n      text \"Above\" height=100 flex-shrink=0",
+    );
+    let mut app = Display::boot(contract::compile(&source).unwrap(), (320, 240), 96).unwrap();
+    let show = |frame, _| Ok(frame);
+    let node = app.host.find("level").unwrap();
+    assert!(!app.host.set_slider_value(node, 4.).unwrap());
+    app.dispatch(Expose, show).unwrap();
+    assert_eq!(app.host.slider_value(node).unwrap().value, 2.);
+    assert!(!app.host.set_slider_value(node, 4.).unwrap());
+    assert_eq!(app.host.text("readout").unwrap(), "2/0/0");
+}

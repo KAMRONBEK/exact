@@ -844,6 +844,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     Ignore auto-repeat. Use the engine's form edit path for the step
     and for ordered input and change. [Check a scaled track](../host/windows/tests/window/slider.rs)
     across capture loss, a changed revision and a disabled control.
+    For an absolute adjustment require a settled, visible, enabled
+    control and no held press. Reject invalid values before dispatch.
+    Keep keyboard focus and let the same form edit snap to the step.
+    Report committed values and keyboard increments during a drag.
   - A timed presenter may opt into `Sources::MEDIA_SEEK`. Route each
     committed `fastSeek(id, seconds)` to the unique media element in
     the action's input frame. Require finite seconds, the matching
@@ -1036,13 +1040,16 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     branches without reading their cells. Leave literal cells such
     as `25%` as text. [Check precedence and skipped references](../host/windows/tests/sheet/conditions.rs).
   - Group [expenses](../apps/sheet/Expenses.tsv) with
-    `COUNTIF(keys, criterion)` and `SUMIF(keys, criterion, amounts)`.
-    With no amounts, sum the matching keys. Require equal rectangles.
-    Accept a cell, decimal or quoted label with doubled quotes. Trim
-    text, compare decimals numerically and compare other labels in
-    uppercase. Reject a leading comparison operator or any `*`, `?`
-    or `~` in a criterion. Visit keys in row order. Read only matching
-    amounts, counting all reads against the existing budget. Preserve
+    `COUNTIF(keys, criterion)`, `SUMIF(keys, criterion, amounts)` and
+    `AVERAGEIF(keys, criterion, amounts)`. Use keys for omitted amounts.
+    Require equal rectangles. Sum and average only numeric matches.
+    An empty average gives `#DIV/0!`. Accept a cell, decimal or quoted
+    label with doubled quotes. Trim text and compare labels in uppercase.
+    Compare decimals numerically. In [Tables](../apps/sheet/Tables.tsv),
+    `">=3"` selects parties of three or more. All six IF comparison
+    operators require a decimal operand and skip nonnumeric keys.
+    Reject wildcards (`*`, `?` and `~`). Visit keys in row order. Read
+    only matching amounts, counting reads against the budget. Preserve
     forward dependencies and skip inactive IF branches. Fill shifts
     references outside quotes. [Check a last-row refund, fill to
     another group, undo, reopening and a quoted address in a 1,024-row
@@ -6471,6 +6478,42 @@ when it leaves the snapshot, its generation changes or the window closes.
 The [provider](../host/windows/src/win32/access.rs) queues focus and
 [Invoke](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementinginvoke)
 on the window's input channel. Check the presentation version on delivery.
+
+In a watched window with timed playback, [let queued input run before
+an optional clock update](../host/windows/tests/player/turn.rs). Check
+for pending input and claim the update under the same lock that guards
+the provider's version check and nonblocking send. Refuse new commands
+while draining input for a due update and until the display processes
+the update, even for an unchanged frame. Release the lock before calling
+the app or presenting. Completion and failure still take priority.
+Never retarget a command to a new presentation.
+
+With `slider` and `RANGE_CONTROLS`, include named horizontal sliders
+in the same snapshot. Keep `Watch::current` and invocation exclusive
+to buttons. Read committed values and keyboard increments through
+`Watch::sliders`. Queue one `set_value` at a time per window. Release
+the reservation on delivery or cancellation. Refuse a drag in progress,
+a disabled target or an invalid number. Only invocation may accept a
+picker result. Slider focus shows keyboard focus. An adjustment leaves
+focus alone.
+
+[Player](../apps/player/app.contract) keeps its volume control across
+tracks. Key the timeline by playback session. A saved reference must
+expire on replacement, replay or failure. [Check the same duration
+twice](../host/windows/tests/player/commands.rs), including a return to
+the original track. At the upper limit, seek to the final playable
+second. Keep the end position for completion.
+
+Expose a horizontal [Slider](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-supportslidercontroltype)
+with [RangeValue](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementingrangevalue).
+Keep Invoke on buttons. Reject a disabled, retired or busy target and
+an invalid number at the provider. Successful SetValue queues a single
+adjustment. It grants no clipboard access. A client can request focus
+separately, including through [automatic focus](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomation2-put_autosetfocus).
+Publish changes to limits, increments and values after presentation.
+Release the snapshot lock before raising events. [Read the result](../host/windows/tests/desktop/player.rs)
+through the same provider and require the event to carry the snapped
+value. Reject a later write through a closed window.
 
 [Invoke Speed](../host/windows/tests/desktop/player.rs) from another
 process. Require the new name on the original element, unchanged playback

@@ -159,7 +159,8 @@ fn system_bars_follow_the_visible_route_and_presentation() -> Result<()> {
     let result = check_bars(&mut device, "system-bars", &plain)
         .and_then(|_| check_bars(&mut device, "system-bars-scoped", scoped));
     device.delete()?;
-    result
+    result?;
+    duo_status_bar::toggle_follows_the_controller_guide()
 }
 
 fn follows_guide(tops: &[[f64; 2]], end: f64) -> bool {
@@ -979,6 +980,9 @@ fn duo_form_sheet_follows_the_window_edge() -> Result<()> {
     );
     Ok(())
 }
+
+#[path = "duo_status_bar.rs"]
+mod duo_status_bar;
 
 #[path = "compact_sheet.rs"]
 mod compact_sheet;

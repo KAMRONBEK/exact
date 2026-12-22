@@ -411,15 +411,30 @@ def stage_mac_hosts(part, directory, executable):
     (part / "macos/index.json").write_text(json.dumps(sorted(index)))
 
 def stage_windows_android(core, builder, executable, kit):
-    """Build the host and its reference plan together, from the core's Hello example."""
-    if kit != "hello":
-        raise SystemExit("toolchain.android-kit: set EXACT_ANDROID_KIT=hello on Windows")
+    if kit not in ("hello", "plain"):
+        raise SystemExit("toolchain.android-kit: set EXACT_ANDROID_KIT=hello or plain on Windows")
+    examples = core / "examples"
+    recipes = core / "android"
+    stage_windows_host(examples / "hello", recipes, builder, executable)
+    if kit == "plain":
+        for name in ("counter", "card"):
+            app = examples / name
+            app.mkdir()
+            shutil.copyfile(examples / "hello/app.json", app / "app.json")
+            shutil.copyfile(ROOT / f"toolchain/android/{name}.contract", app / "app.contract")
+            if name == "card":
+                (app / "assets").mkdir()
+                shutil.copyfile(ROOT / "apps/apple-images/assets/sample.png", app / "assets/sample.png")
+            stage_windows_host(app, recipes / name, builder / name, executable)
+
+
+def stage_windows_host(app, recipes, builder, executable):
     builder.mkdir()
-    output = builder.parent / "hello-apk"
+    output = app.parents[2] / f"{app.name}-apk"
     env = dict(os.environ, EXACT_ANDROID_EXPORT=str(builder / "unstripped"))
     env.pop("EXACT_TOOLCHAIN_ROOT", None)
     subprocess.run([str(executable), "build", "android", "--out", str(output)],
-                   cwd=core / "examples/hello", env=env, check=True, stdout=sys.stderr)
+                   cwd=app, env=env, check=True, stdout=sys.stderr)
     dex = builder / "dex"
     dex.mkdir()
     with zipfile.ZipFile(output / "app.apk") as apk:
@@ -428,7 +443,7 @@ def stage_windows_android(core, builder, executable, kit):
                 (dex / name).write_bytes(apk.read(name))
         if not (dex / "classes.dex").is_file():
             raise SystemExit("toolchain.android-dex: rebuild the Windows Android host")
-        recipe = core / "android/unsigned.apk"
+        recipe = recipes / "unsigned.apk"
         recipe.parent.mkdir()
         with zipfile.ZipFile(recipe, "x") as archive:
             archive.writestr(zipfile.ZipInfo("assets/app.plan"), apk.read("assets/app.plan"))

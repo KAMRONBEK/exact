@@ -429,6 +429,9 @@ impl vte::Perform for State {
                 // Buttons 6 and 7: the wheel tilted or swiped sideways.
                 66 | 67 => return,
                 _ if btn & 32 != 0 => MouseKind::Move,
+                // Only button 1 presses: not the middle or right button,
+                // nor buttons 8 to 11, which add 128.
+                b if b & (3 | 128) != 0 => return,
                 _ if action == 'm' => MouseKind::Up,
                 _ => MouseKind::Down,
             };

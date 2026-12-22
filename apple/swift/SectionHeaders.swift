@@ -34,7 +34,7 @@ class SectionScroll: SectionScrollBase {
         let parent = host.views[section], parent.superview === self, view.superview === parent
       else { continue }
       let slot = header.frame
-      let paint = host.layers[id]
+      let paint = host.independentPaint(id)
       if snapshot.row(id, .paint) as ExactScenePaint? == nil {
         view.layer.backgroundColor = host.layers[owner]?.backgroundColor ?? layer.backgroundColor
       }

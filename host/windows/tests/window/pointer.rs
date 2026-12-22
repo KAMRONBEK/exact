@@ -147,6 +147,27 @@ fn seeded_command_access_alone_keeps_scrolling_content_private() {
     app.dispatch(Expose, |f, _| Ok(f)).unwrap();
     assert_eq!(buttons.current().len(), 1);
     assert_eq!(buttons.current()[0].name, "Clear");
+    #[cfg(feature = "slider")]
+    {
+        let source = source.replace(
+            "      text picked",
+            r#"      input type="range" value=5 aria-label="Level" testId="level""#,
+        );
+        let mut app = Display::with_calls(
+            contract::compile(&source).unwrap(),
+            Toolbar,
+            (640, 480),
+            96,
+            || {},
+        )
+        .unwrap();
+        let buttons = app.targets().watch_buttons();
+        app.dispatch(Expose, |f, _| Ok(f)).unwrap();
+        let node = app.host.find("level").unwrap();
+        assert!(app.host.slider_value(node).is_some());
+        assert!(buttons.sliders().is_empty());
+        assert_eq!(buttons.current().len(), 1);
+    }
 }
 
 #[test]

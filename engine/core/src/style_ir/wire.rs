@@ -1,5 +1,18 @@
 use super::*;
 
+pub(super) const DISPLAYS: [Display; 4] =
+    [Display::Block, Display::Flex, Display::None, Display::Grid];
+pub(super) const ALIGNS: [Align; 7] = [
+    Align::Start,
+    Align::Center,
+    Align::End,
+    Align::Stretch,
+    Align::FlexStart,
+    Align::FlexEnd,
+    Align::Baseline,
+];
+pub(super) const DIRS: [Direction; 2] = [Direction::Ltr, Direction::Rtl];
+
 impl FlexDirection {
     pub(super) const BY_TAG: [Self; 4] = [
         Self::Row,
@@ -46,17 +59,6 @@ fn i32_le(input: &mut &[u8]) -> Result<i32, CoreFault> {
 }
 fn read_value(tag: u8, input: &mut &[u8]) -> Result<StyleValue, CoreFault> {
     use StyleValue as V;
-    const DISPLAYS: [Display; 4] = [Display::Block, Display::Flex, Display::None, Display::Grid];
-    const ALIGNS: [Align; 7] = [
-        Align::Start,
-        Align::Center,
-        Align::End,
-        Align::Stretch,
-        Align::FlexStart,
-        Align::FlexEnd,
-        Align::Baseline,
-    ];
-    const DIRS: [Direction; 2] = [Direction::Ltr, Direction::Rtl];
     #[inline]
     fn pick<T: Copy>(table: &[T], input: &mut &[u8]) -> Result<T, CoreFault> {
         table

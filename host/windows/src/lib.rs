@@ -254,6 +254,9 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     /// With COMMAND_BUTTONS, include visible buttons inside scroll areas.
     #[cfg(feature = "button-access")]
     const SCROLL_BUTTONS: bool = false;
+    /// Include named, visible sliders in the command snapshot.
+    #[cfg(all(feature = "button-access", feature = "slider"))]
+    const RANGE_CONTROLS: bool = false;
     /// One permanent root owns plain arrows, including consecutive steps
     /// through the same data. No step may replace the navigation scope.
     #[cfg(feature = "paired-arrows")]

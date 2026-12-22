@@ -13,8 +13,14 @@ pub const STRIPS: &str = concat!(
 
 pub fn viewport_seeds(
     compile: &dyn Fn(&str, &str, &str) -> PathBuf,
-) -> [(PathBuf, &'static str, bool); 95] {
+) -> [(PathBuf, &'static str, bool); 96] {
     [
+        (
+            "stale_indicator_band",
+            "if visible != indicators { next.visibleTracks = visible }",
+            "",
+            "stale side moved the indicator",
+        ),
         (
             "sheet_window_overlap",
             "if scroll.window == nil, awaitingSheetBounds(route) { overlap = .init() }",

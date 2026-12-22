@@ -6,8 +6,8 @@ mod audio;
 mod video;
 
 use crate::{AudioEvent, AudioTrack, MediaFiles};
-pub(crate) use audio::Status;
 pub(super) use audio::{button, media_key};
+pub(crate) use audio::{Admission, Status};
 use audio::{Sample, State};
 use std::{
     sync::{mpsc, Arc, Mutex},
@@ -177,7 +177,8 @@ impl Playback {
         rate: Option<f64>,
         video: bool,
         minimized: bool,
-        idle: bool,
+        admission: Option<&Admission>,
+        idle: impl FnOnce() -> bool,
     ) -> Option<AudioEvent> {
         let mut state = self.state.lock().unwrap();
         state.video = video;
@@ -186,7 +187,10 @@ impl Playback {
         if state.update_playback(next, volume) || changed || state.ready() {
             let _ = self.signal.try_send(());
         }
-        state.take_event(idle)
+        match admission {
+            Some(gate) => gate.next(&mut state, idle),
+            None => state.take_event(idle()),
+        }
     }
 }
 

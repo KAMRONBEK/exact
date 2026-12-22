@@ -1,8 +1,15 @@
 use super::*;
-use exact_core_plan::{NativeBand, NativeReport};
+use alloc::rc::Rc;
+#[cfg(exact_tier2_text)]
+use core::any::Any;
+#[cfg(exact_tier2_text)]
+use exact_core::layout_seam::{LayoutDriver, ShaperAttachHook};
+use exact_core::layout_seam::{LayoutEnv, MeasurePoints, TextRequest};
+use exact_core_plan::{viewport_data::Sample, NativeBand, NativeReport};
 use exact_engine_api::{
     ContentOwnerId, EnvViewport, InsetViewport, OwnerSample, SafeAreaInsets, ViewportSample,
 };
+use exact_scene::{text::StyledPlatform, ClipRect, ScrollExtent, Sides};
 
 mod keyboard;
 mod owner;
@@ -33,8 +40,8 @@ pub enum KeyboardPolicy {
     Overlay,
 }
 
-pub(super) fn to_core_env(sample: &ViewportSample) -> exact_core::layout_seam::LayoutEnv {
-    exact_core::layout_seam::LayoutEnv {
+pub(super) fn to_core_env(sample: &ViewportSample) -> LayoutEnv {
+    LayoutEnv {
         safe_area: inset_edges(sample.safe_area),
         viewport: [sample.width, sample.height],
         regions: sample.regions,
@@ -47,7 +54,7 @@ pub(super) fn to_core_env(sample: &ViewportSample) -> exact_core::layout_seam::L
     }
 }
 
-pub(super) fn from_core_env(env: &exact_core::layout_seam::LayoutEnv, font: f32) -> ViewportSample {
+pub(super) fn from_core_env(env: &LayoutEnv, font: f32) -> ViewportSample {
     ViewportSample {
         width: env.viewport[0],
         height: env.viewport[1],
@@ -91,7 +98,7 @@ where
     #[cfg(exact_button_metrics)]
     pub fn set_button_metrics(
         &mut self,
-        next: alloc::rc::Rc<exact_core::layout_seam::ButtonMetrics>,
+        next: Rc<exact_core::layout_seam::ButtonMetrics>,
     ) -> Verdict {
         if self
             .host
@@ -190,23 +197,15 @@ where
 
     /// Read both quantities from the same publication. Equal lengths can
     /// have different sources without moving a single row.
-    pub fn scroll_clearance(
-        &self,
-        revision: u64,
-        node: u32,
-    ) -> Option<exact_engine_api::ScrollClearance> {
+    pub fn scroll_clearance(&self, revision: u64, node: u32) -> Option<ScrollClearance> {
         self.navigation_clearance(revision, node)
-            .map(|v| exact_engine_api::ScrollClearance {
+            .map(|v| ScrollClearance {
                 padding: v.padding,
                 credit: v.credit,
             })
     }
 
-    pub fn navigation_clearance(
-        &self,
-        revision: u64,
-        node: u32,
-    ) -> Option<exact_engine_api::NavigationClearance> {
+    pub fn navigation_clearance(&self, revision: u64, node: u32) -> Option<NavigationClearance> {
         let slot = self.published_scroll(revision, node)?;
         let core = self.session.as_ref()?.core();
         let style = core.computed_style(slot)?;
@@ -223,7 +222,7 @@ where
             .inspect(|_| edges |= 1 << i)
             .unwrap_or_default()
         };
-        Some(exact_engine_api::NavigationClearance {
+        Some(NavigationClearance {
             padding: inset_points(used),
             credit: insets(core::array::from_fn(credit)),
             edges,
@@ -231,7 +230,7 @@ where
     }
 
     /// Query only a scroll port in the published scene, including a revision being applied.
-    pub fn scroll_terms(&self, revision: u64, node: u32) -> Option<exact_engine_api::ScrollTerms> {
+    pub fn scroll_terms(&self, revision: u64, node: u32) -> Option<ScrollTerms> {
         let slot = self.published_scroll(revision, node)?;
         let session = self.session.as_ref()?;
         let env = self.window.layout_env();
@@ -285,7 +284,7 @@ where
                 keyboard.bottom = (height - gap as f32 / 64.).max(0.);
             }
         }
-        Some(exact_engine_api::ScrollTerms {
+        Some(ScrollTerms {
             reach: inset_points(reach),
             overlap: inset_points(overlap),
             keyboard,
@@ -344,8 +343,8 @@ where
         Some((next, body))
     }
 
-    fn resize_error(&mut self, error: exact_core_plan::ActionError) -> Verdict {
-        let exact_core_plan::ActionError::Core(e) = error else {
+    fn resize_error(&mut self, error: ActionError) -> Verdict {
+        let ActionError::Core(e) = error else {
             return Verdict::AppRefused;
         };
         if let CoreVerdict::Refused(RefusalCause::Fault(CoreFault::LayoutRefused(key))) = e {
@@ -663,9 +662,9 @@ where
                 session.set_change_key(Some(now));
             }
             let epoch = session.reader().epoch();
-            let vp_sample = exact_core_plan::viewport_data::Sample {
+            let vp_sample = Sample {
                 preferences: sample_in.preferences,
-                ..exact_core_plan::viewport_data::Sample::from_env(&core_env)
+                ..Sample::from_env(&core_env)
             };
             let resized = session.resize_env_sample(
                 &self.view.sites.roots,
@@ -748,9 +747,7 @@ where
 
     /// Project only the primary scroll views referenced by the published route bars.
     #[cfg(exact_native)]
-    pub fn navigation_scroll_clearances(
-        &self,
-    ) -> Vec<(u32, exact_engine_api::NavigationClearance)> {
+    pub fn navigation_scroll_clearances(&self) -> Vec<(u32, NavigationClearance)> {
         let snapshot = self.view.scene.snapshot();
         // A named scroll also needs its local clearance with the default window fit.
         snapshot
@@ -854,15 +851,15 @@ pub(super) fn text_white_space(
 /// height the core resolved, on the default style.
 #[cfg(not(exact_core_no_std))]
 pub(super) fn measure_points<const SELECT: u32>(
-    platform: Box<dyn exact_scene::text::StyledPlatform>,
-) -> exact_core::layout_seam::MeasurePoints {
+    platform: Box<dyn StyledPlatform>,
+) -> MeasurePoints {
     use exact_schema::{
         AxisOffer, Direction, FontStyle, OverflowWrap, Paragraph, TextAlign, TextMeasureRequest,
         TextOverflow, TextRun, TextStyle, TextWrapStyle, WhiteSpace,
     };
     let base = measure_style();
     let plain = measure_paragraph(base);
-    alloc::rc::Rc::new(move |r: &exact_core::layout_seam::TextRequest<'_>| {
+    Rc::new(move |r: &TextRequest<'_>| {
         let style = TextStyle {
             font_size: r.size,
             font_weight: r.weight,
@@ -912,7 +909,7 @@ pub(super) fn measure_points<const SELECT: u32>(
                     let shown = hyphens.shown(alloc::borrow::Cow::Borrowed(run.text));
                     TextRun::new(shown, run_style)
                 })
-                .collect::<alloc::vec::Vec<_>>();
+                .collect::<Vec<_>>();
             &multi_runs
         };
         let request = TextMeasureRequest {
@@ -979,10 +976,10 @@ pub(super) fn measure_points<const SELECT: u32>(
 
 #[cfg(exact_core_no_std)]
 pub(super) fn measure_points<const SELECT: u32>(
-    platform: Box<dyn exact_scene::text::StyledPlatform>,
-) -> exact_core::layout_seam::MeasurePoints {
+    platform: Box<dyn StyledPlatform>,
+) -> MeasurePoints {
     use exact_scene::text::{AxisOffer, Measurement, ResolvedStyle, TextRun};
-    alloc::rc::Rc::new(move |r: &exact_core::layout_seam::TextRequest<'_>| {
+    Rc::new(move |r: &TextRequest<'_>| {
         let single_run;
         let multi_runs;
         let runs: &[TextRun<'_>] = if r.runs.is_empty() {
@@ -1000,7 +997,7 @@ pub(super) fn measure_points<const SELECT: u32>(
                         },
                     )
                 })
-                .collect::<alloc::vec::Vec<_>>();
+                .collect::<Vec<_>>();
             &multi_runs
         };
         let m = platform.measure(&Measurement {
@@ -1064,12 +1061,8 @@ pub(super) fn sample(v: Viewport) -> Result<Option<(Constraints, BodyFont)>, Lay
 
 #[cfg(exact_tier2_text)]
 pub(super) enum Tier2DriverHook {
-    Override(
-        alloc::boxed::Box<
-            dyn FnMut() -> alloc::boxed::Box<dyn exact_core::layout_seam::LayoutDriver>,
-        >,
-    ),
-    Attach(alloc::boxed::Box<dyn FnMut() -> exact_core::layout_seam::ShaperAttachHook>),
+    Override(Box<dyn FnMut() -> Box<dyn LayoutDriver>>),
+    Attach(Box<dyn FnMut() -> ShaperAttachHook>),
 }
 
 #[cfg(exact_tier2_text)]
@@ -1091,10 +1084,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     #[cfg(exact_tier2_text)]
     pub fn set_tier2_layout_factory(
         &mut self,
-        factory: alloc::boxed::Box<
-            dyn FnMut() -> alloc::boxed::Box<dyn exact_core::layout_seam::LayoutDriver>,
-        >,
-        host_handle: alloc::boxed::Box<dyn core::any::Any>,
+        factory: Box<dyn FnMut() -> Box<dyn LayoutDriver>>,
+        host_handle: Box<dyn Any>,
     ) {
         self.host.tier2_driver = Some(Tier2DriverHook::Override(factory));
         self.host.tier2_handle = Some(host_handle);
@@ -1106,8 +1097,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     #[cfg(exact_tier2_text)]
     pub fn set_tier2_shaper_attach(
         &mut self,
-        attach: alloc::boxed::Box<dyn FnMut() -> exact_core::layout_seam::ShaperAttachHook>,
-        host_handle: alloc::boxed::Box<dyn core::any::Any>,
+        attach: Box<dyn FnMut() -> ShaperAttachHook>,
+        host_handle: Box<dyn Any>,
     ) {
         self.host.tier2_driver = Some(Tier2DriverHook::Attach(attach));
         self.host.tier2_handle = Some(host_handle);
@@ -1115,7 +1106,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// Borrow the session-local Tier-2 host handle installed by the platform adapter.
     #[cfg(exact_tier2_text)]
-    pub fn tier2_host_handle(&self) -> Option<&dyn core::any::Any> {
+    pub fn tier2_host_handle(&self) -> Option<&dyn Any> {
         self.host.tier2_handle.as_deref()
     }
 
@@ -1157,7 +1148,7 @@ mod tests;
 /// clip adds travel. The host adjusts its own safe area separately.
 pub(super) fn publish_overflow<const SELECT: u32>(
     core: &exact_core_plan::paint::Reader<'_>,
-    sides: &mut exact_scene::Sides,
+    sides: &mut Sides,
     host: &exact_core::scene_names::HostRow,
     clips: bool,
     drag_start: bool,
@@ -1183,7 +1174,7 @@ pub(super) fn publish_overflow<const SELECT: u32>(
                 .map(f32::from_bits);
             side(
                 sides,
-                exact_scene::ClipRect::new(
+                ClipRect::new(
                     node,
                     left,
                     top,
@@ -1226,11 +1217,11 @@ pub(super) fn publish_overflow<const SELECT: u32>(
     } else {
         2
     };
-    let publish = |sides: &mut exact_scene::Sides, width, height| {
+    let publish = |sides: &mut Sides, width, height| {
         if dismissal != 0 || report_axis != 0 || drag_start || width > 0. || height > 0. {
-            let row = exact_scene::ScrollExtent::new(node, width, height, dismissal, report_axis);
+            let row = ScrollExtent::new(node, width, height, dismissal, report_axis);
             #[cfg(exact_native)]
-            let row = exact_scene::ScrollExtent {
+            let row = ScrollExtent {
                 drag_start: drag_start.into(),
                 ..row
             };
@@ -1245,10 +1236,7 @@ pub(super) fn publish_overflow<const SELECT: u32>(
         .layout
         .ok_or("missing scrollport layout")?
         .scroll_port(extended);
-    side(
-        sides,
-        exact_scene::ClipRect::new(node, p.left, p.top, p.width, p.height),
-    );
+    side(sides, ClipRect::new(node, p.left, p.top, p.width, p.height));
     // A short document can be smaller than the owner. Filling the port
     // there would turn UIKit's adjusted insets into extra travel.
     let span = |owner, travel: f64| {

@@ -4,9 +4,13 @@ include!("../../../core/src/forward.rs");
 
 use super::{ActionIntents, Demand, Session, State};
 use crate::host_facts::HostFacts;
+use crate::live_time::TimeContext;
 use alloc::{borrow::ToOwned, string::String, vec::Vec};
 use exact_core::layout_seam::Constraints;
-use exact_core::{CoreSession, SlotId};
+use exact_core::{
+    style_ir::BodyFont, CoreFault, CoreSession, CoreVerdict, HostPublication, RefusalCause, SlotId,
+    Turn,
+};
 use exact_core_data::viewport::Sample;
 use exact_core_eval::routes::ViewportGeometry;
 use exact_plan::{Plan, SlotsId, Value};
@@ -56,18 +60,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         pub fn replace_button_metrics(
             &mut self,
             next: alloc::rc::Rc<exact_core::layout_seam::ButtonMetrics>,
-        ) -> Result<(), exact_core::CoreVerdict>;
+        ) -> Result<(), CoreVerdict>;
         #[cfg(exact_host_appkit)]
-        pub fn remeasure_text(&mut self) -> Result<(), exact_core::CoreVerdict>;
+        pub fn remeasure_text(&mut self) -> Result<(), CoreVerdict>;
         /// Constrain every root to a new viewport in one layout turn.
         pub fn resize_roots(
             &mut self,
             roots: &[SlotId],
             space: Constraints,
-        ) -> Result<(), exact_core::CoreVerdict>;
+        ) -> Result<(), CoreVerdict>;
         pub fn reader(&self) -> exact_core::scene_delta::ReaderProjection;
         pub fn take_revision(&mut self) -> Option<exact_core::scene_delta::PublishedRevision>;
-        pub fn acknowledge(&mut self, epoch: u64) -> Result<(), exact_core::CoreFault>;
+        pub fn acknowledge(&mut self, epoch: u64) -> Result<(), CoreFault>;
         /// Give back what a bulk revision grew the pending delta's records to, once it is
         /// taken.
         pub fn release_records(&mut self);
@@ -122,11 +126,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         (style.border_box && points.is_finite() && points >= 0.).then_some(owner)
     }
 
-    pub fn present_height(
-        &mut self,
-        id: SlotId,
-        height: Option<f32>,
-    ) -> Result<(), exact_core::CoreVerdict> {
+    pub fn present_height(&mut self, id: SlotId, height: Option<f32>) -> Result<(), CoreVerdict> {
         self.core.turn(|turn| turn.present_height(id, height))
     }
 
@@ -139,7 +139,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         &mut self,
         modal_group: u32,
         bounds: Option<(f32, f32)>,
-    ) -> Result<bool, exact_core::CoreVerdict> {
+    ) -> Result<bool, CoreVerdict> {
         if modal_group == 0 || self.plan.router.is_none() {
             return Ok(false);
         }
@@ -148,9 +148,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 let Some(c) =
                     Constraints::from_points(w, h).filter(|c| c.width > 0 && c.height > 0)
                 else {
-                    return Err(exact_core::CoreVerdict::Refused(
-                        exact_core::RefusalCause::Fault(exact_core::CoreFault::InvalidPlan),
-                    ));
+                    return Err(CoreVerdict::Refused(RefusalCause::Fault(
+                        CoreFault::InvalidPlan,
+                    )));
                 };
                 Some((c.width, c.height))
             }
@@ -195,8 +195,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         &mut self,
         roots: &[SlotId],
         space: Constraints,
-        body: exact_core::style_ir::BodyFont,
-    ) -> Result<(), exact_core::CoreVerdict> {
+        body: BodyFont,
+    ) -> Result<(), CoreVerdict> {
         self.resize_sample(
             roots,
             space,
@@ -205,16 +205,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         )
         .map_err(|error| match error {
             super::ActionError::Core(verdict) => verdict,
-            _ => exact_core::CoreVerdict::Refused(exact_core::RefusalCause::Fault(
-                exact_core::CoreFault::InvalidPlan,
-            )),
+            _ => CoreVerdict::Refused(RefusalCause::Fault(CoreFault::InvalidPlan)),
         })
     }
     pub fn resize_sample(
         &mut self,
         roots: &[SlotId],
         space: Constraints,
-        body: exact_core::style_ir::BodyFont,
+        body: BodyFont,
         points: [f32; 2],
     ) -> Result<(), super::ActionError> {
         self.resize_sample_using(roots, space, body, points, |_| Ok(()))
@@ -224,9 +222,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         &mut self,
         roots: &[SlotId],
         space: Constraints,
-        host: exact_core::style_ir::BodyFont,
+        host: BodyFont,
         points: [f32; 2],
-        change: impl FnOnce(&mut exact_core::Turn<'_>) -> Result<(), exact_core::CoreFault>,
+        change: impl FnOnce(&mut Turn<'_>) -> Result<(), CoreFault>,
     ) -> Result<(), super::ActionError> {
         let width = (space.width / 64).max(0) as u32;
         let split = self
@@ -267,7 +265,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         &mut self,
         roots: &[SlotId],
         space: Constraints,
-        host: exact_core::style_ir::BodyFont,
+        host: BodyFont,
         viewport_sample: Sample,
         env: Option<exact_core::layout_seam::LayoutEnv>,
         split_geom: Option<ViewportGeometry>,
@@ -292,13 +290,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         &mut self,
         roots: &[SlotId],
         space: Constraints,
-        host: exact_core::style_ir::BodyFont,
+        host: BodyFont,
         split_geom: Option<ViewportGeometry>,
         next_sample: impl FnOnce(Sample) -> Sample,
-        change: impl FnOnce(&mut exact_core::Turn<'_>) -> Result<(), exact_core::CoreFault>,
+        change: impl FnOnce(&mut Turn<'_>) -> Result<(), CoreFault>,
     ) -> Result<(), super::ActionError> {
         let body = self.state.effective(host)?;
-        let edit = move |turn: &mut exact_core::Turn<'_>| {
+        let edit = move |turn: &mut Turn<'_>| {
             change(turn)?;
             turn.set_body_font(roots, body)?;
             roots
@@ -475,7 +473,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let next_ctx = state
             .live_times
             .as_ref()
-            .map(|_| crate::live_time::TimeContext::from_host_facts(&next));
+            .map(|_| TimeContext::from_host_facts(&next));
         let (locale, previous) = state.stage_host_facts::<DATA>(&self.plan, Some(next));
         let mut intents = match &state.data {
             Some(data) if previous.is_some() => refresh_rows(data.host_fact_rows()),
@@ -514,10 +512,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 
     /// Update `<time datetime=...>` wall-clock and locale context in a presentation turn.
-    pub fn set_time_context(
-        &mut self,
-        next_ctx: crate::live_time::TimeContext,
-    ) -> Result<bool, super::ActionError> {
+    pub fn set_time_context(&mut self, next_ctx: TimeContext) -> Result<bool, super::ActionError> {
         self.stage_live_times(Some(&next_ctx))
     }
 
@@ -527,10 +522,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Ok(Vec::new())
     }
 
-    fn stage_live_times(
-        &mut self,
-        next: Option<&crate::live_time::TimeContext>,
-    ) -> Result<bool, super::ActionError> {
+    fn stage_live_times(&mut self, next: Option<&TimeContext>) -> Result<bool, super::ActionError> {
         let Some(times) = self.state.as_mut().and_then(|s| s.live_times.as_mut()) else {
             return Ok(false);
         };
@@ -551,18 +543,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Freeze the reader for a host revision just taken.
     pub fn taken(
         &mut self,
-        host: &mut exact_core::HostPublication,
+        host: &mut HostPublication,
         revision: Option<u64>,
-    ) -> Result<(), exact_core::CoreFault> {
+    ) -> Result<(), CoreFault> {
         host.taken(&mut self.core, revision)
     }
     /// Settle the host's receipt for the revision in flight: present it, or recover.
     pub fn settle_receipt(
         &mut self,
-        host: &mut exact_core::HostPublication,
+        host: &mut HostPublication,
         revision: u64,
         present: bool,
-    ) -> Result<(), exact_core::CoreFault> {
+    ) -> Result<(), CoreFault> {
         host.settle(&mut self.core, revision, present)
     }
     /// Append a line to the session's journal buffer.

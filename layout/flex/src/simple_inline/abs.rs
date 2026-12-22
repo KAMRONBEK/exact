@@ -72,7 +72,7 @@ pub(super) fn place_simple_abs_children(
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
     depth: u8,
-    placed: &mut ChildList,
+    placed: &mut PlacedChildren<'_>,
     bounds: &mut ScrollContent,
 ) -> Option<()> {
     let tree = ctx.tree;
@@ -199,7 +199,14 @@ pub(super) fn place_simple_abs_children(
                 if !shrinks_to_max_content(cs) {
                     return None;
                 }
-                let max_w = simple_max_content_width(tree, ch, env, cold.leaf_memos, depth)?;
+                let max_w = simple_max_content_width(
+                    tree,
+                    ch,
+                    env,
+                    cold.leaf_memos,
+                    cold.intrinsic_memos,
+                    depth,
+                )?;
                 if max_w > room[0] {
                     return None;
                 }
@@ -295,13 +302,10 @@ pub(super) fn place_simple_abs_children(
                 width: w,
                 height: h,
             };
-            placed.push_retained(
-                ctx.arena,
-                PlacedChild {
-                    offset,
-                    fragment: cid,
-                },
-            );
+            placed.push_retained(PlacedChild {
+                offset,
+                fragment: cid,
+            });
             if let Some(port) = port {
                 bounds.include_positioned(ov, offset, child_size, port, [false, false]);
             } else {
@@ -478,13 +482,10 @@ pub(super) fn place_simple_abs_children(
                 max_content_only: false,
             });
         }
-        placed.push_retained(
-            ctx.arena,
-            PlacedChild {
-                offset,
-                fragment: cid,
-            },
-        );
+        placed.push_retained(PlacedChild {
+            offset,
+            fragment: cid,
+        });
         let child_ov = LayoutRect {
             width: w,
             height: h,
@@ -526,7 +527,7 @@ pub(super) fn solve_abs_only_flex(
     };
     let rec_obs = cold.recording_obs();
     let my_serial = if rec_obs { cold.alloc_serial() } else { 0 };
-    let mut placed = ChildList::with_hint(abs_count);
+    let mut placed = PlacedChildren::with_hint(ctx.arena, abs_count);
     let mut bounds = ScrollContent::default();
     place_simple_abs_children(
         node,
@@ -569,7 +570,7 @@ pub(super) fn solve_abs_only_flex(
         proof,
         padding: c.metrics.padding,
         border: s.border,
-        children: placed,
+        children: placed.finish(),
         provisional,
         ..Default::default()
     };

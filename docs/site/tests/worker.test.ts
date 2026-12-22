@@ -16,7 +16,23 @@ const GUIDE_HEADINGS = [
   { level: 2, text: 'Test', id: 'test', start: 67, headingEnd: 74, end: GUIDE.length },
   { level: 3, text: 'Options', id: 'options-1', start: 86, headingEnd: 97, end: GUIDE.length },
 ];
-const guides = [{ path: '/docs/guide', route: 'guide' }, { path: '/docs/exact2/guide', route: 'oldGuide' }];
+const CHAPTER = '# Chapter\n\nOverview.\n\n## Box shadows\n\nShadow details.\n';
+const CHAPTER_HEADINGS = [
+  { level: 1, text: 'Chapter', id: '', start: 0, headingEnd: 10, end: CHAPTER.length },
+  { level: 2, text: 'Box shadows', id: 'box-shadows', start: 22, headingEnd: 37, end: CHAPTER.length },
+];
+const guides = [
+  { path: '/docs/guide', route: 'guide' },
+  { path: '/docs/guide/chapter', route: 'chapter' },
+  { path: '/docs/exact2/guide', route: 'oldGuide' },
+];
+const MOVED = {
+  '14-chapter': { path: '/docs/guide/chapter', fragment: '' },
+  'box-shadows': { path: '/docs/guide/chapter', fragment: 'box-shadows' },
+  options: { path: '/docs/guide/chapter', fragment: '' },
+  section: { path: '/docs/guide/chapter', fragment: '' },
+  indirect: { path: '/docs/guide', fragment: '14-chapter' },
+};
 const HTML = { 'Content-Type': 'text/html; charset=utf-8' };
 const MARKDOWN = { 'Content-Type': 'text/markdown; charset=utf-8' };
 const JSON_TYPE = 'application/json; charset=utf-8';
@@ -46,12 +62,31 @@ const FILES: Record<string, [string, Record<string, string>]> = {
     ],
   }), { 'Content-Type': JSON_TYPE }],
   '/docs/guide.md': [`---\ntitle: "Guide"\n---\n\n${GUIDE}`, MARKDOWN],
-  ...Object.fromEntries(guides.flatMap(({ path, route }) => [
-    [`/assets/markdown/${route}.md`, [GUIDE, MARKDOWN]],
-    [`/assets/markdown/tools/${route}.json`, [JSON.stringify({ path, title: 'Guide', description: 'A guide.', modificationDate: '2026-12-22', headings: GUIDE_HEADINGS, digest: 'unused' }), { 'Content-Type': JSON_TYPE }]],
-  ])),
+  ...Object.fromEntries([
+    ...guides.filter(({ route }) => route !== 'chapter').flatMap(({ path, route }) => [
+      [`/assets/markdown/${route}.md`, [GUIDE, MARKDOWN]],
+      [`/assets/markdown/tools/${route}.json`, [JSON.stringify({
+        path,
+        title: 'Guide',
+        description: 'A guide.',
+        modificationDate: '2026-12-22',
+        headings: GUIDE_HEADINGS,
+        ...(route === 'guide' && { moved: MOVED }),
+        digest: 'unused',
+      }), { 'Content-Type': JSON_TYPE }]],
+    ]),
+    ['/assets/markdown/chapter.md', [CHAPTER, MARKDOWN]],
+    ['/assets/markdown/tools/chapter.json', [JSON.stringify({
+      path: '/docs/guide/chapter',
+      title: 'Chapter',
+      description: 'A chapter.',
+      modificationDate: '2026-12-22',
+      headings: CHAPTER_HEADINGS,
+      digest: 'unused',
+    }), { 'Content-Type': JSON_TYPE }]],
+  ]),
 };
-const worker = createWorker(['/', '/docs', '/docs/start', '/docs/guide', '/docs/exact2/guide'], ['exact2']);
+const worker = createWorker(['/', '/docs', '/docs/start', '/docs/guide', '/docs/guide/chapter', '/docs/exact2/guide'], ['exact2']);
 const env = {
   ASSETS: {
     async fetch(request: Request) {
@@ -511,10 +546,19 @@ test('an MCP client reads the headings of a page, one section of it, and the pag
   });
   expect(await section('run-exact-dev')).toBe('# Guide\n## Run `exact dev`\n\nRun it.\n\n### Options\n\nFirst.');
   expect(await section('run EXACT dev')).toBe(await section('#run-exact-dev'));
+  expect(await section(' #run-exact-dev ')).toBe(await section('run-exact-dev'));
+  expect(await section('#Run exact dev')).toBe(await section('run-exact-dev'));
+  expect(await section('%72un-exact-dev')).toBe(await section('run-exact-dev'));
+  expect(await section('%20%23%20run-exact-dev%20')).toBe(await section('run-exact-dev'));
   expect([await section('options'), await section('options-1')]).toEqual([first, second]);
   expect(await section('Options')).toBe(`${first}\n\n${second}`);
   expect(await section('')).toBe(FILES['/docs/guide.md'][0]);
+  expect(await section('14-chapter')).toBe(CHAPTER);
+  expect(await section('14. Chapter')).toBe(CHAPTER);
+  expect(await section('box-shadows')).toBe('# Chapter\n## Box shadows\n\nShadow details.');
+  expect(await section('Box shadows')).toBe('# Chapter\n## Box shadows\n\nShadow details.');
   expect(await section('options', '/docs/exact2/guide')).toBe(`${archivedNotice('/docs/exact2/guide', siteConfig.origin)}${first}`);
+  expect(JSON.parse(await text('get_page_info', { path: '/docs/exact2/guide' })).path).toBe('/docs/exact2/guide');
 
   expect(JSON.parse(await text('list_sections', {}))).toEqual([{ area: 'home', sections: ['Home'] }, { area: 'learn', sections: ['Core', 'Games'] }]);
   const core = [{ section: 'Core', title: 'Guide', path: '/docs/guide' }, { section: 'Core', group: 'Guide', title: 'Chapter', path: '/docs/guide/chapter' }];
@@ -523,7 +567,12 @@ test('an MCP client reads the headings of a page, one section of it, and the pag
 
   for (const [name, args, help] of [
     ['get_page_markdown', { path: '/docs/guide', section: 'evil' }, 'get_page_info'],
+    ['get_page_markdown', { path: '/docs/guide', section: '   ' }, 'get_page_info'],
+    ['get_page_markdown', { path: '/docs/guide', section: 'toString' }, 'get_page_info'],
+    ['get_page_markdown', { path: '/docs/guide', section: '!!!' }, 'get_page_info'],
+    ['get_page_markdown', { path: '/docs/guide', section: 'indirect' }, 'get_page_info'],
     ['get_page_markdown', { path: '/docs/guide', section: 3 }, 'section must be a string'],
+    ['get_page_info', { path: '/docs/start' }, 'headings of that page are unavailable'],
     ['get_page_info', { path: '/evil' }, 'No page is at that path.'],
     ['get_page_info', {}, 'path must be a page path'],
     ['list_sections', { area: 'evil' }, 'home, learn'],

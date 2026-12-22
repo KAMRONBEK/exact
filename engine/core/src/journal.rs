@@ -2,10 +2,12 @@
 use crate::{
     demand::{CellId, CellState},
     door::CapabilityRecord,
-    layout_seam::LayoutRow,
-    scene_delta::Text,
+    keyed::Collections,
+    layout_seam::{LayoutEnv, LayoutRow},
+    scene_delta::{Properties, Text},
     slot::{Heads, Meta, PagedColumn, Pages, SlotId},
-    CoreFault, CoreVerdict, RefusalCause,
+    style_ir::BodyFont,
+    CoreFault, CoreSession, CoreVerdict, RefusalCause,
 };
 use alloc::{boxed::Box, vec::Vec};
 
@@ -28,17 +30,17 @@ impl<T> Pages<T> {
 }
 pub(crate) enum Undo {
     Ticket(crate::door::TicketPreimage),
-    Keyed(crate::keyed::Collections, TouchStamp),
+    Keyed(Collections, TouchStamp),
     /// A node's entry in the index of text bindings, which a removal took out.
     Binding(u64, Vec<CellId>),
     Demand(CellId, TouchStamp),
     Layout(u32, TouchStamp),
     LayoutText(SlotId, TouchStamp, Text),
     LayoutPage(u32),
-    Body(crate::style_ir::BodyFont),
+    Body(BodyFont),
     Named(u32),
     Insets([i32; 4]),
-    LayoutEnv(Box<crate::layout_seam::LayoutEnv>),
+    LayoutEnv(Box<LayoutEnv>),
     FontViewport([f32; 2]),
     InsetReader(SlotId, u8, u8),
     /// The place among the layout seam's kept styles a new style took, and the style it
@@ -48,11 +50,7 @@ pub(crate) enum Undo {
     MetaPage(u32),
     Meta(u32, Meta, TouchStamp),
     NodePage(u32),
-    Node(
-        u32,
-        Option<(u32, (Text, crate::scene_delta::Properties))>,
-        TouchStamp,
-    ),
+    Node(u32, Option<(u32, (Text, Properties))>, TouchStamp),
 }
 #[derive(Default)]
 pub struct TxnJournal {
@@ -193,16 +191,13 @@ impl TxnJournal {
     }
     // A caller can inspect a refused turn before replay. Its partially edited
     // order is no longer readable; the retained collection is.
-    pub(crate) fn original_keyed(&self) -> Option<&crate::keyed::Collections> {
+    pub(crate) fn original_keyed(&self) -> Option<&Collections> {
         self.records.iter().find_map(|undo| match undo {
             Undo::Keyed(original, _) => Some(original),
             _ => None,
         })
     }
-    pub(crate) fn before_keyed(
-        &mut self,
-        old: &crate::keyed::Collections,
-    ) -> Result<(), CoreFault> {
+    pub(crate) fn before_keyed(&mut self, old: &Collections) -> Result<(), CoreFault> {
         if self.keyed_mark != self.stamp {
             self.reserve_one()?;
             self.record(Undo::Keyed(old.clone(), self.keyed_mark));
@@ -255,16 +250,13 @@ impl TxnJournal {
         self.record(undo);
         Ok(())
     }
-    pub(crate) fn before_body(&mut self, old: crate::style_ir::BodyFont) -> Result<(), CoreFault> {
+    pub(crate) fn before_body(&mut self, old: BodyFont) -> Result<(), CoreFault> {
         self.push(Undo::Body(old))
     }
     pub(crate) fn before_insets(&mut self, values: [i32; 4]) -> Result<(), CoreFault> {
         self.push(Undo::Insets(values))
     }
-    pub(crate) fn before_layout_env(
-        &mut self,
-        env: crate::layout_seam::LayoutEnv,
-    ) -> Result<(), CoreFault> {
+    pub(crate) fn before_layout_env(&mut self, env: LayoutEnv) -> Result<(), CoreFault> {
         self.records.try_reserve(1)?;
         self.records.push(Undo::LayoutEnv(Box::new(env)));
         Ok(())
@@ -349,7 +341,7 @@ impl TxnJournal {
     pub(crate) fn before_node(
         &mut self,
         slot: u32,
-        nodes: &mut PagedColumn<(Text, crate::scene_delta::Properties)>,
+        nodes: &mut PagedColumn<(Text, Properties)>,
     ) -> Result<bool, CoreFault> {
         let Some(mark) = Self::first(&mut self.node_marks, slot, self.stamp)? else {
             return Ok(false);
@@ -371,7 +363,7 @@ impl TxnJournal {
     pub(crate) fn replay(
         &mut self,
         start: usize,
-        session: &mut crate::CoreSession,
+        session: &mut CoreSession,
     ) -> Result<u64, CoreFault> {
         let mut total = 0;
         loop {
@@ -385,7 +377,7 @@ impl TxnJournal {
     pub(crate) fn replay_step(
         &mut self,
         start: usize,
-        session: &mut crate::CoreSession,
+        session: &mut CoreSession,
         limit: usize,
     ) -> Result<(bool, u64), CoreFault> {
         let len = self.records.len();
@@ -461,7 +453,7 @@ pub(crate) enum Write {
     Property(SlotId, crate::scene_delta::PropertyWrite),
     Remove(SlotId),
 }
-impl crate::CoreSession {
+impl CoreSession {
     /// Adjacent properties share one preimage. A checkpoint or a write to
     /// another generation ends the run before it can touch the next node.
     pub(crate) fn prepare_writes(

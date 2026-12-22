@@ -594,8 +594,8 @@ impl Snapshot {
         self.row::<PaintOrder>(node).map_or(0, |(r, _)| r.rank)
     }
 
-    // Keep the structural order when it already matches paint order.
-    fn rank_children<'a>(
+    /// Stable sibling ranks and IDs, or `None` when the caller can use the child list directly.
+    pub fn rank_children<'a>(
         &self,
         children: &[u32],
         inline: &'a mut [(i64, u32); 16],

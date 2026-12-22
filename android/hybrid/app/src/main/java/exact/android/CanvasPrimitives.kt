@@ -98,7 +98,7 @@ internal class CanvasPrimitives(
             return vectors.currentColorOf(node.id, fallbackInk, themeState.onSurfaceArgb(false), themeState.onSurfaceArgb(true))
         }
         if (depth < MAX_SCENE_DEPTH) {
-            for (id in node.children) {
+            for (id in if (PAINT_ORDER) node.readingChildren else node.children) {
                 val child = scene.nodes[id] ?: continue
                 if (child.isCovered || child.isDialogRoot || child.opacity <= 0f || (child.bgColor ushr 24) != 0 || (EXACT_GRADIENTS_ENABLED && scene.gradients.isPainted(child.id))) continue
                 val colour = contentColour(scene, child, fallbackInk, depth + 1)

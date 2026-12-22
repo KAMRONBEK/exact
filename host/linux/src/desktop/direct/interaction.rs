@@ -24,6 +24,7 @@ pub(super) struct Editor {
     pub cursor: usize,
     pub anchor: usize,
     pub scroll: std::cell::Cell<i32>,
+    pub history: composition::History,
     pub compose: keyboard::Compose,
     pub mark: Option<composition::Mark>,
     pub reset: bool,
@@ -34,6 +35,7 @@ impl Editor {
     pub(super) fn select(&mut self, anchor: usize, cursor: usize) -> bool {
         let changed = (self.anchor, self.cursor) != (anchor, cursor);
         self.compose.cancel();
+        self.history.typing = false;
         self.anchor = anchor;
         self.cursor = cursor;
         changed
@@ -133,7 +135,8 @@ impl Model {
         self.drafts.retain(|t, e| {
             let saved = (e.target, e.value.as_str());
             let pending = self.frame.edit < e.sent;
-            keep_draft(e.sent, self.frame.edit, self.suspended == Some(*t))
+            (e.history.retained()
+                || keep_draft(e.sent, self.frame.edit, self.suspended == Some(*t)))
                 && available(*t).is_some_and(|c| {
                     c.kind == Kind::Field && resumable(saved, (c.target, &c.title), pending)
                 })
@@ -145,6 +148,7 @@ impl Model {
                     edit.compose.cancel();
                     edit.mark = None;
                     edit.reset = true;
+                    edit.history = Default::default();
                     edit.value.clone_from(&c.title);
                     edit.cursor = c.title.len();
                     edit.anchor = edit.cursor;
@@ -361,7 +365,10 @@ impl Model {
         if let Some(mut e) = self.editor.take() {
             let _ = self.input.send(Action::Editor(e.target, e.session, false));
             // Tab can return before the worker has seen the preceding keystroke.
-            if keep_draft(e.sent, self.frame.edit, self.suspended == Some(e.target)) {
+            if e.history.retained()
+                || keep_draft(e.sent, self.frame.edit, self.suspended == Some(e.target))
+            {
+                e.history.typing = false;
                 e.compose = Default::default();
                 e.mark = None;
                 self.drafts.insert(e.target, e);
@@ -378,17 +385,25 @@ impl Model {
         };
         self.serial += 1;
         let _ = self.input.send(Action::Editor(t, self.serial, true));
-        let saved = self.drafts.remove(&t);
-        let (sent, value) = saved.as_ref().map_or((0, &c.title), |e| (e.sent, &e.value));
-        let resume = saved.as_ref().filter(|_| self.suspended == Some(t));
+        if let Some(mut saved) = self.drafts.remove(&t) {
+            saved.session = self.serial;
+            if self.suspended != Some(t) {
+                let end = saved.value.len();
+                saved.select(end, end);
+                saved.scroll.set(0);
+            }
+            self.editor = Some(saved);
+            return;
+        }
         self.editor = Some(Editor {
             target: t,
             session: self.serial,
-            sent,
-            cursor: resume.map_or(value.len(), |e| e.cursor),
-            anchor: resume.map_or(value.len(), |e| e.anchor),
-            scroll: resume.map(|e| e.scroll.clone()).unwrap_or_default(),
-            value: saved.map_or_else(|| c.title.clone(), |e| e.value),
+            sent: 0,
+            cursor: c.title.len(),
+            anchor: c.title.len(),
+            scroll: Default::default(),
+            value: c.title.clone(),
+            history: Default::default(),
             compose: Default::default(),
             mark: None,
             reset: false,
@@ -634,6 +649,15 @@ impl Model {
             }
             return;
         }
+        if let Some(redo) = history_key(k.symbol, map.modifiers()) {
+            if let Some(e) = self.editor.as_mut().filter(|e| e.mark.is_none()) {
+                e.compose.cancel();
+                if e.replay(redo) {
+                    self.send_edit();
+                }
+            }
+            return;
+        }
         if let Some(e) = self.editor.as_mut().filter(|e| e.mark.is_some()) {
             if matches!(k.symbol, 0xff0d | 0xff8d) {
                 return;
@@ -686,23 +710,41 @@ impl Model {
             }
             _ => {
                 if let Some(ch) = k.text.filter(|_| !k.control) {
-                    self.commit_text((0, 0), Some(ch.encode_utf8(&mut [0; 4])));
+                    e.replace(
+                        (0, 0),
+                        Some(ch.encode_utf8(&mut [0; 4])),
+                        Some((e.anchor, e.cursor)),
+                    );
+                    self.send_edit();
                 }
                 return;
             }
         };
-        self.dirty |= e.select(anchor, cursor);
         if matches!(k.symbol, 0xff08 | 0xffff) && anchor != cursor {
-            self.commit_text((0, 0), Some(""));
+            e.replace((0, 0), Some(""), Some((anchor, cursor)));
+            self.send_edit();
+        } else {
+            self.dirty |= e.select(anchor, cursor);
         }
     }
     pub fn send_edit(&mut self) {
         let Some(e) = &mut self.editor else { return };
         self.serial += 1;
+        self.dirty = true;
         e.sent = self.serial;
         let _ = self
             .input
             .send(Action::Edit(e.target, e.sent, e.value.clone()));
+    }
+}
+
+fn history_key(symbol: u32, modifiers: u32) -> Option<bool> {
+    use keyboard::{CONTROL, SHIFT};
+    match char::from_u32(symbol)?.to_ascii_lowercase() {
+        'z' if modifiers == CONTROL => Some(false),
+        'z' if modifiers == CONTROL | SHIFT => Some(true),
+        'y' if modifiers == CONTROL => Some(true),
+        _ => None,
     }
 }
 

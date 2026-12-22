@@ -1,6 +1,10 @@
-# A corner overlay
+<!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
 
-To put a badge on a picture, let the picture set the size of a relatively
+# Recipe: a corner overlay
+
+Put a badge button on the corner of a picture, and keep the picture and the badge as two separate buttons.
+
+Let the picture set the size of a relatively
 positioned view. Place the badge button itself at the corner. The two buttons
 are siblings, so a tap on the exposed picture and a tap on the badge can
 perform different actions.
@@ -32,20 +36,29 @@ accessible name.
 
 In horizontal writing, `inset-block-start=0` puts the badge at the top.
 `inset-inline-end=8` leaves 8 pixels on the right in a left-to-right subtree
-and on the left in a right-to-left subtree. Use `right=8` for a corner that
-stays on the physical right in both directions. Use one coordinate system for
+and on the left in a right-to-left subtree. iOS, Android, macOS and Linux
+refuse these two properties: write `top=0 right=8` there. That corner stays on
+the physical right in both directions. Use one coordinate system for
 declarations that could set the same edge.
 
 ## When both items should size the stack
 
 Place both items in row 1, column 1 of a grid. Both participate in sizing.
 A long caption can widen the stack and a tall picture can set its height.
+Linux refuses this grid.
+
+**Targets** Web, iOS, Android, macOS
 
 ```contract
 component App:
   view:
     column:
       view display="grid" align-self="flex-start":
-        image "assets/profile.png" alt="Profile" display="block" width=96 height=96 grid-row="1" grid-column="1"
+        image "assets/profile.png" alt="Profile"
+          display="block"
+          width=96
+          height=96
+          grid-row="1"
+          grid-column="1"
         text "Updates from this profile" grid-row="1" grid-column="1" align-self="end"
 ```

@@ -41,6 +41,84 @@ fn child_slice(list: &ChildList, idx: usize) -> (&[PlacedChild], usize) {
 }
 
 #[inline]
+fn emit_fresh_tree(
+    store: &crate::fragment::Storage,
+    id: FragmentId,
+    placement: Placement,
+    ops: &mut Vec<ReceiptOp>,
+    depth: u32,
+) {
+    let f = frag(store, id);
+    let parent_key = key(f);
+    ops.push(ReceiptOp::Insert {
+        key: parent_key,
+        record: SceneRecord {
+            geometry: Geometry::from(f),
+            placement,
+        },
+    });
+    if f.children.is_empty() {
+        return;
+    }
+    if depth < 64 {
+        if let Some(slice) = f.children.single_slice() {
+            for (ordinal, ch) in slice.iter().enumerate() {
+                emit_fresh_tree(
+                    store,
+                    ch.fragment,
+                    Placement {
+                        parent: Some(parent_key),
+                        offset: ch.offset,
+                        ordinal,
+                    },
+                    ops,
+                    depth + 1,
+                );
+            }
+            return;
+        }
+    }
+    emit_fresh_deep(store, id, parent_key, ops);
+}
+
+#[cold]
+#[inline(never)]
+fn emit_fresh_deep(
+    store: &crate::fragment::Storage,
+    root: FragmentId,
+    root_key: SceneKey,
+    ops: &mut Vec<ReceiptOp>,
+) {
+    let mut stack = vec![(root, root_key, 0usize)];
+    while let Some((pid, pkey, idx)) = stack.last_mut() {
+        let f = frag(store, *pid);
+        if *idx >= f.children.len() {
+            stack.pop();
+            continue;
+        }
+        let ordinal = *idx;
+        *idx += 1;
+        let ch = f.children.get(ordinal).unwrap();
+        let cf = frag(store, ch.fragment);
+        let ckey = key(cf);
+        ops.push(ReceiptOp::Insert {
+            key: ckey,
+            record: SceneRecord {
+                geometry: Geometry::from(cf),
+                placement: Placement {
+                    parent: Some(*pkey),
+                    offset: ch.offset,
+                    ordinal,
+                },
+            },
+        });
+        if !cf.children.is_empty() {
+            stack.push((ch.fragment, ckey, 0));
+        }
+    }
+}
+
+#[inline]
 fn geometry_eq(a: &Fragment, b: &Fragment) -> bool {
     a.size == b.size
         && a.overflow == b.overflow
@@ -834,8 +912,24 @@ impl ReceiptDiffJob {
         let direct = self.ops.chunks.is_empty()
             && budget.remaining >= 64
             && budget.remaining as usize >= store.fragments.len();
-        if self.base.is_none() && patches.is_none() && direct && self.ops.tail.is_empty() {
-            self.ops.tail.reserve(store.fragments.len());
+        if self.base.is_none()
+            && patches.is_none()
+            && direct
+            && self.ops.tail.is_empty()
+            && self.initial.is_some()
+        {
+            self.initial = None;
+            let mut ops = Vec::with_capacity(store.fragments.len());
+            emit_fresh_tree(&store, self.root, Placement::default(), &mut ops, 0);
+            let charges = (ops.len().saturating_sub(1) / 256 + 1) as u32;
+            let _ = budget.charge(charges);
+            drop(store);
+            self.finished = true;
+            return Some(LayoutReceipt {
+                base_root: None,
+                new_root: self.root,
+                ops,
+            });
         }
         while budget.charge(1) {
             self.step_diff_batch(&store, patches, direct, 256);

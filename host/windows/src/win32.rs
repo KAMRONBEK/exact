@@ -1027,19 +1027,22 @@ fn engine<C: crate::Sources>(
                             .get(&t.node)
                             .is_some_and(|meta| meta.semantic_tag.as_deref() != Some("audio"))
                     });
-                // A clock repaint changes the revision stamped on queued controls.
                 let timed = C::MEDIA_TIME || C::MEDIA_RATE;
-                if timed && pending.is_none() {
-                    pending = rx.try_recv().ok();
-                }
-                let idle = timed && pending.is_none() && !display.host.pointer_pressed();
+                let admission = targets.buttons.media().filter(|_| timed);
+                let pressed = display.host.pointer_pressed();
+                let idle = || {
+                    if timed && pending.is_none() {
+                        pending = rx.try_recv().ok();
+                    }
+                    timed && pending.is_none() && !pressed
+                };
                 let volume = track.and_then(|t| companion.audio_volume.get(&t.node).copied());
                 let rate = track
                     .filter(|_| C::MEDIA_RATE)
                     .map(|t| companion.audio_rate.get(&t.node).copied().unwrap_or(1.));
                 if let (Some(track), Some(event)) = (
                     track,
-                    player.update(track, volume, rate, video, minimized, idle),
+                    player.update(track, volume, rate, video, minimized, admission, idle),
                 ) {
                     display.host.audio_event(&track.clone(), event)?;
                     pending.get_or_insert_with(|| targets.capture(Input::Tick));

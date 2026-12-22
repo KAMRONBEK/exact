@@ -444,14 +444,9 @@ impl MeasureLeaf for CoreLeaf {
     }
 
     fn natural_block_is_final(&self) -> bool {
-        !matches!(
-            self.kind,
-            LayoutKind::Image
-                | LayoutKind::Svg
-                | LayoutKind::WebView
-                | LayoutKind::Video
-                | LayoutKind::NativeView
-        ) && !self.measurer.borrow().uses_custom_measurer()
+        use LayoutKind::{Image, NativeView, Svg, Video, WebView};
+        !matches!(self.kind, Image | Svg | WebView | Video | NativeView)
+            && !self.measurer.borrow().uses_custom_measurer()
     }
 
     fn width_invariant_from(&self) -> Option<LayoutUnit> {
@@ -485,18 +480,12 @@ impl super::CoreLayoutDriver {
     }
 
     pub(crate) fn is_measured_leaf(kind: LayoutKind) -> bool {
+        use LayoutKind::{Button, Image, NativeView, Progress, ProgressBar, Svg, Video, WebView};
         kind.is_text()
             || kind.is_form_control()
             || matches!(
                 kind,
-                LayoutKind::Button
-                    | LayoutKind::Progress
-                    | LayoutKind::ProgressBar
-                    | LayoutKind::Image
-                    | LayoutKind::Svg
-                    | LayoutKind::WebView
-                    | LayoutKind::Video
-                    | LayoutKind::NativeView
+                Button | Progress | ProgressBar | Image | Svg | WebView | Video | NativeView
             )
     }
 
@@ -674,26 +663,19 @@ impl super::CoreLayoutDriver {
         id: SlotId,
         size: Option<(f32, f32)>,
     ) -> Result<(), CoreFault> {
+        use LayoutKind::{Field, Image, NativeView, Svg, TextArea, WebView};
         let Some(meta) = self.nodes.find(&super::slot_key(id)) else {
             return Ok(());
         };
         let kind = meta.kind;
-        if !matches!(
-            kind,
-            LayoutKind::Image
-                | LayoutKind::Svg
-                | LayoutKind::WebView
-                | LayoutKind::Field
-                | LayoutKind::TextArea
-                | LayoutKind::NativeView
-        ) {
+        if !matches!(kind, Image | Svg | WebView | Field | TextArea | NativeView) {
             return Err(CoreFault::TypeMismatch);
         }
         let missing = cfg!(all(
             exact_host_appkit,
             any(not(exact_core_product), exact_canvas_images)
         )) && self.native_button_sizing
-            && kind == LayoutKind::Image
+            && kind == Image
             && meta.is_caption
             && size == Some((0., 0.))
             && meta.text.starts_with("symbol:");
@@ -715,7 +697,7 @@ impl super::CoreLayoutDriver {
         }
         if let Some(key) = key {
             self.refresh_leaf(id, key);
-        } else if kind == LayoutKind::Image {
+        } else if kind == Image {
             self.mark_button_dirty(id);
         }
         Ok(())

@@ -5,6 +5,7 @@ use crate::incremental::finished;
 use crate::no_std_prelude::*;
 use crate::*;
 mod cold;
+mod registry;
 mod shaping;
 use crate::no_std_collections::HashMap;
 use alloc::{
@@ -205,73 +206,6 @@ pub struct SolverRegistry {
     configured_active: Option<Box<dyn Fn() -> bool>>,
     leaf: Option<&'static LeafFactory>,
 }
-impl SolverRegistry {
-    #[inline]
-    pub(crate) fn is_default(&self) -> bool {
-        self.configured.is_none() || self.configured_active.as_ref().is_some_and(|a| !a())
-    }
-    #[inline]
-    pub(crate) fn has_leaf_factory(&self) -> bool {
-        self.leaf.is_some()
-    }
-    pub fn new(block: SolverFactory) -> Self {
-        Self {
-            block,
-            flex: |_, _| Err(LayoutRefusal::UnlinkedSolver("flex")),
-            grid: |_, _| Err(LayoutRefusal::UnlinkedSolver("grid")),
-            table: |_, _| Err(LayoutRefusal::UnlinkedSolver("table")),
-            sticky: |_, _| Err(LayoutRefusal::UnlinkedSolver("sticky")),
-            columns: |_, _| Err(LayoutRefusal::UnlinkedSolver("columns")),
-            shapes: |_, _| Err(LayoutRefusal::UnlinkedSolver("shapes")),
-            balance: |_, _| Err(LayoutRefusal::UnlinkedSolver("balance")),
-            configured: None,
-            configured_active: None,
-            leaf: None,
-        }
-    }
-    /// Supply per-job options and services for the questions that need them.
-    pub fn with_configured_factory(
-        mut self,
-        factory: impl Fn(&Question) -> Option<Result<Box<dyn SolverFrame>, LayoutRefusal>> + 'static,
-    ) -> Self {
-        self.configured = Some(Box::new(factory));
-        self
-    }
-
-    pub fn register_measured_leaves(&mut self) {
-        self.leaf = Some(&LeafFactory {
-            frame: crate::leaf::frame,
-            answer: crate::leaf::answer_inline,
-            apply_offer: crate::leaf::apply_block_offer,
-        });
-    }
-
-    fn configured_frame(
-        &self,
-        q: &Question,
-    ) -> Option<Result<Box<dyn SolverFrame>, LayoutRefusal>> {
-        self.configured.as_ref().and_then(|factory| factory(q))
-    }
-
-    fn frame_non_leaf(&self, q: &Question) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
-        self.configured_frame(q)
-            .unwrap_or_else(|| self.factory(q.solver)(q.node, &q.kind))
-    }
-
-    /// Public for tests.
-    pub fn factory(&self, solver: Solver) -> SolverFactory {
-        match solver {
-            Solver::Block => self.block,
-            Solver::Flex => self.flex,
-            Solver::Grid => self.grid,
-            Solver::Table => self.table,
-            Solver::Sticky => self.sticky,
-            Solver::Columns => self.columns,
-            Solver::Shapes => self.shapes,
-            Solver::Balance => self.balance,
-        }
-    }
-}
 impl From<UnitDiagnostic> for LayoutRefusal {
     fn from(error: UnitDiagnostic) -> Self {
         Self::InvalidLength(error)
@@ -413,6 +347,7 @@ pub(crate) struct Work {
     pub(crate) dirty_prev: Vec<(NodeKey, FragmentId)>,
     /// Nodes whose cold-inline path declined dynamically during this layout run.
     pub(crate) cold_declined: NodeMarks,
+    pub(crate) intrinsic_memos: crate::pages::Pages<(bool, MinMaxSizes)>,
     pub(crate) cold_obs: cold::ColdObsSink,
     /// What the box of the frame on top saved, while it is read: that frame waits. Only
     /// a solver that resumes knows its type.
@@ -773,9 +708,13 @@ impl<T: LayoutTree> LayoutJob<T> {
             q.solver = Solver::Columns;
         }
         let caller = work
-            .stack
-            .last()
-            .map(|f| (f.node, f.solver_id, self.tree.epoch(f.node), f.run_serial));
+            .record_observations
+            .then(|| {
+                work.stack
+                    .last()
+                    .map(|f| (f.node, f.solver_id, self.tree.epoch(f.node), f.run_serial))
+            })
+            .flatten();
         let kind = if matches!(q.kind, QuestionKind::Measure(_)) {
             CacheKind::Measure
         } else {
@@ -785,7 +724,11 @@ impl<T: LayoutTree> LayoutJob<T> {
             if !(work.preserve_layout_root && work.stack.is_empty()) {
                 space.layout_root = work.stack.is_empty();
             }
-            if let Some(leaf) = self.registry.leaf.filter(|_| self.tree.has_leaf_storage()) {
+            if let Some(leaf) = self
+                .registry
+                .leaf
+                .filter(|_| self.tree.has_measured_leaf(q.node))
+            {
                 (leaf.apply_offer)(&self.tree, q.node, space)?;
             }
         }
@@ -805,10 +748,12 @@ impl<T: LayoutTree> LayoutJob<T> {
                     } else {
                         deps
                     };
-                let norm = space.normalize_for(deps, self.tree.hints(q.node));
-                let hash = crate::space::fast_hash(&norm);
-                if let Some(cache) = self.state.caches.get(&q.node) {
-                    if let Some(id) = self.state.arena.lookup_space_hashed(&norm, hash) {
+                space.normalize_in_place(deps, self.tree.hints(q.node));
+                if let Some(cache) = (!self.state.caches.is_empty())
+                    .then(|| self.state.caches.get(&q.node))
+                    .flatten()
+                {
+                    if let Some(id) = self.state.arena.lookup_normalized_space(space) {
                         let flex_measure_hit = kind == CacheKind::Measure
                             && q.solver == Solver::Flex
                             && self.has_builtin_solver(work, Solver::Flex);
@@ -835,16 +780,13 @@ impl<T: LayoutTree> LayoutJob<T> {
                             return Ok(());
                         }
                         self.state.arena.retain_space(id);
-                        *space = norm;
                         CacheInput::Box(kind, id, epoch)
                     } else {
-                        let id = self.state.arena.intern_space_hashed(norm, hash);
-                        *space = norm;
+                        let id = self.state.arena.intern_normalized_space(space);
                         CacheInput::Box(kind, id, epoch)
                     }
                 } else {
-                    let id = self.state.arena.intern_space_hashed(norm, hash);
-                    *space = norm;
+                    let id = self.state.arena.intern_normalized_space(space);
                     CacheInput::Box(kind, id, epoch)
                 }
             }
@@ -1400,9 +1342,8 @@ impl JobState {
         trim(&mut work.dirty_prev, 64);
         trim(&mut work.stack, 32);
         work.cold_declined.reclaim(&self.arena);
-        trim(&mut work.cold_obs.records, 64);
-        trim(&mut work.cold_obs.bookmarks, 32);
-        work.cold_obs.last_serial = 0;
+        work.cold_obs.recycle();
+        core::mem::take(&mut work.intrinsic_memos).retire(&self.arena);
         work.next_run = 0;
         work.requested = 0;
         work.received = 0;
@@ -1455,6 +1396,8 @@ impl JobState {
         Self {
             session,
             generation,
+            caches: Pages::with_first_page_capacity(64),
+            leaf_memos: Pages::with_first_page_capacity(64),
             ..Default::default()
         }
     }

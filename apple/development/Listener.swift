@@ -1011,7 +1011,13 @@ func platformTextStyle(_ host: SessionView, _ node: UInt32, _ reference: [String
     answer["expectedNumberOfLines"] = expected.numberOfLines
     answer["lineBreakMode"] = label.lineBreakMode.rawValue
     answer["expectedLineBreakMode"] = expected.lineBreakMode.rawValue
-    if reference["width"] != nil { answer["expectedFrameWidth"] = expected.bounds.width }
+    if reference["width"] != nil {
+      answer["expectedFrameWidth"] = expected.bounds.width
+    } else if reference["intrinsicLine"] as? Bool == true {
+      // A single line keeps its advance to 1/64 pt. UILabel rounds its own size to pixels.
+      let line = CTLineCreateWithAttributedString(expected.attributedText!)
+      answer["expectedFrameWidth"] = ceil(CTLineGetTypographicBounds(line, nil, nil, nil) * 64) / 64
+    }
     answer["expectedGeometry"] = textGeometry(expected).filter { $0.key != "pixels" }
     func attribute(_ key: NSAttributedString.Key) -> Int {
       guard let content = label.attributedText, content.length > 0 else { return 0 }

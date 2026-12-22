@@ -15,6 +15,7 @@ final class SessionView {
   func flushPendingFocusOut() {}
   func deliverFieldFocus(nodeId: UInt32, focused: Bool) {}
   func noteFieldBlur(_ node: UInt32) {}
+  func readsField(_ id: UInt32) -> Bool { true }
 }
 _ = NSApplication.shared
 let host = SessionView()

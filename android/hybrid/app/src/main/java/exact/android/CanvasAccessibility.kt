@@ -758,14 +758,14 @@ internal class CanvasAccessibility(
         if (effAlpha <= 0f) return
         val column = scene.columnOf(node.id)
         val h = gt.heightOr(node.shownHeight)
-        val nodeMatrix = Matrix(parentMatrix)
+        val nodeMatrix = ClipMatrix(parentMatrix)
         nodeMatrix.preTranslate(node.shownX + (column?.colX ?: 0f) + scene.transforms.dx(node) + (gt?.tx ?: 0f), node.shownY + scene.transforms.dy(node) + (gt?.ty ?: 0f))
         if (gt != null) {
             if (gt.rotateDeg != 0f) nodeMatrix.preRotate(gt.rotateDeg, node.shownWidth * 0.5f, h * 0.5f)
             if (gt.scale != 1f) nodeMatrix.preScale(gt.scale, gt.scale, node.shownWidth * 0.5f, h * 0.5f)
         }
         val box = RectF(0f, 0f, node.shownWidth, h)
-        nodeMatrix.mapRect(box)
+        if (ROUNDED_CLIPS) nodeMatrix.mapVisible(box, density) else nodeMatrix.mapRect(box)
         val l = (box.left * density).roundToInt()
         val t = (box.top * density).roundToInt()
         val r = (box.right * density).roundToInt()
@@ -792,7 +792,7 @@ internal class CanvasAccessibility(
         val vt = maxOf(t, ownT)
         val vr = minOf(r, ownR)
         val vb = minOf(b, ownB)
-
+        if (ROUNDED_CLIPS) nodeMatrix.clipChildren(scene, node, h, density, ownL, ownT, ownR, ownB)
         // An editable node's element is its native EditText, never a second virtual one.
         // Likewise a mounted native view exposes its real Android View hierarchy.
         val controls = EXACT_VIDEO_CONTROLS_ENABLED && node.kind == KIND_VIDEO &&
@@ -844,11 +844,11 @@ internal class CanvasAccessibility(
         }
         val scrollY = if (node.isScrollable) scene.shownScrollY(node) else 0f
         val childMatrix = if (node.isScrollable && (node.scrollX != 0f || scrollY != 0f)) {
-            Matrix(nodeMatrix).apply { preTranslate(-node.scrollX, -scrollY) }
+            ClipMatrix(nodeMatrix).apply { preTranslate(-node.scrollX, -scrollY) }
         } else {
             nodeMatrix
         }
-        for (cid in node.children) {
+        for (cid in if (PAINT_ORDER) node.readingChildren else node.children) {
             val child = scene.nodes[cid] ?: continue
             collectAx(child, childMatrix, effAlpha, nextClipL, nextClipT, nextClipR, nextClipB, nextAxParent, hasActiveModal)
         }
@@ -1305,7 +1305,7 @@ internal class CanvasAccessibility(
             nativeViewsEnabled: Boolean = EXACT_NATIVE_VIEWS_ENABLED && scene.trackNativeViews,
             includeSentinels: Boolean = false,
         ): Int {
-            if (INLINE_CONTROLS || EXACT_NATIVE_VIEWS_ENABLED && (nativeViewsEnabled || includeSentinels)) {
+            if (ROUNDED_CLIPS || INLINE_CONTROLS || EXACT_NATIVE_VIEWS_ENABLED && (nativeViewsEnabled || includeSentinels)) {
                 return hitVirtualAtWithTransforms(
                     scene,
                     xDp,

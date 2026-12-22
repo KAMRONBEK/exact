@@ -1,19 +1,22 @@
 //! Native scene readers consume the same published properties as the other hosts.
 use super::publication::{hidden_label, insert, side};
 use exact_core::{
-    scene_delta::{columns::Value, Properties, ReaderProjection, StringProperty, Text},
+    scene_delta::{columns::Value, Properties, ReaderProjection, StringProperty, Text, TextNode},
     scene_names::{HostRow, NodeNumbers, PublishedRows},
-    style_ir::Display,
+    style_ir::{ComputedStyle, Display, StyleValue},
 };
-use exact_core_plan::Site;
-use exact_scene::{FieldHints, Kind, Sides};
+use exact_core_plan::{
+    native_tables::NativeTables, paint::PaintInputs, presentation::Presentation, Site,
+};
+use exact_plan::{EventKind, Plan};
+use exact_scene::{Chrome, ChromeItem, ContextMenu, FieldHints, Kind, Sides, Snapshot};
 use exact_schema::{
     bars::{fact, header_bar, Bar, Tree},
     NodeType, PropId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) fn content_scroll_bar(bar: &exact_scene::Chrome) -> Option<bool> {
+pub(super) fn content_scroll_bar(bar: &Chrome) -> Option<bool> {
     (bar.bar != Bar::Hidden as u32 && bar.scroll != 0).then_some(bar.mode == 2)
 }
 
@@ -91,7 +94,7 @@ impl Tree for RouteTree<'_> {
 }
 
 impl Navigation {
-    pub fn new(plan: &exact_plan::Plan, drawn_bars: bool) -> Self {
+    pub fn new(plan: &Plan, drawn_bars: bool) -> Self {
         Self {
             drawn_bars,
             column_routes: plan
@@ -106,9 +109,9 @@ impl Navigation {
 
     pub fn extract(
         node: u32,
-        row: &exact_core::scene_delta::TextNode,
+        row: &TextNode,
         (kind, site): (Kind, Site),
-        plan: &exact_plan::Plan,
+        plan: &Plan,
         children: Option<Vec<u32>>,
     ) -> Result<NavUpdate, String> {
         let props_read = &row.properties;
@@ -193,12 +196,7 @@ impl Navigation {
         })
     }
 
-    pub fn node(
-        &mut self,
-        host: &HostRow,
-        site: (Kind, Site),
-        plan: &exact_plan::Plan,
-    ) -> Result<(), String> {
+    pub fn node(&mut self, host: &HostRow, site: (Kind, Site), plan: &Plan) -> Result<(), String> {
         let update = Self::extract(
             host.node,
             &host.row,
@@ -241,7 +239,7 @@ impl Navigation {
         numbers: &NodeNumbers,
         sides: &mut Sides,
         pushed: &BTreeSet<u64>,
-        plan: &exact_plan::Plan,
+        plan: &Plan,
     ) -> Result<(), String> {
         sides.chrome.clear();
         sides.chrome_items.clear();
@@ -351,7 +349,7 @@ impl Navigation {
                         }
                         insert(
                             sides,
-                            exact_scene::ChromeItem::new(
+                            ChromeItem::new(
                                 id,
                                 r.node,
                                 header,
@@ -398,14 +396,7 @@ impl Navigation {
                             let spec = encode_chrome_spec(&item_title, &item_symbol, &item_label);
                             insert(
                                 sides,
-                                exact_scene::ChromeItem::new(
-                                    item_id,
-                                    r.node,
-                                    header,
-                                    ordinal as u32,
-                                    flags,
-                                    0,
-                                ),
+                                ChromeItem::new(item_id, r.node, header, ordinal as u32, flags, 0),
                                 spec,
                             );
                         }
@@ -471,7 +462,7 @@ impl Navigation {
                 .unwrap_or_default();
             insert(
                 sides,
-                exact_scene::Chrome::new(
+                Chrome::new(
                     r.node,
                     bar,
                     r.mode,
@@ -640,8 +631,8 @@ pub(super) fn publish_drag_offer(
             let declaration = plan.node(exact_plan::NodesId(site.declaration));
             for id in declaration.handlers.iter() {
                 match plan.handler(id).event {
-                    exact_plan::EventKind::Dragstart => start = 1,
-                    exact_plan::EventKind::Dragend => end = 1,
+                    EventKind::Dragstart => start = 1,
+                    EventKind::Dragend => end = 1,
                     _ => {}
                 }
             }
@@ -685,11 +676,9 @@ fn encode_chrome_spec(title: &str, symbol: &str, label: &str) -> String {
     )
 }
 /// Native dialog rows depend on the whole subtree, including text changed by an edit.
-pub(super) fn needs_dialogs(plan: &exact_plan::Plan) -> bool {
+pub(super) fn needs_dialogs(plan: &Plan) -> bool {
     exact_core_plan::needs_dialogs(plan)
 }
-
-type NativeTables = exact_core_plan::native_tables::NativeTables;
 
 /// The dialog facts a node contributes: whether it is a dialog's root, its id where an
 /// authored close command can name it, and its authored part columns.
@@ -878,7 +867,7 @@ impl Dialogs {
                 .is_some_and(|(p, _)| has_dialog_prop(p))
     }
 
-    pub fn in_dialog(&self, scene: &exact_scene::Snapshot, node: u32) -> bool {
+    pub fn in_dialog(&self, scene: &Snapshot, node: u32) -> bool {
         core::iter::successors(Some(node), |&x| scene.parent(x))
             .any(|x| self.roots.contains_key(&x))
     }
@@ -889,23 +878,18 @@ impl Dialogs {
         remove_named_node(&mut self.targets, self.ids.remove(&node), node);
     }
 
-    fn context_menu(&self, node: u32, props: &Properties) -> Option<exact_scene::ContextMenu> {
+    fn context_menu(&self, node: u32, props: &Properties) -> Option<ContextMenu> {
         let columns = props.carried()?;
         let Value::Str(id) = columns.get(PropId::ContextPopover as u16)? else {
             return None;
         };
         let target = id.with_str(|id| self.targets.get(id)?.first().copied())?;
-        Some(exact_scene::ContextMenu::new(node, target))
+        Some(ContextMenu::new(node, target))
     }
 
     /// A dialog's title and parts read its entire subtree. Outside it, a changed
     /// id can retarget a command or menu on a node absent from the delta.
-    pub fn independent(
-        &self,
-        scene: &exact_scene::Snapshot,
-        node: u32,
-        next: Option<&DialogEntry>,
-    ) -> bool {
+    pub fn independent(&self, scene: &Snapshot, node: u32, next: Option<&DialogEntry>) -> bool {
         if UIKIT_BAR_MENUS
             && next
                 .and_then(|e| e.part.as_ref())
@@ -937,13 +921,13 @@ impl Dialogs {
 
     pub fn menu_for(
         &self,
-        scene: &exact_scene::Snapshot,
+        scene: &Snapshot,
         node: u32,
         entry: &DialogEntry,
-    ) -> Option<exact_scene::ContextMenu> {
+    ) -> Option<ContextMenu> {
         if UIKIT_BAR_MENUS {
             menus::context_id(&entry.part.as_ref()?.0)?;
-            return scene.row::<exact_scene::ContextMenu>(node).map(|(m, _)| *m);
+            return scene.row::<ContextMenu>(node).map(|(m, _)| *m);
         }
         self.context_menu(node, &entry.part.as_ref()?.0)
     }
@@ -1212,8 +1196,8 @@ pub(super) fn field(
     margins: [f32; 2],
     site: Site,
     control: Option<&str>,
-    source: &exact_core::scene_delta::TextNode,
-    linked: Option<exact_core_plan::native_tables::NativeTables>,
+    source: &TextNode,
+    linked: Option<NativeTables>,
 ) -> Result<(), String> {
     use exact_scene::{field_capitalization, field_content, field_keyboard, field_returnkey};
     let raw_ty = control.unwrap_or("text").to_ascii_lowercase();
@@ -1266,7 +1250,7 @@ pub(super) fn press_feedback(
     sides: &mut Sides,
     node: u32,
     flags: u32,
-    paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
+    paint: Option<&PaintInputs<'_>>,
 ) {
     if flags & (exact_scene::flag::PRESSABLE | exact_scene::flag::EDITABLE) != 0 {
         if let Some(cue) = paint.map(|p| p.press_haptic).filter(|&cue| cue != 0) {
@@ -1281,10 +1265,10 @@ pub(super) fn present<const SELECT: u32>(
     [w, h]: [f32; 2],
     node: u32,
     kind: Kind,
-    row: &exact_core::scene_delta::TextNode,
-    style: Option<&exact_core::style_ir::ComputedStyle>,
-    paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
-    presentation: exact_core_plan::presentation::Presentation,
+    row: &TextNode,
+    style: Option<&ComputedStyle>,
+    paint: Option<&PaintInputs<'_>>,
+    presentation: Presentation,
 ) -> Result<(), String> {
     if kind == Kind::Scroll {
         use exact_core_plan::lists::scroll_offset;
@@ -1368,10 +1352,10 @@ pub(super) fn present<const SELECT: u32>(
 fn record_gesture(
     sides: &mut Sides,
     node: u32,
-    row: &exact_core::scene_delta::TextNode,
-    style: Option<&exact_core::style_ir::ComputedStyle>,
-    paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
-    presentation: exact_core_plan::presentation::Presentation,
+    row: &TextNode,
+    style: Option<&ComputedStyle>,
+    paint: Option<&PaintInputs<'_>>,
+    presentation: Presentation,
 ) {
     let spec = if presentation.depth != 0 {
         if presentation.photo {
@@ -1426,11 +1410,11 @@ fn record_gesture(
         None => 1.0,
     };
     let height = match style.map(|s| s.height) {
-        Some(exact_core::style_ir::StyleValue::Length(raw)) => {
+        Some(StyleValue::Length(raw)) => {
             mask |= 1 << 4;
             raw as f32 / 64.0
         }
-        Some(exact_core::style_ir::StyleValue::Points(bits)) => {
+        Some(StyleValue::Points(bits)) => {
             mask |= 1 << 4;
             f32::from_bits(bits)
         }
@@ -1454,14 +1438,10 @@ fn record_gesture(
 }
 
 #[cfg(exact_scene_admission)]
-pub(super) fn record_colour_scope(
-    sides: &mut Sides,
-    node: u32,
-    paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
-) {
+pub(super) fn record_colour_scope(sides: &mut Sides, node: u32, paint: Option<&PaintInputs<'_>>) {
     use exact_core_plan::paint::ScopeColor;
     use exact_scene::{ColourScope, ScopeAccent, ScopeScheme};
-    let Some(scope) = paint.and_then(exact_core_plan::paint::PaintInputs::colour_scope) else {
+    let Some(scope) = paint.and_then(PaintInputs::colour_scope) else {
         return;
     };
     let scheme = match scope.dark {

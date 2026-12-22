@@ -113,18 +113,31 @@ test('an Exact 2 path goes to the Exact 3 page that covers it, or else to its ar
     ['/docs/recipes/forma', '/docs/learn/forma'],
     ['/recipes/forma', '/docs/learn/forma'],
     ['/recipes/eas-android', '/docs/store'],
-    ['/docs/recipes/dates-and-days', '/docs/learn/contract-for-humans/time-and-localization#the-date'],
-    ['/recipes/dates-and-days', '/docs/learn/contract-for-humans/time-and-localization#the-date'],
+    ['/docs/recipes/timers', '/docs/learn/contract-for-humans/time-and-localization#timers'],
+    ['/recipes/timers', '/docs/learn/contract-for-humans/time-and-localization#timers'],
+    ['/recipes/tabs', '/docs/recipes/tabs'],
     ['/docs/recipes/foldables', '/docs/learn/styles#foldables'],
     ['/docs/recipes/foldables/', '/docs/learn/styles#foldables'],
     ['/docs/recipes/foldables.md', '/docs/learn/styles.md#foldables'],
     ['/docs/reference/developer/contract-evaluation-limits', '/docs/learn/contract-for-humans/state-derives-and-actions#evaluation-limits'],
     ['/docs/learn/contract-for-agents/the-drivers-operations', '/docs/agents#drive-the-app'],
-    ['/docs/recipes/porting-and-release', '/docs/exact2/recipes/porting-and-release'],
-    ['/recipes/porting-and-release', '/docs/exact2/recipes/porting-and-release'],
+    ['/docs/recipes/nfc', '/docs/exact2/recipes/nfc'],
+    ['/recipes/nfc', '/docs/exact2/recipes/nfc'],
   ]) {
     expect([oldPath, await get(oldPath)]).toMatchObject([oldPath, { status: 301, location: target }]);
   }
+});
+
+test('Exact 3 recipes serve HTML and Markdown, redirect legacy aliases, and rewrite redirected recipe links', async () => {
+  expect(await get('/docs/recipes')).toEqual({ status: 200, type: 'text/html', location: null });
+  expect(await get('/docs/recipes.md')).toEqual({ status: 200, type: 'text/markdown', location: null });
+  expect(await get('/docs/recipes/tabs')).toEqual({ status: 200, type: 'text/html', location: null });
+  expect(await get('/docs/recipes/tabs.md')).toEqual({ status: 200, type: 'text/markdown', location: null });
+  expect(await get('/recipes')).toMatchObject({ status: 301, location: '/docs/recipes' });
+  expect(await get('/recipes/corner-overlay')).toMatchObject({ status: 301, location: '/docs/recipes/corner-overlay' });
+  const listRowsMd = await Bun.file(resolve(site, 'dist.pages/docs/recipes/list-rows.md')).text();
+  expect(listRowsMd).toContain(`${siteConfig.origin}/docs/learn/data.md#save-a-small-value`);
+  expect(listRowsMd).not.toContain('github.com/expo/exact/blob/');
 });
 
 test('old Markdown URLs and Accept: text/markdown on old root paths 301 redirect to /docs/...md, while /docs serves Markdown', async () => {
@@ -469,7 +482,10 @@ test('the MCP endpoint and its card reach the worker through Pages, and its tool
   expect(await textOf(6, 'get_site_overview', {})).toBe(await (await fetch(`${origin}/llms.txt`)).text());
   const info = JSON.parse(await textOf(9, 'get_page_info', { path: '/docs/reference/web/lengths-and-paint' }));
   expect(info.headings.map((heading: { section?: string }) => heading.section)).toEqual([undefined, 'lengths-and-insets', 'repeating-tiles', 'box-shadows', 'browser-layout-and-style-defaults']);
-  expect(await textOf(10, 'get_page_markdown', { path: info.path, section: 'box-shadows' })).toStartWith('# Lengths and paint\n## Box shadows\n');
+  const shadows = await textOf(10, 'get_page_markdown', { path: info.path, section: 'box-shadows' });
+  expect(shadows).toStartWith('# Lengths and paint\n## Box shadows\n');
+  expect(await textOf(12, 'get_page_markdown', { path: '/docs/reference/web', section: 'box-shadows' })).toBe(shadows);
+  expect(await textOf(13, 'get_page_markdown', { path: '/docs/learn/games', section: '14-a-page' })).toStartWith('# A page\n');
   expect(JSON.parse(await textOf(11, 'list_sections', { area: 'learn', section: 'Games' }))).toContainEqual({ section: 'Games', group: 'Write a game', title: 'A page', path: '/docs/learn/games/a-page' });
   expect(handshake.serverInfo.version).toMatch(/^\d{4}\.\d{1,2}\.\d{1,2}\+[0-9a-f]{12}$/);
   const card = await fetch(`${origin}/mcp/server-card`);
@@ -492,7 +508,7 @@ test('a bookmark that moved from a split guide opens a page with its heading', a
 });
 
 test("an article's section slugs are the IDs of its headings, in order", async () => {
-  const articles = latestPages.filter(({ path }: { path: string }) => path !== '/docs');
+  const articles = pages.filter(({ path }: { path: string }) => path !== '/' && path !== '/docs');
   for (const { path, route } of articles) {
     const { headings } = await Bun.file(resolve(site, `dist.pages/assets/markdown/tools/${route}.json`)).json();
     const html = await Bun.file(resolve(site, 'dist.pages', path === '/' ? 'index.html' : `${path.slice(1)}.html`)).text();

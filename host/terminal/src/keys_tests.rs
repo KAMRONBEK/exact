@@ -317,3 +317,40 @@ fn a_late_background_reply_ends_before_the_next_alt_chord() {
         );
     }
 }
+
+#[test]
+fn only_the_first_mouse_button_presses() {
+    let mut decoder = Decoder::new();
+    // Middle, right, and buttons 8 to 11 (ctlseqs adds 128), with or
+    // without Shift, Meta and Control, neither press nor release.
+    for button in [1, 2, 128, 129, 130, 131, 1 + 4, 2 + 16, 128 + 8] {
+        for end in ['M', 'm'] {
+            let events = decoder.feed(format!("\x1b[<{button};5;3{end}").as_bytes());
+            assert!(
+                events.is_empty(),
+                "button {button}{end} decoded as {events:?}"
+            );
+        }
+    }
+    let mouse = |kind| {
+        [TermInput::Mouse(MouseEvent {
+            col: 4,
+            row: 2,
+            kind,
+        })]
+    };
+    for (report, kind) in [
+        ("0;5;3M", MouseKind::Down),
+        ("16;5;3M", MouseKind::Down),
+        ("0;5;3m", MouseKind::Up),
+        ("32;5;3M", MouseKind::Move),
+        ("35;5;3M", MouseKind::Move),
+        ("34;5;3M", MouseKind::Move),
+    ] {
+        assert_eq!(
+            decoder.feed(format!("\x1b[<{report}").as_bytes()),
+            mouse(kind),
+            "{report}"
+        );
+    }
+}

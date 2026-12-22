@@ -2,6 +2,8 @@ type Frame = { x: number, y: number, width: number, height: number }
 type Insets = { top: number, right: number, bottom: number, left: number }
 type Band = { relation: string?, insets: Insets?, frame: Frame? }
 type Hierarchy = { entries: Band[]? }
+type Controller = { number: number?, kinds: string[], insets: Insets? }
+type Controllers = { entries: Controller[]? }
 type Size = { width: number, height: number }
 type Reading = { frame: Frame?, ownerSize: Size? }
 type Probe = { frame: Frame? }
@@ -72,6 +74,28 @@ component RootChecks:
       text `Controller  ${reading(insets(first))}` testId=`${name}-band`
       EdgeChecks(prefix=`${name}-root`, label="Content edges", actual=actual, reference=insets(first))
 
+component StatusBar:
+  props:
+    routeKey: string
+  state hidden = false
+  resource chain = exactNativeChain("status-bar-scroll") as shape Hierarchy
+  resource box = exactGeometry("status-bar-scroll") as shape Reading
+  action toggle:
+    hidden = !hidden
+  view:
+    column navigationKey=routeKey navigationScroll="status-bar-scroll" class=Surface system-bars-hidden=hidden testId="status-bar-root":
+      header testId="status-bar-header":
+        text "Status bar" role="heading" aria-level=2
+      scroll id="status-bar-scroll" testId="status-bar-scroll" flex=1 min-height=0:
+        column padding=16 gap=16:
+          button press=toggle buttonStyle="filled" aria-pressed=hidden testId="status-bar-toggle":
+            text (hidden ? "Show the status bar" : "Hide the status bar")
+          row gap=8:
+            text "Requested state"
+            text (hidden ? "hidden" : "shown") font-weight=600 testId="status-bar-state"
+          RootChecks(name="status-bar", box=box, chain=chain)
+          text "The content edges should match the controller. Some displays keep the same top inset when the status bar hides." color="-exact-secondary-label"
+
 component FullScreen:
   props:
     routeKey: string
@@ -131,21 +155,76 @@ component PresenterChecks:
     chain: Hierarchy
     probe: Probe
   derive presenter = insets(entries(chain).find(b => related(b, "presenter")))
-  derive raw = values(presenter)
   view:
     column gap=8:
       text `${title} presenter  ${reading(presenter)}` testId=`${name}-presenter`
-      if available(presenter):
-        column id=`${name}-probe` position="absolute" width=raw.top height=raw.bottom
-        match probe.frame:
-          case some(f):
-            row gap=8:
-              text "Top"
-              text compare(f.width, raw.top) testId=`${name}-presenter-top-read-verdict`
-              text "Bottom"
-              text compare(f.height, raw.bottom) testId=`${name}-presenter-bottom-read-verdict`
-          case none:
-            text "Waiting for measurements"
+      DimensionChecks(name=name, prefix=`${name}-presenter`, measured=presenter, probe=probe)
+
+component DimensionChecks:
+  props:
+    name: string
+    prefix: string
+    measured: Insets?
+    probe: Probe
+  derive raw = values(measured)
+  view:
+    if available(measured):
+      column id=`${name}-probe` position="absolute" width=raw.top height=raw.bottom
+      match probe.frame:
+        case some(f):
+          row gap=8:
+            text "Top"
+            text compare(f.width, raw.top) testId=`${prefix}-top-read-verdict`
+            text "Bottom"
+            text compare(f.height, raw.bottom) testId=`${prefix}-bottom-read-verdict`
+        case none:
+          text "Waiting for measurements"
+
+fn parentsOf(c: Controllers) -> Controller[] = match c.entries { case some(rows) => rows, case none => [] }
+fn rawInsets(c: Controller?) -> Insets? = match c { case some(v) => v.insets, case none => none }
+fn entryNumber(c: Controller?) -> string = match c { case some(v) => match v.number { case some(n) => `${n}`, case none => "Unavailable" }, case none => "Unavailable" }
+
+component ControllerChecks:
+  props:
+    title: string
+    name: string
+    controller: Controller?
+    probe: Probe
+  derive raw = rawInsets(controller)
+  view:
+    column gap=6:
+      row gap=6:
+        text title font-weight=600
+        text "· Entry" color="-exact-secondary-label"
+        text entryNumber(controller) testId=`${name}-entry`
+      text reading(raw) testId=`${name}-insets`
+      DimensionChecks(name=name, prefix=name, measured=raw, probe=probe)
+
+component More:
+  props:
+    routeKey: string
+  state hidden = false
+  resource chain = exactNativeChain("more-scroll") as shape Controllers
+  resource box = exactGeometry("more-scroll") as shape Reading
+  resource navigation = exactGeometry("more-navigation-probe") as shape Probe
+  resource tab = exactGeometry("more-tab-probe") as shape Probe
+  derive owners = parentsOf(chain)
+  action toggle:
+    hidden = !hidden
+  view:
+    column navigationKey=routeKey navigationScroll="more-scroll" class=Surface system-bars-hidden=hidden testId="more-root":
+      header testId="more-header":
+        text "Controller insets" role="heading" aria-level=2
+      scroll id="more-scroll" testId="more-scroll" flex=1 min-height=0:
+        column padding=16 gap=16:
+          button press=toggle buttonStyle="filled" aria-pressed=hidden testId="more-toggle":
+            text (hidden ? "Show the status bar" : "Hide the status bar")
+          column gap=8 testId="more-content-root":
+            text "Top, right, bottom, left in points" color="-exact-secondary-label"
+            EdgeChecks(prefix="more-root", label="Content edges", actual=distances(box), reference=rawInsets(owners.at(0)))
+          ControllerChecks(title="Navigation", name="more-navigation", controller=owners.find(c => c.kinds.includes("navigation")), probe=navigation)
+          ControllerChecks(title="Tab", name="more-tab", controller=owners.find(c => c.kinds.includes("tab")), probe=tab)
+          text "The page is entry 1. Each reading uses the nearest controller of its kind. More can add another navigation controller on a compact phone." color="-exact-secondary-label"
 
 component OuterSheet:
   props:

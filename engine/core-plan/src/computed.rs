@@ -1,14 +1,18 @@
 //! Settlement selects a prepared declaration for closed alternatives. Only open
 //! bindings parse their evaluated values at runtime.
-use crate::code::guarded_values;
 use crate::sites::{node_bindings, BindingKey};
-use alloc::collections::BTreeMap;
+use crate::{
+    code::guarded_values, paint::PaintRows, support::Field, StyleColumn, DISPLAY_TOGGLE,
+    GUARD_CALLS, OPTIONAL_DISPLAY,
+};
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::{borrow::ToOwned, boxed::Box, format, string::String, vec::Vec};
 use exact_core::{
+    layout_seam::{LayoutDriver, LayoutKind},
     style_ir::{literal, StyleOperand, StylePropId as P, StyleValue},
     CoreFault, SlotId, Turn,
 };
-use exact_plan::{BindingsId, BindingsRow, Plan, Value};
+use exact_plan::{ArmsId, BindingKind, BindingsId, BindingsRow, NodesRow, Plan, Value};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Declaration {
@@ -30,12 +34,8 @@ pub enum Declaration {
 type Binding = Box<dyn BoundStyle>;
 pub type Bind = fn(&Plan, &BindingsRow, StyleLink) -> Option<Binding>;
 pub type StyleLink = fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>;
-pub type BlockGuard = fn(
-    &Plan,
-    &dyn Fn(BindingsId) -> Option<bool>,
-    Option<crate::StyleColumn>,
-    &mut dyn FnMut(BindingsId),
-);
+pub type BlockGuard =
+    fn(&Plan, &dyn Fn(BindingsId) -> Option<bool>, Option<StyleColumn>, &mut dyn FnMut(BindingsId));
 
 /// The generated product supplies the parser's answers for its own wire rows. Only
 /// a product with a dynamic declaration takes the evaluator for a bound style.
@@ -45,8 +45,7 @@ pub struct StyleUnit {
     /// Check flow and slot scope only for bindings that can select block layout.
     pub block: Option<BlockGuard>,
     /// Check display and filter guard inputs in their mounted frame.
-    pub display_scope:
-        Option<fn(&mut crate::DisplayScope<'_>, &exact_plan::NodesRow, &BindingsRow) -> bool>,
+    pub display_scope: Option<fn(&mut crate::DisplayScope<'_>, &NodesRow, &BindingsRow) -> bool>,
     pub grid: Option<GridLink>,
     pub offsets: Option<&'static crate::OffsetLink>,
     pub math: Option<TypographyLink>,
@@ -59,7 +58,7 @@ pub struct StyleUnit {
     /// the product's own `parse`, which lists a named one only beside this reader, so a
     /// session asked for one without it has another plan's links and refuses the turn.
     pub named: Option<exact_core::style_ir::named::NamedStyles>,
-    pub metric: Option<fn(&Plan, &BindingsRow, &Value, crate::StyleColumn) -> Option<Declaration>>,
+    pub metric: Option<fn(&Plan, &BindingsRow, &Value, StyleColumn) -> Option<Declaration>>,
     pub baked: Option<crate::baked::Prepare>,
     pub paint: Option<&'static crate::paint::PaintUnit>,
     pub parse: StyleLink,
@@ -96,18 +95,13 @@ impl LineHeights {
     }
 }
 
-pub type TypographyLink = fn(
-    Box<dyn exact_core::layout_seam::LayoutDriver>,
-) -> Result<Box<dyn exact_core::layout_seam::LayoutDriver>, String>;
+pub type TypographyLink = fn(Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDriver>, String>;
 
 /// The explicit columns used by both plan admission and the layout driver.
 #[derive(Clone, Copy)]
 pub struct GridLink {
-    pub guard_in_scope: Option<fn(&Plan, Option<exact_plan::ArmsId>, exact_plan::ArmsId) -> bool>,
-    pub configure: fn(
-        &Plan,
-        Box<dyn exact_core::layout_seam::LayoutDriver>,
-    ) -> Result<Box<dyn exact_core::layout_seam::LayoutDriver>, String>,
+    pub guard_in_scope: Option<fn(&Plan, Option<ArmsId>, ArmsId) -> bool>,
+    pub configure: fn(&Plan, Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDriver>, String>,
     pub columns: fn(&Plan, &BindingsRow) -> Option<usize>,
 }
 
@@ -159,7 +153,7 @@ impl StyleUnit {
         p: &Plan,
         b: &BindingsRow,
     ) -> Option<Binding> {
-        if guarded_values::<{ crate::GUARD_CALLS }>(p, b, |_| Some(())).is_some() {
+        if guarded_values::<GUARD_CALLS>(p, b, |_| Some(())).is_some() {
             return self.bind?(p, b, self.parse);
         }
         let open_height = if let Some(value) = crate::fixed_template(p, b) {
@@ -191,7 +185,7 @@ pub trait BoundStyle {
     fn publish(
         &self,
         plan: &Plan,
-        paint: Option<&crate::paint::PaintRows>,
+        paint: Option<&PaintRows>,
         turn: &mut Turn<'_>,
         site: SlotId,
         field: exact_core::scene_delta::Field,
@@ -219,21 +213,21 @@ pub fn bind_selected_style<const SELECT: u32>(
 /// table's `guards` block ([`crate::guard_calls`]).
 #[inline(never)]
 pub fn bind_guarded_style(p: &Plan, b: &BindingsRow, parse: StyleLink) -> Option<Binding> {
-    bind_selected_style::<{ crate::GUARD_CALLS }>(p, b, parse)
+    bind_selected_style::<GUARD_CALLS>(p, b, parse)
 }
 
 pub fn needs_guard_calls(p: &Plan, b: &BindingsRow) -> bool {
-    b.kind == exact_plan::BindingKind::Style
+    b.kind == BindingKind::Style
         && crate::code::closed_values(p, b, |_| Some(())).is_none()
-        && guarded_values::<{ crate::GUARD_CALLS }>(p, b, |_| Some(())).is_some()
+        && guarded_values::<GUARD_CALLS>(p, b, |_| Some(())).is_some()
 }
 
-/// [`crate::GUARD_CALLS`] where a style binding of the plan chooses between two closed
+/// [`GUARD_CALLS`] where a style binding of the plan chooses between two closed
 /// values by a guard that makes a call of the table's `guards` block, and nothing
 /// otherwise: what the product generator selects the block by.
 pub fn guard_calls(p: &Plan) -> u32 {
     if p.bindings.iter().any(|b| needs_guard_calls(p, &b)) {
-        crate::GUARD_CALLS
+        GUARD_CALLS
     } else {
         0
     }
@@ -250,24 +244,10 @@ pub(crate) struct Alternatives {
 /// the dynamic style link (`exact_core_link::parse_style`). Display, overflow, grid
 /// templates, and shorthand keep closed admission so layout solver selection stays exact.
 pub fn open_style_supported(p: P) -> bool {
-    p.font_relative_length()
-        || p.border_style_side().is_some()
-        || p.border_width_side().is_some()
+    Declaration::supports_box_value(p)
         || matches!(
             p,
-            P::SHRINK
-                | P::FLEX_GROW
-                | P::BOX_SIZING
-                | P::APPEARANCE
-                | P::FLEX_DIRECTION
-                | P::WRAP
-                | P::ALIGN
-                | P::ALIGN_SELF
-                | P::JUSTIFY_ITEMS
-                | P::ALIGN_CONTENT
-                | P::JUSTIFY
-                | P::POSITION
-                | P::COLOR
+            P::COLOR
                 | P::FONT_SIZE
                 | P::LINE_HEIGHT
                 | P::FONT_STYLE
@@ -283,16 +263,11 @@ pub fn open_style_supported(p: P) -> bool {
                 | P::SCROLL_SNAP_ALIGN
                 | P::ASPECT_RATIO
                 | P::LINE_CLAMP
-                | P::WHITE_SPACE
-                | P::TEXT_OVERFLOW
-                | P::TEXT_DECORATION
                 | P::OVERFLOW_WRAP
                 | P::HYPHENS
                 | P::TEXT_WRAP_STYLE
                 | P::TEXT_BOX_TRIM
                 | P::TEXT_BOX_EDGE
-                | P::TEXT_TRANSFORM
-                | P::OPACITY
         )
 }
 
@@ -301,7 +276,7 @@ pub fn open_style_supported(p: P) -> bool {
 /// without linking the full CSS parser into `exact_core_product`.
 #[inline(never)]
 pub fn bind_scalar_style(p: &Plan, b: &BindingsRow, parse: StyleLink) -> Option<Binding> {
-    if let Some(table) = alternatives::<{ crate::GUARD_CALLS }>(p, b, parse) {
+    if let Some(table) = alternatives::<GUARD_CALLS>(p, b, parse) {
         return Some(Box::new(table));
     }
     dynamic_style(p, b, parse, crate::rule_of(b, None)?.style()?, None)
@@ -314,7 +289,7 @@ fn dynamic_style(
     property: P,
     tracked: Option<(u16, bool)>,
 ) -> Option<Binding> {
-    let is_open = guarded_values::<{ crate::GUARD_CALLS }>(p, b, |_| Some(())).is_none();
+    let is_open = guarded_values::<GUARD_CALLS>(p, b, |_| Some(())).is_none();
     (is_open && property != P::LINE_HEIGHT && open_style_supported(property)).then(|| {
         Box::new(DynamicStyle {
             binding: *b,
@@ -789,9 +764,8 @@ pub fn bind_painted_style(p: &Plan, b: &BindingsRow, parse: StyleLink) -> Option
             .any(|x| x.is_prop(crate::vocab::PropId::Dataset));
     let dimension = is_gesture_height || crate::native_tables::rectangle_dimension(p, b);
     let tracked = (is_border || dimension).then_some((b.id, dimension));
-    if let Some(table) = alternatives::<
-        { crate::GUARD_CALLS | crate::DISPLAY_TOGGLE | crate::OPTIONAL_DISPLAY },
-    >(p, b, parse)
+    if let Some(table) =
+        alternatives::<{ GUARD_CALLS | DISPLAY_TOGGLE | OPTIONAL_DISPLAY }>(p, b, parse)
     {
         return Some(match tracked {
             Some((id, height)) => Box::new(BorderBinding(id, height, table)),
@@ -827,10 +801,10 @@ impl BoundStyle for DynamicStyle {
     fn publish(
         &self,
         plan: &Plan,
-        _: Option<&crate::paint::PaintRows>,
+        _: Option<&PaintRows>,
         turn: &mut Turn<'_>,
         site: SlotId,
-        field: crate::support::Field,
+        field: Field,
         value: &Value,
         journal: &mut Vec<String>,
         view: u32,
@@ -873,7 +847,7 @@ pub fn bind_guarded_border(p: &Plan, b: &BindingsRow, parse: StyleLink) -> Optio
     Some(Box::new(BorderBinding(
         b.id,
         false,
-        alternatives::<{ crate::GUARD_CALLS }>(p, b, parse)?,
+        alternatives::<GUARD_CALLS>(p, b, parse)?,
     )))
 }
 
@@ -894,10 +868,10 @@ impl BoundStyle for BorderBinding {
     fn publish(
         &self,
         _: &Plan,
-        _: Option<&crate::paint::PaintRows>,
+        _: Option<&PaintRows>,
         turn: &mut Turn<'_>,
         site: SlotId,
-        field: crate::support::Field,
+        field: Field,
         value: &Value,
         journal: &mut Vec<String>,
         view: u32,
@@ -913,10 +887,10 @@ impl BoundStyle for Alternatives {
     fn publish(
         &self,
         _: &Plan,
-        _: Option<&crate::paint::PaintRows>,
+        _: Option<&PaintRows>,
         turn: &mut Turn<'_>,
         site: SlotId,
-        field: crate::support::Field,
+        field: Field,
         value: &Value,
         journal: &mut Vec<String>,
         view: u32,
@@ -926,15 +900,43 @@ impl BoundStyle for Alternatives {
 }
 
 impl Declaration {
+    /// Box values an open binding can parse. Precomputed choices exclude
+    /// letter spacing and add display and horizontal overflow.
+    pub fn supports_box_value(p: P) -> bool {
+        p.font_relative_length()
+            || p.border_style_side().is_some()
+            || p.border_width_side().is_some()
+            || matches!(
+                p,
+                P::SHRINK
+                    | P::FLEX_GROW
+                    | P::BOX_SIZING
+                    | P::APPEARANCE
+                    | P::FLEX_DIRECTION
+                    | P::WRAP
+                    | P::ALIGN
+                    | P::ALIGN_SELF
+                    | P::JUSTIFY_ITEMS
+                    | P::ALIGN_CONTENT
+                    | P::JUSTIFY
+                    | P::POSITION
+                    | P::WHITE_SPACE
+                    | P::TEXT_OVERFLOW
+                    | P::TEXT_DECORATION
+                    | P::TEXT_TRANSFORM
+                    | P::OPACITY
+            )
+    }
+
     fn publish(
         &self,
         turn: &mut Turn<'_>,
         site: SlotId,
-        field: crate::support::Field,
+        field: Field,
         journal: &mut Vec<String>,
         view: u32,
     ) -> Result<(), CoreFault> {
-        let crate::support::Field::Style(property, written) = field else {
+        let Field::Style(property, written) = field else {
             return Err(CoreFault::InvalidPlan);
         };
         let operand = match self {
@@ -975,7 +977,7 @@ pub(crate) fn alternatives<const SELECT: u32>(
 /// Whether a closed alternative of a computed style binding is a named text style: what
 /// the generated links ask of each binding, and no product does.
 pub(crate) fn names_style(p: &Plan, b: &BindingsRow, parse: StyleLink) -> bool {
-    alternatives::<{ crate::GUARD_CALLS }>(p, b, parse).is_some_and(|a| {
+    alternatives::<GUARD_CALLS>(p, b, parse).is_some_and(|a| {
         let mut all = a.numbers.values().chain(a.strings.values());
         all.any(|d| matches!(d, Declaration::Set(v) if v.named_font().is_some()))
     })
@@ -1010,14 +1012,11 @@ pub fn guarded_forms<const SELECT: u32>(
 /// alternative of a computed one. `None` where a binding's domain is open, so that any
 /// keyword may arrive and a product links every solver. A measured leaf's display names
 /// no solver: a text, field or native button is laid out as a leaf whatever it says.
-pub fn display_forms(p: &Plan) -> Option<alloc::collections::BTreeSet<String>> {
-    let mut forms = alloc::collections::BTreeSet::new();
-    each_display::<{ crate::GUARD_CALLS | crate::DISPLAY_TOGGLE | crate::OPTIONAL_DISPLAY }>(
-        p,
-        |word| {
-            forms.insert(word.to_owned());
-        },
-    )?;
+pub fn display_forms(p: &Plan) -> Option<BTreeSet<String>> {
+    let mut forms = BTreeSet::new();
+    each_display::<{ GUARD_CALLS | DISPLAY_TOGGLE | OPTIONAL_DISPLAY }>(p, |word| {
+        forms.insert(word.to_owned());
+    })?;
     Some(forms)
 }
 
@@ -1051,7 +1050,7 @@ pub(super) fn declared_solvers<const SELECT: u32>(p: &Plan) -> (bool, bool) {
 pub fn flex_columns(p: &Plan) -> bool {
     let row = |v: &Value| matches!(v.as_str(), Some("row" | "row-reverse"));
     let direction = crate::vocab::StyleId::FlexDirection as u16;
-    let kind = exact_plan::BindingKind::Style;
+    let kind = BindingKind::Style;
     crate::lists::uses_window(p)
         || p.nodes.iter().any(|node| {
             let mut bindings = node_bindings(p, &node);
@@ -1068,14 +1067,8 @@ fn flexes(word: &str) -> bool {
 }
 
 /// [`node_display`] as the product generator reads it, with every guard's calls.
-fn guarded_display(
-    p: &Plan,
-    node: &exact_plan::NodesRow,
-    word: &mut impl FnMut(&str),
-) -> Option<()> {
-    node_display::<{ crate::GUARD_CALLS | crate::DISPLAY_TOGGLE | crate::OPTIONAL_DISPLAY }>(
-        p, node, word,
-    )
+fn guarded_display(p: &Plan, node: &NodesRow, word: &mut impl FnMut(&str)) -> Option<()> {
+    node_display::<{ GUARD_CALLS | DISPLAY_TOGGLE | OPTIONAL_DISPLAY }>(p, node, word)
 }
 
 fn each_display<const SELECT: u32>(p: &Plan, mut word: impl FnMut(&str)) -> Option<()> {
@@ -1086,12 +1079,12 @@ fn each_display<const SELECT: u32>(p: &Plan, mut word: impl FnMut(&str)) -> Opti
 /// leaf has none.
 fn node_display<const SELECT: u32>(
     p: &Plan,
-    node: &exact_plan::NodesRow,
+    node: &NodesRow,
     word: &mut impl FnMut(&str),
 ) -> Option<()> {
     let display = crate::vocab::StyleId::Display as u16;
     for b in node_bindings(p, node) {
-        if b.kind != exact_plan::BindingKind::Style || b.id != display {
+        if b.kind != BindingKind::Style || b.id != display {
             continue;
         }
         if crate::sites::selected_layout_kind::<false, 0>(p, node).is_some_and(|kind| {
@@ -1099,13 +1092,13 @@ fn node_display<const SELECT: u32>(
                 || kind.is_form_control()
                 || matches!(
                     kind,
-                    exact_core::layout_seam::LayoutKind::Button
-                        | exact_core::layout_seam::LayoutKind::Progress
-                        | exact_core::layout_seam::LayoutKind::ProgressBar
-                        | exact_core::layout_seam::LayoutKind::Image
-                        | exact_core::layout_seam::LayoutKind::Svg
-                        | exact_core::layout_seam::LayoutKind::Video
-                        | exact_core::layout_seam::LayoutKind::NativeView
+                    LayoutKind::Button
+                        | LayoutKind::Progress
+                        | LayoutKind::ProgressBar
+                        | LayoutKind::Image
+                        | LayoutKind::Svg
+                        | LayoutKind::Video
+                        | LayoutKind::NativeView
                 )
         }) {
             continue;

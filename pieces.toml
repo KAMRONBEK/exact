@@ -1449,6 +1449,7 @@ grow = [
   [224, "Load matching account plan and bytecode, retire script workers per login and deliver image sizes to the mounted view (LLP 1172.026.006 §8)."],
   [1, "Resolve the default pane arrangement before comparing UIKit updates (LLP 1245.000)."],
   [21, "Select the APNs delegate and dispatch local reminders and push operations independently (LLP 1209.003 D1)."],
+  [15, "Keep scroll indicators on the current display while their page resizes during a fold (LLP 1123 D14)."],
 ]
 
 [[piece]]
@@ -3257,6 +3258,7 @@ grow = [
   [-24, "Share intrinsic size checks across flex paths and resolve measured leaves at their used width (3 fewer lines and 21 unused, LLP 1244 D2)."],  [180, "Ask a text's host for its natural size alone when no line reads its minimum, and defer the flex automatic minimum until a line shrinks (LLP 1186)."],
   [220, "Take the synchronous flex fast path for bounded and minimum-sized items, static-position and childless positioned boxes, and text that clips its overflow, and refuse up front what it would decline (LLP 1186.001)."],
   [92, "Record no observations below a root's first layout until it settles between turns, and find an unobserved box's accepted fragment through its observed ancestor (LLP 1186.006)."],
+  [158, "Take the cold grid fast path for min-content columns, hidden-overflow and min-height items and intrinsic questions, and reuse a grid item's natural height under a fixed min-height (LLP 1186.001)."],  [543, "Answer intrinsic questions on the cold flex and grid paths without frames, widen the natural-height proof, and cut first-layout lookups and growth (LLP 1186.001)."],  [1312, "Take the cold block and flex paths for scroll containers, wrapping rows, flex-basis columns and plain-block intrinsic questions, memoize cold intrinsics, pack interned spaces, and walk first-layout receipts directly (LLP 1186.001)."],
 ]
 
 [[piece]]
@@ -4001,6 +4003,9 @@ grow = [
   [18, "Identify the authored Contract, manifest and TypeScript inputs in Windows build errors (LLP 1197 D1)."],
   [3, "Expose the shortcuts on visible commands through Windows UI Automation (LLP 1197 D5)."],
   [396, "Offer a frozen text snapshot from a held mouse press over OLE in packaged windows (LLP 1197 D1, LLP 1263.003 D1)."],
+  [147, "Publish visible slider values and deliver validated adjustments through the window command queue (LLP 1197 D5)."],
+  [148, "Expose Windows slider ranges, edits and value changes to UI Automation (LLP 1197 D5)."],
+  [57, "Keep optional playback clock updates from expiring queued Windows accessibility commands (LLP 1197 D5)."],
 ]
 
 [[piece]]
@@ -4275,6 +4280,9 @@ grow = [
   [327, "Transfer plain text without blocking Wayland input and refuse stale pastes after a field or selection change (LLP 1231.000 D3)."],
   [93, "Compose local accents and multi-key text in Wayland fields and cancel stale prefixes on editor changes (LLP 1231.000 D3)."],
   [31, "Deliver validated web links through the active Linux window and expose the link role and action to assistive clients (LLP 1231.000 D1)."],
+  [53, "Share numeric slider values and explicit adjustments with desktop accessibility clients (LLP 1197 D1, LLP 1231.000 D22)."],
+  [117, "Keep bounded Undo and Redo history in direct Wayland text fields and restore the selection with each edit (LLP 1231.000 D3)."],
+  [6, "Focus enabled sliders by keyboard from desktop accessibility commands (LLP 1197 D5)."],
 ]
 
 [[piece]]

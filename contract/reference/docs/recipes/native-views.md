@@ -219,7 +219,11 @@ component App:
       message = failure.reason
   view:
     column:
-      hosted-page url=pageURL requestID=requestID navigationFailed=reportFailure width="100%" height=300
+      hosted-page url=pageURL
+        requestID=requestID
+        navigationFailed=reportFailure
+        width="100%"
+        height=300
       text message
       button "A" press=openPage("https://example.com/a")
       button "B" press=openPage("https://example.com/b")

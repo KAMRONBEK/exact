@@ -111,7 +111,27 @@ cancels the drag. A committed adjustment dispatches `input` and then
 in your handler. Use `change` alone for work such as a media seek.
 The focused slider takes the arrows, Page Up, Page Down, Home and
 End before other unmodified shortcuts. Each key press makes one
-adjustment. This preview has no UI Automation range provider.
+adjustment.
+
+For Windows UI Automation, enable both `slider` and `button-access`.
+Set these two constants in your [`Sources` implementation](player/main.rs).
+
+```rust
+const COMMAND_BUTTONS: bool = true;
+const RANGE_CONTROLS: bool = true;
+```
+
+Find **Level** by name and read its [RangeValue](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementingrangevalue)
+pattern. A request for 5.8 should produce 6 in this example.
+Wait for the value change or read it back after presentation.
+An accepted request can expire if the control changes before delivery.
+A drag only updates the accessible value on release. The client
+can request keyboard focus independently.
+
+Give the slider a new key when its target changes. In
+[Player](../../apps/player/app.contract), **Volume percent** stays
+with the window. Find **Playback position in seconds** again after
+each track change or replay. Check that it is enabled before seeking.
 
 ## Expose command buttons to Windows UI Automation
 
@@ -140,7 +160,19 @@ The first request schedules a presentation, even in an idle window.
 A client can then find visible buttons, check their bounds and enabled
 state, request focus or invoke them. Only the active window reports
 keyboard focus. The preview supports up to one permanent native input.
-Sliders and selection state still need separate providers.
+Selection state is outside this preview.
+
+A successful UI Automation request queues a command. Check the result
+on the control before sending another command. In Player, a clock
+update waits for queued commands. During the update a new request
+can return `UIA_E_INVALIDOPERATION`. A track change can also retire a
+queued command. Read the current track and action again before deciding
+whether to invoke Play or Pause. Repeating a toggle can undo the first
+request.
+
+This coordination covers the Windows provider. If you capture a
+message yourself with `Watch`, delivery still requires the same
+presentation. A clock update can expire a message you hold.
 
 [Files](files/main.rs) keeps **Filter names** as a native edit control.
 Read or set its value, then find the new buttons by their accessible
@@ -150,18 +182,18 @@ Keep full paths and private text out of labels. Menu tracking and
 text composition block button commands. Clipboard writes still
 require focus in the active parent window.
 
-By default, buttons inside scrolling content stay private. With
+By default, buttons and sliders inside scrolling content stay private. With
 `COMMAND_BUTTONS`, set `const SCROLL_BUTTONS: bool = true;` to expose
-the visible portion of each button there too. Give list items stable
+the visible portion of each control there too. Give list items stable
 keys and label commands with information the reader should hear.
 Player exposes track titles and formats. It leaves out directory paths.
 A command that scrolls entirely out of view expires. Find it again
 after scrolling back.
 
-From a signed-in Windows session, check the speed change, scroll to
-the last track and back, and invoke Play next. Try the old command
-again after closing Player. The test uses its own
-desktop and leaves playback stopped.
+From a signed-in Windows session, check the volume change and its
+notification. Change the speed, scroll to the last track and back,
+and invoke Play next. Try the old command again after closing Player.
+The test uses its own desktop and leaves playback stopped.
 
 ```sh
 cargo test -p exact-windows --features player --test window -- --ignored --exact desktop::player::seeded_player_invokes_speed_without_starting_audio
@@ -956,11 +988,20 @@ to Travel. To rebuild the groups, select E2 through F4 and press Ctrl+D.
 
 Use a cell, a decimal or a quoted label such as `"Food"` as the
 criterion. Double a quote inside a label. Sheet trims spaces,
-ignores case and compares decimals as numbers. Comparisons such as
-`">0"` and wildcards give `#VALUE!`. SUMIF reads amounts only for
-matching cells and ignores labels and blanks in the amounts.
-Use two rectangles of the same shape. Leave out the last range to
-sum the matching numbers in the first range.
+ignores case and compares decimals as numbers. Use `=`, `<>`, `<`,
+`<=`, `>` or `>=` before a decimal to compare numeric cells only.
+Wildcards give `#VALUE!`.
+
+Open [Tables.tsv](../../apps/sheet/Tables.tsv). D3 holds `>=3`.
+In F3, `=ROUND(AVERAGEIF($B$2:$B$6,D3,$C$2:$C$6),2)` averages bills
+for parties of three or more and rounds to the nearest cent.
+Change B6 from 2 to 5. E3 rises from two
+tables to three and the average falls from 84 to 64. Undo restores both.
+
+SUMIF and AVERAGEIF read amounts only for matching cells. They include
+zero and skip labels and blanks. An average with no numbers gives
+`#DIV/0!`. Use two rectangles of the same shape. Omit the last range
+to sum or average the matching numbers in the first range.
 
 Open [Tickets.tsv](../../apps/sheet/Tickets.tsv). A 4.5% fee applies
 to each sale and refund. In E2, `=ROUND(D2*4.5%,2)` rounds 0.585 to

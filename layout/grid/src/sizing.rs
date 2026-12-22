@@ -996,6 +996,37 @@ pub(crate) fn finalize_simple_tracks(
     geometry: &crate::geometry::BoxGeometry,
     axis: usize,
 ) -> LayoutUnit {
+    if let [t] = tracks {
+        if !t.collapsed && t.weight() == 0 {
+            let basis = geometry.basis[axis];
+            if basis.is_none() {
+                t.base = t.limit();
+            } else if let Some(b) = basis {
+                let free = (i64::from(b.raw()) - i64::from(t.base.raw())).max(0);
+                let room = t.limit() - t.base;
+                if free > 0 && room > LayoutUnit::ZERO {
+                    t.base = t.base + unit(free).min(room);
+                }
+            }
+            let [min, max] = geometry.limits[axis];
+            let inner = basis.unwrap_or(t.base).min(max).max(min);
+            let free = i64::from(inner.raw()) - i64::from(t.base.raw());
+            let positive = free.max(0);
+            t.start = match geometry.align[axis] {
+                ContentAlign::End => free,
+                ContentAlign::Center => free / 2,
+                ContentAlign::Around | ContentAlign::Evenly => positive / 2,
+                _ => 0,
+            };
+            if geometry.align[axis] == ContentAlign::Stretch
+                && t.max == Breadth::Auto
+                && positive > 0
+            {
+                t.base = t.base + unit(positive);
+            }
+            return inner;
+        }
+    }
     let mut fit = TrackFit::new(
         gap,
         geometry.basis[axis],

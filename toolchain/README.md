@@ -62,13 +62,14 @@ browser is refused with that fix before either part is fetched.
 
 Publish the host sets for the apps and profiles the release supports.
 
-On Windows x64, set `EXACT_ANDROID_KIT=hello` when running `toolchain/pack.py`.
+On Windows x64, set `EXACT_ANDROID_KIT=plain` when running `toolchain/pack.py`.
 The packer needs the Windows Android source build prerequisites in LLP 1209.002 D1.
-It builds the core's Hello example and exports the verified host to the
-`android-builder` part. Omit the variable for a toolchain without Android.
+It builds Hello, an interactive counter and a styled image card. Each example
+under `examples/{hello,counter,card}` has its own verified host in the pinned
+`android-builder` part. Set `EXACT_ANDROID_KIT=hello` for Hello alone. Omit the variable for a toolchain without Android.
 With the Android SDK, NDK and JDK installed, run `exact setup --check`,
 `exact build android --plan` and `exact build android` in a pinned copy of
-Hello. You can change the app ID and label text. A different layout or minimum SDK needs
+an example. You can change the app ID, private label text and image bytes. A different layout or minimum SDK needs
 a matching host.
 
 For Android on Unix, set `EXACT_ANDROID_EXPORT` to a fresh directory per build and run

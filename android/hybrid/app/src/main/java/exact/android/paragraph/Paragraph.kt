@@ -81,7 +81,7 @@ internal fun SceneState.textRuns(node: SceneNode, accessible: Boolean, visit: (S
         if (node.text.isNotEmpty()) visit(node)
         return
     }
-    for (id in node.children) nodes[id]?.let { textRuns(it, accessible, visit) }
+    for (id in if (PAINT_ORDER) node.readingChildren else node.children) nodes[id]?.let { textRuns(it, accessible, visit) }
 }
 
 internal fun SceneState.paragraphText(node: SceneNode): String =

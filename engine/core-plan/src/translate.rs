@@ -2,7 +2,9 @@ use crate::{
     binding_name, catalog,
     code::{self, Value},
     inspect,
+    paint::{PaintField, PaintValue},
     support::{Field, Lower},
+    AdmissionHost, Declaration, Links, RegionLinks, StyleColumn, STYLE_MASK,
 };
 use alloc::{format, string::String, vec, vec::Vec};
 use exact_core::style_ir::literal as styles;
@@ -11,7 +13,7 @@ use exact_core::{
     style_ir::{StyleOperand, StylePropId, StyleRule, StyleValue},
     vm::LayoutProgram,
 };
-use exact_plan::{NodesId, Plan, StrId};
+use exact_plan::{BindingKind, BindingsRow, NodesId, Plan, StrId};
 
 /// Fallback in points for linking a grouped row before UIKit supplies
 /// its inset (LLP 1263.004 D5).
@@ -21,7 +23,7 @@ pub const UIKIT_GROUPED_ROW_INSET: i32 = 20;
 pub(super) enum Binding {
     Text(StrId),
     NoLayout,
-    Paint(crate::paint::PaintField, bool),
+    Paint(PaintField, bool),
     Style(StylePropId, StyleValue),
     Linked(StylePropId, StyleValue),
     Clear(StylePropId),
@@ -61,10 +63,10 @@ pub(super) fn first_word(rule: Lower, word: &str) -> bool {
 
 pub(super) fn binding<const SELECT: u32>(
     plan: &Plan,
-    binding: &exact_plan::BindingsRow,
+    binding: &BindingsRow,
     rule: Lower,
     v: Value,
-    links: crate::Links,
+    links: Links,
 ) -> Option<Binding> {
     let names = links.styles.and_then(|s| s.named);
     binding_in::<SELECT>(plan, binding, rule, v, links, names)
@@ -74,10 +76,10 @@ pub(super) fn binding<const SELECT: u32>(
 /// styles' link, or every link where a plan is read to generate one.
 fn binding_in<const SELECT: u32>(
     plan: &Plan,
-    binding: &exact_plan::BindingsRow,
+    binding: &BindingsRow,
     rule: Lower,
     v: Value,
-    links: crate::Links,
+    links: Links,
     names: Option<exact_core::style_ir::named::NamedStyles>,
 ) -> Option<Binding> {
     let styles = links.styles.map(|s| s.parse);
@@ -99,9 +101,7 @@ fn binding_in<const SELECT: u32>(
         (Lower::Metadata, _) if SELECT & crate::LISTS != 0 => Some(Binding::NoLayout),
         // A style row another host honours: its literal is held by the plan and read by
         // nothing here.
-        (Lower::Metadata, _) if binding.kind == exact_plan::BindingKind::Style => {
-            Some(Binding::NoLayout)
-        }
+        (Lower::Metadata, _) if binding.kind == BindingKind::Style => Some(Binding::NoLayout),
         (Lower::Property(Field::Text), Value::Str(s)) => Some(Binding::Text(s)),
         // A literal of the column's kind, as the current engine's rule for a property
         // value takes it: a number is also a string, and an integer has no fraction.
@@ -121,54 +121,44 @@ fn binding_in<const SELECT: u32>(
                 _ => None,
             }
         }
-        (Lower::PlaceholderColour, Value::Str(s)) if SELECT & crate::STYLE_MASK != 0 => {
+        (Lower::PlaceholderColour, Value::Str(s)) if SELECT & STYLE_MASK != 0 => {
             let decl = styles?(plan, binding, &exact_plan::Value::str(plan.str(s)))?;
-            matches!(decl, crate::Declaration::PlaceholderColour(_)).then_some(Binding::NoLayout)
+            matches!(decl, Declaration::PlaceholderColour(_)).then_some(Binding::NoLayout)
         }
-        (Lower::Paint(_), _) if SELECT & crate::STYLE_MASK != 0 => {
+        (Lower::Paint(_), _) if SELECT & STYLE_MASK != 0 => {
             let value = crate::literal_value(plan, binding)?;
             let value = resolve_theme_literal(plan, links.theme, value);
             let decl = links
                 .styles
                 .and_then(|s| s.metric?(plan, binding, &value, links.style_column?))
                 .or_else(|| styles?(plan, binding, &value))?;
-            match decl {
-                crate::Declaration::Palette(_) => Some(Binding::Paint(
-                    crate::paint::PaintField::SymbolPalette,
-                    false,
-                )),
-                crate::Declaration::Gradient(_) => {
-                    Some(Binding::Paint(crate::paint::PaintField::Gradient, false))
-                }
-                crate::Declaration::Shadows(_) => {
-                    Some(Binding::Paint(crate::paint::PaintField::Shadows, false))
-                }
-                crate::Declaration::KeyframeAnims(ref list) => Some(Binding::Paint(
-                    if list.is_exit() {
-                        crate::paint::PaintField::ExitAnimation
-                    } else {
-                        crate::paint::PaintField::Animation
-                    },
-                    false,
-                )),
+            let field = match decl {
+                Declaration::Palette(_) => PaintField::SymbolPalette,
+                Declaration::Gradient(_) => PaintField::Gradient,
+                Declaration::Shadows(_) => PaintField::Shadows,
+                Declaration::KeyframeAnims(list) if list.is_exit() => PaintField::ExitAnimation,
+                Declaration::KeyframeAnims(_) => PaintField::Animation,
                 #[cfg(not(exact_core_no_std))]
-                crate::Declaration::Transition(_) => Some(Binding::NoLayout),
-                crate::Declaration::EmptyShadow
-                | crate::Declaration::EmptyAnim(_)
-                | crate::Declaration::Clear => Some(Binding::NoLayout),
-                crate::Declaration::Paint(op) => Some(Binding::Paint(
-                    op.field,
-                    matches!(op.value, crate::paint::PaintValue::Current),
-                )),
-                _ => None,
-            }
+                Declaration::Transition(_) => return Some(Binding::NoLayout),
+                Declaration::EmptyShadow | Declaration::EmptyAnim(_) | Declaration::Clear => {
+                    return Some(Binding::NoLayout)
+                }
+                Declaration::Paint(op) => {
+                    return Some(Binding::Paint(
+                        op.field,
+                        matches!(op.value, PaintValue::Current),
+                    ))
+                }
+                _ => return None,
+            };
+            Some(Binding::Paint(field, false))
         }
         (Lower::Style(id), _)
             if id == StylePropId::GRID_COLUMNS && links.styles?.grid.is_none() =>
         {
             None
         }
-        (Lower::Style(id), v) if SELECT & crate::STYLE_MASK != 0 => {
+        (Lower::Style(id), v) if SELECT & STYLE_MASK != 0 => {
             // A line-height token can name a number. The linked parser needs its type.
             let theme = links.theme.filter(|_| id != StylePropId::LINE_HEIGHT);
             let value = match v {
@@ -231,13 +221,13 @@ fn binding_in<const SELECT: u32>(
                         )
                 });
             let column = if !binding.written
-                && links.style_column == Some(crate::StyleColumn::Web)
-                && links.admission_host() == crate::AdmissionHost::UIKit
+                && links.style_column == Some(StyleColumn::Web)
+                && links.admission_host() == AdmissionHost::UIKit
                 && (id == StylePropId::FONT_SIZE
                     || grouped
                     || original.as_str() == Some("-exact-grouped-list-bottom"))
             {
-                Some(crate::StyleColumn::Ios)
+                Some(StyleColumn::Ios)
             } else {
                 links.style_column
             };
@@ -249,18 +239,18 @@ fn binding_in<const SELECT: u32>(
             // its row component, retaining any explicit cardInset in the linked sum.
             let decl = match (decl, links.uikit_row_inset) {
                 // UIKit paints these separators inside the grouped row allocation.
-                (crate::Declaration::Set(StyleValue::Factor(width)), _)
+                (Declaration::Set(StyleValue::Factor(width)), _)
                     if !binding.written
                         && id.border_width_side().is_some()
                         && original.as_str() == Some("-exact-grouped-edge-width")
-                        && links.admission_host() == crate::AdmissionHost::UIKit =>
+                        && links.admission_host() == AdmissionHost::UIKit =>
                 {
-                    crate::Declaration::Set(StyleValue::OverlayWidth(width))
+                    Declaration::Set(StyleValue::OverlayWidth(width))
                 }
-                (crate::Declaration::Set(value), Some(inner))
-                    if grouped && column == Some(crate::StyleColumn::Ios) =>
+                (Declaration::Set(value), Some(inner))
+                    if grouped && column == Some(StyleColumn::Ios) =>
                 {
-                    crate::Declaration::Set(match value {
+                    Declaration::Set(match value {
                         StyleValue::ControllerPadding(outer, _) => {
                             StyleValue::ControllerPadding(outer, inner)
                         }
@@ -273,13 +263,9 @@ fn binding_in<const SELECT: u32>(
                 (decl, _) => decl,
             };
             match decl {
-                crate::Declaration::Set(v)
-                    if links.styles?.missing_environment(id, v).is_some() =>
-                {
-                    None
-                }
-                crate::Declaration::Set(v) => Some(Binding::Linked(id, v)),
-                crate::Declaration::Clear => Some(Binding::Clear(id)),
+                Declaration::Set(v) if links.styles?.missing_environment(id, v).is_some() => None,
+                Declaration::Set(v) => Some(Binding::Linked(id, v)),
+                Declaration::Clear => Some(Binding::Clear(id)),
                 _ => None,
             }
         }
@@ -289,24 +275,16 @@ fn binding_in<const SELECT: u32>(
 
 /// A literal beyond the scalar parser is compiled into the node's style program,
 /// including on an otherwise stateful mount. Settlement has no parser to run for it.
-pub fn linked_literal(
-    p: &Plan,
-    b: &exact_plan::BindingsRow,
-    links: crate::Links,
-) -> Option<StyleValue> {
+pub fn linked_literal(p: &Plan, b: &BindingsRow, links: Links) -> Option<StyleValue> {
     match linked_declaration(p, b, links)? {
-        crate::Declaration::Set(value) => Some(value),
+        Declaration::Set(value) => Some(value),
         _ => None,
     }
 }
 
 /// The generator needs a parse arm for a clear even when the row reads it directly.
-pub fn linked_declaration(
-    p: &Plan,
-    b: &exact_plan::BindingsRow,
-    links: crate::Links,
-) -> Option<crate::Declaration> {
-    if b.kind != exact_plan::BindingKind::Style {
+pub fn linked_declaration(p: &Plan, b: &BindingsRow, links: Links) -> Option<Declaration> {
+    if b.kind != BindingKind::Style {
         return None;
     }
     let rule @ Lower::Style(_) = crate::rule_of(b, None)? else {
@@ -314,8 +292,8 @@ pub fn linked_declaration(
     };
     let v = code::Scan::scalar(&p.code_at(b.expr))?;
     match binding::<{ crate::STYLED }>(p, b, rule, v, links)? {
-        Binding::Linked(_, v) => Some(crate::Declaration::Set(v)),
-        Binding::Clear(_) => Some(crate::Declaration::Clear),
+        Binding::Linked(_, v) => Some(Declaration::Set(v)),
+        Binding::Clear(_) => Some(Declaration::Clear),
         _ => None,
     }
 }
@@ -323,8 +301,8 @@ pub fn linked_declaration(
 /// Whether a style declaration can name a text style: a literal that is one, as a mount
 /// reads it, or a closed alternative of a computed one. A product whose plan has such a
 /// declaration links the named styles' reader, and no other product does.
-pub fn names_text_style(p: &Plan, b: &exact_plan::BindingsRow, links: crate::Links) -> bool {
-    if b.kind != exact_plan::BindingKind::Style || b.id != crate::vocab::StyleId::FontSize as u16 {
+pub fn names_text_style(p: &Plan, b: &BindingsRow, links: Links) -> bool {
+    if b.kind != BindingKind::Style || b.id != crate::vocab::StyleId::FontSize as u16 {
         return false;
     }
     let rule = Lower::Style(StylePropId::FONT_SIZE);
@@ -345,9 +323,9 @@ pub fn names_text_style(p: &Plan, b: &exact_plan::BindingsRow, links: crate::Lin
 
 /// Whether a declaration changes how text measures: spacing, clamping, wrapping or
 /// overflow, which only a session's typography rows carry.
-fn measures_text(b: &exact_plan::BindingsRow) -> bool {
+fn measures_text(b: &BindingsRow) -> bool {
     use StylePropId as P;
-    b.kind == exact_plan::BindingKind::Style
+    b.kind == BindingKind::Style
         && matches!(
             crate::support::binding(b.kind, b.id).and_then(|rule| rule.style()),
             Some(
@@ -370,7 +348,7 @@ pub(super) fn with_support(
     space: Constraints,
     lookup: impl Fn(&str) -> Option<Lower>,
     scan: &mut code::Scan,
-    links: crate::Links,
+    links: Links,
 ) -> Result<Vec<u8>, String> {
     let report = inspect(p, &lookup, scan, links)?;
     crate::require_supported::<{ u32::MAX }>(&report)?;
@@ -416,7 +394,7 @@ pub(super) fn scene<const SELECT: u32>(
     space: Constraints,
     lookup: impl Fn(&str) -> Option<Lower>,
     scan: &mut code::Scan,
-    links: crate::Links,
+    links: Links,
     defer_properties: bool,
     nodes: &[NodesId],
 ) -> Result<Vec<u8>, String> {
@@ -526,7 +504,7 @@ fn resolve_theme_literal(
 }
 
 /// Parents precede children, with siblings in declared order on the validated plan.
-pub fn mount_order(p: &Plan, regions: Option<crate::RegionLinks>) -> Vec<NodesId> {
+pub fn mount_order(p: &Plan, regions: Option<RegionLinks>) -> Vec<NodesId> {
     schedule(p, regions).0
 }
 /// The marker follows the first `cut` static mounts, before any trailing sibling.
@@ -534,7 +512,7 @@ pub fn mount_order(p: &Plan, regions: Option<crate::RegionLinks>) -> Vec<NodesId
 /// region and none.
 pub(super) fn schedule(
     p: &Plan,
-    regions: Option<crate::RegionLinks>,
+    regions: Option<RegionLinks>,
 ) -> (Vec<NodesId>, Option<(NodesId, usize)>) {
     let span = regions.and_then(|r| (r.interval)(p));
     let nodes = p

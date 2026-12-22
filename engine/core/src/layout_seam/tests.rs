@@ -1372,3 +1372,67 @@ fn text_and_box_undo_rearm_at_nested_savepoints() {
     journal.replay(0, &mut s).unwrap();
     assert_eq!(s.layout.row(id).unwrap(), &before);
 }
+
+#[test]
+fn text_settlement_keeps_the_accepted_box_until_a_layout_write() {
+    let mut session = CoreSession::new(1);
+    session.set_layout_driver(Some(Box::new(MockDriver::default())));
+    let id = session
+        .turn(|t| {
+            t.layout_node(
+                "start",
+                None,
+                LayoutKind::Text,
+                Constraints::new(6400, 6400),
+                StyleSite::default(),
+            )
+        })
+        .unwrap();
+    let held = session.reader();
+    let flight = session.take_revision().unwrap();
+    let reads = session.layout.output_reads.get();
+    session.turn(|t| t.set_text(id, "later")).unwrap();
+    let other = session.reader().get(id).unwrap();
+    assert_eq!(other.text, "later");
+    assert_eq!(other.layout, held.get(id).unwrap().layout);
+    assert_eq!(
+        session.layout.output_reads.get(),
+        reads,
+        "projected an unchanged box"
+    );
+
+    let site = StyleSite::new(
+        StyleIr::compile(&[StyleRule {
+            selector: Selector::default(),
+            specificity: 1,
+            order: 0,
+            property: StylePropId::HEIGHT,
+            operand: StyleOperand::Value(StyleValue::Length(4096)),
+        }])
+        .unwrap(),
+    );
+    let change = |t: &mut crate::Turn<'_>| {
+        t.set_text(id, "last")?;
+        t.set_layout_style(id, site.clone())
+    };
+    session.limits().committed_effects = 0;
+    let rejected = session.turn(|t| {
+        t.propose_effect(1)?;
+        change(t)
+    });
+    assert_eq!(
+        rejected,
+        Err(CoreVerdict::Refused(RefusalCause::Fault(
+            CoreFault::AllocationRefused
+        )))
+    );
+    assert_eq!(session.reader().get(id).unwrap(), other);
+    session.turn(change).unwrap();
+    let last = session.reader().get(id).unwrap();
+    assert_eq!(last.text, "last");
+    assert_eq!(last.layout.unwrap().rect.height, 4096);
+    assert_eq!(held.get(id).unwrap().text, "start");
+    assert_ne!(held.get(id).unwrap().layout, last.layout);
+    session.acknowledge(flight.epoch).unwrap();
+    assert!(session.take_revision().is_some());
+}

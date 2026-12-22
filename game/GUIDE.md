@@ -85,7 +85,7 @@ use exact_game_audio::{self as audio, Audio, Samples, SoundId, Source, Voice};
 use exact_game_clips::{self as clips, Clip, Key, Kind, Library, Mode, Playing};
 use exact_game_collide::{self as collide, Collider, Shape as ColliderShape};
 use exact_game_core::math::{Pose, Vec2, Vec3};
-use exact_game_physics_kinematic::{self as kinematic, touching, Character};
+use exact_game_physics_kinematic::{self as kinematic, Character, touching};
 use exact_game_spatial::{self as spatial, Extent, Filter, Grid, Layers, Within};
 
 const ACTOR_LAYER: u32 = 1;
@@ -619,7 +619,7 @@ Construct `Limits` with speed, turn rate, and tick rate, then optionally choose 
 
 ```rust
 use exact_game_steer::{
-    arrive, blend_priority, school_each, wander, Limits as SteerLimits, Plane, SchoolRule, Steer,
+    Limits as SteerLimits, Plane, SchoolRule, Steer, arrive, blend_priority, school_each, wander,
 };
 
 fn steer_actor(world: &mut World, entity: Entity) {
@@ -936,7 +936,7 @@ pub fn window() -> Options<GuideGame> {
 }
 ```
 
-`Start::store(directory)` keeps the world, key bindings and volume levels in one file. `Start::store_default(application)` uses the platform's application data directory. The window saves on close. To save on Ctrl-C, SIGTERM or terminal close on Unix, give the start in `window()` a store, enable `exact-game-native`'s `save-on-signals` feature and use `fn main() -> std::process::ExitCode { exact_game_native::run_saving_on_signals(window(), exact_game_native::run) }`. This entry watches SIGINT, SIGTERM and SIGHUP for the life of the process. It leaves SIGHUP ignored under `nohup` or whenever the game inherits that setting. The first watched signal closes the live world in a window or offscreen. The process ends by that signal after the save, or exits with status 1 if the save fails or takes more than 10 seconds. During the save, SIGINT or SIGTERM forces an exit. A second SIGHUP lets the save finish because closing a terminal can send two. During a held run or without a store, any watched signal ends the process immediately. By default, if the next launch cannot restore the save, the host prints the reason, discards the world and settings, and starts a new game. Call `start.stop_on_refused_save()` to leave the file in place and exit with a failure status and the reason on standard error. This protects a newer build's save when a player returns to an older build. It also preserves damaged saves. A held run checks the store before `--load FILE`. To let a player reset a refused save, offer a launch without this option. Registered continuations (section 12) still load normally.
+`Start::store(directory)` keeps the world, key bindings and volume levels in one file. `Start::store_default(application)` uses the platform's application data directory. The window saves on close. To save on Ctrl-C, SIGTERM or terminal close on Unix, give the start in `window()` a store, enable `exact-game-native`'s `save-on-signals` feature and use `fn main() -> std::process::ExitCode { exact_game_native::run_saving_on_signals(window(), exact_game_native::run) }`. This entry watches SIGINT, SIGTERM and SIGHUP for the life of the process. It leaves SIGHUP ignored under `nohup` or whenever the game inherits that setting. The first watched signal closes the live world in a window or offscreen. The process ends by that signal after the save, or exits with status 1 if the save fails or takes more than 10 seconds. During the save, SIGINT or SIGTERM forces an exit. A second SIGHUP lets the save finish because closing a terminal can send two. During a held run or without a store, any watched signal ends the process immediately. By default, if the next launch cannot restore the save, the host prints the reason, discards the world and settings, and starts a new game. Call `start.stop_on_refused_save()` to leave the file in place and exit with a failure status and the reason on standard error. This protects a newer build's save when a player returns to an older build. It also preserves damaged saves. A held run checks the store before `--load FILE`. To let a player reset a refused save, offer a launch without this option. Registered continuations ([Saves, checkpoints, and replays](#12-saves-checkpoints-and-replays)) still load normally.
 
 To time the same route, run `--seconds 20 --input FILE` in a window or add `--offscreen`. Use a start without a persistent store and a script of device events only. The script replaces physical input. Each event reaches its tick even when one frame spans several ticks. Allow time to run past the last event. To check the final simulation hash, repeat with `--held --input FILE --ticks N --hash`, using the reported tick for `N` and the printed `--size` and `--scale`. Keep the window size fixed because pointer positions are in pixels. For display pacing, use a Metal window on a Mac with the game's shader bundle supplied through `Start::shaders`. Read `between confirmed frames, ms` for intervals on the display clock. A frame that never appeared lengthens the interval around it, because the previous picture stayed on the screen. The report leaves out an interval if a turn in it had nothing to draw, or if the game was suspended or its window hidden during it, even between turns. If no interval remains, the report prints `display pacing unavailable` and the reason.
 
@@ -994,7 +994,7 @@ Tile queries cross cells along the motion, cache each chunk, and refuse after 65
 A tile layer has sparse 8 by 8 chunks in signed cell coordinates, with y increasing upward. Text lists its top row first. Tile ids are one-based atlas cells; zero is invisible. Flags are `SOLID`, `ONE_WAY`, `FLIP_X` and `FLIP_Y`. `set`, `get`, `fill` and `rectangle` read or write saved cells. Empty cells are implicit. The vector and text examples below run in the guide's check.
 
 ```rust
-use exact_game_tiles::{Cell, Layer, Obstacles, TileLayer, ONE_WAY, SOLID};
+use exact_game_tiles::{Cell, Layer, ONE_WAY, Obstacles, SOLID, TileLayer};
 pub fn paged_values() -> PagedVec<u32> {
     let mut values: PagedVec<u32> = (0..262_144).collect();
     let checkpoint = values.clone();

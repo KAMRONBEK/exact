@@ -46,7 +46,7 @@ import UIKit
     let content = host.controllers[entry.visit]?.viewIfLoaded
   else { return }
   var color: UIColor = .systemBackground
-  if let layer = host.layers[id] ?? host.views[id]?.layer,
+  if let layer = host.independentPaint(id) ?? host.views[id]?.layer,
     !layer.isHidden, layer.opacity == 1, layer.cornerRadius == 0, layer.mask == nil,
     let fill = opaqueGroundColor(of: layer, in: sheetGroundTraits(host, content))
   {

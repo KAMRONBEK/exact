@@ -12,9 +12,15 @@ func macSchemeAppearance(_ scheme: UInt32) -> NSAppearance? {
 }
 
 func macFieldAllowsEditing(_ flags: UInt32) -> Bool {
-  let edits = SceneFlag.fieldEditable | SceneFlag.fieldInput | SceneFlag.fieldChange
+  // A computed value with no reader is display-only (LLP 1172.011.000 D5).
   return flags & SceneFlag.fieldReadonly == 0
-    && (flags & SceneFlag.fieldPolicy == 0 || flags & edits != 0)
+    && (macFieldHasReader(flags) || flags & SceneFlag.fieldEditable != 0
+      || flags & SceneFlag.fieldComputed == 0)
+}
+
+func macFieldHasReader(_ flags: UInt32) -> Bool {
+  flags & SceneFlag.fieldPolicy == 0
+    || flags & (SceneFlag.fieldInput | SceneFlag.fieldChange) != 0
 }
 
 /// One session owns the window's page and its single tracking area (LLP 1252 D3).
@@ -856,7 +862,8 @@ final class SessionView: SessionViewBase {
     guard let session, let snapshot, let node = snapshot.node(nodeId),
       node.kind == SceneKind.field.rawValue || node.kind == SceneKind.date.rawValue
         || node.kind == SceneKind.time.rawValue,
-      macFieldAllowsEditing(node.flags), acceptsMacEditor(node, snapshot),
+      macFieldAllowsEditing(node.flags), macFieldHasReader(node.flags),
+      acceptsMacEditor(node, snapshot),
       node.kind == SceneKind.field.rawValue || macPickerAccepts(node, snapshot, value)
     else { return false }
     let target = ExactSceneTarget(

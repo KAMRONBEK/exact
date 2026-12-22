@@ -174,7 +174,7 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
             let (cid, crun, _) = layout_container(
                 self.ctx,
                 (ch, cinfo),
-                &mgeo.space,
+                mgeo.space,
                 None,
                 Some(old_frag),
                 cold,
@@ -256,7 +256,7 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
                 layout_container(
                     self.ctx,
                     (ch, cinfo),
-                    &fgeo.space,
+                    fgeo.space,
                     Some((self.pf, idx)),
                     Some(old_frag),
                     cold,

@@ -1,4 +1,40 @@
 #if SCROLL
+  final class SearchEditor: UISearchTextField {
+    var editingNow = true
+    var marked: UITextRange?
+    override var markedTextRange: UITextRange? { marked }
+    var attempts = 0
+    override var isFirstResponder: Bool { editingNow }
+    override func becomeFirstResponder() -> Bool {
+      attempts += 1
+      editingNow = true
+      return true
+    }
+    var dismissed = false
+    override func endEditing(_ force: Bool) -> Bool {
+      dismissed = true
+      return true
+    }
+  }
+  final class EditorContainer: UIView {
+    override var isFirstResponder: Bool { subviews.first?.isFirstResponder == true }
+  }
+  final class CommandField: UITextField, TextInputView {
+    weak var textInputHost: SessionView?
+    var mockEditing = false
+    override var isFirstResponder: Bool { mockEditing }
+    override func endEditing(_ force: Bool) -> Bool {
+      textInputHost?.calls.append(force ? "forced" : "editor blur")
+      return true
+    }
+    var textInputIsEnabled: Bool { isEnabled }
+    override var canBecomeFirstResponder: Bool { true }
+    override func becomeFirstResponder() -> Bool {
+      textInputHost?.calls.append("focus")
+      return true
+    }
+  }
+
   extension SessionView {
     struct Insets {
       struct Contribution {
@@ -123,6 +159,86 @@
         sheet.reports == [local, .zero, local, .zero], "a real dismissal kept a floating guide")
     }
 
+    static func checkBackSwipe(_ root: FakeRootView, _ body: SessionView, _ shown: CGRect) {
+      let sheet = GuideSheet(frame: CGRect(x: 12, y: 70, width: 300, height: 500))
+      root.addSubview(sheet)
+      let outgoing = KeyboardField()
+      let returning = KeyboardField()
+      body.addSubview(outgoing)
+      body.addSubview(returning)
+      let prior = root.fakeKeyboard.overrideFrame
+      defer {
+        root.fakeKeyboard.overrideFrame = prior
+        sheet.removeFromSuperview()
+        outgoing.removeFromSuperview()
+        returning.removeFromSuperview()
+        postKeyboard(UIResponder.keyboardWillHideNotification, screenRect: nil)
+      }
+      let top = shown.minY + 42
+      let side = CGRect(
+        x: root.bounds.maxX, y: top, width: shown.width, height: root.bounds.maxY - top)
+      func sample(_ y: CGFloat, _ phase: String) {
+        root.layoutIfNeeded()
+        check(
+          body.lastResize.maxY == y,
+          "\(phase): content ends at \(body.lastResize.maxY), expected \(y)")
+        check(openKeyboardMinY(in: root) == y, "\(phase): viewport lost the guide")
+        check(
+          FoldHost.sampleKeyboardHeight(of: body) == Float(root.bounds.maxY - y),
+          "\(phase): fold host disagreed with the viewport")
+        let local = KeyboardHost.keyboardGuide(in: body)
+        check(
+          local?.0 == 2
+            && local?.1 == CGRect(x: 0, y: y, width: shown.width, height: root.bounds.maxY - y),
+          "\(phase): controller read a different docked rectangle")
+      }
+      outgoing.mockEditing = true
+      root.fakeKeyboard.overrideFrame = shown
+      postKeyboard(UIResponder.keyboardWillChangeFrameNotification, screenRect: shown)
+      sample(shown.minY, "outgoing editor")
+      outgoing.mockEditing = false
+      returning.mockEditing = true
+      root.fakeKeyboard.overrideFrame = side
+      postKeyboard(UIResponder.keyboardWillChangeFrameNotification, screenRect: shown)
+      sample(top, "back swipe handoff")
+      check(sheet.reports.last?.minY == top - 70, "handoff missed the local guide change")
+      let reports = sheet.reports.count
+      let layouts = body.resizeCount
+      postKeyboard(UIResponder.keyboardWillChangeFrameNotification, screenRect: shown)
+      check(
+        sheet.reports.count == reports && body.resizeCount == layouts,
+        "repeating the handoff caused work")
+      returning.mockEditing = false
+      outgoing.mockEditing = true
+      root.fakeKeyboard.overrideFrame = shown
+      postKeyboard(UIResponder.keyboardWillChangeFrameNotification, screenRect: shown)
+      sample(shown.minY, "cancelled back swipe")
+      outgoing.mockEditing = false
+      returning.mockEditing = true
+      root.fakeKeyboard.overrideFrame = side.offsetBy(dx: -2 * shown.width, dy: 0)
+      postKeyboard(UIResponder.keyboardWillChangeFrameNotification, screenRect: shown)
+      sample(top, "completed back swipe")
+      for end in [shown.offsetBy(dx: shown.width, dy: 0), shown.offsetBy(dx: 0, dy: shown.height)] {
+        postKeyboard(UIResponder.keyboardWillChangeFrameNotification, screenRect: end)
+        check(
+          openKeyboardMinY(in: root) == nil && KeyboardHost.keyboardGuide(in: body)?.0 == 1,
+          "departing notification reused an active editor")
+      }
+      postKeyboard(UIResponder.keyboardWillChangeFrameNotification, screenRect: shown)
+      returning.mockEditing = false
+      let foreign = KeyboardField()
+      root.addSubview(foreign)
+      foreign.mockEditing = true
+      check(openKeyboardMinY(in: root) == nil, "a foreign editor claimed the sideways guide")
+      foreign.removeFromSuperview()
+      postKeyboard(UIResponder.keyboardWillChangeFrameNotification, screenRect: shown)
+      root.layoutIfNeeded()
+      check(
+        openKeyboardMinY(in: root) == nil && body.lastResize == root.bounds,
+        "a departing guide beside the window held space after resignation")
+      check(KeyboardHost.keyboardGuide(in: body)?.0 == 1, "departing guide appeared to float")
+    }
+
     static func checkCarets(_ root: FakeRootView, openRect: CGRect) {
       // A tall editor can straddle both edges. UIKit owns the insertion point.
       let noteController = ScreenController()
@@ -136,6 +252,7 @@
       panel.addSubview(body)
       noteController.sessions = [body]
       checkGuides(panel, openRect: openRect)
+      checkBackSwipe(panel, body, openRect)
       final class ActiveNote: UITextView {
         var selecting = false
         override var isTracking: Bool { selecting || super.isTracking }

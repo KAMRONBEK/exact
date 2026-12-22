@@ -4,6 +4,7 @@
 //! Recipes must also compile without warnings (LLP 1116 D3). The async lane
 //! verifies an `exact new` app with each starter pattern (LLP 1116.001 D3).
 
+use contract_syntax::fmt::format_canonical;
 use std::path::{Path, PathBuf};
 
 mod examples;
@@ -383,7 +384,7 @@ fn paging_columns() -> String {
         .find(|block| {
             block.doc.ends_with("recipes/responsive-columns.md")
                 && block.is_app()
-                && block.body.starts_with("component Feed\n")
+                && block.body.starts_with("component Feed:\n")
         })
         .expect("paging columns example")
         .body
@@ -598,7 +599,7 @@ fn every_contract_example_in_the_guides_compiles_and_every_test_parses() {
             ("edit-sheet.md", 2),
             ("editable-rows.md", 3),
             ("keyboard-and-focus.md", 1),
-            ("list-rows.md", 2),
+            ("list-rows.md", 4),
             ("motion.md", 1),
             ("random-and-shuffle.md", 1),
             ("responsive-columns.md", 4),
@@ -621,7 +622,7 @@ fn every_contract_example_in_the_guides_compiles_and_every_test_parses() {
 /// Blocks marked `<!-- check: app -->`, `<!-- check: route <name> -->` and
 /// `<!-- check: file -->` are one app split across a guide (LLP 1115 D7;
 /// docs/recipes/navigation-stack.md): the `app` blocks in order, each `route` block in
-/// place of the placeholder under `if e.name == "<name>"`, and each `file`
+/// place of the placeholder under `if e.name == "<name>":`, and each `file`
 /// block appended. The assembled app compiles with no diagnostics.
 #[test]
 fn every_split_app_in_the_guides_compiles_assembled() {
@@ -680,6 +681,66 @@ fn every_split_app_in_the_guides_compiles_assembled() {
     assert!(
         failures.is_empty(),
         "{} failures in assembled guide apps:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+fn recipe_sources() -> Vec<(String, String)> {
+    let mut sources = Vec::new();
+    let mut split: Vec<(PathBuf, Vec<Block>)> = Vec::new();
+    for block in blocks() {
+        let recipe = block
+            .doc
+            .parent()
+            .is_some_and(|dir| dir.ends_with("recipes"));
+        let slate = block.is_app() || block.language() == "contract-test";
+        if !recipe || !slate {
+            continue;
+        }
+        if block.check.is_none() {
+            sources.push((block.at(), block.body));
+            continue;
+        }
+        match split.last_mut() {
+            Some((doc, parts)) if *doc == block.doc => parts.push(block),
+            _ => split.push((block.doc.clone(), vec![block])),
+        }
+    }
+    for (doc, list) in split {
+        let parts: Vec<(&str, &str)> = list
+            .iter()
+            .map(|b| (b.check.as_deref().unwrap_or(""), b.body.as_str()))
+            .collect();
+        sources.push((format!("{} (assembled)", doc.display()), assemble(&parts).0));
+    }
+    sources
+}
+
+#[test]
+fn every_recipe_example_is_canonical_slate() {
+    let sources = recipe_sources();
+    assert!(!sources.is_empty(), "no recipe examples found");
+    let failures: Vec<String> = sources
+        .iter()
+        .filter_map(|(at, source)| match format_canonical(source) {
+            Ok(canonical) if canonical == *source => None,
+            Ok(canonical) => {
+                let line = source
+                    .lines()
+                    .zip(canonical.lines())
+                    .find(|(written, wanted)| written != wanted)
+                    .map_or(String::new(), |(written, wanted)| {
+                        format!("`{}` should be `{}`", written.trim(), wanted.trim())
+                    });
+                Some(format!("{at}: {line}"))
+            }
+            Err(e) => Some(format!("{at}: [{}] {}", e.id, e.message)),
+        })
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} recipe examples are not canonical Slate; write them as `contract fmt --canonical` does:\n{}",
         failures.len(),
         failures.join("\n")
     );

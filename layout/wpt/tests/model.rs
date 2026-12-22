@@ -23,6 +23,7 @@ use std::{
 };
 
 mod baseline;
+mod boxes;
 mod containment;
 mod controls;
 mod definite;
@@ -1020,10 +1021,11 @@ pub fn convert_with_overrides(
         }),
         independent_text,
         flex_progress: None,
-        unverified_rows: Vec::new(),
+        lines: flow::line_checks(doc, &styles, generated),
         styles: &styles,
         computed: &computed,
         before_boxes: &before_boxes,
+        split_sizes_only: !generated && boxes::split_sizes_only(doc, &styles, &computed),
         group_sizes_only: !generated && inline_spacing::group_sizes_only(doc, &styles, &computed),
         table_widths_only: !generated && tables::independent_widths(doc, &computed),
         leaves: &leaves,
@@ -1041,7 +1043,7 @@ pub fn convert_with_overrides(
     add.validate_stretched_parts()?;
     add.flex_progress = add.flex_progress_log();
     add.node(0, None, false)?;
-    let (unverified_rows, flex_progress) = (add.unverified_rows, add.flex_progress);
+    let (lines, flex_progress) = (add.lines, add.flex_progress);
     controls::validate_box_sizing_edits(doc, &styles)?;
     trim::apply(doc, &styles, &nodes, &mut tree)?;
     subgrid::apply(doc, &styles, &nodes, &mut tree)?;
@@ -1072,7 +1074,7 @@ pub fn convert_with_overrides(
         tree,
         quirks_percentage_heights: doc.quirks,
         buttons,
-        lines: flow::line_checks(doc, &styles, generated, unverified_rows),
+        lines,
         nodes,
         hidden,
         verified_font,
@@ -1095,10 +1097,11 @@ struct Build<'a, 'doc, 'font> {
     checks_sticky_offset: bool,
     independent_text: BTreeSet<usize>,
     flex_progress: Option<usize>,
-    unverified_rows: Vec<usize>,
+    lines: flow::LineChecks,
     styles: &'a [Resolved],
     computed: &'a [parity::Computed],
     before_boxes: &'a [Option<(parity::Computed, String)>],
+    split_sizes_only: bool,
     group_sizes_only: bool,
     table_widths_only: bool,
     leaves: &'a [Option<Rc<dyn MeasureLeaf>>],
@@ -1115,13 +1118,6 @@ struct Build<'a, 'doc, 'font> {
 mod breaks;
 
 impl Build<'_, '_, '_> {
-    fn insert_before_box(&mut self, index: usize, parent: NodeKey) {
-        if let Some((before, _)) = &self.before_boxes[index] {
-            let key = self.tree.insert(Some(parent), before.style.clone());
-            self.tree.set_text_style(key, before.text.clone());
-        }
-    }
-
     fn node(
         &mut self,
         index: usize,
@@ -1162,10 +1158,8 @@ impl Build<'_, '_, '_> {
             }
             return Ok(());
         }
-        // An in-flow block splits its inline parent into separate
-        // boxes (CSS 2 §9.2.1.1). The reader builds a single run.
         if style.display == Display::Inline && self.has_in_flow_block(index) {
-            return Err("block in inline".into());
+            return self.split_inline(index, key, parent);
         }
         self.insert_before_box(index, key);
         let maintained_space = matches!(
@@ -1188,7 +1182,8 @@ impl Build<'_, '_, '_> {
         {
             return Err("font".into());
         }
-        if !style.hidden && !verified_font && !atomic(style.display) {
+        let labels_fit = self.labels_fit(index);
+        if !style.hidden && !verified_font && !atomic(style.display) && !labels_fit {
             let line_height_zero = matches!(
                 style.font.line_height,
                 LineHeight::Factor(n) | LineHeight::Px(n) if n == 0.
@@ -1207,6 +1202,9 @@ impl Build<'_, '_, '_> {
                         && !is_br
                     {
                         if cs.display == Display::Inline && cs.replaced.is_none() {
+                            if self.split_sizes_only && self.has_in_flow_block(*id) {
+                                continue;
+                            }
                             needs_inline_font |=
                                 !independent_labels || !self.independent_text.contains(id);
                         } else {
@@ -1327,7 +1325,8 @@ impl Build<'_, '_, '_> {
                         self.fixed_grids[*id] =
                             grid_labels::independent(self.doc, self.computed, *id);
                     }
-                    self.node(*id, Some(key), local_scroll && self.plain_text_block(*id))?;
+                    let independent = labels_fit || local_scroll && self.plain_text_block(*id);
+                    self.node(*id, Some(key), independent)?;
                     if self.doc.elements[*id].name == "br"
                         && self.styles[*id].clear == ClearSide::None
                     {

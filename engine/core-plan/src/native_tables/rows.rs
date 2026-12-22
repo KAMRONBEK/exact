@@ -1,46 +1,37 @@
+use super::{BindingKind, Plan};
 use crate::sites::{node_bindings, BindingKey};
 use exact_core::scene_delta::{columns::Value, Properties};
+use exact_core::{style_ir::literal, CoreSession, SlotId};
 use exact_core_eval::native_props::string_property;
 use exact_scene::{
     field_capitalization as capitalization, field_keyboard as keyboard,
-    field_returnkey as return_key, FieldHints, Side, Sides,
+    field_returnkey as return_key, ControllerMargins, FieldHints, ScrollPolicy, Side, Sides,
+    SnapArea, SnapPort, SystemBars, ViewMargins, ViewportFit,
 };
 use exact_schema::{NodeType, PropId};
 
 pub(super) fn check<const MASK: u8, const POPOVERS: bool>(
-    plan: &super::Plan,
+    plan: &Plan,
     sheet_host: bool,
     admission: &mut crate::Admission,
 ) {
     let mut targets = None;
     for node in plan.nodes.iter() {
-        for binding in node_bindings(plan, &node).filter(|b| b.kind == super::BindingKind::Prop) {
+        for binding in node_bindings(plan, &node).filter(|b| b.kind == BindingKind::Prop) {
             let validate: fn(&str) -> bool = match PropId::from_wire(binding.id) {
-                Some(PropId::Command) if MASK & super::DIALOG_PART != 0 => {
-                    let ok = crate::code::word_domain::<true>(plan, &binding, |s| {
-                        (POPOVERS || cfg!(exact_host_appkit) || !super::is_popover_command(s))
-                            && exact_scene::native_command(s).is_ok()
-                    });
-                    if !ok {
-                        *admission
-                            .missing
-                            .entry(crate::binding_name(&binding))
-                            .or_default() += 1;
-                    }
-                    continue;
-                }
-                Some(PropId::Commandfor) if MASK & super::DIALOG_PART != 0 => {
-                    let resolved = targets.get_or_insert_with(|| DeclaredTargets::new(plan));
-                    let mut valid = true;
-                    let closed = crate::code::closed_words(plan, &binding, |target| {
-                        valid &= !target.is_empty() && resolved.has_target(plan, target);
-                    });
-                    let ok = if closed {
-                        valid
+                Some(prop @ (PropId::Command | PropId::Commandfor))
+                    if MASK & super::DIALOG_PART != 0 =>
+                {
+                    let valid = if prop == PropId::Command {
+                        crate::code::word_domain::<true>(plan, &binding, |s| {
+                            (POPOVERS || cfg!(exact_host_appkit) || !super::is_popover_command(s))
+                                && exact_scene::native_command(s).is_ok()
+                        })
                     } else {
-                        !resolved.dynamic.is_empty() || !resolved.literal.is_empty()
+                        let resolved = targets.get_or_insert_with(|| DeclaredTargets::new(plan));
+                        resolved.accepts(plan, &binding)
                     };
-                    if !ok {
+                    if !valid {
                         *admission
                             .missing
                             .entry(crate::binding_name(&binding))
@@ -94,7 +85,7 @@ struct DeclaredTargets {
 }
 
 impl DeclaredTargets {
-    fn new(plan: &super::Plan) -> Self {
+    fn new(plan: &Plan) -> Self {
         let mut targets = Self::default();
         for (index, node) in plan.nodes.iter().enumerate() {
             let binding = node_bindings(plan, &node)
@@ -112,7 +103,18 @@ impl DeclaredTargets {
         targets
     }
 
-    fn has_target(&self, plan: &super::Plan, target: &str) -> bool {
+    fn accepts(&self, plan: &Plan, binding: &exact_plan::BindingsRow) -> bool {
+        let mut valid = true;
+        if crate::code::closed_words(plan, binding, |target| {
+            valid &= !target.is_empty() && self.has_target(plan, target);
+        }) {
+            valid
+        } else {
+            !self.dynamic.is_empty() || !self.literal.is_empty()
+        }
+    }
+
+    fn has_target(&self, plan: &Plan, target: &str) -> bool {
         if self.literal.resolve(target).is_some() {
             return true;
         }
@@ -132,15 +134,8 @@ pub type Effect = fn(u32, Option<f32>, Option<bool>, bool, &mut Sides);
 
 pub type Dialog = fn(&Properties) -> Result<(u32, String, u32), String>;
 pub type Part = fn(&Properties) -> Result<(Option<u32>, bool), String>;
-pub type Snap = fn(
-    &exact_core::CoreSession,
-    exact_core::SlotId,
-    u32,
-    u8,
-    [f32; 4],
-    Option<(u32, u8, [f32; 2])>,
-    &mut Sides,
-);
+pub type Snap =
+    fn(&CoreSession, SlotId, u32, u8, [f32; 4], Option<(u32, u8, [f32; 2])>, &mut Sides);
 
 pub(super) fn dialog(props: &Properties) -> Result<(u32, String, u32), String> {
     let closes = closedby_value(
@@ -278,8 +273,8 @@ pub(super) fn viewport(
     if let Some(value) = word(props, PropId::ViewportFit)? {
         let cover = viewport_cover(&value)?;
         if root {
-            let row = exact_scene::ViewportFit::new(node, cover);
-            exact_scene::ViewportFit::of_mut(sides).insert(row.key(), (row, String::new()));
+            let row = ViewportFit::new(node, cover);
+            ViewportFit::of_mut(sides).insert(row.key(), (row, String::new()));
         }
     }
     if let Some(set) = props.carried() {
@@ -304,9 +299,8 @@ pub(super) fn viewport(
                 _ => [0.; 4],
             };
             if let Some(value) = read(PropId::RespectsSystemMinimumLayoutMargins) {
-                let row = exact_scene::ControllerMargins::new(node, choice(Some(value)));
-                exact_scene::ControllerMargins::of_mut(sides)
-                    .insert(row.key(), (row, String::new()));
+                let row = ControllerMargins::new(node, choice(Some(value)));
+                ControllerMargins::of_mut(sides).insert(row.key(), (row, String::new()));
             }
             if last >= PropId::LayoutMargins as u16 {
                 let values = MARGIN_PROPERTIES.map(read);
@@ -320,7 +314,7 @@ pub(super) fn viewport(
                         _ => (0, [0.; 4]),
                     };
                     let [top, first, bottom, second] = margins;
-                    let row = exact_scene::ViewMargins::new(
+                    let row = ViewMargins::new(
                         node,
                         mode,
                         choice(preserve),
@@ -330,7 +324,7 @@ pub(super) fn viewport(
                         bottom,
                         second,
                     );
-                    exact_scene::ViewMargins::of_mut(sides).insert(row.key(), (row, String::new()));
+                    ViewMargins::of_mut(sides).insert(row.key(), (row, String::new()));
                 }
             }
             let values = SCROLL_PROPERTIES.map(|key| read(key).filter(|v| *v != InsetValue::Unset));
@@ -339,7 +333,7 @@ pub(super) fn viewport(
                 let [ct, cr, cb, cl] = edges(content);
                 let [vt, vr, vb, vl] = edges(vertical);
                 let [ht, hr, hb, hl] = edges(horizontal);
-                let row = exact_scene::ScrollPolicy::new(
+                let row = ScrollPolicy::new(
                     node,
                     choice(mode),
                     choice(indicators),
@@ -356,7 +350,7 @@ pub(super) fn viewport(
                     hb,
                     hl,
                 );
-                exact_scene::ScrollPolicy::of_mut(sides).insert(row.key(), (row, String::new()));
+                ScrollPolicy::of_mut(sides).insert(row.key(), (row, String::new()));
             }
         }
         let code = |key: PropId, choices: &[&str]| {
@@ -381,8 +375,8 @@ pub(super) fn viewport(
         };
         if style != 0 || visibility != 0 {
             let fade = code(PropId::StatusBarAnimation, &["fade"]);
-            let row = exact_scene::SystemBars::new(node, style, visibility, fade);
-            exact_scene::SystemBars::of_mut(sides).insert(row.key(), (row, String::new()));
+            let row = SystemBars::new(node, style, visibility, fade);
+            SystemBars::of_mut(sides).insert(row.key(), (row, String::new()));
         }
     }
     Ok(())
@@ -426,19 +420,19 @@ pub(super) fn effect(
 }
 
 pub(super) fn snap(
-    core: &exact_core::CoreSession,
-    slot: exact_core::SlotId,
+    core: &CoreSession,
+    slot: SlotId,
     node: u32,
     snap: u8,
     frame: [f32; 4],
     port: Option<(u32, u8, [f32; 2])>,
     sides: &mut Sides,
 ) {
-    let (x, y, mandatory) = exact_core::style_ir::literal::scroll_snap_type_axes(snap);
+    let (x, y, mandatory) = literal::scroll_snap_type_axes(snap);
     if x || y {
         let [top, right, bottom, left] =
             super::scroll_edges(core, slot, false).map(|v| v as f32 / 64.);
-        let row = exact_scene::SnapPort::new(
+        let row = SnapPort::new(
             node,
             u32::from(x) | u32::from(y) << 1,
             u32::from(mandatory),
@@ -447,7 +441,7 @@ pub(super) fn snap(
             bottom,
             left,
         );
-        exact_scene::SnapPort::of_mut(sides).insert(row.key(), (row, String::new()));
+        SnapPort::of_mut(sides).insert(row.key(), (row, String::new()));
     }
     let align = snap >> 4;
     if align == 0 {
@@ -456,12 +450,10 @@ pub(super) fn snap(
     let Some((owner, owner_type, [dx, dy])) = port else {
         return;
     };
-    let (px, py, _) = exact_core::style_ir::literal::scroll_snap_type_axes(owner_type);
+    let (px, py, _) = literal::scroll_snap_type_axes(owner_type);
     let axis = |enabled: bool, vertical: bool| {
         if enabled {
-            u32::from(exact_core::style_ir::literal::scroll_snap_align_along(
-                align, vertical,
-            ))
+            u32::from(literal::scroll_snap_align_along(align, vertical))
         } else {
             0
         }
@@ -470,10 +462,10 @@ pub(super) fn snap(
     if x_align != 0 || y_align != 0 {
         let [top, right, bottom, left] =
             super::scroll_edges(core, slot, true).map(|v| v as f32 / 64.);
-        let row = exact_scene::SnapArea::new(
+        let row = SnapArea::new(
             node,
             owner,
-            u32::from(snap & exact_core::style_ir::literal::SNAP_STOP_ALWAYS != 0),
+            u32::from(snap & literal::SNAP_STOP_ALWAYS != 0),
             x_align,
             y_align,
             dx - left,
@@ -481,6 +473,6 @@ pub(super) fn snap(
             (frame[2] + left + right).max(0.),
             (frame[3] + top + bottom).max(0.),
         );
-        exact_scene::SnapArea::of_mut(sides).insert(row.key(), (row, String::new()));
+        SnapArea::of_mut(sides).insert(row.key(), (row, String::new()));
     }
 }

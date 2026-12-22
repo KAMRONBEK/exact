@@ -44,6 +44,7 @@ unsafe fn exercise(desktop: &windows_core::HSTRING) -> Result<()> {
         Ok(element)
     };
     let speed = button("Change speed. Normal")?;
+    let volume = adjust_volume(&client, &root, &speed)?;
     assert!(speed.CurrentIsKeyboardFocusable()?.as_bool());
     let bounds = speed.CurrentBoundingRectangle()?;
     assert!(bounds.left < bounds.right && bounds.top < bounds.bottom);
@@ -91,5 +92,94 @@ unsafe fn exercise(desktop: &windows_core::HSTRING) -> Result<()> {
     GetExitCodeProcess(*process.0, &mut status)?;
     assert_eq!(status, 0);
     assert!(action.Invoke().is_err());
+    assert!(volume.SetValue(0.).is_err());
     Ok(())
+}
+
+#[windows_core::implement(IUIAutomationPropertyChangedEventHandler)]
+struct Changes(std::sync::mpsc::Sender<f64>);
+
+impl IUIAutomationPropertyChangedEventHandler_Impl for Changes_Impl {
+    fn HandlePropertyChangedEvent(
+        &self,
+        _: windows_core::Ref<IUIAutomationElement>,
+        property: UIA_PROPERTY_ID,
+        value: &windows::Win32::System::Variant::VARIANT,
+    ) -> Result<()> {
+        if property == UIA_RangeValueValuePropertyId {
+            let _ = self.0.send(f64::try_from(value)?);
+        }
+        Ok(())
+    }
+}
+
+unsafe fn adjust_volume(
+    client: &IUIAutomation,
+    root: &IUIAutomationElement,
+    speed: &IUIAutomationElement,
+) -> Result<IUIAutomationRangeValuePattern> {
+    let slider = |name: &str| -> Result<IUIAutomationElement> {
+        let named = client.CreatePropertyCondition(UIA_NamePropertyId, &BSTR::from(name).into())?;
+        let element = root
+            .FindFirst(TreeScope_Children, &named)
+            .unwrap_or_else(|e| panic!("missing slider {name}: {e:?}"));
+        assert_eq!(element.CurrentControlType()?, UIA_SliderControlTypeId);
+        assert_eq!(element.CurrentOrientation()?, OrientationType_Horizontal);
+        assert!(element.GetCurrentPattern(UIA_InvokePatternId).is_err());
+        Ok(element)
+    };
+    assert!(speed.GetCurrentPattern(UIA_RangeValuePatternId).is_err());
+    let volume = slider("Volume percent")?;
+    let range: IUIAutomationRangeValuePattern =
+        volume.GetCurrentPatternAs(UIA_RangeValuePatternId)?;
+    assert_eq!(
+        (
+            range.CurrentMinimum()?,
+            range.CurrentMaximum()?,
+            range.CurrentValue()?
+        ),
+        (0., 100., 100.)
+    );
+    assert_eq!(
+        (range.CurrentSmallChange()?, range.CurrentLargeChange()?),
+        (1., 10.)
+    );
+    assert!(!range.CurrentIsReadOnly()?.as_bool());
+    assert!(volume.CurrentIsKeyboardFocusable()?.as_bool());
+    let bounds = volume.CurrentBoundingRectangle()?;
+    let point = POINT {
+        x: (bounds.left + bounds.right) / 2,
+        y: (bounds.top + bounds.bottom) / 2,
+    };
+    assert!(client
+        .CompareElements(&volume, &client.ElementFromPoint(point)?)?
+        .as_bool());
+    let timeline = slider("Playback position in seconds")?;
+    assert!(!timeline.CurrentIsEnabled()?.as_bool());
+    assert!(!timeline.CurrentIsKeyboardFocusable()?.as_bool());
+    let seek: IUIAutomationRangeValuePattern =
+        timeline.GetCurrentPatternAs(UIA_RangeValuePatternId)?;
+    assert!(seek.SetValue(0.).is_err());
+    for value in [-1., 101., f64::NAN] {
+        assert!(range.SetValue(value).is_err());
+    }
+    assert_eq!(range.CurrentValue()?, 100.);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let changes: IUIAutomationPropertyChangedEventHandler = Changes(tx).into();
+    client.AddPropertyChangedEventHandlerNativeArray(
+        &volume,
+        TreeScope_Element,
+        None,
+        &changes,
+        &[UIA_RangeValueValuePropertyId],
+    )?;
+    range.SetValue(61.8)?;
+    let event = rx.recv_timeout(std::time::Duration::from_secs(8));
+    client.RemovePropertyChangedEventHandler(&volume, &changes)?;
+    assert_eq!(event.unwrap(), 62.);
+    assert_eq!(range.CurrentValue()?, 62.);
+    assert!(client
+        .CompareElements(&volume, &slider("Volume percent")?)?
+        .as_bool());
+    Ok(range)
 }

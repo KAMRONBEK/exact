@@ -18,6 +18,7 @@ final class SessionView {
   }
   func deliverFieldFocus(nodeId: UInt32, focused: Bool) {}
   func noteFieldBlur(_ node: UInt32) {}
+  func readsField(_ id: UInt32) -> Bool { true }
   func prepareFieldTraversal(_ command: Selector, editor: NSTextView) {}
   func deliverFieldSubmit(nodeId: UInt32) { submissions.append(nodeId) }
 }

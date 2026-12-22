@@ -127,6 +127,86 @@ fn seeded_pause_press_finishes_before_the_clock_repaints() {
 }
 
 #[test]
+fn seeded_pause_and_clock_cannot_both_claim_the_displayed_version() {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("Part.wav");
+    std::fs::write(&path, [0; 8]).unwrap();
+    let queue = Playlist::open(&[path]).unwrap();
+    let mut app = Display::with_calls(plan().unwrap(), queue, (640, 480), 96, || {}).unwrap();
+    let show = |frame, _| Ok(frame);
+    let watch = app.targets().watch_buttons();
+    app.dispatch(Input::Expose, show).unwrap();
+    app.dispatch(Input::Stroke(" ", Held::default(), false), show)
+        .unwrap();
+    let id = watch
+        .current()
+        .iter()
+        .find(|b| b.name == "Pause")
+        .unwrap()
+        .id;
+    let track = app.host.companion().audio.values().next().unwrap().clone();
+    let mut state = State::default();
+    state.update(Some(&track));
+    let gate = audio::Admission::default();
+    let version = AtomicU64::new(27);
+    let (tx, rx) = std::sync::mpsc::sync_channel(2);
+    let queue = |at, command| gate.submit(at, &version, || tx.try_send(command).is_ok());
+
+    // A completed enqueue wins even if the engine previously saw an empty queue.
+    assert!(state.sample(state.load, Sample::Position(10_000_000)));
+    assert!(queue(27, watch.focus(id).unwrap()));
+    assert!(queue(27, watch.invoke(id).unwrap()));
+    for _ in 0..2 {
+        let mut pending = None;
+        assert!(gate
+            .next(&mut state, || {
+                pending = rx.try_recv().ok();
+                pending.is_none()
+            })
+            .is_none());
+        assert!(!queue(27, watch.invoke(id).unwrap()));
+        app.deliver(pending.unwrap(), show).unwrap();
+    }
+    assert_eq!(app.host.text("status").as_deref(), Some("Paused"));
+    let event = gate.next(&mut state, || true).unwrap();
+    app.host.audio_event(&track, event).unwrap();
+    app.dispatch(Input::Tick, show).unwrap();
+    assert_eq!(app.host.text("time").as_deref(), Some("0:01 / –:––"));
+    version.store(28, Ordering::Release);
+    assert!(gate.next(&mut state, || true).is_none());
+    assert!(queue(28, watch.invoke(id).unwrap()));
+    app.deliver(rx.try_recv().unwrap(), show).unwrap();
+
+    // A clock turn wins. Neither focus nor Invoke may claim the old picture.
+    assert!(state.sample(state.load, Sample::Position(20_000_000)));
+    let late = watch.invoke(id).unwrap();
+    let event = gate.next(&mut state, || true).unwrap();
+    assert!(!queue(28, watch.focus(id).unwrap()));
+    app.host.audio_event(&track, event).unwrap();
+    assert!(!queue(28, watch.invoke(id).unwrap()));
+    assert!(rx.try_recv().is_err());
+    app.dispatch(Input::Tick, show).unwrap();
+    version.store(29, Ordering::Release);
+    assert!(gate.next(&mut state, || true).is_none());
+    assert!(!queue(28, late));
+    assert!(queue(29, watch.invoke(id).unwrap()));
+    app.deliver(rx.try_recv().unwrap(), show).unwrap();
+    assert_eq!(app.host.text("status").as_deref(), Some("Paused"));
+    assert!(rx.try_recv().is_err());
+
+    // The app can ignore a sample. Reopen even without a version bump.
+    assert!(state.sample(state.load, Sample::Position(30_000_000)));
+    assert!(gate.next(&mut state, || true).is_some());
+    assert!(!queue(29, watch.invoke(id).unwrap()));
+    assert!(gate.next(&mut state, || true).is_none());
+    assert!(queue(29, watch.invoke(id).unwrap()));
+    app.deliver(rx.try_recv().unwrap(), show).unwrap();
+    assert_eq!(app.host.text("status").as_deref(), Some("Now playing"));
+}
+
+#[test]
 fn seeded_clock_keeps_one_wake_and_closes_on_the_first_completion() {
     use Sample::{Duration, Position};
     let mut state = State::default();

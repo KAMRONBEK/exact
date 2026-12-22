@@ -24,6 +24,9 @@ mod hybrid_fixture;
 mod hybrid_verify;
 mod ledger;
 mod native_views;
+#[path = "../../hybrid/compile/plan.rs"]
+mod plan;
+pub use plan::{needs_child_order, read_plan};
 mod verify;
 mod world_table;
 

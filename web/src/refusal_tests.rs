@@ -408,3 +408,53 @@ component App:
         }
     }
 }
+
+#[test]
+fn a_stack_root_without_a_navigate_handler_publishes_its_live_rows() {
+    let about = "  about \"/about\" render=build\n";
+    for (route, action, button) in [
+        ("", "", ""),
+        (about, "", ""),
+        (
+            about,
+            "  action open:\n    nav = go(nav, \"/about\")\n",
+            "          button \"About\" press=open\n",
+        ),
+    ] {
+        let source = format!(
+            r#"routes nav:
+  home "/" render=build
+{route}  notfound render=build
+component App:
+  state n = 0
+  action add:
+    n = n + 1
+{action}  view:
+    main navigationKey=`${{top(nav).id}}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}`:
+          button press=add testId="add":
+            text `Count ${{n}}`
+{button}"#
+        );
+        let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap_or_else(|e| panic!("{e:?}\n{source}"));
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(html.contains("Count 0"), "{html}");
+        assert!(!html.contains("navigationKey") && !html.contains("navigationBack"));
+        if route.is_empty() {
+            assert!(
+                !html.contains("data-route-pane"),
+                "The only visit stays visible"
+            );
+        } else {
+            let detail = std::str::from_utf8(&site.files["about/index.html"]).unwrap();
+            assert_eq!(
+                detail.matches("data-route-pane inert").count(),
+                1,
+                "{source}"
+            );
+        }
+    }
+}

@@ -21,6 +21,34 @@ pub fn button(
     }
 }
 
+/// The engine checks the input queue and claims the next media update together.
+/// A provider must finish its nonblocking send under the same lock.
+#[derive(Default)]
+pub struct Admission {
+    changing: std::sync::Mutex<bool>,
+}
+
+impl Admission {
+    pub fn submit(
+        &self,
+        captured: u64,
+        version: &std::sync::atomic::AtomicU64,
+        send: impl FnOnce() -> bool,
+    ) -> bool {
+        let changing = self.changing.lock().unwrap();
+        !*changing && captured == version.load(std::sync::atomic::Ordering::Acquire) && send()
+    }
+
+    /// Called after each successful display turn, including an unchanged frame.
+    /// Refuse new commands while draining earlier input for a due update and
+    /// through the local tick which presents that update.
+    pub fn next(&self, state: &mut State, idle: impl FnOnce() -> bool) -> Option<AudioEvent> {
+        let mut changing = self.changing.lock().unwrap();
+        *changing = state.due();
+        state.take_event(idle())
+    }
+}
+
 /// Share the latest worker result. A missing player retires the panel.
 #[derive(Default)]
 pub struct Status {
@@ -327,11 +355,22 @@ impl State {
         idle && !self.minimized && self.latest != self.sent
     }
 
+    fn due(&self) -> bool {
+        if self.finished || self.minimized {
+            return self.finished && self.event.is_some();
+        }
+        self.event.is_some()
+            || self.sent.duration != self.latest.duration
+            || self.seeks.started.is_none()
+                && self.seeks.targets.is_empty()
+                && (self.seeks.landed || self.sent.position != self.latest.position)
+    }
+
     pub fn take_event(&mut self, idle: bool) -> Option<AudioEvent> {
         if self.finished {
             return self.event.take();
         }
-        if self.minimized || !idle {
+        if !idle || !self.due() {
             return None;
         }
         if self.event.is_some() {
@@ -343,15 +382,10 @@ impl State {
                 self.sent.duration as f64 / SECOND as f64,
             ));
         }
-        if self.seeks.started.is_some() || !self.seeks.targets.is_empty() {
-            return None;
-        }
         // A paused seek can finish on the same second without another position sample.
-        if std::mem::take(&mut self.seeks.landed) || self.sent.position != self.latest.position {
-            self.sent.position = self.latest.position;
-            return Some(AudioEvent::TimeUpdate(self.sent.position as f64));
-        }
-        None
+        self.seeks.landed = false;
+        self.sent.position = self.latest.position;
+        Some(AudioEvent::TimeUpdate(self.sent.position as f64))
     }
 
     pub fn complete(&mut self, load: u64, event: AudioEvent) -> bool {

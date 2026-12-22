@@ -185,3 +185,53 @@ fn only_reorder_and_reloadable_gestures_link_the_grip_host() {
         }
     }
 }
+
+#[test]
+fn grouped_paint_changes_only_the_selected_reorder_and_sheet_hooks() {
+    for (opacity, grouped) in [
+        ("", false),
+        ("-exact-press-opacity=0.5", false),
+        ("opacity=0.5", true),
+        ("opacity=(busy ? 0.6 : 1)", true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App
+  state busy = false
+  action toggle
+    busy = !busy
+  view
+    button press=toggle background-color="blue" {opacity}
+      text "Add to cart"
+"#
+        ))
+        .unwrap();
+        let hooks = SwiftHooks {
+            appearance: true,
+            gestures: true,
+            window_host: true,
+            modal_sheets: true,
+            route_detents: vec![(1, vec!["fit-content".into()])],
+            group_opacity: crate::selection::group_opacity(&plan),
+            ..Default::default()
+        };
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        let paint = if grouped {
+            "independentPaint(id)"
+        } else {
+            "layers[id]"
+        };
+        assert!(
+            links.contains(&format!(
+                "func reorderPaintLayer(_ id: UInt32) -> CALayer? {{ {paint} }}"
+            )),
+            "{opacity}"
+        );
+        assert!(
+            links.contains(&format!(
+                "applyFitSheetGround(content, frame, host.{paint} ?? host.views[id]?.layer"
+            )),
+            "{opacity}"
+        );
+    }
+}

@@ -539,3 +539,52 @@ fn seeded_relink_requires_both_executables_at_the_declared_minimum() {
         }
     }
 }
+
+#[test]
+fn seeded_child_order_requires_matching_library_and_reader() {
+    let opts = HybridVerifyOptions::default();
+    let expected = resolve_expectations(&opts).unwrap();
+    let so = host_library(expected.min_sdk);
+    let mut activity = minimal_dex("Lexact/android/ExactActivity;");
+    set_marker(&mut activity, "R8", expected.min_sdk);
+    let order = minimal_dex("Lexact/android/ChildOrder;");
+    for reader in [false, true] {
+        let mut entries = vec![
+            ("AndroidManifest.xml", b"manifest".as_slice(), 0),
+            ("resources.arsc", b"res", 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+            ("classes.dex", &activity, 0),
+        ];
+        if reader {
+            entries.push(("classes2.dex", &order, 0));
+        }
+        let apk = build_zip(&entries, true);
+        for encoder in [false, true] {
+            let mut tools = MockTools::plain(&expected.package, false);
+            if encoder {
+                tools
+                    .android_exports
+                    .push_str("EXACT_CHILD_ORDER R 00002000 00000001\n");
+            }
+            let zip = crate::verify::zip_directory(std::io::Cursor::new(&apk)).unwrap();
+            let entries = zip.entries(&apk, None, "invalid test archive");
+            let pack = crate::windows_host::check_host_api(
+                entries,
+                &tools.android_exports,
+                expected.min_sdk,
+                false,
+            );
+            for result in [
+                pack,
+                verify_hybrid_with(&apk, &opts, &expected, &tools).map(drop),
+            ] {
+                if reader == encoder {
+                    result.unwrap();
+                } else {
+                    assert!(result.unwrap_err().contains("child order"));
+                }
+            }
+        }
+    }
+}

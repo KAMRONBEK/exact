@@ -1,5 +1,5 @@
-import { archivedNotice, resolveArchivedIndexAlias, resolveLatestAlias } from '../constants/versions.ts';
-import { pageDetails, sectionsOf } from '../markdown-sections.ts';
+import { resolveArchivedIndexAlias, resolveLatestAlias } from '../constants/versions.ts';
+import { pageDetails, readPageMarkdown } from '../markdown-sections.ts';
 
 (() => {
   const mc = document.modelContext;
@@ -69,19 +69,7 @@ import { pageDetails, sectionsOf } from '../markdown-sections.ts';
   async function getPageMarkdown(path, section) {
     const page = await pageAt(path || '');
     const data = await loadSiteData();
-    const banner = archivedNotice(page.path, data.origin || location.origin);
-    if (!section) return banner + (await textAt(`/assets/markdown/${page.route}.md`));
-    for (const cache of ['default', 'reload']) {
-      const info = JSON.parse(await textAt(`/assets/markdown/tools/${page.route}.json`, cache));
-      const markdown = await textAt(`/assets/markdown/${page.route}.md`, cache);
-      const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(markdown));
-      const hex = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
-      if (hex !== info.digest) continue;
-      const found = sectionsOf(markdown, info.headings, section);
-      if (!found) throw new Error(`No heading on ${page.path} is "${section}". get_page_info returns the headings of a page.`);
-      return banner + found;
-    }
-    throw new Error(`The Markdown for ${page.path} changed while it was being read. Try again.`);
+    return readPageMarkdown(page, section, data.origin || location.origin, textAt, pageAt);
   }
 
   async function getPageInfo(path) {
@@ -97,8 +85,12 @@ import { pageDetails, sectionsOf } from '../markdown-sections.ts';
   async function listSections(area, section) {
     const data = await loadSiteData();
     const inArea = id => data.groups.filter(group => group.tab === id);
-    if (!area) return JSON.stringify(data.tabs.map(tab => ({ area: tab.id, sections: inArea(tab.id).map(group => group.title) })));
-    if (!data.tabs.some(tab => tab.id === area)) throw new Error(`No area is "${area}". The areas: ${data.tabs.map(tab => tab.id).join(', ')}.`);
+    const areas = data.tabs.map(tab => tab.id);
+    if (!area) {
+      if (section) throw new Error(`section needs an area. The areas: ${areas.join(', ')}.`);
+      return JSON.stringify(areas.map(id => ({ area: id, sections: inArea(id).map(group => group.title) })));
+    }
+    if (!areas.includes(area)) throw new Error(`No area is "${area}". The areas: ${areas.join(', ')}.`);
     const groups = inArea(area).filter(group => !section || group.title === section);
     if (!groups.length) throw new Error(`No section of ${area} is "${section}". Its sections: ${inArea(area).map(group => group.title).join(', ')}.`);
     return JSON.stringify(groups.flatMap(group =>
@@ -206,7 +198,7 @@ import { pageDetails, sectionsOf } from '../markdown-sections.ts';
     mc.registerTool({
       name: 'list_sections',
       title: 'List Exact docs sections',
-      description: 'With an empty area, returns each area of the sidebar with the names of its sections as JSON. With an area, returns the pages of that area, or of one of its sections, each with a title and a path.',
+      description: 'With an empty area, returns each area of the sidebar with the names of its sections as JSON. With an area, returns the pages of that area, or of one of its sections, each with its section, title and path, and the guide it is part of.',
       inputSchema: {
         type: 'object',
         properties: {

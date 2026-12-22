@@ -1066,6 +1066,7 @@ fn seeded_worker_probe_misses_text_a_person_cannot_type() {
       column inert=true:
         input value=query input=edit submit=send aria-label="Inert" testId="inert" width=120 height=24
       input value=query aria-label="Shown" testId="shown" width=120 height=24
+      input aria-label="Free" testId="free" width=120 height=24
       input value=query submit=send pointer-events="none" aria-label="Ghost" testId="ghost" width=120 height=24
       input type="date" bind=day min="2026-01-01" max="2026-12-31" aria-label="Day" testId="day"
       input type="time" bind=clock min="09:00" max="17:00" aria-label="Clock" testId="clock"
@@ -1098,6 +1099,7 @@ fn seeded_worker_probe_misses_text_a_person_cannot_type() {
             "type:fixed:blocked",
             "type:inert:blocked",
             "type:shown:blocked",
+            "type:free:blocked",
             "type:echo:blocked",
         ],
     );

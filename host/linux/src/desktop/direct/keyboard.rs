@@ -24,7 +24,7 @@ unsafe extern "C" {
 
 // The eight core XKB modifier slots are fixed. Ignore locks and
 // distinguish the level switch from an application shortcut.
-const SHIFT: u32 = 1;
+pub(super) const SHIFT: u32 = 1;
 pub(super) const CONTROL: u32 = 1 << 2;
 pub(super) const ALT: u32 = 1 << 3;
 const SUPER: u32 = 1 << 6;

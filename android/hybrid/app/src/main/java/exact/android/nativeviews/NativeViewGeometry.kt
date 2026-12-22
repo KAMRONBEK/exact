@@ -989,7 +989,7 @@ internal fun computeNativeViewTraversalNeighbors(
             lastCanvasVirtual = id
             lastNative = 0
         }
-        val children = node.children
+        val children = if (PAINT_ORDER) node.readingChildren else node.children
         for (i in children.size - 1 downTo 0) push(children[i], d + 1)
     }
     val out = HashMap<Int, NativeViewProjection.TraversalAnchor>(visibleNativeIds.size * 2)

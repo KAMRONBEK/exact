@@ -15,6 +15,18 @@ use exact_gpu_device::{
 use exact_gpu_wgpu::WgpuDevice;
 use naga::valid::{Capabilities as NagaCaps, ValidationFlags, Validator};
 
+#[path = "../../terrain/tests/support/eye.rs"]
+mod eye;
+
+#[test]
+fn the_wheat_view_vector_points_at_the_camera() {
+    eye::check(
+        include_str!("../src/foliage.wgsl"),
+        "fol",
+        "struct BladeGeom",
+    );
+}
+
 fn validate_wgsl(name: &str, text: &str) {
     let module = naga::front::wgsl::parse_str(text).unwrap_or_else(|err| {
         panic!(

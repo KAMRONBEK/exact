@@ -780,7 +780,7 @@ component Detail:
         .contains("let drawing = macViewAppearance(imgView.superview == nil ? host : imgView)"));
     assert!(links_full.contains("macWhitespaceIsPreLine"));
 
-    // 3. Field IME pendingValue, fieldPolicy/fieldChange, placeholder clear, and re-entrant take().
+    // 3. Field IME pendingValue, fieldPolicy/changeOnly, placeholder clear, and re-entrant take().
     let (_, apply) = field
         .split_once("func applyControlledValue(_ value: String)")
         .unwrap();
@@ -793,7 +793,9 @@ component Detail:
     assert!(field.contains("var changeOnly = false"));
     assert!(field
         .contains("if placeholderAttributedString != nil { placeholderAttributedString = nil }"));
-    assert!(links_full.contains("SceneFlag.fieldChange"));
+    assert!(
+        links_full.contains("draft.changeOnly = policy && node.flags & SceneFlag.fieldInput == 0")
+    );
     assert!(
         !applier.contains("updatePointerTarget("),
         "Applier.apply must not call updatePointerTarget before exact_session_acknowledge"

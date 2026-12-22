@@ -230,9 +230,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     syncHidden(tbc: tbc, isHidden: bar.hidden != 0)
     syncAccessory(accessoryId: bar.accessory, tbc: tbc, on: session)
     layout(on: session)
-    let isNowActive = tabController != nil
-    let hasAccessoryNow = accessoryNode != 0
-    if wasActive != isNowActive || wasHidden != hidden || hadAccessory != hasAccessoryNow {
+    if !wasActive || wasHidden != hidden || hadAccessory != (accessoryNode != 0) {
       notifyViewportIfNeeded(on: session)
     }
   }
@@ -243,6 +241,16 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     #else
       let _ = session
     #endif
+  }
+
+  // More supplies Back at the root. Set its bar before attaching a detail
+  // so the inner controller never inherits clearance for both bars.
+  private func syncMore(_ slot: UIViewController, detail: Bool) {
+    guard let more = slot.navigationController, more === tabController?.moreNavigationController,
+      more.topViewController === slot, more.isNavigationBarHidden != detail
+    else { return }
+    more.setNavigationBarHidden(detail, animated: false)
+    if detail { more.viewIfLoaded?.layoutIfNeeded() }
   }
 
   func layout(on session: SessionView) {
@@ -263,15 +271,9 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       if session.splitColumnCount(outletNode) > 1 {
         session.layoutSplitColumns(outletNode)
       } else if let nav = adoptedNav, let container = activeContainerController(in: tbc) {
-        // More owns the way back from a tab root. On a detail the inner
-        // stack supplies Back and its own safe area.
-        if let more = container.navigationController, more === tbc.moreNavigationController,
-          more.topViewController === container
-        {
-          let detail = nav.viewControllers.count > 1
-          if more.isNavigationBarHidden != detail {
-            more.setNavigationBarHidden(detail, animated: false)
-          }
+        // UIKit removes the outgoing page before a Back swipe has committed.
+        if nav.transitionCoordinator?.initiallyInteractive != true {
+          syncMore(container, detail: nav.viewControllers.count > 1)
         }
         if nav.view.frame != container.view.bounds {
           nav.view.frame = container.view.bounds
@@ -880,18 +882,18 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
           Self.detachController(outgoing)
         }
       }
-      // Resolve an existing primary slot owner for any retained incoming visit before
-      // checking the current bar row or slot indices, so collapsing from 2 tabs to 1,
-      // replacing the tab list node, or hiding/reordering tabs never gives one visit
-      // controller two UINavigationController parents.
-      let primaryControllers = entries.compactMap {
+      // A retained visit still belongs to its stack when tabs move or disappear.
+      // Resolve its owner before consulting the new slot indices.
+      let retained = entries.compactMap {
         $0.column == 0 ? session.controllers[$0.visit] : nil
       }
-      if let ownerNav = slotControllers.compactMap({ $0.children.first as? UINavigationController })
-        .first(where: { nav in
-          primaryControllers.contains { vc in nav.viewControllers.contains { $0 === vc } }
-        })
-      {
+      for slot in slotControllers {
+        guard let ownerNav = slot.children.first as? UINavigationController,
+          retained.contains(where: { vc in ownerNav.viewControllers.contains { $0 === vc } })
+        else { continue }
+        if entries.count > 1, entries.allSatisfy({ $0.column == 0 }) {
+          syncMore(slot, detail: true)
+        }
         if adoptedNav !== ownerNav {
           detachOutgoingSplit()
           adoptedNav = ownerNav
@@ -957,6 +959,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
           enteredFromOutside =
             enteredFromOutside || !self.slotControllers.contains { $0 === controller.parent }
           Self.detachController(controller)
+          if !multiColumn { self.syncMore(container, detail: controller.viewControllers.count > 1) }
           container.addChild(controller)
           container.view.addSubview(controller.view)
           controller.didMove(toParent: container)
@@ -1141,7 +1144,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     } else {
       view.frame = CGRect(origin: .zero, size: size)
       #if APPEARANCE
-        if let layer = session.layers[accessoryId] {
+        if let layer = session.layers[accessoryId], !groupedPaint(session, accessoryId) {
           session.placeLayer(layer, below: view.layer, in: wrap.layer)
           layer.frame = view.frame
         }
@@ -1165,7 +1168,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     }
     func settleLayer() {
       #if APPEARANCE
-        if let layer = session.layers[id] {
+        if let layer = session.layers[id], !groupedPaint(session, id) {
           session.placeLayer(layer, below: view.layer, in: wrap.layer)
           session.frameLayer(layer, rect)
         }
@@ -1234,7 +1237,7 @@ extension SessionView {
     }
     if framing { frameView(object, CGRect(origin: .zero, size: frame.size)) }
     #if APPEARANCE
-      if let layer = layers[id] {
+      if let layer = layers[id], !groupedPaint(self, id) {
         if let parent = object.layer.superlayer {
           placeLayer(layer, below: object.layer, in: parent)
         }

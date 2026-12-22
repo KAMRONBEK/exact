@@ -90,6 +90,19 @@ impl ColdObsSink {
     }
 
     #[inline]
+    pub(crate) fn recycle(&mut self) {
+        self.records.clear();
+        if self.records.capacity() > 64 {
+            self.records = Vec::new();
+        }
+        self.bookmarks.clear();
+        if self.bookmarks.capacity() > 32 {
+            self.bookmarks = Vec::new();
+        }
+        self.last_serial = 0;
+    }
+
+    #[inline]
     pub(crate) fn clear(&mut self) {
         self.records.clear();
         self.bookmarks.clear();
@@ -112,6 +125,7 @@ impl ColdObsSink {
 /// solvers link no code (P9).
 pub struct ColdContext<'a> {
     pub leaf_memos: &'a mut Pages<LeafMemo>,
+    pub intrinsic_memos: &'a mut Pages<(bool, MinMaxSizes)>,
     pub prev: Option<FragmentId>,
     cold_declined: &'a mut NodeMarks,
     transient_decline: bool,
@@ -130,6 +144,7 @@ impl<'a> ColdContext<'a> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         leaf_memos: &'a mut Pages<LeafMemo>,
+        intrinsic_memos: &'a mut Pages<(bool, MinMaxSizes)>,
         prev: Option<FragmentId>,
         cold_declined: &'a mut NodeMarks,
         pool: &'a mut [Vec<Box<dyn SolverFrame>>; 3],
@@ -143,6 +158,7 @@ impl<'a> ColdContext<'a> {
     ) -> Self {
         Self {
             leaf_memos,
+            intrinsic_memos,
             prev,
             cold_declined,
             transient_decline: false,
@@ -295,8 +311,7 @@ impl<'a> ColdContext<'a> {
     ) -> Option<FragmentId> {
         let cache = self.caches?.get(&node)?;
         let norm = space.normalize_for(deps, hints);
-        let hash = crate::space::fast_hash(&norm);
-        let space_id = arena.lookup_space_hashed(&norm, hash)?;
+        let space_id = arena.lookup_normalized_space(&norm)?;
         let (frag_id, _) = cache.lookup(solver, CacheKind::Layout, (space_id, epoch))?;
         arena.retain(frag_id);
         Some(frag_id)
@@ -639,8 +654,9 @@ impl<T: LayoutTree> LayoutJob<T> {
                 .find(|(n, _)| *n == q.node)
                 .map(|(_, id)| *id)
         };
-        let allow_cold =
-            (!work.record_observations || record_tx_cold) && !work.cold_declined.contains(&q.node);
+        let allow_cold = (!work.record_observations || record_tx_cold)
+            && (matches!(q.kind, QuestionKind::Intrinsic(_))
+                || !work.cold_declined.contains(&q.node));
         let ctx = StepContext {
             prior: None,
             tree: &self.tree,
@@ -666,6 +682,7 @@ impl<T: LayoutTree> LayoutJob<T> {
         }
         let mut cold = ColdContext::new(
             &mut self.state.leaf_memos,
+            &mut work.intrinsic_memos,
             prev_for_node,
             &mut work.cold_declined,
             &mut work.frame_pool,
@@ -853,6 +870,7 @@ impl<T: LayoutTree> LayoutJob<T> {
         };
         let mut cold = ColdContext::new(
             &mut self.state.leaf_memos,
+            &mut w.intrinsic_memos,
             prev_root,
             &mut w.cold_declined,
             &mut w.frame_pool,

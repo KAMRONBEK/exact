@@ -1,6 +1,7 @@
 //! Synchronous cold inline fast path for plain horizontal block containers whose
 //! children are static empty blocks, `natural_block_is_final()` measured leaves,
 //! nested simple blocks, or cold-inline flex/grid containers (up to bounded depth).
+mod intrinsic;
 mod patch;
 use super::content_alignment;
 use super::geometry::*;
@@ -11,6 +12,11 @@ use exact_layout::*;
 use patch::try_patch_prev_block;
 
 const MAX_BLOCK_INLINE_DEPTH: u8 = 12;
+
+#[inline]
+fn zero_gutter_overflow(s: &BoxStyle) -> bool {
+    s.gutter_extent(0) == Z && s.gutter_extent(1) == Z
+}
 
 #[inline]
 fn reusable_child_style_ok(cs: &BoxStyle, info: &NodeInfo<'_>) -> bool {
@@ -42,9 +48,7 @@ fn simple_child_ok(
     let supported = match cs.display {
         Display::Block => {
             if cs.aspect_ratio.is_some()
-                || cs.is_scroll_container()
-                || !matches!(cs.overflow[0], Overflow::Visible | Overflow::Clip)
-                || !matches!(cs.overflow[1], Overflow::Visible | Overflow::Clip)
+                || !zero_gutter_overflow(cs)
                 || tree.text_style(ch).properties.is_some()
             {
                 return false;
@@ -64,15 +68,14 @@ fn simple_child_ok(
                         .flatten()
                         .is_some_and(|src| src.natural_block_is_final());
         }
-        Display::Flex => allow_flex,
-        Display::Grid | Display::GridLanes => allow_grid,
+        Display::Flex => allow_flex && zero_gutter_overflow(cs),
+        Display::Grid | Display::GridLanes => allow_grid && non_scrolling_overflow(cs),
         _ => false,
     };
     supported
         && depth < MAX_BLOCK_INLINE_DEPTH
         && !info.has_leaf
         && !info.children.is_empty()
-        && !cs.is_scroll_container()
         && cs.aspect_ratio.is_none()
 }
 
@@ -83,7 +86,18 @@ pub(crate) fn try_answer_cold_block(
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
 ) -> Option<Result<FrameAnswer, LayoutRefusal>> {
-    if ctx.provisional.is_some() || !cold.has_builtin(Solver::Block) || cold.is_declined(ctx.node) {
+    if ctx.provisional.is_some() || !cold.has_builtin(Solver::Block) {
+        return None;
+    }
+    if let QuestionKind::Intrinsic(inp) = kind {
+        if cold.recording_obs() {
+            return None;
+        }
+        let sizes =
+            intrinsic::try_answer_cold_block_intrinsic(ctx.node, inp, ctx, cold, budget, 0)?;
+        return Some(Ok(FrameAnswer::Intrinsic(sizes)));
+    }
+    if cold.is_declined(ctx.node) {
         return None;
     }
     let (QuestionKind::Layout(sp) | QuestionKind::Measure(sp)) = kind else {
@@ -127,9 +141,7 @@ fn try_answer_cold_block_inner(
         || s.aspect_ratio.is_some()
         || s.block.is_some()
         || s.uses_intrinsic_keyword(0)
-        || s.is_scroll_container()
-        || !matches!(s.overflow[0], Overflow::Visible | Overflow::Clip)
-        || !matches!(s.overflow[1], Overflow::Visible | Overflow::Clip)
+        || !zero_gutter_overflow(s)
         || !plain_align(s.grid_container.justify_items)
         || content_alignment::Alignment::new(s).is_active()
         || info.has_text
@@ -232,17 +244,27 @@ fn try_answer_cold_block_inner(
             }
             let m = block_margins(cs, None, calc).ok()?;
             let cm = Metrics::new(cs, &intrinsic_sp, calc).ok()?;
-            let (lo, hi) = if cinfo.has_leaf {
+            let (lo, hi) = if let Some(w) = cm.size[0].filter(|_| !cm.grows[0]) {
+                (w, w)
+            } else if cinfo.has_leaf {
                 let src = tree.leaf_source(ch).flatten()?;
-                let (lmin, lmax, _, _) = measure_leaf_cached(
-                    tree,
-                    ch,
-                    src.as_ref(),
-                    sp.env,
-                    [None, None],
-                    cold.leaf_memos,
-                )?;
-                (cm.used(0, lmin), cm.used(0, lmax))
+                if !cold.recording_obs() && src.natural_block_is_final() {
+                    let (_, lmax, _, _) =
+                        measure_leaf_natural(tree, ch, src.as_ref(), sp.env, cold.leaf_memos)
+                            .ok()??;
+                    let hi = cm.used(0, lmax);
+                    (hi, hi)
+                } else {
+                    let (lmin, lmax, _, _) = measure_leaf_cached(
+                        tree,
+                        ch,
+                        src.as_ref(),
+                        sp.env,
+                        [None, None],
+                        cold.leaf_memos,
+                    )?;
+                    (cm.used(0, lmin), cm.used(0, lmax))
+                }
             } else {
                 let w = cm.used(0, Z);
                 (w, w)
@@ -300,6 +322,13 @@ fn try_answer_cold_block_inner(
     let mut has_content = false;
     let mut baselines = Baselines::default();
     let mut overflow = LayoutRect::default();
+    let scroll_port = s.is_scroll_container().then(|| {
+        s.scrollport(LayoutSize {
+            width: metrics.used(0, Z),
+            height: metrics.used(1, Z),
+        })
+    });
+    let mut scroll_content = scroll_port.map(|_| ScrollContent::default());
     let mut placed_shared = prev.and_then(|pf| {
         ctx.arena.with(pf, |f| {
             (f.node == node && f.children.len() == visible_kids).then(|| f.children.clone())
@@ -503,7 +532,21 @@ fn try_answer_cold_block_inner(
         } else {
             placed.push_retained(ctx.arena, item);
         }
-        if has_scrollable_area(child_ov) {
+        if let (Some(sc), Some(port)) = (&mut scroll_content, scroll_port) {
+            sc.include_in_flow(child_ov, offset, port, [false, false]);
+            let mut flow_m = m;
+            if child_self_collapsing {
+                flow_m.top = Z;
+                flow_m.bottom = Z;
+            }
+            sc.include_flow(
+                flow_offset,
+                child_size,
+                flow_m,
+                metrics.padding,
+                [false, false],
+            );
+        } else if has_scrollable_area(child_ov) {
             extend_overflow(&mut overflow, child_ov, offset);
         }
         if baselines.first.is_none() {
@@ -532,6 +575,12 @@ fn try_answer_cold_block_inner(
     let mut end_cursor = cursor;
     if (separate || metrics.measures_end_margin()) && !adjoins {
         end_cursor = end_cursor.add_unit(sum(pending));
+        if let Some(sc) = scroll_content
+            .as_mut()
+            .filter(|_| pending != MarginStrut::default())
+        {
+            sc.include_block_flow_end(end_cursor.add_unit(metrics.padding.bottom));
+        }
     }
     let height = metrics.used(1, end_cursor.sub_unit(metrics.start.y).saturate_to_unit());
     let size = LayoutSize {
@@ -549,15 +598,26 @@ fn try_answer_cold_block_inner(
     } else {
         MarginStrut::default()
     };
-    extend_overflow(
-        &mut overflow,
-        LayoutRect {
-            width: size.width,
-            height: size.height,
-            ..Default::default()
-        },
-        LayoutPoint::default(),
-    );
+    let scroll = scroll_content.and_then(|sc| {
+        #[cfg(debug_assertions)]
+        {
+            budget.layout_work.scroll_rectangles += sc.visits();
+        }
+        sc.finish(s, size, [false, false])
+    });
+    if let Some(sc) = scroll.as_deref() {
+        overflow = sc.border_overflow(size);
+    } else {
+        extend_overflow(
+            &mut overflow,
+            LayoutRect {
+                width: size.width,
+                height: size.height,
+                ..Default::default()
+            },
+            LayoutPoint::default(),
+        );
+    }
 
     budget.charge((visible_kids as u32) * 3 + 3);
     #[cfg(debug_assertions)]
@@ -579,6 +639,7 @@ fn try_answer_cold_block_inner(
         border: s.border,
         baselines,
         overflow,
+        scroll,
         bfc_block_offset: Some(sp.bfc_offset.map_or(resolved_leading, |p| p.y)),
         self_collapsing: collapsing,
         end_margin_strut: end_strut,
@@ -618,7 +679,7 @@ fn solve_abs_only_block(
     budget: &mut Budget,
     depth: u8,
 ) -> Option<FragmentId> {
-    if depth >= MAX_BLOCK_INLINE_DEPTH {
+    if depth >= MAX_BLOCK_INLINE_DEPTH || s.is_scroll_container() {
         return None;
     }
     let tree = ctx.tree;
@@ -1056,23 +1117,43 @@ fn solve_simple_child(
             first: child_bl,
             last: child_bl,
         };
-        let cid = ctx.arena.insert_leaf_in_space(
-            child_space,
-            cinfo.deps,
-            cinfo.hints,
-            cinfo.epoch,
-            ch,
-            size,
-            cpad,
-            cs.border,
-            bls,
-            None,
-            cproof,
-        );
         let ov = LayoutRect {
             width: size.width,
             height: size.height,
             ..Default::default()
+        };
+        let cid = if !cs.is_scroll_container() {
+            ctx.arena.insert_leaf_in_space(
+                child_space,
+                cinfo.deps,
+                cinfo.hints,
+                cinfo.epoch,
+                ch,
+                size,
+                cpad,
+                cs.border,
+                bls,
+                None,
+                cproof,
+            )
+        } else {
+            ctx.arena.insert_in_space(
+                child_space,
+                cinfo.deps,
+                cinfo.hints,
+                cinfo.epoch,
+                Fragment {
+                    node: ch,
+                    size,
+                    padding: cpad,
+                    border: cs.border,
+                    baselines: bls,
+                    overflow: ov,
+                    scroll: ScrollContent::default().finish(cs, size, [false; 2]),
+                    proof: cproof,
+                    ..Default::default()
+                },
+            )
         };
         let crun = cold.recording_obs().then(|| cold.alloc_serial());
         Some((
@@ -1114,6 +1195,10 @@ fn solve_simple_child(
             height: ch_h,
             ..Default::default()
         };
+        let scroll = cs
+            .is_scroll_container()
+            .then(|| ScrollContent::default().finish(cs, size, [false; 2]))
+            .flatten();
         let cid = ctx.arena.insert_in_space(
             child_space,
             cinfo.deps,
@@ -1126,6 +1211,7 @@ fn solve_simple_child(
                 padding: cm.padding,
                 border: cs.border,
                 overflow: ov,
+                scroll,
                 bfc_block_offset: bfc_off,
                 self_collapsing,
                 end_margin_strut: end_strut,

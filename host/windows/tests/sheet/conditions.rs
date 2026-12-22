@@ -338,3 +338,90 @@ fn seeded_groups_fill_keeps_quoted_addresses_and_includes_the_last_row() {
         format!("East\t1\t=SUMIF(A2:A$1024,\"{label}\",B2:B$1024)")
     );
 }
+
+#[test]
+fn seeded_thresholds_include_the_boundary_and_average_only_numeric_amounts() {
+    let app = open(
+        "-2\t6\t=COUNTIF(A1:A5,\">=-2\")\t=SUMIF(A1:A5,\"<0\",B1:B5)\t=AVERAGEIF(A1:A5,\"<=0\",B1:B5)\n\
+         0\t0\t=COUNTIF(A1:A5,\"<>0\")\t=SUMIF(A1:A5,\">.5\")\t=AVERAGEIF(A1:A5,\">=0\")\n\
+         1\tlabel\t=COUNTIF(A1:A5,\"=1\")\t=COUNTIF(A1:A5,\"<>\")\t=AVERAGEIF(A1:A5,\">0\",B1:B5)\n\
+         tea\t=Z1\t=COUNTIF(A1:A5,\"=>2\")\t=SUMIF(A1:A5,\"<= 1\",B1:B5)\t=AVERAGEIF(A1:A5,\"TEA\",B1:B5)\n\
+         \t7\t=IF(0,AVERAGEIF(Z1:Z5,\"<3\"),8)\t=AVERAGEIF(A1:A5,\"\",B1:B5)\t=AVERAGEIF(A1:A5,1,B1:B2)",
+    );
+    for (address, expected) in [
+        ("C1", "3"),
+        ("D1", "6"),
+        ("E1", "3"),
+        ("C2", "2"),
+        ("D2", "1"),
+        ("E2", "0.5"),
+        ("C3", "1"),
+        ("D3", "#VALUE!"),
+        ("E3", "#DIV/0!"),
+        ("C4", "#VALUE!"),
+        ("D4", "6"),
+        ("E4", "#REF!"),
+        ("C5", "8"),
+        ("D5", "7"),
+        ("E5", "#REF!"),
+    ] {
+        assert_eq!(
+            app.host.text(&format!("value-{address}")).as_deref(),
+            Some(expected),
+            "{address}"
+        );
+    }
+}
+
+#[test]
+fn seeded_thresholds_follow_later_edits_and_survive_fill_undo_and_export() {
+    let original = include_str!("../../../../apps/sheet/Tables.tsv").trim_end();
+    let input = original.replace("=ROUND(AVERAGEIF($B$2:$B$6,D3,$C$2:$C$6),2)", "");
+    let (mut app, rx) = open_with_wake(&input);
+    click(&mut app, "F2");
+    app.dispatch(
+        Input::Stroke(
+            "ArrowDown",
+            Held {
+                shift: true,
+                ..Held::default()
+            },
+            false,
+        ),
+        |f, _| Ok(f),
+    )
+    .unwrap();
+    click(&mut app, "fill-down");
+    settle(&mut app, &rx);
+    let check = |app: &Display<Table>, expected: [&str; 6]| {
+        for (address, expected) in ["E2", "F2", "E3", "F3", "E4", "F4"]
+            .into_iter()
+            .zip(expected)
+        {
+            assert_eq!(
+                app.host.text(&format!("value-{address}")).as_deref(),
+                Some(expected),
+                "{address}"
+            );
+        }
+    };
+    let before = ["3", "22", "2", "84", "1", "108"];
+    assert_eq!(app.host.text("value-F5").as_deref(), Some("60.67"));
+    check(&app, before);
+    assert_eq!(export(&mut app), original);
+    click(&mut app, "B6");
+    let (face, shown) = app.input_face().unwrap();
+    let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+    let edit = draft.replace(0..0, "5").unwrap().unwrap();
+    app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+    click(&mut app, "apply");
+    settle(&mut app, &rx);
+    let after = ["2", "21", "3", "64", "2", "66"];
+    assert_eq!(app.host.text("value-F5").as_deref(), Some("51.5"));
+    check(&app, after);
+    check(&open(&export(&mut app)), after);
+    click(&mut app, "undo");
+    settle(&mut app, &rx);
+    check(&app, before);
+    assert_eq!(export(&mut app), original);
+}

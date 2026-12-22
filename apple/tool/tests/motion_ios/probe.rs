@@ -2,6 +2,8 @@
 mod gesture;
 #[path = "gesture_motion.rs"]
 mod gesture_motion;
+#[path = "held_translation.rs"]
+mod held_translation;
 #[path = "probe_round3.rs"]
 mod round3;
 
@@ -348,41 +350,6 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
         )],
         &[],
     );
-    // 6B: %-translate forwards enter (0% -> 50% width) for completed resize without replay
-    let pct_translate_wire = wire(
-        &[WireAnim {
-            name: "pctSlide".into(),
-            duration_ms: 100.0,
-            delay_ms: 0.0,
-            iterations: 1.0,
-            infinite: false,
-            paused: false,
-            direction: 0,
-            fill_mode: 1,
-            easing: WireEasing::Linear,
-            stops: vec![
-                WireStop {
-                    offset: 0.0,
-                    easing: None,
-                    opacity: None,
-                    translate: Some([0.0, 0.0, 0.0, 0.0]),
-                    scale: None,
-                    rotate: None,
-                    background: None,
-                },
-                WireStop {
-                    offset: 1.0,
-                    easing: None,
-                    opacity: None,
-                    translate: Some([0.0, 0.0, 50.0, 0.0]),
-                    scale: None,
-                    rotate: None,
-                    background: None,
-                },
-            ],
-        }],
-        &[],
-    );
     // 7A: declaration-order completion (spec 0 slow -> 0.4, spec 1 fast -> 0.9)
     let decl_order_wire = wire(
         &[
@@ -497,6 +464,7 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
     bad_unsorted[38..42].copy_from_slice(&(0.2f32).to_le_bytes());
     let mut bad_trailing = valid_raw.clone();
     bad_trailing.push(0x99);
+    let held_translation_checks = held_translation::checks();
     let round3_checks = round3::swift_checks();
     let exit_checks = include_str!("ExitSnapshots.swift");
 
@@ -745,7 +713,6 @@ func runProbe() {{
   let revEaseInWire = {rev_ease_in_wire:?}
   let pausedWire = {paused_wire:?}
   let shortForwardsWire = {short_forwards_wire:?}
-  let pctTranslateWire = {pct_translate_wire:?}
   let declOrderWire = {decl_order_wire:?}
   let premulBgWire = {premul_bg_wire:?}
   let zeroDurDelayBothWire = {zero_dur_delay_both_wire:?}
@@ -928,7 +895,8 @@ func runProbe() {{
   )
 
   session.syncMotionApply([heroId])
-  let opAnim = hero.layer.animation(forKey: "exact.keyframe.0.opacity") as? CAKeyframeAnimation
+  let opacityKey = "exact.keyframe.0.opacity"
+  let opAnim = hero.layer.animation(forKey: opacityKey) as? CAKeyframeAnimation
   check(opAnim != nil && opAnim!.fillMode == .both && !opAnim!.isRemovedOnCompletion, "enter anim attached with fillMode .both")
   let initialBeginTime = opAnim!.beginTime
   check(initialBeginTime > 0, "positive delay sets beginTime")
@@ -936,7 +904,7 @@ func runProbe() {{
   usleep(15_000)
   session.overrideUserInterfaceStyle = .dark
   session.refreshMotionAppearance()
-  let opAnimAfter = hero.layer.animation(forKey: "exact.keyframe.0.opacity") as? CAKeyframeAnimation
+  let opAnimAfter = hero.layer.animation(forKey: opacityKey) as? CAKeyframeAnimation
   check(opAnimAfter != nil && opAnimAfter!.beginTime == initialBeginTime, "P1: dark mode without bg track must not restart animation")
   session.overrideUserInterfaceStyle = .light
 
@@ -944,19 +912,22 @@ func runProbe() {{
   suppressLayerActions(latePaint)
   latePaint.frame = hero.frame
   session.layers[heroId] = latePaint
+  let restart = latePaint.convertTime(CACurrentMediaTime(), from: nil) + 0.120
   session.syncMotionApply([heroId])
-  check(latePaint.animation(forKey: "exact.keyframe.0.opacity") != nil, "late-created paintLayer must receive running keyframe animations")
+  let joined = latePaint.animation(forKey: opacityKey)?.beginTime ?? 0
+  check(joined > 0 && joined < restart && joined == hero.layer.animation(forKey: opacityKey)?.beginTime,
+    "the paint layer must join the entry without starting its delay again")
 
   let host = MotionHost.attached(to: session)!
-  if let animObj = hero.layer.animation(forKey: "exact.keyframe.0.opacity"),
+  if let animObj = hero.layer.animation(forKey: opacityKey),
     let delegate = animObj.delegate
   {{
     delegate.animationDidStop?(animObj, finished: true)
   }} else {{
     check(false, "finite forwards/both enter animation must attach completion delegate")
   }}
-  check(hero.layer.animation(forKey: "exact.keyframe.0.opacity") == nil, "completed forwards/both animation must remove CAKeyframeAnimation")
-  check(latePaint.animation(forKey: "exact.keyframe.0.opacity") == nil, "completed forwards/both animation must remove paintLayer CAKeyframeAnimation")
+  check(hero.layer.animation(forKey: opacityKey) == nil, "completed entry must leave the view layer")
+  check(latePaint.animation(forKey: opacityKey) == nil, "completed entry must leave the paint layer")
   check(abs(hero.alpha - 1.0) < 0.01, "completed enter animation committed final opacity 1.0")
   triggerEvent(hero, .touchDown)
   check(abs(hero.alpha - 0.5) < 0.01, "press feedback after completed forwards enter must apply alpha 0.5 without shadowing")
@@ -1254,30 +1225,7 @@ func runProbe() {{
   check(abs(fromOp - 0.8) < 0.02 && abs(toOp - 0.4) < 0.02 && abs(fromOp - toOp) > 0.3,
     "press-down after elapsed forwards anim must animate fromValue(0.8) != toValue(0.4), got from=\(fromOp) to=\(toOp)")
 
-  // --- 9. Round-2 Regression 6B: Completed %-translate forwards anim does NOT replay on resize ---
-  let pctId: UInt32 = 41
-  let pctView = UIView(frame: CGRect(x: 0, y: 0, width: 200, height: 40))
-  session.addSubview(pctView)
-  session.views[pctId] = pctView
-  snap.nodes[pctId] = ExactSceneNode(node: pctId, generation: 1, width: 200, height: 40)
-  snap.keyframeAnims[pctId] = ExactSceneKeyframeAnim(node: pctId, flags: 1)
-  snap.keyframeWires[pctId] = Array(pctTranslateWire.utf8)
-  session.syncMotionApply([pctId])
-  if let animObj = pctView.layer.animation(forKey: "exact.keyframe.0.transform.translation.x"),
-    let delegate = animObj.delegate
-  {{
-    delegate.animationDidStop?(animObj, finished: true)
-  }} else {{
-    check(false, "%-translate forwards anim must attach completion delegate")
-  }}
-  check(pctView.layer.animation(forKey: "exact.keyframe.0.transform.translation.x") == nil, "completed %-translate anim removed")
-  check(abs(pctView.layer.transform.m41 - 100.0) < 0.01, "completed 50% of 200px expected m41=100, got \(pctView.layer.transform.m41)")
-  // Resize from 200 -> 400: MUST update committed pose to 200 WITHOUT re-attaching CAKeyframeAnimation!
-  pctView.bounds.size = CGSize(width: 400, height: 40)
-  snap.nodes[pctId] = ExactSceneNode(node: pctId, generation: 1, width: 400, height: 40)
-  session.syncMotionApply([pctId])
-  check(pctView.layer.animation(forKey: "exact.keyframe.0.transform.translation.x") == nil, "completed %-translate anim MUST NOT replay on resize")
-  check(abs(pctView.layer.transform.m41 - 200.0) < 0.01, "resized 50% of 400px expected m41=200, got \(pctView.layer.transform.m41)")
+{held_translation_checks}
 
   // --- 10. Round-2 Regression 7A: Declaration-order completion composition ---
   let declId: UInt32 = 42
@@ -1450,6 +1398,10 @@ MainActor.assumeIsolated {{ runProbe() }}
             motion_host.to_str().unwrap(),
             shadow_exit.to_str().unwrap(),
             motion_keyframes.to_str().unwrap(),
+            repo_root()
+                .join("apple/motion/GroupedMotion.swift")
+                .to_str()
+                .unwrap(),
         ])
         .output()
         .expect("run swiftc");

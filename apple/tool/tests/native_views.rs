@@ -1086,6 +1086,18 @@ fn preference_links_survive_a_process_restart() -> exact_apple_tool::Result<()> 
 }
 
 #[cfg(target_os = "macos")]
+#[test]
+#[ignore = "drives a cancelled and completed Back swipe with live UIKit fields"]
+fn duo_keyboard_handoff() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "duo-lab",
+        "../../../apps/duo-lab/app.contract",
+        "testKeyboardHandoff",
+        include_str!("navigation/KeyboardHandoff.swift"),
+    )
+}
+
+#[cfg(target_os = "macos")]
 fn check_native_fixture(
     name: &str,
     contract: &str,

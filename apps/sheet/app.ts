@@ -47,6 +47,15 @@ function round(value: number, precision: number): number {
   return value < 0 ? -result : result
 }
 
+function compare(left: number, op: string | undefined, right: number): boolean {
+  if (op === "=") return left === right
+  if (op === "<") return left < right
+  if (op === ">") return left > right
+  if (op === "<=") return left <= right
+  if (op === ">=") return left >= right
+  return left !== right
+}
+
 function formula(
   source: string,
   rows: number,
@@ -103,35 +112,49 @@ function formula(
     const cell = address(evaluate)
     return evaluate ? read(cell[0], cell[1]) : 0
   }
-  function grouped(count: boolean, evaluate: boolean): number {
+  function grouped(kind: "count" | "sum" | "average", evaluate: boolean): number {
     const keys = range(evaluate)
     if (!take(",")) throw "#ERROR!"
-    const value = criterion(evaluate)
-    const amounts = !count && take(",") ? range(evaluate) : keys
+    let target = criterion(evaluate)
+    const amounts = kind !== "count" && take(",") ? range(evaluate) : keys
     if (!take(")")) throw "#ERROR!"
     if (!evaluate) return 0
     if (keys.height < 1 || keys.width < 1 ||
         keys.height !== amounts.height || keys.width !== amounts.width) throw "#REF!"
-    let target = value
+    let op: string | undefined
     if (typeof target === "string") {
-      target = target.trim().toUpperCase()
-      if (/^[<>=]|[?*~]/.test(target)) throw "#VALUE!"
-      if (decimal.test(target)) target = Number(target)
+      const label = target.trim().toUpperCase()
+      op = comparisons.find(token => label.startsWith(token))
+      const operand = op ? label.slice(op.length).trim() : label
+      if (decimal.test(operand)) target = Number(operand)
+      else if (op || /[?*~]/.test(label)) throw "#VALUE!"
+      else target = label
     }
+    if (typeof target === "number" && !Number.isFinite(target)) throw "#NUM!"
     let total = 0
+    let count = 0
     for (let r = 0; r < keys.height; r++) {
       for (let c = 0; c < keys.width; c++) {
         const key = read(keys.row + r, keys.col + c)
-        if ((typeof key === "number" ? key : key.toUpperCase()) !== target) continue
-        if (count) {
-          total++
-        } else {
-          const amount = amounts === keys ? key : read(amounts.row + r, amounts.col + c)
-          if (typeof amount === "number") total += amount
+        const match = typeof target === "number"
+          ? typeof key === "number" && compare(key, op || "=", target)
+          : typeof key === "string" && key.toUpperCase() === target
+        if (!match) continue
+        if (kind === "count") {
+          count++
+          continue
+        }
+        const amount = amounts === keys ? key : read(amounts.row + r, amounts.col + c)
+        if (typeof amount === "number") {
+          total += amount
+          count++
         }
       }
     }
-    return total
+    if (kind === "count") return count
+    if (kind === "sum") return total
+    if (!count) throw "#DIV/0!"
+    return total / count
   }
   function condition(depth: number, evaluate: boolean): boolean {
     const left = expression(depth, evaluate)
@@ -139,12 +162,7 @@ function formula(
     const right = op ? expression(depth, evaluate) : 0
     if (!evaluate) return false
     if (!Number.isFinite(left) || !Number.isFinite(right)) throw "#NUM!"
-    if (op === "=") return left === right
-    if (op === "<") return left < right
-    if (op === ">") return left > right
-    if (op === "<=") return left <= right
-    if (op === ">=") return left >= right
-    return left !== right
+    return compare(left, op, right)
   }
   function atom(depth: number, evaluate: boolean): number {
     if (depth > 24) throw "#DEPTH!"
@@ -171,8 +189,9 @@ function formula(
       if (!take(")")) throw "#ERROR!"
       return evaluate ? round(value, places) : 0
     }
-    if (conditional && take("COUNTIF(")) return grouped(true, evaluate)
-    if (conditional && take("SUMIF(")) return grouped(false, evaluate)
+    if (conditional && take("COUNTIF(")) return grouped("count", evaluate)
+    if (conditional && take("SUMIF(")) return grouped("sum", evaluate)
+    if (conditional && take("AVERAGEIF(")) return grouped("average", evaluate)
     const aggregate = aggregates.find(name => take(name + "("))
     if (aggregate) {
       const a = address(evaluate)

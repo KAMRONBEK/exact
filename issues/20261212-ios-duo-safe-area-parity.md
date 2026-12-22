@@ -170,8 +170,41 @@ points at the first bend and to 374 when closed. The presenter's safe
 width was 867 when wide and 382 when closed. In portrait the two safe
 widths were 653 and 669. Every sampled edge differed by less than 0.01
 point. These comparisons use settled positions between posture changes.
-They cover the adapted route, leaving the full lab's native chain readouts
-and physical device checks open.
+These sheet samples cover the adapted route.
+
+The shipping lab also exercises C3. Open Combinations → Status bar or
+launch `/safe-areas/status-bar` directly. On a phone, use More to reach
+Combinations. Check the first frame before tapping. More owns Back at the
+root and the stack owns it on the detail. Counting both bars on launch
+left 54 extra points until the first status bar change. Go back to Combinations, scroll
+the button above the tab bar, push the detail and repeat the check.
+
+On iOS 27.2 simulators, the SE scroll view’s top moved 74 → 64 → 74
+points as the bar hid and returned. Its bottom inset stayed at 83. The
+Duo reported 82, 84, 34 and 0 points clockwise from the top when closed,
+open and bent to 130°. The scroll width was 382 points on the cover and
+867 on the inner display. All four local comparisons held in each state.
+The 17 Pro simulator on iOS 26.5 also checked the scroll edges against
+UIKit at each sampled commit during both changes. Run
+`cargo test -p exact-apple-tool --test navigation_phase system_bars_follow -- --ignored`.
+Physical device checks remain open.
+
+## Controller insets on 2026-12-22 (C11, C41)
+
+Open Combinations → Controller insets. The page reads each controller by
+kind and displays its position and raw insets. In the three-entry fixture,
+navigation and tab are entries 2 and 3. The app also has a tab slot. On
+the iOS 27.2 SE simulator, More adds a second navigation controller.
+The nearest navigation controller was entry 2 and the tab controller was
+entry 5. Both top insets went from 20 points to zero and back. Their
+bottom insets stayed at 83 and zero respectively.
+
+On the Duo simulator the tab controller was entry 4. With the status bar
+hidden, its right inset changed from zero on the inner display to 84 on
+the cover and back to zero at 130 and 180 degrees. The navigation
+controller kept 84 points throughout. Check both controllers separately
+while folding. All four content edges and both pairs of layout probes
+held across the change. A device run remains open.
 
 ## Scroll Policies on 2026-12-18 (C40)
 
@@ -194,6 +227,62 @@ pair. On the iPhone 17 Pro, forcing automatic indicators in the app
 left the verdict at “as expected”. The native comparison rejected the
 first toggle. The open display, folds and paired reference runs remain
 pending.
+
+## Indicator movement during a fold on 2026-12-22 (C40)
+
+In `s1_fold_host`, place a 951-point page in a 466-point window with a
+172-point right safe area on the page alone. Before the correction both
+indicator tracks took 172 points. The controlled sample now gives both
+tracks zero on the right and 140 at the top. Content keeps all 172 on
+the right. A 12-point window band with 5 already cleared by UIKit leaves
+7. The test also checks the left side, independent margins, fixed tracks,
+smaller and larger reservations, repeated writes and the settled width.
+The `stale_indicator_band` mutation restores the failure.
+
+On the iOS 27.2 Duo simulator, launch Scroll Policies on the inner
+display. Select Never, add 20 points per edge and fix the indicators.
+Close the device, bend it to 130 degrees and open it flat. The adjusted
+top and bottom stayed at 102 and 54. Returning to automatic adjustment
+and removing the margin restored 82 and 34. These samples check the
+settled content. The controlled test exercises the intermediate width
+and checks both native indicator properties.
+
+## Keyboard handoff during Back on 2026-12-22 (C25, C29, C29a)
+
+A UIKit navigation stack with two native fields exercised the keyboard
+host on iOS 27.2 simulators. The returning field had a 42-point accessory.
+Hold the pop at 42 percent and move focus. The docked guide began at the
+window’s right edge. Both hosts cleared it when UIKit supplied a fresh
+end frame. Replaying the previous editor’s notification while keeping
+the live guide in place exposed the difference below. Values are content
+bottoms in points from the top of a full-window session.
+
+| Simulator | Previous host with replay | Live guide and corrected host | Cancel | Completed pop | Dismiss |
+|---|---|---|---|---|---|
+| Duo cover | 374 | 332 | 374 | 332 | 678 |
+| Duo inner | 405 | 363 | 405 | 363 | 669 |
+| iPhone 18 Pro | 546 | 504 | 546 | 504 | 874 |
+
+The focused keyboard test also moves the guide to the left, resigns
+the editor and checks an unrelated first responder. The transition
+comparison exercises the host with native fields.
+
+On the Duo cover, choose “Open editor; return focus here”. Type in
+the editor, cancel a Back swipe and type again. The editor received
+both edits. Complete the next swipe and type without tapping. The
+returning field received the edit and the keyboard remained visible
+at each stop. Plain Back and explicit dismissal both left it hidden.
+The simulator test `duo_keyboard_handoff` checks input delivery at
+each stop of the handoff. Physical devices still need a separate check.
+
+On an iPhone 17 Pro running iOS 26.5, Keyboard Check opens under More.
+The editor bar started 62 points below the window top. Cancelling a
+Back swipe exposed the outer bar too, moving the editor bar to 116
+points and leaving two Back buttons. Keep the outer bar hidden while
+the inner stack is interactive. The editor bar stayed at 62 after
+cancellation and the editor kept the next keystroke. Completing Back
+restored the More button at the root. Check the button count and the
+editor position within half a point in `duo_keyboard_handoff`.
 
 ## S3 acceptance case
 

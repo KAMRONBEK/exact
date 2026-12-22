@@ -17,7 +17,7 @@ mod handles;
 pub mod jni;
 /// Application state shared by its handles.
 pub struct App {
-    plan: Plan,
+    plan: Arc<Plan>,
     #[allow(dead_code)]
     bytes: Box<[u8]>,
     files_dir: PathBuf,
@@ -47,7 +47,7 @@ pub fn app_create(
     let plan =
         Plan::decode(bytes).map_err(|error| format!("load the app's baked plan: {error}"))?;
     Ok(Arc::new(App {
-        plan,
+        plan: Arc::new(plan),
         bytes: bytes.into(),
         files_dir,
         cache_dir,

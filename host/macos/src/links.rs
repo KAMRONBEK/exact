@@ -678,7 +678,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
   let policy = node.flags & SceneFlag.fieldPolicy != 0
   let enabled = !disabled && !inert
   let editable = enabled && macFieldAllowsEditing(node.flags)
-  draft.changeOnly = policy && node.flags & SceneFlag.fieldInput == 0 && node.flags & SceneFlag.fieldChange != 0
+  draft.changeOnly = policy && node.flags & SceneFlag.fieldInput == 0
   let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
   let font = fonts.textFont(host, snapshot, id, ts, ts.map(snapshotTextStyleExtra))
   let dark = view.superview != nil ? macViewIsDark(view) : host.isDarkAppearance

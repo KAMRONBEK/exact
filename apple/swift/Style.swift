@@ -41,7 +41,7 @@ final class SceneScroll: SceneScrollBase {
     var content = Set<CALayer>()
     while let id = pending.popLast() {
       content.formUnion(outerShadowLayers(host, id))
-      if let backing = host.layers[id] { content.insert(backing) }
+      if let backing = host.layers[id], !groupedPaint(host, id) { content.insert(backing) }
       if let view = host.views[id] {
         content.insert(view.layer)
       } else {
@@ -515,8 +515,14 @@ extension SessionView {
       }
     #endif
     if let view = views[id], view.layer.zPosition != z { view.layer.zPosition = z }
-    if let layer = layers[id], layer.zPosition != z { layer.zPosition = z }
+    if let layer = layers[id], !groupedPaint(self, id), layer.zPosition != z {
+      layer.zPosition = z
+    }
     return z
+  }
+
+  @_transparent func independentPaint(_ id: UInt32) -> CALayer? {
+    groupedPaint(self, id) ? nil : layers[id]
   }
 
   private func removePaintLayer(_ id: UInt32) {
@@ -561,10 +567,11 @@ extension SessionView {
       } else {
         let cg = color?.resolvedColor(with: traitCollection).cgColor
         if layer.backgroundColor != cg { layer.backgroundColor = cg }
+        let clip = radius > 0 || clipsTextInk(self, id)
+        if layer.masksToBounds != clip { layer.masksToBounds = clip }
       }
       if layer.cornerRadius != radius { layer.cornerRadius = radius }
       if radius > 0 && layer.cornerCurve != .circular { layer.cornerCurve = .circular }
-      if view is UILabel, layer.masksToBounds != (radius > 0) { layer.masksToBounds = radius > 0 }
     }
     guard var p: ExactScenePaint = snapshot.row(id, .paint) else {
       clearAccent(self, id)
@@ -612,16 +619,19 @@ extension SessionView {
     #endif
     suppressLayerActions(layer)
     layers[id] = layer
-    frameLayer(layer, placed?.1 ?? n.frame)
+    let grouped = groupPaint(self, layer, n, p)
+    if !grouped { frameLayer(layer, placed?.1 ?? n.frame) }
     let scale = window?.screen.scale ?? UIScreen.main.scale
     // A border can create a sibling layer without a transform edit or a gesture tick.
-    if presentsTransforms(self), current !== layer, let view = views[id] {
+    if !grouped, presentsTransforms(self), current !== layer, let view = views[id] {
       layer.transform = view.layer.transform
     }
     if layer.contentsScale != scale { layer.contentsScale = scale }
-    if layer.zPosition != z { layer.zPosition = z }
-    if let view = views[id], let parent = view.layer.superlayer {
-      placeLayer(layer, below: view.layer, in: parent)
+    if !grouped {
+      if layer.zPosition != z { layer.zPosition = z }
+      if let view = views[id], let parent = view.layer.superlayer {
+        placeLayer(layer, below: view.layer, in: parent)
+      }
     }
     paint(p, n.frame.size, on: layer, fill: fill, separator: separator)
     clipPaintCorners(id, layer)
@@ -940,6 +950,7 @@ private func applySelectableParagraph(_: some UIView, _: UInt32, _: UIView) {}
 private func refreshGradientForTraits(_: some UIView) {}
 private func syncGradient(_: some UIView, _: UInt32, _: Snapshot) {}
 private func separateTextPaint(_: some UIView, _: UIView) -> Bool { false }
+private func clipsTextInk(_: some UIView, _: UInt32) -> Bool { false }
 
 typealias LayerPaint = (paint: ExactScenePaint, patterns: UInt32, size: CGSize, scheme: Int)
 typealias BorderStroke = (Int, CAShapeLayer, CAShapeLayer) -> Void
@@ -965,3 +976,7 @@ private func groupedColours(_: some UIView, _: UInt32, _: ExactScenePaint) -> (U
   width
 }
 @MainActor private func hasMenuInteraction(_: some UIView) -> Bool { false }
+@_transparent func groupedPaint(_: some UIView, _: UInt32) -> Bool { false }
+@inline(__always) private func groupPaint(
+  _: some UIView, _: CALayer, _: ExactSceneNode, _: ExactScenePaint
+) -> Bool { false }

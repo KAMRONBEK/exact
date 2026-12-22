@@ -1050,7 +1050,7 @@ world Y as `t` goes from 0 to 1. Both ends stay on the grips.
 
 ## Check the delivered pixels
 
-A scenario can check an entity's projected size with `Look::entity(entity, 0).inside_view().at_least(width, height)`. Attach the game's producers to its renderer as in [chapter 13 of Write a game](../GUIDE.md#13-testing-a-game). To check actual pixels as well, pass a normal held command to the native runner.
+A scenario can check an entity's projected size with `Look::entity(entity, 0).inside_view().at_least(width, height)`. Attach the game's producers to its renderer as in [Testing a game](../GUIDE.md#13-testing-a-game). To check actual pixels as well, pass a normal held command to the native runner.
 
 ```rust
 use exact_game_core::Game;
@@ -1059,19 +1059,22 @@ use exact_game_native::{held, Command, Options};
 fn check_parcel<G: Game>(options: &Options<G>, input: &str, parcel: [u32; 2]) -> Result<(), String> {
     let flags = ["--held", "--ticks", "231", "--input", input, "--screenshot", "delivery.png"];
     let command = Command::parse(flags.map(String::from))?;
-    let (_world, drawn) = held::run(options, &command)?;
+    let (mut world, drawn) = held::run(options, &command)?;
     let [width, height] = drawn.report.pixels;
-    let rgba = drawn.picture.expect("screenshot requested");
+    let rgba = drawn.picture.as_deref().expect("screenshot requested");
     assert_eq!(rgba.len(), (width * height * 4) as usize);
     let [x, y] = parcel;
     assert!(x < width && y < height);
     let i = (4 * (y * width + x)) as usize;
     let [r, g, b] = [rgba[i], rgba[i + 1], rgba[i + 2]];
     assert!(r > 170 && r > g.saturating_add(30) && g > b.saturating_add(25), "gold parcel");
+    held::write(&command, &mut world, &drawn)?;
     Ok(())
 }
 ```
 
-Choose a pixel inside the expected parcel at the held viewport size. The first return value gives access to the same simulation through `sim()`. Check the colour of the parcel and its carrier in a region around their destination, and the carrier's absence at its starting location. The runner returns the readback in memory. The CLI's separate write step writes the PNG.
+Choose a pixel inside the expected parcel at the held viewport size. Check the colour of the parcel and its carrier in a region around their destination, and the carrier's absence at its starting location. Use `world.sim()` to inspect the same simulation.
+
+`held::run` returns the pixels in memory. Borrow them with `as_deref()` so `held::write` can still use `drawn` to write `delivery.png` in the current folder. Omit `held::write` if you only want to check the pixels. It also writes the files for `--report`, `--frames` and `--save`. The command line calls it after every held run.
 
 On Linux, “no adapter” can mean the Vulkan loader or driver is missing from the process's search path. An existing software Vulkan installation also works headlessly. Put its loader directory on `LD_LIBRARY_PATH` and point `VK_ICD_FILENAMES` at its ICD JSON for the run.

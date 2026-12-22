@@ -1,4 +1,10 @@
+<!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
+
 # Recipe: the web look
+
+Style buttons for the web, and see how each native control and bar looks in a browser.
+
+**Targets** Web, iOS, Android, macOS, Linux
 
 The web ignores `buttonStyle`. A `button` keeps the browser's default appearance
 even with `buttonStyle="bordered-prominent"`. An enabled `destructive=true`
@@ -22,25 +28,27 @@ component App:
   parts:
     control: paint text shape space
   view:
-    button `Count: ${count}` press=add part="control" appearance="none"
-      background-color="-exact-secondary-background" color="-exact-label"
-      border-radius=8 padding=12
+    button `Count: ${count}` press=add part="control"
+      appearance="none"
+      background-color="-exact-secondary-background"
+      color="-exact-label"
+      border-radius=8
+      padding=12
 ```
 
 ## Other controls and navigation
 
+The web draws the browser's own elements, with the styles you write.
+
 | You write | The web draws |
 |---|---|
-| a pressable card, a `link` | a wash on hover, a dim while pressed |
-| `row role="radiogroup"` of `button role="radio"`; a root `tablist` | a segmented control; a tab bar |
-| a route's `header`: one heading, buttons | an app bar; a pushed route's Back is an arrow and "Back" |
-| `header appearance="none"`; a site's: a `nav`, or two links not in a menu | either as written |
-| a sheet's `header` of a heading and buttons | a dialog: the title on top, the buttons as words at its foot (Cancel, then Save); a `close` after the title its × |
-| `dialog role="alertdialog"` | an alert, its `aria-label` the title |
-| a checkbox, radio, range; `switch` | in the accent; a switch (in a sheet, a checkbox) |
-| `input`, `select`, a date or time | 36 px fields (44 on touch); the browser's picker |
-| `listStyle="inset-grouped"` | edged cards on the page, 720 px wide at most |
-| a row's `forward-chevron` | nothing |
+| a `link` | an `<a>` with no hover or pressed style |
+| `row role="radiogroup"` of `button role="radio"`; `row role="tablist"` | a row of the browser's buttons |
+| a route's `header` | a `<header>` with your contents; add your own Back link |
+| a sheet's `header` of a heading and buttons | a dialog with the same header row at its top |
+| `dialog role="alertdialog"` | an alert dialog; its `aria-label` is read aloud and not shown |
+| a checkbox, a range, `input`, `select`, a date or time | the browser's control |
+| a row's `forward-chevron` | a chevron |
 
 For page, card and text colors, use a role such as `-exact-secondary-background`
 or a `light-dark(light, dark)` pair. A single hex value stays the same in both schemes.
@@ -50,13 +58,10 @@ or a `light-dark(light, dark)` pair. A single hex value stays the same in both s
   character (▦ ☏ ★) or an emoji.
 - **Compose for a wide window by what the content is.** One number and its actions: a
   centred column, `max-width` a phone's width or a little more. A list and its detail, or a
-  dashboard of cards: two columns. A root tab bar is a sidebar and a list whose rows push
-  (`forward-chevron`) sits beside its detail, with nothing to write ([tabs](tabs.md),
-  [a navigation stack](navigation-stack.md)); a layout chosen by width (`exactViewport()`):
-  [columns that wrap on a phone](responsive-columns.md).
-- **A route is a page.** Its title is the `head` title, else the selected route's
-  `header` heading, else the app's name, before startup too. Focus follows a push and
-  returns on Back; a sheet is a dialog to a screen reader. A menu takes focus when it
-  opens and returns it on dismissal. Tabs and menus take arrow keys. A row that only
+  dashboard of cards: two columns. For a layout chosen by
+  width, use [columns that wrap on a phone](responsive-columns.md).
+- **A route is a page.** Its title is the `head` title, else the top-level `name` in
+  `app.json`. Focus follows a push and
+  returns on Back; a sheet is a dialog to a screen reader. A row that only
   navigates is a `link href=path(…)`, so new tabs and "Copy Link" work
   ([navigation](navigation-stack.md)).

@@ -1,9 +1,11 @@
 import UIKit
 
 class SceneContentBase: UIView {
+  var extraLeft: CGFloat = 0
   var extraRight: CGFloat = 0
   override var safeAreaInsets: UIEdgeInsets {
     var safe = super.safeAreaInsets
+    safe.left += extraLeft
     safe.right += extraRight
     return safe
   }

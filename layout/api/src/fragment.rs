@@ -497,7 +497,10 @@ pub struct FragmentArena {
 }
 impl Default for FragmentArena {
     fn default() -> Self {
-        let mut store = Storage::default();
+        let mut store = Storage {
+            fragments: crate::pages::Pages::with_first_page_capacity(128),
+            ..Storage::default()
+        };
         // Space zero is the session's permanent unconstrained space.
         store
             .spaces
@@ -509,8 +512,7 @@ impl Default for FragmentArena {
 }
 impl FragmentArena {
     pub fn insert(&self, mut f: Fragment) -> FragmentId {
-        f.children.hold(self);
-        f.children.give();
+        f.children.take_into(self);
         let mut s = self.store.borrow_mut();
         if f.scroll.is_some() {
             f.clamp_baselines(s.spaces.get(f.key.0).expect("unknown space").writing);
@@ -527,7 +529,7 @@ impl FragmentArena {
         }
         let id = FragmentId(s.next);
         s.next = s.next.checked_add(1).expect("fragment arena exhausted");
-        s.fragments.insert_fresh(id, (f, 1));
+        s.fragments.insert_fresh_cap(id, 64, || (f, 1));
         id
     }
     /// Interns `space` (normalized against `deps` and `hints`), stamps `f.key = (space_id, epoch)`,
@@ -541,20 +543,14 @@ impl FragmentArena {
         epoch: Epoch,
         mut f: Fragment,
     ) -> FragmentId {
-        f.children.hold(self);
-        f.children.give();
+        f.children.take_into(self);
         if f.scroll.is_some() {
             f.clamp_baselines(space.writing);
         }
-        let norm = space.normalize_for(deps, hints);
-        let hash = crate::space::fast_hash(&norm);
         let mut s = self.store.borrow_mut();
-        let space_id = s.spaces.intern_hashed(norm, hash);
-        if let Some(e) = norm.exclusions {
-            s.exclusions.retain(e);
-        }
-        if let Some(t) = norm.incoming_break {
-            s.breaks.retain(t.0);
+        let space_id = s.spaces.intern_for(space, deps, hints);
+        if space.exclusions.is_some() || space.incoming_break.is_some() {
+            s.retain_space_edges(space_id);
         }
         f.key = (space_id, epoch);
         if let Some(e) = f.exclusions_out {
@@ -568,7 +564,7 @@ impl FragmentArena {
         }
         let id = FragmentId(s.next);
         s.next = s.next.checked_add(1).expect("fragment arena exhausted");
-        s.fragments.insert_fresh(id, (f, 1));
+        s.fragments.insert_fresh_cap(id, 64, || (f, 1));
         id
     }
     /// Interns `space` (normalized against `deps` and `hints`) and constructs a simple leaf
@@ -590,15 +586,10 @@ impl FragmentArena {
         bfc_block_offset: Option<LayoutUnit>,
         proof: HeightProof,
     ) -> FragmentId {
-        let norm = space.normalize_for(deps, hints);
-        let hash = crate::space::fast_hash(&norm);
         let mut s = self.store.borrow_mut();
-        let space_id = s.spaces.intern_hashed(norm, hash);
-        if let Some(e) = norm.exclusions {
-            s.exclusions.retain(e);
-        }
-        if let Some(t) = norm.incoming_break {
-            s.breaks.retain(t.0);
+        let space_id = s.spaces.intern_for(space, deps, hints);
+        if space.exclusions.is_some() || space.incoming_break.is_some() {
+            s.retain_space_edges(space_id);
         }
         let id = FragmentId(s.next);
         s.next = s.next.checked_add(1).expect("fragment arena exhausted");
@@ -608,7 +599,7 @@ impl FragmentArena {
             width: size.width,
             height: size.height,
         };
-        s.fragments.insert_fresh_with(id, || {
+        s.fragments.insert_fresh_cap(id, 64, || {
             (
                 Fragment {
                     node,
@@ -640,9 +631,10 @@ impl FragmentArena {
     }
     /// Reads a fragment by reference without cloning.
     /// The closure must not mutate the arena.
-    #[inline]
+    #[inline(always)]
     pub fn with<R>(&self, id: FragmentId, f: impl FnOnce(&Fragment) -> R) -> R {
-        f(&self.borrow(id))
+        let store = self.store.borrow();
+        f(&store.fragments.get(&id).expect("unknown fragment").0)
     }
     /// If `parent` has a non-provisional child fragment at `index` for `node`,
     /// returns `(child_id, epoch)`.
@@ -816,23 +808,21 @@ impl FragmentArena {
     ) -> SpaceId {
         let mut s = self.store.borrow_mut();
         let id = s.spaces.intern_for(v, deps, hints);
-        s.retain_space_edges(id);
+        if v.exclusions.is_some() || v.incoming_break.is_some() {
+            s.retain_space_edges(id);
+        }
         id
     }
     #[inline]
-    pub(crate) fn lookup_space_hashed(&self, norm: &ConstraintSpace, hash: u64) -> Option<SpaceId> {
-        self.store.borrow().spaces.lookup_hashed(norm, hash)
+    pub(crate) fn lookup_normalized_space(&self, norm: &ConstraintSpace) -> Option<SpaceId> {
+        self.store.borrow().spaces.lookup_normalized(norm)
     }
     #[inline]
-    pub(crate) fn intern_space_hashed(&self, norm: ConstraintSpace, hash: u64) -> SpaceId {
+    pub(crate) fn intern_normalized_space(&self, norm: &ConstraintSpace) -> SpaceId {
         let mut s = self.store.borrow_mut();
-        let (exclusions, token) = (norm.exclusions, norm.incoming_break);
-        let id = s.spaces.intern_hashed(norm, hash);
-        if let Some(e) = exclusions {
-            s.exclusions.retain(e);
-        }
-        if let Some(t) = token {
-            s.breaks.retain(t.0);
+        let id = s.spaces.intern_normalized(norm);
+        if norm.exclusions.is_some() || norm.incoming_break.is_some() {
+            s.retain_space_edges(id);
         }
         id
     }

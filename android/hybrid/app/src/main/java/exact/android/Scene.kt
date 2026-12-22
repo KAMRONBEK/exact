@@ -122,7 +122,7 @@ const val MASK_META_STR = 1 shl 7
 
 const val ENTRIES_TAIL_MAGIC = 0x454E5452
 
-class SceneNode(var id: Int) {
+class SceneNode(var id: Int) : ChildOrder() {
     var generation: Int = 0
     var kind: Int = KIND_BOX
     var role: Int = 0
@@ -276,7 +276,7 @@ class SceneNode(var id: Int) {
         contentWidth = 0f; contentHeight = 0f
         scrollFlags = 0
         quietLo = Float.POSITIVE_INFINITY; quietHi = Float.NEGATIVE_INFINITY
-        inert = false; axValue = 0; lastApplyStamp = 0; children = EMPTY_INTS
+        inert = false; axValue = 0; lastApplyStamp = 0; children = if (PAINT_ORDER) resetOrder() else EMPTY_INTS
         text = ""; label = ""; testId = ""; imageUrl = ""; placeholder = ""
         fieldHints = null
         motion = null
@@ -301,7 +301,7 @@ class SceneState : PlacementOwner() {
     var revision: Long = 0L
     var generation: Int = 0
     var roots: IntArray = SceneNode.EMPTY_INTS
-    val nodes = HashMap<Int, SceneNode>(512)
+    val nodes: HashMap<Int, SceneNode> = SceneNodes(512)
     val imageNodesByUrl = HashMap<String, MutableSet<Int>>(128)
     val editableIds = HashSet<Int>(8)
     internal var autofocusRequests: ArrayList<Int>? = null
@@ -743,15 +743,15 @@ class SceneState : PlacementOwner() {
             var childrenChanged = isNew
             if ((mask and MASK_CHILDREN) != 0) {
                 val childCount = buf.int
-                check(childCount >= 0 && childCount <= buf.remaining() / 4) {
+                check(childCount >= 0 && childCount <= buf.remaining() / 4 || PAINT_ORDER && buf.hasBothOrders(childCount)) {
                     "invalid child count $childCount for node $id (remaining=${buf.remaining()})"
                 }
                 val newChildren = if (childCount == 0) {
                     SceneNode.EMPTY_INTS
                 } else {
-                    IntArray(childCount) { buf.int }
+                    IntArray(if (PAINT_ORDER) childCount and Int.MAX_VALUE else childCount) { buf.int }
                 }
-                childrenChanged = isNew || !oldChildren.contentEquals(newChildren)
+                childrenChanged = PAINT_ORDER && node.readOrder(buf, childCount) || isNew || !oldChildren.contentEquals(newChildren)
                 if (childrenChanged) {
                     node.children = newChildren
                 }
@@ -801,7 +801,7 @@ class SceneState : PlacementOwner() {
                         ((oldFlags xor node.flags) and (FLAG_COVERED or FLAG_DIALOG_ROOT or FLAG_AX_HIDDEN or FLAG_SCROLLS or INLINE_AX_FLAGS)) != 0 ||
                         opacityChanged ||
                         ((oldBg ushr 24) >= OPAQUE_ALPHA_THRESHOLD) != ((node.bgColor ushr 24) >= OPAQUE_ALPHA_THRESHOLD) ||
-                        (EXACT_NATIVE_VIEWS_ENABLED && (oldRTL != node.radiusTL || oldRTR != node.radiusTR || oldRBR != node.radiusBR || oldRBL != node.radiusBL)) ||
+                        ((EXACT_NATIVE_VIEWS_ENABLED || ROUNDED_CLIPS && node.clipEnabled) && (oldRTL != node.radiusTL || oldRTR != node.radiusTR || oldRBR != node.radiusBR || oldRBL != node.radiusBL)) ||
                         oldX != node.x ||
                         oldY != node.y ||
                         oldW != node.width ||
@@ -1406,7 +1406,7 @@ class SceneState : PlacementOwner() {
                 if (sb.isNotEmpty() && sb.length == paragraphStart) sb.append(' ')
                 sb.append(text)
             }
-            val children = part.children
+            val children = if (PAINT_ORDER) part.readingChildren else part.children
             for (i in children.lastIndex downTo 0) {
                 val child = nodes[children[i]] ?: continue
                 if (child.isCovered || child.isDialogRoot || child.kind == KIND_FIELD || child.isEditable) continue

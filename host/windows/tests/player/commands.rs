@@ -213,3 +213,146 @@ fn seeded_move_buttons_keep_the_song_and_undo_each_change_of_position() {
     app.dispatch(Input::Tick, show).unwrap();
     assert_eq!(app.host.title(), Some("Part 1 — Player"));
 }
+
+#[test]
+fn seeded_automation_volume_shares_keyboard_steps_without_invoking_a_button() {
+    let root = tempfile::tempdir().unwrap();
+    let queue = Playlist::open(&songs(root.path(), 2)).unwrap();
+    let mut app = Display::with_calls(plan().unwrap(), queue, (800, 600), 120, || {}).unwrap();
+    let show = |frame, _| Ok(frame);
+    let watch = app.targets().watch_buttons();
+    assert!(watch.sliders().is_empty());
+    app.dispatch(Input::Expose, show).unwrap();
+    let volume = || {
+        watch
+            .sliders()
+            .into_iter()
+            .find(|s| s.name == "Volume percent")
+            .unwrap()
+    };
+    let item = volume();
+    let id = item.id;
+    assert!(!item.bounds.is_empty() && item.enabled);
+    assert_eq!(
+        (item.range.min, item.range.max, item.range.value),
+        (0., 100., 100.)
+    );
+    assert_eq!(
+        (item.range.small_change, item.range.large_change),
+        (1., 10.)
+    );
+    assert!(!watch.current().iter().any(|b| b.id == id));
+    assert!(watch.invoke(id).is_none());
+    let play = watch
+        .current()
+        .iter()
+        .find(|b| b.name == "Play")
+        .unwrap()
+        .id;
+    assert!(watch.set_value(play, 10.).is_none());
+    for value in [f64::NAN, -0.1, 100.1, f64::INFINITY] {
+        assert!(watch.set_value(id, value).is_none());
+    }
+    let first = watch.set_value(id, 25.).unwrap();
+    assert!(!first.picker_acceptance()("selected"));
+    assert!(watch.set_value(id, 50.).is_none());
+    drop(first);
+    let focus = app.host.focus();
+    app.deliver(watch.set_value(id, 62.8).unwrap(), show)
+        .unwrap();
+    assert_eq!(app.host.focus(), focus);
+    assert_eq!(volume().range.value, 63.);
+    assert_eq!(app.host.text("percent").as_deref(), Some("63%"));
+    app.deliver(watch.focus(id).unwrap(), show).unwrap();
+    assert!(volume().focused);
+    app.dispatch(Input::Stroke("PageDown", Held::default(), false), show)
+        .unwrap();
+    assert_eq!(volume().range.value, 53.);
+    let r = volume().bounds;
+    let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
+    app.dispatch(Input::Down(x, y), show).unwrap();
+    assert!(app.host.pointer_pressed());
+    app.dispatch(Input::Drag(x - 20), show).unwrap();
+    assert_eq!(volume().range.value, 53.);
+    assert!(watch.set_value(id, 20.).is_none());
+    app.dispatch(Input::Cancel, show).unwrap();
+    assert_eq!(volume().range.value, 53.);
+    let stale = watch.set_value(id, 1.).unwrap();
+    let next = watch
+        .current()
+        .iter()
+        .find(|b| b.name == "Next")
+        .unwrap()
+        .id;
+    app.deliver(watch.invoke(next).unwrap(), show).unwrap();
+    assert_eq!(app.host.text("title").as_deref(), Some("Part 1"));
+    app.deliver(stale, show).unwrap();
+    assert_eq!(volume().id, id);
+    assert_eq!(volume().range.value, 53.);
+    let update = watch.set_value(id, 72.).unwrap();
+    assert!(app.deliver(update, |_, _| Err("refused".into())).is_err());
+    assert_eq!(volume().range.value, 53.);
+    app.dispatch(Input::Expose, show).unwrap();
+    assert_eq!(volume().range.value, 72.);
+}
+
+#[test]
+fn seeded_automation_seek_expires_across_equal_duration_tracks_and_return() {
+    let root = tempfile::tempdir().unwrap();
+    let queue = Playlist::open(&songs(root.path(), 2)).unwrap();
+    let mut app = Display::with_calls(plan().unwrap(), queue, (800, 600), 96, || {}).unwrap();
+    let show = |frame, _| Ok(frame);
+    let watch = app.targets().watch_buttons();
+    app.dispatch(Input::Expose, show).unwrap();
+    let timeline = || {
+        watch
+            .sliders()
+            .into_iter()
+            .find(|s| s.name == "Playback position in seconds")
+            .unwrap()
+    };
+    let first = timeline();
+    assert!(!first.enabled);
+    assert!(watch.focus(first.id).is_none());
+    assert!(watch.set_value(first.id, 1.).is_none());
+    let duration = |app: &mut Display<Playlist>| {
+        let song = app.host.companion().audio.values().next().unwrap().clone();
+        app.host
+            .audio_event(&song, AudioEvent::DurationChange(120.))
+            .unwrap();
+        app.dispatch(Input::Tick, show).unwrap();
+    };
+    duration(&mut app);
+    assert_eq!(first.id, timeline().id);
+    assert_eq!(timeline().range.max, 120.);
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.host.on_media_seek(move |_, s| tx.send(s).unwrap());
+    let old = watch.set_value(first.id, 35.).unwrap();
+    click(&mut app, "play-1");
+    duration(&mut app);
+    app.deliver(old, show).unwrap();
+    assert!(rx.try_recv().is_err());
+    assert!(watch.set_value(first.id, 30.).is_none());
+    let second = timeline();
+    assert_ne!(first.id, second.id);
+    click(&mut app, "play-0");
+    duration(&mut app);
+    assert_ne!(first.id, timeline().id);
+    assert!(watch.focus(second.id).is_none());
+    app.deliver(watch.set_value(timeline().id, 120.).unwrap(), show)
+        .unwrap();
+    assert_eq!(rx.try_recv().unwrap(), 119.);
+    assert_eq!(timeline().range.value, 119.);
+    assert!(rx.try_recv().is_err());
+
+    let playing = app.host.companion().audio.values().next().unwrap().clone();
+    let before = timeline().id;
+    click(&mut app, "repeat");
+    click(&mut app, "repeat");
+    app.host.audio_event(&playing, AudioEvent::Ended).unwrap();
+    app.dispatch(Input::Tick, show).unwrap();
+    duration(&mut app);
+    assert_ne!(timeline().id, before);
+    assert!(watch.set_value(before, 2.).is_none());
+    assert_eq!(timeline().range.value, 0.);
+}
