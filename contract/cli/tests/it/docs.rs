@@ -24,6 +24,7 @@ pub(crate) fn documents() -> Vec<PathBuf> {
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|ext| ext == "md"))
         .collect();
+    docs.push(site_page("contract-grammar.md"));
     docs.push(site_page("testing.md"));
     docs.push(site_page("platforms/ios.md"));
     docs.sort();

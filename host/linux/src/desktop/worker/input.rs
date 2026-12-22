@@ -241,7 +241,12 @@ impl Pickers {
     }
 }
 
-pub(super) fn intercept_press(surface: &Surface<'_>, t: Target, _host: &impl Backend) -> bool {
+pub(super) fn intercept_press(
+    surface: &Surface<'_>,
+    t: Target,
+    _host: &impl Backend,
+    open_web: &dyn Fn(String),
+) -> bool {
     let Some(meta) = surface.view.companion.nodes.get(&t.node) else {
         return false;
     };
@@ -266,7 +271,6 @@ pub(super) fn intercept_press(surface: &Surface<'_>, t: Target, _host: &impl Bac
     if _host.provider().regions().is_some() {
         return true;
     }
-    let url = url.to_owned();
-    glib::idle_add_once(move || entry::launch(&url, None));
+    open_web(url.to_owned());
     true
 }

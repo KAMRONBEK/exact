@@ -1162,6 +1162,9 @@ async fn session(
     let ticket = windows::Ticket::for_port(port.as_ref());
     let channels = worker::Channels {
         opening: None,
+        open_web: Box::new(|url| {
+            glib::idle_add_once(move || entry::launch(&url, None));
+        }),
         scale: window.scale_factor(),
         drain_on_close: options.drain_on_close,
         system,

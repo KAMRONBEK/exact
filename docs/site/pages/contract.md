@@ -2,7 +2,7 @@
 
 Contract is the language you write an Exact app's screens in. A `.contract` file declares the data an app shows, the state it keeps, the actions that change that state, and the view each host draws. The compiler checks the whole file before anything runs, and each host, such as the web, iOS or Android, draws the view with its own controls.
 
-This guide teaches the current syntax, Contract Slate v1, one topic at a time. Each chapter's examples compile with the compiler on `main`. [Your first component](#your-first-component) shows how to compile a file, and how to find which hosts run it.
+This guide teaches the current syntax, Contract Slate v1, one topic at a time. Each chapter's examples compile with the compiler on `main`. [Your first component](#your-first-component) shows how to compile a file, and how to find which hosts run it. To look up the exact grammar of a form, or every tag, event and host command, see the [Contract language reference](contract-grammar.md).
 
 - [Your first component](#your-first-component): a counter, and how to run it.
 - [Files, indentation and literals](#files-indentation-and-literals): blocks, comments, imports and literal values.
@@ -278,7 +278,7 @@ component App:
 
 ### match
 
-`match` chooses by the case of an enum or an option, or by the state of a resource. As a statement or a view node, each case is a block. As an expression, cases can be written in braces (`match s { case Small => "S", ... }`) or as an indented block (`match s:`).
+`match` chooses by the case of an enum or an option, or by the state of a resource. As a statement or a view node, each case is a block. As an expression, write its cases in braces (`match s { case Small => "S", ... }`). When a `fn` or one of its `if` branches ends in a `match` on an enum, you can also indent the cases under `match s:`.
 
 ```contract
 enum Size = Small | Medium | Large

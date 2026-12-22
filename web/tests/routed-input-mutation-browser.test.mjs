@@ -49,6 +49,58 @@ async function exerciseSource(source, builds, run) {
   }
 }
 
+test('the text event opening a release session reaches its reader once', async () => {
+  const source = `routes nav:
+  tab home "/"
+  tab second "/two"
+component App:
+  state draft = ""
+  state edits = 0
+  state saves = 0
+  action edit(s: string):
+    draft = s
+    edits = edits + 1
+  action save(s: string):
+    draft = s
+    saves = saves + 1
+  view:
+    column:
+      input value=draft input=edit aria-label="Live"
+      input value=draft change=save aria-label="Commit"
+      input value=draft input=edit change=save aria-label="Both"
+      text \`\${edits} \${saves}:\${draft}\` testId="result"
+${'      text `Row ${edits}`\n'.repeat(200)}`;
+  await exerciseSource(source, [[]], async (page, {edit}) => {
+    const fire = (name, type) => edit(name).evaluate((field, type) => {
+      Object.defineProperty(field, '_waking', {value:'other'});
+      field.value = 'Oslo';
+      field.dispatchEvent(new Event(type, {bubbles:true}));
+    }, type);
+    const result = () => page.getByTestId('result').textContent();
+    await page.goto('https://app.test/');
+    await fire('Live', 'input');
+    expect(await result()).toBe('1 0:Oslo');
+    await page.reload();
+    await fire('Commit', 'change');
+    expect(await result()).toBe('0 1:Oslo');
+    await page.reload();
+    await fire('Both', 'input');
+    expect(await result()).toBe('1 0:Oslo');
+    await fire('Both', 'change');
+    expect(await result()).toBe('1 1:Oslo');
+    await page.reload();
+    await edit('Live').evaluate(field => {
+      field.value = field.defaultValue;
+      field.dispatchEvent(new Event('input', {bubbles:true}));
+    });
+    expect(await result()).toBe('1 0:');
+    await page.reload();
+    await edit('Live').focus();
+    await fire('Live', 'input');
+    expect(await result()).toBe('1 0:Oslo');
+  });
+}, 45000);
+
 test('a first checkbox click reaches the reader once before or after the shared script loads', async () => {
   // Four routes share a script large enough to load with defer.
   const source = `routes nav:

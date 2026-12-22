@@ -3258,6 +3258,7 @@ grow = [
   [-24, "Share intrinsic size checks across flex paths and resolve measured leaves at their used width (3 fewer lines and 21 unused, LLP 1244 D2)."],  [180, "Ask a text's host for its natural size alone when no line reads its minimum, and defer the flex automatic minimum until a line shrinks (LLP 1186)."],
   [220, "Take the synchronous flex fast path for bounded and minimum-sized items, static-position and childless positioned boxes, and text that clips its overflow, and refuse up front what it would decline (LLP 1186.001)."],
   [92, "Record no observations below a root's first layout until it settles between turns, and find an unobserved box's accepted fragment through its observed ancestor (LLP 1186.006)."],
+  [158, "Take the cold grid fast path for min-content columns, hidden-overflow and min-height items and intrinsic questions, and reuse a grid item's natural height under a fixed min-height (LLP 1186.001)."],
 ]
 
 [[piece]]
@@ -4275,6 +4276,7 @@ grow = [
   [24, "Choose the direct Wayland presenter per window in builds with command support and verify that command windows stay on GTK (LLP 1231.000 D3)."],
   [327, "Transfer plain text without blocking Wayland input and refuse stale pastes after a field or selection change (LLP 1231.000 D3)."],
   [93, "Compose local accents and multi-key text in Wayland fields and cancel stale prefixes on editor changes (LLP 1231.000 D3)."],
+  [31, "Deliver validated web links through the active Linux window and expose the link role and action to assistive clients (LLP 1231.000 D1)."],
 ]
 
 [[piece]]

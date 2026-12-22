@@ -501,6 +501,24 @@ export const sections: NavSection[] = [
         },
       },
       {
+        route: 'contractGrammar',
+        path: '/docs/reference/contract-grammar',
+        source: 'site/pages/contract-grammar.md',
+        description: 'Look up the grammar of a Contract file, the rules for each form, and the tags, events and host commands that each host accepts.',
+        split: true,
+        sectionDescriptions: {
+          'lexical-rules': 'How a Contract file is read: indentation and line breaks, comments, names, reserved words, numbers with units, strings, templates and colours.',
+          declarations: 'The grammar of each top-level form: use, type, enum, fn, data, source, api, collection, style, keyframes, routes, app, assert and preview.',
+          'components-and-actions': 'The grammar of a component: props, events, slots, state, resources, mutations, tasks, sequences, tools and the statements of an action.',
+          views: 'The grammar of a view: elements with and without parentheses, component uses, conditions, keyed loops, cases and local style defaults.',
+          'expressions-and-types': 'Operator precedence, calls, match, options, record updates, list methods and every type, with the JavaScript forms Contract refuses.',
+          'semantic-restrictions': 'Rules the grammar does not show: names, reads and writes in an action, root-only members, web restrictions, and compile and evaluation limits.',
+          'built-in-tags': 'Every built-in tag with the hosts that accept it, the HTML names to replace, style parts and states, and the values of position-area.',
+          events: 'Every event with its element, the values its action receives, its record and the hosts that accept it, and the fields of each record.',
+          'host-commands': 'Every command an action can run, from focus and scrolling to dialogs, files, sharing and updates, with its arguments and hosts.',
+        },
+      },
+      {
         route: 'contractFunctions',
         path: '/docs/reference/contract-functions',
         source: '@main/contract/reference/docs/contract-grammar.md',
@@ -605,7 +623,7 @@ export const sections: NavSection[] = [
 export const searchSuggestions: { title: string; routes: string[] }[] = [
   { title: 'Get started', routes: ['startHere', 'startHereSite', 'migration'] },
   { title: 'Learn', routes: ['contractForHumans', 'packages', 'testing', 'platforms', 'data', 'interactions', 'forma', 'motion', 'modules'] },
-  { title: 'Reference', routes: ['commands', 'appManifest', 'contractFunctions', 'elements', 'controls', 'webBuild', 'diagnostics', 'compilerDiagnostics', 'security'] },
+  { title: 'Reference', routes: ['commands', 'appManifest', 'contractGrammar', 'contractFunctions', 'elements', 'controls', 'webBuild', 'diagnostics', 'compilerDiagnostics', 'security'] },
   { title: 'For AI agents', routes: ['agents', 'contractCard'] },
 ];
 

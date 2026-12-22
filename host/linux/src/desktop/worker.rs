@@ -754,6 +754,7 @@ fn project<const MOTION: bool>(
 }
 
 pub(super) struct Channels {
+    pub open_web: Box<dyn Fn(String) + Send>,
     pub opening: Option<exact_core_plan::lists::program::Handoff>,
     pub scale: i32,
     pub drain_on_close: bool,
@@ -784,6 +785,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     symbol_size: f32,
     origin: Instant,
     Channels {
+        open_web,
         opening,
         scale: _,
         drain_on_close,
@@ -1406,7 +1408,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     continue;
                 }
                 Action::Press(t) if matches!(shown(*t), Some(Kind::Button | Kind::Pressable)) => {
-                    if input::intercept_press(&surface, *t, host) {
+                    if input::intercept_press(&surface, *t, host, &open_web) {
                         continue;
                     }
                 }

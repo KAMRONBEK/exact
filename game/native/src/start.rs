@@ -5,7 +5,7 @@ use exact_game_asset::Shelf;
 use exact_game_core::{Game, Identity};
 use exact_game_durable::Store;
 use exact_game_render_core::Renderer;
-use exact_game_session::{NativeProducers, Origin, Session};
+use exact_game_session::{NativeProducers, Origin, Refusal, Session};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -189,10 +189,14 @@ impl<G: Game> Start<G> {
         (self.identity, self.seed, &self.producers)
     }
 
-    /// Whether the world starts from content it was supplied (its pictures'
-    /// facts), which a save it loads names by digest.
-    pub(crate) fn supplies(&self) -> bool {
-        self.pictures.is_some()
+    /// Both the store and `--save` keep a plain save. A game with pictures
+    /// needs the session's facts to resolve the digests in that save.
+    pub(crate) fn load_save(&self, session: &mut Session, save: &[u8]) -> Result<(), Refusal> {
+        if self.pictures.is_some() {
+            session.load(&session.with_content(save))
+        } else {
+            session.load(save)
+        }
     }
 
     pub(crate) fn consumer_setup(&self) -> Option<&AttachConsumer> {
@@ -250,7 +254,7 @@ impl<G: Game> Start<G> {
                 })?;
                 let mut settings = exact_game_session::PlayerSettings::decode(settings)?;
                 if !save.is_empty() {
-                    session.load(save)?;
+                    self.load_save(session, save)?;
                 }
                 // The next settings write commits the merged table.
                 let conflicts = defaults

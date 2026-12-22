@@ -269,6 +269,55 @@ fn seeded_keyboard_focus_clears_pinned_controls_without_pulling_pointer_focus() 
 }
 
 #[test]
+fn seeded_links_dispatch_only_current_web_activations_to_the_window() {
+    let plan = contract::compile(
+        r#"component Reader:
+  state chosen = false
+  action choose():
+    chosen = true
+  view:
+    column:
+      link testId="choose" href="https://example.invalid/blocked" press=choose():
+        text "Choose"
+      link testId="read" href=(chosen ? "https://example.invalid/current?p=1#top" : "https://example.invalid/old"):
+        text "Read"
+"#,
+    )
+    .unwrap();
+    let host = Host::boot(plan, "/", (), (), (320, 180)).unwrap();
+    let choose = target(&host, "choose");
+    let read = target(&host, "read");
+    let (send, opened) = mpsc::channel();
+    let actions = [
+        Action::Presented(1),
+        Action::Press(Target { visit: 0, ..read }),
+        Action::Press(choose),
+        Action::Presented(2),
+        Action::Press(read),
+        Action::End,
+    ];
+    worker_frames(Options::default(), actions, |mut channels| {
+        channels.open_web = Box::new(move |url| send.send(url).unwrap());
+        drive::<false, _>(
+            host,
+            Interactions::default(),
+            HashMap::new(),
+            api::Images::default(),
+            16.,
+            Instant::now(),
+            channels,
+            #[cfg(feature = "signed-live")]
+            None,
+        )
+    })
+    .unwrap();
+    assert_eq!(
+        opened.try_iter().collect::<Vec<_>>(),
+        ["https://example.invalid/current?p=1#top"]
+    );
+}
+
+#[test]
 fn seeded_worker_waits_to_open_services_and_propagates_refusal() {
     let plan = contract::compile("component App:\n  view:\n    text \"Welcome\"\n").unwrap();
     let (opened, calls) = mpsc::channel();

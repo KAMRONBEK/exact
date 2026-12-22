@@ -359,9 +359,10 @@ pub(crate) fn run_on_by<G: Game>(
         } else {
             &stored
         };
-        match options.start.supplies() && !seeded(Seed::LoadsBare) {
-            true => session.load(&session.with_content(bytes))?,
-            false => session.load(bytes)?,
+        if seeded(Seed::LoadsBare) {
+            session.load(bytes)?;
+        } else {
+            options.start.load_save(&mut session, bytes)?;
         }
     }
     let (size, scale) = (
