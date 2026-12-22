@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cargoEnv, Refusal } from '../line.mjs';
 import { prove } from '../tool.mjs';
-import { appended, placeOf, seedHeld, withPageContent } from '../place.mjs';
+import { appended, placeOf, seedHeld, stablePage, withPageContent } from '../place.mjs';
 import { scaffold } from '../new.mjs';
 import { copiedLock, ENGINE, scratch, scratched, scratchEngine } from './games.mjs';
 
@@ -39,6 +39,20 @@ test('a member builds in the engine\'s place, against the engine\'s records', ()
 });
 
 const pinned = line => dir => cargoEnv({ own: true, dir, line }, [], { CARGO_TARGET_DIR: '/elsewhere' });
+
+test('stable page probes inherit Cargo’s feature limit alongside the game’s compiler flags', () => {
+  const limit = '-Zallow-features=checksum-freshness,proc_macro_span';
+  const remap = '--remap-path-prefix=/a game=/game';
+  for (const [input, expected] of [
+    [{ CARGO_ENCODED_RUSTFLAGS: '' }, []],
+    [{ RUSTFLAGS: '--cfg local' }, ['--cfg', 'local']],
+    [{ CARGO_ENCODED_RUSTFLAGS: `${remap}\x1f--cfg=seed`, RUSTFLAGS: '--ignored' }, [remap, '--cfg=seed']],
+  ]) {
+    const { flags, env } = stablePage(input);
+    assert(flags.includes(limit));
+    assert.deepEqual(env.CARGO_ENCODED_RUSTFLAGS.split('\x1f'), [...expected, limit]);
+  }
+});
 
 test('a standalone page keys native examples and both Wasm builds by pin, keeping its records across moves', () => {
   const dir = join(root.dir, 'skiff'), line = 'a'.repeat(40), target = join(dir, 'target', line);

@@ -13,6 +13,17 @@ export function localName(root, file, paths = path) {
 
 export const pageHeaders = file => ({ 'Content-Type': file.type.split(';', 1)[0] });
 
+// Cargo limits the rustc calls it makes. Build scripts such as thiserror's
+// run their own probes with Cargo's encoded Rust flags.
+export function stablePage(env) {
+  const allow = '-Zallow-features=checksum-freshness,proc_macro_span';
+  const flags = env.CARGO_ENCODED_RUSTFLAGS ?? (env.RUSTFLAGS ?? env.CARGO_BUILD_RUSTFLAGS)?.split(' ').filter(Boolean).join('\x1f');
+  return {
+    flags: [allow, '-Zchecksum-freshness', '--config', 'build.fingerprint="content"'],
+    env: { ...env, RUSTC_BOOTSTRAP: '1', CARGO_ENCODED_RUSTFLAGS: [flags, allow].filter(Boolean).join('\x1f') },
+  };
+}
+
 /** The page reads its checker outputs after the checker has released the bake lock.
  * Keep them and the generated constants together until the build has consumed them. */
 export async function withPageContent(game, place, build) {
