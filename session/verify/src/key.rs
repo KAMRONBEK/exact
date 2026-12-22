@@ -154,8 +154,12 @@ impl Snapshot {
             }
             let is_image = images.is_some_and(|set| set.contains(&node));
             let authored_role = shown.row::<Authored>(node).and_then(|(r, _)| Role::of(r.role));
+            // HTML-AAM gives date and time inputs no role; each host exposes its own control.
+            let native = core::Kind::of(n.kind).filter(|&k| native_input(k));
             let role = if is_image && authored_role.is_none() {
                 "image".into()
+            } else if let Some(kind) = native.filter(|_| authored_role.is_none()) {
+                format!("{kind:?}").to_lowercase()
             } else {
                 shown
                     .role(node)
@@ -189,6 +193,11 @@ impl Snapshot {
         }
         Ok(surface)
     }
+}
+
+fn native_input(kind: core::Kind) -> bool {
+    use core::Kind::{Date, DateTimeLocal, Time};
+    matches!(kind, Date | Time | DateTimeLocal)
 }
 
 /// FNV-1a.

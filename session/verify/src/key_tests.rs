@@ -26,6 +26,34 @@ fn image_roles_names_and_boxes_come_from_the_scene() {
     assert!(surface.presses.iter().copied().eq(surface.controls.iter().map(|c| c.node)));
 }
 
+#[test]
+fn date_and_time_inputs_are_named_controls_of_their_own_kind() {
+    use crate::replay::{fresh, Dir};
+    let dir = Dir(fresh().unwrap());
+    let app = dir.0.join("app.contract");
+    let source = r#"component App
+  state day = ""
+  action pick(v: string)
+    day = v
+  view
+    column
+      input type="date" value=day change=pick aria-label="Birthday"
+      input type="time" value=day change=pick aria-label="Alarm"
+      input type="datetime-local" value=day change=pick aria-label="Meeting"
+"#;
+    std::fs::write(&app, source).unwrap();
+    let compiled = Compiled::new(&app).unwrap();
+    let mut engine = CoreEngine::compiled(&compiled, 1).unwrap();
+    engine.open("/").unwrap();
+    let shown = Schema::of(compiled.plan()).read(&mut engine).unwrap();
+    let surface = shown.project::<false>("/", &mut String::new(), vec![], |_| {}).unwrap();
+    let controls = surface.controls.iter().map(|c| (c.role.as_str(), c.name.as_str()));
+    assert_eq!(
+        controls.collect::<Vec<_>>(),
+        [("date", "Birthday"), ("time", "Alarm"), ("datetimelocal", "Meeting")]
+    );
+}
+
 fn scene_read_law<const REVISIT: bool>() -> Result<(), String> {
     use crate::replay::{fresh, Dir};
     use std::time::Instant;
