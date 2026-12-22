@@ -503,7 +503,14 @@ pub(crate) fn split_artwork(plan: &crate::plan::Plan) -> &'static str {
 pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), String> {
     let artwork = plan.facts.live_rows.borrow().has_artwork();
     if artwork && !plan.facts.tx_split {
-        let children = "else patch(node,row.children);";
+        // A focus or toggle guard has already renamed the child descent to patchRows.
+        let children = [
+            "else patch(node,row.children);",
+            "else patchRows(node,row.children);",
+        ]
+        .into_iter()
+        .find(|anchor| dom.contains(anchor))
+        .unwrap_or("else patch(node,row.children);");
         hook(
             dom,
             children,

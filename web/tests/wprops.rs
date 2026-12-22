@@ -388,6 +388,25 @@ fn wprops_live_symbol_rows_publish() {
         std::fs::write(out, html).unwrap();
     }
 }
+
+#[test]
+fn wprops_live_symbol_rows_publish_beside_a_blur_handler() {
+    let source = include_str!("../../apps/web-fixture/wprops/symbols-live.contract")
+        .replace(
+            "  action refresh:\n",
+            "  state note = \"\"\n  action left:\n    changed = false\n  action refresh:\n",
+        )
+        .replace(
+            "      button \"Refresh symbol\"",
+            "      input value=note blur=left aria-label=\"Note\"\n      button \"Refresh symbol\"",
+        );
+    assert!(source.contains("blur=left") && source.contains("action left"));
+    let (temp, result) = build(&source);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
+    assert_eq!(html.matches("else if(row.attrs['data-symbol'])").count(), 1);
+    assert!(html.contains("else patchRows(node,row.children);"));
+}
 #[test]
 #[ignore = "hourly: wprops symbol delivery compares inline and sprite"]
 fn wprops_symbol_delivery_compares_inline_and_sprite() {

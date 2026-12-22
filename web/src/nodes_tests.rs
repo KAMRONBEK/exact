@@ -636,6 +636,25 @@ fn seeded_symbol_hook_refuses_absent_and_duplicate_contents() {
 }
 
 #[test]
+fn symbol_hook_finds_the_guarded_child_descent() {
+    let plan = contract::compile(include_str!(
+        "../../apps/web-fixture/wprops/symbols-live.contract"
+    ))
+    .unwrap();
+    let plan = crate::plan::Plan::new(&plan);
+    plan.facts.live_rows.borrow_mut().artwork = true;
+    let mut guarded = crate::events::guard_patch(include_str!("resource.js")).unwrap();
+    assert!(!guarded.contains("else patch(node,row.children);"));
+    nodes::runtime(&plan, &mut guarded).unwrap();
+    assert_eq!(
+        guarded.matches("else if(row.attrs['data-symbol'])").count(),
+        1
+    );
+    assert!(guarded
+        .contains("node.innerHTML=row.attrs['data-symbol'];}else patchRows(node,row.children);"));
+}
+
+#[test]
 fn portable_symbol_rows_and_unknown_platform_names_have_named_outcomes() {
     let raw = exact_plan::Plan::default();
     let plan = crate::plan::Plan::new(&raw);
