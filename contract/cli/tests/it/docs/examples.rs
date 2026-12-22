@@ -209,7 +209,7 @@ pub(crate) fn assemble(parts: &[(&str, &str)]) -> (String, Vec<(usize, String)>)
                 Some(filled) => app = filled,
                 None => wrong.push((
                     i,
-                    format!("no `if e.name == \"{name}\"` placeholder in the app blocks"),
+                    format!("no `if e.name == \"{name}\":` placeholder in the app blocks"),
                 )),
             }
         }
@@ -222,10 +222,10 @@ pub(crate) fn assemble(parts: &[(&str, &str)]) -> (String, Vec<(usize, String)>)
 }
 
 /// The app with the route's block in place of the lines under
-/// `if e.name == "<name>"` (the placeholder screen and its comment).
+/// `if e.name == "<name>":` (the placeholder screen and its comment).
 fn fill_route(app: &str, name: &str, route: &str) -> Option<String> {
     let lines: Vec<&str> = app.lines().collect();
-    let head = format!("if e.name == \"{name}\"");
+    let head = format!("if e.name == \"{name}\":");
     let at = lines.iter().position(|l| l.trim() == head)?;
     let depth = lines[at].len() - lines[at].trim_start().len();
     let mut end = at + 1;

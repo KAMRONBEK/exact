@@ -1177,6 +1177,9 @@ fn build_at(
         sources.swift(hooks.scroll_touch, "swift/ScrollTouch");
         sources.swift(hooks.scroll_touch && hooks.button, "swift/ScrollButton");
         sources.swift(appearance, "swift/Style");
+        hooks.group_opacity = is_resident || selection::group_opacity(&plan);
+        sources.swift(hooks.group_opacity, "swift/GroupOpacity");
+        sources.swift(hooks.group_opacity && hooks.motion, "motion/GroupedMotion");
         sources.swift(hooks.heading, "swift/Heading");
         hooks.accessibility_acceptance =
             hooks.accessibility && development && (accessibility_fixture || is_resident && !canvas);

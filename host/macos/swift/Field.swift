@@ -909,7 +909,7 @@ extension MacTextDraft {
 
   private func commitDraft(_ value: String, to host: SessionView, id: UInt32) -> Bool {
     let previous = lastAuthoredValue
-    guard !macSameUTF8(value, previous) else { return true }
+    guard host.readsField(id), !macSameUTF8(value, previous) else { return true }
     lastAuthoredValue = value
     if host.deliverFieldText(nodeId: id, value: value) { return true }
     lastAuthoredValue = previous
@@ -952,6 +952,12 @@ extension SessionView {
       flushPendingFocusOut()
     }
     deliverMacNodeFocus(nodeId, focused: focused)
+  }
+
+  // An edit no handler reads stays a native draft. Recording it as authored would let the
+  // next style refresh write the scene's unchanged value over it.
+  func readsField(_ id: UInt32) -> Bool {
+    snapshot?.node(id).map { macFieldHasReader($0.flags) } ?? true
   }
 
   @discardableResult

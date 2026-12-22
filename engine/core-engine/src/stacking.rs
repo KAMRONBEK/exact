@@ -98,12 +98,9 @@ impl Inputs {
             .map(|z| z.clamp(-Z_MAX, Z_MAX));
         let authored = z.is_some()
             || layout.is_some_and(|l| l.sticky())
-            || paint
-                .as_ref()
-                .and_then(|p| p.opacity)
-                .is_some_and(|v| v < 1.)
             || paint.as_ref().is_some_and(|p| {
-                p.translate.is_some()
+                p.opacity.is_some_and(|v| v < 1.)
+                    || p.translate.is_some()
                     || p.scale.is_some()
                     || matches!(p.rotation, Some(Rotation::Axis(..)))
             });
@@ -119,12 +116,12 @@ impl Inputs {
             || has_material
             || kind == Some(NodeType::Canvas)
             || kind == Some(NodeType::Image) && (tint || symbol);
-        let outside = kind.is_some_and(|k| k.is_metadata() || k.is_svg_element())
-            || row
-                .properties
-                .string(StringProperty::SemanticTag)
-                .is_some_and(|s| s == "dialog")
-            || carried.is_some_and(|c| c.get(exact_schema::PropId::Popover as u16).is_some());
+        // Closing a popover leaves it outside sibling order until its binding becomes none.
+        let outside = exact_schema::outside_paint_order!(
+            kind,
+            row.properties.string(StringProperty::SemanticTag),
+            carried.is_some_and(|c| c.get(exact_schema::PropId::Popover as u16).is_some()),
+        );
         let own = if outside {
             Own {
                 outside: true,

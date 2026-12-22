@@ -175,7 +175,8 @@ final class MotionHost: NSObject {
           let base = baseTransform(for: id, on: session)
           withoutMotionActions {
             session.views[id]?.layer.transform = base
-            paintLayerFor(id, on: session)?.transform = base
+            independentLayer(paintLayerFor(id, on: session), beside: session.views[id])?.transform =
+              base
             syncBoxShadowTransformHook(session, id, base)
           }
         }
@@ -249,6 +250,7 @@ final class MotionHost: NSObject {
     guard let parentLayer = view?.layer.superlayer ?? paintLayer?.superlayer else { return }
     let sourceLayer = view?.layer ?? paintLayer!
     let styleLayer = paintLayer ?? sourceLayer
+    let backing = independentLayer(paintLayer, beside: view)
 
     guard
       state.exitSpecs.contains(where: { spec in
@@ -301,11 +303,11 @@ final class MotionHost: NSObject {
       let image = UIGraphicsImageRenderer(size: bounds.size, format: format).image { ctx in
         if let view, liveOpacity == 1, savedViewOp == 1, !exitHasBg,
           drawExitShadows(
-            view, over: paintLayer, from: presented, bounds: bounds, in: ctx.cgContext)
+            view, over: backing, from: presented, bounds: bounds, in: ctx.cgContext)
         {
           return
         }
-        paintLayer?.render(in: ctx.cgContext)
+        backing?.render(in: ctx.cgContext)
         view?.layer.render(in: ctx.cgContext)
       }
       ghost.contents = image.cgImage
@@ -521,7 +523,7 @@ final class MotionHost: NSObject {
         || control.layer.animation(forKey: "exact.press.opacity") != nil
     {
       inheritPressRelease(
-        from: control.layer, to: paintLayerFor(id, on: session),
+        from: control.layer, to: independentLayer(paintLayerFor(id, on: session), beside: control),
         shadows: outerShadowLayers(session, id)
       )
     }
@@ -574,6 +576,7 @@ final class MotionHost: NSObject {
     guard let view = session.views[id] else { return }
     flushElapsedEnterSpecs(for: id, on: session, reapplyPress: false)
     let paintLayer = paintLayerFor(id, on: session)
+    let independent = independentLayer(paintLayer, beside: view)
     let animate = animated && !isReduceMotionEnabled
     func update(_ layer: CALayer, _ path: String, _ key: String, from: Any, to: Any) {
       guard animate else { return layer.removeAnimation(forKey: key) }
@@ -605,7 +608,7 @@ final class MotionHost: NSObject {
           update(layer, "opacity", "exact.press.opacity", from: old, to: Float(targetAlpha))
         }
         dim(view.layer)
-        if let paintLayer { dim(paintLayer) }
+        if let independent { dim(independent) }
       }
 
       if row.flags & MotionPressFlag.hasScale != 0 {
@@ -616,7 +619,7 @@ final class MotionHost: NSObject {
           for: committed ?? MotionPose(), restTransform: restTransform, press: pressed ? row : nil)
         let start = view.layer.presentation()?.transform ?? view.layer.transform
         view.layer.transform = target
-        paintLayer?.transform = target
+        independent?.transform = target
         syncBoxShadowTransformHook(session, id, target)
         let fromVal = NSValue(caTransform3D: start)
         let toVal = NSValue(caTransform3D: target)
@@ -624,7 +627,7 @@ final class MotionHost: NSObject {
           update(layer, "transform", "exact.press.transform", from: fromVal, to: toVal)
         }
         scale(view.layer)
-        if let paintLayer { scale(paintLayer) }
+        if let independent { scale(independent) }
         for layer in outerShadowLayers(session, id) { scale(layer) }
       }
 
@@ -939,7 +942,7 @@ final class MotionHost: NSObject {
     func targetLayers() -> [CALayer] {
       var layers: [CALayer] = []
       if let view { layers.append(view.layer) }
-      if let paintLayer { layers.append(paintLayer) }
+      if let paint = independentLayer(paintLayer, beside: view) { layers.append(paint) }
       return layers
     }
 

@@ -337,6 +337,11 @@ EXACT_AAPT2="$build_tools/aapt2" EXACT_ANDROID_JAR="$android_jar" EXACT_ANDROID_
     stage-native-views "$stage/assets/app.plan" "$app_dir" "$nv_stage/src" > "$stage/providers.meta"
 has_inputs=$(sed -n 's/^single_line_inputs=//p' "$stage/providers.meta")
 : "${has_inputs:?Update exact-android-tool to report single-line inputs}"
+child_order=$(sed -n 's/^child_order=//p' "$stage/providers.meta")
+case "$child_order" in
+    0|1) ;;
+    *) echo "Update exact-android-tool to report child order." >&2; exit 1 ;;
+esac
 api_level=$(sed -n 's/^min_sdk=//p' "$stage/providers.meta")
 : "${api_level:?Update exact-android-tool to report the app minimum API}"
 clang="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/aarch64-linux-android${api_level}-clang"
@@ -469,6 +474,9 @@ if [ "$has_colour_roles" = "1" ]; then
     rustflags="--cfg exact_dynamic_colours $rustflags"
 else
     rustflags="--cfg exact_no_scene_colours $rustflags"
+fi
+if [ "$child_order" = 1 ]; then
+    rustflags="--cfg exact_android_child_order $rustflags"
 fi
 if [ "$has_placement" = "1" ]; then
     rustflags="--cfg exact_android_placement $rustflags"
@@ -811,6 +819,9 @@ for f in "$host_dir"/*.kt; do
     fi
     if [ "$base" = FieldCommandsStub.kt ] && [ "$has_field_commands" = 1 ]; then
         f="$root/android/hybrid/app/src/main/java/exact/android/fields/FieldCommands.kt"
+    fi
+    if [ "$base" = ChildOrderStub.kt ] && [ "$child_order" = 1 ]; then
+        f="$root/android/hybrid/app/src/main/java/exact/android/order/ChildOrder.kt"
     fi
     if [ "$base" = SceneOverflowStub.kt ] && [ "$has_native_views$has_scene_overflow" != "00" ]; then
         f="$root/android/hybrid/app/src/main/java/exact/android/scroll/SceneOverflow.kt"
@@ -1195,45 +1206,30 @@ compile_host() {
         "$stage/classes/exact/android/InlineControlsStubKt.class"
     rm -f "$stage/classes/exact/android/OpenUrlStubKt.class"
     rm -f "$stage/classes/exact/android/ExactGradientsStubKt.class"
-    if [ "$has_date_picker" = 0 ]; then
-        rm -f "$stage/classes/exact/android/ExactPickerHostStubKt.class"
-    fi
-    if [ "$has_field_commands" = 0 ]; then
-        rm -f "$stage/classes/exact/android/FieldCommandsStubKt.class"
-    fi
     if [ "$has_field_commands$has_list_reveals" = "00" ]; then
         rm -f "$stage/classes/exact/android/SceneCommandsKt.class"
     fi
     rm -f "$stage/classes/exact/android/SceneOverflowStubKt.class" "$stage/classes/exact/android/TextBoxStubKt.class"
     rm -f "$stage/classes/exact/android/TextDecorationStubKt.class" "$stage/classes/exact/android/TextDecorationKt.class"
-    if [ "$has_list_reveals" = 0 ]; then
-        rm -f "$stage/classes/exact/android/ListRevealsStubKt.class"
-    fi
     if [ "$has_placement" = 0 ]; then
         rm -f "$stage/classes/exact/android/PlacementStubKt.class" \
             "$stage/classes/exact/android/PlacementStub.class" \
             "$stage/classes/exact/android/PlacementNative.class"
-    fi
-    if [ "$has_local_calls" = 0 ]; then
-        rm -f "$stage/classes/exact/android/ExactLocalCallsStubKt.class"
-    fi
-    if [ "$has_wall_clock" != "1" ]; then
-        rm -f "$stage/classes/exact/android/ExactWallClockStubKt.class"
-    fi
-    if [ "$has_page" != "1" ]; then
-        rm -f "$stage/classes/exact/android/ExactPageStubKt.class"
     fi
     if [ "$has_native_views" = "0" ]; then
         # All stub helpers in ExactNativeViewHostStub.kt are inline; remove the unreferenced
         # facade class so D8 fallback builds also ship zero native-view or stub classes (P9).
         rm -f "$stage/classes/exact/android/ExactNativeViewHostStubKt.class"
     fi
-    if [ "$has_inputs" = 0 ]; then
-        rm -f "$stage/classes/exact/android/InputEditTextStubKt.class"
-    fi
-    if [ "$has_field_sizing" = "0" ]; then
-        rm -f "$stage/classes/exact/android/GrowingFieldStubKt.class"
-    fi
+    rm -f "$stage/classes/exact/android/ExactPickerHostStubKt.class" \
+        "$stage/classes/exact/android/FieldCommandsStubKt.class" \
+        "$stage/classes/exact/android/ListRevealsStubKt.class" \
+        "$stage/classes/exact/android/ExactLocalCallsStubKt.class" \
+        "$stage/classes/exact/android/ExactWallClockStubKt.class" \
+        "$stage/classes/exact/android/ExactPageStubKt.class" \
+        "$stage/classes/exact/android/ChildOrderStubKt.class" \
+        "$stage/classes/exact/android/InputEditTextStubKt.class" \
+        "$stage/classes/exact/android/GrowingFieldStubKt.class"
     (cd "$stage/classes" && zip -q -r "$stage/app-classes.jar" .)
 }
 

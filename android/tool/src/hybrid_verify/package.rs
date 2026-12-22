@@ -57,7 +57,8 @@ pub(crate) fn package(
         let apk = io(fs::read(dir.join("aligned.apk")), "read aligned APK")?;
         let archive = hybrid_directory(Cursor::new(&apk))?;
         let entries = archive.entries(&apk, None, INVALID_ZIP);
-        crate::windows_host::check_host_api(entries, expected.min_sdk, from_host_jars)?;
+        let exports = sdk.dynamic_exports(&dir.join("payload").join(HYBRID_LIB), "read exports")?;
+        crate::windows_host::check_host_api(entries, &exports, expected.min_sdk, from_host_jars)?;
     }
     let key = dir.join("development.p12");
     development_key(sdk, &key, "365")?;
@@ -238,7 +239,7 @@ fn compile_only_classes(src: &Path) -> impl Iterator<Item = &'static str> {
         InlineControlsStubKt RoundedClipsStubKt VirtualHitTestStubKt
         SettingsStubKt ScrollSnapStubKt PopoverStubKt TextBoxStubKt TextDecorationStubKt TextDecorationKt
         orientation/ScreenActivityStubKt power/WakeActivityStubKt OpenUrlStubKt ExactGradientsStubKt
-        ExactPickerHostStubKt FieldCommandsStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
+        ExactPickerHostStubKt FieldCommandsStubKt ChildOrderStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
         ExactLocalCallsStubKt ExactWallClockStubKt ExactPageStubKt ExactNativeViewHostStubKt GrowingFieldStubKt InputEditTextStubKt"
         .split_whitespace()
         .chain(placement.then_some("PlacementStub"))

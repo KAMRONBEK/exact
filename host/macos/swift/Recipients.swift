@@ -183,7 +183,7 @@ final class SceneRecipientField: NSTokenField, NSTokenFieldDelegate, MacDraftEdi
   func commitDraft(to host: SessionView, id: UInt32) -> Bool {
     guard id == nodeId, host.views[nodeId] === self else { return false }
     let value = entries.flatMap(split).joined(separator: ", ")
-    guard !macSameUTF8(value, published) else { return true }
+    guard host.readsField(id), !macSameUTF8(value, published) else { return true }
     let previous = published
     let wasAwaitingEcho = awaitingEcho
     published = value

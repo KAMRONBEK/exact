@@ -228,12 +228,12 @@ extension MotionHost: AppleKeyframeTracks {
     if oldPose.opacity != nil && newPose.opacity == nil {
       let restAlpha = restingAlpha(for: id, on: session)
       view?.alpha = restAlpha
-      paintLayer?.opacity = Float(restAlpha)
+      independentLayer(paintLayer, beside: view)?.opacity = Float(restAlpha)
     }
     if oldPose.hasTransform && !newPose.hasTransform {
       let base = baseTransform(for: id, on: session)
       view?.layer.transform = base
-      paintLayer?.transform = base
+      independentLayer(paintLayer, beside: view)?.transform = base
       syncBoxShadowTransformHook(session, id, base)
     }
     if oldPose.background != nil && newPose.background == nil,
@@ -253,12 +253,12 @@ extension MotionHost: AppleKeyframeTracks {
     if let op = pose.opacity {
       let clamped = min(max(CGFloat(op), 0), 1)
       view?.alpha = clamped
-      paintLayer?.opacity = Float(clamped)
+      independentLayer(paintLayer, beside: view)?.opacity = Float(clamped)
     }
     if pose.hasTransform {
       let t = makeTransform(for: pose, restTransform: restTransform)
       view?.layer.transform = t
-      paintLayer?.transform = t
+      independentLayer(paintLayer, beside: view)?.transform = t
       syncBoxShadowTransformHook(session, id, t)
     }
     if let bg = pose.background, let bgLayer = paintLayer ?? view?.layer {
@@ -274,7 +274,7 @@ extension MotionHost: AppleKeyframeTracks {
       for: pose, restTransform: restingTransform(for: id, size: size, on: session))
     withoutMotionActions {
       view?.layer.transform = t
-      paintLayer?.transform = t
+      independentLayer(paintLayer, beside: view)?.transform = t
       syncBoxShadowTransformHook(session, id, t)
     }
   }
@@ -709,4 +709,8 @@ extension MotionHost: AppleKeyframeTracks {
     guard let p: ExactScenePaint = session.snapshot?.row(id, .paint) else { return nil }
     return resolvePackedColor(p.background_light, p.background_dark, for: view, on: session).cgColor
   }
+}
+
+@_transparent func independentLayer(_ paint: CALayer?, beside _: (some UIView)?) -> CALayer? {
+  paint
 }

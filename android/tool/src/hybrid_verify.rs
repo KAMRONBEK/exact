@@ -801,6 +801,7 @@ pub(crate) fn verify_hybrid_with(
 
     // Fail-closed app.plan / app.ibc / IbexNative DEX & ELF P9 parity.
     let android_exports_raw = tools.exported(HYBRID_LIB, android_lib)?;
+    crate::plan::check_child_order(&dex_classes, &android_exports_raw)?;
     let android_exports: HashSet<_> = verify::export_names(&android_exports_raw).collect();
     if let Some(vb) = vectors_bytes {
         validate_vectors_bin(vb)?;

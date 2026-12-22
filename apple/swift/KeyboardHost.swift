@@ -320,7 +320,8 @@ final class KeyboardHost: NSObject {
     {
       pendingWindow = window
     }
-    if minY != laidOutMinY {
+    let resized = minY != laidOutMinY
+    if resized {
       root.setNeedsLayout()
       guard root.window != nil else { return }
       // A zero-duration dismissal would add the unfinished motion to the restored frame.
@@ -350,7 +351,7 @@ final class KeyboardHost: NSObject {
         root.layoutIfNeeded()
       }
     }
-    if moved { keyboardGuideMoved(controller) }
+    if moved || resized { keyboardGuideMoved(controller) }
     #if FIELD && SCROLL
       if moved, minY == nil, !rect.isEmpty, let window = root.window {
         revealActive(in: window)
@@ -468,32 +469,35 @@ final class KeyboardHost: NSObject {
     guard let window = view.window, let screen = window.rootViewController as? ScreenController,
       let root = screen.viewIfLoaded, let host = attached(to: screen)
     else { return nil }
-    let docked = dockedKeyboardFrame(in: root)
-    let local: CGRect
-    if host.observedFrame == .zero { return (1, .zero) }
+    var local: CGRect
+    let docked: Bool
     if let reported = host.observedFrame {
-      // The guide can move while notifications still report a line at the bottom.
-      let live = root.keyboardLayoutGuide.layoutFrame
-      if docked == nil, !live.isEmpty, live.width < root.bounds.width,
-        live.minY < root.safeAreaLayoutGuide.layoutFrame.maxY
-      {
-        local = live
-      } else {
-        let frame = host.undockedFrame ?? reported
-        guard !frame.isEmpty else { return (1, .zero) }
-        local = root.convert(frame, from: window.screen.coordinateSpace)
+      guard reported != .zero else { return (1, .zero) }
+      (local, docked) = host.resolve(reported, in: root)
+      if !docked {
+        // The guide can move while notifications still report a line at the bottom.
+        let live = root.keyboardLayoutGuide.layoutFrame
+        if !live.isEmpty, live.width < root.bounds.width,
+          live.minY < root.safeAreaLayoutGuide.layoutFrame.maxY
+        {
+          local = live
+        } else if let floating = host.undockedFrame {
+          local = root.convert(floating, from: window.screen.coordinateSpace)
+        }
       }
-    } else if let docked {
-      local = docked
+    } else if let frame = dockedKeyboardFrame(in: root) {
+      docked = true
+      local = frame
     } else {
+      docked = false
       let guide = root.keyboardLayoutGuide.layoutFrame
       guard guide.minY < root.safeAreaLayoutGuide.layoutFrame.maxY else { return (1, .zero) }
       local = guide
     }
-    guard !local.isEmpty, local.intersects(root.bounds) else { return (1, .zero) }
+    guard !local.intersection(root.bounds).isEmpty else { return (1, .zero) }
     let rect = view.convert(local, from: root).offsetBy(
       dx: -view.bounds.minX, dy: -view.bounds.minY)
-    return (docked == nil ? 3 : 2, rect)
+    return (docked ? 2 : 3, rect)
   }
 
   private static func observer(for host: UIView) -> KeyboardHost? {
@@ -511,19 +515,40 @@ final class KeyboardHost: NSObject {
     guard let source = observer(for: host), let screenRect = source.observedFrame,
       let root = source.controller?.viewIfLoaded
     else { return nil }
-    guard !screenRect.isEmpty else { return .zero }
+    let sample = source.resolve(screenRect, in: root)
+    guard sample.docked else { return .zero }
+    let frame = root === host ? sample.frame : host.convert(sample.frame, from: root)
+    let overlap = host.bounds.intersection(frame)
+    return overlap.isEmpty ? .zero : overlap
+  }
+
+  private func resolve(_ screenRect: CGRect, in root: UIView) -> (frame: CGRect, docked: Bool) {
+    guard !screenRect.isEmpty else { return (.zero, false) }
     let local =
       root.window.map { root.convert(screenRect, from: $0.screen.coordinateSpace) }
       ?? root.convert(screenRect, from: nil)
     // A floating keyboard can span a child without docking in the window.
-    let safe = root.bounds.inset(by: root.safeAreaInsets)
+    let bounds = root.bounds
+    let safe = bounds.inset(by: root.safeAreaInsets)
     guard (local.origin.x + local.origin.y + local.size.width + local.size.height).isFinite,
       local.minX <= safe.minX + 1, local.maxX >= safe.maxX - 1,
-      local.maxY >= root.bounds.maxY - 1
-    else { return .zero }
-    let frame = root === host ? local : host.convert(local, from: root)
-    let overlap = host.bounds.intersection(frame)
-    return overlap.isNull || overlap.isEmpty ? .zero : overlap
+      local.minY < bounds.maxY, local.maxY >= bounds.maxY - 1
+    else { return (local, false) }
+
+    // During a back swipe the docked guide can travel sideways with the
+    // outgoing page. Its height still follows the returning editor.
+    guard local.minX <= bounds.minX + 0.5, local.maxX >= bounds.maxX - 0.5
+    else { return (local, true) }
+    let guide = root.keyboardLayoutGuide.layoutFrame
+    guard guide.minX >= bounds.maxX || guide.maxX <= bounds.minX, guide.maxY.isFinite,
+      guide.width >= bounds.width - 1, guide.maxY >= bounds.maxY - 1,
+      guide.minY < safe.maxY - 0.5, guide.minY >= bounds.minY
+    else { return (local, true) }
+    guard let window = root.window, window.isKeyWindow, !window.isHidden,
+      let input = activeEditor(in: window), input is UITextField || input is UITextView,
+      controller?.sessions.contains(where: { Self.owns(input, in: $0) }) == true
+    else { return (.zero, false) }
+    return (CGRect(x: bounds.minX, y: guide.minY, width: bounds.width, height: guide.height), true)
   }
 }
 

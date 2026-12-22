@@ -130,41 +130,6 @@ extension UISearchTextField: TextInputView {
   var textInputHost: SessionView? { searchFieldOwner(self) }
   var textInputIsEnabled: Bool { true }
 }
-final class SearchEditor: UISearchTextField {
-  var editingNow = true
-  var marked: UITextRange?
-  override var markedTextRange: UITextRange? { marked }
-  var attempts = 0
-  override var isFirstResponder: Bool { editingNow }
-  override func becomeFirstResponder() -> Bool {
-    attempts += 1
-    editingNow = true
-    return true
-  }
-  var dismissed = false
-  override func endEditing(_ force: Bool) -> Bool {
-    dismissed = true
-    return true
-  }
-}
-final class EditorContainer: UIView {
-  override var isFirstResponder: Bool { subviews.first?.isFirstResponder == true }
-}
-final class CommandField: UITextField, TextInputView {
-  weak var textInputHost: SessionView?
-  var mockEditing = false
-  override var isFirstResponder: Bool { mockEditing }
-  override func endEditing(_ force: Bool) -> Bool {
-    textInputHost?.calls.append(force ? "forced" : "editor blur")
-    return true
-  }
-  var textInputIsEnabled: Bool { isEnabled }
-  override var canBecomeFirstResponder: Bool { true }
-  override func becomeFirstResponder() -> Bool {
-    textInputHost?.calls.append("focus")
-    return true
-  }
-}
 typealias Receive = @convention(c) (UnsafeMutableRawPointer?, UInt32, UInt32) -> Void
 func takeFieldCommands(_ owner: UnsafeMutableRawPointer, _ buffer: UnsafeMutableRawPointer, _ receive: Receive) -> UInt32 {
   receive(buffer, 2, 7)
@@ -1079,6 +1044,24 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         "first-open keyboardWillChangeFrameNotification must shrink",
     );
     for (name, from, to, failure) in [
+        (
+            "swipe_stale_top",
+            "y: guide.minY, width: bounds.width",
+            "y: local.minY, width: bounds.width",
+            "back swipe handoff: content ends",
+        ),
+        (
+            "swipe_lost_report",
+            "if moved || resized { keyboardGuideMoved(controller) }",
+            "if moved { keyboardGuideMoved(controller) }",
+            "handoff missed the local guide change",
+        ),
+        (
+            "swipe_foreign_editor",
+            "controller?.sessions.contains(where: { Self.owns(input, in: $0) }) == true",
+            "true",
+            "a foreign editor claimed the sideways guide",
+        ),
         (
             "keyboard_late",
             "view.publishPendingViewport(forKeyboard: true)",

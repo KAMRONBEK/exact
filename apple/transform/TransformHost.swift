@@ -57,7 +57,7 @@ final class TransformHost {
       view.layer.transform = matrix
     }
     #if APPEARANCE
-      if !session.layers.isEmpty, let paintLayer = session.layers[id] {
+      if !session.layers.isEmpty, let paintLayer = session.independentPaint(id) {
         paintLayer.transform = matrix
       }
     #endif
@@ -94,7 +94,7 @@ final class TransformHost {
       }
       view?.layer.transform = matrix
       #if APPEARANCE
-        if hasPaintLayers { session.layers[id]?.transform = matrix }
+        if hasPaintLayers, !groupedPaint(session, id) { session.layers[id]?.transform = matrix }
       #endif
       syncBoxShadowTransformHook(session, id, matrix)
     }
@@ -396,6 +396,11 @@ private final class PresentationPolicy {
       if row.continuous != 0 { layer.cornerCurve = .continuous }
       guard row.transitions != 0 else { continue }
       let id = ObjectIdentifier(layer)
+      if inheritsPose(host, layer, layers) {
+        // Rejoining the parent must not restart a curve from stale sibling values.
+        previous[id] = previous[ObjectIdentifier(layers[0])]
+        continue
+      }
       var values = previous[id] ?? [:]
       let now = layer.convertTime(CACurrentMediaTime(), from: nil)
       func update(
@@ -404,7 +409,7 @@ private final class PresentationPolicy {
         let old = values.updateValue(value, forKey: key)
         let name = "exact." + key
         // Only the face owns the fade, including its starting point on reversal.
-        let mirrors = key == "opacity" && layer === layers.last ? fadingShadows : []
+        let mirrors = key == "opacity" && layer === fadeOwner(layers) ? fadingShadows : []
         func cancel() {
           layer.removeAnimation(forKey: name)
           for shadow in mirrors { shadow.removeAnimation(forKey: name) }
@@ -473,3 +478,10 @@ private func cancelFoldAnimations<T: UIView>(_: T, _: CALayer, verticalOnly: Boo
 @MainActor func detachBackgroundPaint(_ host: SessionView, _ id: UInt32) {
   TransformHost.attached(to: host)?.detachPaint(id)
 }
+
+@inline(__always) private func inheritsPose(_: some UIView, _: CALayer, _: [CALayer]) -> Bool {
+  false
+}
+@_transparent private func fadeOwner(_ layers: some BidirectionalCollection<CALayer>)
+  -> CALayer?
+{ layers.last }

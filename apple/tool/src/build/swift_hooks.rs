@@ -218,6 +218,10 @@ impl SwiftHooks {
         self.menu_interactions |= dynamic_core;
     }
 
+    pub(super) fn paint_layer(&self) -> &'static str {
+        swift(self.group_opacity, "independentPaint(id)", "layers[id]")
+    }
+
     pub(super) fn live_routes(&self) -> bool {
         self.window_host && self.owner.reloadable
     }
@@ -324,6 +328,7 @@ pub(super) fn layout_pan(plan: &exact_plan::Plan, reloadable: bool) -> Option<La
 #[derive(Default)]
 pub(super) struct SwiftHooks {
     pub appearance: bool,
+    pub group_opacity: bool,
     pub heading: bool,
     pub text_styles: bool,
     pub typography: bool,
@@ -675,7 +680,7 @@ impl SwiftHooks {
             gesture_hooks::emit_face(out, self.transform);
             out.push_str("  @MainActor func syncReorderScene() { GestureSessionHost.forHost(self).syncReorder(in: self) }\n");
             methods! { out, "@inline(__always) ";
-                self.appearance, "reorderPaintLayer(_ id: UInt32) -> CALayer?" => "layers[id]", "nil";
+                self.appearance, "reorderPaintLayer(_ id: UInt32) -> CALayer?" => self.paint_layer(), "nil";
             }
             swift_sources! { out;
                 self.row_recycle => ["  @MainActor func reorderEnqueueScroll(_ scroll: UIScrollView, interactive: Bool) { enqueueReorderAutoScroll(scroll, interactive: interactive) }\n"]

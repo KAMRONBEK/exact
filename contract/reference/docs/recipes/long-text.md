@@ -1,10 +1,14 @@
+<!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
+
 # Recipe: a long document or article
+
+Show a long article or Markdown document as one `text` per block, so each paragraph is laid out on its own.
+
+**Targets** iOS, Android, macOS, Linux
 
 A document longer than a screen (an article, a help page, a Markdown note, a
 transcript) is one `text` per block: a paragraph, a heading, a whole list, a
 whole code block, a quote. The blocks sit in a `column` in the `scroll`, keyed:
-
-**Targets** iOS
 
 ```contract
 type Block = {
@@ -15,12 +19,12 @@ type Article = {
   blocks: Block[],
 }
 
-component Reader
+component Reader:
   resource article = loadArticle() as shape Article
-  view
-    scroll height="100%"
-      column padding=16 gap=12
-        for block in article.blocks key=block.id
+  view:
+    scroll height="100%":
+      column padding=16 gap=12:
+        for block in article.blocks key=block.id:
           text block.text markup="markdown"
 ```
 
@@ -41,11 +45,11 @@ already marks:
   with footnotes in one text.
 
 ```ts
-export function loadArticle() {
+export function loadArticle(): { blocks: { id: number; text: string }[] } {
   const blocks = [
-    '# Folding phones',
-    'A paragraph is one text, however long it is.',
-    '- A list is one block\n- with all of its items',
+    "# Folding phones",
+    "A paragraph is one text, however long it is.",
+    "- A list is one block\n- with all of its items",
     '```\nlet code = "one block, blank lines and all"\n\nlet more = code\n```',
   ];
   return { blocks: blocks.map((text, id) => ({ id, text })) };

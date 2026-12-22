@@ -22,21 +22,21 @@ theme
 **Targets** Web
 
 ```contract
-component App
-  action dim
+component App:
+  action dim:
     setMode("dark-style", "dim")
-  action black
+  action black:
     setMode("dark-style", "black")
-  view
-    column background-color="surface.page" color="text.primary" padding=16 gap=12
-      row gap=8
-        button press=dim testId="dim"
+  view:
+    column background-color="surface.page" color="text.primary" padding=16 gap=12:
+      row gap=8:
+        button press=dim testId="dim":
           text "Dim"
-        button press=black testId="black"
+        button press=black testId="black":
           text "Black"
-      column background-color="surface.card" padding=12 testId="card"
+      column background-color="surface.card" padding=12 testId="card":
         text "Follows the window"
-      column -exact-mode="dark-style=black" color-scheme="dark" background-color="surface.card" padding=12 testId="preview"
+      column -exact-mode="dark-style=black" color-scheme="dark" background-color="surface.card" padding=12 testId="preview":
         text "Always Black"
 ```
 

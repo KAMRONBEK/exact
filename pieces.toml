@@ -1449,6 +1449,7 @@ grow = [
   [224, "Load matching account plan and bytecode, retire script workers per login and deliver image sizes to the mounted view (LLP 1172.026.006 §8)."],
   [1, "Resolve the default pane arrangement before comparing UIKit updates (LLP 1245.000)."],
   [21, "Select the APNs delegate and dispatch local reminders and push operations independently (LLP 1209.003 D1)."],
+  [15, "Keep scroll indicators on the current display while their page resizes during a fold (LLP 1123 D14)."],
 ]
 
 [[piece]]

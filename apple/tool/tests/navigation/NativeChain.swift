@@ -1235,7 +1235,95 @@ extension FoldHostProbeMain {
 }
 
 extension FoldHostProbeMain {
+  static func foldingIndicators() {
+    final class Cover: UIWindow {
+      var side: CGFloat = 0
+      override var safeAreaInsets: UIEdgeInsets {
+        UIEdgeInsets(top: 0, left: 0, bottom: 0, right: side)
+      }
+    }
+    final class List: UIScrollView {
+      var side: CGFloat = 0
+      var writes = 0
+      override var safeAreaInsets: UIEdgeInsets {
+        UIEdgeInsets(top: 0, left: 0, bottom: 0, right: side)
+      }
+      override var verticalScrollIndicatorInsets: UIEdgeInsets { didSet { writes += 1 } }
+      override var horizontalScrollIndicatorInsets: UIEdgeInsets { didSet { writes += 1 } }
+    }
+    let window = Cover(frame: CGRect(x: 0, y: 0, width: 466, height: 678))
+    let host = SessionView(frame: window.bounds)
+    let page = SceneContent(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+    page.tag = 7
+    page.extraRight = 172
+    let list = List(frame: page.bounds)
+    list.contentSize = CGSize(width: 951, height: 2400)
+    window.addSubview(host)
+    host.addSubview(page)
+    page.addSubview(list)
+    host.snapshot?.header.revision = 9
+    host.views[11] = list
+    host.locateScrollInset(11, under: page)
+    host.policy = .init(mode: .never)
+    host.terms.overlap.top = 140
+    host.terms.overlap.right = Float(page.safeAreaInsets.right)
+    func verify(_ right: CGFloat, _ reason: String, left: CGFloat = 0) {
+      host.applyReportedInsets()
+      check(list.contentInset.right == CGFloat(host.terms.overlap.right), "fold trimmed content")
+      let v = list.verticalScrollIndicatorInsets
+      let h = list.horizontalScrollIndicatorInsets
+      check(v.top == 140 && h.top == 140, "fold trimmed the title")
+      check(v.left == left && h.left == left, "wrong clearance on the left")
+      let writes = list.writes
+      host.applyReportedInsets()
+      check(list.writes == writes, "repeated fold sample rewrote the tracks")
+      check(v.right == right && h.right == right, "\(reason): \(v.right), \(h.right)")
+    }
+    verify(0, "stale side moved the indicator")
+    check(host.scrollInsets.applied[11]?.indicators.right == 172, "fold trimmed accessibility")
+    page.transform = CGAffineTransform(scaleX: 0.45, y: 1)
+    verify(172, "a transformed page that fits lost its inset")
+    page.transform = .identity
+    window.side = 12
+    verify(12, "fold lost the cover band")
+    list.side = 5
+    verify(7, "cover clearance counted the native adjustment twice")
+    list.side = 0
+    host.policy?.vertical.right = 3
+    host.policy?.horizontal.right = 6
+    host.applyReportedInsets()
+    check(
+      list.verticalScrollIndicatorInsets.right == 15
+        && list.horizontalScrollIndicatorInsets.right == 18,
+      "fold lost the independent track margins")
+    host.policy?.automaticIndicators = false
+    host.applyReportedInsets()
+    check(
+      list.verticalScrollIndicatorInsets.right == 3
+        && list.horizontalScrollIndicatorInsets.right == 6,
+      "fold adjusted fixed track margins")
+    host.policy = .init(mode: .never)
+    host.terms.overlap.right = 196
+    verify(196, "fold trimmed an authored reservation")
+    host.terms.overlap.right = 64
+    verify(64, "fold replaced a smaller reservation")
+    list.frame.size.width = 931
+    host.terms.overlap.right = 152
+    verify(12, "fold missed a nested port")
+    list.frame = page.bounds
+    host.terms.overlap.right = 172
+    page.extraLeft = 84
+    host.terms.overlap.left = 84
+    verify(12, "fold changed the opposite edge", left: 84)
+    page.frame.origin.x = window.bounds.width - page.bounds.width
+    verify(172, "left overhang trimmed the right")
+    page.frame = window.bounds
+    list.frame = page.bounds
+    verify(172, "settled page lost its side", left: 84)
+  }
+
   static func indicatorOnly(_ host: SessionView, _ port: ProbeScroll, _ band: UIEdgeInsets) {
+    foldingIndicators()
     let original = port.collectionViewLayout
     let layout = UICollectionViewFlowLayout()
     layout.scrollDirection = .horizontal

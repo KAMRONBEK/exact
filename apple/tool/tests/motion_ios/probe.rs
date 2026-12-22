@@ -1450,6 +1450,10 @@ MainActor.assumeIsolated {{ runProbe() }}
             motion_host.to_str().unwrap(),
             shadow_exit.to_str().unwrap(),
             motion_keyframes.to_str().unwrap(),
+            repo_root()
+                .join("apple/motion/GroupedMotion.swift")
+                .to_str()
+                .unwrap(),
         ])
         .output()
         .expect("run swiftc");

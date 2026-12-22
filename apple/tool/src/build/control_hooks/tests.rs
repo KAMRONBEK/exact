@@ -27,7 +27,8 @@ fn markdown_menu_links_only_for_source_editors() {
         ("", false),
         (r#" markup="none" bind=body"#, false),
         (r#" markup="markdown" bind=body readonly=true"#, false),
-        (r#" markup="markdown" value="Preview""#, false),
+        (r#" markup="markdown" value=body"#, false),
+        (r#" markup="markdown" value="Preview" readonly=true"#, false),
         (
             " markup=\"markdown\" readonly=true\n      textarea bind=body aria-label=\"Plain\"",
             false,
@@ -35,6 +36,8 @@ fn markdown_menu_links_only_for_source_editors() {
         (r#" markup="markdown" bind=body disabled=true"#, false),
         (r#" markup="markdown" bind=body inert=true"#, false),
         (r#" markup="markdown" bind=body"#, true),
+        (r#" markup="markdown""#, true),
+        (r#" markup="markdown" value="Draft""#, true),
         (r#" markup="markdown" readonly=false"#, true),
         (r#" markup="markdown" readonly=styled bind=body"#, true),
         (r#" markup=(styled ? "markdown" : "none") bind=body"#, true),

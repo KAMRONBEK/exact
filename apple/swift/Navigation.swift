@@ -1142,7 +1142,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
           worked("ordered", id)
           parent.bringSubviewToFront(view)
           #if APPEARANCE
-            if let layer = layers[id] {
+            if let layer = layers[id], !groupedPaint(self, id) {
               view.layer.superlayer?.insertSublayer(layer, below: view.layer)
             }
           #endif

@@ -1,6 +1,6 @@
 use exact_android_tool::{
-    build, build_game, generate_world_table, parse_verify_hybrid_args, preflight, stage_hybrid,
-    verify_hybrid_apk, Baker, Product, Result,
+    build, build_game, generate_world_table, needs_child_order, parse_verify_hybrid_args,
+    preflight, read_plan, stage_hybrid, verify_hybrid_apk, Baker, Product, Result,
 };
 use std::path::Path;
 use std::process::ExitCode;
@@ -70,10 +70,7 @@ fn run() -> Result<()> {
             }
         }
         [command, plan_file, out_file] if command == "bake-vectors" => {
-            let bytes = std::fs::read(plan_file)
-                .map_err(|e| format!("read plan {}: {e}", Path::new(plan_file).display()))?;
-            let plan = exact_plan::Plan::decode(&bytes)
-                .map_err(|e| format!("decode plan {}: {e}", Path::new(plan_file).display()))?;
+            let plan = read_plan(Path::new(plan_file))?;
             let baked = exact_vector::bake_android(&plan)
                 .map_err(|e| format!("bake vectors {}: {e}", Path::new(plan_file).display()))?;
             std::fs::write(out_file, &baked)
@@ -81,15 +78,13 @@ fn run() -> Result<()> {
             println!("vectors_bytes={}", baked.len());
         }
         [command, plan_file, app_dir, out_dir] if command == "stage-native-views" => {
-            let bytes = std::fs::read(plan_file)
-                .map_err(|e| format!("read plan {}: {e}", Path::new(plan_file).display()))?;
-            let plan = exact_plan::Plan::decode(&bytes)
-                .map_err(|e| format!("decode plan {}: {e}", Path::new(plan_file).display()))?;
+            let plan = read_plan(Path::new(plan_file))?;
             let (count, min_sdk) = stage_hybrid(&plan, Path::new(app_dir), Path::new(out_dir))?;
             println!("staged_native_views={count}");
             println!("min_sdk={min_sdk}");
             let inputs = exact_android_tool::uses_single_line_inputs(&plan);
             println!("single_line_inputs={}", u8::from(inputs));
+            println!("child_order={}", u8::from(needs_child_order(&plan)));
         }
         #[cfg(windows)]
         [command, stage, app] if command == "package-hybrid" => {

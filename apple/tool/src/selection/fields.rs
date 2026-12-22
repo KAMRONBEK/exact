@@ -88,7 +88,10 @@ pub(crate) fn markdown_menu(plan: &Plan) -> bool {
             let readonly = [Op::Bool as u8, 1, Op::Not as u8, Op::Return as u8];
             return literal(b) != Some(Value::Bool(false)) && plan.code_at(b.expr) != readonly;
         }
-        handles(plan, &node, EventKind::Input) || handles(plan, &node, EventKind::Change)
+        handles(plan, &node, EventKind::Input)
+            || handles(plan, &node, EventKind::Change)
+            || prop(PropId::Value)
+                .is_none_or(|b| exact_plan::is_literal(plan, &plan.code_at(b.expr)))
     })
 }
 

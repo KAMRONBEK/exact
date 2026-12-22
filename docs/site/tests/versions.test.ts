@@ -303,7 +303,7 @@ test('tools/gen.ts builds Latest and archived versions with version-scoped links
     for (const file of [
       '../constants/site.ts', '../markdown-fences.ts', '../tools/markdown-headings.ts', '../tools/markdown-check.ts',
       '../tools/gen.ts', '../tools/descriptions.ts', '../tools/headings.ts', '../tools/page-lists.ts', '../tools/prompts.ts',
-      '../tools/public-hygiene.ts', '../tools/snapshot-version.ts', '../tools/render-blocks.ts', '../app.ts', '../markdown-sections.ts', '../constants/search.ts',
+      '../tools/public-hygiene.ts', '../tools/recipes.ts', '../tools/snapshot-version.ts', '../tools/render-blocks.ts', '../app.ts', '../markdown-sections.ts', '../constants/search.ts',
       '../constants/exact-contract.tmLanguage.json',
     ]) {
       const dest = resolve(dir, 'tests', file);
@@ -474,7 +474,7 @@ test('tools/gen.ts fails loudly on root package.json version mismatch and snapsh
     for (const file of [
       '../constants/site.ts', '../markdown-fences.ts', '../tools/markdown-headings.ts', '../tools/markdown-check.ts',
       '../tools/gen.ts', '../tools/descriptions.ts', '../tools/headings.ts', '../tools/page-lists.ts', '../tools/prompts.ts',
-      '../tools/public-hygiene.ts', '../tools/snapshot-version.ts', '../tools/render-blocks.ts',
+      '../tools/public-hygiene.ts', '../tools/recipes.ts', '../tools/snapshot-version.ts', '../tools/render-blocks.ts',
       '../constants/exact-contract.tmLanguage.json',
     ]) {
       const dest = resolve(dir, 'tests', file);
@@ -761,7 +761,7 @@ test('Exact 3 to Exact 4 cutover with --from-git --next archives @main/ and site
     for (const file of [
       '../constants/site.ts', '../markdown-fences.ts', '../tools/markdown-headings.ts', '../tools/markdown-check.ts',
       '../tools/gen.ts', '../tools/descriptions.ts', '../tools/headings.ts', '../tools/page-lists.ts', '../tools/prompts.ts',
-      '../tools/public-hygiene.ts', '../tools/snapshot-version.ts', '../tools/render-blocks.ts',
+      '../tools/public-hygiene.ts', '../tools/recipes.ts', '../tools/snapshot-version.ts', '../tools/render-blocks.ts',
       '../constants/exact-contract.tmLanguage.json',
     ]) {
       const dest = resolve(dir, 'tests', file);
@@ -999,6 +999,7 @@ test('current Exact 3 navigation snapshots cleanly with /docs/start and all @mai
     });
 
     expect(result.copiedRepoDocs.length).toBeGreaterThan(0);
+    expect(result.copiedRepoDocs).toContain('contract/reference/docs/recipes/tabs.md');
     expect(result.copiedSitePages).toContain('pages/start.md');
     for (const repoPath of result.copiedRepoDocs) {
       expect(existsSync(join(result.targetDir, '@main', repoPath))).toBe(true);
@@ -1008,6 +1009,8 @@ test('current Exact 3 navigation snapshots cleanly with /docs/start and all @mai
     }
     const frozenNav = readFileSync(join(result.targetDir, 'navigation.ts'), 'utf8');
     expect(frozenNav).toContain('"/docs/start"');
+    expect(frozenNav).toContain('"/docs/recipes"');
+    expect(frozenNav).toContain('"/docs/recipes/tabs"');
     expect(frozenNav).not.toContain('site/pages/agents.md');
     expect(frozenNav).not.toContain('site/pages/home.md');
     expect(frozenNav).not.toContain('site/fixtures/components.md');

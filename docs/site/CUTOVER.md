@@ -26,7 +26,7 @@ bun run --cwd docs/site snapshot-version exact3 --from-git --next exact4
 `--from-git` uses the last commit with the outgoing package name, including `HEAD` if it still matches. If the guides changed before the package name, replace `--from-git` with `--from-ref <commit>` to select the recorded revision. Without either flag, the command copies the working tree and records `HEAD` for repository links. Use `--label "Exact 3"` to supply a display label if needed. `--next` sets `CURRENT_DOCS_VERSION`. The generator checks that value against the root package name even if the old version is archived.
 
 - Verify the full commit in `constants/versions.ts`. Check that the frozen `navigation.ts` includes `/docs/start`. Under `docs/versions/<old>/`, compare the `@main/` guides, `site/pages/` docs and their local images with the outgoing files. Landing pages, hidden pages, fixtures and `site/pages/agents.md` stay with Latest.
-- Check the copies of `docs/recipes/`, `docs/site/prompts/` and top-level `docs/*.md` when present. The snapshot skips `diary.md` and `issues.md`.
+- Check the copies of `contract/reference/docs/recipes/`, `docs/recipes/`, `docs/site/prompts/` and top-level `docs/*.md` when present. The snapshot skips `diary.md` and `issues.md`.
 
 ## 3. Update the guides and navigation
 

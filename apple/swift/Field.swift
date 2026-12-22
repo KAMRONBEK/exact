@@ -236,7 +236,9 @@ extension SessionView: UITextFieldDelegate {
     private func permitsEdit(_ flags: UInt32) -> Bool {
       if flags & SceneFlag.fieldPolicy == 0 { return true }
       return flags & SceneFlag.fieldReadonly == 0
-        && flags & (SceneFlag.fieldEditable | SceneFlag.fieldInput | SceneFlag.fieldChange) != 0
+        // A computed value with no reader is display-only (LLP 1172.011.000 D5).
+        && (flags & (SceneFlag.fieldEditable | SceneFlag.fieldInput | SceneFlag.fieldChange) != 0
+          || flags & SceneFlag.fieldComputed == 0)
     }
     func textInputReadsValue(_ flags: UInt32) -> Bool {
       flags & SceneFlag.fieldPolicy == 0
