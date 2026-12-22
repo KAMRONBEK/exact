@@ -121,7 +121,8 @@ impl Snapshot {
             Self::Core(shown) => (shown, None),
             Self::Images(shown, images) => (shown, Some(images)),
         };
-        use core::{flag, Authored, Label, Role, Text};
+        use core::Kind::{Date, DateTimeLocal, Time};
+        use core::{flag, Authored, Kind, Label, Role, Text};
         for (entry, shown_url) in shown.entries() {
             #[cfg(test)]
             {
@@ -153,18 +154,16 @@ impl Snapshot {
                 (depth, at) = (depth + 1, p);
             }
             let is_image = images.is_some_and(|set| set.contains(&node));
-            let authored_role = shown.row::<Authored>(node).and_then(|(r, _)| Role::of(r.role));
-            // HTML-AAM gives date and time inputs no role; each host exposes its own control.
-            let native = core::Kind::of(n.kind).filter(|&k| native_input(k));
-            let role = if is_image && authored_role.is_none() {
-                "image".into()
-            } else if let Some(kind) = native.filter(|_| authored_role.is_none()) {
-                format!("{kind:?}").to_lowercase()
-            } else {
-                shown
-                    .role(node)
-                    .map(|r| format!("{r:?}").to_lowercase())
-                    .unwrap_or_else(|| "absent".into())
+            let default_image_role = is_image
+                && shown.row::<Authored>(node).and_then(|(r, _)| Role::of(r.role)).is_none();
+            let role = match (shown.role(node), Kind::of(n.kind)) {
+                _ if default_image_role => "image".into(),
+                // Accessibility state alone can give a picker an Authored row with its default role.
+                (Some(Role::None), Some(kind @ (Date | Time | DateTimeLocal))) => {
+                    kind.name().to_ascii_lowercase()
+                }
+                (Some(role), _) => format!("{role:?}").to_lowercase(),
+                (None, _) => "absent".into(),
             };
             let label = shown.row::<Label>(node).map(|(_, l)| l.as_str());
             let shows = shown.row::<Text>(node).map(|(_, t)| t.as_str());
@@ -193,11 +192,6 @@ impl Snapshot {
         }
         Ok(surface)
     }
-}
-
-fn native_input(kind: core::Kind) -> bool {
-    use core::Kind::{Date, DateTimeLocal, Time};
-    matches!(kind, Date | Time | DateTimeLocal)
 }
 
 /// FNV-1a.
