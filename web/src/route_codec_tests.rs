@@ -629,7 +629,8 @@ console.log(JSON.stringify(out));
         }
     }
     // Verify routes.json includes static redirect rows.
-    let (_, routes_json_bytes, _) = crate::routes::documents(&plan, false).expect("documents");
+    let (_, routes_json_bytes, _) =
+        crate::routes::documents(&plan, false, false).expect("documents");
     let routes_json: Vec<serde_json::Value> = serde_json::from_slice(&routes_json_bytes).unwrap();
     assert!(
         routes_json
@@ -1309,7 +1310,7 @@ async function check(patterns,rows,open,construct,cases){
             accepted += 1;
             // The publication index receives build samples and resolved links.
             // Visitor addresses go to the static server and browser directly.
-            for (sample, _) in documents(&plan, false).unwrap().0 {
+            for (sample, _) in documents(&plan, false, false).unwrap().0 {
                 assert!(!sample.contains('%'));
                 assert!(plan.route_pattern(&sample).is_some());
             }

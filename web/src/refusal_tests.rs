@@ -362,3 +362,28 @@ fn dynamic_id_references_name_mounted_references() {
     let result = crate::build(&request);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
 }
+
+#[test]
+fn the_notfound_refusal_says_whether_the_compiler_wrote_the_route() {
+    let app = |notfound: &str| {
+        format!(
+            "routes nav\n  home \"/\" render=build\n{notfound}\ncomponent App\n  view\n    main navigationKey=`${{top(nav).id}}` width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        column navigationKey=`${{e.id}}`\n          text \"Home\"\n"
+        )
+    };
+    let (_temp, request) = crate::regressions_tests::fixture(&app(""));
+    let written = crate::regressions_tests::refused(&request, "notfound");
+    assert_eq!(
+        written.message,
+        "The notfound route the compiler adds needs build-time rendering"
+    );
+    assert!(
+        format!("{:?}", written.fixes).contains("Add `notfound render=build` to the routes table"),
+        "{written:?}"
+    );
+    let (_temp, request) = crate::regressions_tests::fixture(&app("  notfound\n"));
+    let authored = crate::regressions_tests::refused(&request, "notfound");
+    assert_eq!(
+        authored.message,
+        "Authored notfound route needs build-time rendering"
+    );
+}

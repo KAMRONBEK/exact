@@ -837,10 +837,14 @@ fn prepare_inner(
             Default::default(),
         )
     } else if routed {
-        let (routes, table, shells) = routes::documents(&plan, exact_paths)?;
+        let (routes, table, shells) = routes::documents(&plan, exact_paths, map.wrote_notfound())?;
         (routes, Some(table), shells)
     } else {
-        (routes::literal_documents(&plan)?, None, Default::default())
+        (
+            routes::literal_documents(&plan, map.wrote_notfound())?,
+            None,
+            Default::default(),
+        )
     };
     if let Some(table) = &mut route_table {
         head::populate_cold_urls(&plan, manifest, &mut routes, &shells, table)

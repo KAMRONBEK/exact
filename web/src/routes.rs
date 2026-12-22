@@ -365,7 +365,15 @@ fn document_path(url: &str) -> String {
     }
 }
 
-fn notfound_refusal() -> Box<exact_diag::Diagnostic> {
+/// `written`: the compiler wrote the `notfound` route (LLP 1116.009 D2), so
+/// the app has no `notfound` line to add `render=build` to yet.
+fn notfound_refusal(written: bool) -> Box<exact_diag::Diagnostic> {
+    if written {
+        return unsupported(
+            "The notfound route the compiler adds needs build-time rendering",
+            "Add `notfound render=build` to the routes table",
+        );
+    }
     unsupported(
         "Authored notfound route needs build-time rendering",
         "Declare notfound with render=build and a static view",
@@ -374,6 +382,7 @@ fn notfound_refusal() -> Box<exact_diag::Diagnostic> {
 
 pub(crate) fn literal_documents(
     plan: &crate::plan::Plan,
+    written_notfound: bool,
 ) -> Result<Vec<(String, String)>, Box<exact_diag::Diagnostic>> {
     if plan.routes.is_empty() {
         return Ok(vec![("/".into(), "index.html".into())]);
@@ -384,7 +393,7 @@ pub(crate) fn literal_documents(
         let build = route.render == RenderPolicy::Build && plan.str(route.pages).is_empty();
         if route.notfound {
             if !build {
-                return Err(notfound_refusal());
+                return Err(notfound_refusal(written_notfound));
             }
             let mut missing = "/__exact_notfound".to_string();
             while plan
@@ -434,7 +443,7 @@ fn all_render(plan: &Plan, policy: RenderPolicy) -> bool {
     plan.routes.iter().all(|r| r.render == policy)
 }
 
-pub(crate) fn documents(plan: &Plan, exact_paths: bool) -> DocumentResult {
+pub(crate) fn documents(plan: &Plan, exact_paths: bool, written_notfound: bool) -> DocumentResult {
     let shell = plan.facts.route_options.client_shell;
     if shell
         && (exact_paths
@@ -473,7 +482,7 @@ pub(crate) fn documents(plan: &Plan, exact_paths: bool) -> DocumentResult {
         }
         if r.notfound {
             if r.render != RenderPolicy::Build && !joined(plan) {
-                return Err(notfound_refusal());
+                return Err(notfound_refusal(written_notfound));
             }
             let depth = plan
                 .routes
