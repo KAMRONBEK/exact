@@ -283,19 +283,22 @@ fn a_fill_drawn_in_two_places_leaves_shared_bodies_shared() {
     // each `children`, and the retained call to `Frame` holds it once.
     let src = r#"component App:
   state count = 0
+  state said = ""
   state wide = false
-  action add:
-    count = count + 1
+  action add(n: number):
+    count = count + n
+  action say(word: string):
+    said = `${said}${word}`
   action turn:
     wide = !wide
   view:
     column:
-      text `${count}`
+      text `${count} ${said}`
       button "Turn" press=turn
       Frame(wide=wide):
-        Save(label="one", done=add)
+        Save(label="one", done=add(7))
       Frame(wide=!wide):
-        Save(label="two", done=add)
+        Save(label="two", done=say("ready"))
 
 component Frame(wide: bool):
   slot
@@ -327,6 +330,26 @@ component Save(label: string, done: action):
         (
             Outcome::Accepted(framed),
             Outcome::Accepted(inline.unwrap()),
+        ),
+        &[],
+    )
+    .unwrap();
+
+    // Without caller spans, the two calls to `Save` look alike and take arguments of
+    // different types.
+    let file = contract_syntax::parse(src).unwrap();
+    let style = contract_lower::tags::style;
+    let checked = contract_types::check_all_for_verification(&file, style, None).unwrap();
+    let analysis = contract_analyze::check(&checked).unwrap();
+    let sites = contract_lower::CaptureSites::Verification;
+    let web = contract_lower::Profile::Web;
+    let framed = contract_lower::lower_all(&checked, &analysis, None, sites, web, None);
+    let inline = contract_lower::lower_all_inline(&checked, &analysis, None, sites, web, None);
+    compare(
+        "fill in two places, without caller spans",
+        (
+            Outcome::Accepted(framed.unwrap().0),
+            Outcome::Accepted(inline.unwrap().0),
         ),
         &[],
     )

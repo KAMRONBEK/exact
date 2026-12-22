@@ -562,7 +562,10 @@ pub(crate) fn reachable_component_use_counts<'a>(
 
 /// Link each selectively inlined use to the same child of the same checked
 /// instance. Retaining a use can remove a whole subtree from the traversal.
-fn checked_instances(full: &Expanded, selected: &Expanded) -> Vec<Option<usize>> {
+/// A retained use holds its fill once, and the checked expansion once for each
+/// `children` that draws it. A use in that fill links to every instance it
+/// could be.
+fn checked_instances(full: &Expanded, selected: &Expanded) -> Vec<Vec<usize>> {
     fn children(ex: &Expanded) -> Vec<BTreeMap<(&str, Option<Span>), Vec<usize>>> {
         let mut children =
             vec![BTreeMap::<(&str, Option<Span>), Vec<usize>>::new(); ex.instances.len()];
@@ -579,29 +582,23 @@ fn checked_instances(full: &Expanded, selected: &Expanded) -> Vec<Option<usize>>
 
     let checked = children(full);
     let remaining = children(selected);
-    let mut corresponding = vec![None; selected.instances.len()];
-    corresponding[0] = Some(0);
+    let mut corresponding = vec![Vec::new(); selected.instances.len()];
+    corresponding[0].push(0);
     for (parent, children) in remaining.iter().enumerate() {
-        let Some(checked_parent) = corresponding[parent] else {
-            continue;
-        };
-        for (component, siblings) in children {
-            let Some(original) = checked[checked_parent].get(component) else {
-                continue;
-            };
-            if siblings.len() == original.len() {
-                for (&child, &other) in siblings.iter().zip(original) {
-                    corresponding[child] = Some(other);
-                }
-            } else {
-                // A retained use holds its fill once, and the checked expansion once
-                // for each `children` that draws it. A fill reads the caller's scope,
-                // so every copy has the same types.
-                for &child in siblings {
-                    corresponding[child] = Some(original[0]);
+        let checked_parents = std::mem::take(&mut corresponding[parent]);
+        for (site, siblings) in children {
+            for original in checked_parents.iter().filter_map(|&p| checked[p].get(site)) {
+                for (i, &child) in siblings.iter().enumerate() {
+                    let same = if siblings.len() == original.len() {
+                        &original[i..=i]
+                    } else {
+                        original
+                    };
+                    corresponding[child].extend_from_slice(same);
                 }
             }
         }
+        corresponding[parent] = checked_parents;
     }
     corresponding
 }
@@ -635,7 +632,7 @@ pub(crate) fn project_types(
         types: &[T],
         full: impl Iterator<Item = Row<'a>>,
         selected: impl Iterator<Item = Row<'a>>,
-        instances: &[Option<usize>],
+        instances: &[Vec<usize>],
     ) -> Option<Vec<usize>> {
         let mut by_id = BTreeMap::new();
         for (i, row) in full.enumerate() {
@@ -647,7 +644,14 @@ pub(crate) fn project_types(
             }
         }
         selected
-            .map(|row| *by_id.get(&key(row, instances[row.2 as usize]?))?)
+            .map(|row| {
+                let mut ids = instances[row.2 as usize]
+                    .iter()
+                    .map(|&owner| *by_id.get(&key(row, owner))?);
+                let first = ids.next()??;
+                ids.all(|id| id.is_some_and(|i| types[i] == types[first]))
+                    .then_some(first)
+            })
             .collect()
     }
     fn states(ex: &Expanded) -> impl Iterator<Item = Row<'_>> {
