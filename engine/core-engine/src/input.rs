@@ -449,6 +449,20 @@ where
     }
 
     pub(super) fn dispatch(&mut self, event: &mut Event, writes: &mut Vec<Write>) -> Verdict {
+        self.dispatch_event(
+            event,
+            writes,
+            #[cfg(exact_engine_development)]
+            None,
+        )
+    }
+
+    pub(super) fn dispatch_event(
+        &mut self,
+        event: &mut Event,
+        writes: &mut Vec<Write>,
+        #[cfg(exact_engine_development)] handler: Option<&mut Option<String>>,
+    ) -> Verdict {
         let Some(session) = &mut self.session else {
             return if matches!(event, Event::Observed { .. }) {
                 Verdict::Dropped
@@ -518,7 +532,13 @@ where
                         return self.dispatch_date_or_time_text(id, k, text, writes);
                     }
                     #[cfg(not(exact_core_product))]
-                    if let Some(verdict) = self.dispatch_hostless_control(id, Some(text), writes) {
+                    if let Some(verdict) = self.dispatch_hostless_control(
+                        id,
+                        Some(text),
+                        writes,
+                        #[cfg(exact_engine_development)]
+                        handler,
+                    ) {
                         return verdict;
                     }
                     let control = site.and_then(|(_, site)| self.view.sites.control(site));
@@ -573,7 +593,13 @@ where
                             );
                         }
                         #[cfg(not(exact_core_product))]
-                        if let Some(verdict) = self.dispatch_hostless_control(id, None, writes) {
+                        if let Some(verdict) = self.dispatch_hostless_control(
+                            id,
+                            None,
+                            writes,
+                            #[cfg(exact_engine_development)]
+                            handler,
+                        ) {
                             return verdict;
                         }
                     }

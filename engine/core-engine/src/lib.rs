@@ -132,7 +132,12 @@ mod transfer;
 pub use carried::Offered;
 #[cfg(not(exact_core_no_std))]
 pub use reorder::{ListAnchor, ReorderPart};
-#[cfg(any(exact_orientationlock, exact_wakelock, feature = "development"))]
+#[cfg(any(
+    not(exact_core_product),
+    exact_orientationlock,
+    exact_wakelock,
+    feature = "development"
+))]
 mod screen;
 #[cfg(all(test, exact_engine_development))]
 mod screen_tests;
@@ -1056,7 +1061,7 @@ where
         #[cfg(exact_native)]
         let secure = queued.secure || self.secure(input);
         #[cfg(exact_engine_development)]
-        let dev_aimed = self.dev_aim_input(input);
+        let mut dev_aimed = self.dev_aim_input(input);
         #[cfg(exact_back_fence_active)]
         if let Some(want) = back_fence {
             #[cfg(exact_native)]
@@ -1081,7 +1086,12 @@ where
                 _ => false,
             };
         let mut writes = Vec::new();
-        let verdict = self.dispatch(input, &mut writes);
+        let verdict = self.dispatch_event(
+            input,
+            &mut writes,
+            #[cfg(exact_engine_development)]
+            dev_aimed.as_mut().map(|(_, handler, _)| handler),
+        );
         #[cfg(exact_back_fence_active)]
         {
             self.back_fences.2 = verdict;

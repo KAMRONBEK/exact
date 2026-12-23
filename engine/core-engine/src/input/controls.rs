@@ -33,12 +33,12 @@ fn shows(kind: Kind, props: &Properties, payload: &Value) -> bool {
             .string(StringProperty::Value)
             .zip(payload.as_str())
             .is_some_and(|(value, text)| value == text),
-        _ => props
-            .string(StringProperty::Value)
-            .and_then(|text| {
-                text.with_str(|text| control_args(Some(kind), text, || Some(props.clone())))
-            })
-            .is_some_and(|(shown, _)| shown == *payload),
+        Kind::Range => props.string(StringProperty::Value).is_some_and(|text| {
+            let (min, max, step) = crate::carried::range_bounds_from_props(props);
+            let shown = text.with_str(|s| crate::carried::shown_range_value(min, max, step, s));
+            Value::Number(shown) == *payload
+        }),
+        _ => false,
     }
 }
 
@@ -79,6 +79,7 @@ pub(crate) fn control_args(
                     crate::carried::sanitize_range_value(min, max, step, parsed)
                 })
                 .unwrap_or(parsed);
+            let sanitized = if sanitized == 0.0 { 0.0 } else { sanitized };
             let text = Value::str(&format!("{sanitized}"));
             (Value::Number(sanitized), control_event(&text, false))
         }
@@ -631,6 +632,19 @@ where
         (0..children.len()).find_map(|i| matching(children.get(i)?))
     }
 
+    #[cfg(not(any(exact_core_product, exact_engine_development)))]
+    fn visible_mount(&self, id: SlotId) -> Option<u32> {
+        let session = self.session.as_ref()?;
+        let reader = session.reader();
+        let shown = crate::screen::Shown::new(session.open_modals().unwrap_or_default());
+        let row = reader.get(id)?;
+        row.layout?;
+        let hidden = reader.ancestor(id, |slot| {
+            reader.get(slot).is_none_or(|row| self.hidden(&row, &shown))
+        });
+        (hidden.is_none() && !self.covers(id, row.number)).then_some(row.mount_generation)
+    }
+
     /// A press without a press handler toggles a checkbox or selects a radio.
     /// A typed edit specifies the new value directly.
     #[cfg(not(exact_core_product))]
@@ -639,6 +653,7 @@ where
         id: SlotId,
         text: Option<&str>,
         writes: &mut Vec<Write>,
+        #[cfg(exact_engine_development)] handler: Option<&mut Option<String>>,
     ) -> Option<Verdict> {
         if !self.hostless_input() {
             return None;
@@ -654,7 +669,6 @@ where
         if events == (false, false) {
             return None;
         }
-        #[cfg(exact_engine_development)]
         let Some(mount) = self.visible_mount(id) else {
             return Some(Verdict::Dropped);
         };
@@ -704,13 +718,16 @@ where
             return Some(Verdict::CommitRefused);
         };
         if shows(kind, &props, &payload) {
+            #[cfg(exact_engine_development)]
+            if let Some(handler) = handler {
+                *handler = None;
+            }
             return Some(Verdict::Accepted);
         }
         Some(self.deliver_input_then_change(
             id,
             events,
             |engine, _| {
-                #[cfg(exact_engine_development)]
                 if engine.visible_mount(id) != Some(mount) {
                     return false;
                 }

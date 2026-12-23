@@ -39,7 +39,7 @@ fn hostless_type_sets_a_checkbox_and_switch() {
 test "sets a bound switch":
   type "share" "false"
   expect state share == false
-  type "share" "on"
+  type "share" " On "
   expect state share == true
   type "share" "0"
   expect state share == false
@@ -127,6 +127,8 @@ fn hostless_range_clamps_and_snaps_before_input_and_change() {
       input type="range" value=level change=setLevel aria-label="Default" testId="default"
       input type="range" value=level min=1 max=10 step=4 change=setLevel aria-label="Offset" testId="offset"
       input type="range" value=level min=0 max=1 step="any" change=setLevel aria-label="Any" testId="any"
+      input type="range" value=volume min=-10 max=10 step="any" input=drag aria-label="Balance" testId="balance"
+      input type="range" value="" input=drag aria-label="Empty" testId="empty"
       input type="range" min=10 max=0 change=setLevel aria-label="Reversed" testId="reversed"
       input type="range" value=level min=0 max=top change=setLevel aria-label="Bound" testId="bound"
       input type="range" value=level disabled=true change=setLevel aria-label="Locked" testId="locked"
@@ -141,6 +143,12 @@ fn hostless_range_clamps_and_snaps_before_input_and_change() {
   type "volume" "-3"
   expect state volume == 0
   expect state log == "I:40 C:40 I:100 C:100 I:0 C:0 "
+
+test "an empty value shows the midpoint and zero has no sign":
+  type "empty" "50"
+  expect state log == ""
+  type "balance" "-0"
+  expect state log == "I:0 "
 
 test "uses each range's bounds and step":
   type "default" "61.6"
@@ -168,7 +176,7 @@ test "refuses text that is not a finite number and a disabled range":
   expect state level == 0
   expect state log == ""
 "#,
-        3,
+        4,
     );
 }
 
@@ -196,6 +204,8 @@ fn hostless_select_accepts_only_an_enabled_option() {
       select value=city disabled=true change=choose aria-label="Locked" testId="locked":
         option "sf"
         option "ny"
+      select input=choose change=chosen aria-label="Unbound" testId="unbound":
+        option "ny"
 "#,
         r#"test "reports the option's value in order":
   type "city" "sf"
@@ -209,6 +219,11 @@ fn hostless_select_accepts_only_an_enabled_option() {
   type "city" "A\u{a0}B"
   expect state city == "A\u{a0}B"
 
+test "an unbound select reports each edit":
+  type "unbound" "ny"
+  type "unbound" "ny"
+  expect state log == "I:ny C:ny I:ny C:ny "
+
 test "refuses a value no enabled option has":
   type "city" "zz" expect refusal
   type "city" "New York" expect refusal
@@ -220,7 +235,7 @@ test "refuses a value no enabled option has":
   expect state city == "sf"
   expect state log == ""
 "#,
-        2,
+        3,
     );
 }
 

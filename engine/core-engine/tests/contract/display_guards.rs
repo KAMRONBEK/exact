@@ -664,3 +664,47 @@ fn check_display_window(plan: &exact_plan::Plan, first: [f32; 2], last: [f32; 2]
         assert_eq!(check(&mut engine, row, absent, heights), node);
     }
 }
+
+#[cfg(not(any(exact_core_product, exact_native)))]
+#[test]
+fn hostless_control_input_that_hides_its_parent_stops_change_and_later_presses() {
+    let plan = contract::compile(
+        r#"component App:
+  state shown = true
+  state changes = 0
+  action hide(next: number):
+    shown = false
+  action commit(next: number):
+    changes = changes + 1
+  action pick(next: string):
+    changes = changes + 1
+  view:
+    column display=(shown ? "flex" : "none"):
+      input type="range" input=hide change=commit aria-label="Level" testId="level"
+      input type="radio" change=pick aria-label="Pick" testId="pick"
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let level = super::find(&mut engine, "level").unwrap();
+    let pick = super::find(&mut engine, "pick").unwrap();
+    assert_eq!(
+        engine.post(Event::Text {
+            node: level,
+            text: "7".into()
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(
+        engine.slot_by_name("shown"),
+        Some(&exact_plan::Value::Bool(false))
+    );
+    assert_eq!(
+        engine.slot_by_name("changes"),
+        Some(&exact_plan::Value::Number(0.))
+    );
+    assert_eq!(engine.post(Event::Press { node: pick }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Dropped);
+}

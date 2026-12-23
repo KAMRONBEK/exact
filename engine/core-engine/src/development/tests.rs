@@ -378,6 +378,45 @@ const SWITCH: &str = r#"component App:
 "#;
 
 #[test]
+fn repeated_control_edits_record_only_the_handlers_that_ran() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = compile(
+        &dir,
+        r#"component App:
+  state color = "red"
+  action choose(value: string):
+    color = value
+  view:
+    column:
+      input type="radio" value="red" checked=(color == "red") change=choose aria-label="Red" testId="red"
+      input type="radio" value="green" change=choose aria-label="Green" testId="green"
+"#,
+    );
+    let mut engine = CoreEngine::compiled_for_test(&app, 1, false).unwrap();
+    engine.open("/").unwrap();
+    let red = find(&mut engine, "red");
+    let green = find(&mut engine, "green");
+    for (event, handler) in [
+        (Event::Press { node: red }, None),
+        (
+            Event::Text {
+                node: red,
+                text: "red".into(),
+            },
+            None,
+        ),
+        (Event::Press { node: green }, Some("choose")),
+        // The unbound radio runs choose even when the second assignment changes nothing.
+        (Event::Press { node: green }, Some("choose")),
+    ] {
+        let turn = engine.next_turn_index();
+        assert_eq!(engine.post(event), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        assert_eq!(engine.detail(turn).unwrap().handler.as_deref(), handler);
+    }
+}
+
+#[test]
 fn change_only_switch_press_toggles_and_records_handler_detail() {
     let dir = tempfile::tempdir().unwrap();
     let compiled = compile(&dir, SWITCH);
