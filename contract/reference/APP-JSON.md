@@ -88,7 +88,7 @@ How the app appears outside its own window: the system's menus, share sheets, li
 | `intents` | `{ entities, tools }` | Describes Contract tools for Apple App Intents, Android AppFunctions and WebMCP. The prebuilt iOS host cannot run these tools through Siri or Shortcuts. |
 | `widgets` | list of widget entries | Home Screen and Lock Screen widgets: each a `kind`, the `component` that draws it, its `props`, `refresh`, `families` and `preview`. |
 | `live_activities` | list of Live Activity entries | Live Activities: each a `kind`, the `component` that draws it, its `state` and `preview`, with `push` for updates by push. |
-| `watch` | `{ source, component }` | The app's Apple Watch screen: a Contract file beside `app.contract` and its root component, compiled to its own live plan. |
+| `watch` | `{ source, component }` | A separate Contract entry for the [watchOS simulator trial](#watchos-simulator-trial). |
 | `purchases` | `{ catalog }` | In-app purchases: `catalog` is a JSON file of products, relative to `app.json`, whose ids are the products set up in App Store Connect and Play Console. |
 | `audio_session` | `ambient`, `playback` or `playback-mix` | The audio session the app's sounds share. `ambient` (default) mixes with other apps and obeys the silent switch, `playback` ignores the switch and interrupts other audio, and `playback-mix` ignores the switch and mixes with other audio. |
 | `background_tasks` | list of `{ id, kind, handler, constraints }` | Background sync tasks. `kind` is `refresh` or `processing`. `handler` names an app source that takes no arguments. `constraints` sets network requirements (`any`, `connected`, `unmetered`) and power flags (`ios.requiresExternalPower`, `android.charging`). iOS derives `UIBackgroundModes` and `BGTaskSchedulerPermittedIdentifiers` from this list and registers the tasks before the first scene connects. See [`@exact/background`](../../modules/PACKAGES.md#exactbackground). |
@@ -96,6 +96,29 @@ How the app appears outside its own window: the system's menus, share sheets, li
 On iOS, background tasks require a standalone app. Handlers run only bundled bytecode, so the build refuses tasks in an app with `delivery.json`. Declare each handler in Contract with a return type of `unit`, `bool` or `string` and export it from `app.ts`. Return `null`, `true` or `"done"`, respectively, to complete the task. Returning `false` or any other string requests a retry.
 
 An iOS background handler can await an `async` operation from a `local/*` package. Background calls carry no user activation, so Exact refuses `present` operations. If the task expires, Exact cancels pending calls.
+
+### watchOS simulator trial
+
+Keep `app.ts` on the phone. In `app.json`, set `"watch": {"source": "watch.contract", "component": "Workout"}`.
+Put `watch.contract` beside `app.contract` and declare `Workout` first. Use plain text, a column
+and buttons with one text child each. The watch owns its state while the session is open.
+
+The [workout example](../../host/trials/watchos/workout/) reads the same `routine.json` at
+build time in both entries. The phone computes the total in TypeScript. The watch advances
+through the rep targets on each Done press. A watch call to an app source in a TypeScript
+project fails the build with the source name. The trial has no runtime sync, timers or haptics.
+
+From the checkout root on an Apple silicon Mac with Xcode, Python 3 and the
+[TypeScript tools](../../docs/site/pages/start.md#typescript-tools), build the simulator pair with
+
+```sh
+rustup target add aarch64-apple-watchos-sim
+make -f host/trials/watchos/Makefile companion project=host/trials/watchos/workout
+```
+
+Replace the example directory with your app directory. Install `target/watch-trial/Phone.app`
+on the iPhone simulator and its `Watch/WatchTrial.app` on the watch simulator. The trial
+signs both bundles ad hoc. Device builds and archives do not include the watch app.
 
 ### Tool metadata on iOS
 

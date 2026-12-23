@@ -532,7 +532,7 @@ pub(super) fn call(
     let text = |i: usize| args[i].value.as_ref()?.as_str();
     check_format(f, text)?;
     use Stdlib::{At, Concat, First, Flat, Range, Slice, SortBy, Split};
-    let (disposition, helper) = call_form(f, text);
+    let (disposition, helper) = call_form(f, |i| args[i].value.clone());
     let list = matches!(f, Concat | Flat | Slice | Split | Range | SortBy);
     let (style_type, empty) = match f {
         First | At => (args[0].selected_type(), false),

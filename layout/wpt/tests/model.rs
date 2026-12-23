@@ -404,12 +404,7 @@ fn compute(
             emit("white-space", "pre");
         }
         let replaced = if replaced::is_replaced_tag(name) && display != Display::None {
-            Some(replaced::resolve_replaced(
-                name,
-                &element.attrs,
-                doc_path,
-                files,
-            )?)
+            Some(replaced::resolve_replaced(doc, index, doc_path, files)?)
         } else {
             None
         };

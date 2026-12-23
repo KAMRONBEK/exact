@@ -434,7 +434,8 @@ impl GridFrame {
             geometry.resolve_inline_fit(style, parent, None, ctx.tree.calc_table())?;
         }
         if geometry.fit_inline {
-            let input = fit_content_input(&geometry.space, style, ctx.tree.epoch(node));
+            let mut input = fit_content_input(&geometry.space, style, ctx.tree.epoch(node));
+            input.fits_nested_table = style.part == Some(BoxPart::NestedTable);
             let kind = QuestionKind::Intrinsic(input);
             self.pending = Some(Pending::FitInline(index, geometry, measure));
             return Ok(Self::child_question(ctx, node, kind));
@@ -784,14 +785,21 @@ impl GridFrame {
             sizes
         } else if let Some(ratio) = column_ratio {
             let rows = self.axes[1].as_ref().unwrap();
-            let area = rows
-                .fixed_maximum(&self.range(item, 1))
+            // Items stacked in lanes read percentages from the container and do not stretch.
+            let stacked = self.lanes.as_ref().is_some_and(|l| l.grid_axis == 0);
+            let row = if stacked {
+                parent.basis[1]
+            } else {
+                rows.fixed_maximum(&self.range(item, 1))
+            };
+            let area = row
                 .map(|row| {
-                    ItemGeometry::new(
+                    ItemGeometry::with_block_basis(
                         (parent, ctx.tree.style(ctx.node)),
                         (style, ctx.tree.has_measured_leaf(item.node)),
                         [(0, LayoutUnit::ZERO), (0, row)],
-                        false,
+                        stacked,
+                        Some(row),
                         calc,
                     )
                 })

@@ -261,6 +261,11 @@ impl<T: LayoutTree> Asking<'_, T> {
             }
             framed
         };
+        // Frames read the records of the layout before.
+        if work.record_observations {
+            self.state.deferred.collecting = None;
+            self.apply_waiting();
+        }
         work.stack.push(ActiveFrame {
             poolable,
             solver_id: q.solver,

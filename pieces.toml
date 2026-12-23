@@ -1453,6 +1453,9 @@ grow = [
   [15, "Keep scroll indicators on the current display while their page resizes during a fold (LLP 1123 D14)."],
   [7, "Apply signed route insets without replacing other contributions to the controller (LLP 1123 D11)."],
   [69, "Bind overlay controls to the page’s content scroll view for native scroll edge effects (LLP 1123 D12)."],
+  [10, "Let a list inside a coasting pager follow the same touch through one gesture-delegate method (LLP 1172.002)."],
+  [9, "Let focus() reach an editor inside a pointer-events=\"none\" wrapper, while hidden, inert and disabled ancestors still refuse."],
+  [7, "Refresh the pop guard when leading bar items change, through a stub that links nothing in apps without Back guards."],
 ]
 
 [[piece]]
@@ -3266,6 +3269,8 @@ grow = [
   [92, "Record no observations below a root's first layout until it settles between turns, and find an unobserved box's accepted fragment through its observed ancestor (LLP 1186.006)."],
   [158, "Take the cold grid fast path for min-content columns, hidden-overflow and min-height items and intrinsic questions, and reuse a grid item's natural height under a fixed min-height (LLP 1186.001)."],  [543, "Answer intrinsic questions on the cold flex and grid paths without frames, widen the natural-height proof, and cut first-layout lookups and growth (LLP 1186.001)."],  [1312, "Take the cold block and flex paths for scroll containers, wrapping rows, flex-basis columns and plain-block intrinsic questions, memoize cold intrinsics, pack interned spaces, and walk first-layout receipts directly (LLP 1186.001)."],  [520, "Route cold flex intrinsic probes through one module that also answers grid and block children, share stateless cold frames, keep small child lists inline, and reuse inflexible column items' measured fragments (LLP 1186.001)."],
   [186, "Keep in a box's record what every run of its parent asked, so an edit stops at a box whose answers hold (LLP 1186.006)."],
+  [10, "Keep a resize's records until an edit needs them, so that a drag records only its last frame (LLP 1186.006 D6)."],
+  [6, "Lay out reversed and scrolling flex containers on the fast path, which a resize then keeps to (LLP 1186.000)."],
 ]
 
 [[piece]]
@@ -4772,6 +4777,7 @@ grow = [
   [348, "Apply AppKit range edits, report field and document selections, and measure visible glyphs (LLP 1252 D3 and LLP 1258.001 D3.1)."],
   [-110, "Share Swift source selection with UIKit and reserve 250 recovered lines for AppKit changes (LLP 1252 D1)."],
   [5, "Five lines let a click in an empty toolbar strip under a transparent title bar reach the content that draws there."],
+  [10, "Gives a Mac app the standard Hide, Hide Others and Show All commands and returns their shortcuts when an app's own command for the same keys cannot act."],
 ]
 
 [[piece]]

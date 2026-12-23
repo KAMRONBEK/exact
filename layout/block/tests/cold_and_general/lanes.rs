@@ -176,3 +176,22 @@ fn lanes_align_their_content_in_the_height_a_flex_container_gives() {
         );
     }
 }
+
+/// Lanes at their maximum height align in it once a column's items have their heights.
+#[test]
+fn lanes_cut_by_their_maximum_height_align_in_a_column() {
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    column.size[1] = px(203.);
+    let mut lanes = columns(Display::GridLanes, &[72.]);
+    lanes.max_size[1] = px(36.);
+    lanes.align_content = AlignContent::SpaceAround;
+    assert_boxes(
+        node(column, vec![node(lanes, vec![text(style(Display::Block))])]),
+        &[
+            [0., 0., 320., 203.],
+            [0., 0., 320., 36.],
+            [0., -22., 72., 80.],
+        ],
+    );
+}

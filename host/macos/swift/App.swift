@@ -15,6 +15,10 @@ public func exactMacBundledPlan(_ count: UnsafeMutablePointer<Int>) -> UnsafeRaw
   return bundledPlan?.bytes
 }
 
+let macAppName =
+  Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+  ?? ProcessInfo.processInfo.processName
+
 let macLaunchAppearance: NSAppearance? = {
   let args = ProcessInfo.processInfo.arguments
   guard let i = args.firstIndex(of: "--exact-appearance"), i + 1 < args.count else { return nil }
@@ -116,8 +120,6 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
       self.appHandle = handle
     }
     let info = Bundle.main.infoDictionary ?? [:]
-    let title =
-      (info["CFBundleDisplayName"] as? String) ?? (info["CFBundleName"] as? String) ?? "Exact"
     let startURL = incoming ?? macLaunchLocation(self, (info["ExactStartURL"] as? String) ?? "/")
     func makeView() -> SessionView {
       SessionView(
@@ -132,7 +134,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
       return
     }
     let win = ExactWindow(
-      title: title, contentRect: ExactWindow.openingRect,
+      title: macAppName, contentRect: ExactWindow.openingRect,
       style: [.titled, .closable, .miniaturizable, .resizable], named: true)
     let view = earlyView ?? makeView()
     view.autoresizingMask = [.width, .height]
@@ -201,10 +203,15 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
       for (t, a, k) in entries { menu.addItem(withTitle: t, action: a, keyEquivalent: k) }
       mainMenu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = menu
     }
-    add(
-      NSMenu(),
-      [("Quit \(ProcessInfo.processInfo.processName)", #selector(NSApplication.terminate(_:)), "q")]
-    )
+    let appMenu = NSMenu()
+    for (t, a, k) in [
+      ("Hide \(macAppName)", #selector(NSApplication.hide(_:)), "h"),
+      ("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h"),
+      ("Show All", #selector(NSApplication.unhideAllApplications(_:)), ""),
+    ] { appMenu.addItem(withTitle: t, action: a, keyEquivalent: k) }
+    appMenu.items[1].keyEquivalentModifierMask = [.command, .option]
+    appMenu.addItem(.separator())
+    add(appMenu, [("Quit \(macAppName)", #selector(NSApplication.terminate(_:)), "q")])
     let editMenu = NSMenu(title: "Edit")
     for (t, a, k) in [("Undo", Selector(("undo:")), "z"), ("Redo", Selector(("redo:")), "Z")] {
       editMenu.addItem(withTitle: t, action: a, keyEquivalent: k)

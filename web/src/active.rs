@@ -1358,6 +1358,64 @@ pub(crate) fn reads_state(plan: &Plan, code: Code) -> bool {
         .any(|id| plan.router != Some(exact_plan::SlotsId(id)))
 }
 
+fn can_hold_focus(plan: &Plan) -> bool {
+    use NodeType::*;
+    // Navigation can give a pane, heading or fragment target a tab index.
+    plan.router.is_some()
+        || plan
+            .nodes
+            .iter()
+            .filter(|n| crate::regions::emitted_node(plan, n))
+            .any(|node| {
+                matches!(
+                    NodeType::from_wire(node.node_type),
+                    Some(Pressable | TextInput | Control | Video | WebView | NativeView | Canvas)
+                ) || crate::plan::bindings(plan, &node).any(|b| {
+                    b.kind == BindingKind::Prop
+                        && matches!(
+                            PropId::from_wire(b.id),
+                            Some(PropId::Href | PropId::TabIndex | PropId::ReorderFor)
+                        )
+                }) || crate::projection::props::dialog(plan, &node)
+            })
+        || !crate::route_scroll::scroll_kinds(plan).is_empty()
+}
+
+/// A new key can replace a row even when the list itself is constant.
+pub(crate) fn focus_placement(plan: &Plan) -> bool {
+    if plan.regions.is_empty() || !can_hold_focus(plan) {
+        return false;
+    }
+    let inputs = plan
+        .regions
+        .iter()
+        .filter(|r| crate::regions::included(plan, r.parent, r.arm))
+        .flat_map(|r| [r.subject, r.key])
+        .collect();
+    // A shared component's prop reads the corresponding argument at each call.
+    let mut args = BTreeMap::<_, Vec<_>>::new();
+    for site in &plan.component_uses {
+        if crate::regions::included(plan, site.parent, site.arm) {
+            let props = plan.component_def(site.def).props;
+            for (prop, arg) in props.iter().zip(site.args.iter()) {
+                args.entry(prop.0).or_default().push(plan.arg(arg).expr);
+            }
+        }
+    }
+    let mut changes = false;
+    visit(plan, inputs, |ops, pending| {
+        for op in ops {
+            let id = op.args[0] as u32;
+            match op.op {
+                Opcode::LoadDerive => pending.extend(args.remove(&id).unwrap_or_default()),
+                Opcode::LoadSlot => changes |= !crate::bindings::fixed_slot(plan, id),
+                op => changes |= reads_request_state(op),
+            }
+        }
+    });
+    changes
+}
+
 // A static document settles its own route. Live navigation has a separate runtime.
 fn changing_slot(plan: &Plan, id: u32) -> bool {
     plan.router != Some(exact_plan::SlotsId(id)) && !crate::bindings::fixed_slot(plan, id)

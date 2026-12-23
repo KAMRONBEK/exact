@@ -54,8 +54,7 @@ fn push_js_value<const PLACEHOLDER: bool>(v: &Value, out: &mut String) -> Checke
         Value::Number(n) if PLACEHOLDER => {
             out.push_str(&serde_json::to_string(n).map_err(|e| e.to_string())?)
         }
-        Value::Number(n) if *n == 0.0 && n.is_sign_negative() => out.push_str("-0"),
-        Value::Number(n) => out.push_str(&exact_core_eval::format_number(*n)),
+        Value::Number(n) => out.push_str(&exact_plan::bytecode::js_number(*n)),
         exact_plan::str_value!()
             if PLACEHOLDER || v.text().contains(['<', '>', '\u{2028}', '\u{2029}']) =>
         {
@@ -1385,7 +1384,13 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     js.push_str(&view_body);
     js.push_str(if turned { ";" } else { ")} " });
     js.push_str(&view_fns);
-    let template = runtime(simple_get, dependent, turned || sources::can_reask(plan));
+    let mut template = runtime(simple_get, dependent, turned || sources::can_reask(plan));
+    if active::focus_placement(plan) {
+        use crate::control_emission::{FOCUSED_CURSOR, FOCUSED_PLACEMENT, ROW_PLACEMENT};
+        template.patch("let cursor=parent.firstElementChild;", FOCUSED_CURSOR)?;
+        template.after("let node=old.get(row.key);", "const fresh=!node;")?;
+        template.patch(ROW_PLACEMENT, FOCUSED_PLACEMENT)?;
+    }
     let template = request_mount(&template, plan)?;
     let runtime = crate::bindings::data_resource_patch(plan, &template)?;
     let template = crate::head::simple_patch(plan, &runtime, census)?;

@@ -222,33 +222,66 @@ where
         grid: Option<&str>,
         next: impl FnMut() -> Option<&'a str>,
     ) -> Result<Option<(After, bool)>, String> {
-        let arrows = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
-        if grid.is_none() || !arrows.contains(&name) {
-            return self.sample_navigation(name, grid, next);
-        }
-        if self.stale() || !self.ready_for_moves() {
+        const ARROWS: [&str; 4] = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
+        let is_arrow = ARROWS.contains(&name);
+        let jump = grid.is_some() && matches!(name, "Home" | "End");
+        if !(jump || is_arrow) || self.stale() || !self.ready_for_moves() {
             return Ok(None);
         }
-        let owner = if self.focus.is_none() {
-            let Some(frame) = self.presented() else {
+        if grid.is_some() && is_arrow {
+            let owner = if self.focus.is_none() {
+                let Some(frame) = self.presented() else {
+                    return Ok(None);
+                };
+                let mut matches = frame
+                    .controls
+                    .iter()
+                    .filter_map(|c| self.arrow_target(name, grid, c.node));
+                match (matches.next(), matches.next()) {
+                    (Some(owner), None) => owner,
+                    _ => return Ok(None),
+                }
+            } else if let Some(owner) = self.arrow_owner(name, grid) {
+                owner
+            } else {
                 return Ok(None);
             };
-            let mut matches = frame
-                .controls
-                .iter()
-                .filter_map(|c| self.arrow_target(name, grid, c.node));
-            match (matches.next(), matches.next()) {
-                (Some(owner), None) => owner,
-                _ => return Ok(None),
-            }
-        } else if let Some(owner) = self.arrow_owner(name, grid) {
-            owner
-        } else {
+            return self.sample_steps(name, next, |host, key| {
+                ARROWS.contains(&key) && host.arrow_owner(key, grid) == Some(owner)
+            });
+        }
+        let Some(owner) = self.arrow_owner(name, grid) else {
             return Ok(None);
         };
-        self.sample_steps(name, next, |host, key| {
-            arrows.contains(&key) && host.arrow_owner(key, grid) == Some(owner)
-        })
+        if jump
+            && ARROWS
+                .iter()
+                .any(|k| self.answers(k, Held::default(), false).is_some())
+        {
+            return Ok(None);
+        }
+        // A fast reply to this step must not overtake a key already
+        // ahead of its wake in the window queue.
+        self.defer_replies = true;
+        let first = self.stroke(name, Held::default(), false);
+        self.defer_replies = false;
+        let after = first?;
+        let second = (after == After::Stay && self.prevented)
+            .then(next)
+            .flatten()
+            .filter(|key| *key == name && !jump || jump && ARROWS.contains(key));
+        if let Some(key) = second {
+            if self.deadline().is_none()
+                && (grid.is_none() || self.unanswered() == 0)
+                && Some(owner) == self.arrow_owner(key, grid)
+            {
+                return Ok(Some((self.stroke(key, Held::default(), false)?, true)));
+            }
+        }
+        self.settle()?;
+        // Matching arrows in a collection retire together on focus loss.
+        // A rejected grid key keeps its original frame for normal dispatch.
+        Ok(Some((after, grid.is_none() && second.is_some())))
     }
 
     #[cfg(feature = "paired-arrows")]
@@ -288,67 +321,6 @@ where
         };
         self.settle()?;
         Ok(Some((after, consumed)))
-    }
-
-    /// On a permanent root listener, take the first arrow and poll once
-    /// before presenting. Return None to keep ordinary dispatch.
-    #[cfg(feature = "paired-arrows")]
-    pub fn sample_arrow(
-        &mut self,
-        name: &str,
-        next: impl FnOnce() -> bool,
-    ) -> Result<Option<After>, String> {
-        self.sample_navigation(name, None, || next().then_some(name))
-            .map(|result| result.map(|(after, _)| after))
-    }
-
-    /// Sample one more key before presentation. Return the final dispatch
-    /// result and whether to remove the polled message from the queue.
-    /// A grid owns a stable focus target and updates its cursor synchronously.
-    #[cfg(feature = "paired-arrows")]
-    pub fn sample_navigation<'a>(
-        &mut self,
-        name: &str,
-        grid: Option<&str>,
-        next: impl FnOnce() -> Option<&'a str>,
-    ) -> Result<Option<(After, bool)>, String> {
-        let arrows = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
-        let jump = grid.is_some() && matches!(name, "Home" | "End");
-        if !(jump || arrows.contains(&name)) || self.stale() || !self.ready_for_moves() {
-            return Ok(None);
-        }
-        let Some(owner) = self.arrow_owner(name, grid) else {
-            return Ok(None);
-        };
-        if jump
-            && arrows
-                .iter()
-                .any(|k| self.answers(k, Held::default(), false).is_some())
-        {
-            return Ok(None);
-        }
-        // A fast reply to this step must not overtake a key already
-        // ahead of its wake in the window queue.
-        self.defer_replies = true;
-        let first = self.stroke(name, Held::default(), false);
-        self.defer_replies = false;
-        let after = first?;
-        let second = (after == After::Stay && self.prevented)
-            .then(next)
-            .flatten()
-            .filter(|key| *key == name && !jump || jump && arrows.contains(key));
-        if let Some(key) = second {
-            if self.deadline().is_none()
-                && (grid.is_none() || self.unanswered() == 0)
-                && Some(owner) == self.arrow_owner(key, grid)
-            {
-                return Ok(Some((self.stroke(key, Held::default(), false)?, true)));
-            }
-        }
-        self.settle()?;
-        // Matching arrows in a collection retire together on focus loss.
-        // A rejected grid key keeps its original frame for normal dispatch.
-        Ok(Some((after, grid.is_none() && second.is_some())))
     }
 
     #[cfg(feature = "reorder-steps")]

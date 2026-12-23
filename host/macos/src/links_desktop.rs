@@ -517,8 +517,9 @@ fn emit_window_links(selected: &SelectedPlan, header: &mut String, swift: &mut S
         || selected.keep_running
         || selected.status_items
         || selected.accessory;
-    swift_sources!(swift; selected.accessory => ["let macAccessory = Bundle.main.object(forInfoDictionaryKey: \"LSUIElement\") as? Bool == true\n"]
-        else "let macAccessory = false\n");
+    // A constant lets a release drop the menu bar an accessory never installs.
+    swift_sources!(swift; selected.accessory && selected.archive_plan.development => ["let macAccessory = Bundle.main.object(forInfoDictionaryKey: \"LSUIElement\") as? Bool == true\n"]
+        else if selected.accessory { "let macAccessory = true\n" } else { "let macAccessory = false\n" });
     swift_sources!(swift; retains_window => [include_str!("../swift/KeptWindow.swift")]
         else r#"struct MacKeptWindow {
   var active: Bool { false }

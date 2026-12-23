@@ -315,7 +315,7 @@ pub fn expand_selective_sites(
     sites: Option<&KeepSite<'_>>,
     (capture_callers, keep_decided): (bool, bool),
 ) -> (Expanded, Vec<Component>, Vec<SyntaxError>) {
-    let (called, called_errors) = calls::expand_file(file);
+    let (called, mut errors) = calls::expand_file(file);
     let mut called = called.into_owned();
     let mode = if keep_decided {
         Expansion::Full
@@ -323,6 +323,8 @@ pub fn expand_selective_sites(
         Expansion::Pruned
     };
     let flags = (capture_callers, mode);
+    // Inlining a prepared body would substitute caller actions into nested defaults.
+    let (mut expanded, root_errors) = expand_prepared(&called, flags, Some(compiled), sites);
     let (body_instances, body_errors) =
         vnext::inline_non_compiled_body_uses(&mut called, compiled, sites, flags);
     let records = record_constructors(&called);
@@ -339,14 +341,12 @@ pub fn expand_selective_sites(
             ascribe_use_args(&mut c.view, file, &declarations);
         }
     }
-    let (mut expanded, mut errors) = expand_prepared(&called, flags, Some(compiled), sites);
     expanded.body_instances = body_instances;
     ascribe_use_args(&mut expanded.root.view, file, &declarations);
     calls::hygiene(&mut expanded.root.actions, &records);
-    let mut all = called_errors;
-    all.extend(body_errors);
-    all.append(&mut errors);
-    (expanded, called.components, all)
+    errors.extend(body_errors);
+    errors.extend(root_errors);
+    (expanded, called.components, errors)
 }
 
 fn ascribe_use_args(nodes: &mut [Node], file: &File, declarations: &BTreeMap<&str, &Component>) {

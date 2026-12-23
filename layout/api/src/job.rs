@@ -105,6 +105,8 @@ pub struct LayoutWork {
     pub grid_ratio_items: u32,
     pub grid_limit_tracks: u32,
     pub flex_items: u32,
+    /// Items read for a container's content width.
+    pub content_width_items: u32,
     pub flex_baseline_items: u32,
     pub child_questions: u32,
     pub cyclic_leaf_maxima: u32,
@@ -357,6 +359,8 @@ pub(crate) struct Work {
     /// Nodes whose cold-inline path declined dynamically during this layout run.
     pub(crate) cold_declined: NodeMarks,
     pub(crate) intrinsic_memos: crate::pages::Pages<(bool, MinMaxSizes)>,
+    /// The turn and the environment `intrinsic_memos` were read in.
+    pub(crate) memos_of: (Epoch, EnvRevision),
     pub(crate) cold_obs: cold::ColdObsSink,
     /// What the box of the frame on top saved, while it is read: that frame waits. Only
     /// a solver that resumes knows its type.
@@ -397,6 +401,19 @@ impl Drop for Work {
     }
 }
 impl Work {
+    /// Starts a run whose content widths hold for `of`, with those of the last run if `kept`.
+    pub(crate) fn keep_memos(
+        &mut self,
+        arena: &FragmentArena,
+        kept: bool,
+        of: (Epoch, EnvRevision),
+    ) {
+        if !kept {
+            core::mem::take(&mut self.intrinsic_memos).retire(arena);
+        }
+        self.memos_of = of;
+    }
+
     #[inline]
     pub(crate) fn pool_slot(solver: Solver) -> Option<usize> {
         match solver {
@@ -584,6 +601,7 @@ impl<T: LayoutTree> LayoutJob<T> {
             .checked_add(1)
             .expect("job counter exhausted");
         let mut work = self.state.work();
+        work.keep_memos(&self.state.arena, false, Default::default());
         let root = Question {
             solver,
             node,
@@ -648,6 +666,7 @@ impl<T: LayoutTree> LayoutJob<T> {
     }
     /// Public for tests and the corpus: no product lays out outside a turn.
     pub fn cancel(&mut self) {
+        self.state.deferred.collecting = None;
         if let Some(work) = self.state.abandoned() {
             self.state.retire(work);
             self.state.cancellations = self.state.cancellations.saturating_add(1)
@@ -1039,7 +1058,6 @@ impl JobState {
         }
         work.cold_declined.reclaim(&self.arena);
         work.cold_obs.recycle();
-        core::mem::take(&mut work.intrinsic_memos).retire(&self.arena);
         work.next_run = 0;
         work.requested = 0;
         work.received = 0;

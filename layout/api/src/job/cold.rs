@@ -347,7 +347,7 @@ impl<'a> ColdContext<'a> {
     /// that a parent found again.
     #[inline]
     pub fn prev_serial(&self, node: NodeKey) -> Option<u64> {
-        if self.prev_of_this_run {
+        if self.prev_of_this_run || self.state.deferred.over_waiting() {
             return None;
         }
         // Every child records anew what a run asks that shares another serial.
@@ -551,6 +551,11 @@ fn probe_builtin(
     ok
 }
 
+/// The serial the pass's run `run` shares with an earlier one.
+fn shared_with(shared: &[(u64, u64)], run: u64) -> Option<u64> {
+    shared.iter().find(|r| r.0 == run).map(|r| r.1)
+}
+
 impl<T: LayoutTree> Asking<'_, T> {
     #[inline]
     pub(crate) fn has_builtin_solver(&mut self, solver: Solver) -> bool {
@@ -578,25 +583,47 @@ impl<T: LayoutTree> Asking<'_, T> {
         work.cold_obs.last_serial = 0;
         let mut records = core::mem::take(&mut work.cold_obs.records);
         let shared = joins.map(|run| self.shared_runs(&records, serial, run));
-        let shared = |run| {
-            shared
-                .as_ref()?
-                .iter()
-                .find(|&&(r, _)| r == run)
-                .map(|r| r.1)
-        };
+        let shared = shared.as_deref().unwrap_or_default();
         self.state.pass_serial = work.cold_obs.pass_serial;
-        let mut drained_q = 0u32;
+        let asked = &mut work.cold_obs.drained_questions;
+        *asked = asked.saturating_add(records.len() as u32);
         #[cfg(debug_assertions)]
-        let mut drained_leaf = 0u32;
-        let mut last_parent: Option<(NodeKey, Epoch)> = None;
-        for rec in records.drain(..) {
-            drained_q = drained_q.saturating_add(1);
-            let info = self.tree.node_info(rec.child);
-            #[cfg(debug_assertions)]
-            if info.has_leaf {
-                drained_leaf = drained_leaf.saturating_add(1);
+        {
+            let leaves = records
+                .iter()
+                .filter(|rec| self.tree.node_info(rec.child).has_leaf);
+            let asked = &mut work.cold_obs.drained_leaf_questions;
+            *asked = asked.saturating_add(leaves.count() as u32);
+        }
+        if let Some(root) = self.state.deferred.collecting {
+            self.keep_records(root, records);
+        } else {
+            self.apply_records(&records, shared);
+            records.clear();
+            if records.capacity() <= 64 {
+                work.cold_obs.records = records;
             }
+        }
+        let mut bookmarks = core::mem::take(&mut work.cold_obs.bookmarks);
+        for (bnode, bfrag, bserial) in bookmarks.drain(..) {
+            self.state.bookmarks.keep(
+                &self.state.arena,
+                bnode,
+                bfrag,
+                shared_with(shared, bserial).unwrap_or(bserial),
+            );
+        }
+        if bookmarks.capacity() <= 64 {
+            work.cold_obs.bookmarks = bookmarks;
+        }
+        shared_with(shared, serial).unwrap_or(serial)
+    }
+
+    /// Records what the boxes of a cold pass asked.
+    pub(crate) fn apply_records(&mut self, records: &[ColdObs], shared: &[(u64, u64)]) {
+        let mut last_parent: Option<(NodeKey, Epoch)> = None;
+        for rec in records {
+            let info = self.tree.node_info(rec.child);
             if rec.child_run.is_some() {
                 self.state
                     .caches
@@ -611,7 +638,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                     ep
                 }
             };
-            let joins = shared(rec.parent_run);
+            let joins = shared_with(shared, rec.parent_run);
             let caller = Some(&Caller {
                 node: rec.parent,
                 solver: rec.parent_solver,
@@ -620,7 +647,9 @@ impl<T: LayoutTree> Asking<'_, T> {
                 joined: joins.is_some(),
                 measuring: false,
             });
-            let child_run = rec.child_run.map(|run| shared(run).unwrap_or(run));
+            let child_run = rec
+                .child_run
+                .map(|run| shared_with(shared, run).unwrap_or(run));
             let space = (rec.intrinsic_sizes.is_some() || rec.measure_unconstrained_block)
                 .then(|| self.state.arena.space(rec.space));
             let intrinsic_input = rec.intrinsic_sizes.map(|sizes| {
@@ -686,30 +715,6 @@ impl<T: LayoutTree> Asking<'_, T> {
                 rec.ineligible,
             );
         }
-        if records.capacity() <= 64 {
-            work.cold_obs.records = records;
-        }
-        work.cold_obs.drained_questions = work.cold_obs.drained_questions.saturating_add(drained_q);
-        #[cfg(debug_assertions)]
-        {
-            work.cold_obs.drained_leaf_questions = work
-                .cold_obs
-                .drained_leaf_questions
-                .saturating_add(drained_leaf);
-        }
-        let mut bookmarks = core::mem::take(&mut work.cold_obs.bookmarks);
-        for (bnode, bfrag, bserial) in bookmarks.drain(..) {
-            self.state.bookmarks.keep(
-                &self.state.arena,
-                bnode,
-                bfrag,
-                shared(bserial).unwrap_or(bserial),
-            );
-        }
-        if bookmarks.capacity() <= 64 {
-            work.cold_obs.bookmarks = bookmarks;
-        }
-        shared(serial).unwrap_or(serial)
     }
 
     /// The runs of a cold pass that go on with an earlier run of their box, each with the
@@ -803,8 +808,16 @@ impl<T: LayoutTree> Asking<'_, T> {
             shaping: &[],
             inline_cache: None,
         };
+        // A turn that lays out in slices also applies its records as it goes.
+        if budget.remaining < UNBOUNDED {
+            self.state.deferred.collecting = None;
+        }
         if record_tx_cold && allow_cold {
             work.cold_obs.reset(self.state.pass_serial);
+            if self.state.deferred.over_waiting() {
+                let last = self.state.deferred.waiting.last().map(|r| r.records.len());
+                work.cold_obs.records.reserve_exact(last.unwrap_or(0));
+            }
         } else {
             work.cold_obs.clear();
         }

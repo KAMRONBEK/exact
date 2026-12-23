@@ -1,6 +1,6 @@
 //! HTML table layout as one CSS Grid (LLP 1153 D7.3), mirroring `kernel/src/style/table.rs`
 //! and `kernel/src/layout/table.rs` inside `CoreLayoutDriver`.
-use crate::{slot_key, CoreLayoutDriver};
+use crate::{convert::POSITION, slot_key, CoreLayoutDriver};
 use alloc::{
     boxed::Box,
     collections::{BTreeMap, BTreeSet},
@@ -75,6 +75,7 @@ struct Formed {
     anon: Vec<Anonymous>,
     /// The table's padding and borders, which its caption covers.
     edges: Option<([LengthValue; 4], LayoutSides)>,
+    nested: bool,
 }
 
 struct Item {
@@ -216,6 +217,39 @@ impl CoreLayoutDriver {
             cur = self.nodes.find(&slot_key(s)).and_then(|m| m.parent);
         }
         None
+    }
+
+    /// Whether `table` is in a flex container, a grid or a cell, with no box out of flow
+    /// between them.
+    fn is_nested(&self, table: SlotId) -> bool {
+        let parent = |slot| {
+            let meta = self.nodes.find(&slot_key(slot))?;
+            self.nodes.find(&slot_key(meta.parent?))
+        };
+        core::iter::successors(parent(table), |meta| {
+            let out_of_flow = POSITION[usize::from(meta.style.position)] == Position::Absolute;
+            self.nodes
+                .find(&slot_key(meta.parent.filter(|_| !out_of_flow)?))
+        })
+        .any(|meta| {
+            meta.kind == LayoutKind::TableCell
+                || matches!(meta.style.display, CoreDisplay::Flex | CoreDisplay::Grid)
+        })
+    }
+
+    /// A box's display or position has changed, and with it what is nested in it.
+    pub(crate) fn mark_nested_tables(&mut self) {
+        let Some(tables) = self.tables.as_deref() else {
+            return;
+        };
+        let formed = tables.formed.iter();
+        let changed: Vec<_> = formed
+            .filter(|(&table, formed)| formed.nested != self.is_nested(table))
+            .map(|(&table, _)| table)
+            .collect();
+        if !changed.is_empty() {
+            self.tables_mut().stale.extend(changed);
+        }
     }
 
     fn mark_table_stale_for(&mut self, slot: SlotId) {
@@ -657,6 +691,7 @@ impl CoreLayoutDriver {
                 parts,
                 anon: Vec::new(),
                 edges: None,
+                nested: false,
             },
             out,
         )
@@ -705,6 +740,7 @@ impl CoreLayoutDriver {
         let table_base = self.box_style(table_kind, &table_style)?;
         let spacing = self.spacing();
         formed.edges = laid.then_some((table_base.padding, table_base.border));
+        formed.nested = self.is_nested(table);
 
         let prior_anon: Vec<NodeKey> = self
             .tables
@@ -825,6 +861,7 @@ impl CoreLayoutDriver {
         let mut table_out = table_base;
         if laid {
             set_table_tracks(columns, spacing, &mut table_out);
+            table_out.part = formed.nested.then_some(BoxPart::NestedTable);
             if !table_style.written(StylePropId::BOX_SIZING) {
                 table_out.box_sizing = BoxSizing::BorderBox;
             }

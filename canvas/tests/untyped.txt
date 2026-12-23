@@ -1,0 +1,204 @@
+# Calls the Rust recorder's typed signatures rule out: a missing argument, or
+# one of another type (Web IDL 3.2, 3.6). `cases.txt` gives the format; the
+# TypeScript recorder and Chrome run both files.
+
+## a call with too few arguments throws
+translate(1) ! TypeError
+scale(2) ! TypeError
+rotate() ! TypeError
+transform(1, 2, 3, 4, 5) ! TypeError
+moveTo(1) ! TypeError
+lineTo(1) ! TypeError
+quadraticCurveTo(1, 2, 3) ! TypeError
+bezierCurveTo(1, 2, 3, 4, 5) ! TypeError
+arc(0, 0, 1, 0) ! TypeError
+ellipse(0, 0, 1, 1, 0, 0) ! TypeError
+arcTo(0, 0, 1, 1) ! TypeError
+rect(1, 2, 3) ! TypeError
+roundRect(1, 2, 3) ! TypeError
+fillRect(1, 2, 3) ! TypeError
+strokeRect(1, 2, 3) ! TypeError
+clearRect(1, 2, 3) ! TypeError
+setLineDash() ! TypeError
+fillText("a", 1) ! TypeError
+strokeText("a", 1) ! TypeError
+measureText() ! TypeError
+createPattern("a") ! TypeError
+g = createLinearGradient(0, 0, 1) ! TypeError
+g = createLinearGradient(0, 0, 1, 1)
+g.addColorStop(0) ! TypeError
+g.addColorStop(0, undefined) ! SyntaxError
+g = new Path2D()
+g.moveTo(1) ! TypeError
+g.lineTo(1) ! TypeError
+g.quadraticCurveTo(1, 2, 3) ! TypeError
+g.bezierCurveTo(1, 2, 3, 4, 5) ! TypeError
+g.arc(0, 0, 1, 0) ! TypeError
+g.ellipse(0, 0, 1, 1, 0, 0) ! TypeError
+g.arcTo(0, 0, 1, 1) ! TypeError
+g.rect(1, 2, 3) ! TypeError
+g.roundRect(1, 2, 3) ! TypeError
+g.addPath() ! TypeError
+
+## conversion stops at the first invalid argument
+createLinearGradient({valueOf() { throw new RangeError() }}, 0) ! TypeError
+createRadialGradient(NaN, {valueOf() { throw new RangeError() }}, 0, 0, 0, 0) ! TypeError
+createConicGradient(0, 0, 1n) ! TypeError
+g = createLinearGradient(0, 0, 1, 1)
+g.addColorStop(NaN, {toString() { throw new RangeError() }}) ! TypeError
+g.addColorStop(-1, {toString() { throw new RangeError() }}) ! RangeError
+clip({}, {toString() { throw new RangeError() }}) ! TypeError
+fill(null, {toString() { throw new RangeError() }}) ! TypeError
+fill({toString() { ctx.translate(1, 0); return "bogus" }}) ! TypeError
+? getTransform() => 1,0,0,1,1,0
+
+## numbers are converted, then checked
+translate("3", "4")
+? getTransform() => 1,0,0,1,3,4
+translate(true, null)
+? getTransform() => 1,0,0,1,4,4
+translate(undefined, 1)
+translate("x", 1)
+? getTransform() => 1,0,0,1,4,4
+scale("2", [3])
+? getTransform() => 2,0,0,3,4,4
+resetTransform()
+transform("1", "2", "3", "4", "5", "6")
+? getTransform() => 1,2,3,4,5,6
+arc(0, 0, "-1", 0, 1) ! IndexSizeError
+ellipse("0", "0", "1", "-1", "0", "0", "1") ! IndexSizeError
+arcTo(0, 0, 1, 1, "-1") ! IndexSizeError
+translate(1n, 2) ! TypeError
+translate(NaN, 2n) ! TypeError
+lineTo(Symbol(), 1) ! TypeError
+fillText("a", NaN, 2, 1n) ! TypeError
+measureText(Symbol()) ! TypeError
+g = new Path2D(Symbol()) ! TypeError
+g = new Path2D()
+g.arc(0, 0, "-1", 0, 1) ! IndexSizeError
+g.lineTo(1n, 1) ! TypeError
+
+## fill, clip and stroke check the rule and the path
+fill("bogus") ! TypeError
+fill("EVENODD") ! TypeError
+fill(null) ! TypeError
+fill({}) ! TypeError
+fill("nonzero", "nonzero") ! TypeError
+fill(undefined)
+fill(new Path2D(), undefined)
+fill(new Path2D(), "bogus") ! TypeError
+clip("bogus") ! TypeError
+clip({}, "nonzero") ! TypeError
+clip(new Path2D(), "bogus") ! TypeError
+stroke({}) ! TypeError
+stroke(undefined) ! TypeError
+stroke(null) ! TypeError
+setTransform(0, 0, 0, 0, 0, 0)
+fill("bogus") ! TypeError
+
+## setTransform takes six numbers or a matrix
+translate(1, 2)
+setTransform(1, 2) ! TypeError
+setTransform(1, 2, 3, 4, 5) ! TypeError
+setTransform("x") ! TypeError
+setTransform({a: 2, m11: 3}) ! TypeError
+setTransform({a: NaN})
+setTransform({a: "2", f: "x"})
+setTransform({a: 2}, 0, 0, 1, 0, 0)
+? getTransform() => 1,0,0,1,1,2
+setTransform("1", "2", "3", "4", "5", "6")
+? getTransform() => 1,2,3,4,5,6
+setTransform({a: "2", m41: 7, m22: 3, d: 3})
+? getTransform() => 2,0,0,3,7,0
+setTransform({a: null})
+? getTransform() => 0,0,0,1,0,0
+setTransform(null)
+? getTransform() => 1,0,0,1,0,0
+
+## setTransform reads only the matrix when given two to five arguments
+setTransform({a: 2}, 1n)
+? getTransform() => 2,0,0,1,0,0
+setTransform(undefined, 1)
+? getTransform() => 1,0,0,1,0,0
+translate(7, 8)
+setTransform(null, 0, 0, 1, 0)
+? getTransform() => 1,0,0,1,0,0
+
+## matrix entries convert in dictionary order before alias checks
+setTransform({get b() { this.m11 = 2; return 0 }})
+? getTransform() => 2,0,0,1,0,0
+setTransform({a: 1, m11: 2, get m42() { throw new RangeError() }}) ! RangeError
+setTransform({a: NaN, m11: NaN})
+? getTransform() => 2,0,0,1,0,0
+
+## addPath takes a path and a matrix
+g = new Path2D()
+g.addPath({}) ! TypeError
+g.addPath(new Path2D("M0 0 L5 5"), 5) ! TypeError
+g.addPath(new Path2D("M0 0 L5 5"), {a: 1, m11: 2}) ! TypeError
+g.addPath(new Path2D("M0 0 L5 5"), {a: NaN})
+g.addPath(new Path2D("M0 0 L5 5"), null)
+
+## setLineDash takes an iterable object
+setLineDash(["3", "4"])
+? getLineDash() => 3,4
+setLineDash(5) ! TypeError
+setLineDash("12") ! TypeError
+setLineDash({length: 1, 0: 3}) ! TypeError
+setLineDash([1n]) ! TypeError
+? getLineDash() => 3,4
+setLineDash(new Set([1, 2]))
+? getLineDash() => 1,2
+setLineDash({get [Symbol.iterator]() { ctx.translate(1, 0); return function*() { yield 3; yield 4 } }})
+? getLineDash() => 3,4
+? getTransform() => 1,0,0,1,1,0
+setLineDash((function*() { try { yield 1n } finally { ctx.translate(1, 0) } })()) ! TypeError
+? getTransform() => 1,0,0,1,1,0
+
+## roundRect's radii are any iterable
+roundRect(1, 2, 3, 4, new Set([-1])) ! RangeError
+roundRect(1, 2, 3, 4, new Float32Array(5)) ! RangeError
+roundRect(1, 2, 3, 4, "-1") ! RangeError
+roundRect(1, 2, 3, 4, {y: "-1"}) ! RangeError
+roundRect(1, 2, 3, 4, [1n]) ! TypeError
+roundRect(1, 2, 3, 4, {w: 1n}) ! TypeError
+roundRect(1, 2, 3, 4, [{z: 1n}]) ! TypeError
+g = new Path2D()
+g.roundRect(NaN, 0, 10, 10, [1, 2, 3, 4, 5]) ! RangeError
+g.roundRect(NaN, 0, 10, 10, []) ! RangeError
+g.roundRect(NaN, 0, 10, 10, [-1])
+
+## roundRect checks for an iterator before reading the radii
+roundRect(0, 0, 10, 10, {get [Symbol.iterator]() { ctx.translate(1, 0); return function*() { yield 2 } }})
+? getTransform() => 1,0,0,1,2,0
+roundRect(0, 0, 10, 10, {get [Symbol.iterator]() { ctx.translate(0, 1); return 3 }}) ! TypeError
+? getTransform() => 1,0,0,1,2,1
+g = new Path2D()
+g.roundRect(0, 0, 10, 10, {reads: 0, get [Symbol.iterator]() { return this.reads++ ? function*() { yield 2 } : 3 }}) ! TypeError
+
+## image data is an ImageData at whole coordinates in range
+createImageData(5) ! TypeError
+createImageData({width: 1, height: 1}) ! TypeError
+createImageData(1, 1, 1) ! TypeError
+createImageData(0, 1, {colorSpace: "unknown"}) ! TypeError
+? createImageData(1, 1, {colorSpace: "display-p3"}).colorSpace => display-p3
+? createImageData(new ImageData(1, 1, {colorSpace: "display-p3"})).colorSpace => display-p3
+putImageData({width: 1, height: 1, data: [0, 0, 0, 0]}, 1, 2) ! TypeError
+putImageData(ctx.createImageData(2, 2), 1) ! TypeError
+putImageData(ctx.createImageData(2, 2), 1, 2, 0) ! TypeError
+putImageData(ctx.createImageData(2, 2), 1, 2, 0, 0, 1) ! TypeError
+putImageData(ctx.createImageData(2, 2), 1, 2, undefined, 0, 1, 1) ! TypeError
+putImageData(ctx.createImageData(2, 2), 2147483648, 2) ! TypeError
+putImageData(ctx.createImageData(2, 2), 1, 2, 0, 0, 1, -2147483649) ! TypeError
+putImageData(ctx.createImageData(2, 2), "1", "2")
+
+## a style reads back as the gradient it was given
+g = createLinearGradient(0, 0, 1, 1)
+fillStyle = g
+? fillStyle === g => true
+strokeStyle = ctx.fillStyle
+? strokeStyle === g => true
+save()
+fillStyle = "red"
+restore()
+? fillStyle === g => true

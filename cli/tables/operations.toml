@@ -2175,7 +2175,7 @@ without_host = "serves the app interactively"
 flags = [
   { name = "pick", help = "Open an interactive iOS Simulator picker before launching iOS." },
   { name = "no-interactive", help = "Disable TTY single-key controls and interactive pickers." },
-  { name = "once", help = "Build, resolve the simulator for iOS, and exit." },
+  { name = "once", help = "Build for the selected host (default web) and exit without launching." },
   { name = "lan", help = "Share the web preview on a trusted private IPv4 network." },
 ]
 args = [

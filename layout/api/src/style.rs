@@ -58,6 +58,10 @@ impl FlexDirection {
     pub fn is_column(self) -> bool {
         matches!(self, Self::Column | Self::ColumnReverse)
     }
+    #[inline]
+    pub fn is_reverse(self) -> bool {
+        matches!(self, Self::RowReverse | Self::ColumnReverse)
+    }
 }
 impl Display {
     /// Route a child after its parent has checked eligibility for the layout path.
@@ -453,6 +457,9 @@ pub enum BoxPart {
     /// A cell of a table. It fills its slot, and its inline sizes count only towards the
     /// widths of the columns (CSS Tables 3 §3.8).
     TableCell,
+    /// A table in a flex container, a grid or a cell. Its content sizes leave out the
+    /// percentages of its columns.
+    NestedTable,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct BoxStyle {

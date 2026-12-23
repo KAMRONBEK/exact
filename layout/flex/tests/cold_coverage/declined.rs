@@ -394,8 +394,8 @@ fn a_content_height_is_found_once_for_every_height_around_the_box() {
 }
 
 /// A shrinking column needs the content heights of its items, which it has laid out, and a
-/// row the content width of an item it holds to a maximum. A resize reads both on the fast
-/// path.
+/// row the content width of an item it holds to a maximum. An item can also be at least as
+/// tall as the column. A resize reads all three on the fast path.
 #[test]
 fn a_resize_of_items_sized_by_their_content_stays_on_the_fast_path() {
     let block = BoxStyle {
@@ -406,9 +406,14 @@ fn a_resize_of_items_sized_by_their_content_stays_on_the_fast_path() {
         max_size: [LengthValue::Px(250.), LengthValue::Auto],
         ..rigid(FlexDirection::Row)
     };
+    let filling = BoxStyle {
+        min_size: [LengthValue::Auto, LengthValue::Percent(1.)],
+        ..rigid(FlexDirection::Column)
+    };
     for (direction, item) in [
         (FlexDirection::Column, block.clone()),
         (FlexDirection::Row, bounded),
+        (FlexDirection::Column, filling),
     ] {
         let build = || {
             let root_style = BoxStyle {

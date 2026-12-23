@@ -35,6 +35,12 @@ func cssCanTraverse(_ view: UIView) -> Bool {
   let effect: ExactSceneEffect? = s.row(id, .effect)
   return effect?.interactive == 0 && !s.inert(id) && node.flags & SceneFlag.disabled == 0
 }
+/// UIKit disables a pointer-events="none" ancestor, but an enabled editor inside it takes hits.
+func admitsFocus(_ view: UIView) -> Bool {
+  if view.isUserInteractionEnabled { return !view.isHidden }
+  guard let (host, id) = cssPolicy(view), host.views[id] === view else { return false }
+  return cssCanTraverse(view) && !(view is UITextInput)
+}
 func cssCanReceive(_ view: UIView) -> Bool {
   guard let (host, id) = cssPolicy(view), let s = host.snapshot else { return true }
   guard let node = s.node(id) else { return false }

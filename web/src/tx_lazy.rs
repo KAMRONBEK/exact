@@ -30,6 +30,7 @@ const SHARED_EXTERNAL_MIN_DOCS: usize = 4;
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Boot {
     pub cold: bool,
+    pub early_actions: bool,
     // Bytes after the split marker, then after its loader once the shim is installed.
     pub split: Option<usize>,
     pub launch: bool,
@@ -384,6 +385,9 @@ fn build_wrap_payload(
         plan.router.is_some(),
         "if(!aw&&(nv?nv.currentEntry?.getState()?.router:history.state?.router))wake();",
     );
+    // The first gesture can reach the recorder before the wake listeners exist.
+    let queued = pick(boot.early_actions, "if(r._log?.length)wake();");
+    let resume = format!("{queued}{resume}");
     if external {
         let kept_wake = match kept_prefix {
             Some(prefix) if is_startup => format!(
@@ -423,7 +427,7 @@ for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wa
     let door_body = build_lazy_door_body(
         "const s=document.currentScript,r=s.parentElement,iu=location.pathname+location.search;s.remove();",
         &boot_body,
-        resume,
+        &resume,
         plan,
     );
     Some(BuiltWrap::Inline(door_body))

@@ -28,7 +28,8 @@ function claim(event) {
   if (plain && native && native !== pointerFocus &&
       (event.key === 'Enter' || event.key === ' ' && native.localName !== 'a')) return;
   const modal = target.closest('dialog:modal') ?? document.activeElement?.closest('dialog:modal');
-  if (!modal && document.querySelector('dialog:modal')) return;
+  /*modal-keys{*/if (event._keyModal && event._keyModal !== modal) return;
+  /*}else{*//*}modal-keys*/if (!modal && document.querySelector('dialog:modal')) return;
   let hidden;
   function activate(button, chord) {
     event.preventDefault();

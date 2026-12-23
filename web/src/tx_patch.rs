@@ -5,7 +5,7 @@
 //! hook intact while skipping empty-parent `Map` allocations, `Object.entries()` array allocations,
 //! and fresh `getAttribute` / `firstChild` / `textContent` reads, and preserving `node.dataset.k`.
 use crate::active::events;
-use crate::control_emission::{choose, optional, pick};
+use crate::control_emission::{choose, optional, pick, FOCUSED_CURSOR};
 use crate::events::Template;
 use crate::resource::range_rows::{PRESS, WRITE_KEY};
 
@@ -40,10 +40,10 @@ pub(crate) fn wire_cold_patch(
     );
     // The cold preamble replaces the cursor declaration. Keep the focused
     // element local to this patch so placement can still skip its subtree.
-    let mut out = if dom.contains(crate::viewport_list::STABLE_CURSOR) {
+    let mut out = if dom.contains(FOCUSED_CURSOR) {
         events::replace_once(
             &dom,
-            crate::viewport_list::STABLE_CURSOR,
+            FOCUSED_CURSOR,
             "let cursor=parent.firstElementChild;let focus;",
         )?
     } else {

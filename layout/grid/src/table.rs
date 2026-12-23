@@ -185,7 +185,9 @@ impl TableTracks {
     #[cold]
     pub fn new(axis: usize, count: usize, style: &BoxStyle, kind: &QuestionKind) -> Box<Self> {
         Box::new(if axis == 0 {
-            Self::Columns(TableColumns::new(count))
+            let shares = style.part != Some(BoxPart::NestedTable)
+                || !matches!(kind, QuestionKind::Intrinsic(input) if !input.fits_nested_table);
+            Self::Columns(TableColumns::new(count, shares))
         } else {
             // The caption is outside an authored height, and inside the size a parent
             // gives the table (CSS Tables 3 §2.1).
@@ -193,7 +195,7 @@ impl TableTracks {
                 QuestionKind::Layout(space) | QuestionKind::Measure(space) => space.fixed[1],
                 QuestionKind::Intrinsic(_) => None,
             };
-            let inside = given.is_some() && style.size[1].is_auto_or_intrinsic();
+            let inside = given.is_some();
             Self::Rows(TableRows::new(count, inside))
         })
     }

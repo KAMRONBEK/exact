@@ -827,9 +827,7 @@ pub(super) fn upper_min_content_inline(
     let one_column = matches!(s.display, Display::Grid | Display::GridLanes);
     let solvable = match s.display {
         Display::Block => true,
-        Display::Flex => {
-            s.flex_wrap == FlexWrap::Nowrap || s.flex_direction != FlexDirection::Column
-        }
+        Display::Flex => s.flex_wrap == FlexWrap::Nowrap || !s.flex_direction.is_column(),
         // The minimum of a grid without items is its edges unless it has columns. One
         // flexible or automatic column is no wider than its widest item, as a block's
         // content is.
@@ -880,7 +878,7 @@ pub(super) fn upper_min_content_inline(
         return None;
     }
     let is_nowrap_row = s.display == Display::Flex
-        && s.flex_direction == FlexDirection::Row
+        && !s.flex_direction.is_column()
         && s.flex_wrap == FlexWrap::Nowrap;
     let gap = flex_row_gap(s, is_nowrap_row, calc)?;
     let mut acc = 0i64;

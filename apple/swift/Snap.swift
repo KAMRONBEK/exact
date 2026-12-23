@@ -3,6 +3,16 @@ import UIKit
 class SnapScroll: SnapScrollBase {
   var snapDragOrigin: CGPoint?
   var snapSettle: (release: CGPoint, target: CGPoint)?
+
+  // A coasting scroller claims a touch before the finger shows a direction. A vertical scroller
+  // inside a horizontal one tracks that touch too. UIKit keeps it still during a sideways drag.
+  @objc(gestureRecognizer:shouldRecognizeSimultaneouslyWithGestureRecognizer:)
+  func sharesCoastingPan(_ pan: UIGestureRecognizer, _ other: UIGestureRecognizer) -> Bool {
+    guard pan === panGestureRecognizer, let outer = other.view as? SnapScroll,
+      other === outer.panGestureRecognizer, outer.isDecelerating, isDescendant(of: outer)
+    else { return false }
+    return gestureScrollAxes(self) == 2 && gestureScrollAxes(outer) == 1
+  }
 }
 
 #if !REPORTS

@@ -54,7 +54,7 @@ impl LayoutJob {
             shaper: _, // Session-local host shaper; holds no transactional tree state.
             inline_cache: _, // Non-owning epoch/version-keyed plain-text PreparedCore LRU cache.
             caches_peak: _, // Non-owning high-water mark for post-burst cache eviction.
-            deferred: _, // Marks on caches and roots; holds no fragment.
+            deferred,
             any_patched_descendant: _, // Conservative hint: false implies no observed node has has_patched_descendant.
         } = state;
         let mut out = format!("session {session} generation {generation}\n");
@@ -103,6 +103,21 @@ impl LayoutJob {
         let mut above: Vec<_> = patched_above.nodes().collect();
         above.sort_by_key(|(key, _)| *key);
         let _ = writeln!(out, "held below {above:?}\naccepted {accepted:?}");
+        let waiting =
+            || (deferred.waiting.iter()).flat_map(|r| r.records.iter().map(move |o| (r, o)));
+        for (resize, o) in waiting() {
+            let _ = writeln!(
+                out,
+                "waits {:?} in turn {}: {:?} of run {} asked {:?} {:?} for {:?}",
+                resize.root,
+                resize.of_turn,
+                o.parent,
+                o.parent_run,
+                o.child,
+                o.child_run,
+                o.fragment,
+            );
+        }
         txn_text(txn, &mut out);
         let tables = shaping.as_ref().map(|store| store.tables());
         let _ = writeln!(
@@ -141,6 +156,7 @@ impl LayoutJob {
         for id in owners
             .chain(asked)
             .chain(tables)
+            .chain(waiting().map(|(_, o)| o.fragment))
             .chain(*accepted)
             .chain(held)
         {

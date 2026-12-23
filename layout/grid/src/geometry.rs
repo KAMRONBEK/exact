@@ -147,7 +147,9 @@ impl BoxGeometry {
             limits[0] = limits[0].max(floor);
         } else if !input.ignore_preferred_inline_size
             && !input.ignore_inline_bounds
-            && (style.uses_intrinsic_keyword(0) || style.flex_item_keywords.preferred(0).is_some())
+            && (style.uses_intrinsic_keyword(0)
+                || style.flex_item_keywords.preferred(0).is_some()
+                || self.ratio_minimum[0])
         {
             if let Some(fit) = self.inline_transfer(style) {
                 sizes = fit.apply(raw);
@@ -276,8 +278,11 @@ impl BoxGeometry {
         {
             if geometry.ratio.is_some() {
                 if let Some(width) = geometry.basis[1].and_then(|h| geometry.transfer(0, h)) {
-                    geometry.basis[0] = Some(geometry.clamp(0, width));
                     geometry.ratio_minimum[0] = style.automatic_content_minimum(0);
+                    let content = matches!(kind, QuestionKind::Intrinsic(_));
+                    if !(content && geometry.ratio_minimum[0]) {
+                        geometry.basis[0] = Some(geometry.clamp(0, width));
+                    }
                 }
             }
             if geometry.basis[0].is_none()
@@ -319,6 +324,24 @@ impl BoxGeometry {
         Ok(geometry)
     }
 
+    /// Whether the grid is laid out the same once its content height `inner` is given. At its
+    /// maximum the rows would share that height, and lanes align in it at their minimum too.
+    pub(super) fn height_proof(
+        &self,
+        inner: LayoutUnit,
+        measured: bool,
+        lanes: bool,
+    ) -> HeightProof {
+        let [min, max] = self.limits[1];
+        if self.definite_block && self.basis[1] == Some(inner) {
+            HeightProof::Definite
+        } else if measured && inner < max && !(lanes && LayoutUnit::ZERO < min && inner == min) {
+            HeightProof::Measured
+        } else {
+            HeightProof::Unproved
+        }
+    }
+
     fn clamp(&self, axis: usize, value: LayoutUnit) -> LayoutUnit {
         let [min, max] = self.limits[axis];
         value.max(min).min(max)
@@ -349,7 +372,8 @@ impl BoxGeometry {
             self.ratio_minimum[1] = false;
         } else if self.basis[1].is_none() && !space.ignore_own_size[1] {
             self.basis[1] = self.transfer(1, inline).map(|v| self.clamp(1, v));
-            self.ratio_minimum[1] = self.basis[1].is_some() && style.automatic_content_minimum(1);
+            self.ratio_minimum[1] =
+                self.basis[1].is_some() && space.ratio_block_grows_to_content(style);
         }
         self.definite_block |= from_inline && self.basis[1].is_some();
     }
@@ -948,10 +972,14 @@ impl GridFrame {
             && !space.ignore_own_size[0]
             && !space.ignore_own_bounds[0]
             && (style.uses_intrinsic_keyword(0)
+                || self.geometry.as_ref()?.ratio_minimum[0]
                 || (style.display == Display::Table
                     && style.size[0] == LengthValue::Auto
                     && space.inline_offer().is_some())))
-        .then(|| inline_content(space, ctx.tree.epoch(ctx.node)))
+        .then(|| IntrinsicInput {
+            fits_nested_table: style.part == Some(BoxPart::NestedTable),
+            ..inline_content(space, ctx.tree.epoch(ctx.node))
+        })
     }
 
     /// Fit the grid itself before expanding auto-repeat or sizing tracks.
@@ -972,7 +1000,10 @@ impl GridFrame {
                 || !style.size[0].is_intrinsic_keyword()
                 || fit.size.is_some()
         });
-        let (sizes, fallback) = space.fit_intrinsic_inline(style, sizes, transfer);
+        let (sizes, mut fallback) = space.fit_intrinsic_inline(style, sizes, transfer);
+        if geom.ratio_minimum[0] {
+            fallback = fallback.max(sizes.min_content);
+        }
         let width = fitted_inline_size(
             space,
             style,

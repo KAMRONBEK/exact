@@ -37,6 +37,7 @@ fn compact_intrinsic_key_round_trips_all_solvers_and_extremes() {
                         ignore_preferred_block_size: b0 != b1,
                         ignore_inline_bounds: db.is_some(),
                         max_content_only: b0 == db,
+                        fits_nested_table: b1 == db,
                     };
                     for stretch_fit in [[None; 2], [b1, db]] {
                         let input = IntrinsicInput {

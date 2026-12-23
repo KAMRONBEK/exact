@@ -147,6 +147,27 @@ component B:
   view:
     text label
 ---
+== type-unknown-name
+# A default reads file-level names, never the prop beside it, used or not.
+component App
+  view
+    text "a"
+component Row(title: string, sub: string = title)
+  view
+    text `${title}${sub}`
+---
+== type-prop
+# No file-level value is an action, so an `action` prop takes no default.
+component App
+  state n = 0
+  action hit
+    n = n + 1
+  view
+    Row()
+component Row(go: action = hit)
+  view
+    button "a" press=go
+---
 == type-duplicate-name
 component A:
   provide:
@@ -730,6 +751,66 @@ component App:
   view:
     column:
       children
+---
+== syntax-children-without-slot
+component App:
+  view:
+    Row()
+component Row(@footer?: view):
+  view:
+    column:
+      text "row"
+      @fotto
+---
+== type-unknown-slot
+component App:
+  view:
+    Row():
+      @fotter:
+        text "under"
+component Row:
+  slot footer
+  view:
+    column:
+      text "row"
+      @footer
+---
+== type-missing-slot
+component App:
+  view:
+    Row()
+component Row(@footer: view):
+  view:
+    column:
+      text "row"
+      @footer
+---
+== type-misplaced-slot
+component App:
+  state long = true
+  view:
+    Row():
+      if long:
+        @footer:
+          text "under"
+component Row:
+  slot footer
+  view:
+    column:
+      text "row"
+      @footer
+---
+== type-undrawn-slot
+component App:
+  view:
+    Row():
+      @footer:
+        text "under"
+component Row:
+  slot footer
+  view:
+    column:
+      text "row"
 ---
 == type-fn-return
 fn f(n: number) -> string = n + 1

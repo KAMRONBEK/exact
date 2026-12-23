@@ -414,13 +414,7 @@ impl LanesRun {
         } else {
             union(border_box(size), self.overflow, LayoutPoint::default())
         };
-        let proof = if p.geom.definite_block {
-            HeightProof::Definite
-        } else if self.proved {
-            HeightProof::Measured
-        } else {
-            HeightProof::Unproved
-        };
+        let proof = p.geom.height_proof(inner[1], self.proved, true);
         let frag = Fragment {
             node: p.node,
             size,
