@@ -60,7 +60,7 @@ fn check_default(
         if let Some(name) = unknown_name(default, &e) {
             const RULE: &str =
                 "a prop's default reads only file-level names (`data`, `fn` and enum cases)";
-            e.message = if declares(c, name) {
+            e.message = if contract_syntax::members::declared(c).any(|(n, ..)| n == name) {
                 format!("{RULE}, and `{name}` is declared in `{component}`. Read `{name}` in the body of `{component}`, or pass `{prop}` where `{component}` is used")
             } else {
                 format!("unknown name `{name}`: {RULE}. Pass `{prop}` where `{component}` is used to give it any other value")
@@ -90,13 +90,6 @@ fn unknown_name<'a>(default: &'a Expr, e: &TypeError) -> Option<&'a str> {
         }
         _ => None,
     })
-}
-
-/// Whether `c` declares `name` as a value its body reads.
-fn declares(c: &Component, name: &str) -> bool {
-    c.props.iter().chain(&c.injects).any(|p| p.name == name)
-        || c.states.iter().chain(&c.derives).any(|b| b.name == name)
-        || c.resources.iter().any(|r| r.name == name)
 }
 
 impl Scope {

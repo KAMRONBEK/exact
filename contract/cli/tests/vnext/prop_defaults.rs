@@ -66,6 +66,40 @@ fn a_default_cannot_read_a_component() {
 }
 
 #[test]
+fn a_default_names_the_component_that_declares_a_mutation_or_action() {
+    for (name, declaration) in [
+        ("saved", "mutation saved as shape string"),
+        ("save", "state n = 0\n  action save\n    n = n + 1"),
+    ] {
+        let (id, message, _) = refusal(&format!("sub: string? = {name}\n  {declaration}"));
+        assert_eq!(id, "type-unknown-name");
+        assert!(
+            message.contains(&format!("`{name}` is declared in `Row`")),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn a_kept_request_reports_the_authored_data_name() {
+    let src = r#"data limit: number = 10
+type Item = { id: string }
+source fetch(n: number) as shape Item[]
+  url "https://notes.example/items/{n}"
+component App
+  view
+    Row()
+component Row(n: number = limit)
+  resource items = fetch(n) as shape Item[] else empty() keep
+  view
+    text "items"
+"#;
+    let e = compile(src).unwrap_err();
+    assert_eq!(e.id, "lower-resource-keep-identity");
+    assert!(e.message.contains("reads `limit`"), "{e}");
+}
+
+#[test]
 fn a_default_has_its_props_type() {
     for (prop, col, want) in [
         (
@@ -211,6 +245,41 @@ fn a_default_reads_file_level_names() {
     assert_eq!(text_of(&r, "s"), "1 ann!,bo! lg - 01 z");
     let shared = compile_at_tier(FILE_LEVEL, ComponentTier::Frames).unwrap();
     assert_eq!(shared.component_defs.len(), 1);
+}
+
+#[test]
+fn a_default_keeps_its_call_when_only_one_parent_is_inlined() {
+    let src = r#"component App
+  state n = 0
+  action max
+    n = n + 2
+  action min
+    n = n + 1
+  view
+    column
+      button "add" press=max
+      Outer(id="a", max=min)
+      Outer(id="b", max=min)
+      column popover="auto" id="menu"
+        Outer(id="c", max=min)
+component Outer(id: string, max: action())
+  view
+    column
+      button "go" press=max
+      Row(id=id)
+component Row(id: string, v: number = max(3, 1))
+  view
+    text `${v}` testId=id
+"#;
+    // A strong element keeps Row inline even in the shared Outer body.
+    let render = |src: &str, defs| {
+        let (plan, r) = boot(src, EmptySource);
+        assert_eq!(plan.component_defs.len(), defs);
+        ["a", "b", "c"].map(|id| text_of(&r, id))
+    };
+    let shared = render(src, 2);
+    let inline = render(&src.replace("text `", "strong `"), 1);
+    assert_eq!([shared, inline], [["3"; 3]; 2]);
 }
 
 #[test]

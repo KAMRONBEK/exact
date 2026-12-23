@@ -284,7 +284,8 @@ fn eval_one(checked: &Checked<'_>, sc: &AssertScenarioDecl) -> Result<(), Compil
 
     // 2. Synthesize canonical 1-use throwaway wrapper root and compile via canonical pipeline.
     let (wrapper, req_counts) = build_wrapper_file(checked, target_idx, sc);
-    let wchecked = contract_types::check_all(&wrapper, false, contract_lower::tags::style, None)
+    let strings = checked.types.shapes.strings.clone();
+    let wchecked = contract_types::check_all(&wrapper, false, contract_lower::tags::style, strings)
         .map_err(|errs| {
             let msg = errs
                 .into_iter()
@@ -1327,6 +1328,29 @@ fn check_state_invariants(
 mod tests {
     use super::*;
     use exact_plan::{Opcode, StrId};
+
+    #[test]
+    fn a_scenario_uses_the_apps_strings_for_prop_defaults() {
+        use contract_lower::Profile;
+        let src = r#"component App
+  view
+    Row()
+component Row(label: string = t("greeting"))
+  view
+    text label
+assert Row(label="Custom"):
+  expect label == "Custom"
+assert Row():
+  expect label == "Hello"
+"#;
+        let file = contract_syntax::parse(src).unwrap();
+        let en = [("greeting".into(), "Hello".into())].into();
+        let strings = crate::Strings {
+            base: "en".into(),
+            tables: [("en".into(), en)].into(),
+        };
+        crate::compile_file_output(&file, None, Some(strings.into()), false, Profile::Web).unwrap();
+    }
 
     #[test]
     fn pure_scenario_act_reads_pre_action_snapshot_not_pending_writes() {
