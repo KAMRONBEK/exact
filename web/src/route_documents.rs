@@ -98,6 +98,9 @@ pub(crate) fn project(
     let mut development_scripts = BTreeMap::<String, Vec<&str>>::new();
     let mut tab_cache = BTreeMap::new();
     let mut list_hint_cache = list_hint::Cache::default();
+    let can_share_url_reader =
+        census.data_regions && static_pages::has_static_pages(plan) && !routes::stateful(plan);
+    let mut last_reader: Option<(String, String)> = None;
     // Parameterized pages share derive values and handler facts by route shape.
     let mut split_facts = std::collections::HashMap::new();
     let mut session_derives = None;
@@ -129,6 +132,7 @@ pub(crate) fn project(
             || json!({"route":url,"nodes":plan.nodes.len()}),
         );
         let projecting = timed();
+        let mut share_url_reader = false;
         let (mut page, route_proof, route_draws, own_selection, tx_doc) = runner
             .and_then(|mut runner| {
                 if !readers.is_empty() {
@@ -285,6 +289,11 @@ pub(crate) fn project(
                         .get_or_insert_with(|| region_tx::constant_derives(plan, &runner))
                         .clone();
                 }
+                // A shared reader cannot rely on a document's class names.
+                // Emit inline styles in both the initial markup and its patches.
+                share_url_reader = can_share_url_reader && live_page;
+                let classes = census.css_sheet.enabled;
+                census.css_sheet.enabled &= !share_url_reader;
                 let mut page = projection::project_plan(
                     projection_plan,
                     &runner,
@@ -298,6 +307,7 @@ pub(crate) fn project(
                             && (shared.development_view || activates && snapshot.is_none()),
                     ),
                 )?;
+                census.css_sheet.enabled = classes;
                 if census.shared_region_url && pattern_shell && page.activation_view.is_some() {
                     page.region_draft = Some(
                         regions::Draft::settled(plan, &runner).map_err(projection::unsupported)?,
@@ -462,6 +472,24 @@ pub(crate) fn project(
         }
         if !viewport.is_empty() {
             page.html.insert_str(0, &viewport);
+        }
+        // A live URL read includes the entire slug list. Share it before retaining
+        // the documents so neither memory nor published bytes grow quadratically.
+        if share_url_reader && !page.activation.is_empty() {
+            if last_reader
+                .as_ref()
+                .is_none_or(|(js, _)| js != &page.activation)
+            {
+                last_reader = output::session_asset(&page.activation).map(|(path, tag, script)| {
+                    out.files.entry(path).or_insert_with(|| script.to_vec());
+                    (page.activation.clone(), tag)
+                });
+            }
+            if let Some((_, tag)) = &last_reader {
+                page.html.truncate(page.html.len() - page.activation.len());
+                page.html.push_str(tag);
+                page.activation.clone_from(tag);
+            }
         }
         let html = if let Some(embed) = &census.embed {
             embed_build::bundle_module(plan, &page, &root_css, embed, census.app_id.as_deref())

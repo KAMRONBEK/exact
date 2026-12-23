@@ -17,7 +17,7 @@ const CANVAS_ROTATION: &str =
 const ANDROID_DETENT: &str =
     "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets.";
 
-fn check_actor(
+fn check_standalone(
     request: &Request,
     host: &str,
     plan: &exact_plan::Plan,
@@ -25,7 +25,7 @@ fn check_actor(
 ) -> Result<(), String> {
     let Some((manifest, _)) = map
         .admitted_manifest()
-        .filter(|(m, _)| m.data_actor().is_some())
+        .filter(|(m, _)| m.data_actor().is_some() || m.frame_health_core())
     else {
         return Ok(());
     };
@@ -36,13 +36,17 @@ fn check_actor(
         && !flag("export-host-pack")
         && !flag("allow-unpinned-host-pack")
         && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
-    manifest.admit_data_actor(
-        standalone,
-        !flag("release") && arg("profile").unwrap_or("direct") == "direct",
+    let release = flag("release");
+    let direct = arg("profile").unwrap_or("direct") == "direct";
+    manifest.admit_data_actor(standalone, !release && direct)?;
+    manifest.admit_frame_health_host(
+        host == "ios" && standalone && direct && arg("sign-identity").is_none(),
     )?;
-    if host == "ios" {
+    if host == "ios" && !release {
         exact_apple_stamp::classify::standalone_sdk(arg("sdk"), flag("unsigned"))?;
-        exact_apple_tool::build::actor::check(plan, map)?;
+        if manifest.data_actor().is_some() {
+            exact_apple_tool::build::actor::check(plan, map)?;
+        }
     }
     Ok(())
 }
@@ -151,7 +155,7 @@ pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option
         .into_iter()
         .filter(|&host| manifest.json["host"][host].is_object())
         .collect::<Vec<_>>();
-    if hosts.is_empty() && manifest.data_actor().is_some() {
+    if hosts.is_empty() && (manifest.data_actor().is_some() || manifest.frame_health_core()) {
         hosts.push("ios");
     }
     if hosts.is_empty() {
@@ -441,7 +445,7 @@ pub(super) fn check_source(
                 }
             }
         }
-        if let Err(why) = check_actor(request, host, &plan, map) {
+        if let Err(why) = check_standalone(request, host, &plan, map) {
             findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
         }
         let ctx = admit::AdmissionContext {

@@ -384,3 +384,273 @@ fn a_column_is_sized_again_for_an_image_inside_its_item() {
         ],
     );
 }
+
+/// A grid whose content is taller than its ratio asks for keeps the height that its rows
+/// had before the columns were sized again.
+#[test]
+fn a_grid_with_a_ratio_keeps_the_height_of_its_first_rows() {
+    let mut start = ratio(Display::Grid, 8., 1.);
+    start.justify_content = JustifyContent::Start;
+    let mut half = ratio(Display::Block, 1., 1.);
+    half.size[1] = LengthValue::Percent(0.5);
+    half.min_size[0] = px(0.);
+    let mut wide = style(Display::Block);
+    wide.size = [px(80.), px(10.)];
+    assert_boxes(
+        node(start, vec![node(half, vec![node(wide, vec![])])]),
+        &[[0., 0., 320., 80.], [0., 0., 40., 40.], [0., 0., 80., 10.]],
+    );
+    // Firefox leaves both columns 160px wide.
+    let mut second = style(Display::Block);
+    second.grid_item.placement[0][0] = GridLine::Line(-3);
+    let square = ratio(Display::Block, 1., 1.);
+    assert_boxes(
+        node(
+            ratio(Display::Grid, 4., 1.),
+            vec![node(second, vec![]), node(square, vec![])],
+        ),
+        &[
+            [0., 0., 320., 160.],
+            [0., 0., 80., 240.],
+            [80., 0., 240., 240.],
+        ],
+    );
+}
+
+/// The content of an item with a ratio is measured again within the item's new height.
+#[test]
+fn a_column_is_sized_again_for_a_ratio_inside_an_item_with_a_ratio() {
+    let mut grid = style(Display::Grid);
+    grid.justify_content = JustifyContent::Start;
+    let mut half = ratio(Display::Block, 1., 1.);
+    half.size[1] = LengthValue::Percent(0.5);
+    let mut tall = ratio(Display::Block, 1., 2.);
+    tall.size[1] = px(80.);
+    tall.max_size[1] = LengthValue::Percent(1.);
+    let item = node(half, vec![node(tall, vec![])]);
+    assert_boxes(
+        node(grid, vec![node(style(Display::Block), vec![]), item]),
+        &[
+            [0., 0., 320., 40.],
+            [0., 0., 20., 10.],
+            [0., 10., 15., 15.],
+            [0., 0., 7.5, 15.],
+        ],
+    );
+}
+
+/// An explicit minimum keeps the width that sized the row its item now depends on.
+#[test]
+fn an_explicit_minimum_is_not_measured_again_for_a_ratio_inside_its_item() {
+    let mut grid = style(Display::Grid);
+    grid.size[0] = px(200.);
+    grid.grid.columns = [GridTrackSize::Auto, GridTrackSize::Fr(2.)].into();
+    let mut free = style(Display::Block);
+    free.min_size[0] = px(0.);
+    let mut line = style(Display::Block);
+    line.size[0] = px(200.);
+    let mut quarter = style(Display::Block);
+    quarter.min_size[0] = LengthValue::Keyword(SizeKeyword::MaxContent);
+    quarter.max_size[1] = LengthValue::Percent(0.25);
+    let mut wide = ratio(Display::Block, 2., 1.);
+    wide.size[1] = px(80.);
+    wide.max_size[1] = LengthValue::Percent(1.);
+    assert_boxes(
+        node(
+            grid,
+            vec![
+                node(free, vec![node(line, vec![])]),
+                node(quarter, vec![node(wide, vec![])]),
+            ],
+        ),
+        &[
+            [0., 0., 200., 80.],
+            [0., 0., 40., 80.],
+            [0., 0., 200., 0.],
+            [40., 0., 160., 20.],
+            [0., 0., 40., 20.],
+        ],
+    );
+}
+
+/// An item over several tracks has no automatic minimum if one of them is flexible (CSS
+/// Grid 2 §6.6), so its column does not read its height, and the rows keep theirs. A track
+/// that asks for the item's content does.
+#[test]
+fn rows_are_not_sized_again_for_an_image_over_a_flexible_track() {
+    let flexible = GridTrackSize::Fr(1.);
+    let content =
+        GridTrackSize::MinMax(Box::new((GridTrackSize::MinContent, GridTrackSize::Fr(1.))));
+    for (column, span, second) in [
+        (flexible.clone(), 1, 10.),
+        (flexible, 2, 20.),
+        (content, 2, 10.),
+    ] {
+        let mut grid = style(Display::Grid);
+        grid.max_size[1] = px(30.);
+        grid.grid.columns = [column].into();
+        let mut stretched = style(Display::Block);
+        stretched.align_self = AlignSelf::Stretch;
+        stretched.grid_item.placement[0][0] = GridLine::Span(span);
+        let mut clipped = style(Display::Block);
+        clipped.size[0] = px(40.);
+        clipped.overflow = [Overflow::Hidden; 2];
+        let mut tall = style(Display::Block);
+        tall.size[1] = px(20.);
+        let clipped = node(clipped, vec![node(tall, vec![])]);
+        assert_boxes(
+            node(grid, vec![image(stretched), clipped]),
+            &[
+                [0., 0., 320., 30.],
+                [0., 0., 40., 20.],
+                [0., 20., 40., second],
+                [0., 0., 40., 20.],
+            ],
+        );
+    }
+}
+
+/// In Chromium an explicit minimum alone does not size the columns again, but follows its
+/// row if another item does. Firefox never lets a stretched row set the width.
+#[test]
+fn an_explicit_minimum_is_measured_again_if_another_item_repeats_the_columns() {
+    let mut least = ratio(Display::Block, 2., 1.);
+    least.min_size[0] = MIN_CONTENT;
+    let mut tall = style(Display::Block);
+    tall.size[1] = px(40.);
+    for (second, at) in [(tall, 40.), (ratio(Display::Block, 1., 1.), 80.)] {
+        let mut grid = style(Display::Grid);
+        grid.size[0] = px(80.);
+        grid.grid.columns = [GridTrackSize::Fr(1.), GridTrackSize::Fr(1.)].into();
+        assert_boxes(
+            node(
+                grid,
+                vec![node(least.clone(), vec![]), node(second, vec![])],
+            ),
+            &[[0., 0., 80., 40.], [0., 0., 80., 40.], [at, 0., 40., 40.]],
+        );
+    }
+}
+
+/// A grid sized to its content counts its columns against the width limits that its height
+/// limits give through its ratio.
+#[test]
+fn a_ratio_grid_counts_its_columns_against_its_height_limits() {
+    for (min, max, width) in [
+        (74., LengthValue::Auto, 92.),
+        (0., px(120.), 92.),
+        (74., px(160.), 138.),
+    ] {
+        let mut grid = ratio(Display::Grid, 1., 1.);
+        grid.min_size[1] = px(min);
+        grid.max_size[1] = max;
+        grid.grid_container.auto_repeat[0] = Some(GridAutoRepeat {
+            at: 0,
+            tracks: vec![GridTrackSize::Length(px(46.))],
+            fit: false,
+        });
+        let mut parent = style(Display::Grid);
+        parent.grid_container.justify_items = GridAlignment::Standard(AlignSelf::Start);
+        assert_boxes(
+            node(parent, vec![node(grid, vec![])]),
+            &[[0., 0., 320., width], [0., 0., width, width]],
+        );
+    }
+}
+
+/// A column's item that is as wide as its content measures its automatic minimum at the
+/// width it has without its own height (CSS Flexbox 1 §4.5). The ratio box is 14.5px wide at
+/// half of 58px and has no width of its own, so the item shrinks to the column.
+#[test]
+fn a_columns_content_minimum_does_not_read_the_items_height() {
+    let boxes = |align, width, expected: [[f32; 4]; 2]| {
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        column.align_items = align;
+        column.size = [px(200.), px(20.)];
+        let mut item = style(Display::Block);
+        item.size = [width, px(58.)];
+        let mut half = ratio(Display::Block, 1., 2.);
+        half.size[1] = LengthValue::Percent(0.5);
+        let [item_box, half_box] = expected;
+        assert_boxes(
+            node(column, vec![node(item, vec![node(half, vec![])])]),
+            &[[0., 0., 200., 20.], item_box, half_box],
+        );
+    };
+    let auto = LengthValue::Auto;
+    let shrunk = [[195., 0., 5., 20.], [0., 0., 5., 10.]];
+    boxes(AlignItems::FlexEnd, auto, shrunk);
+    boxes(
+        AlignItems::FlexEnd,
+        LengthValue::Keyword(SizeKeyword::MaxContent),
+        shrunk,
+    );
+    let whole = [[0., 0., 200., 58.], [0., 0., 14.5, 29.]];
+    boxes(AlignItems::Stretch, auto, whole);
+}
+
+/// A row gives its item one width: the one that the item's height and ratio give, or its
+/// content's narrowest. Firefox counts 30px for the second row, though its item is 40px wide.
+#[test]
+fn a_row_counts_an_item_at_the_width_of_its_ratio() {
+    for (height, width) in [(60., 60.), (30., 40.)] {
+        let mut row = style(Display::Flex);
+        row.size[1] = px(height);
+        let mut square = ratio(Display::Flex, 1., 1.);
+        square.flex_wrap = FlexWrap::Wrap;
+        let mut small = style(Display::Block);
+        small.size = [px(40.), px(10.)];
+        let items = [0, 1].map(|_| node(small.clone(), vec![])).into();
+        let middle = node(style(Display::Flex), vec![node(square, items)]);
+        assert_boxes(
+            node(row, vec![middle]),
+            &[
+                [0., 0., 320., height],
+                [0., 0., width, height],
+                [0., 0., width, height],
+                [0., 0., 40., 10.],
+                [0., height / 2., 40., 10.],
+            ],
+        );
+    }
+}
+
+#[test]
+fn a_wrapping_column_makes_a_line_as_wide_as_an_items_ratio() {
+    for display in [Display::Block, Display::Flex, Display::Grid] {
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        column.flex_wrap = FlexWrap::Wrap;
+        column.align_content = AlignContent::End;
+        let mut item = ratio(display, 2., 1.);
+        item.size[1] = px(100.);
+        assert_boxes(
+            node(column, vec![node(item, vec![])]),
+            &[[0., 0., 320., 100.], [120., 0., 200., 100.]],
+        );
+    }
+}
+
+/// It breaks them there also while the column around it measures the height of its content.
+#[test]
+fn a_wrapping_column_breaks_its_lines_at_the_height_of_its_ratio() {
+    let mut outer = style(Display::Flex);
+    outer.flex_direction = FlexDirection::Column;
+    let mut square = ratio(Display::Flex, 1., 1.);
+    square.flex_direction = FlexDirection::Column;
+    square.flex_wrap = FlexWrap::Wrap;
+    square.size[0] = px(60.);
+    let mut item = style(Display::Block);
+    item.size[1] = px(40.);
+    let items = [0, 1].map(|_| node(item.clone(), vec![])).into();
+    assert_boxes(
+        node(outer, vec![node(square, items)]),
+        &[
+            [0., 0., 320., 60.],
+            [0., 0., 60., 60.],
+            [0., 0., 30., 40.],
+            [30., 0., 30., 40.],
+        ],
+    );
+}

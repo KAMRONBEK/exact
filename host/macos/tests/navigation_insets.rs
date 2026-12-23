@@ -418,6 +418,7 @@ fn image_extension_links_only_for_authored_edges() {
 fn image_extension_follows_the_local_title_bar_with_one_bitmap() {
     let mut source = exact_apple_tool::build::image_data_swift(true);
     source.push_str(concat!(
+        include_str!("../../../apple/image-pipeline/ExactAppFiles.swift"),
         include_str!("../../../apple/image-pipeline/ImagePixels.swift"),
         include_str!("../swift/ActualSize.swift"),
         include_str!("../swift/IdentifiedView.swift"),

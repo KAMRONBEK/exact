@@ -16,6 +16,40 @@ use super::*;
 use std::process::Command;
 
 #[test]
+fn seeded_static_pages_share_the_live_url_reader() {
+    let source = r#"routes nav:
+  home "/" render=build
+  item "/item/:id" render=build pages=range(16).map(n => `p${n}`)
+component App:
+  view:
+    column:
+"#;
+    let row = r#"      text top(nav).url padding=12 font-size=15 border-radius=8 opacity=(top(nav).fragment == "dim" ? 0.5 : 1)
+"#;
+    let (_temp, mut request) = regressions_tests::fixture(&format!("{source}{}", row.repeat(4)));
+    request.development = false;
+    let site = prepare(&request).unwrap();
+    let sessions: Vec<_> = site
+        .files
+        .iter()
+        .filter(|(path, _)| path.starts_with("assets/session."))
+        .collect();
+    assert_eq!(sessions.len(), 1);
+    let (path, script) = sessions[0];
+    let script = std::str::from_utf8(script).unwrap();
+    assert!(script.contains("\"p15\"") && script.contains("padding:12px"));
+    for n in 0..16 {
+        let file = format!("item/p{n}/index.html");
+        let html = std::str::from_utf8(&site.files[&file]).unwrap();
+        assert_eq!(html.matches(&format!(">/item/p{n}<")).count(), 4);
+        assert_eq!(html.matches("padding:12px").count(), 4, "{html}");
+        assert!(!html.contains("class="), "{html}");
+        assert!(html.contains(&format!(r#"src="/{path}""#)));
+        assert!(!html.contains("\"p15\""));
+    }
+}
+
+#[test]
 fn seeded_client_shell_names_the_script_after_css_expansion() {
     let source = r##"routes nav:
   home "/"

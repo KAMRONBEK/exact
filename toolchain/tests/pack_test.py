@@ -132,7 +132,8 @@ class PackHost(unittest.TestCase):
             core = Path(tmp) / "core"
             pack.stage_mac_sources(core)
             for name in ["modules/apple-runtime/ExactSDK.swift", "host/macos/swift/SessionView.swift",
-                         "apple/include/Session.h", "apple/swift/Clock.c"]:
+                         "apple/include/Session.h", "apple/swift/Clock.c",
+                         "apple/image-pipeline/ExactAppFiles.swift"]:
                 self.assertEqual((core / name).read_bytes(), (pack.ROOT / name).read_bytes())
             self.assertFalse(list(core.rglob("*.rs")))
             kit = Path(tmp) / "kit"

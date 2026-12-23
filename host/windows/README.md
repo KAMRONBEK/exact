@@ -1755,10 +1755,11 @@ Bind the key to one `image` with explicit dimensions and
 `object-fit="contain"`, as in [Files](../../apps/files/app.contract).
 Each publication replaces any unclaimed snapshot. The painter holds
 the displayed picture until it unmounts. Ask for a fresh snapshot
-when reopening the preview. When you resize the window, the painter
-uses bilinear filtering for scaled stills, including thumbnails.
-It weights colours by alpha so transparent pixels leave no fringe.
-At the original size it copies pixels directly.
+when reopening the preview. The painter copies pixels directly at the
+original size. When each displayed pixel covers at least eight source
+pixels on both axes, it averages an eight-by-eight grid of samples.
+Other sizes use bilinear filtering. Both filters weight colours by
+alpha so transparent pixels leave no fringe.
 
 For user-selected local files, enable `local-photos` and construct
 the preview with `PicturePreview::local_files()`. Large sequential
@@ -2351,7 +2352,11 @@ The focus outline switches the frame to the software painter.
 Move the window to a display with a different scale.
 Text and buttons should redraw at the new resolution. A change of scale
 alone should preserve the line breaks at the same logical window size.
-The display-only build defaults to the bitmap font. Use the [combined preview](#open-a-form-and-a-routed-app-with-one-executable) to edit text.
+The display-only build defaults to the bitmap font. To use
+`overflow-wrap="break-word"` or `overflow-wrap="anywhere"` with that font,
+build `exact-windows` with `--features bitmap-wrap`. The DirectWrite preview
+supports both values with `--features directwrite` alone. Use the
+[combined preview](#open-a-form-and-a-routed-app-with-one-executable) to edit text.
 
 ## Compare Windows presentation on the tally
 

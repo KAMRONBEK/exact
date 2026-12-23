@@ -6,6 +6,34 @@ use exact_scene::Metrics;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+#[test]
+fn fold_round_trip_preserves_both_rows_of_segments() {
+    use exact_engine_api::{SegmentRect, ViewportFold, ViewportSample};
+
+    let fold = ViewportFold {
+        cols: 2,
+        rows: 2,
+        segment_count: 4,
+        segments: [
+            SegmentRect::new(0., 0., 120.5, 80.25),
+            SegmentRect::new(120.5, 0., 100., 80.25),
+            SegmentRect::new(0., 80.25, 120.5, 60.),
+            SegmentRect::new(120.5, 80.25, 100., 60.),
+        ],
+        ..ViewportFold::continuous()
+    };
+    let sample = ViewportSample {
+        width: 220.5,
+        height: 140.25,
+        fold,
+        ..ViewportSample::default()
+    };
+    let env = super::to_core_env(&sample);
+    let segments = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(x, y)| env.fold.segment(x, y).unwrap());
+    assert_eq!(segments, fold.segments);
+    assert_eq!(super::from_core_env(&env, sample.font), sample);
+}
+
 #[derive(Default)]
 struct Recorded {
     runs: Vec<(String, f32, u16, f32)>,

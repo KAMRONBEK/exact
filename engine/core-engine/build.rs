@@ -19,7 +19,11 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_sdui)");
     println!("cargo:rustc-check-cfg=cfg(exact_back_fence_active)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
+    println!("cargo:rustc-check-cfg=cfg(exact_dynamic_host)");
     println!("cargo:rustc-check-cfg=cfg(exact_engine_development)");
+    println!("cargo:rustc-check-cfg=cfg(exact_dialogs)");
+    println!("cargo:rustc-check-cfg=cfg(exact_canvas_pans)");
+    println!("cargo:rustc-check-cfg=cfg(exact_dispatch_receipt)");
     let no_std = enabled("CORE_NO_STD");
     let product = enabled("CORE_PRODUCT");
     let development = env::var_os("CARGO_FEATURE_DEVELOPMENT").is_some();
@@ -39,15 +43,26 @@ fn main() {
             println!("cargo:rustc-cfg=exact_dynamic_slider_text");
         }
     }
-    if general && development {
-        println!("cargo:rustc-cfg=exact_engine_development");
+    if general {
+        println!("cargo:rustc-cfg=exact_dynamic_host");
+        if development {
+            println!("cargo:rustc-cfg=exact_engine_development");
+        }
+        // The general native engine accepts every plan. Release archives select their handlers.
+        if enabled("NATIVE") {
+            println!("cargo:rustc-cfg=exact_selection_events");
+        }
     }
-    // The general native engine accepts every plan. Release archives select their handlers.
-    if general && enabled("NATIVE") {
-        println!("cargo:rustc-cfg=exact_selection_events");
+    let dynamic_pans = general && enabled("ANDROID_CANVAS");
+    if dynamic_pans {
+        println!("cargo:rustc-cfg=exact_canvas_pans");
     }
-    if !no_std && (enabled("BACK_FENCE") || enabled("DIALOGS")) {
+    let back = enabled("BACK_FENCE") || enabled("DIALOGS");
+    if !no_std && back {
         println!("cargo:rustc-cfg=exact_back_fence_active");
+    }
+    if !no_std && (back || dynamic_pans || enabled("CANVAS_PANS")) {
+        println!("cargo:rustc-cfg=exact_dispatch_receipt");
     }
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output directory"));
     fs::write(output.join("sides_visit.rs"), sides_visit()).unwrap();

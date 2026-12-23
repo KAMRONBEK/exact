@@ -193,7 +193,7 @@ Android has no pull-to-refresh control. Both `exact check android` and `exact bu
 
 ## Long and grouped lists
 
-A `list virtualized=true` draws only the rows on screen. It needs one direct `for` with a `key`, a `height` and an `estimated-item-height`. `reachend` calls an action as the person nears the end, which suits loading the next page.
+A `list virtualized=true` draws only the rows on screen. It needs one direct `for` with a `key`, a `height` and an `estimated-item-height`. `reachend` calls an action as the person nears the end, which suits [loading the next page](contract.md#load-more-pages).
 
 ```contract
 type Item = {

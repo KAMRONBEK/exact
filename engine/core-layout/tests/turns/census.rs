@@ -55,7 +55,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "txn_set_paragraph_limit",
             "txn_reparent",
             "mark_dirty",
-            "add_px",
+            "add_length",
             "intern_calc",
             "intern_calc_value",
         ],
@@ -101,6 +101,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
         Read,
         &[
             "get",
+            "given_sizes",
             "borrow",
             "with",
             "contains",

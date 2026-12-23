@@ -2,9 +2,13 @@
 // calls, in the executor. It is the Rust recorder (`canvas/src/context.rs`)
 // in JavaScript — the same rules at the call, the same state, the same list
 // bytes (`canvas/src/list.rs`) — and `canvas/tests/cases.txt` holds both to
-// Chrome's answers. The bake bundles it only into a module that exports
-// `draw`. Plain ES2020: it runs under Hermes natively and in the page's
-// module realm on the web.
+// Chrome's answers. The same module runs in a native executor and in the
+// page's realm on the web.
+
+import { M, matrixFromTransform, matrixInit } from "./matrix.js";
+import { double, finite, isObject, long, mustBe, need, sequence, throwDom, toNumber } from "./webidl.js";
+
+import { ANGLE, BASE_SIZE, CSS_NUMBER, F32_MAX, LENGTH, NUMBER, angle, computed, fnum, fontMath, lengthPx } from "./calc.js";
 
 const MAGIC = 0x44324345, VERSION = 1, SEAL = 1 << 20;
 const OP = {
@@ -25,74 +29,11 @@ export const COMPOSITE = ["source-over", "source-in", "source-out", "source-atop
 const CAPS_LINE = ["butt", "round", "square"], JOINS = ["miter", "round", "bevel"];
 const TAU = Math.PI * 2, HALF_PI = Math.PI / 2;
 
-class DOMExceptionLike extends Error {
-  constructor(message, name) { super(message); this.name = name; }
-}
-function throwDom(name, message) {
-  if (name === "TypeError") throw new TypeError(message);
-  if (name === "RangeError") throw new RangeError(message);
-  const Native = globalThis.DOMException;
-  throw Native ? new Native(message, name) : new DOMExceptionLike(message, name);
-}
-
-// --- arguments, by Web IDL's rules ------------------------------------------
-// Convert arguments in order before drawing. Unary + rejects BigInt.
-
-/** Whether up to eight numbers are all finite: only a finite one times 0 is 0. */
-const finite = (a, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, h = 0) =>
-  a * 0 + b * 0 + c * 0 + d * 0 + e * 0 + f * 0 + g * 0 + h * 0 === 0;
-const toNumber = (v) => +v;
-const isObject = (v) => v !== null && (typeof v === "object" || typeof v === "function");
-function need(count, given) {
-  if (given < count) throw new TypeError(`${count} argument${count === 1 ? "" : "s"} required, but only ${given} present.`);
-}
-function mustBe(Class, name, v) { if (!(v instanceof Class)) throw new TypeError(`The argument is not of type '${name}'.`); }
-// Web IDL stops at a failed conversion without calling the iterator's return().
-function sequence(v, convert) {
-  if (!isObject(v)) throw new TypeError("The provided value cannot be converted to a sequence.");
-  const iterator = v[Symbol.iterator]();
-  if (!isObject(iterator)) throw new TypeError("Expected an iterator object.");
-  const next = iterator.next, list = [];
-  for (;;) {
-    const step = Reflect.apply(next, iterator, []);
-    if (!isObject(step)) throw new TypeError("Expected an iterator result object.");
-    if (step.done) return list;
-    list.push(convert(step.value));
-  }
-}
-function double(v) {
-  v = +v;
-  if (!Number.isFinite(v)) throw new TypeError("The provided double value is non-finite.");
-  return v;
-}
-/** A `long` that must be in range. */
-function long(v) {
-  v = Math.trunc(double(v));
-  if (v < -2147483648 || v > 2147483647) throw new TypeError("Value is outside the 'long' value range.");
-  return v;
-}
 const RULES = ["nonzero", "evenodd"];
 function fillRule(v = "nonzero") {
   const rule = `${v}`, k = RULES.indexOf(rule);
   if (k < 0) throw new TypeError(`The provided value '${rule}' is not a valid enum value of type CanvasFillRule.`);
   return k;
-}
-const ENTRIES = [["a", "m11", 1], ["b", "m12", 0], ["c", "m21", 0], ["d", "m22", 1], ["e", "m41", 0], ["f", "m42", 0]];
-/** A `DOMMatrix2DInit`'s six entries, each under either of its names. */
-function matrixInit(m) {
-  if (m === undefined || m === null) return M.identity();
-  if (!isObject(m)) throw new TypeError("The provided value is not of type 'DOMMatrix2DInit'.");
-  // Web IDL reads and converts dictionary members in lexicographic order.
-  const read = key => { const v = m[key]; return v === undefined ? undefined : +v; };
-  const values = ENTRIES.map(([name]) => read(name));
-  const aliases = ENTRIES.map(([, alias]) => read(alias));
-  return ENTRIES.map(([name, alias, initial], i) => {
-    const x = values[i], y = aliases[i];
-    if (x !== undefined && y !== undefined && x !== y && !Object.is(x, y)) {
-      throw new TypeError(`The '${name}' property should equal the '${alias}' property.`);
-    }
-    return x ?? y ?? initial;
-  });
 }
 
 // --- colours (canvas/src/color.rs) ------------------------------------------
@@ -128,16 +69,6 @@ function hexColor(hex) {
   if (hex.length === 6 || hex.length === 8) return [p(0), p(2), p(4), (hex.length === 8 ? p(6) : 255) / 255];
   return null;
 }
-const CSS_NUMBER = /^[+-]?(\d+|\d*\.\d+)(e[+-]?\d+)?$/i;
-function angle(t, readNumber) {
-  for (const [unit, scale] of [["deg", 1], ["grad", 0.9], ["rad", 180 / Math.PI], ["turn", 360]]) {
-    if (t.endsWith(unit)) {
-      const value = readNumber(t.slice(0, -unit.length));
-      return value === null ? null : { value, degrees: value * scale };
-    }
-  }
-  return null;
-}
 function component(t, readHue) {
   if (t === "none") return { num: 0 };
   if (t.endsWith("%")) { const v = number(t.slice(0, -1)); return v === null ? null : { pct: v }; }
@@ -166,7 +97,7 @@ function modernArgs(body) {
   const parts = main.trim().split(/\s+/, 4);
   return parts.length === 3 ? [parts, alpha?.trim()] : null;
 }
-function functional(name, body) {
+function functional(name, body, calculated) {
   const legacy = body.includes(",");
   let parts, alpha;
   if (legacy) {
@@ -192,9 +123,8 @@ function functional(name, body) {
   }
   if (name === "hsl" || name === "hsla" || name === "hwb") {
     if (c[0].pct !== undefined) return null;
-    // hsl() clamps its saturation and lightness to 100%; hwb()'s whiteness and blackness
-    // have no upper bound, a sum over 100% scaled down below (CSS Color 4 §7, §8).
-    const top = name === "hwb" ? Infinity : 1;
+    // Chrome converts computed, space-separated hsl() to RGB before clipping.
+    const top = name === "hwb" || (calculated && !legacy) ? Infinity : 1;
     const frac = (x) => (x.pct !== undefined ? Math.min(top, Math.max(0, x.pct / 100)) : !legacy ? Math.min(top, Math.max(0, x.num / 100)) : null);
     const s = frac(c[1]), l = frac(c[2]);
     if (s === null || l === null) return null;
@@ -297,7 +227,8 @@ function operands(c, p3) {
 export function parseColor(input) {
   const raw = String(input);
   // Reject non-CSS whitespace before trim() or split() can consume it.
-  if (/[^\S \t\n\r\f]/.test(raw)) return null;
+  const nonCSS = /[^\S \t\n\r\f]/;
+  if (nonCSS.test(raw) && nonCSS.test(raw.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ""))) return null;
   const s = raw.trim().toLowerCase();
   if (s === "currentcolor") return "current";
   if (s === "transparent") return [0, 0, 0, 0];
@@ -305,9 +236,10 @@ export function parseColor(input) {
   const open = s.indexOf("(");
   if (open >= 0) {
     if (!s.endsWith(")")) return null;
-    const name = s.slice(0, open), body = s.slice(open + 1, -1);
+    const name = s.slice(0, open), args = s.slice(open + 1, -1), body = computed(args);
+    if (body === null) return null;
     const w = wide(name, body);
-    return w === null ? functional(name, body) : w ?? null;
+    return w === null ? functional(name, body, body !== args) : w ?? null;
   }
   const i = NAMED.indexOf(s);
   return i >= 0 && i % 2 === 0 ? hexColor(NAMED[i + 1]) : null;
@@ -337,24 +269,11 @@ const STRETCH = [["ultra-condensed", 50], ["extra-condensed", 62.5], ["condensed
 const ALIGN = ["start", "end", "left", "right", "center"], BASELINE = ["top", "hanging", "middle", "alphabetic", "ideographic", "bottom"];
 const DIRECTION = ["ltr", "rtl", "inherit"];
 const GENERIC_KEYWORDS = ["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "math"];
-const BASE_SIZE = 10;
 const defaultFont = () => ({ style: 0, weight: 400, stretch: 100, caps: 0, size: 10, families: ["sans-serif"] });
-function fnum(t) {
-  if (!CSS_NUMBER.test(t)) return null;
-  return Math.max(-F32_MAX, Math.min(F32_MAX, Number(t)));
-}
 // Keep all six digits in exponential notation (canvas/src/font.rs `push_number`).
 function writtenNumber(value) {
   const text = single(value).toPrecision(6);
   return text.includes("e") ? text : jsNumber(Number(text));
-}
-function lengthPx(t, pct) {
-  t = t.toLowerCase();
-  if (pct && t.endsWith("%")) { const v = fnum(t.slice(0, -1)); return v === null ? null : v * BASE_SIZE / 100; }
-  for (const [u, per] of [["px", 1], ["pt", 4 / 3], ["pc", 16], ["in", 96], ["cm", 96 / 2.54], ["mm", 96 / 25.4], ["q", 96 / 101.6], ["rem", BASE_SIZE], ["em", BASE_SIZE], ["ex", BASE_SIZE / 2], ["ch", BASE_SIZE / 2]]) {
-    if (t.endsWith(u)) { const v = fnum(t.slice(0, -u.length)); return v === null ? null : v * per; }
-  }
-  return null;
 }
 const RESERVED = ["inherit", "initial", "unset", "revert", "revert-layer", "revert-rule", "default"];
 const cssEscape = () => /\\(?:([0-9a-f]{1,6})[ \t\n]?|([^]?))/gi;
@@ -373,6 +292,14 @@ function fontTokens(s) {
       if (c === "\n") return null;
       cur += c;
       if (c === quote) { out.push(cur); cur = quote = ""; }
+    } else if (c === "(") {
+      // Reuse the result when the shorthand tries an angle, weight or size.
+      const start = i - cur.length, fn = fontMath(s.slice(start));
+      if (!fn) return null;
+      (out.math ??= [])[out.length] = fn;
+      i = start + fn.end - 1;
+      out.push(s.slice(start, i + 1));
+      cur = "";
     } else if (c === '"' || c === "'") {
       if (cur) out.push(cur);
       cur = quote = c;
@@ -443,18 +370,22 @@ export function parseFont(input) {
     if (!f.style && (t === "italic" || t === "oblique")) {
       f.style = 1;
       i++;
-      const slant = t === "oblique" && toks[i] ? angle(toks[i].toLowerCase(), fnum) : null;
-      if (slant) {
-        // Chrome checks the range before converting units, then keeps quarter degrees.
-        if (Math.abs(slant.value) > 90) return null;
-        if (slant.degrees < 14 || slant.degrees >= 14.25) f.style = 2;
+      if (t === "italic") continue;
+      const slant = angle(toks[i]?.toLowerCase() ?? "", fnum), calc = toks.math?.[i];
+      if (slant || calc?.kind === ANGLE) {
+        // Only a literal angle outside the range invalidates the shorthand.
+        if (slant && Math.abs(slant.value) > 90) return null;
+        const degrees = slant ? slant.degrees : calc.value;
+        if (degrees < 14 || degrees >= 14.25) f.style = 2;
         i++;
       }
       continue;
     }
     if (!variant && t === "small-caps") { variant = true; f.caps = 1; i++; continue; }
     if (!weight) {
-      const w = t === "bold" || t === "bolder" ? 700 : t === "lighter" ? 100 : fnum(t);
+      const calc = toks.math?.[i];
+      const w = t === "bold" || t === "bolder" ? 700 : t === "lighter" ? 100
+        : calc?.kind === NUMBER ? Math.min(1000, Math.max(1, calc.value)) : fnum(t);
       if (w !== null && w >= 1 && w <= 1000) {
         weight = true;
         f.weight = Math.trunc(w);
@@ -468,15 +399,20 @@ export function parseFont(input) {
   }
   const st = toks[i]; if (st === undefined) return null;
   const KW = { "xx-small": 9, "x-small": 10, small: 13, medium: 16, large: 18, "x-large": 24, "xx-large": 32, "xxx-large": 48, larger: BASE_SIZE * 1.2, smaller: BASE_SIZE / 1.2 };
-  const size = KW[st.toLowerCase()] ?? (fnum(st) === 0 ? 0 : lengthPx(st, true));
+  const calc = toks.math?.[i];
+  const size = calc ? calc.kind === LENGTH ? Math.max(0, calc.value) : null
+    : KW[st.toLowerCase()] ?? (fnum(st) === 0 ? 0 : lengthPx(st, true));
   if (!Number.isFinite(size) || size < 0) return null;
   f.size = Math.min(size, 10000); i++; // canvas/src/font.rs `MAX_SIZE`
   if (toks[i] === "/") {
     const lh = toks[i + 1]; if (lh === undefined) return null;
     const l = lh.toLowerCase();
-    if (l !== "normal") {
-      const height = fnum(l) ?? lengthPx(l, true);
-      if (height === null || height < 0) return null;
+    const height = toks.math?.[i + 1];
+    if (height) {
+      if (height.kind !== NUMBER && height.kind !== LENGTH) return null;
+    } else if (l !== "normal") {
+      const literal = fnum(l) ?? lengthPx(l, true);
+      if (literal === null || literal < 0) return null;
     }
     i += 2;
   }
@@ -534,27 +470,11 @@ function spacing(v) {
 }
 const usedSpacing = (s, size) => s[1] + s[2] * size;
 
-// --- geometry (canvas/src/geom.rs) ------------------------------------------
-
-const M = {
-  identity: () => [1, 0, 0, 1, 0, 0],
-  then: (s, m) => [s[0] * m[0] + s[2] * m[1], s[1] * m[0] + s[3] * m[1], s[0] * m[2] + s[2] * m[3], s[1] * m[2] + s[3] * m[3],
-    s[0] * m[4] + s[2] * m[5] + s[4], s[1] * m[4] + s[3] * m[5] + s[5]],
-  apply: (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]],
-  det: (m) => m[0] * m[3] - m[1] * m[2],
-  invertible: (m) => m.every(Number.isFinite) && M.det(m) !== 0 && Number.isFinite(M.det(m)),
-  invert(m) {
-    if (!M.invertible(m)) return null;
-    const k = 1 / M.det(m);
-    return [m[3] * k, -m[1] * k, -m[2] * k, m[0] * k, (m[2] * m[5] - m[3] * m[4]) * k, (m[1] * m[4] - m[0] * m[5]) * k];
-  },
-};
-
 // --- the one closed rectangle along the axes (canvas/src/outline.rs) ---------
 // A path as far as a dashed stroke's question needs it: `null` while no call
 // has added to it, its points in single precision and whether it is closed
 // while it is one subpath of lines, and OTHER after anything else.
-const OTHER = "other", f32 = Math.fround, F32_MAX = 3.4028234663852886e38;
+const OTHER = "other", f32 = Math.fround;
 const single = (v) => f32(Math.max(-F32_MAX, Math.min(F32_MAX, v)));
 const outline = {
   moveTo: (o, x, y) => (o === null || (o !== OTHER && o.p.length === 1 && !o.closed) ? { p: [[single(x), single(y)]], closed: false } : OTHER),
@@ -1111,12 +1031,7 @@ export class Recorder {
     if (finite(...m)) this._.replaceTransform(m);
   }
   resetTransform() { this._.replaceTransform(M.identity()); }
-  getTransform() {
-    const [a, b, c, d, e, f] = this._.state.transform;
-    return { a, b, c, d, e, f, m11: a, m12: b, m21: c, m22: d, m41: e, m42: f, is2D: true,
-      get isIdentity() { return a === 1 && b === 0 && c === 0 && d === 1 && e === 0 && f === 0; },
-      inverse() { const i = M.invert([a, b, c, d, e, f]) ?? [NaN, NaN, NaN, NaN, NaN, NaN]; return { a: i[0], b: i[1], c: i[2], d: i[3], e: i[4], f: i[5], is2D: true }; } };
-  }
+  getTransform() { return matrixFromTransform(this._.state.transform); }
   // Paths
   beginPath() { const g = this._; g.subpath = null; g.outline = null; g.op(OP.BeginPath, []); }
   moveTo(x, y) { need(2, arguments.length); x = +x; y = +y; if (finite(x, y)) this._.moveTo(x, y); }

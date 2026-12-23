@@ -266,3 +266,118 @@ fn a_resize_keeps_content_widths_and_an_edit_does_not() {
         commit(&mut job);
     }
 }
+
+/// A box whose column gives it its width is not laid out again while that stays the same,
+/// though the percentage it comes from has another basis. Any other percentage of a width that
+/// it reads still counts.
+#[test]
+fn a_box_held_to_its_maximum_width_is_kept_when_its_container_is_resized() {
+    use LengthValue::{Percent, Px};
+    let cases: [(&str, bool, fn(&mut BoxStyle, LengthValue)); 8] = [
+        ("width", true, |_, _| {}),
+        ("calc", true, |s, calc| s.size[0] = calc),
+        ("padding", false, |s, _| {
+            s.box_sizing = BoxSizing::BorderBox;
+            s.padding[3] = Percent(0.1);
+        }),
+        ("margin", false, |s, _| s.margin[3] = Percent(0.1)),
+        ("minimum", false, |s, _| s.min_size[0] = Percent(0.9)),
+        ("maximum", false, |s, _| s.max_size[0] = Percent(0.5)),
+        ("no maximum", false, |s, _| {
+            s.max_size[0] = LengthValue::Auto
+        }),
+        ("calc minimum", false, |s, calc| s.min_size[0] = calc),
+    ];
+    let root_style = |display| BoxStyle {
+        display,
+        flex_direction: FlexDirection::Column,
+        ..block()
+    };
+    let build = |edit: fn(&mut BoxStyle, LengthValue), display, root_display| {
+        let mut tree = SimpleTree::default();
+        let calc = LengthValue::Calc(tree.calc.insert(CalcExpression {
+            px: 6.,
+            percent: "90".parse().unwrap(),
+            ..Default::default()
+        }));
+        let root = tree.insert(None, root_style(root_display));
+        let mut held = BoxStyle {
+            display,
+            size: [Percent(1.), LengthValue::Auto],
+            max_size: [Px(300.), LengthValue::Auto],
+            margin: [Px(0.), LengthValue::Auto, Px(0.), LengthValue::Auto],
+            ..block()
+        };
+        edit(&mut held, calc);
+        let held = tree.insert(Some(root), held);
+        let contents = BoxStyle {
+            display: Display::Contents,
+            ..block()
+        };
+        let contents = tree.insert(Some(held), contents);
+        let mut half = sized(0., 10.);
+        half.size[0] = Percent(0.5);
+        half.margin[3] = Percent(0.1);
+        let half = tree.insert(Some(contents), half);
+        tree.insert(Some(held), sized(20., 10.));
+        let job = LayoutReleases::default().into_job(1, 1, tree, registry());
+        (job, root, [held, half])
+    };
+    let lay_out = |job: &mut LayoutJob, root, width| {
+        let solver = job.tree().style(root).display.child_solver();
+        let slices = LayoutCheckpoints::default();
+        let roots = [(root, space(width), solver)];
+        let mut run = job.txn_revalidate_roots(&roots, &slices);
+        slices
+            .run_to_completion(run.as_mut(), &mut Budget::new(u32::MAX))
+            .unwrap();
+        drop(run);
+        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        let laid_out = job.accepted_fragment(root).unwrap();
+        let boxes = canonicalize_fragment_tree(job.arena(), laid_out).fragments;
+        let geometry = |f: Fragment| {
+            let places: Vec<_> = f.children.iter().map(|c| c.offset).collect();
+            (f.node, f.size, f.overflow, places)
+        };
+        boxes.into_iter().map(geometry).collect::<Vec<_>>()
+    };
+    for (name, kept, edit) in cases {
+        for display in [Display::Block, Display::Flex, Display::Grid] {
+            let (mut job, root, [held, half]) = build(edit, display, Display::Flex);
+            let mut before = None;
+            // A block leaves the box to find its width, which the column gives it.
+            for (parent, width) in [
+                (Display::Flex, 400),
+                (Display::Flex, 420),
+                (Display::Block, 420),
+                (Display::Block, 440),
+                (Display::Flex, 440),
+                (Display::Flex, 300),
+                (Display::Flex, 460),
+                (Display::Flex, 480),
+            ] {
+                job.begin_txn();
+                job.txn_set_style(root, root_style(parent));
+                let edited = lay_out(&mut job, root, width);
+                let (mut fresh, root, _) = build(edit, display, parent);
+                fresh.begin_txn();
+                assert_eq!(
+                    edited,
+                    lay_out(&mut fresh, root, width),
+                    "{name} {display:?} {width}"
+                );
+                // A key without the basis lays the box out without it, a first time too.
+                let used = |node| edited.iter().find(|b| b.0 == node).unwrap().1.width;
+                let padding = if name == "padding" { width / 10 } else { 0 };
+                let off = used(held) - px(padding) - used(half) - used(half);
+                assert!(off.raw().abs() < 3, "{name} {display:?} {width}: {off:?}");
+                let now = job.accepted_fragment(held);
+                // The first resize lays out every box: a first layout has recorded nothing.
+                if kept && width == 480 {
+                    assert_eq!(now, before, "{name} {display:?}");
+                }
+                before = now;
+            }
+        }
+    }
+}

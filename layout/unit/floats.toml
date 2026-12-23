@@ -47,7 +47,6 @@ reason = "A flex factor is clamped to its domain and becomes an integer multiple
 "distribute_phase" = "named 1, local 2, call 4"
 "factor" = "named 3, local 2, arithmetic 2, comparison 2, cast 2, call 2, constant 5"
 "fmt" = "field 2"
-"resolve_flexible_lengths" = "call 1, field 2"
 
 ["layout/api/src/percentage.rs"]
 class = "conversion"

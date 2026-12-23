@@ -121,6 +121,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     #endif
     window.rootViewController = controller
     self.window = window
+    observeFrameHealth(window)
     window.makeKeyAndVisible()
   }
   func stateRestorationActivity(for scene: UIScene) -> NSUserActivity? {
@@ -221,6 +222,7 @@ func openKeyboardMinY(in host: UIView) -> CGFloat? {
 }
 
 @MainActor private func observeWallClock(_: some UIViewController) {}
+@MainActor private func observeFrameHealth(_: some UIView) {}
 @MainActor private func refreshWallClock(_: some UIViewController) {}
 
 @MainActor private func makeWindowScreen<T: UIScene>(_: T) -> ScreenController {

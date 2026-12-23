@@ -25,9 +25,30 @@ fn open(source: &str) -> Result<exact_core_engine::CoreEngine, String> {
     } else {
         exact_core_plan::StyleColumn::Ios
     };
-    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, inputs)?;
+    let mut links = exact_core_link::dynamic(inputs.column);
+    // The metric column alone does not select UIKit on an Android host.
+    if !cfg!(exact_host_appkit) {
+        links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST);
+    }
+    let mut engine = exact_core_engine::CoreEngine::selected(&plan, 1, inputs, links)?;
     engine.open("/").unwrap();
     Ok(engine)
+}
+
+#[test]
+fn android_does_not_admit_apple_selection_handlers() {
+    use exact_core_plan::{AdmissionHost, StyleColumn};
+
+    let plan = contract::compile(EDITOR).unwrap();
+    for column in [StyleColumn::Web, StyleColumn::Ios] {
+        let report = exact_core_link::dynamic(column)
+            .admit_on(AdmissionHost::AndroidCanvas, &plan, |_, _| {})
+            .unwrap();
+        assert_eq!(
+            report.missing.get("handlers.event.selectionchange"),
+            Some(&2)
+        );
+    }
 }
 
 fn show(engine: &mut impl Engine, scene: &mut Snapshot) {

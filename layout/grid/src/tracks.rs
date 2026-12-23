@@ -101,7 +101,7 @@ fn breadth(
     })
 }
 
-fn track_reads_basis(track: &GridTrackSize, calc: &CalcTable) -> bool {
+pub(crate) fn track_reads_basis(track: &GridTrackSize, calc: &CalcTable) -> bool {
     #[inline(never)]
     fn reads(track: &GridTrackSize, calc: &CalcTable) -> bool {
         match track {

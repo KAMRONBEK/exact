@@ -827,3 +827,83 @@ component App:
     );
     assert_eq!(mirror.nodes[&dyn_field].background, 0xFFE0_F2FE);
 }
+
+#[cfg(all(debug_assertions, not(any(exact_core_product, exact_caret_color))))]
+#[test]
+fn a_host_without_the_caret_reader_refuses_the_plan() {
+    let plan = contract::compile(
+        "component App\n  view\n    input aria-label=\"Name\" caret-color=\"#123456\"\n",
+    )
+    .unwrap();
+    let error = Session::boot(
+        &plan.encode(),
+        1,
+        viewport(),
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .err()
+    .unwrap();
+    assert!(error.contains("exact_caret_color"), "{error}");
+}
+
+#[cfg(all(exact_native, exact_android_canvas, exact_caret_color))]
+#[test]
+fn caret_colour_follows_the_nearest_scope_and_the_fields_scheme() {
+    let plan = contract::compile(
+        r##"component App:
+  state ink = "light-dark(#123456, #abcdef)"
+  action toggle:
+    ink = ink == "auto" ? "light-dark(#123456, #abcdef)" : "auto"
+  view:
+    column caret-color=ink:
+      input aria-label="Name" testId="name"
+      textarea aria-label="Body" testId="body" color-scheme="dark" padding=4 scroll-margin-bottom=12
+      input aria-label="Hidden" testId="hidden" caret-color="transparent"
+      textarea aria-label="Default" testId="default" caret-color="auto"
+      button "Toggle" press=toggle testId="toggle"
+"##,
+    )
+    .unwrap();
+    exact_core_link::emit(&plan).expect("Android product links");
+    let mut session = Session::boot(
+        &plan.encode(),
+        1,
+        viewport(),
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .unwrap();
+    let mut scene = Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let [name, body, hidden, default, toggle] =
+        ["name", "body", "hidden", "default", "toggle"].map(|id| scene.by_test_id(id).unwrap());
+    let light = Some(0xff12_3456);
+    let dark = Some(0xffab_cdef);
+    assert_eq!(scene.nodes[&name].caret_color, light);
+    assert_eq!(scene.nodes[&body].caret_color, dark);
+    assert_eq!(scene.nodes[&body].field_margins, [0., 12.]);
+    assert_eq!(scene.nodes[&body].field_insets, [4.; 4]);
+    assert_eq!(scene.nodes[&hidden].caret_color, Some(0));
+    assert_eq!(scene.nodes[&default].caret_color, None);
+    assert!(session.set_dark(true));
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(scene.nodes[&name].caret_color, dark);
+    for (time, color) in [(1, None), (2, dark)] {
+        assert!(session.press(
+            scene.revision,
+            toggle,
+            scene.nodes[&toggle].generation,
+            time
+        ));
+        let delta = scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert!(!delta.whole);
+        for id in [name, body] {
+            assert_eq!(scene.nodes[&id].caret_color, color);
+            assert_eq!(delta.masks[&id], 1 << 7);
+        }
+        for id in [hidden, default] {
+            assert!(!delta.masks.contains_key(&id));
+        }
+    }
+}

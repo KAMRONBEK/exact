@@ -120,7 +120,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Pointermove => Disposition::Lowered(Lowered { dom: "pointermove", inline: false, carried: Carried::Fixed(POINTER_ARGS), attachment: Attachment::Pointer }),
         E::Copy => Disposition::Refused("copy needs its own web delivery mechanism"),
         E::Cut => Disposition::Refused("cut needs its own web delivery mechanism"),
-        E::Paste => Disposition::Refused("paste needs its own web delivery mechanism"),
+        E::Paste => Disposition::Refused("paste reaches no handler on the web yet. Read pasted text with input or change"),
         E::Selectionchange => Disposition::Lowered(Lowered { dom: "selectionchange", inline: false, carried: Carried::Selection, attachment: Attachment::Listener }),
         E::Beforeunload => Disposition::Lowered(Lowered { dom: "beforeunload", inline: false, carried: Carried::None, attachment: Attachment::Window }),
         E::Wheel => Disposition::Lowered(Lowered { dom: "wheel", inline: false, carried: Carried::Fixed(&["wheelPayload(e)"]), attachment: Attachment::Listener }),
@@ -213,7 +213,7 @@ pub(crate) fn replace_once(
     Ok([&source[..hook.start], replacement, &source[hook.end..]].concat())
 }
 
-fn unique_hook(source: &str, anchor: &str) -> Result<std::ops::Range<usize>, String> {
+pub(crate) fn unique_hook(source: &str, anchor: &str) -> Result<std::ops::Range<usize>, String> {
     let mut matches = source.match_indices(anchor);
     let (Some((at, _)), None) = (matches.next(), matches.next()) else {
         return Err(format!(

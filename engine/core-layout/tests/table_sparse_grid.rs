@@ -744,3 +744,54 @@ fn a_flex_container_adds_the_caption_to_the_height_of_a_table() {
         assert_eq!(boxes[1].height, expected, "case {at}");
     }
 }
+
+/// Boxes that are neither rows nor cells keep their order when they are shown with their table.
+#[test]
+fn a_box_shown_in_a_table_comes_before_the_next_one() {
+    use LayoutKind::{Container, Table, TableRow};
+    let mut session = CoreSession::new(1);
+    session.set_layout_factory(Some(driver_all_without_inline));
+    let hidden = || {
+        let none = StyleValue::Display(Display::None);
+        site(&[rule(StylePropId::DISPLAY, none)])
+    };
+    let [table, first, second] = session
+        .turn(|t| {
+            let mut mount = |parent, kind, style| {
+                t.layout_node("", parent, kind, Constraints::new(6400, 6400), style)
+            };
+            let root = mount(None, Container, StyleSite::default())?;
+            let table = mount(Some(root), Table, hidden())?;
+            let first = mount(Some(table), Container, hidden())?;
+            let second = mount(Some(table), Container, fixed_box(40, 20))?;
+            mount(Some(table), TableRow, StyleSite::default())?;
+            Ok([table, first, second])
+        })
+        .unwrap();
+    session
+        .turn(|t| {
+            t.set_layout_style(table, StyleSite::default())?;
+            t.set_layout_style(first, fixed_box(40, 10))
+        })
+        .unwrap();
+    let top = |slot| session.layout_output(slot).unwrap().rect.y;
+    assert!(top(first) < top(second));
+}
+
+/// A modal dialog in a table lies in the top layer and adds nothing to the table's size.
+#[test]
+fn a_table_does_not_hold_its_dialog() {
+    let block = StyleValue::Display(Display::Block);
+    let table = [rule(StylePropId::DISPLAY, block)];
+    let parts: [(_, _, &[_], _); 3] = [
+        (None, LayoutKind::Table, &table, 1),
+        (Some(0), LayoutKind::Dialog, &[], 1),
+        (
+            Some(1),
+            LayoutKind::Container,
+            &[px(StylePropId::HEIGHT, 30)],
+            1,
+        ),
+    ];
+    assert_eq!(boxes(&parts)[0].height, 0);
+}
