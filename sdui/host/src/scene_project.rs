@@ -7,8 +7,10 @@
 //! structured `ProjectedNode` metadata for native UIKit/HWUI/Web host binding.
 
 use exact_core::scene_delta::StringProperty;
-use exact_core::sub_arena::{SubArenaId, SubArenaProfile, SubArenaQuota, SubArenaTable};
-use exact_core::{CoreSession, SlotId};
+use exact_core::sub_arena::{
+    SubArenaId, SubArenaProfile, SubArenaQuota, SubArenaTable, SubArenaTurn,
+};
+use exact_core::{CoreFault, CoreSession, SlotId};
 use exact_sdui_wire::{
     FormulaExpr, NodeAction, NodeAttr, NodeKind, NumFmt, ScalarValue, StylePresetTable,
     WidgetCellGraph, WireError, WireNode,
@@ -191,6 +193,17 @@ impl ProjectedScene {
         prev: Option<&ProjectedScene>,
         since_revision: u32,
     ) -> Result<Vec<u8>, WireError> {
+        self.encode_prj1(prev, since_revision, None)
+    }
+
+    /// `changed` holds the positions of every node that may differ from `prev`; the caller
+    /// answers for the two scenes having the same nodes in the same places.
+    pub(crate) fn encode_prj1(
+        &self,
+        prev: Option<&ProjectedScene>,
+        since_revision: u32,
+        changed: Option<&BTreeSet<usize>>,
+    ) -> Result<Vec<u8>, WireError> {
         let max_nodes = prj1_max_nodes_for_profile(self.profile);
         if self.nodes.len() > max_nodes {
             return Err(WireError::BudgetExceeded);
@@ -204,9 +217,12 @@ impl ProjectedScene {
                     && p.profile == self.profile
                     && p.skeleton_id == self.skeleton_id
                     && p.nodes.len() == self.nodes.len()
-                    && p.nodes.iter().zip(self.nodes.iter()).all(|(a, b)| {
-                        a.node_idx == b.node_idx && a.parent_idx == b.parent_idx && a.kind == b.kind
-                    })
+                    && (changed.is_some()
+                        || p.nodes.iter().zip(self.nodes.iter()).all(|(a, b)| {
+                            a.node_idx == b.node_idx
+                                && a.parent_idx == b.parent_idx
+                                && a.kind == b.kind
+                        }))
             });
 
         let frame_kind = if can_delta {
@@ -241,17 +257,18 @@ impl ProjectedScene {
         if !same_rev {
             if can_delta {
                 let p = prev.expect("prev checked above");
-                let mut count = 0usize;
-                for (cur, old) in self.nodes.iter().zip(p.nodes.iter()) {
-                    if cur != old {
+                let mut count = 0u16;
+                let mut encode_changed = |pos: usize| {
+                    if self.nodes[pos] != p.nodes[pos] {
                         count += 1;
-                        if count > max_nodes {
-                            return Err(WireError::BudgetExceeded);
-                        }
-                        encode_prj1_node(cur, &mut out);
+                        encode_prj1_node(&self.nodes[pos], &mut out);
                     }
+                };
+                match changed {
+                    Some(positions) => positions.iter().copied().for_each(&mut encode_changed),
+                    None => (0..self.nodes.len()).for_each(&mut encode_changed),
                 }
-                out[23..25].copy_from_slice(&(count as u16).to_le_bytes());
+                out[23..25].copy_from_slice(&count.to_le_bytes());
             } else {
                 for node in &self.nodes {
                     encode_prj1_node(node, &mut out);
@@ -1039,23 +1056,6 @@ pub fn build_remote_nodes(
     style_presets: &StylePresetTable,
 ) -> Vec<ProjectedNode> {
     let mut out = Vec::with_capacity(nodes.len());
-    visit_remote_nodes(
-        nodes,
-        registered_components,
-        slot_values,
-        style_presets,
-        |node| out.push(node),
-    );
-    out
-}
-
-pub(crate) fn visit_remote_nodes(
-    nodes: &[WireNode],
-    registered_components: &BTreeSet<String>,
-    slot_values: &BTreeMap<u16, ScalarValue>,
-    style_presets: &StylePresetTable,
-    mut visit: impl FnMut(ProjectedNode),
-) {
     const FB_OWNED: u8 = 1;
     const FB_ACTIVE: u8 = 2;
     const FB_HIDDEN: u8 = 4;
@@ -1105,16 +1105,16 @@ pub(crate) fn visit_remote_nodes(
         let mut aria_label = None;
         let mut island = None;
         if let Some(val) = slot_values.get(&idx16) {
-            match node.kind {
-                NodeKind::DeferredSlot | NodeKind::Text | NodeKind::Kpi => {
+            match slot_field(node.kind) {
+                Some(SlotField::Text) => {
                     text = val.to_display();
                     text_overridden = true;
                 }
-                NodeKind::Button => {
+                Some(SlotField::Label) => {
                     label = Some(val.to_display());
                     label_overridden = true;
                 }
-                _ => {}
+                None => {}
             }
         }
         for attr in &node.attrs {
@@ -1143,7 +1143,7 @@ pub(crate) fn visit_remote_nodes(
                 _ => {}
             }
         }
-        visit(ProjectedNode {
+        out.push(ProjectedNode {
             node_idx: idx16,
             parent_idx: (node.parent != u16::MAX).then_some(node.parent),
             slot_id: SlotId {
@@ -1169,6 +1169,22 @@ pub(crate) fn visit_remote_nodes(
             chart: None,
             chart_index: None,
         });
+    }
+    out
+}
+
+/// The projected field a slot value replaces.
+pub(crate) enum SlotField {
+    Text,
+    Label,
+}
+
+/// `None` for a kind that no `SlotDelta` may patch.
+pub(crate) fn slot_field(kind: NodeKind) -> Option<SlotField> {
+    match kind {
+        NodeKind::DeferredSlot | NodeKind::Text | NodeKind::Kpi => Some(SlotField::Text),
+        NodeKind::Button => Some(SlotField::Label),
+        _ => None,
     }
 }
 
@@ -1204,6 +1220,50 @@ fn format_x3n_id(node_idx: u16, buf: &mut [u8; 10]) -> &str {
     let len = digits.len() - d;
     buf[4..4 + len].copy_from_slice(&digits[d..]);
     std::str::from_utf8(&buf[..4 + len]).unwrap()
+}
+
+/// Write the fields of a mounted node that differ from `prev`, or all of them without one.
+pub(crate) fn write_changed_fields(
+    turn: &mut SubArenaTurn<'_, '_>,
+    slot: SlotId,
+    prev: Option<&ProjectedNode>,
+    node: &ProjectedNode,
+) -> Result<(), CoreFault> {
+    let same_kind = prev.is_some_and(|p| p.kind == node.kind);
+    let primary_text = primary_text_for(node);
+    if !prev.is_some_and(|p| primary_text_for(p) == primary_text) {
+        turn.set_text(slot, primary_text)?;
+    }
+    if !same_kind {
+        turn.set_string_property(slot, StringProperty::SemanticTag, node.semantic_tag)?;
+        let mut id_buf = [0u8; 10];
+        let id_str = format_x3n_id(node.node_idx, &mut id_buf);
+        turn.set_string_property(slot, StringProperty::Id, id_str)?;
+        turn.set_role(slot, role_for_kind(node.kind))?;
+    }
+    let eff_label = effective_label_for(node);
+    if prev.and_then(effective_label_for) != eff_label {
+        if let Some(l) = eff_label {
+            turn.set_string_property(slot, StringProperty::Label, l)?;
+        } else {
+            turn.clear_string_property(slot, StringProperty::Label)?;
+        }
+    }
+    if prev.and_then(|p| p.value.as_deref()) != node.value.as_deref() {
+        if let Some(val) = &node.value {
+            turn.set_string_property(slot, StringProperty::Value, val)?;
+        } else {
+            turn.clear_string_property(slot, StringProperty::Value)?;
+        }
+    }
+    if prev.and_then(|p| p.placeholder.as_deref()) != node.placeholder.as_deref() {
+        if let Some(ph) = &node.placeholder {
+            turn.set_string_property(slot, StringProperty::Placeholder, ph)?;
+        } else {
+            turn.clear_string_property(slot, StringProperty::Placeholder)?;
+        }
+    }
+    Ok(())
 }
 
 /// Atomically commit `nodes` into `CoreSession` via `SubArenaTable::run_turn`, keying slot reuse
@@ -1277,10 +1337,7 @@ pub fn commit_projected_scene(
         let mut next = BTreeMap::new();
         let mut prev_cursor = 0usize;
         let mut old_iter = old_slots.iter().peekable();
-        let mut id_buf = [0u8; 10];
         for node in &nodes {
-            let primary_text = primary_text_for(node);
-            let eff_label = effective_label_for(node);
             let prev_node = if let Some(ref map) = prev_by_idx {
                 map.get(&node.node_idx).copied()
             } else if let Some(pn) = prev_nodes {
@@ -1316,48 +1373,15 @@ pub fn commit_projected_scene(
                 old_slots.get(&node.node_idx).copied()
             };
             if let Some(existing) = existing_slot {
-                let same_kind = prev_node.is_some_and(|p| p.kind == node.kind);
-                if !prev_node.is_some_and(|p| primary_text_for(p) == primary_text) {
-                    turn.set_text(existing, primary_text)?;
-                }
-                if !same_kind {
-                    turn.set_string_property(
-                        existing,
-                        StringProperty::SemanticTag,
-                        node.semantic_tag,
-                    )?;
-                    let id_str = format_x3n_id(node.node_idx, &mut id_buf);
-                    turn.set_string_property(existing, StringProperty::Id, id_str)?;
-                    turn.set_role(existing, role_for_kind(node.kind))?;
-                }
-                if prev_node.and_then(effective_label_for) != eff_label {
-                    if let Some(l) = eff_label {
-                        turn.set_string_property(existing, StringProperty::Label, l)?;
-                    } else {
-                        turn.clear_string_property(existing, StringProperty::Label)?;
-                    }
-                }
-                if prev_node.and_then(|p| p.value.as_deref()) != node.value.as_deref() {
-                    if let Some(val) = &node.value {
-                        turn.set_string_property(existing, StringProperty::Value, val)?;
-                    } else {
-                        turn.clear_string_property(existing, StringProperty::Value)?;
-                    }
-                }
-                if prev_node.and_then(|p| p.placeholder.as_deref()) != node.placeholder.as_deref() {
-                    if let Some(ph) = &node.placeholder {
-                        turn.set_string_property(existing, StringProperty::Placeholder, ph)?;
-                    } else {
-                        turn.clear_string_property(existing, StringProperty::Placeholder)?;
-                    }
-                }
+                write_changed_fields(turn, existing, prev_node, node)?;
                 next.insert(node.node_idx, existing);
             } else {
-                let slot = turn.create_text(primary_text)?;
+                let slot = turn.create_text(primary_text_for(node))?;
                 turn.set_string_property(slot, StringProperty::SemanticTag, node.semantic_tag)?;
+                let mut id_buf = [0u8; 10];
                 let id_str = format_x3n_id(node.node_idx, &mut id_buf);
                 turn.set_string_property(slot, StringProperty::Id, id_str)?;
-                if let Some(l) = eff_label {
+                if let Some(l) = effective_label_for(node) {
                     turn.set_string_property(slot, StringProperty::Label, l)?;
                 }
                 if let Some(val) = &node.value {
