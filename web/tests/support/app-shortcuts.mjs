@@ -85,5 +85,8 @@ export async function appShortcuts(build, visit, engine, dev) {
     }
     await page.getByRole('button',{name:'Dialog'}).click();
     await press(['Space','.'], [3,9,7]);
+    await press(['ArrowRight'], [3,9,7]);
+    expect(await page.getByRole('dialog').isVisible()).toBe(false);
+    await press(['ArrowRight'], [3,9,8]);
   });
 }

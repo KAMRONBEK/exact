@@ -1198,7 +1198,7 @@ fn build_at(
             "tool/tests/images/MixedChecks",
         );
         sources.swift(
-            hooks.gestures || hooks.layout_pan.is_some() || flags.back_guards,
+            hooks.gestures || hooks.layout_pan.is_some() || flags.back_guards || hooks.snap,
             "swift/GestureScroll",
         );
         hooks.attach_optional_bridges(

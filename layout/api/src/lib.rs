@@ -78,7 +78,9 @@ pub mod child_list;
 mod cold_absolute;
 mod cold_child;
 pub use cold_absolute::{AbsoluteBox, AbsoluteParent};
-pub use cold_child::{border_box, childless_needs_tracks, sized_by_tracks, ChildSummary};
+pub use cold_child::{
+    border_box, childless_needs_tracks, rect_fits_in_box, sized_by_tracks, ChildSummary,
+};
 pub mod fragment;
 mod host;
 pub use host::{HostAxis, HostBlock};

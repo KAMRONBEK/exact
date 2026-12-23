@@ -1453,6 +1453,7 @@ grow = [
   [15, "Keep scroll indicators on the current display while their page resizes during a fold (LLP 1123 D14)."],
   [7, "Apply signed route insets without replacing other contributions to the controller (LLP 1123 D11)."],
   [69, "Bind overlay controls to the page’s content scroll view for native scroll edge effects (LLP 1123 D12)."],
+  [10, "Let a list inside a coasting pager follow the same touch through one gesture-delegate method (LLP 1172.002)."],
 ]
 
 [[piece]]
@@ -4305,6 +4306,7 @@ grow = [
   [6, "Focus enabled sliders by keyboard from desktop accessibility commands (LLP 1197 D5)."],
   [17, "Share the declared read workers with a display that has no desktop presenter (LLP 1197 D1)."],
   [22, "Ask a still picture provider once while its source stays mounted (LLP 1197 D1)."],
+  [35, "Follow one touch contact from its start in the direct window (LLP 1231.000 D3)."],
 ]
 
 [[piece]]

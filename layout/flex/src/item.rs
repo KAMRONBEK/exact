@@ -923,7 +923,9 @@ impl Item {
         let offer = if c.main == 1
             && c.inner[0].is_none()
             && parent.available[0] == Available::MaxContent
-            && (self.fits_column_width(style, c) || self.width_reads_height(tree))
+            && (self.fits_column_width(style, c)
+                || style.size[0].is_intrinsic_keyword()
+                || self.width_reads_height(tree))
         {
             self.use_preferred_height(style, space);
             Available::MaxContent
@@ -1296,11 +1298,7 @@ fn natural_width_flex(
     *budget -= children.len() as u16;
     let calc = tree.calc_table();
     let is_block = s.display == Display::Block;
-    let is_row = !is_block
-        && matches!(
-            s.flex_direction,
-            FlexDirection::Row | FlexDirection::RowReverse
-        );
+    let is_row = !is_block && !s.flex_direction.is_column();
     for &c in children {
         let cs = tree.style(c);
         if cs.display == Display::None {

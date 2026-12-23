@@ -96,6 +96,7 @@ row_hooks! {
     retire: String = String::new(),
     retired_events: bool = false,
     root_capture: bool = false,
+    modal_keys: bool = false,
     client_shell: bool = false,
     menu_pointer: bool = false,
     layout_pan: bool = false,

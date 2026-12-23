@@ -68,6 +68,7 @@ mod shadows;
 mod sink;
 pub(crate) use sink::{err, err_dependent, err_for_type, Sink};
 pub use sink::{TypeError, MAX_REFUSALS};
+mod slots;
 mod static_data;
 mod surface_arguments;
 use surface_arguments::SurfaceArguments;
