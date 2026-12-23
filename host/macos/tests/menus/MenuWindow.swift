@@ -37,8 +37,9 @@ extension ExactMacAppDelegate {
       ("", nil, "", []),
       ("Quit Menu Commands", #selector(NSApplication.terminate(_:)), "q", command),
     ]
-    guard app.items.count == expected.count,
-      zip(app.items, expected).allSatisfy({ item, entry in
+    guard app.items.count == expected.count + 2, app.items[0].submenu?.title == "Services",
+      app.items[1].isSeparatorItem,
+      zip(app.items.dropFirst(2), expected).allSatisfy({ item, entry in
         item.title == entry.0 && item.action == entry.1 && item.target == nil
           && item.keyEquivalent == entry.2
           && (item.isSeparatorItem || item.keyEquivalentModifierMask == entry.3)

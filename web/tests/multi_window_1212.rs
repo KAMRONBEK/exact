@@ -254,6 +254,45 @@ fn an_adaptive_list_keeps_focus_when_a_detail_opens() {
         );
     let (_, site) = build_site("adaptive-list", &source);
     assert!(site.contains("[data-route-top=false]:not([data-route-list]) *"));
+    let release = "current=new Set(stack.map";
+    assert!(
+        !site.contains(release),
+        "one stack has no other list to release"
+    );
+
+    let tabs = r#"
+routes nav
+  tab one "/" split List width=240 minWidth=600 empty=Nothing
+    item "/item" List
+  tab two "/two" split List width=240 minWidth=600 empty=Nothing
+    thing "/thing" List
+  notfound NotFound
+component App
+  action two
+    nav = select(nav, "two")
+  view
+    main position="relative"
+      button "Two" press=two
+      outlet
+component List
+  view
+    text "List"
+component Nothing
+  view
+    text "Nothing"
+component NotFound
+  props
+    url: string
+  view
+    text url
+"#;
+    let (_, site) = build_site("empty-tabs", tabs);
+    assert!(site.contains(release));
+    assert!(
+        !site.contains("routeSplitAuthored"),
+        "a panel's own inertness covers no visit"
+    );
+    assert!(!site.contains("row.attrs.inert"));
 }
 
 #[test]
@@ -767,7 +806,7 @@ component NotFound
               if (idx >= 0) this.parentElement.children.splice(idx, 1);
               this.parentElement = null;
             }},
-            querySelector() {{ return null; }},
+            matches() {{ return false; }},
             contains() {{ return false; }},
           }};
           return el;

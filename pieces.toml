@@ -4036,6 +4036,7 @@ grow = [
   [236, "Load declared GET sources and follow one native input through tabs and branches in the plain runner (LLP 1197 D1 and D2)."],
   [135, "Fetch, decode and keep pictures named by URL in the plain runner (LLP 1197 D1)."],
   [66, "Files opens HEIC and AVIF photos through the decoder installed in Windows, with a size limit before any pixel is copied."],
+  [156, "One optional system-wide shortcut: which button may own it, its registration with Windows and its route to that button's command (LLP 1197 D5)."],
 ]
 
 [[piece]]

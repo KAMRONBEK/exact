@@ -45,11 +45,7 @@ impl Provider {
 }
 
 pub(super) fn provider<C: crate::Sources>() -> Option<Provider> {
-    #[cfg(feature = "fields")]
-    if C::INPUTS > 1 {
-        return None;
-    }
-    C::COMMAND_BUTTONS.then(|| Provider(RefCell::new(Weak::new())))
+    crate::buttons::exposed::<C>().then(|| Provider(RefCell::new(Weak::new())))
 }
 
 pub(super) fn handle(port: &Port, message: u32, w: usize, l: isize) -> Option<isize> {
@@ -59,13 +55,7 @@ pub(super) fn handle(port: &Port, message: u32, w: usize, l: isize) -> Option<is
             let root = if let Some(root) = provider.root() {
                 root.to_interface()
             } else {
-                let watch = port.targets.watch_buttons();
-                let root = ComObject::new(Root {
-                    hwnd: HWND(port.hwnd),
-                    watch,
-                    tx: RefCell::new(Some(port.tx.clone())),
-                    previous: Default::default(),
-                });
+                let root = Root::new(port);
                 let simple = root.to_interface::<IRawElementProviderSimple>();
                 provider.0.replace(simple.downgrade().ok()?);
                 root.watch.notify(port.hwnd as usize);
@@ -88,6 +78,13 @@ pub(super) fn handle(port: &Port, message: u32, w: usize, l: isize) -> Option<is
             Some(port.controls().all(|field| {
                 field.store().edit_target().is_some() && unsafe { field.finish_input(port) }.is_ok()
             }) as isize)
+        }
+        #[cfg(feature = "global-shortcuts")]
+        WM_HOTKEY => {
+            let key = port.hotkey.as_ref()?.pressed(w, l)?;
+            // A command refused here leaves nothing to report to the key.
+            let _ = Root::new(port).send(|watch| watch.shortcut(key).ok_or(Denied::Retired));
+            Some(0)
         }
         UPDATED | WM_SETFOCUS => {
             if let Some(root) = provider.root() {
@@ -164,6 +161,17 @@ fn options() -> ProviderOptions {
 }
 
 impl Root {
+    fn new(port: &Port) -> ComObject<Self> {
+        let watch = port.targets.watch_buttons();
+        ComObject::new(Self {
+            hwnd: HWND(port.hwnd),
+            // A shortcut may already watch these buttons. The next change is compared with them.
+            previous: RefCell::new(watch.items()),
+            watch,
+            tx: RefCell::new(Some(port.tx.clone())),
+        })
+    }
+
     fn live(&self) -> Result<()> {
         self.tx.borrow().is_some().then_some(()).ok_or_else(retired)
     }
@@ -179,6 +187,60 @@ impl Root {
             return Err(retired());
         }
         Ok(point)
+    }
+
+    /// Submit one command from another process or the window's reserved key.
+    fn send(
+        &self,
+        request: impl FnOnce(&Watch) -> std::result::Result<Message, Denied>,
+    ) -> Result<()> {
+        self.live()?;
+        #[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
+        let mut event = request(&self.watch).map_err(|e| match e {
+            Denied::Retired => retired(),
+            Denied::Disabled => HRESULT(UIA_E_ELEMENTNOTENABLED as i32).into(),
+            #[cfg(feature = "slider")]
+            Denied::Invalid => windows::Win32::Foundation::E_INVALIDARG.into(),
+            #[cfg(feature = "slider")]
+            Denied::Busy => HRESULT(UIA_E_INVALIDOPERATION as i32).into(),
+        })?;
+        let hwnd = self.hwnd.0;
+        let mut info = GUITHREADINFO {
+            cbSize: size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        let thread = unsafe { GetWindowThreadProcessId(hwnd, null_mut()) };
+        if thread == 0
+            || unsafe { GetGUIThreadInfo(thread, &mut info) } == 0
+            || info.flags & GUI_INMENUMODE != 0
+            || unsafe { IsWindowEnabled(hwnd) } == 0
+        {
+            return Err(HRESULT(UIA_E_INVALIDOPERATION as i32).into());
+        }
+        #[cfg(feature = "fields")]
+        if unsafe { SendMessageW(hwnd, PREPARE, 0, 0) } == 0 {
+            return Err(HRESULT(UIA_E_INVALIDOPERATION as i32).into());
+        }
+        #[cfg(feature = "copy-text")]
+        if event.button.as_ref().is_some_and(|b| b.invokes())
+            && self.active()
+            && unsafe { IsWindowVisible(hwnd) } != 0
+        {
+            event.press = Some(event.window.copies.lock().unwrap().interval());
+        }
+        let channel = self.tx.borrow();
+        let tx = channel.as_ref().ok_or_else(retired)?;
+        let busy = HRESULT(UIA_E_INVALIDOPERATION as i32);
+        #[cfg(feature = "player")]
+        if let Some(gate) = self.watch.targets.buttons.media() {
+            return gate
+                .submit(event.version, &self.watch.targets.version, || {
+                    tx.try_send(event).is_ok()
+                })
+                .then_some(())
+                .ok_or_else(|| busy.into());
+        }
+        tx.try_send(event).map_err(|_| busy.into())
     }
 }
 
@@ -281,60 +343,7 @@ impl Command {
     }
 
     fn send(&self, action: Action) -> Result<()> {
-        self.root.live()?;
-        let event = self
-            .root
-            .watch
-            .request(self.id, action)
-            .map_err(|e| match e {
-                Denied::Retired => retired(),
-                Denied::Disabled => HRESULT(UIA_E_ELEMENTNOTENABLED as i32).into(),
-                #[cfg(feature = "slider")]
-                Denied::Invalid => windows::Win32::Foundation::E_INVALIDARG.into(),
-                #[cfg(feature = "slider")]
-                Denied::Busy => HRESULT(UIA_E_INVALIDOPERATION as i32).into(),
-            })?;
-        let hwnd = self.root.hwnd.0;
-        let mut info = GUITHREADINFO {
-            cbSize: size_of::<GUITHREADINFO>() as u32,
-            ..Default::default()
-        };
-        let thread = unsafe { GetWindowThreadProcessId(hwnd, null_mut()) };
-        if thread == 0
-            || unsafe { GetGUIThreadInfo(thread, &mut info) } == 0
-            || info.flags & GUI_INMENUMODE != 0
-            || unsafe { IsWindowEnabled(hwnd) } == 0
-        {
-            return Err(HRESULT(UIA_E_INVALIDOPERATION as i32).into());
-        }
-        #[cfg(feature = "fields")]
-        if unsafe { SendMessageW(hwnd, PREPARE, 0, 0) } == 0 {
-            return Err(HRESULT(UIA_E_INVALIDOPERATION as i32).into());
-        }
-        #[cfg(feature = "copy-text")]
-        let event = {
-            let mut event = event;
-            if event.button.as_ref().is_some_and(|b| b.invokes())
-                && self.root.active()
-                && unsafe { IsWindowVisible(self.root.hwnd.0) } != 0
-            {
-                event.press = Some(event.window.copies.lock().unwrap().interval());
-            }
-            event
-        };
-        let channel = self.root.tx.borrow();
-        let tx = channel.as_ref().ok_or_else(retired)?;
-        let busy = HRESULT(UIA_E_INVALIDOPERATION as i32);
-        #[cfg(feature = "player")]
-        if let Some(gate) = self.root.watch.targets.buttons.media() {
-            return gate
-                .submit(event.version, &self.root.watch.targets.version, || {
-                    tx.try_send(event).is_ok()
-                })
-                .then_some(())
-                .ok_or_else(|| busy.into());
-        }
-        tx.try_send(event).map_err(|_| busy.into())
+        self.root.send(|watch| watch.request(self.id, action))
     }
 }
 

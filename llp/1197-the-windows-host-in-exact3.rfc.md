@@ -6575,6 +6575,43 @@ as well as [local light overrides and transparent labels](../host/windows/form/t
 3. **Pay for what you use (P9):** Tray icon, global shortcuts, WebView2 hosting, and heavy text-editor services link only when the app's **generated reachability set** (plan, data code, and declared update envelope; `LLP 1172.006` E8, `LLP 1172.014` E7) reaches them.
 4. **Incremental scene-fed UI Automation:** UI Automation updates derive from `exact3`'s scene change receipts, item-keyed identities (`LLP 1172.015` E3, E6, E7), the window-thread live editing store (`D2`), and the displayed scroll offset (`D4`). Conformance is checked semantically against a hand-built Fluent screen and ARIA-AT (internal scene layout nodes and UIA elements are not 1:1). Whether M3 Windows keeps `accesskit-windows` directly (dropping `accesskit_winit`) or writes a direct on-demand UIA provider over `Snapshot` is Open Question 1.
 
+#### Global Print Screen in a packaged window
+
+The Windows carrier trial links `global-shortcuts` for a trusted
+embedding. Set `Sources::COMMAND_BUTTONS`, supply the
+`device.global-shortcuts` grant in the packaged manifest and set
+`Sources::GLOBAL_SHORTCUT` to `PrintScreen` or
+`Control+Shift+PrintScreen`. Put that token in one named button's
+`aria-keyshortcuts`. Before creating a window, refuse a missing grant, an
+unsupported chord, hidden commands and a plan in which no button can ever
+carry the token. A button inside a scroll region or a list counts only with
+`Sources::SCROLL_BUTTONS`. A loose plan or a focused shortcut alone cannot
+reserve a key. The general package import and generated selection remain open under
+LLP 1172.008.000.
+
+Before showing the window, call
+[RegisterHotKey](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerhotkey)
+with `MOD_NOREPEAT`. Return the chord and the Windows error on refusal.
+Allow bare Print Screen only when the current user's
+`PrintScreenKeyForSnippingEnabled` setting explicitly disables screen
+capture. Otherwise suggest Control+Shift+PrintScreen. Never change the
+system binding. Release the registration on the owning thread before
+detaching the window.
+
+Check the window, identifier and chord on `WM_HOTKEY`. Send the one
+presented button that carries the token through the same path as a UI
+Automation command. That path refuses a disabled button or window and an
+open menu, and delivers a buffered edit first. Do nothing when two buttons
+carry the token. The key does not activate the window. As with UI
+Automation, the action can write the clipboard only while the window
+already has focus.
+
+The [admission and selection tests](../host/windows/tests/window/hotkey.rs) run on every
+build host. The [desktop tests](../host/windows/tests/desktop/hotkey.rs)
+check the registration, routing, contention and release on a private
+desktop. One sends Control+Shift+PrintScreen as keyboard input to a hidden
+window and checks that holding the chord runs its command once.
+
 Use [TextScaleFactor](https://learn.microsoft.com/en-us/uwp/api/windows.ui.viewmanagement.uisettings.textscalefactor)
 for form editors. Subscribe to [size changes](https://learn.microsoft.com/en-us/uwp/api/windows.ui.viewmanagement.uisettings.textscalefactorchanged)
 per window. Acquire a fresh [activation factory](https://learn.microsoft.com/en-us/windows/win32/api/roapi/nf-roapi-rogetactivationfactory)
