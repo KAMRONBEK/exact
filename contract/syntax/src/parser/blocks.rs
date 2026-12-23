@@ -311,7 +311,7 @@ impl Parser<'_> {
             p.case_end(&pattern, "statements")?;
             Ok((pattern, p.block(|q| q.stmt(action))?, at))
         })?;
-        Ok(match self.match_cases(cases, None, span)? {
+        Ok(match Self::match_cases(cases, None, span)? {
             Cases::Option(some, none) => Stmt::Match {
                 subject,
                 some,

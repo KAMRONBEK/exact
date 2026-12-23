@@ -243,6 +243,7 @@ impl Parser<'_> {
         let mut subject = Some(self.node_match_head()?);
         let mut cases = Vec::new();
         if matches!(self.peek_kind(), TokenKind::Indent) {
+            let block = self.mark();
             self.bump();
             while self.block_more() {
                 if self.at_slashdash() {
@@ -253,6 +254,7 @@ impl Parser<'_> {
                 let body = self.view_block()?;
                 cases.last_mut().expect("the case just read").1 = body;
             }
+            self.finish(block, crate::cst::SyntaxKind::IndentBlock);
         }
         self.finish_node_match(&mut subject, cases, span, out)
     }
@@ -300,7 +302,7 @@ impl Parser<'_> {
         span: Span,
         out: &mut Vec<Node>,
     ) -> R<()> {
-        let cases = self.match_cases(cases, Some(Vec::new()), span)?;
+        let cases = Self::match_cases(cases, Some(Vec::new()), span)?;
         let subject = subject.take().expect("match subject");
         self.record_extent(span);
         out.push(match cases {

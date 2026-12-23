@@ -187,6 +187,10 @@ impl Parser<'_> {
                 unreachable!();
             }
             if self.at_punct("/-") {
+                // A braced match can omit the comma before the next case.
+                if matches!(self.peek2(), TokenKind::Ident(word) if word == "case") {
+                    break;
+                }
                 return self.err(
                     "syntax-slashdash-placement",
                     "`/-` disables a whole declaration, member, view node, or list item — not a binary operand",

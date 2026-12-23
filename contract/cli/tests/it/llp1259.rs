@@ -132,6 +132,7 @@ fn llp1259_option_match_reads_alike_in_every_position() {
         (&[none], "contract-match-arms"),
         (&[some, ("Big", "\"b\"")], "syntax-expected"),
         (&[none, ("_", "_")], "type-unknown-name"),
+        (&[none, ("_", "__opt_0")], "type-unknown-name"),
     ] {
         for (position, src) in option_matches(cases) {
             let e = contract::compile(&src).expect_err(position);
@@ -151,17 +152,54 @@ fn llp1259_option_match_reads_alike_in_every_position() {
     }
 }
 
-/// `_`, like `??`, reads the option's value under a name only the parser knows.
+#[test]
+fn llp1259_option_wildcard_preserves_outer_names() {
+    let src = r#"type Item = { title: string? }
+fn f(s: string?, __opt_0: Item) -> string = (match s { case none => none, case _ => some(__opt_0) })?.title ?? "empty"
+component App:
+  state s: string? = some("value")
+  view:
+    text(f(s, Item(title=some("ready"))))
+"#;
+    let plan = |src: &str| contract::compile(src).unwrap().encode();
+    let wildcard = plan(src);
+    assert_eq!(wildcard, plan(&src.replace("__opt_0", "outer")));
+    assert_eq!(wildcard, plan(&src.replace("case _", "case some(x)")));
+}
+
 #[test]
 fn llp1259_option_value_without_a_name_is_no_symbol() {
-    let name = format!("contract-llp1259-symbols-{}.contract", std::process::id());
-    let path = std::env::temp_dir().join(name);
+    let path = std::path::Path::new("option.contract");
+    let mut session = contract::CompileSession::new();
+    let mut symbols = |src: String| {
+        session.set_contract_overlay(path, src);
+        session.symbols_json(path, None).unwrap()
+    };
     for (position, src) in option_matches(&[("none", "\"n\""), ("_", "s ?? \"y\"")]) {
-        std::fs::write(&path, src).unwrap();
-        let graph = contract::symbols_json(&path, None).unwrap();
+        let graph = symbols(src);
         assert!(!graph.contains("\"local\""), "{position}: {graph}");
     }
-    std::fs::remove_file(&path).unwrap();
+    // The outer `??` and its subject start at the same `match`. Only the inner case names x.
+    let graph = symbols(
+        r#"component App:
+  state s: string? = none
+  derive label = (match s { case some(x) => some(x), case none => none }) ?? "off"
+  view:
+    text(label)
+"#
+        .into(),
+    );
+    let graph: serde_json::Value = serde_json::from_str(&graph).unwrap();
+    for key in ["definitions", "references"] {
+        let names: Vec<_> = graph[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["kind"] == "local")
+            .map(|s| s["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["x"], "{key}");
+    }
 }
 
 #[test]

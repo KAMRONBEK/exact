@@ -208,7 +208,12 @@ impl Parser<'_> {
             ) {
                 self.next();
             }
-            if !comma && !self.at_punct("}") && !self.at_ident("case") && !self.at_ident("else") {
+            if !comma
+                && !self.at_punct("}")
+                && !self.at_ident("case")
+                && !self.at_ident("else")
+                && !self.at_slashdash()
+            {
                 return self.err(
                     "syntax-expected",
                     format!(
@@ -219,13 +224,12 @@ impl Parser<'_> {
             }
         }
         self.built(below, span)?;
-        self.match_value(subject, arms, span)
+        Self::match_value(subject, arms, span)
     }
 
     /// Tell an option's cases from the others. An option's two come in any order, and `_`
     /// stands for the one not written. `without_none` is the body where `none` may be left out.
     pub(super) fn match_cases<T>(
-        &mut self,
         written: Vec<Case<T>>,
         without_none: Option<T>,
         span: Span,
@@ -258,23 +262,26 @@ impl Parser<'_> {
                     mut bindings,
                     ..
                 } if variant == "some" => {
-                    if some.is_some() {
-                        return duplicate("match arm", "some", at, span);
+                    if let Some((first, _)) = some {
+                        return duplicate("match arm", "some", at, first);
                     }
-                    some = bindings.pop().map(|var| (var, body));
+                    let var = bindings.pop().expect("some(x) binds one name");
+                    some = Some((at, (var, body)));
                 }
                 MatchPattern::Variant { variant, .. } if variant == "none" => {
-                    if none.is_some() {
-                        return duplicate("match arm", "none", at, span);
+                    if let Some((first, _)) = none {
+                        return duplicate("match arm", "none", at, first);
                     }
-                    none = Some(body);
+                    none = Some((at, body));
                 }
                 MatchPattern::Wildcard => {
                     rest = true;
                     if some.is_none() {
-                        some = Some((self.fresh_opt_var(), body));
+                        // Keep this name out of source scope and distinct from
+                        // OPT_BINDER so a following `?.` reads the whole match.
+                        some = Some((at, ("@_".into(), body)));
                     } else if none.is_none() {
-                        none = Some(body);
+                        none = Some((at, body));
                     } else {
                         return refuse(
                             "type-match-unreachable",
@@ -298,21 +305,18 @@ impl Parser<'_> {
             message: format!("`match` on an option needs `case {case}`, or `case _` for the rest"),
             span,
         };
-        Ok(Cases::Option(
-            some.ok_or_else(|| missing("some(x)"))?,
-            none.or(without_none).ok_or_else(|| missing("none"))?,
-        ))
+        let (_, some) = some.ok_or_else(|| missing("some(x)"))?;
+        let none = none
+            .map(|(_, body)| body)
+            .or(without_none)
+            .ok_or_else(|| missing("none"))?;
+        Ok(Cases::Option(some, none))
     }
 
-    /// The expression a `match` with these cases is.
-    pub(super) fn match_value(
-        &mut self,
-        subject: Expr,
-        written: Vec<Case<Expr>>,
-        span: Span,
-    ) -> R<Expr> {
+    /// Build the same expression for braced and indented cases.
+    pub(super) fn match_value(subject: Expr, written: Vec<Case<Expr>>, span: Span) -> R<Expr> {
         let subject = Box::new(subject);
-        Ok(match self.match_cases(written, None, span)? {
+        Ok(match Self::match_cases(written, None, span)? {
             Cases::Option((var, some), none) => Expr::Match {
                 subject,
                 var,

@@ -300,30 +300,28 @@ impl Parser<'_> {
         }
         self.next(); // Indent
 
+        let read_case = |p: &mut Self| -> R<_> {
+            let (pattern, at) = p.match_case(span)?;
+            if !p.eat_punct(":") {
+                p.expect_punct("=>")?;
+            }
+            let body = p.expr()?;
+            p.newline()?;
+            Ok((pattern, body, at))
+        };
         let mut arms = Vec::new();
         while self.block_more() {
             if self.at_slashdash() {
                 let sm = self.mark();
                 self.next();
-                let _ = self.discarding(|p| {
-                    p.match_case(span)?;
-                    p.expect_punct(":")?;
-                    let _ = p.expr()?;
-                    p.newline()
-                })?;
+                self.discarding(read_case)?;
                 self.finish(sm, crate::cst::SyntaxKind::SlashdashItem);
                 continue;
             }
-            let (pattern, arm_span) = self.match_case(span)?;
-            if !self.eat_punct(":") {
-                self.expect_punct("=>")?;
-            }
-            let body = self.expr()?;
+            arms.push(read_case(self)?);
             below = below.max(self.last);
-            self.newline()?;
-            arms.push((pattern, body, arm_span));
         }
         self.built(below, span)?;
-        self.match_value(subject, arms, span)
+        Self::match_value(subject, arms, span)
     }
 }
