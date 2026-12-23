@@ -711,7 +711,7 @@ fn only_navigation_hierarchy_readers_observe_stack_insets() {
 
 #[test]
 fn route_bar_settings_link_without_arranged_panes() {
-    for enabled in [false, true] {
+    for (route, bar) in [(false, false), (true, false), (false, true), (true, true)] {
         let source = r#"
 routes nav
   home "/"
@@ -726,15 +726,28 @@ component App
             text "Moving Edge" role="heading" aria-level=1
           scroll height=200
             text "Body"
+          row BAR
+            text "Filters"
 "#;
-        let plan = contract::compile(&source.replace(
-            "HATCH",
-            if enabled {
-                r#"hatch="navigation-bar""#
-            } else {
-                ""
-            },
-        ))
+        let plan = contract::compile(
+            &source
+                .replace(
+                    "BAR",
+                    if bar {
+                        r#"hatch="scroll-edge-bar" data-edge="top""#
+                    } else {
+                        ""
+                    },
+                )
+                .replace(
+                    "HATCH",
+                    if route {
+                        r#"hatch="navigation-bar""#
+                    } else {
+                        ""
+                    },
+                ),
+        )
         .unwrap();
         let mut out = String::new();
         crate::build::swift_hooks::SwiftHooks {
@@ -745,7 +758,8 @@ component App
             ..Default::default()
         }
         .emit(&mut out);
-        assert_eq!(out.contains("func syncRouteBarSettings("), enabled);
+        assert_eq!(out.contains("func syncRouteBarSettings("), route);
+        assert_eq!(out.contains("UIScrollEdgeElementContainerInteraction"), bar);
         assert!(!out.contains("UIArrangementViewController"));
     }
 }

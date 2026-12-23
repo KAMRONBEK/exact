@@ -1054,6 +1054,24 @@ fn answer_complex(
         };
         Ok((to - ratio_edges[1 - axis]).max(ZERO))
     };
+    if intrinsic_query && !replaced && !has_ratio && style.uses_intrinsic_keyword(0) {
+        let (preferred, specified) = if space.ignore_own_size[0] {
+            (None, None)
+        } else {
+            (style.size[0].intrinsic_keyword(), known[0])
+        };
+        let sizes = answer.contributions[0].contribution(
+            style,
+            [min[0], max[0]],
+            space.ignore_own_bounds[0],
+            preferred,
+            specified,
+        );
+        return Ok(FrameAnswer::Intrinsic(MinMaxSizes {
+            min_content: sizes.min_content + edges[0],
+            max_content: sizes.max_content + edges[0],
+        }));
+    }
     if replaced || style.uses_intrinsic_keyword(0) {
         // Fit the definite inline size before it supplies block limits.
         // Otherwise a constrained block size can determine the inline size.

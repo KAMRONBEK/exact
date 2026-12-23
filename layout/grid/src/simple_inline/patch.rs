@@ -7,7 +7,7 @@
 //! - Single-row patch (Sparse): when a single row's height changes by `dy`,
 //!   re-solves only the `<= ncols` cells on that row and shifts subsequent rows
 //!   via `ChildList::shift_y_from`.
-use super::patch_env::{recover_extent, rect_fits_in_box, ItemCell, PatchEnv, Prebuilt};
+use super::patch_env::{recover_extent, ItemCell, PatchEnv, Prebuilt};
 use crate::geometry::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]

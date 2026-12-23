@@ -104,15 +104,22 @@ fn boxes(job: &LayoutSession, id: FragmentId, at: LayoutPoint, out: &mut Boxes) 
 enum Lay {
     /// After the first layout and each edit.
     Edited,
+    EditedInSteps,
     /// Once, with every edit made.
     Fresh,
     FreshInSteps,
 }
 
-fn turns(root: &Node, edits: &[Edit], how: Lay) -> Vec<Boxes> {
-    let fresh = how != Lay::Edited;
+/// The boxes after each turn, and what it was charged.
+fn turns(space: &ConstraintSpace, root: &Node, edits: &[Edit], how: Lay) -> (Vec<Boxes>, Vec<u32>) {
+    let fresh = matches!(how, Lay::Fresh | Lay::FreshInSteps);
     let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
-    registry.flex = exact_layout_flex::flex_factory;
+    let in_steps = matches!(how, Lay::EditedInSteps | Lay::FreshInSteps);
+    registry.flex = if in_steps {
+        exact_layout_flex::general_flex_factory
+    } else {
+        exact_layout_flex::flex_factory
+    };
     exact_layout_grid::register_grid(&mut registry);
     registry.register_measured_leaves();
     let (mut tree, mut all) = (SimpleTree::default(), vec![]);
@@ -130,7 +137,7 @@ fn turns(root: &Node, edits: &[Edit], how: Lay) -> Vec<Boxes> {
         }
     }
     let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
-    let mut out = vec![];
+    let (mut out, mut work) = (vec![], vec![]);
     let after = if fresh { &[] } else { edits };
     for edit in core::iter::once(None).chain(after.iter().map(Some)) {
         job.begin_txn();
@@ -139,44 +146,70 @@ fn turns(root: &Node, edits: &[Edit], how: Lay) -> Vec<Boxes> {
             Some(Edit::Style(i, s)) => job.txn_set_style(all[*i], s.clone()),
             Some(Edit::Text(i, n)) => job.txn_set_leaf(all[*i], words(*n)),
         }
-        let space = ConstraintSpace {
-            available: [Available::Definite(units(320)), Available::MaxContent],
-            percent_basis: [Some(units(320)), None],
-            new_formatting_context: true,
-            ..Default::default()
-        };
         let solver = job.tree().style(all[0]).display.child_solver();
-        let (roots, slices) = ([(all[0], space, solver)], LayoutCheckpoints::default());
+        let (roots, slices) = (
+            [(all[0], space.clone(), solver)],
+            LayoutCheckpoints::default(),
+        );
         let mut task = job.txn_revalidate_roots(&roots, &slices);
-        if how == Lay::FreshInSteps {
-            while slices
-                .poll(task.as_mut(), &mut Budget::new(1))
-                .map(Result::unwrap)
-                .is_pending()
-            {}
+        let mut charges = 0;
+        if in_steps {
+            loop {
+                charges += 1;
+                if let std::task::Poll::Ready(result) =
+                    slices.poll(task.as_mut(), &mut Budget::new(1))
+                {
+                    result.unwrap();
+                    break;
+                }
+            }
         } else {
+            let mut budget = Budget::new(u32::MAX);
             slices
-                .run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+                .run_to_completion(task.as_mut(), &mut budget)
                 .unwrap();
+            charges = u32::MAX - budget.remaining;
         }
         drop(task);
+        work.push(charges);
         while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
         let mut now = vec![];
         let accepted = job.accepted_fragment(all[0]).unwrap();
         boxes(&job, accepted, LayoutPoint::default(), &mut now);
         out.push(now);
     }
-    out
+    (out, work)
+}
+
+/// Returns what the first layout and each edit were charged, in whole turns and in steps.
+#[track_caller]
+fn assert_fresh(root: Node, edits: &[Edit]) -> [Vec<u32>; 2] {
+    let space = ConstraintSpace {
+        available: [Available::Definite(units(320)), Available::MaxContent],
+        percent_basis: [Some(units(320)), None],
+        new_formatting_context: true,
+        ..Default::default()
+    };
+    assert_fresh_in(space, root, edits)
 }
 
 #[track_caller]
-fn assert_fresh(root: Node, edits: &[Edit]) {
-    let edited = turns(&root, edits, Lay::Edited);
-    for n in 1..=edits.len() {
-        for how in [Lay::Fresh, Lay::FreshInSteps] {
-            assert_eq!(edited[n], turns(&root, &edits[..n], how)[0], "edit {n}");
+fn assert_fresh_in(space: ConstraintSpace, root: Node, edits: &[Edit]) -> [Vec<u32>; 2] {
+    let fresh: Vec<_> = (1..=edits.len())
+        .map(|n| {
+            [Lay::Fresh, Lay::FreshInSteps]
+                .map(|how| turns(&space, &root, &edits[..n], how).0.remove(0))
+        })
+        .collect();
+    [Lay::Edited, Lay::EditedInSteps].map(|how| {
+        let (edited, work) = turns(&space, &root, edits, how);
+        for (n, fresh) in fresh.iter().enumerate() {
+            for fresh in fresh {
+                assert_eq!(&edited[n + 1], fresh, "edit {}", n + 1);
+            }
         }
-    }
+        work
+    })
 }
 
 fn padded(n: f32) -> BoxStyle {
@@ -369,11 +402,15 @@ fn a_text_held_at_a_limit_still_gives_its_line_its_content_width() {
     );
 }
 
-fn column() -> BoxStyle {
+fn flex(direction: FlexDirection) -> BoxStyle {
     BoxStyle {
-        flex_direction: FlexDirection::Column,
+        flex_direction: direction,
         ..style(Display::Flex)
     }
+}
+
+fn column() -> BoxStyle {
+    flex(FlexDirection::Column)
 }
 
 /// A percentage height resolves in a flex item that no longer has a height of its own.
@@ -641,5 +678,266 @@ fn a_stretched_grid_whose_item_grows_is_measured_at_its_content_height() {
     assert_fresh(
         node(grid(Display::Grid, 2), rows),
         &[Edit::Style(6, sized(LengthValue::Auto, px(4.)))],
+    );
+}
+
+fn least(width: LengthValue, height: LengthValue) -> BoxStyle {
+    BoxStyle {
+        min_size: [width, height],
+        ..style(Display::Block)
+    }
+}
+
+fn block(inside: Vec<Node>) -> Node {
+    node(style(Display::Block), inside)
+}
+
+fn row(inside: Vec<Node>) -> Node {
+    node(flex(FlexDirection::Row), inside)
+}
+
+fn hidden(inside: Vec<Node>) -> Node {
+    node(style(Display::None), inside)
+}
+
+fn positioned(inside: Vec<Node>) -> Node {
+    let mut s = style(Display::Block);
+    s.position = Position::Absolute;
+    node(s, inside)
+}
+
+/// A positioned box is laid out at the width it is offered, then at the width its content
+/// takes there. At the second the inner box is as wide with an automatic width as before.
+#[test]
+fn an_edit_shows_in_the_layout_that_only_sized_its_container() {
+    let tree = block(vec![positioned(vec![positioned(vec![block(vec![
+        block(vec![]),
+    ])])])]);
+    let wide = sized(px(200.), LengthValue::Auto);
+    let edits = [Edit::Style(4, wide), Edit::Style(4, style(Display::Block))];
+    assert_fresh(tree, &edits);
+}
+
+/// The first edit has the row place an earlier layout of the inner row again, and not ask
+/// for the box in it.
+#[test]
+fn an_edit_shows_where_its_container_has_an_earlier_layout() {
+    let mut margin = style(Display::Block);
+    margin.margin[2] = px(-8.);
+    let mut aligned = margin.clone();
+    aligned.align_items = AlignItems::FlexStart;
+    let tall = node(least(LengthValue::Auto, px(50.)), vec![]);
+    let tree = row(vec![tall, row(vec![node(margin, vec![])])]);
+    let edits = [
+        Edit::Style(1, style(Display::Block)),
+        Edit::Style(3, aligned),
+    ];
+    assert_fresh(tree, &edits);
+}
+
+/// After the first edit the inner row's answers are not all of its last run.
+#[test]
+fn an_edit_shows_where_its_container_answered_from_two_runs() {
+    let half = BoxStyle {
+        min_size: [LengthValue::Auto, LengthValue::Percent(0.5)],
+        ..flex(FlexDirection::Row)
+    };
+    let tree = block(vec![row(vec![row(vec![
+        node(sized(LengthValue::Auto, px(60.)), vec![]),
+        node(half, vec![block(vec![hidden(vec![]), hidden(vec![])])]),
+    ])])]);
+    let mut padded = style(Display::Block);
+    padded.padding[2] = px(3.);
+    let edits = [Edit::Style(3, style(Display::None)), Edit::Style(6, padded)];
+    assert_fresh_in(ConstraintSpace::default(), tree, &edits);
+}
+
+/// The second edit asks the box two questions. The run that answers the second does not ask
+/// the unedited text again.
+#[test]
+fn an_edit_shows_in_a_box_that_an_earlier_edit_did_not_ask() {
+    let text = |display| {
+        let unshrinking = BoxStyle {
+            flex_shrink: 0.,
+            ..style(display)
+        };
+        text(unshrinking, 5)
+    };
+    let tree = block(vec![positioned(vec![
+        hidden(vec![text(Display::Block)]),
+        text(Display::None),
+    ])]);
+    let shrinking = BoxStyle {
+        leaf_sizing: LeafSizing::BlockText,
+        ..style(Display::Block)
+    };
+    let edits = [
+        Edit::Style(2, flex(FlexDirection::Row)),
+        Edit::Text(4, 6),
+        Edit::Style(3, shrinking),
+    ];
+    assert_fresh_in(ConstraintSpace::default(), tree, &edits);
+}
+
+/// Another run of the innermost row comes between two that share a serial, and its record
+/// of the block no longer holds what the first asked.
+#[test]
+fn an_edit_shows_in_a_box_asked_by_another_run_in_between() {
+    let grows = |height| BoxStyle {
+        flex_grow: 1.,
+        size: [LengthValue::Auto, height],
+        ..flex(FlexDirection::Row)
+    };
+    let mut padded = style(Display::Block);
+    padded.padding[2] = px(4.);
+    let inner = node(
+        grows(LengthValue::Auto),
+        vec![block(vec![node(padded, vec![])])],
+    );
+    let outer = node(grows(LengthValue::Auto), vec![hidden(vec![]), inner]);
+    let tree = block(vec![block(vec![row(vec![outer])])]);
+    let edits = [
+        Edit::Style(5, grows(LengthValue::Percent(1.))),
+        Edit::Style(7, style(Display::Block)),
+    ];
+    assert_fresh_in(ConstraintSpace::default(), tree, &edits);
+}
+
+/// At its content height the inner column has a line for each item, and at the row's a
+/// second one. It asks its last item more questions than a record holds.
+#[test]
+fn an_edit_shows_in_a_box_asked_more_than_its_record_holds() {
+    let mut top = flex(FlexDirection::Row);
+    top.align_items = AlignItems::FlexStart;
+    let columns = BoxStyle {
+        flex_wrap: FlexWrap::Wrap,
+        max_size: [LengthValue::Percent(0.6), LengthValue::Auto],
+        ..flex(FlexDirection::Column)
+    };
+    let mut pushed = style(Display::Block);
+    pushed.margin[2] = LengthValue::Auto;
+    let tree = node(
+        top,
+        vec![node(
+            columns,
+            vec![row(vec![
+                node(least(LengthValue::Auto, px(10.)), vec![]),
+                node(
+                    pushed,
+                    vec![node(least(px(10.), LengthValue::Auto), vec![])],
+                ),
+            ])],
+        )],
+    );
+    let edits = [Edit::Style(4, flex(FlexDirection::Column))];
+    assert_fresh_in(ConstraintSpace::default(), tree, &edits);
+}
+
+/// Back at a width it had before, a text is asked for that width alone.
+#[test]
+fn an_edit_between_two_widths_costs_what_it_does_at_one() {
+    let width = |w| sized(px(w), LengthValue::Auto);
+    let tree = |w| {
+        let text = text(style(Display::Block), 6);
+        node(width(w), vec![block(vec![block(vec![text])])])
+    };
+    let resize = |w| Edit::Style(0, width(w));
+    let edit = |words| Edit::Text(3, words);
+    let stays = assert_fresh(tree(200.), &[edit(9), edit(6)]);
+    let edits = [
+        resize(200.),
+        edit(9),
+        edit(6),
+        resize(320.),
+        edit(9),
+        edit(6),
+        resize(200.),
+        edit(9),
+        edit(6),
+    ];
+    let moves = assert_fresh(tree(320.), &edits);
+    for (stays, moves) in stays.iter().zip(&moves) {
+        assert_eq!([&stays[1..], &stays[1..]], [&moves[2..4], &moves[8..]]);
+    }
+}
+
+/// The row lays the column out at its content height, then at its own. No line but the
+/// text's own is laid out again.
+#[test]
+fn an_edit_that_one_line_absorbs_costs_the_same_beside_more_lines() {
+    let edits = [2, 3, 2].map(|words| Edit::Text(4, words));
+    let work = |lines: usize| {
+        let mut line = flex(FlexDirection::Row);
+        line.align_items = AlignItems::Center;
+        let lines = (0..lines)
+            .map(|_| {
+                let text = text(style(Display::Block), 3);
+                node(line.clone(), vec![block(vec![text])])
+            })
+            .collect();
+        let column = BoxStyle {
+            flex_grow: 1.,
+            flex_basis: px(0.),
+            min_size: [px(0.); 2],
+            ..flex(FlexDirection::Column)
+        };
+        let tall = node(sized(px(20.), px(400.)), vec![]);
+        let work = assert_fresh(row(vec![node(column, lines), tall]), &edits);
+        work.map(|charges| charges[1..].to_vec())
+    };
+    assert_eq!(work(1), work(24));
+}
+
+/// Each level is laid out once by itself and once by the level above, not once by every
+/// level above.
+#[test]
+fn an_edit_that_changes_every_level_costs_a_few_layouts_of_them() {
+    let growing = |flex_direction| BoxStyle {
+        flex_grow: 1.,
+        ..flex(flex_direction)
+    };
+    let (rows, columns) = (FlexDirection::Row, FlexDirection::Column);
+    for levels in [
+        vec![flex(columns)],
+        vec![flex(rows)],
+        vec![style(Display::Block)],
+        vec![flex(rows), flex(columns)],
+        vec![growing(columns), growing(rows)],
+    ] {
+        let mut tree = text(style(Display::Block), 9);
+        for level in levels.iter().cycle().take(24) {
+            let beside = node(sized(px(4.), px(3.)), vec![]);
+            tree = node(level.clone(), vec![tree, beside]);
+        }
+        let edits = [17, 9, 25].map(|words| Edit::Text(25, words));
+        for work in assert_fresh(block(vec![tree]), &edits) {
+            assert!(work[1..].iter().all(|&w| 2 * w <= 5 * work[0]), "{work:?}");
+        }
+    }
+}
+
+/// Its height is given, and `min-content` then limits it to the height of its rows.
+#[test]
+fn a_scroll_container_limited_to_its_content_keeps_that_limit_in_a_shorter_grid() {
+    let of = |height| BoxStyle {
+        size: [px(57.), height],
+        ..grid(Display::Grid, 1)
+    };
+    let port = BoxStyle {
+        overflow: [Overflow::Hidden; 2],
+        max_size: [
+            LengthValue::Auto,
+            LengthValue::Keyword(SizeKeyword::MinContent),
+        ],
+        ..style(Display::Block)
+    };
+    let row = node(sized(px(20.), px(80.)), vec![]);
+    let tree = node(of(px(109.)), vec![node(port, vec![row])]);
+    assert_fresh(
+        tree,
+        &[
+            Edit::Style(0, of(LengthValue::Auto)),
+            Edit::Style(0, of(px(40.))),
+        ],
     );
 }

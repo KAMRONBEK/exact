@@ -715,12 +715,8 @@ fn runtime_for(
     if hooks.root_capture && has(Attachment::Capture) {
         // Rows can attach before insertion. Check the current children at dispatch
         // so a removed row never leaves a listener on the document.
-        let route = if hooks.client_shell {
-            // route-keys.js already delivers body keys to the active navigation host.
-            "if(e.target!==r||!n._navigateRun)"
-        } else {
-            ""
-        };
+        // route-keys.js already delivers body keys to the active navigation host.
+        let route = pick(hooks.client_shell, "if(e.target!==r||!n._navigateRun)");
         removal.push_str(&format!(
             "if(r===document.body)document.addEventListener('keydown',e=>{{\
              if((e.target===r||e.target===document.documentElement)&&r.isConnected&&!r.querySelector('dialog:modal'))\

@@ -391,6 +391,15 @@ impl Storage {
     fn retain_space_inner(&mut self, id: SpaceId) {
         let space = self.spaces.retain(id);
         let (exclusions, token) = (space.exclusions, space.incoming_break);
+        self.retain_edges(exclusions, token);
+    }
+    fn retain_space_edges(&mut self, id: SpaceId) {
+        let space = self.spaces.get(id).expect("unknown space");
+        let (exclusions, token) = (space.exclusions, space.incoming_break);
+        self.retain_edges(exclusions, token);
+    }
+    #[inline(always)]
+    fn retain_edges(&mut self, exclusions: Option<ExclusionSpaceId>, token: Option<BreakTokenId>) {
         if let Some(e) = exclusions {
             self.exclusions.retain(e);
         }
@@ -398,15 +407,24 @@ impl Storage {
             self.breaks.retain(t.0);
         }
     }
-    fn retain_space_edges(&mut self, id: SpaceId) {
-        let space = self.spaces.get(id).expect("unknown space");
-        let (exclusions, token) = (space.exclusions, space.incoming_break);
-        if let Some(e) = exclusions {
+    /// The name of the next fragment, `f`, with what it names besides its space retained.
+    #[inline(always)]
+    fn name_next(&mut self, f: &Fragment) -> FragmentId {
+        if let Some(e) = f.exclusions_out {
+            core::hint::cold_path();
             self.exclusions.retain(e);
         }
-        if let Some(t) = token {
+        if let Some(l) = f.lines {
+            core::hint::cold_path();
+            self.lines.as_mut().unwrap().retain(l.0);
+        }
+        if let Some(t) = f.break_token {
+            core::hint::cold_path();
             self.breaks.retain(t.0);
         }
+        let id = FragmentId(self.next);
+        self.next = self.next.checked_add(1).expect("fragment arena exhausted");
+        id
     }
     /// The last reference frees the list a line a step: the table, which only an arena
     /// that held lines has, hands back the steps.
@@ -518,17 +536,7 @@ impl FragmentArena {
             f.clamp_baselines(s.spaces.get(f.key.0).expect("unknown space").writing);
         }
         s.retain_space_inner(f.key.0);
-        if let Some(e) = f.exclusions_out {
-            s.exclusions.retain(e)
-        }
-        if let Some(l) = f.lines {
-            s.lines.as_mut().unwrap().retain(l.0)
-        }
-        if let Some(t) = f.break_token {
-            s.breaks.retain(t.0);
-        }
-        let id = FragmentId(s.next);
-        s.next = s.next.checked_add(1).expect("fragment arena exhausted");
+        let id = s.name_next(&f);
         s.fragments.insert_fresh_with(id, || (f, 1));
         id
     }
@@ -554,20 +562,7 @@ impl FragmentArena {
             s.retain_space_edges(space_id);
         }
         f.key = (space_id, epoch);
-        if let Some(e) = f.exclusions_out {
-            core::hint::cold_path();
-            s.exclusions.retain(e);
-        }
-        if let Some(l) = f.lines {
-            core::hint::cold_path();
-            s.lines.as_mut().unwrap().retain(l.0);
-        }
-        if let Some(t) = f.break_token {
-            core::hint::cold_path();
-            s.breaks.retain(t.0);
-        }
-        let id = FragmentId(s.next);
-        s.next = s.next.checked_add(1).expect("fragment arena exhausted");
+        let id = s.name_next(&f);
         s.fragments.insert_fresh_with(id, || (f, 1));
         id
     }

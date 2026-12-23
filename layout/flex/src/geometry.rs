@@ -22,6 +22,17 @@ pub(crate) fn physical(axis: usize, w: Writing) -> usize {
     axis ^ usize::from(vertical(w))
 }
 
+/// A percentage of an indefinite size counts as zero in a gap, also inside `calc()` (CSS
+/// Align 3 §8.3).
+pub(crate) fn used_gap(
+    gap: LengthValue,
+    basis: Option<U>,
+    calc: &CalcTable,
+) -> Result<U, UnitDiagnostic> {
+    let gap = resolve_length(gap, Some(basis.unwrap_or(ZERO)), calc)?;
+    Ok(gap.unwrap_or(ZERO).max(ZERO))
+}
+
 #[inline]
 pub(crate) fn side_array(s: LayoutSides) -> [U; 4] {
     [s.top, s.right, s.bottom, s.left]
@@ -69,24 +80,26 @@ impl BoxMetrics {
         let mut size = [None; 2];
         let mut max = [None; 2];
         for a in 0..2 {
-            let resolve = |value: LengthValue| {
+            let resolve = |value: LengthValue, basis: Option<U>| {
                 if value.is_stretch() {
                     if let Some(space) = container {
                         return space.border_size(s, a, value, edges[a], calc);
                     }
-                    return resolve_stretch(s, a, basis[a], inline_basis, edges[a], calc);
+                    return resolve_stretch(s, a, basis, inline_basis, edges[a], calc);
                 }
-                Ok(resolve_length(value, basis[a], calc)?
+                Ok(resolve_length(value, basis, calc)?
                     .map(|n| s.box_sizing.border_size(n, authored_edges[a]).max(edges[a])))
             };
             if s.min_size[a] != LengthValue::Auto && !s.min_size[a].is_zero_px() {
-                min[a] = resolve(s.min_size[a])?.unwrap_or(edges[a]);
+                let value = s.min_size[a];
+                let basis = basis[a].or_else(|| (!value.is_stretch()).then_some(ZERO));
+                min[a] = resolve(value, basis)?.unwrap_or(edges[a]);
             }
             if s.size[a] != LengthValue::Auto {
-                size[a] = resolve(s.size[a])?;
+                size[a] = resolve(s.size[a], basis[a])?;
             }
             if s.max_size[a] != LengthValue::Auto {
-                max[a] = resolve(s.max_size[a])?;
+                max[a] = resolve(s.max_size[a], basis[a])?;
             }
         }
         let ratio = AspectRatio::preferred(s.aspect_ratio)?;
@@ -238,10 +251,7 @@ impl Container {
             inner[1] = Some(block);
             definite[1] |= definite[0];
         }
-        let main = usize::from(matches!(
-            s.flex_direction,
-            FlexDirection::Column | FlexDirection::ColumnReverse
-        ));
+        let main = usize::from(s.flex_direction.is_column());
         let mut content_limits = space.content_block_limits(s);
         // Descendants resolve percentages against the offer even when
         // the flex container contributes the extent of its wrapped lines.
@@ -270,8 +280,10 @@ impl Container {
             flex_reverse[1] ^ (s.writing.mode == WritingMode::VerticalRl),
         ];
         // The style table indexes gaps by the logical axis in which space is inserted.
-        let gap = resolve_lengths(s.gap, [inner[0].filter(|_| definite[0]), block_basis], calc)?
-            .map(|v| v.unwrap_or(ZERO).max(ZERO));
+        let gap = [
+            used_gap(s.gap[0], inner[0].filter(|_| definite[0]), calc)?,
+            used_gap(s.gap[1], block_basis, calc)?,
+        ];
         Ok(Self {
             metrics,
             content_limits,
@@ -358,9 +370,7 @@ impl Container {
             self.inner[1] = Some(block);
             self.block_basis = Some(block);
             self.definite[1] = true;
-            self.gap[1] = resolve_length(style.gap[1], Some(block), calc)?
-                .unwrap_or(ZERO)
-                .max(ZERO);
+            self.gap[1] = used_gap(style.gap[1], Some(block), calc)?;
         }
         Ok(())
     }

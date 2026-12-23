@@ -144,42 +144,48 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         context: Context<Value>,
         before_settlement: impl FnOnce(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
     ) -> Result<Vec<SlotsId>, ActionError> {
+        let input = Call::new(&self.plan, id, params)?;
         let writes = |plan: &Plan, state: &State| {
             let snapshot = BTreeMap::new();
             let mut scope = Image::<DATA, SELECT>::new(state, &snapshot);
             scope.context = context.clone();
-            scope.evaluate(plan, id, params)?;
+            scope.evaluate(plan, input)?;
             scope.intents()
         };
         self.settle(&context, writes, before_settlement)
     }
 }
 
-impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
-    pub(super) fn evaluate(
-        &mut self,
-        plan: &'a Plan,
-        id: ActionsId,
-        params: &'a [Value],
-    ) -> Result<(), ActionError> {
-        let state = self.state;
-        let row = plan
-            .actions
-            .get(id.0 as usize)
-            .ok_or(ActionError::UnknownAction(id))?;
-        if params.len() != row.params.len as usize {
+/// Refuse an invalid input before reserving a turn. Calls made within a turn use the same check.
+pub(super) struct Call<'a>(ActionsId, &'a [Value]);
+
+impl<'a> Call<'a> {
+    pub(super) fn new(plan: &Plan, id: ActionsId, args: &'a [Value]) -> Result<Self, ActionError> {
+        let Some(row) = plan.actions.get(id.0 as usize) else {
+            return Err(ActionError::UnknownAction(id));
+        };
+        if args.len() != row.params.len as usize {
             return Err(ActionError::Arity {
                 action: plan.str(row.name).into(),
                 expected: row.params.len as usize,
-                actual: params.len(),
+                actual: args.len(),
             });
         }
-        for (id, value) in row.params.iter().zip(params) {
+        for (id, value) in row.params.iter().zip(args) {
             let param = plan.param(id);
             let name = plan.str(param.name);
             check_value(plan, param.ty, value, name.starts_with('@'))
                 .map_err(|e| ActionError::argument(e, plan.str(row.name), name))?;
         }
+        Ok(Self(id, args))
+    }
+}
+
+impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
+    pub(super) fn evaluate(&mut self, plan: &'a Plan, input: Call<'a>) -> Result<(), ActionError> {
+        let Call(id, params) = input;
+        let state = self.state;
+        let row = plan.action(id);
         let body = state
             .bodies
             .resolve(plan, row.body)
@@ -270,6 +276,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if args.len() < s.plan.action(report).params.len as usize {
                 args.push(record);
             }
+            let report = Call::new(&s.plan, report, &args)?;
             let next = match step {
                 HistoryStep::Navigate(ref url) => {
                     Some(s.invocation(root, EventKind::Navigate, Some(url.clone()))?)
@@ -284,7 +291,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     let changes = BTreeMap::new();
                     let mut scope = Image::<DATA, SELECT>::new(state, &changes);
                     scope.context = context.clone();
-                    scope.evaluate(plan, report, &args)?;
+                    scope.evaluate(plan, report)?;
                     if !scope.turn.writes.iter().any(|(slot, _)| *slot == router) {
                         if let Some((action, params, frame)) = &next {
                             let staged = scope
@@ -295,7 +302,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                                 .collect();
                             scope.changes = &staged;
                             scope.context = frame.clone();
-                            scope.evaluate(plan, *action, params)?;
+                            scope.evaluate(plan, Call::new(plan, *action, params)?)?;
                             return scope.intents();
                         }
                         if let HistoryStep::Route(value) = step {

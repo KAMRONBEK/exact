@@ -215,3 +215,57 @@ fn rows_do_not_shrink_to_a_height_from_an_automatic_flex_column() {
         );
     }
 }
+
+/// The given height of a wrapping column breaks its lines, whose widths add up.
+#[test]
+fn a_track_holds_every_line_of_a_wrapping_column() {
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = vec![GridTrackSize::Auto, GridTrackSize::Fr(1.)];
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    column.flex_wrap = FlexWrap::Wrap;
+    column.size[1] = px(88.);
+    let item = |width, height| {
+        let mut item = style(Display::Block);
+        item.size = [px(width), px(height)];
+        node(item, vec![])
+    };
+    let column = node(column, vec![item(35., 80.), item(100., 16.)]);
+    assert_root(
+        node(grid, vec![column, node(style(Display::Block), vec![])]),
+        |f| f.children[1].x,
+        units(135),
+    );
+}
+
+/// The rows of a grid shrink to its `max-height` in a column of definite height, also when
+/// the column wraps and stretches the grid to another width than its content's.
+#[test]
+fn rows_shrink_to_a_height_in_a_column_that_stretches_the_grid() {
+    let mut item = style(Display::Block);
+    item.min_size[1] = px(28.);
+    item.max_size[0] = px(100.);
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = vec![GridTrackSize::Auto];
+    grid.max_size[1] = px(6.);
+    let mut wide = style(Display::Block);
+    wide.size = [px(150.), px(10.)];
+    wide.padding[1] = LengthValue::Percent(0.1);
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    column.flex_wrap = FlexWrap::Wrap;
+    let column = node(
+        column,
+        vec![node(wide, vec![]), node(grid, vec![text(item)])],
+    );
+    assert_boxes(
+        node(style(Display::Flex), vec![column]),
+        &[
+            [0., 0., 320., 16.],
+            [0., 0., 150., 16.],
+            [0., 0., 165., 10.],
+            [0., 10., 165., 6.],
+            [0., 0., 100., 28.],
+        ],
+    );
+}

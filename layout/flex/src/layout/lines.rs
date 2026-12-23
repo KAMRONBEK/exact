@@ -64,11 +64,14 @@ impl Layout {
 
     /// Whether this is a wrapping column whose parent gave it an indefinite height (CSS
     /// Flexbox 1 §9.8). If that is the height of its content, it keeps the lines it was
-    /// measured with, though a negative margin can make them overflow it on the way.
+    /// measured with, though a negative margin can make them overflow it on the way. A
+    /// parent that also gives it another width leaves its own height out: as in browsers,
+    /// it then breaks its lines at the given height.
     fn fits_its_content(&self, parent: &BoxStyle) -> bool {
         self.c.main == 1
             && parent.flex_wrap != FlexWrap::Nowrap
             && self.space.fixed[1].is_some_and(|(_, definite)| !definite.0)
+            && !self.space.ignore_own_size[1]
     }
 
     /// Whether the given height differs from the one the lines were measured at, the

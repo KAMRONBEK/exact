@@ -2,11 +2,12 @@
 
 use super::*;
 
-/// A box and its children. A `BlockText` leaf holds one 40 by 16 px line, its baseline at 12.
-struct Tree(BoxStyle, Vec<Tree>);
+/// A box, its children and, in a `BlockText` leaf, its number of words.
+struct Tree(BoxStyle, Vec<Tree>, i32);
 
-struct TextLine;
-impl MeasureLeaf for TextLine {
+/// Words 40 px wide on lines 16 px high, with the first baseline at 12.
+struct Words(i32);
+impl MeasureLeaf for Words {
     fn natural_block_is_final(&self) -> bool {
         true
     }
@@ -14,18 +15,29 @@ impl MeasureLeaf for TextLine {
         false
     }
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
-        let natural = [support::px(40.), support::px(16.)];
-        let mut m = LeafMetrics::fixed([0, 1].map(|a| known[a].unwrap_or(natural[a])));
-        m.contributions = natural.map(MinMaxSizes::fixed);
+        let word = support::px(40.).raw();
+        let width = known[0].map_or(word * self.0, LayoutUnit::raw);
+        let on_a_line = (width / word).max(1);
+        let content = support::px(16. * ((self.0 + on_a_line - 1) / on_a_line) as f32);
+        let width = LayoutUnit::from_raw(width);
+        let mut m = LeafMetrics::fixed([width, known[1].unwrap_or(content)]);
+        if known[0].is_none() {
+            m.contributions[0].min_content = support::px(40.);
+        }
+        m.contributions[1] = MinMaxSizes::fixed(content);
         m.baseline = Some(support::px(12.));
         Ok(m)
     }
 }
 
-fn insert(tree: &mut SimpleTree, parent: Option<NodeKey>, Tree(style, kids): &Tree) -> NodeKey {
+fn insert(
+    tree: &mut SimpleTree,
+    parent: Option<NodeKey>,
+    Tree(style, kids, words): &Tree,
+) -> NodeKey {
     let node = tree.insert(parent, style.clone());
     if style.leaf_sizing == LeafSizing::BlockText {
-        let text = std::rc::Rc::new(TextLine);
+        let text = std::rc::Rc::new(Words(*words));
         tree.set_measured_leaf(node, tree.epoch(node), Some(text))
             .unwrap();
     }
@@ -53,6 +65,7 @@ fn boxes(t: &CanonicalTree, id: FragmentId, at: LayoutPoint, out: &mut Vec<[f64;
 fn check(case: &str, tree: Tree, expected: &[[f64; 4]]) {
     let build = || {
         let mut out = SimpleTree::default();
+        assert_eq!(LengthValue::Calc(out.calc.insert(calc_length())), calc());
         let root = insert(&mut out, None, &tree);
         (out, root)
     };
@@ -73,6 +86,22 @@ fn pct(v: f32) -> LengthValue {
 }
 
 const AUTO: LengthValue = LengthValue::Auto;
+const FIT: LengthValue = LengthValue::Keyword(SizeKeyword::FitContent);
+const MAX: LengthValue = LengthValue::Keyword(SizeKeyword::MaxContent);
+const MIN: LengthValue = LengthValue::Keyword(SizeKeyword::MinContent);
+
+fn calc_length() -> CalcExpression {
+    CalcExpression {
+        px: 6.,
+        percent: "10".parse().unwrap(),
+        ..Default::default()
+    }
+}
+
+/// `calc(10% + 6px)`, the first length in the table of every tree.
+fn calc() -> LengthValue {
+    LengthValue::Calc(CalcTable::default().insert(calc_length()))
+}
 
 /// A flex container that does not shrink, edited by `edit`.
 fn flex(edit: impl Fn(&mut BoxStyle), kids: Vec<Tree>) -> Tree {
@@ -83,7 +112,7 @@ fn flex(edit: impl Fn(&mut BoxStyle), kids: Vec<Tree>) -> Tree {
         ..Default::default()
     };
     edit(&mut style);
-    Tree(style, kids)
+    Tree(style, kids, 1)
 }
 
 fn column(edit: impl Fn(&mut BoxStyle), kids: Vec<Tree>) -> Tree {
@@ -108,6 +137,14 @@ fn wrapping(edit: impl Fn(&mut BoxStyle), kids: Vec<Tree>) -> Tree {
 
 fn sized(width: f32, height: f32) -> Tree {
     flex(|s| s.size = [px(width), px(height)], vec![])
+}
+
+fn words(count: i32, edit: impl Fn(&mut BoxStyle)) -> Tree {
+    let mut text = flex(edit, vec![]);
+    text.0.display = Display::Block;
+    text.0.leaf_sizing = LeafSizing::BlockText;
+    text.2 = count;
+    text
 }
 
 #[test]
@@ -472,14 +509,7 @@ fn a_wrapping_row_can_be_narrower_than_an_unshrinkable_basis() {
 
 #[test]
 fn a_text_taller_than_its_box_keeps_its_baseline() {
-    let text = |edit: fn(&mut BoxStyle)| {
-        let text = |s: &mut BoxStyle| {
-            s.display = Display::Block;
-            s.leaf_sizing = LeafSizing::BlockText;
-            edit(s);
-        };
-        flex(text, vec![])
-    };
+    let text = |edit: fn(&mut BoxStyle)| words(1, edit);
     let case = |name: &str, text: Tree, height: f64, line: f64| {
         let page = |s: &mut BoxStyle| {
             s.size[0] = px(300.);
@@ -532,4 +562,416 @@ fn a_negative_end_margin_keeps_scrollable_overflow_at_the_item_start() {
             assert_eq!(size, expected);
         }
     }
+}
+
+/// A row as wide as its content in a 300 px row.
+fn shrunk(edit: impl Fn(&mut BoxStyle), kids: Vec<Tree>) -> Tree {
+    flex(|s| s.size[0] = px(300.), vec![flex(edit, kids)])
+}
+
+#[test]
+fn a_calc_minimum_keeps_its_pixels_without_a_basis() {
+    let item = |edit: fn(&mut BoxStyle)| shrunk(|_| {}, vec![flex(edit, vec![])]);
+    check(
+        "height",
+        item(|s| s.min_size[1] = calc()),
+        &[[300., 6., 0., 0.], [0., 6., 0., 0.], [0., 6.59375, 0., 0.]],
+    );
+    // The minimum is 10% of the row's width in the end.
+    check(
+        "width",
+        item(|s| s.min_size[0] = calc()),
+        &[[300., 0., 0., 0.], [6., 0., 0., 0.], [6.59375, 0., 0., 0.]],
+    );
+}
+
+#[test]
+fn a_calc_margin_keeps_its_pixels_in_the_content_width() {
+    let item = flex(|s| s.margin[3] = calc(), vec![sized(20., 10.)]);
+    check(
+        "margin",
+        shrunk(|_| {}, vec![item]),
+        &[
+            [300., 10., 0., 0.],
+            [26., 10., 0., 0.],
+            [20., 10., 8.59375, 0.],
+            [20., 10., 8.59375, 0.],
+        ],
+    );
+}
+
+#[test]
+fn a_calc_gap_keeps_its_pixels_without_a_basis() {
+    let boxes = || vec![sized(10., 10.), sized(10., 10.)];
+    let gap = |s: &mut BoxStyle| s.gap[1] = calc();
+    check(
+        "row gap",
+        column(
+            |s| s.size[0] = px(300.),
+            vec![wrapping(gap, boxes()), column(gap, boxes())],
+        ),
+        &[
+            [300., 52., 0., 0.],
+            [300., 26., 0., 0.],
+            [10., 10., 0., 0.],
+            [10., 10., 0., 16.],
+            [300., 26., 0., 26.],
+            [10., 10., 0., 26.],
+            [10., 10., 0., 42.],
+        ],
+    );
+    // The gap is 10% of the row's width in the end.
+    check(
+        "column gap",
+        shrunk(|s| s.gap[0] = calc(), boxes()),
+        &[
+            [300., 10., 0., 0.],
+            [26., 10., 0., 0.],
+            [10., 10., 0., 0.],
+            [10., 10., 18.59375, 0.],
+        ],
+    );
+}
+
+#[test]
+fn a_percentage_gap_counts_once_the_column_height_is_definite() {
+    // The column keeps the height of its text when the row stretches it.
+    let gap = |s: &mut BoxStyle| s.gap[1] = pct(0.1);
+    let inner = column(gap, vec![words(3, |_| {}), sized(5., 0.)]);
+    let outer = column(|_| {}, vec![inner]);
+    check(
+        "gap",
+        flex(|s| s.size[0] = px(300.), vec![outer]),
+        &[
+            [300., 16., 0., 0.],
+            [120., 16., 0., 0.],
+            [120., 16., 0., 0.],
+            [120., 16., 0., 0.],
+            [5., 0., 0., 17.59375],
+        ],
+    );
+}
+
+#[test]
+fn a_relative_box_moves_by_a_percentage_of_a_stretched_height() {
+    let relative = |s: &mut BoxStyle| {
+        s.position = Position::Relative;
+        s.inset[0] = pct(0.5);
+    };
+    let text = words(3, relative);
+    let row = flex(|_| {}, vec![text]);
+    check(
+        "stretched",
+        flex(|s| s.size[0] = px(300.), vec![row]),
+        &[
+            [300., 16., 0., 0.],
+            [120., 16., 0., 0.],
+            [120., 16., 0., 8.],
+        ],
+    );
+    // The content raises the 20 px height, and 10% stays 2 px.
+    let raised = |s: &mut BoxStyle| {
+        s.size = [px(88.), px(20.)];
+        s.min_size[1] = MIN;
+    };
+    let item = |s: &mut BoxStyle| {
+        s.position = Position::Relative;
+        s.size[1] = px(30.);
+        s.inset[2] = pct(0.1);
+    };
+    check(
+        "raised",
+        column(raised, vec![flex(item, vec![])]),
+        &[[88., 30., 0., 0.], [88., 30., 0., -2.]],
+    );
+}
+
+#[test]
+fn a_row_stretches_its_items_to_the_height_its_content_gives() {
+    let row = |minimum: LengthValue, item: Tree| {
+        let given = move |s: &mut BoxStyle| {
+            s.size = [px(88.), px(20.)];
+            s.min_size[1] = minimum;
+        };
+        flex(given, vec![item, sized(10., 59.)])
+    };
+    let expected = |item: [f64; 2]| {
+        [
+            [88., 59., 0., 0.],
+            [item[0], item[1], 0., 0.],
+            [10., 59., item[0], 0.],
+        ]
+    };
+    let empty = || flex(|_| {}, vec![]);
+    check("empty", row(MIN, empty()), &expected([0., 59.]));
+    check("text", row(MAX, words(1, |_| {})), &expected([40., 59.]));
+    let capped = flex(|s| s.max_size[1] = px(55.), vec![]);
+    check("maximum", row(FIT, capped), &expected([0., 55.]));
+    // An item that already has the raised height keeps the percentages of the given one.
+    let inner = |s: &mut BoxStyle| {
+        s.size = [px(5.), pct(1.)];
+        s.margin[0] = px(39.);
+    };
+    let nested = flex(|s| s.min_size[1] = MIN, vec![flex(inner, vec![])]);
+    check(
+        "unchanged",
+        row(MIN, nested),
+        &[
+            [88., 59., 0., 0.],
+            [5., 59., 0., 0.],
+            [5., 20., 0., 39.],
+            [10., 59., 5., 0.],
+        ],
+    );
+    // A maximum lowers the outer row from 400 px to its own 50 px minimum.
+    let relative = |s: &mut BoxStyle| {
+        s.position = Position::Relative;
+        s.inset[2] = pct(0.5);
+    };
+    let inner = column(|s| s.max_size[1] = MAX, vec![flex(relative, vec![])]);
+    let lowered = |s: &mut BoxStyle| {
+        s.min_size[1] = px(50.);
+        s.max_size[1] = FIT;
+    };
+    check(
+        "lowered",
+        flex(
+            |s| s.size = [px(300.), px(400.)],
+            vec![flex(lowered, vec![inner])],
+        ),
+        &[
+            [300., 400., 0., 0.],
+            [0., 50., 0., 0.],
+            [0., 0., 0., 0.],
+            [0., 0., 0., -25.],
+        ],
+    );
+}
+
+#[test]
+fn a_growing_item_keeps_its_basis_under_a_keyword_height_limit() {
+    let grows = |s: &mut BoxStyle| {
+        s.flex_grow = 1.;
+        s.flex_shrink = 1.;
+        s.min_size[1] = px(0.);
+    };
+    let page = |inner: Tree| flex(|s| s.size = [px(300.), px(100.)], vec![inner]);
+    let capped = column(|s| s.max_size[1] = MIN, vec![words(1, grows)]);
+    check(
+        "maximum",
+        page(capped),
+        &[[300., 100., 0., 0.], [40., 16., 0., 0.], [40., 16., 0., 0.]],
+    );
+    let raised = |s: &mut BoxStyle| {
+        s.size[1] = px(10.);
+        s.min_size[1] = FIT;
+    };
+    check(
+        "minimum",
+        page(column(raised, vec![words(1, grows)])),
+        &[[300., 100., 0., 0.], [40., 16., 0., 0.], [40., 16., 0., 0.]],
+    );
+}
+
+#[test]
+fn a_fit_content_limit_is_the_content_size_being_found() {
+    // The width of a text of five words in a box as wide as its content.
+    let case = |name: &str, width: LengthValue, container: Tree, expected: [f64; 3]| {
+        let mut container = container;
+        container.0.size[0] = width;
+        let [outer, inner, height] = expected;
+        check(
+            name,
+            flex(|s| s.size[0] = px(300.), vec![container]),
+            &[
+                [300., height, 0., 0.],
+                [outer, height, 0., 0.],
+                [inner, height, 0., 0.],
+            ],
+        );
+    };
+    let minimum = |s: &mut BoxStyle| s.min_size[0] = FIT;
+    let maximum = |s: &mut BoxStyle| s.max_size[0] = FIT;
+    let row = |edit: fn(&mut BoxStyle)| flex(|_| {}, vec![words(5, edit)]);
+    let stack = |edit: fn(&mut BoxStyle)| column(|_| {}, vec![words(5, edit)]);
+    case("column, minimum", MIN, stack(minimum), [40., 40., 80.]);
+    case("column, maximum", MIN, stack(maximum), [40., 40., 80.]);
+    case("widest column", MAX, stack(minimum), [200., 200., 16.]);
+    case("row, minimum", MIN, row(minimum), [40., 200., 16.]);
+    // In a row, a width that cannot flex takes the narrowest fit.
+    let narrow = |s: &mut BoxStyle| {
+        s.size[0] = px(30.);
+        s.min_size[0] = FIT;
+    };
+    case("row, width", MAX, row(narrow), [40., 40., 80.]);
+    case("column, width", MAX, stack(narrow), [200., 200., 16.]);
+}
+
+#[test]
+fn a_keyword_maximum_reads_the_content_of_an_item_with_a_width() {
+    let item = |s: &mut BoxStyle| {
+        s.size[0] = px(30.);
+        s.flex_basis = px(120.);
+        s.min_size[0] = px(0.);
+        s.max_size[0] = MAX;
+    };
+    let inner = flex(|_| {}, vec![words(3, item)]);
+    check(
+        "basis",
+        flex(|s| s.size[0] = px(300.), vec![inner]),
+        &[
+            [300., 16., 0., 0.],
+            [120., 16., 0., 0.],
+            [120., 16., 0., 0.],
+        ],
+    );
+}
+
+#[test]
+fn a_wrapping_column_finds_a_keyword_width_at_its_flexed_height() {
+    let inner = |s: &mut BoxStyle| {
+        s.size[0] = MAX;
+        s.min_size[1] = px(0.);
+        s.flex_basis = px(0.);
+    };
+    let texts = vec![words(6, |_| {}), words(5, |_| {})];
+    check(
+        "basis",
+        column(|s| s.size[0] = px(300.), vec![wrapping(inner, texts)]),
+        &[
+            [300., 0., 0., 0.],
+            [440., 0., 0., 0.],
+            [240., 16., 0., 0.],
+            [200., 16., 240., 0.],
+        ],
+    );
+}
+
+#[test]
+fn a_column_as_wide_as_its_text_gives_its_growing_item_a_definite_height() {
+    let grow = |s: &mut BoxStyle| {
+        s.flex_grow = 1.;
+        s.flex_shrink = 1.;
+        s.min_size[1] = px(0.);
+    };
+    let full = |s: &mut BoxStyle| {
+        s.size[1] = pct(1.);
+        s.padding[0] = px(8.);
+    };
+    let growing = flex(grow, vec![words(1, full)]);
+    let text = column(|_| {}, vec![words(5, |_| {}), growing]);
+    check(
+        "",
+        flex(|s| s.size = [px(300.), px(40.)], vec![text]),
+        &[
+            [300., 40., 0., 0.],
+            [200., 40., 0., 0.],
+            [200., 16., 0., 0.],
+            [200., 24., 0., 16.],
+            [40., 32., 0., 16.],
+        ],
+    );
+}
+
+#[test]
+fn text_stretched_below_its_baseline_keeps_it() {
+    let short = flex(|s| s.max_size[1] = px(10.), vec![words(1, |_| {})]);
+    check(
+        "",
+        flex(
+            |s| {
+                s.size[0] = px(300.);
+                s.align_items = AlignItems::Baseline;
+            },
+            vec![short, words(1, |_| {})],
+        ),
+        &[
+            [300., 16., 0., 0.],
+            [40., 10., 0., 0.],
+            [40., 10., 0., 0.],
+            [40., 16., 40., 0.],
+        ],
+    );
+}
+
+#[test]
+fn a_percentage_of_a_definite_height_breaks_a_wrapping_column_in_two() {
+    let percent = |s: &mut BoxStyle| {
+        s.min_size[1] = px(0.);
+        s.flex_basis = px(0.);
+        s.size[1] = pct(1.);
+    };
+    let bordered = |s: &mut BoxStyle| {
+        s.border = LayoutSides {
+            top: support::px(1.),
+            right: support::px(1.),
+            bottom: support::px(1.),
+            left: support::px(1.),
+        };
+    };
+    let items = vec![
+        flex(|s| s.min_size[0] = px(10.), vec![]),
+        flex(bordered, vec![]),
+    ];
+    let fitted = column(|_| {}, vec![wrapping(percent, items)]);
+    let outer = column(|s| s.align_items = AlignItems::FlexStart, vec![fitted]);
+    check(
+        "",
+        column(|s| s.size = [px(300.), px(400.)], vec![outer]),
+        &[
+            [300., 400., 0., 0.],
+            [300., 0., 0., 0.],
+            [12., 0., 0., 0.],
+            [12., 0., 0., 0.],
+            [10., 0., 0., 0.],
+            [2., 2., 10., 0.],
+        ],
+    );
+}
+
+#[test]
+fn a_wrapping_column_stretched_to_another_width_breaks_its_lines_at_its_height() {
+    let raised = |s: &mut BoxStyle| s.margin[0] = px(-14.);
+    // The 16 px text does not fit below the empty box in the column's 2 px.
+    let items = vec![flex(|_| {}, vec![]), words(1, |_| {}), flex(raised, vec![])];
+    let inner = wrapping(|_| {}, items);
+    check(
+        "",
+        wrapping(|s| s.size[0] = px(300.), vec![words(5, |_| {}), inner]),
+        &[
+            [300., 18., 0., 0.],
+            [200., 16., 0., 0.],
+            [200., 2., 0., 16.],
+            [0., 0., 0., 16.],
+            [40., 16., 0., 16.],
+            [40., 0., 0., 18.],
+        ],
+    );
+}
+
+#[test]
+fn a_wrapping_column_with_a_baseline_reads_the_min_content_width_of_an_item() {
+    let rigid = |s: &mut BoxStyle| {
+        s.flex_basis = px(120.);
+        s.flex_shrink = 0.;
+    };
+    let narrow = |s: &mut BoxStyle| {
+        s.size[0] = LengthValue::Keyword(SizeKeyword::MinContent);
+        s.flex_wrap = FlexWrap::Wrap;
+    };
+    let items = vec![
+        flex(narrow, vec![flex(rigid, vec![])]),
+        flex(|s| s.align_self = AlignSelf::Baseline, vec![]),
+    ];
+    check(
+        "",
+        flex(|s| s.size[0] = px(300.), vec![wrapping(|_| {}, items)]),
+        &[
+            [300., 0., 0., 0.],
+            [0., 0., 0., 0.],
+            [0., 0., 0., 0.],
+            [120., 0., 0., 0.],
+            [0., 0., 0., 0.],
+        ],
+    );
 }

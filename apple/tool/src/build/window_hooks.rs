@@ -413,6 +413,7 @@ func destroySharedExactApp(_ delegate: AppDelegate, _ slot: inout UnsafeMutableR
 pub(crate) struct OwnerPolicy {
     pub arrangement: bool,
     pub route_bar: bool,
+    pub edge_bar: bool,
     pub enabled: bool,
     pub keep_height: bool,
     pub owner_keyboard: bool,
@@ -529,6 +530,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         view_geometry: exact_core_plan::geometry_view(plan) || selection::view_region_styles(plan),
         arrangement,
         route_bar,
+        edge_bar: selection::scroll_edge_bar(plan),
         scroll_policy,
         scroll_content_inset,
         controller_margins: has(PropId::RespectsSystemMinimumLayoutMargins)
@@ -670,6 +672,7 @@ class RouteStack: UINavigationController {
 "#] else "typealias RouteStack = UINavigationController\n";
         route_bar => [include_str!("../../../swift/RouteBar.swift")]
             else "typealias WindowScreen = LaunchScreen\n";
+        policy.edge_bar && hooks.window_host && hooks.scroll => [include_str!("../../../swift/ScrollEdgeBar.swift")];
         arranged => [include_str!("../../../swift/ArrangementHost.swift")];
     }
     let owner = policy.reports_owners();

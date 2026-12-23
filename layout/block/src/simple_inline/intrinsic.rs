@@ -94,7 +94,7 @@ pub(super) fn try_answer_cold_block_intrinsic(
             || is_inline(cs)
             || cs.float != FloatSide::None
             || cs.writing != Writing::default()
-            || cs.rendered_legend
+            || cs.part == Some(BoxPart::RenderedLegend)
             || cs.display == Display::Table
             || cs.uses_intrinsic_keyword(0)
             || cs.leaf_sizing.is_replaced()

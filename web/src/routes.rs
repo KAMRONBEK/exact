@@ -611,11 +611,8 @@ fn emit_url_prelude(_plan: &Plan, write: impl FnOnce() -> String) -> String {
 const ROUTE_ENCODER: &str = include_str!("route-url-encode.js");
 
 pub(crate) fn encoder(plan: &Plan, encodes: bool) -> &'static str {
-    if plan.facts.route_encode.get() && !encodes {
-        ROUTE_ENCODER.trim_end()
-    } else {
-        ""
-    }
+    let missing = plan.facts.route_encode.get() && !encodes;
+    pick(missing, ROUTE_ENCODER.trim_end())
 }
 /// Whether a document's URL can differ from the one the build settled: a pattern with a parameter,
 /// the not-found page, a declared query or a location read. Any other stateless document ships no script.
@@ -740,6 +737,8 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
             selected.facts.transactional.get_or_init(|| true);
         }
         crate::mutation::script(&selected, page, census, census.development, Some(plan))?;
+        let materials = selected.facts.materials.take();
+        plan.facts.materials.borrow_mut().extend(materials);
         page.route_href |= selected.facts.route_href.get();
         let mut script = std::mem::take(&mut page.activation);
         if !census.refusals.is_empty() {

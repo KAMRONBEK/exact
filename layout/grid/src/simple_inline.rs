@@ -737,7 +737,8 @@ pub(crate) fn try_answer_cold_grid(
         .map_or(overflow, |sc| sc.border_overflow(total_size));
     let proof = if geom.definite_block && geom.basis[1] == Some(inner_y) {
         HeightProof::Definite
-    } else if proved {
+    } else if proved && inner_y < geom.limits[1][1] {
+        // At its maximum height the rows would share that height once it is given.
         HeightProof::Measured
     } else {
         HeightProof::Unproved

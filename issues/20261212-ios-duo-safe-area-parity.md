@@ -31,9 +31,32 @@ iOS 27.1 Duo simulator, opening `/safe-areas/status-bar` keeps that URL
 but shows “Page not found”. The two Contract driver checks pass with
 those routes missing. The adapted C3 test below uses a separate app.
 
-On 2026-12-23, Duo Lab declares 38 of the 40 screen URLs. Two still
-need routes in the shipping app, `bars` and `native-views`. A route
+On 2026-12-23, Duo Lab declares 39 of the 40 screen URLs.
+`native-views` still needs a route in the shipping app. A route
 counts here even when some cases still need comparison.
+
+## Bars (C37)
+
+Open Bars in Combos. Expand the filter, hide the second bottom bar
+and move the rail to the trailing edge. The remaining toolbar stays
+against the guide. Switch to Opaque, then Translucent. The filter
+keeps its space in both modes. Only the translucent one asks UIKit
+for a scroll edge effect. Restore the rail and the second bar, then
+collapse the filter. Scroll and expand it again.
+
+The screen uses flow for the stacked bars and rail. The filter
+reads its height from the local top reservation. The wrapper reaches
+into that band, leaving the list to consume it. Putting the ignore
+on the list instead gives it zero clearance. The iOS hatch keeps
+the transparent filter mounted and associates it with the page’s
+named scroll view. The screen does not parse `-exact-safe-area-bar`
+or infer the arrangement from tree order.
+
+`duo_bars_follow_the_controller_and_list` compares the visible port,
+first and last rows, indicator clearance and control frames with
+UIKit. It also checks the native interaction, list identity and
+reading position. The leading rail is 12 points wide. The trailing
+rail is 36. The centered bar leaves 8 points above it.
 
 ## Reach (C39)
 

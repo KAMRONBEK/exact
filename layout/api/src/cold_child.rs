@@ -25,6 +25,17 @@ pub fn border_box(size: LayoutSize) -> LayoutRect {
     }
 }
 
+/// Whether a child whose own overflow is `ov` stays inside its parent, `size` large, at `off`.
+#[inline]
+pub fn rect_fits_in_box(ov: LayoutRect, off: LayoutPoint, size: LayoutSize) -> bool {
+    i64::from(off.x.raw()) + i64::from(ov.x.raw()) >= 0
+        && i64::from(off.y.raw()) + i64::from(ov.y.raw()) >= 0
+        && i64::from(off.x.raw()) + i64::from(ov.x.raw()) + i64::from(ov.width.raw())
+            <= i64::from(size.width.raw())
+        && i64::from(off.y.raw()) + i64::from(ov.y.raw()) + i64::from(ov.height.raw())
+            <= i64::from(size.height.raw())
+}
+
 fn has_tracks(s: &BoxStyle) -> [bool; 2] {
     let grid = matches!(s.display, Display::Grid | Display::GridLanes);
     let repeats = &s.grid_container.auto_repeat;

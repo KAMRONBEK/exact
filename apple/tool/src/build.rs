@@ -751,7 +751,7 @@ fn build_at(
             || exact_core_link::plan_uses_button_face(&plan)
             || hooks.padded_fields
             || hooks.native_views
-            || hooks.hatches
+            || own.config.hatches
             || hooks.material
             || hooks.transform
             || (dedicated && !own.is_core() && buttons);
@@ -797,7 +797,7 @@ fn build_at(
         }
         multiple_scenes = publication::supports_multiple_scenes(&plan);
         let appearance = canvas
-            || hooks.hatches
+            || own.config.hatches
             || dynamic_core
             || hooks.colour_scopes
             || hooks.hover

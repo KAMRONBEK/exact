@@ -114,7 +114,10 @@ A plan without navigation chrome has no dependency on the covered-header scene t
 Both Apple hosts share the Origin session bindings and select the clock and
 identifier entries only when needed. Origin windows omit the text-scale entry
 that requires a Core or worker session.
-While AppKit installs a toolbar, its content layout rectangle bounds pointer hits.
+The content layout rectangle bounds pointer hits while a toolbar is visible,
+including while AppKit installs it. An empty toolbar in a transparent title bar
+only makes room for the window buttons, so full-size content owns the controls it
+draws beside them. Hide the window title, which AppKit otherwise draws over them.
 
 The [native view recipe](../contract/reference/docs/recipes/native-views.md) describes the
 manifest and Swift entry points. A plan with a custom element selects the Apple module
