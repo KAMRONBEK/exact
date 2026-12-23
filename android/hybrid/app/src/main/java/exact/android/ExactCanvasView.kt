@@ -385,6 +385,7 @@ class ExactCanvasView(
         val pb = ensurePredictiveBack()
         val token = pb.onInvoked()
         if (pb.phase == ExactPredictiveBack.Phase.COMMITTING) {
+            if (wheeling) stopScroll()
             if (token > 0L) scheduleCommitSafetyTimer(token)
             if (!pb.isActive) pbRender?.discardExitSnapshot()
         } else if (!pb.isActive) {
@@ -524,13 +525,16 @@ class ExactCanvasView(
         if (LIST_REVEALS) {
             val busy = dragging || gestures.isReorderAutoScrolling()
             val drag = if (busy) activeScrollId else 0
-            val glide = if (flinging) activeScrollId else 0
+            val glide = if (flinging || wheeling) activeScrollId else 0
             scene.revealRows(
-                buf, velocityTracker != null || busy, drag, { reports?.offer(it, force = true) }, glide, { stopFling() }, renderRootOverride,
+                buf, velocityTracker != null || busy, drag, { reports?.offer(it, force = true) }, glide,
+                onGlideTarget = { moving ->
+                    if (moving) reports?.dropDeferred(glide) else stopScroll()
+                },
+                root = renderRootOverride,
             ) { node, x, y, landing ->
                 reports?.dropDeferred(node.id)
-                if (wheeling) stopScroll(report = false)
-                else if (flinging) stopFling(activeScrollId != node.id)
+                if (wheeling || flinging) stopScroll(report = activeScrollId != node.id)
                 if (landing == null || !finalBatch || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
                     applyScrollStep(node, ScrollStepResult(x, y))
                 } else {

@@ -10,9 +10,11 @@ shop scene in a separate process. The test reads Android's tree, presses through
 a label's parent and scrolls through the containing panel. It checks a revealed
 item painted outside its row. It turns a mouse wheel over a nested list,
 a snapping rail, a native view and a multiline editor. It checks offset reports
-during a nested reveal and verifies that Back blocks wheel steps on a page,
-sheet or centered modal even without a preview. A hardware frame checks the edge behind
-tinted glass, its rounded clip and the foreground colour. Two more
+during row reveals and verifies that an aligned row cancels a pending snap.
+Back must block wheel input on the canvas of a page, sheet or centered modal
+even without a preview. The page check covers both direct Back and a swipe
+through commit. A hardware frame checks the edge behind tinted glass, its
+rounded clip and the foreground colour. Two more
 panels check the solid fill with 80% opacity on the panel or its parent.
 Run with blur enabled and disabled on API 37.2 or later to check both
 paints. Older systems check the opaque fallback. The probe needs no native
@@ -49,7 +51,7 @@ kotlinc -jvm-target 17 -classpath "$sdk" -d "$out/test.jar" "$@" \
     "$host/paragraph/Paragraph.kt" "$host/paragraph/InlineControls.kt" "$host/geometry/VirtualHitTest.kt" \
     "$host/lists/ListReveals.kt" "$host/scroll/SceneOverflow.kt" "$host/scroll/RoundedClips.kt" \
     "$host/glass/MaterialBackdrop.kt" "$host/dialogs/SheetDetentState.kt" "$host/dialogs/SheetPredictiveBackState.kt" \
-    "$host/dialogs/ExactDialogHost.kt" "$probe/CanvasProbe.kt" android/hybrid/tests/jvm/AccessibilityScrollTest.kt
+    "$host/dialogs/ExactDialogHost.kt" "$probe/CanvasProbe.kt" "$probe/WheelProbe.kt" android/hybrid/tests/jvm/AccessibilityScrollTest.kt
 java -cp "$out/test.jar:$sdk:$std" exact.android.AccessibilityScrollTest
 d8 --lib "$sdk" --min-api 29 --output "$out" "$out/test.jar" "$std"
 aapt2 link -I "$sdk" --manifest "$probe/AndroidManifest.xml" -o "$out/probe.apk"
