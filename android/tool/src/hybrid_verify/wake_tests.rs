@@ -198,3 +198,27 @@ fn seeded_page_bridge_must_match_the_fields_android_publishes() {
         }
     }
 }
+
+#[test]
+fn app_scheme_bridge_must_match_the_set_scheme_command() {
+    for (body, required) in [("setScheme(\"dark\")", true), ("focus(\"note\")", false)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  action go:\n    {body}\n  view:\n    button press=go:\n      text \"Go\"\n"
+        ))
+        .unwrap();
+        for class in [false, true] {
+            let dex = class
+                .then(|| "exact.android.SchemeNative".to_owned())
+                .into_iter()
+                .collect();
+            for kind in ["T", "U"] {
+                let symbol = format!("00000100 {kind} Java_exact_android_SchemeNative_take");
+                assert_eq!(
+                    verify(&plan, false, &dex, &symbol).is_ok(),
+                    required == class && required == (kind == "T"),
+                    "{body}, class={class}, symbol={kind}"
+                );
+            }
+        }
+    }
+}

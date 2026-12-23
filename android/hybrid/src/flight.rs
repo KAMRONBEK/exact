@@ -4,7 +4,7 @@
 //! per-publication `flight_seq` so consecutive theme-only refreshes and engine revisions can
 //! never alias settlement identity.
 
-use crate::Session;
+use crate::{core_engine::COMMANDS, Session};
 use exact_engine_api::{Acknowledgement, Engine, Verdict};
 
 /// Publication lifecycle held by [`Session`] (`P12`).
@@ -57,9 +57,12 @@ impl FlightState {
 }
 
 impl Session {
-    #[cfg(any(exact_android_open_url, exact_list_reveals, exact_field_commands))]
     fn queue_commands(&mut self, shown: Option<Acknowledgement>) {
         use exact_core_engine::HostCommand::*;
+        if !COMMANDS {
+            return;
+        }
+        // The engine applies a task's setScheme only when the host takes it here.
         let commands = match shown {
             Some(ack) => self.engine.take_acknowledged_host_commands(ack),
             None => self.engine.take_host_commands(),
@@ -79,6 +82,8 @@ impl Session {
                 Reveal(..) | RevealInsets(..) => self.host_commands.push(command),
                 #[cfg(exact_field_commands)]
                 Focus(_) | Blur | BlurField(_) => self.host_commands.push(command),
+                // The engine has stored it.
+                SetScheme(_) => {}
                 _ => {}
             }
         }
@@ -167,7 +172,6 @@ impl Session {
             if self.engine.acknowledge(ack) != Verdict::Accepted {
                 return false;
             }
-            #[cfg(any(exact_android_open_url, exact_list_reveals, exact_field_commands))]
             self.queue_commands(Some(ack));
         }
         self.flight = FlightState::Idle;
@@ -306,7 +310,6 @@ impl Session {
                     break;
                 }
                 Ok(None) => {
-                    #[cfg(any(exact_android_open_url, exact_list_reveals, exact_field_commands))]
                     self.queue_commands(None);
                     break;
                 }
@@ -316,6 +319,10 @@ impl Session {
                     return None;
                 }
             }
+        }
+        if COMMANDS {
+            // This turn or another window may have called setScheme.
+            self.set_dark(self.system_dark);
         }
         let Some((rev, ack, renamed, rev_has_pos_only_move)) = chosen else {
             let hdr = self.snapshot.header;

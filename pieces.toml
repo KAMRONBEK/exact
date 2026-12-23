@@ -3576,6 +3576,7 @@ grow = [
   [37, "Release URL commands after a successful frame acknowledgement or a command-only turn (LLP 1247.000 D2)."],
   [92, "Send the active gradient ramp to Android when the gradient or its colour scheme changes (LLP 1066)."],
   [109, "Project Table::ButtonFace wire tag 7, glass/corner fallbacks, RTL alignment/placement, and stacked/padded button captions on Android (LLP 1069.011.001)."],
+  [9, "Resolve the app's setScheme choice over the system scheme and redraw every Android window (LLP 1258.001 D3)."],
 ]
 
 [[piece]]

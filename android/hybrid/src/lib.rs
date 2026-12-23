@@ -177,6 +177,8 @@ pub struct Session {
     pub(crate) test_ids: HashMap<u32, String>,
     pub(crate) delta_buf: Vec<u8>,
     dark: bool,
+    system_dark: bool,
+    window_dark: Option<bool>,
     pub(crate) pending_theme_refresh: bool,
     pub(crate) flight: FlightState,
     pub(crate) next_flight_seq: u64,
@@ -447,6 +449,8 @@ impl Session {
             test_ids: HashMap::new(),
             delta_buf: Vec::with_capacity(16 * 1024),
             dark: false,
+            system_dark: false,
+            window_dark: None,
             pending_theme_refresh: false,
             flight: FlightState::Idle,
             next_flight_seq: 0,
@@ -521,13 +525,20 @@ impl Session {
         &self.roots
     }
 
-    /// Update the active colour scheme (`true` = dark, `false` = light).
-    /// Returns `true` when the colour scheme changed.
+    /// Update the system's colour scheme (`true` = dark, `false` = light). The app's
+    /// `setScheme` choice overrides it (`LLP 1258.001` D3).
+    /// Returns `true` when the scheme the app draws in changed.
     pub fn set_dark(&mut self, dark: bool) -> bool {
         #[cfg(test)]
         if self.seed_ignore_dark {
             return false;
         }
+        self.system_dark = dark;
+        let dark = match core_engine::COMMANDS.then(|| self.engine.app_scheme()) {
+            Some(1) => false,
+            Some(2) => true,
+            _ => dark,
+        };
         if self.dark == dark {
             return false;
         }
@@ -536,6 +547,12 @@ impl Session {
             self.pending_theme_refresh = true;
         }
         true
+    }
+
+    /// Return the scheme the app draws in, once for each change.
+    pub fn take_scheme(&mut self) -> Option<bool> {
+        let changed = self.window_dark.replace(self.dark) != Some(self.dark);
+        changed.then_some(self.dark)
     }
 
     pub(crate) fn pump_loader(&mut self, now_ms: u64) {
@@ -940,6 +957,8 @@ impl Session {
     }
 }
 
+#[cfg(test)]
+mod app_scheme_tests;
 #[cfg(test)]
 mod dynamic_colours_tests;
 #[cfg(test)]

@@ -199,7 +199,8 @@ class ExactActivity : PageActivity() {
             override fun onAuthFenceWake() {
                 owner.execute {
                     val h = sessionHandle
-                    if (h != 0L && Native.syncAuthFence(h)) {
+                    // setScheme in another window also wakes this one.
+                    if (h != 0L && (Native.syncAuthFence(h) || APP_SCHEME)) {
                         drainOwner()
                     }
                 }
@@ -881,7 +882,7 @@ class ExactActivity : PageActivity() {
             val h = sessionHandle
             if (h == 0L) return@execute
             var changed = false
-            if (darkChanged && Native.setDark(h, nextDark)) changed = true
+            if (!APP_SCHEME && darkChanged && Native.setDark(h, nextDark)) changed = true
             if (paletteChanged && themeState.applyToSession(h)) changed = true
             if (changed) drainOwner()
         }
@@ -892,7 +893,16 @@ class ExactActivity : PageActivity() {
         windowInsets.resample()
         val nextDark = isNightMode(newConfig)
         val paletteChanged = themeState.updateFrom(this)
-        applyThemeUpdate(nextDark, paletteChanged)
+        if (APP_SCHEME) {
+            // setScheme overrides the system, so the session decides what the window shows.
+            applyThemeUpdate(darkMode, paletteChanged)
+            owner.execute {
+                val h = sessionHandle
+                if (h != 0L && Native.setDark(h, nextDark)) drainOwner()
+            }
+        } else {
+            applyThemeUpdate(nextDark, paletteChanged)
+        }
         if (EXACT_WALL_CLOCK) wallClock?.onConfigurationChanged()
         scene.tier2.onConfigChanged(
             newConfig.fontScale,
@@ -1071,6 +1081,10 @@ class ExactActivity : PageActivity() {
         if (delta != null && syncViewportFit(h)) owner.scheduleDrain { drainOwner() }
         deadlineWake.syncOnOwner(h)
         val settled = httpCoordinator.tracker.isSettled(hasNewRequests = reqs != null)
+        // Posted before the delta, so the window and its scene change together.
+        takeScheme(h) { dark ->
+            postOwnerResult { if (!activityDestroyed) applyThemeUpdate(dark, paletteChanged = false) }
+        }
         if (delta != null) {
             val headerBuf = ByteBuffer.wrap(delta).order(ByteOrder.LITTLE_ENDIAN)
             val rev = if (delta.size >= 13) headerBuf.long else 0L

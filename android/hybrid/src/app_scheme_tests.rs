@@ -1,0 +1,183 @@
+use crate::{window::AndroidApp, FixedMeasure, Session};
+use exact_engine_api::Viewport;
+use exact_scene::flag;
+
+const APP: &str = r##"
+component App
+  state scheme = "light"
+  action pick(next: string)
+    scheme = next
+    setScheme(next)
+  action dark
+    setScheme("dark")
+  view
+    column background-color="light-dark(#ffffff, #000000)"
+      button press=dark
+        text "Dark"
+      button press=pick("dark")
+        text "Pick dark"
+      button press=pick("light")
+        text "Pick light"
+      button press=pick("system")
+        text "Pick system"
+      text scheme color="light-dark(#111111, #eeeeee)"
+"##;
+const DARK: usize = 0;
+const PICK_DARK: usize = 1;
+const PICK_LIGHT: usize = 2;
+const PICK_SYSTEM: usize = 3;
+
+fn app() -> AndroidApp {
+    compile(APP)
+}
+
+fn compile(source: &str) -> AndroidApp {
+    AndroidApp::from_bytes(&contract::compile(source).unwrap().encode()).unwrap()
+}
+
+fn open(app: &AndroidApp, id: u64, wake: impl Fn() + Send + Sync + 'static) -> Session {
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let insets = Default::default();
+    Session::new_in_app(
+        app,
+        id,
+        id == 1,
+        false,
+        "/",
+        None,
+        viewport,
+        insets,
+        FixedMeasure,
+        wake,
+    )
+    .unwrap()
+}
+
+fn press(session: &mut Session, button: usize) {
+    let snapshot = session.snapshot();
+    let node = snapshot
+        .all_reading_order()
+        .into_iter()
+        .filter_map(|id| snapshot.item(id))
+        .filter(|item| item.node.flags & flag::PRESSABLE != 0)
+        .nth(button)
+        .unwrap()
+        .node;
+    assert!(session.press(
+        session.snapshot().header.revision,
+        node.node,
+        node.generation,
+        0
+    ));
+}
+
+/// The bytes after the revision header, which hold every colour of a whole delta.
+fn colours(session: &mut Session) -> Option<Vec<u8>> {
+    let delta = session.take_and_acknowledge_delta()?;
+    assert_eq!(delta[12], 1, "a scheme change repaints the whole scene");
+    Some(delta[13..].to_vec())
+}
+
+#[test]
+fn set_scheme_overrides_the_system_until_the_app_returns_to_it() {
+    let app = app();
+    let mut session = open(&app, 1, || {});
+    let light = colours(&mut session).unwrap();
+    assert_eq!(session.take_scheme(), Some(false));
+    assert_eq!(session.take_scheme(), None);
+
+    // No state changes here, so the command alone must repaint.
+    press(&mut session, DARK);
+    let dark = colours(&mut session).expect("setScheme(\"dark\") repaints");
+    assert_ne!(light, dark);
+    assert_eq!(session.take_scheme(), Some(true));
+
+    // The system may change under the override without showing through.
+    assert!(!session.set_dark(true));
+    assert!(!session.set_dark(false));
+    assert!(session.take_and_acknowledge_delta().is_none());
+    assert!(!session.set_dark(true));
+
+    // State and scheme change in one delta.
+    press(&mut session, PICK_LIGHT);
+    assert_eq!(colours(&mut session).unwrap(), light);
+    assert_eq!(session.take_scheme(), Some(false));
+    assert!(session.take_and_acknowledge_delta().is_none());
+
+    press(&mut session, PICK_SYSTEM);
+    colours(&mut session).unwrap();
+    assert_eq!(session.take_scheme(), Some(true), "the system is dark now");
+    assert!(session.set_dark(false));
+    colours(&mut session).unwrap();
+    assert_eq!(session.take_scheme(), Some(false));
+}
+
+#[test]
+fn a_task_may_set_the_scheme_without_changing_the_scene() {
+    let app = compile(&APP.replace(
+        "  view\n",
+        "  task later mount\n    after(50, dark)\n  view\n",
+    ));
+    let mut session = open(&app, 1, || {});
+    session.set_test_clock_ms(0.);
+    let light = colours(&mut session).unwrap();
+    session.take_scheme();
+
+    let due = session.next_deadline().unwrap();
+    session.set_test_clock_ms(50.);
+    assert_eq!(
+        session.wake_deadline(due.token, 50),
+        crate::WakeOutcome::Ran
+    );
+    let dark = colours(&mut session).expect("the task's setScheme repaints");
+    assert_ne!(light, dark);
+    assert_eq!(session.take_scheme(), Some(true));
+}
+
+#[test]
+fn a_scheme_chosen_during_a_flight_waits_for_the_next_delta() {
+    let app = app();
+    let mut session = open(&app, 1, || {});
+    colours(&mut session).unwrap();
+    session.take_scheme();
+    press(&mut session, PICK_DARK);
+    session.take_delta().unwrap();
+    assert_eq!(session.take_scheme(), Some(true));
+
+    app.app.set_app_scheme(2, 1);
+    assert!(session.take_delta().is_none());
+    assert_eq!(session.take_scheme(), None, "the delta in flight is dark");
+    assert!(session.acknowledge_in_flight());
+    colours(&mut session).unwrap();
+    assert_eq!(session.take_scheme(), Some(false));
+}
+
+#[test]
+fn every_window_of_the_app_draws_in_the_chosen_scheme() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    let app = app();
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let woken = wakes.clone();
+    let mut first = open(&app, 1, || {});
+    let mut second = open(&app, 2, move || {
+        woken.fetch_add(1, Ordering::SeqCst);
+    });
+    let light = colours(&mut first).unwrap();
+    assert_eq!(colours(&mut second).unwrap(), light);
+
+    press(&mut first, DARK);
+    let dark = colours(&mut first).unwrap();
+    assert_eq!(wakes.load(Ordering::SeqCst), 1);
+    assert_eq!(colours(&mut second).unwrap(), dark);
+    assert_eq!(second.take_scheme(), Some(true));
+
+    // A window opened later starts in the chosen scheme.
+    let mut third = open(&app, 3, || {});
+    assert_eq!(colours(&mut third).unwrap(), dark);
+    assert_eq!(third.take_scheme(), Some(true));
+}

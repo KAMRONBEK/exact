@@ -1012,6 +1012,13 @@ session_jni!(Java_exact_android_Native_setDark(
     u8::from(session.set_dark(dark != 0))
 });
 
+#[cfg(exact_app_scheme)]
+session_jni!(Java_exact_android_SchemeNative_take(
+    _env, session: &mut Session
+) -> JInt, fallback(-1) {
+    session.take_scheme().map_or(-1, JInt::from)
+});
+
 session_jni!(Java_exact_android_Native_lastError(
     env, session: &Session
 ) -> JString, fallback(new_jstring(env, "")) {
