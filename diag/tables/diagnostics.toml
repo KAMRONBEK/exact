@@ -442,6 +442,13 @@ rule = """
 The engine answers each input, delivery and question with a verdict, and
 refuses a URL no route matches. Anything but acceptance is reported with the
 engine's verdict and its fix; a refused input commits nothing.
+
+Plain `exact test` also reports this id when a test can run without a host
+but `app.contract` or a file it imports does not compile. One finding gives
+the compiler's code, message and source range, and the tests it blocks are
+unknown, not failed. In an app with an origin collection, an error found
+after type checking instead fails each of those tests with `verify.false`.
+Run `exact check`, fix the error and run the tests again.
 """
 
 [[diagnostic]]

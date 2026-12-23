@@ -422,10 +422,7 @@ fn build_at(
                 }));
             }
         }
-        let vector_data = (!has_canvas
-            && (resident.is_some() || exact_apple_stamp::vectors::needed(&compiled.0)))
-        .then(|| exact_apple_stamp::vectors::bake(&compiled.0))
-        .transpose()?;
+        let vector_data = own.vector_data(&compiled.0, resident.is_some(), has_canvas)?;
         Some((compiled, bytes, vector_data))
     };
     // Account apps dispatch through the door. Their view is never a Session pointer.
@@ -535,7 +532,6 @@ fn build_at(
     let canvas_product = selected_canvas.or(standalone_canvas.as_ref());
     let canvas = canvas_product.is_some();
     let canvas_config = canvas_product.map(|product| product.configuration);
-    let canvas_images = canvas_config.is_some_and(|config| config.images);
     let canvas_field_events = canvas_config.is_some_and(|config| config.field_events);
     if let Some(canvas) = canvas_product {
         fs::write(
@@ -559,7 +555,9 @@ fn build_at(
             sources.push(root().join("apple/vectors/Host.swift"));
             sources.swift(vector_acceptance, "tool/tests/vectors/Checks");
         }
-        let images = canvas_images || !canvas && (is_resident || selection::native(&plan, "Image"));
+        let (images, control_hit, image_events) =
+            own.image_readers(&plan, is_resident, canvas_config);
+        flags.image_control_hit = control_hit;
         let mut hooks = swift_link::select_opt_in_hosts(
             &plan,
             app_dir,
@@ -570,8 +568,10 @@ fn build_at(
             &own,
         )?;
         hooks.appearance_acceptance = (development || simulator) && app == "apple-appearance";
-        let accessibility_fixture =
-            matches!(app, "product-tabs" | "hidden-row-access" | "inline-access");
+        let accessibility_fixture = matches!(
+            app,
+            "product-tabs" | "hidden-row-access" | "inline-access" | "tab-hints"
+        );
         hooks.notes_acceptance = development && app == "notes" && !is_resident;
         hooks.captured_input_acceptance = simulator
             && matches!(
@@ -607,10 +607,8 @@ fn build_at(
             .enumerate()
             .any(|(i, _)| exact_vector::lower::has_bound_path(&plan, i as u32));
         own.config.date_picker = hooks.date_picker.any();
-        flags.image_control_hit = images && (is_resident || selection::image_control_hit(&plan));
         let reloadable = is_resident || dynamic_core;
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
-        let image_events = images::ImageEvents::select(&plan, images, is_resident && !canvas);
         hooks.accessibility = enabled(selection::accessibility);
         hooks.test_identifiers = enabled(selection::test_identifiers);
         hooks.visual_effects = is_resident || selection::visual_effects(&plan);
@@ -704,10 +702,8 @@ fn build_at(
         }
         flags.field_input =
             reloadable || flags.field_change || selection::field_handles(&plan, EventKind::Input);
-        hooks.gestures = swift_hooks::needs_gesture_bridge(&plan);
+        hooks.select_gestures(&plan, &own, resident);
         own.config.gestures = hooks.gestures;
-        hooks.layout_pan = swift_hooks::layout_pan(&plan, reloadable);
-        hooks.gesture_commits = swift_hooks::plan_uses_gesture_commits(&plan);
         let separator_keys = resident_submit || selection::separator_keys(&plan);
         sources.swift(separator_keys, "swift/Separator");
         let keys = hooks.field_keys || separator_keys;

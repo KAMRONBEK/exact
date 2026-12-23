@@ -19,6 +19,9 @@ pub(crate) struct Caller {
     /// The run shares its serial with an earlier one whose answer the box above still
     /// holds: the children keep what that one asked.
     pub(crate) joined: bool,
+    /// The run is of an earlier turn. It vouches only for the children whose records are of it:
+    /// what became of another's is not known.
+    pub(crate) earlier: bool,
     pub(crate) measuring: bool,
 }
 
@@ -231,9 +234,6 @@ impl ObservedQuestions {
     }
 }
 
-/// The `run_serial` of a box whose children's records no longer hold what its last run asked.
-const LOST: u64 = u64::MAX;
-
 #[derive(Clone)]
 pub(crate) struct ObservedNode {
     parent_raw: NodeKey,
@@ -340,7 +340,9 @@ impl ObservedNode {
         Kept {
             questions,
             same_run,
-            replaced: caller.joined && !same_run && (run > caller.run || run == 0 && same_epoch),
+            replaced: caller.joined
+                && !same_run
+                && (caller.earlier || run == 0 || run > caller.run),
         }
     }
     fn miss(&mut self, stands: bool) {
@@ -349,10 +351,6 @@ impl ObservedNode {
             _ if stands => Missed::Standing,
             _ => Missed::Asked,
         };
-    }
-    /// The last layout run, where the children's records hold what it asked.
-    pub(crate) fn last_run(&self) -> Option<u64> {
-        Some(self.run_serial).filter(|&run| run != 0 && run != LOST)
     }
     /// Whether `run_serial` made `layout`.
     fn made(&self, layout: FragmentId) -> bool {
@@ -417,7 +415,7 @@ impl crate::job::JobState {
         let pending = self.txn.pending_obs.get(&node).copied();
         let kept = obs.kept_for(caller, pending).questions;
         (!obs.mixed
-            && obs.last_run().is_some()
+            && obs.run_serial != 0
             && obs.missed == Missed::Nothing
             && obs
                 .questions
@@ -577,23 +575,6 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
         self.record_observation_inner(caller, node, solver, kind, answer, node_run, false);
     }
 
-    /// A measuring frame at a new epoch of the parent replaces what the parent's layout run
-    /// asked. The next layout then goes on with no run, and records every child: it would
-    /// leave this one out if the box stayed as it is.
-    fn lose_run(&mut self, node: NodeKey, caller: &Caller, pending: Option<(Epoch, u64, u8)>) {
-        let loses = self.state.caches.observation(&node).is_some_and(|obs| {
-            obs.parent() == Some(caller.node)
-                && obs.parent_run != 0
-                && obs.kept_for(caller, pending).questions < obs.questions.len()
-        });
-        let above = self.state.caches.observation(&caller.node);
-        if loses && above.is_some_and(|above| above.last_run().is_some()) {
-            self.state.save_observed_for_txn(caller.node);
-            let above = self.state.caches.observation_mut(&caller.node);
-            above.expect("just read").run_serial = LOST;
-        }
-    }
-
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn record_observation_inner(
@@ -729,9 +710,6 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
         let pending = (!self.state.txn.pending_obs.is_empty())
             .then(|| self.state.txn.pending_obs.remove(&node))
             .flatten();
-        if let Some(caller) = caller.filter(|caller| caller.measuring) {
-            self.lose_run(node, caller, pending);
-        }
         let layout = match (kind, answer) {
             (
                 CacheInput::Box(ck @ (CacheKind::Layout | CacheKind::MeasuredByLayout), ..),

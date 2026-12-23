@@ -101,6 +101,8 @@ test('a page answers at its path, and every other spelling of it redirects there
 
 test('an Exact 2 path goes to the Exact 3 page that covers it, or else to its archived copy', async () => {
   for (const [oldPath, target] of [
+    ['/docs/recipes/tools', '/docs/agents#declare-tools-in-your-app'],
+    ['/recipes/tools', '/docs/agents#declare-tools-in-your-app'],
     ['/reference/controls', '/docs/reference/controls'],
     ['/reference/contract-grammar/events', '/docs/reference/contract-grammar/events'],
     ['/docs/reference/contract-grammar/keys', '/docs/reference/contract-grammar/events#keys'],

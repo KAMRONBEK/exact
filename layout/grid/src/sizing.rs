@@ -357,6 +357,20 @@ impl AxisSizing {
         start.intrinsic != end.intrinsic || start.flexible != end.flexible
     }
 
+    /// Whether an item has no automatic minimum because it spans several tracks of an axis
+    /// of known size, one of them flexible (CSS Grid 2 §6.6), and none of the flexible ones,
+    /// which alone it adds to, asks for its content.
+    pub fn shares_flexible(&self, span: &Range<usize>) -> bool {
+        let tracks = self.tracks[span.clone()].iter();
+        let mut flexible = tracks
+            .filter(|t| matches!(t.max, Breadth::Flex(_)))
+            .peekable();
+        self.fit.basis.is_some()
+            && span.len() > 1
+            && flexible.peek().is_some()
+            && flexible.all(|t| !matches!(t.min, Breadth::MinContent | Breadth::MaxContent))
+    }
+
     pub fn prepared_for(&self, basis: Option<LayoutUnit>) -> bool {
         self.fit.basis == basis
             && matches!(self.phase, Phase::Collect | Phase::Fit)
@@ -493,7 +507,8 @@ impl AxisSizing {
     }
 
     pub fn reviewed_basis(&self) -> Option<LayoutUnit> {
-        (self.depends_on_resolved_size() || self.fit.basis.is_none() && self.used_by_columns)
+        let from_content = self.fit.basis.is_none() || self.fit.ratio_minimum;
+        (self.depends_on_resolved_size() || from_content && self.used_by_columns)
             .then_some(self.fit.inner)
     }
 
@@ -511,6 +526,18 @@ impl AxisSizing {
         let start = self.tracks[range.start].start;
         let last = &self.tracks[range.end - 1];
         (start, unit(last.start - start + i64::from(last.base.raw())))
+    }
+
+    /// The extent of tracks for sizing the other axis again. In a container that takes its
+    /// size from its content, browsers leave out the space `align-content` puts between.
+    pub fn review_extent(&self, range: Range<usize>) -> LayoutUnit {
+        if self.fit.basis.is_some() {
+            return self.area(range).1;
+        }
+        let tracks = self.tracks[range].iter().filter(|t| !t.collapsed);
+        let gap = i64::from(self.fit.gap.raw());
+        let sum: i64 = tracks.map(|t| i64::from(t.base.raw()) + gap).sum();
+        unit((sum - gap).max(0))
     }
 
     /// The aligned start of the first track and end of the last, in raw units. An empty

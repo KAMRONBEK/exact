@@ -1172,12 +1172,12 @@ session_jni!(Java_exact_android_LocalCalls_sample(
     ticket: JLong,
     sequence: JLong,
     bytes: JByteArray,
+    now: JLong,
 ) -> JBoolean, fallback(0) {
     let Some(bytes) = read_byte_array(env, bytes) else {
         return 0;
     };
-    session.publish_local_sample(ticket as u64, sequence as u64, &bytes)
-        as JBoolean
+    session.publish_local_sample(ticket as u64, sequence as u64, &bytes, now as u64) as JBoolean
 });
 
 #[cfg(exact_android_open_url)]

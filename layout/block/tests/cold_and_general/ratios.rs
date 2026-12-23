@@ -299,3 +299,235 @@ fn a_column_does_not_read_an_items_height_from_the_grid() {
         ],
     );
 }
+
+/// A stretched item's width follows its row, so Chromium sizes the rows again within the
+/// grid's maximum height. Firefox never does.
+#[test]
+fn rows_are_sized_again_only_for_an_item_with_a_ratio_that_stretches() {
+    let grid = |item: BoxStyle| {
+        let mut grid = style(Display::Grid);
+        grid.max_size[1] = px(100.);
+        let mut clipped = style(Display::Block);
+        clipped.size[0] = px(40.);
+        clipped.overflow = [Overflow::Hidden; 2];
+        node(grid, vec![node(item, vec![]), text(clipped)])
+    };
+    let wide = ratio(Display::Block, 4., 1.);
+    let mut centered = wide.clone();
+    centered.align_self = AlignSelf::Center;
+    let mut pushed = wide.clone();
+    pushed.margin[0] = LengthValue::Auto;
+    for (item, second) in [(wide, 20.), (centered, 80.), (pushed, 80.)] {
+        assert_boxes(
+            grid(item),
+            &[
+                [0., 0., 320., 100.],
+                [0., 0., 320., 80.],
+                [0., 80., 40., second],
+            ],
+        );
+    }
+}
+
+/// The space that `align-content` puts between rows counts for an item's percentage height
+/// when the columns are sized again only if the grid's own height is given.
+#[test]
+fn columns_are_sized_again_without_the_space_between_the_rows_of_an_automatic_height() {
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = [GridTrackSize::Auto, GridTrackSize::Auto].into();
+    grid.justify_content = JustifyContent::Start;
+    grid.align_content = AlignContent::SpaceBetween;
+    let mut half = style(Display::Block);
+    half.size[1] = LengthValue::Percent(0.5);
+    half.grid_item.placement[1][0] = GridLine::Span(2);
+    let mut narrow = style(Display::Block);
+    narrow.size[0] = px(10.);
+    let (mut least, mut given) = (grid.clone(), grid);
+    least.min_size[1] = px(100.);
+    given.size[1] = px(100.);
+    for (grid, second) in [(least, 20.), (given, 100.)] {
+        assert_boxes(
+            node(
+                grid,
+                vec![image(half.clone()), node(narrow.clone(), vec![])],
+            ),
+            &[
+                [0., 0., 320., 100.],
+                [0., 0., 100., 50.],
+                [second, 0., 10., 0.],
+            ],
+        );
+    }
+}
+
+/// Firefox keeps the column 40px wide, though the image in it is 80px wide.
+#[test]
+fn a_column_is_sized_again_for_an_image_inside_its_item() {
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = [GridTrackSize::Auto, GridTrackSize::Auto].into();
+    grid.justify_content = JustifyContent::Start;
+    let mut half = style(Display::Block);
+    half.size[1] = LengthValue::Percent(0.5);
+    let mut half = image(half);
+    // The host alone gives the ratio.
+    half.0.aspect_ratio = None;
+    let mut tall = style(Display::Block);
+    tall.size = [px(10.), px(80.)];
+    let item = node(style(Display::Block), vec![half]);
+    assert_boxes(
+        node(grid, vec![item, node(tall, vec![])]),
+        &[
+            [0., 0., 320., 80.],
+            [0., 0., 80., 80.],
+            [0., 0., 80., 40.],
+            [80., 0., 10., 80.],
+        ],
+    );
+}
+
+/// A grid whose content is taller than its ratio asks for keeps the height that its rows
+/// had before the columns were sized again.
+#[test]
+fn a_grid_with_a_ratio_keeps_the_height_of_its_first_rows() {
+    let mut start = ratio(Display::Grid, 8., 1.);
+    start.justify_content = JustifyContent::Start;
+    let mut half = ratio(Display::Block, 1., 1.);
+    half.size[1] = LengthValue::Percent(0.5);
+    half.min_size[0] = px(0.);
+    let mut wide = style(Display::Block);
+    wide.size = [px(80.), px(10.)];
+    assert_boxes(
+        node(start, vec![node(half, vec![node(wide, vec![])])]),
+        &[[0., 0., 320., 80.], [0., 0., 40., 40.], [0., 0., 80., 10.]],
+    );
+    // Firefox leaves both columns 160px wide.
+    let mut second = style(Display::Block);
+    second.grid_item.placement[0][0] = GridLine::Line(-3);
+    let square = ratio(Display::Block, 1., 1.);
+    assert_boxes(
+        node(
+            ratio(Display::Grid, 4., 1.),
+            vec![node(second, vec![]), node(square, vec![])],
+        ),
+        &[
+            [0., 0., 320., 160.],
+            [0., 0., 80., 240.],
+            [80., 0., 240., 240.],
+        ],
+    );
+}
+
+/// The content of an item with a ratio is measured again within the item's new height.
+#[test]
+fn a_column_is_sized_again_for_a_ratio_inside_an_item_with_a_ratio() {
+    let mut grid = style(Display::Grid);
+    grid.justify_content = JustifyContent::Start;
+    let mut half = ratio(Display::Block, 1., 1.);
+    half.size[1] = LengthValue::Percent(0.5);
+    let mut tall = ratio(Display::Block, 1., 2.);
+    tall.size[1] = px(80.);
+    tall.max_size[1] = LengthValue::Percent(1.);
+    let item = node(half, vec![node(tall, vec![])]);
+    assert_boxes(
+        node(grid, vec![node(style(Display::Block), vec![]), item]),
+        &[
+            [0., 0., 320., 40.],
+            [0., 0., 20., 10.],
+            [0., 10., 15., 15.],
+            [0., 0., 7.5, 15.],
+        ],
+    );
+}
+
+/// An explicit minimum keeps the width that sized the row its item now depends on.
+#[test]
+fn an_explicit_minimum_is_not_measured_again_for_a_ratio_inside_its_item() {
+    let mut grid = style(Display::Grid);
+    grid.size[0] = px(200.);
+    grid.grid.columns = [GridTrackSize::Auto, GridTrackSize::Fr(2.)].into();
+    let mut free = style(Display::Block);
+    free.min_size[0] = px(0.);
+    let mut line = style(Display::Block);
+    line.size[0] = px(200.);
+    let mut quarter = style(Display::Block);
+    quarter.min_size[0] = LengthValue::Keyword(SizeKeyword::MaxContent);
+    quarter.max_size[1] = LengthValue::Percent(0.25);
+    let mut wide = ratio(Display::Block, 2., 1.);
+    wide.size[1] = px(80.);
+    wide.max_size[1] = LengthValue::Percent(1.);
+    assert_boxes(
+        node(
+            grid,
+            vec![
+                node(free, vec![node(line, vec![])]),
+                node(quarter, vec![node(wide, vec![])]),
+            ],
+        ),
+        &[
+            [0., 0., 200., 80.],
+            [0., 0., 40., 80.],
+            [0., 0., 200., 0.],
+            [40., 0., 160., 20.],
+            [0., 0., 40., 20.],
+        ],
+    );
+}
+
+/// An item over several tracks has no automatic minimum if one of them is flexible (CSS
+/// Grid 2 §6.6), so its column does not read its height, and the rows keep theirs. A track
+/// that asks for the item's content does.
+#[test]
+fn rows_are_not_sized_again_for_an_image_over_a_flexible_track() {
+    let flexible = GridTrackSize::Fr(1.);
+    let content =
+        GridTrackSize::MinMax(Box::new((GridTrackSize::MinContent, GridTrackSize::Fr(1.))));
+    for (column, span, second) in [
+        (flexible.clone(), 1, 10.),
+        (flexible, 2, 20.),
+        (content, 2, 10.),
+    ] {
+        let mut grid = style(Display::Grid);
+        grid.max_size[1] = px(30.);
+        grid.grid.columns = [column].into();
+        let mut stretched = style(Display::Block);
+        stretched.align_self = AlignSelf::Stretch;
+        stretched.grid_item.placement[0][0] = GridLine::Span(span);
+        let mut clipped = style(Display::Block);
+        clipped.size[0] = px(40.);
+        clipped.overflow = [Overflow::Hidden; 2];
+        let mut tall = style(Display::Block);
+        tall.size[1] = px(20.);
+        let clipped = node(clipped, vec![node(tall, vec![])]);
+        assert_boxes(
+            node(grid, vec![image(stretched), clipped]),
+            &[
+                [0., 0., 320., 30.],
+                [0., 0., 40., 20.],
+                [0., 20., 40., second],
+                [0., 0., 40., 20.],
+            ],
+        );
+    }
+}
+
+/// In Chromium an explicit minimum alone does not size the columns again, but follows its
+/// row if another item does. Firefox never lets a stretched row set the width.
+#[test]
+fn an_explicit_minimum_is_measured_again_if_another_item_repeats_the_columns() {
+    let mut least = ratio(Display::Block, 2., 1.);
+    least.min_size[0] = MIN_CONTENT;
+    let mut tall = style(Display::Block);
+    tall.size[1] = px(40.);
+    for (second, at) in [(tall, 40.), (ratio(Display::Block, 1., 1.), 80.)] {
+        let mut grid = style(Display::Grid);
+        grid.size[0] = px(80.);
+        grid.grid.columns = [GridTrackSize::Fr(1.), GridTrackSize::Fr(1.)].into();
+        assert_boxes(
+            node(
+                grid,
+                vec![node(least.clone(), vec![]), node(second, vec![])],
+            ),
+            &[[0., 0., 80., 40.], [0., 0., 80., 40.], [at, 0., 40., 40.]],
+        );
+    }
+}

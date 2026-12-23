@@ -25,12 +25,19 @@ fn viewport_updates_follow_the_publisher_that_queued_the_press() {
             true,
             LinkSelection {
                 native: true,
+                navigation: true,
                 companion,
                 ..Default::default()
             },
         );
         for entry in [
             "press",
+            "update_owner",
+            "update_owner_with_keyboard",
+            "update_controller",
+            "update_controller_regions",
+            "update_controller_chain",
+            "update_controller_native",
             "resize_with_insets",
             "resize_with_sample",
             "resize_placed",

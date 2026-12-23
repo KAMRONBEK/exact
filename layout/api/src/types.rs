@@ -519,6 +519,10 @@ impl SubtreeHints {
     /// refer to its own height, so the height given for percentages does not reach them.
     pub const NODE_NO_OWN_BLOCK_BASIS: u8 = 1 << 2;
 
+    /// A box whose own width is the one percentage of a width it reads: none where its width
+    /// is given.
+    pub const NODE_ONLY_WIDTH_READS_BASIS: u8 = 1 << 3;
+
     /// Conservative default-deny summary for trees or synthetic nodes that do not track hints.
     pub const UNPROVEN: Self = Self {
         unproven_natural_height: 1,
@@ -529,6 +533,12 @@ impl SubtreeHints {
     #[inline(always)]
     pub const fn node_no_own_inline_basis(&self) -> bool {
         (self.node_flags & Self::NODE_NO_OWN_INLINE_BASIS) != 0
+    }
+
+    #[inline(always)]
+    pub const fn node_no_inline_basis_at_given_width(&self) -> bool {
+        (self.node_flags & (Self::NODE_NO_OWN_INLINE_BASIS | Self::NODE_ONLY_WIDTH_READS_BASIS))
+            != 0
     }
 
     #[inline(always)]

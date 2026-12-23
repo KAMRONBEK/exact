@@ -239,7 +239,7 @@ component Panel:
         text "Press"
       button -exact-press-opacity=1:
         text "Inert"
-      box animation="show 200ms linear forwards":
+      box animation="show 200ms linear forwards, grow 200ms linear":
         text "Fade"
       box animation="none":
         text "Still"
@@ -250,7 +250,10 @@ component Panel:
         text "Exit"
 
 keyframes shrink:
-  to scale=0.5
+  to scale=0.5 background-color="red"
+
+keyframes grow:
+  from scale=0.5
 "#;
     let entry = b"use Panel from \"./Panel.contract\"\ncomponent App:\n  view:\n    Panel()\n";
     let (out, _) = run(

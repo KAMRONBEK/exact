@@ -127,6 +127,8 @@ struct State {
     open_modals: Vec<String>,
     commands: Vec<(String, Vec<Value>)>,
     validate_dialog_commands: bool,
+    #[cfg(not(exact_core_product))]
+    sent: Option<Box<BTreeMap<u32, (u64, Vec<Value>)>>>,
     last_turn_reset: bool,
     #[cfg(any(exact_host_appkit, exact_key_routes))]
     stopped_key: bool,

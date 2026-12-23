@@ -47,6 +47,7 @@ pub(super) fn measure_leaf_cross(
             )?;
             (nh, b)
         };
+        it.nat_h = nat_h;
         let h_c = h_fixed.unwrap_or(nat_h).min(max_h_c).max(min_h_c);
         it.cross_used = h_c + it.edges[1];
         if h_fixed.is_none() && bl.is_some_and(|bl| bl > h_c) {
@@ -101,6 +102,10 @@ pub(super) fn measure_leaf_cross(
                 (it.nat_w, bl)
             };
             it.cross_used = it.clamp(0, w_c + it.edges[0]);
+            // A maximum narrower than the text wraps it.
+            if it.cross_used < w_c + it.edges[0] {
+                return None;
+            }
             bl
         } else {
             return None;

@@ -1,6 +1,7 @@
 //! Gesture commit selection and C declarations for the Apple bridge.
 
 use super::{LayoutPan, SwiftSource};
+use crate::build::{core_product::Selected, prebuilt::Recipe};
 
 /// C header declarations for the opt-in hybrid gesture bridge (`exact-apple-session --features gestures`).
 pub const GESTURE_BRIDGE_C_HEADER: &str = "\
@@ -33,6 +34,28 @@ bool exact_gesture_reorder_lifted(void *, double, uint64_t *, double *);\n\
 bool exact_gesture_reorder_sibling_offsets(void *, double, void *, ExactReorderOffsetEmit);\n\
 uint32_t exact_gesture_reorder_available_actions(void *, uint64_t, void *, ExactReorderTargetEmit);\n\
 bool exact_gesture_reorder_step_action(void *, uint64_t, uint32_t, uint64_t, double);\n";
+
+impl super::SwiftHooks {
+    pub(in crate::build) fn select_gestures(
+        &mut self,
+        plan: &exact_plan::Plan,
+        own: &Selected,
+        resident: Option<&Recipe>,
+    ) {
+        let template = own.is_stamp_device() || resident.is_some_and(|recipe| recipe.stampable);
+        let reloadable = resident.is_some() || own.is_dynamic_core();
+        self.gestures = template || super::needs_gesture_bridge(plan);
+        self.gesture_commits = template || plan_uses_gesture_commits(plan);
+        self.layout_pan = if template {
+            Some(LayoutPan {
+                axis: true,
+                selection: true,
+            })
+        } else {
+            super::layout_pan(plan, reloadable)
+        };
+    }
+}
 
 /// Commit handlers need native input even when no other control uses it (LLP 1215.003 D1, LLP 1215.004).
 pub fn plan_uses_gesture_commits(plan: &exact_plan::Plan) -> bool {

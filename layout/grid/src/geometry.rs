@@ -1036,11 +1036,12 @@ impl GridFrame {
             if sizing_axis == Some(axis) {
                 return (0, LayoutUnit::ZERO);
             }
-            let (offset, width) = self.axes[axis]
-                .as_ref()
-                .unwrap()
-                .area(self.range(item, axis));
-            (offset + i64::from(parent.start[axis].raw()), width)
+            let sizing = self.axes[axis].as_ref().unwrap();
+            let (offset, mut size) = sizing.area(self.range(item, axis));
+            if matches!(self.phase, Phase::ReviewInline) {
+                size = sizing.review_extent(self.range(item, axis));
+            }
+            (offset + i64::from(parent.start[axis].raw()), size)
         });
         let child = ctx.tree.style(item.node);
         ItemGeometry::new(
@@ -1147,7 +1148,7 @@ impl GridFrame {
         let rows = self.axes[1].as_ref().unwrap();
         let span = self.range(item, 1);
         let row = if matches!(self.phase, Phase::ReviewInline) {
-            Some(rows.area(span).1)
+            Some(rows.review_extent(span))
         } else {
             rows.fixed_maximum(&span)
         };
@@ -1192,13 +1193,15 @@ impl GridFrame {
 
     pub(super) fn column_uses_content(&self, item: Item) -> bool {
         let span = self.range(item, 0);
-        match self.axes[0].as_ref().unwrap().contribution_need(&span) {
-            sizing::ContributionNeed::Full => true,
-            sizing::ContributionNeed::MinOnly => {
-                let first = self.inline_contributions[self.index].1.initial;
-                first.specified_size || first.cap_automatic_minimum
-            }
+        let columns = self.axes[0].as_ref().unwrap();
+        let shares_flex = columns.shares_flexible(&span);
+        match columns.contribution_need(&span) {
             sizing::ContributionNeed::None => false,
+            sizing::ContributionNeed::Full if !shares_flex => true,
+            _ => {
+                let first = self.inline_contributions[self.index].1.initial;
+                first.specified_size || first.cap_automatic_minimum && !shares_flex
+            }
         }
     }
 
@@ -1242,9 +1245,9 @@ impl GridFrame {
         let Some(ratio) = row_dependent_ratio(style, calc)? else {
             return Ok(());
         };
-        let reads_row = style.size[1].is_auto_or_intrinsic()
-            || style.uses_stretch(1)
-            || block_reads_percentage(style, calc);
+        let stretches =
+            style.uses_stretch(1) || block_reads_row(ctx.tree.style(ctx.node), style, calc);
+        let reads_row = stretches || style.size[1].is_auto_or_intrinsic();
         let area = self.item_geometry(ctx, item, Some(0))?;
         let edges = box_edges(style, area.space.padding_basis(), calc)?;
         let parent = self.geometry.as_ref().unwrap();
@@ -1272,7 +1275,7 @@ impl GridFrame {
                 .zip(distance(contribution.max_content))
                 .map(|((end, min), (_, max))| (end, [min, max]));
         }
-        self.revise_column(item, contribution, reads_row);
+        self.revise_column(item, contribution, reads_row, stretches);
         Ok(())
     }
 
@@ -1305,17 +1308,22 @@ pub(super) fn block_reads_percentage(style: &BoxStyle, calc: &CalcTable) -> bool
 /// Whether a descendant can make the item's width depend on its height, as one with a ratio
 /// or a column that wraps does.
 pub(super) fn holds_row_dependent(ctx: &StepContext<'_>, item: Item) -> bool {
-    !ctx.tree.children(item.node).is_empty()
-        && ctx.tree.hints(item.node).intrinsic_depends_on_block != 0
+    let reads = |node| ctx.tree.hints(node).intrinsic_depends_on_block != 0;
+    let children = ctx.tree.children(item.node);
+    reads(item.node)
+        && if ctx.tree.style(item.node).aspect_ratio.is_some() {
+            children.iter().any(|&child| reads(child))
+        } else {
+            !children.is_empty()
+        }
 }
 
-/// Whether an image's width depends on the height of its rows.
-pub(super) fn replaced_reads_row(grid: &BoxStyle, style: &BoxStyle, calc: &CalcTable) -> bool {
-    style.leaf_sizing.is_replaced()
-        && (block_reads_percentage(style, calc)
-            || style.size[1] == LengthValue::Auto
-                && item_alignment(grid, style, 1).0 == AlignSelf::Stretch
-                && !logical_edges(grid.writing, style.margin)[1].contains(&LengthValue::Auto))
+/// Whether an item's height, and with it a width its ratio gives, depends on its rows.
+pub(super) fn block_reads_row(grid: &BoxStyle, style: &BoxStyle, calc: &CalcTable) -> bool {
+    block_reads_percentage(style, calc)
+        || style.size[1] == LengthValue::Auto
+            && item_alignment(grid, style, 1).0 == AlignSelf::Stretch
+            && !logical_edges(grid.writing, style.margin)[1].contains(&LengthValue::Auto)
 }
 
 pub(crate) fn row_dependent_ratio(

@@ -407,11 +407,21 @@ pub(crate) fn shortcuts(plan: &Plan) -> bool {
     native_property(plan, &[PropId::AccessibilityKeyShortcuts])
 }
 
-pub(crate) fn button_hints(plan: &Plan) -> bool {
-    use exact_scene_images::Kind::{Button, Pressable};
+pub(crate) fn control_hints(plan: &Plan) -> bool {
+    use exact_scene_images::Kind::{Button, Field, Image, NativeView, Pressable, Switch};
     plan.nodes.iter().any(|n| {
-        has_prop(plan, &n, PropId::AccessibilityHint)
-            && matches!(native_kind(plan, &n), Some(Button | Pressable))
+        if !has_prop(plan, &n, PropId::AccessibilityHint) {
+            return false;
+        }
+        match native_kind(plan, &n) {
+            Some(Button | Pressable | Field | Switch | Image) => true,
+            Some(NativeView) => false,
+            _ => {
+                has_prop(plan, &n, PropId::Href)
+                    || crate::admit::last_prop(plan, &n, PropId::AccessibilityRole)
+                        .is_some_and(|b| names_role(plan, b.expr, &["link", "img", "image"]))
+            }
+        }
     })
 }
 

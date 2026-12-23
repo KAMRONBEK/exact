@@ -310,6 +310,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Some((pending, placeholder, flag(Current), value, failure))
     }
 
+    #[cfg(not(exact_core_product))]
+    pub fn sent(&self, source: StrId) -> Option<(u64, &[Value])> {
+        let (count, args) = self.state.as_ref()?.sent.as_ref()?.get(&source.0)?;
+        Some((*count, args))
+    }
+
     /// Return `(pending, failure_value)` for mutation `name` from the committed state graph.
     pub fn mutation_snapshot(&self, name: &str) -> Option<(bool, Value)> {
         if !DATA {

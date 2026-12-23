@@ -1,7 +1,16 @@
 //! The presentation work owed by an authored test without a native view.
 use super::*;
 use exact_core_plan::native_tables::scroll_edges;
+use exact_engine_api::{Touch, TouchPhase};
 use exact_plan::Value;
+
+pub(super) fn pointer_kind(phase: TouchPhase) -> EventKind {
+    match phase {
+        TouchPhase::Down => EventKind::Pointerdown,
+        TouchPhase::Move => EventKind::Pointermove,
+        TouchPhase::Up => EventKind::Pointerup,
+    }
+}
 
 #[derive(Clone, Default)]
 pub(super) struct Sizes {
@@ -193,6 +202,70 @@ where
         let Some((row, _)) = target else {
             return Ok(());
         };
+        self.reveal_mount(row.id, block, inline, writes)
+    }
+
+    /// Only explicit pointer bindings admit a synthetic touch. A press needs host recognition.
+    pub fn pointer_mount(&self, node: u32) -> Result<Option<u32>, Verdict> {
+        let session = self
+            .session
+            .as_ref()
+            .filter(|_| self.authored_test())
+            .ok_or(Verdict::AppRefused)?;
+        let id = session.reader().resolve(node).ok_or(Verdict::Dropped)?;
+        let mount = self.focusable_mount(id).ok_or(Verdict::Dropped)?;
+        let bound = [TouchPhase::Down, TouchPhase::Move, TouchPhase::Up]
+            .into_iter()
+            .any(|phase| session.handler(id, pointer_kind(phase)).is_some());
+        Ok(bound.then_some(mount))
+    }
+
+    pub(crate) fn authored_touch(&mut self, touch: Touch, writes: &mut Vec<Write>) -> Verdict {
+        let (phase, local, client) = (touch.phase, touch.offset, touch.client);
+        if self.pointer_mount(touch.node) != Ok(Some(touch.mount))
+            || !local.iter().chain(&client).all(|x| (*x as f32).is_finite())
+        {
+            return Verdict::Dropped;
+        }
+        let session = self.session.as_ref().unwrap();
+        let id = session.reader().resolve(touch.node).unwrap();
+        let kind = pointer_kind(phase);
+        if session.handler(id, kind).is_none() {
+            return Verdict::Accepted;
+        }
+        let button = if phase == TouchPhase::Move { -1. } else { 0. };
+        let buttons = if phase == TouchPhase::Up { 0. } else { 1. };
+        let record =
+            crate::input::pointer_record("touch", local, client, button, buttons, buttons / 2., 0);
+        self.deliver_action_args(id, kind, &[record], writes)
+    }
+
+    pub(crate) fn authored_reveal(&mut self, node: u32, writes: &mut Vec<Write>) -> Verdict {
+        if !self.authored_test() {
+            return Verdict::AppRefused;
+        }
+        let reader = self.session.as_ref().unwrap().reader();
+        let Some(id) = reader
+            .resolve(node)
+            .filter(|&id| self.visible_mount(id).is_some())
+        else {
+            return Verdict::Dropped;
+        };
+        // Nearest alignment on both axes leaves an already visible target in place.
+        self.reveal_mount(id, 3, 3, writes)
+            .map_or_else(|v| v, |_| Verdict::Accepted)
+    }
+
+    fn reveal_mount(
+        &mut self,
+        id: SlotId,
+        block: u8,
+        inline: u8,
+        writes: &mut Vec<Write>,
+    ) -> Result<(), Verdict> {
+        let session = self.session.as_ref().unwrap();
+        let reader = session.reader();
+        let row = reader.get(id).ok_or(Verdict::Dropped)?;
         let [mut x, mut y, w, h] = row.frame().map(f64::from);
         let [mt, mr, mb, ml] =
             scroll_edges(session.core(), row.id, true).map(|v| f64::from(v) / 64.);

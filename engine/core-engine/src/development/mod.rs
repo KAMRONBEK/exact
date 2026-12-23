@@ -526,6 +526,7 @@ impl CoreEngine {
             if engine.admitted.used().contains_key("prop.autofocus") {
                 dev.autofocus = Some(Box::default());
             }
+            engine.admitted.watch_sends = !plan.mutations.is_empty();
             dev.scroll_requests = authored_scroll::bound(plan).then(BTreeMap::new);
             #[cfg(exact_native)]
             {
@@ -707,6 +708,8 @@ where
             }
             #[cfg(exact_native)]
             Event::Submit { target } => (target.node, EventKind::Submit),
+            Event::Reveal { node } => (*node, EventKind::Scroll),
+            Event::Touch(touch) => (touch.node, viewport::pointer_kind(touch.phase)),
             Event::Scroll { node, .. } => (*node, EventKind::Reachend),
             _ => (0, EventKind::Press),
         };
@@ -793,6 +796,14 @@ where
         if mask && detail.refusal.is_some() {
             detail.refusal = Some("secure input was refused".into());
         }
+    }
+
+    /// Committed sends in the current launch, including those still queued.
+    pub fn sent(&self, source: exact_plan::StrId) -> (u64, &[exact_plan::Value]) {
+        self.session
+            .as_ref()
+            .and_then(|s| s.sent(source))
+            .unwrap_or_default()
     }
 
     /// Borrow the open engine's running plan and app directory for development reads.

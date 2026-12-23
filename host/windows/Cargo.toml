@@ -53,6 +53,7 @@ test = false
 bench = false
 
 [features]
+screen-capture = ["dep:exact-pkg-screen-capture"]
 hello = ["baked"]
 baked = ["dep:contract", "dep:exact-plan"]
 global-shortcuts = ["button-access", "dep:serde_json", "windows-sys/Win32_System_Registry"]
@@ -239,6 +240,7 @@ windows = { version = "0.62.2", optional = true, features = ["Win32_Graphics_Dir
 base64 = "0.23"
 
 [target.'cfg(windows)'.dependencies]
+exact-pkg-screen-capture = { path = "../../modules/packages/screen-capture", optional = true }
 tempfile = { version = "3", optional = true }
 exact-windows-password = { path = "password", optional = true }
 windows-core = { version = "0.62.2", optional = true }
@@ -271,6 +273,7 @@ contract = { path = "../../contract/cli" }
 tempfile = "3"
 
 [target.'cfg(windows)'.dev-dependencies]
+exact-grants = { path = "../../grants" }
 exact-windows-editor = { path = "editor" }
 exact-windows-password = { path = "password" }
 windows-core = "0.62.2"

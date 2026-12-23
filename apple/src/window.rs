@@ -521,10 +521,6 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
 mod command_tests;
 mod controller;
 mod share;
-pub use controller::{
-    exact_session_update_controller, exact_session_update_controller_chain,
-    exact_session_update_controller_native, exact_session_update_controller_regions,
-};
 pub use exact_core_plan::NativeBand;
 
 /// The plain and captured ABIs bind the same window operations to their
@@ -533,13 +529,6 @@ pub use exact_core_plan::NativeBand;
 macro_rules! window_entries {
     ($prefix:literal, $engine:ty) => {
         $crate::window_entries!(@shared $prefix, $crate::captured_session::Session<$engine>, all());
-        $crate::controller_entry!(
-            $crate::captured_session::Session<$engine>,
-            export_name = concat!($prefix, "update_controller"),
-            export_name = concat!($prefix, "update_controller_regions"),
-            export_name = concat!($prefix, "update_controller_chain"),
-            export_name = concat!($prefix, "update_controller_native")
-        );
     };
     // Both constructor families transfer the same initial URL and wake callbacks.
     // Captured sessions also consult the links handle for the default route.
@@ -644,7 +633,7 @@ macro_rules! window_entries {
     )+};
     (@reports $prefix:literal, $session:ty, $export:meta;
         $($name:ident($($arg:ident: $ty:ty),*) => $symbol:literal, $canvas:expr,
-          $method:ident($($value:expr),*);)*
+          $target:expr => $method:ident($($value:expr),*);)*
     ) => {$(
         /// Record the layout or interaction change for the next publication.
         /// # Safety
@@ -654,7 +643,7 @@ macro_rules! window_entries {
             let s = &mut *raw.cast::<$session>();
             #[cfg(not(exact_apple_canvas))]
             {
-                s.report_layout(|engine| engine.$method($($value),*))
+                s.report_layout($target, |engine| engine.$method($($value),*))
             }
             #[cfg(exact_apple_canvas)]
             {
@@ -694,21 +683,16 @@ macro_rules! window_entries {
             let _ = (s, dual_screen, hinge_x, hinge_w);
         }
 
+        $crate::controller_entry!($prefix, $session, $export);
         $crate::window_entries!(@reports $prefix, $session, $export;
             exact_session_set_modal_bounds(modal_group: u32, width: f32, height: f32)
-                => "set_modal_bounds", 0, set_modal_container_bounds(modal_group, width, height);
+                => "set_modal_bounds", 0, None => set_modal_container_bounds(modal_group, width, height);
             exact_session_set_search_selection(visit: u64, field: $crate::ContentOwnerId, active: bool)
-                => "set_search_selection", -1, set_search_selection(visit, field, active);
+                => "set_search_selection", -1, None => set_search_selection(visit, field, active);
             exact_session_attach_inspector(visit: u64, owner: $crate::ContentOwnerId, attached: bool)
-                => "attach_inspector", -1, attach_inspector(visit, owner, attached);
+                => "attach_inspector", -1, None => attach_inspector(visit, owner, attached);
             exact_session_set_sheet_interaction(visit: u64, owner: $crate::ContentOwnerId, live: bool)
-                => "set_sheet_interaction", -1, set_sheet_interaction(visit, owner, live);
-            exact_session_update_owner(owner: $crate::ContentOwnerId, sample: *const $crate::OwnerSample)
-                => "update_owner", -1, update_owner(owner, sample.as_ref().copied());
-            exact_session_update_owner_with_keyboard(
-                owner: $crate::ContentOwnerId, sample: *const $crate::OwnerSample, keyboard: f32
-            ) => "update_owner_with_keyboard", -1,
-                update_owner_with_keyboard(owner, sample.as_ref().copied(), keyboard);
+                => "set_sheet_interaction", -1, None => set_sheet_interaction(visit, owner, live);
         );
 
         /// # Safety

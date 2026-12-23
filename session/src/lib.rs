@@ -1337,6 +1337,9 @@ fn ask<E: Carries + Resolved + Provenance>(
                     }) {
                         return vec![];
                     }
+                    if table.hold_browser && asked.source == "openBrowser" && state.hold_browser(asked.ticket) {
+                        return vec![];
+                    }
                     table.carrier_asks += usize::from(carried.is_some());
                 }
                 let Some(carrier) = carried.as_mut() else {

@@ -1,8 +1,8 @@
 //! Reuse of earlier layouts and chunk-shared incremental patching for `simple_inline` flex.
 use super::solve_simple_flex;
 use super::support::{
-    all_zero_edges, height_sets_width, needs_general_sizing, own_size, prebuilt_info,
-    resolve_border_axis, ContainerMetrics, SimpleItem,
+    all_zero_edges, height_sets_width, needs_general_sizing, prebuilt_info, resolve_border_axis,
+    ContainerMetrics, SimpleItem,
 };
 use crate::geometry::*;
 #[cfg(exact_core_no_std)]
@@ -21,35 +21,19 @@ fn earlier_layout(
     cold: &mut ColdContext<'_>,
 ) -> Option<FragmentId> {
     let ch = it.node;
-    let cached = cold.has_cache(ch);
-    if prev.is_none() && !cached {
+    if prev.is_none() && !cold.has_cache(ch) {
         return None;
     }
     let cinfo = ctx.tree.node_info(ch);
     let slot = prev.map(|pf| (pf, idx));
-    if let Some(reused) = cold.reuse_slot(ctx.arena, slot, (ch, &cinfo), child_space) {
+    let (found, in_slot) = cold.reuse_child(ctx, slot, (ch, &cinfo), child_space)?;
+    if in_slot {
         it.set_obs_reused_prev(true);
-        let taken = cold.prev_holds_taken;
-        cold.answers_taken += u32::from(taken);
-        it.set_holds_taken_answer(taken);
-        it.obs_serial = 0;
-        return Some(reused);
     }
-    if !cached {
-        return None;
-    }
-    let found = cold.lookup_cached(
-        ctx,
-        ch,
-        it.child_display.child_solver(),
-        child_space,
-        cinfo.deps,
-        cinfo.hints,
-        cinfo.epoch,
-    )?;
+    let taken = !in_slot || cold.prev_holds_taken;
+    cold.answers_taken += u32::from(taken);
+    it.set_holds_taken_answer(taken);
     it.obs_serial = 0;
-    cold.answers_taken += 1;
-    it.set_holds_taken_answer(true);
     Some(found)
 }
 
@@ -182,10 +166,7 @@ pub(super) fn flex_item_bookmark_ok(
 pub(super) fn auto_min_for_opt_base(
     a: usize,
     base: U,
-    ch: NodeKey,
-    edges: [U; 2],
-    size: [Option<U>; 2],
-    max: [Option<U>; 2],
+    it: &SimpleItem,
     cross_known: Option<U>,
     leaf_src: Option<&dyn MeasureLeaf>,
     m: &ContainerMetrics,
@@ -199,22 +180,22 @@ pub(super) fn auto_min_for_opt_base(
         return None;
     }
     if let Some(src) = leaf_src {
-        let known_b = cross_known.map(|v| (v - edges[1]).max(ZERO));
-        let (min_w, _, _, _) =
-            measure_leaf_cached(ctx.tree, ch, src, env, [None, known_b], cold.leaf_memos)?;
-        let sugg = (min_w + edges[0])
-            .min(size[0].unwrap_or(U::MAX))
-            .min(max[0].unwrap_or(U::MAX));
-        return Some(((sugg - edges[0]).max(ZERO), None));
+        let known_b = cross_known.map(|v| (v - it.edges[1]).max(ZERO));
+        let (min_w, _, _, _) = measure_leaf_cached(
+            ctx.tree,
+            it.node,
+            src,
+            env,
+            [None, known_b],
+            cold.leaf_memos,
+        )?;
+        return Some((it.content_minimum(0, min_w + it.edges[0]), None));
     }
-    if height_sets_width(m, ctx, cold, ch) {
+    if height_sets_width(m, ctx, cold, it.node) {
         return None;
     }
-    let min_w = crate::intrinsic::simple_min_content_width(ch, env, ctx, cold, budget, depth)?;
-    let sugg = min_w
-        .min(size[0].unwrap_or(U::MAX))
-        .min(max[0].unwrap_or(U::MAX));
-    let bound = (sugg - edges[0]).max(ZERO);
+    let min_w = crate::intrinsic::simple_min_content_width(it.node, env, ctx, cold, budget, depth)?;
+    let bound = it.content_minimum(0, min_w);
     Some((ZERO, (bound > base).then_some(bound)))
 }
 
@@ -249,10 +230,6 @@ pub(super) fn try_patch_prev_flex(
         return None;
     }
     let tree = ctx.tree;
-    let calc = tree.calc_table();
-    let c_pad = padding_of(s, space.padding_basis(), calc)?;
-    let c_border = s.border;
-    let c_edges = padding_box_edges(c_pad, c_border);
     if s.size[1] != LengthValue::Auto
         || space.fixed[1].is_some()
         || (!space.ignore_own_bounds[1]
@@ -261,44 +238,25 @@ pub(super) fn try_patch_prev_flex(
     {
         return None;
     }
-    let (mut c_min0, mut c_max0) = (c_edges[0], None);
-    let mut c_size0 = own_size(s, 0, space.percent_basis[0], calc, &mut c_min0, &mut c_max0)?;
-    if space.ignore_own_size[0] {
-        c_size0 = None;
-    }
-    if space.ignore_own_bounds[0] {
-        (c_min0, c_max0) = (c_edges[0], None);
-    }
-    let clamp0 = |v: U| v.min(c_max0.unwrap_or(U::MAX)).max(c_min0);
-    let target_w = if let Some((fw, _)) = space.fixed[0] {
-        fw
-    } else if let Some(sw) = c_size0 {
-        clamp0(sw)
-    } else if let Available::Definite(offer) = space.available[0] {
-        if space.ignore_own_size[0] {
-            return None;
-        }
-        clamp0(offer)
-    } else {
-        return None;
-    };
-    let c_inner0 = (target_w - c_edges[0]).max(ZERO);
-    let item_basis = [Some(c_inner0), None];
+    let c = Container::new(s, space, tree.calc_table()).ok()?;
+    let BoxMetrics { padding, edges, .. } = c.metrics;
+    let inner = c.inner[0]?;
+    let target_w = inner + edges[0];
     let m = ContainerMetrics {
         node,
         a: usize::from(is_col),
         b: usize::from(!is_col),
-        c_pad,
-        c_border,
-        c_edges,
-        c_min: [c_min0, c_edges[1]],
-        c_max: [c_max0, None],
-        c_inner: [Some(c_inner0), None],
+        c_pad: [padding.top, padding.right, padding.bottom, padding.left],
+        c_border: s.border,
+        c_edges: edges,
+        c_min: c.metrics.min,
+        c_max: c.metrics.max,
+        c_inner: [Some(inner), None],
         c_definite: [true, false],
         fit_offer: None,
         col_max_content: false,
         c_gap: [ZERO; 2],
-        item_basis,
+        item_basis: [Some(inner), None],
         sole_flex: None,
         abs_count: 0,
     };
@@ -307,7 +265,7 @@ pub(super) fn try_patch_prev_flex(
         let ok = f.node == node
             && info.style_epoch <= f.key.1
             && f.children.len() == kids.len()
-            && f.padding == physical_sides(m.c_pad)
+            && f.padding == padding
             && f.border == m.c_border
             && f.size.width == target_w
             && f.proof == HeightProof::Measured
@@ -459,7 +417,8 @@ impl<'a> FlexPatch<'a, '_> {
         let arena = self.ctx.arena;
         let (cs, deps) = (info.style, info.deps);
         let solver = cs.display.child_solver();
-        let found = cold.lookup_cached(self.ctx, ch, solver, space, deps, info.hints, info.epoch);
+        let norm = space.normalize_for(deps, info.hints);
+        let found = cold.lookup_cached(self.ctx, ch, solver, &norm, info.epoch);
         let (id, run) = if let Some(id) = found {
             (id, 0)
         } else {
