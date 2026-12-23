@@ -653,23 +653,15 @@ where
         let row = reader.get(id)?;
         row.layout?;
         let top = open.last().map(String::as_str);
-        let mut active = None;
+        let mut dialog = None;
         let hidden = reader.ancestor(id, |slot| {
-            let Some(row) = reader.get(slot) else {
-                return true;
-            };
-            let props = &row.properties;
-            if active.is_none() && crate::screen::is_dialog(props, top) {
-                active = Some(top.is_some_and(|name| {
-                    props
-                        .string(StringProperty::Id)
-                        .is_some_and(|id| id == name)
-                }));
-            }
-            self.hidden(&row, &shown)
+            reader.get(slot).is_none_or(|row| {
+                dialog = dialog.or_else(|| crate::screen::dialog(&row, top));
+                self.hidden(&row, &shown)
+            })
         });
-        (active.unwrap_or(top.is_none()) && hidden.is_none() && !self.covers(id, row.number))
-            .then_some(row.mount_generation)
+        let active = dialog.map_or(top.is_none(), |(_, active)| active);
+        (active && hidden.is_none() && !self.covers(id, row.number)).then_some(row.mount_generation)
     }
 
     /// A press without a press handler toggles a checkbox or selects a radio.

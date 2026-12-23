@@ -25,7 +25,7 @@ struct Surface<'a> {
     reader: &'a ReaderProjection,
     modal: Option<&'a str>,
     visit: Option<SlotId>,
-    dialog: Option<SlotId>,
+    dialog: Option<(SlotId, bool)>,
     menu: Option<(SlotId, u32)>,
 }
 
@@ -44,9 +44,9 @@ impl<'a> Surface<'a> {
             if props.string(StringProperty::NavigationKey).is_some() {
                 surface.visit.get_or_insert(row.id);
             }
-            if crate::screen::is_dialog(props, modal) {
-                surface.dialog.get_or_insert(row.id);
-            }
+            surface.dialog = surface
+                .dialog
+                .or_else(|| crate::screen::dialog(&row, modal));
             if auto_menu(props) {
                 surface.menu.get_or_insert((row.id, row.mount_generation));
             }
@@ -61,15 +61,8 @@ impl<'a> Surface<'a> {
     }
 
     fn active(&self) -> bool {
-        match (self.dialog, self.modal) {
-            (None, None) => true,
-            (Some(dialog), Some(top)) => self
-                .reader
-                .get(dialog)
-                .and_then(|row| row.properties.string(StringProperty::Id))
-                .is_some_and(|name| name == top),
-            _ => false,
-        }
+        self.dialog
+            .map_or(self.modal.is_none(), |(_, active)| active)
     }
 
     // An authored test holds the menu closed until a tap it tracks opens it.
@@ -238,7 +231,7 @@ where
             }
             let dialog = from
                 .dialog
-                .and_then(|slot| reader.get(slot))
+                .and_then(|(slot, _)| reader.get(slot))
                 .filter(|row| row.properties.string(StringProperty::Id).as_ref() == Some(name))
                 .or_else(|| {
                     from.named(name)
