@@ -960,7 +960,7 @@ fn source(
                 let mut sample = |slot: Option<&str>| {
                     let (pad, sample_id) = match slot {
                         Some(name) => {
-                            let _ = writeln!(s, "            @{name}");
+                            let _ = writeln!(s, "            @{name}:");
                             ("              ", format!("{id}-slot-{name}"))
                         }
                         None => ("            ", format!("{id}-slot")),

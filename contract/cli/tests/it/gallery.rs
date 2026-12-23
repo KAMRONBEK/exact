@@ -377,7 +377,7 @@ fn each_named_slot_gets_a_sample() {
         &[
             ("node_modules/@acme/lib/package.json", &package("@acme/lib", r#"{".":"./index.contract"}"#)),
             ("node_modules/@acme/lib/lib.forma", "forma lib\n\ntheme\n  lib.pad = 4px\n"),
-            ("node_modules/@acme/lib/index.contract", "component Framed(@title: view, @slot?: view):\n  slot\n  parts:\n    frame: paint\n  view:\n    column part=\"frame\":\n      @title\n      children\n      @slot\n"),
+            ("node_modules/@acme/lib/index.contract", "component Framed(@title: view, @slot?: view):\n  slot\n  slot title\n  parts:\n    frame: paint\n  view:\n    column part=\"frame\":\n      @title\n      children\n      @slot\n"),
             ("app.contract", "use Framed from \"@acme/lib\"\n\ncomponent App:\n  view:\n    column:\n      Framed():\n        @title:\n          text \"a\"\n"),
             ("app.forma", "forma app\n\ntheme\n  lib.pad = 6px\n"),
         ],
@@ -387,10 +387,15 @@ fn each_named_slot_gets_a_sample() {
     assert_eq!(g.cells.len(), 1);
     assert_eq!(g.cells[0].refused, None);
     let text = std::fs::read_to_string(&g.source).unwrap();
+    assert_eq!(
+        text.matches("gallery-Framed-0-slot-title").count(),
+        1,
+        "{text}"
+    );
     for sample in [
         "            column testId=\"gallery-Framed-0-slot\"",
-        "            @title\n              column testId=\"gallery-Framed-0-slot-title\"",
-        "            @slot\n              column testId=\"gallery-Framed-0-slot-slot\"",
+        "            @title:\n              column testId=\"gallery-Framed-0-slot-title\"",
+        "            @slot:\n              column testId=\"gallery-Framed-0-slot-slot\"",
     ] {
         assert!(text.contains(sample), "{sample}\n{text}");
     }

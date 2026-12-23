@@ -15,8 +15,7 @@
 
 use super::*;
 use crate::ast::vnext::{
-    EnumVocab, NamedSlot, OutcomeVariant, RefinementKind, RefinementTarget, ScalarRefinement,
-    STYLE_LIST_ATTR,
+    EnumVocab, OutcomeVariant, RefinementKind, RefinementTarget, ScalarRefinement, STYLE_LIST_ATTR,
 };
 
 /// Format a float cleanly without trailing `.0` for CSS unit strings (`14px`, `1.5rem`).
@@ -986,13 +985,7 @@ impl Parser<'_> {
                 }
                 self.names
                     .vnext_mut()
-                    .named_slots
-                    .entry(comp_name.to_string())
-                    .or_default()
-                    .push(NamedSlot {
-                        name: slot_name,
-                        required,
-                    });
+                    .declare_slot(comp_name, slot_name, required);
                 if !self.eat_punct(",") {
                     break;
                 }

@@ -196,6 +196,17 @@ impl ExternalPaths {
 }
 
 impl VNextSyntax {
+    /// A header and a member can name the same slot. An optional declaration
+    /// cannot cancel a required one.
+    pub(crate) fn declare_slot(&mut self, component: &str, name: String, required: bool) {
+        let slots = self.named_slots.entry(component.to_owned()).or_default();
+        if let Some(slot) = slots.iter_mut().find(|s| s.name == name) {
+            slot.required |= required;
+        } else {
+            slots.push(NamedSlot { name, required });
+        }
+    }
+
     /// Merge another file's vNext metadata into this one.
     pub fn extend(&mut self, other: Self) {
         self.element_media |= other.element_media;

@@ -29,7 +29,7 @@ pub(super) fn check(file: &File, index: &HashMap<&str, usize>, sink: &mut Sink) 
     for p in file.previews() {
         check_nodes(&p.body, None, file, index, &renderers, sink);
     }
-    check_routes(file, sink);
+    check_routes(file, index, sink);
 }
 
 fn check_nodes(
@@ -41,7 +41,7 @@ fn check_nodes(
     sink: &mut Sink,
 ) {
     let slots = owner.map_or(&[][..], |c| file.named_slots(&c.name));
-    let mut placeholders = Vec::new();
+    let mut undeclared = Vec::new();
     let mut drawn = Vec::new();
     let mut hole = false;
     // Carry the first use that discards this branch. Even a deeply nested
@@ -77,7 +77,10 @@ fn check_nodes(
                 name: Some(name),
                 span,
             } => {
-                placeholders.push((name.as_str(), *span));
+                if !slots.iter().any(|s| s.name == *name) {
+                    undeclared.push((name.as_str(), *span));
+                    continue;
+                }
                 drawn.push(name.as_str());
                 if let Some(component) = hidden {
                     sink.push(TypeError::new(
@@ -113,12 +116,11 @@ fn check_nodes(
             pending.push((child, Some(node), hidden));
         }
     }
-    for (name, span) in placeholders {
-        if slots.iter().any(|s| s.name == name)
-            || sink
-                .errors
-                .iter()
-                .any(|e| e.id == "type-misplaced-slot" && e.span == span)
+    for (name, span) in undeclared {
+        if sink
+            .errors
+            .iter()
+            .any(|e| e.id == "type-misplaced-slot" && e.span == span)
         {
             continue;
         }
@@ -189,10 +191,7 @@ fn check_use(
     sink: &mut Sink,
 ) {
     if !callee.slot {
-        if children
-            .iter()
-            .any(|n| matches!(n, Node::Section { .. } | Node::Slot { .. }))
-        {
+        if Node::walk(children).any(|n| matches!(n, Node::Section { .. } | Node::Slot { .. })) {
             sink.push(TypeError::new(
                 "syntax-no-slot",
                 callee.no_slot_message(),
@@ -216,23 +215,19 @@ fn check_use(
         else {
             continue;
         };
-        if let Some(slot) = slots.iter().find(|s| s.name == *name) {
-            if slot.required && body.iter().all(|n| matches!(n, Node::Empty(_))) {
-                sink.push(TypeError::new(
-                    "type-misplaced-slot",
-                    format!(
-                        "Indent content under `@{name}` to fill the required slot of `{component}`"
-                    ),
-                    *span,
-                ));
-            }
-        } else {
+        if !slots.iter().any(|s| s.name == *name) {
             sink.push(TypeError::new(
                 "type-unknown-slot",
                 format!(
                     "`{component}` has no slot `@{name}`; {}",
                     choices(component, name, slots, &mut filled)
                 ),
+                *span,
+            ));
+        } else if body.iter().all(|n| matches!(n, Node::Empty(_))) {
+            sink.push(TypeError::new(
+                "type-misplaced-slot",
+                format!("Indent content under `@{name}` to fill the slot of `{component}`"),
                 *span,
             ));
         }
@@ -277,7 +272,7 @@ fn check_use(
 
 /// A route draws its components with nothing indented under them but the
 /// shell's screen, so none of their named slots is ever filled.
-fn check_routes(file: &File, sink: &mut Sink) {
+fn check_routes(file: &File, index: &HashMap<&str, usize>, sink: &mut Sink) {
     let Some(routes) = &file.routes else { return };
     let screens = routes
         .rows
@@ -293,13 +288,23 @@ fn check_routes(file: &File, sink: &mut Sink) {
             _ => None,
         });
     for (component, span) in screens.chain(fields) {
-        if let Some(s) = file.named_slots(component).iter().find(|s| s.required) {
+        let (names, fixes): (Vec<_>, Vec<_>) = file
+            .named_slots(component)
+            .iter()
+            .filter(|s| s.required)
+            .map(|s| (format!("`@{}`", s.name), format!("`@{}?: view`", s.name)))
+            .unzip();
+        if !names.is_empty() {
+            let Some(&at) = index.get(component.as_str()) else {
+                continue;
+            };
             sink.push(TypeError::new(
                 "type-missing-slot",
                 format!(
-                    "`{component}` needs `@{0}`, which a route cannot fill; \
-                     declare it `@{0}?: view`",
-                    s.name
+                    "`{}` needs {}. Routes cannot fill named slots. Declare {}",
+                    file.components[at].declared_name(),
+                    names.join(", "),
+                    fixes.join(", ")
                 ),
                 span,
             ));
