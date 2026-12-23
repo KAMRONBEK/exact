@@ -29,6 +29,10 @@ fn shows(kind: Kind, props: &Properties, payload: &Value) -> bool {
     match kind {
         Kind::Radio => checked() == Some(true),
         Kind::Checkbox | Kind::Switch => checked().map(Value::Bool).as_ref() == Some(payload),
+        Kind::Select => props
+            .string(StringProperty::Value)
+            .zip(payload.as_str())
+            .is_some_and(|(value, text)| value == text),
         _ => props
             .string(StringProperty::Value)
             .and_then(|text| {
@@ -583,37 +587,57 @@ where
         )
     }
 
-    /// Whether a `select` offers an enabled option with this value. An option without a
-    /// `value` reports its text with ASCII whitespace stripped and collapsed, as in HTML.
+    /// Choose the first enabled match. After input only that option can finish the edit,
+    /// even if a different option with the same value has become available.
     #[cfg(not(exact_core_product))]
-    fn offers_option(&self, id: SlotId, text: &str) -> bool {
-        use exact_core::scene_delta::StringProperty::{SemanticTag, Value};
-        let session = self.session.as_ref().expect("mounted target");
-        let reader = session.reader();
-        let mut rows = reader.preorder(&[id]).filter_map(Result::ok);
-        rows.any(|(row, _)| {
-            row.properties
-                .string(SemanticTag)
-                .is_some_and(|tag| tag == "option")
-                && match row.properties.string(Value) {
-                    Some(value) => value == text,
-                    None => row.text.with_str(|label| {
-                        label.split_ascii_whitespace().collect::<Vec<_>>().join(" ") == text
-                    }),
-                }
-                && !self.view.slot_disabled(&reader, row.id)
-                && !self.view.slot_inert(&reader, row.id)
-        })
-    }
-
-    /// Deliver `Event::Text` to a hostless choice or range as the value the control would
-    /// report: `input`, then `change`. Refuse text that the control cannot report, and
-    /// accept the value it already shows without an event.
-    #[cfg(not(exact_core_product))]
-    pub(super) fn dispatch_control_text(
-        &mut self,
+    fn enabled_option(
+        &self,
         id: SlotId,
         text: &str,
+        original: Option<SlotId>,
+    ) -> Option<(SlotId, u32)> {
+        use exact_core::scene_delta::StringProperty::{SemanticTag, Value};
+        let reader = self.session.as_ref()?.reader();
+        let matching = |child| {
+            let row = reader.get(child)?;
+            if row.layout?.parent != Some(id)
+                || !row
+                    .properties
+                    .string(SemanticTag)
+                    .is_some_and(|tag| tag == "option")
+            {
+                return None;
+            }
+            let matches = match row.properties.string(Value) {
+                Some(value) => value == text,
+                // HTML collapses ASCII whitespace only for an omitted value.
+                None => row.text.with_str(|label| {
+                    if text.is_empty() {
+                        label.trim_ascii().is_empty()
+                    } else {
+                        label.split_ascii_whitespace().eq(text.split(' '))
+                    }
+                }),
+            };
+            (matches
+                && !self.view.slot_disabled(&reader, child)
+                && !self.view.slot_inert(&reader, child))
+            .then_some((child, row.mount_generation))
+        };
+        if let Some(child) = original {
+            return matching(child);
+        }
+        let children = reader.child_order(id);
+        (0..children.len()).find_map(|i| matching(children.get(i)?))
+    }
+
+    /// A press without a press handler toggles a checkbox or selects a radio.
+    /// A typed edit specifies the new value directly.
+    #[cfg(not(exact_core_product))]
+    pub(super) fn dispatch_hostless_control(
+        &mut self,
+        id: SlotId,
+        text: Option<&str>,
         writes: &mut Vec<Write>,
     ) -> Option<Verdict> {
         if !self.hostless_input() {
@@ -621,27 +645,57 @@ where
         }
         let session = self.session.as_ref()?;
         let (kind, _) = self.view.sites.site(session.core(), id)?;
+        match kind {
+            Kind::Checkbox | Kind::Switch | Kind::Radio => {}
+            Kind::Select | Kind::Range if text.is_some() => {}
+            _ => return None,
+        }
+        let events = self.control_events(id, true);
+        if events == (false, false) {
+            return None;
+        }
+        #[cfg(exact_engine_development)]
+        let Some(mount) = self.visible_mount(id) else {
+            return Some(Verdict::Dropped);
+        };
         let props = session.reader().get(id)?.properties;
-        let parse = || control_args(Some(kind), text, || Some(props.clone()));
+        let parse = |text| control_args(Some(kind), text, || Some(props.clone()));
+        let mut option = None;
         let (args, takes) = match kind {
             Kind::Checkbox | Kind::Switch => (
-                ["true", "false", "on", "off", "1", "0"]
-                    .iter()
-                    .any(|word| text.trim().eq_ignore_ascii_case(word))
-                    .then(parse)
-                    .flatten(),
+                match text {
+                    Some(text) => ["true", "false", "on", "off", "1", "0"]
+                        .iter()
+                        .any(|word| text.trim().eq_ignore_ascii_case(word))
+                        .then(|| parse(text))
+                        .flatten(),
+                    None => {
+                        let next = SELECT & exact_core_plan::CARRIED == 0
+                            || props.flag(PropId::Checked as u16) != Some(true);
+                        Some((Value::Bool(next), toggle_event(&props, next)))
+                    }
+                },
                 "a checkbox or switch takes `true` or `false`",
             ),
-            Kind::Radio => (
-                Some((own_value(&props), toggle_event(&props, true)))
-                    .filter(|(value, _)| value.as_str() == Some(text)),
-                "a radio takes its own `value`, or `on` without one",
-            ),
-            Kind::Select => (
-                self.offers_option(id, text).then(parse).flatten(),
-                "a `select` takes the value of an enabled `option`",
-            ),
-            Kind::Range => (parse(), "a range takes a finite number"),
+            Kind::Radio => {
+                let value = own_value(&props);
+                (
+                    text.is_none_or(|t| value.as_str() == Some(t))
+                        .then(|| (value.clone(), control_event(&value, true))),
+                    "a radio takes its own `value`, or `on` without one",
+                )
+            }
+            Kind::Select => {
+                let text = text?;
+                option = self
+                    .enabled_option(id, text, None)
+                    .map(|chosen| (chosen, text));
+                (
+                    option.and_then(|_| parse(text)),
+                    "a `select` takes the value of an enabled `option`",
+                )
+            }
+            Kind::Range => (parse(text?), "a range takes a finite number"),
             _ => return None,
         };
         let Some((payload, record)) = args else {
@@ -649,50 +703,25 @@ where
             self.log.refused.push((self.recorded(), reason));
             return Some(Verdict::CommitRefused);
         };
-        let events = self.control_events(id, true);
-        if events != (false, false) && shows(kind, &props, &payload) {
+        if shows(kind, &props, &payload) {
             return Some(Verdict::Accepted);
         }
         Some(self.deliver_input_then_change(
             id,
             events,
-            |engine, _| kind != Kind::Select || engine.offers_option(id, text),
+            |engine, _| {
+                #[cfg(exact_engine_development)]
+                if engine.visible_mount(id) != Some(mount) {
+                    return false;
+                }
+                option.is_none_or(|(chosen, text)| {
+                    engine.enabled_option(id, text, Some(chosen.0)) == Some(chosen)
+                })
+            },
             payload,
             record,
             writes,
         ))
-    }
-
-    /// A native switch sends input and change before its trailing press. A radio reports
-    /// its value once: pressing a checked radio changes nothing.
-    #[cfg(not(exact_core_product))]
-    pub(super) fn dispatch_toggle_press(
-        &mut self,
-        id: SlotId,
-        writes: &mut Vec<Write>,
-    ) -> Option<Verdict> {
-        if !self.hostless_input() {
-            return None;
-        }
-        let session = self.session.as_ref()?;
-        let (kind @ (Kind::Checkbox | Kind::Switch | Kind::Radio), _) =
-            self.view.sites.site(session.core(), id)?
-        else {
-            return None;
-        };
-        let events = self.control_events(id, true);
-        if events == (false, false) {
-            return None;
-        }
-        let props = session.reader().get(id)?.properties;
-        let next = SELECT & exact_core_plan::CARRIED == 0
-            || props.flag(PropId::Checked as u16) != Some(true);
-        let (payload, record) = match kind {
-            Kind::Radio if !next => return Some(Verdict::Accepted),
-            Kind::Radio => (own_value(&props), toggle_event(&props, true)),
-            _ => (Value::Bool(next), toggle_event(&props, next)),
-        };
-        Some(self.deliver_input_then_change(id, events, |_, _| true, payload, record, writes))
     }
 }
 

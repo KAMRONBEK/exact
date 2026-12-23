@@ -41,6 +41,10 @@ test "sets a bound switch":
   expect state share == false
   type "share" "on"
   expect state share == true
+  type "share" "0"
+  expect state share == false
+  type "share" "1"
+  expect state share == true
 
 test "refuses other text and a disabled control":
   type "agree" "maybe" expect refusal
@@ -188,6 +192,7 @@ fn hostless_select_accepts_only_an_enabled_option() {
         option "Closed" value="closed" disabled=true
         option "Inert" value="inert" inert=true
         option "  New \n Delhi "
+        option "A\u{a0}B"
       select value=city disabled=true change=choose aria-label="Locked" testId="locked":
         option "sf"
         option "ny"
@@ -201,10 +206,14 @@ fn hostless_select_accepts_only_an_enabled_option() {
   type "city" "New Delhi"
   expect state city == "New Delhi"
   expect state log == "I:ny C:ny I: C: I:New Delhi C:New Delhi "
+  type "city" "A\u{a0}B"
+  expect state city == "A\u{a0}B"
 
 test "refuses a value no enabled option has":
   type "city" "zz" expect refusal
   type "city" "New York" expect refusal
+  type "city" "New  Delhi" expect refusal
+  type "city" "A B" expect refusal
   type "city" "closed" expect refusal
   type "city" "inert" expect refusal
   type "locked" "ny" expect refusal
@@ -216,7 +225,7 @@ test "refuses a value no enabled option has":
 }
 
 #[test]
-fn hostless_change_is_dropped_when_input_disables_the_control_or_its_option() {
+fn hostless_change_requires_the_same_available_control_and_option_after_input() {
     check(
         r#"component App:
   state open = true
@@ -239,18 +248,34 @@ fn hostless_change_is_dropped_when_input_disables_the_control_or_its_option() {
       select value=city input=choose change=count aria-label="City" testId="city":
         option "sf"
         option "ny" disabled=(!open)
+        option "Alternate" value="ny" disabled=open
+      column display=(open ? "flex" : "none"):
+        input type="range" value=level input=drag change=countNumber aria-label="Volume" testId="volume"
+        input type="radio" name="city" value="ny" change=count input=choose aria-label="New York" testId="ny"
 "#,
         r#"test "a range that input disables":
   type "level" "7"
   expect state level == 7
   expect state changes == 0
 
-test "an option that input disables":
+test "a newly enabled option with the same value cannot take over":
   type "city" "ny"
   expect state city == "ny"
   expect state changes == 0
+
+test "input hides the range before change":
+  type "volume" "8"
+  expect state level == 8
+  expect state changes == 0
+  type "ny" "ny" expect refusal
+  expect state city == "sf"
+
+test "a tap hides the radio before change":
+  tap "ny"
+  expect state city == "ny"
+  expect state changes == 0
 "#,
-        2,
+        4,
     );
 }
 

@@ -518,7 +518,7 @@ where
                         return self.dispatch_date_or_time_text(id, k, text, writes);
                     }
                     #[cfg(not(exact_core_product))]
-                    if let Some(verdict) = self.dispatch_control_text(id, text, writes) {
+                    if let Some(verdict) = self.dispatch_hostless_control(id, Some(text), writes) {
                         return verdict;
                     }
                     let control = site.and_then(|(_, site)| self.view.sites.control(site));
@@ -573,7 +573,7 @@ where
                             );
                         }
                         #[cfg(not(exact_core_product))]
-                        if let Some(verdict) = self.dispatch_toggle_press(id, writes) {
+                        if let Some(verdict) = self.dispatch_hostless_control(id, None, writes) {
                             return verdict;
                         }
                     }
