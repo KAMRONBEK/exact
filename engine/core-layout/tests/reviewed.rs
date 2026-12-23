@@ -673,11 +673,12 @@ fn a_minimum_keeps_its_pixels_without_a_percentage_basis() {
 fn text_outside_its_box_extends_the_scroller() {
     const SCROLL: (StylePropId, StyleValue) = (StylePropId::OVERFLOW_X, StyleValue::Keyword(3));
     const NOWRAP: (StylePropId, StyleValue) = (StylePropId::WHITE_SPACE, StyleValue::Keyword(2));
-    let sized = [(StylePropId::WIDTH, px(20)), (StylePropId::HEIGHT, px(4))];
-    let automatic = [NOWRAP, NOWRAP];
+    const HELD: (StylePropId, StyleValue) = (StylePropId::SHRINK, StyleValue::Factor(0));
+    let [width, height] = [(StylePropId::WIDTH, px(20)), (StylePropId::HEIGHT, px(4))];
+    let sizes = [[width, height, NOWRAP], [width, height, HELD], [NOWRAP; 3]];
     for (display, size) in [Display::Block, Display::Flex, Display::Grid]
         .into_iter()
-        .flat_map(|display| [(display, sized), (display, automatic)])
+        .flat_map(|display| sizes.map(|size| (display, size)))
     {
         let mut s = CoreSession::new(1);
         s.set_layout_factory(Some(|| {
@@ -692,7 +693,7 @@ fn text_outside_its_box_extends_the_scroller() {
                     SCROLL,
                 ]);
                 let scroller = t.layout_node("", None, LayoutKind::Container, space, scroller)?;
-                let text = site(&[size[0], size[1], NOWRAP]);
+                let text = site(&[size[0], size[1], size[2], NOWRAP]);
                 let text = t.layout_node("abcd", Some(scroller), LayoutKind::Text, NONE, text)?;
                 Ok((scroller, text))
             })

@@ -681,8 +681,8 @@ fn solve_simple_flex_items(
             if items.iter().any(|it| it.base_clamped() && it.shrink > 0.) {
                 return None;
             }
-            fill_deferred_minimums(items, tree, space.env, cold.leaf_memos)?;
             if a == 0 {
+                fill_deferred_minimums(items, tree, space.env, cold.leaf_memos)?;
                 support::fill_container_minimums(items, m, space.env, ctx, cold, budget, depth)?;
                 for it in items.iter_mut().filter(|_| cold.recording_obs()) {
                     it.set_shrinks(it.shrink > 0.);

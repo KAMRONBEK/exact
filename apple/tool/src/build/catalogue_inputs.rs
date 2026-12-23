@@ -1307,16 +1307,6 @@ fn config_bypass(
     None
 }
 
-pub(in crate::build) fn cargo_home(
-    workspace: &Path,
-    env: &BTreeMap<std::ffi::OsString, std::ffi::OsString>,
-) -> Option<PathBuf> {
-    let home = |key: &str| env.get(OsStr::new(key)).map(PathBuf::from);
-    home("CARGO_HOME")
-        .or_else(|| home("HOME").map(|p| p.join(".cargo")))
-        .map(|path| workspace.join(path))
-}
-
 fn cargo_home_env(workspace: &Path) -> Option<PathBuf> {
     cargo_home(workspace, &std::env::vars_os().collect())
 }

@@ -10,6 +10,7 @@ macro_rules! companion {
         pub mod $module {
             use super::*;
             type SelectedSession = ImageSession;
+            exact_apple_session::viewport_entries!(@samples $prefix, SelectedSession, all());
 
             exact_apple_session::input_constructors!(@archive $prefix, create_image, registry = all();
                 pub exact_images_create: "create", captured::unstyled_engine, Option<Measure>;
@@ -251,10 +252,21 @@ macro_rules! entry {
                         loaded.engine.key_payload_bound(),
                     )
                 });
-                match input {
-                    Ok(input) => s.post_native(*shown, *target, input, &mut *queued),
-                    Err(error) => s.base.record(Err(error)),
+                let event = match input {
+                    Ok(event) => event,
+                    Err(error) => return s.base.record(Err(error)),
+                };
+                return_if!(s.shown != Some(*shown) => true);
+                let secure = kind == exact_core_scene::NativeEvent::Key as u32 && s.shown_field_secure(*target);
+                // Reserve an ordinary slot without sending native input through the raw event path.
+                let result = s.enqueue_pending(Event::Press { node: (*target).node }, |_| {
+                    Pending::Shown(*shown, *target, event, secure)
+                });
+                if let Err(error) = result {
+                    return s.base.record(Err(error));
                 }
+                *queued = true;
+                true
             }
         }
     };

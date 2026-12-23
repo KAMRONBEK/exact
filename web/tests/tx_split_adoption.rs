@@ -175,6 +175,8 @@ fn build_tx_split_browser_fixtures() {
                 "        link href=\"/\" testId=\"nav-home\":\n          text \"Home\"\n",
                 "        link href=\"/catalog\" testId=\"nav-catalog\":\n          text \"Catalog\"\n",
                 "        text `Bag (${{badgeQty}})` testId=\"cart-badge\"\n",
+                "      for note in [\"ships\", \"returns\"] key=note:\n",
+                "        text \"*Free* for members\" markup=\"markdown\"\n",
                 "      if top(nav).name == \"home\":\n",
                 "        column:\n",
                 "          h1 \"Storefront Home\" testId=\"home-heading\"\n",

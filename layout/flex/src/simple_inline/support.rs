@@ -349,7 +349,7 @@ pub(super) fn fill_minimum(
     Some(min_w)
 }
 
-/// Measures the minimum each deferred leaf of a shrinking line left unread and,
+/// Measures the minimum width each deferred leaf of a shrinking row left unread and,
 /// where its minimum is automatic, its content-based minimum (CSS Flexbox 1 §4.5).
 pub(super) fn fill_deferred_minimums(
     line: &mut [SimpleItem],

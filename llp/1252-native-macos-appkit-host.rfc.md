@@ -552,6 +552,12 @@ The scene accepts the field through its own header cover. Keep that exception lo
 
 When one presented stack can go back, its visible header may name the
 Back control in the route’s `Chrome` row (LLP 1172.023.000 R10).
+Omit the Back item while the page in front has `navigationBar="none"`, in the
+window or a sheet, so an otherwise empty toolbar goes away. In a split inside
+a tab, every visible page has to hide its bar, because the scene does not say
+which column is in front. Hiding the bar changes no other Back handling: the
+command and its shortcut follow the navigation root's `navigationHistory`. A
+release app that can never set `none` does not link this rule.
 Mark Back and leading actions as navigational so AppKit can put them before the title. Validate Back against that row. A disabled control, an
 inert header or an open dialog blocks the command. A state change alone
 keeps the same item and scroll position, even when another toolbar
@@ -2482,6 +2488,16 @@ Raster images, system symbols and SVG can appear in a worker list.
 An option whose icon comes from data shows the same system symbol as a
 literal reference to the icon. Check the first mount and reuse of a
 keyed row with a different icon (LLP 1190 C7).
+
+An icon in the app's Forma file with a template SVG and no `sf` name is a
+drawing, not a system symbol. The build writes these icons after the plan's
+own drawings in `vectors.bin`, as it does for iOS. An image, a button, a
+toolbar item and a menu bar item each look for the name there first. The
+longer side of the icon takes the font size in an image or a button, 17
+points in the toolbar and 18 in the menu bar. In the toolbar and the menu bar,
+and in a button without a tint, the icon is a template image and takes the
+color of its control. Drawings ship with the app, so a changed icon needs a
+new build. A release build without such an icon links no reader for them.
 
 AppKit clears the old bitmap on a source change. It batches natural sizes at the
 end of the turn so a cache hit during scene application cannot reenter the

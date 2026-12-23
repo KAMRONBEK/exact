@@ -758,6 +758,8 @@ impl super::CoreLayoutDriver {
             && meta.style.shrink() == 0.0
             && meta.style.flex_basis == exact_core::style_ir::StyleValue::Auto
             && meta.style.align_self == 0
+            // Text that shows past its box extends the scroller around it.
+            && !meta.style.overflow.contains(&0)
             // A baseline-aligned parent can read a different baseline at the same size.
             && !meta.parent.and_then(|p| self.nodes.find(&super::slot_key(p)))
                 .is_some_and(|pm| pm.style.align == exact_core::style_ir::Align::Baseline)

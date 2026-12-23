@@ -408,7 +408,7 @@ pub(super) fn input_key(
     let files = run("git", &args)?;
     hash_files(&mut hash, workspace, &files, &read)?;
     let env: BTreeMap<std::ffi::OsString, std::ffi::OsString> = std::env::vars_os().collect();
-    let cargo_home = catalogue::inputs::cargo_home(workspace, &env);
+    let cargo_home = cargo_home(workspace, &env);
     hash_build_inputs(&mut hash, workspace, &env, cargo_home.as_deref(), &read)?;
     let sdk = sdk_tool("xcrun", &strings(&["--sdk", sdk_name, "--show-sdk-path"]))?;
     for identity in [

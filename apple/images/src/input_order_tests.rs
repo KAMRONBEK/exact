@@ -157,13 +157,19 @@ fn order(input: Input, rows: usize, overtakes: bool) -> Result<(), String> {
         else {
             unreachable!("the key fixture constructs a typed key");
         };
-        let oversized = Event::Native {
-            target,
-            kind,
-            request,
-            value: "x".repeat(MAX_NATIVE_KEY_BYTES + 1),
-        };
-        assert!(!session.post_native(shown, target, oversized, &mut queued));
+        let oversized = vec![b'x'; MAX_NATIVE_KEY_BYTES + 1];
+        assert!(!unsafe {
+            exact_images_native(
+                raw,
+                &target,
+                &shown,
+                kind as u32,
+                request,
+                oversized.as_ptr(),
+                oversized.len(),
+                &mut queued,
+            )
+        });
         assert!(!queued && session.pending.is_empty());
     }
     let value = b"foreign".to_vec();
@@ -572,6 +578,75 @@ fn unchanged_images_still_deliver_dialog_commands_once() {
         assert!(images.take(engine).unwrap().is_none());
         if action == ShowModal {
             images.set_presented_dialogs(engine, &[dialog]);
+        }
+    }
+}
+
+#[test]
+fn viewport_sample_runs_the_earlier_image_press_exactly_once() {
+    let plan = contract::compile(
+        r#"type Window = {
+  safeAreaTop: number,
+}
+component App:
+  resource viewport = exactViewport() as shape Window
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    main viewport-fit="cover":
+      if viewport.safeAreaTop < 100:
+        button "Tap" testId="tap" press=tap
+      text `${taps}`
+      image "symbol:sf/star.fill" width=1 height=1
+"#,
+    )
+    .unwrap()
+    .encode();
+    for path in ["insets", "placed", "native", "equal", "bypass"] {
+        let mut session = test_session(&plan, |_| {});
+        session.publish();
+        let shown = unsafe { *Box::from_raw(capture(&mut session)) };
+        let target = session.test_target("tap");
+        let raw = (&mut session as *mut ImageSession).cast();
+        let mut queued = false;
+        assert!(unsafe { exact_images_press(raw, &target, &shown, &mut queued) } && queued);
+        let mut sample = ViewportSample::default();
+        sample.safe_area.top = 162.;
+        let result = unsafe {
+            match path {
+                "insets" | "equal" => {
+                    if path == "equal" {
+                        sample.safe_area.top = 0.;
+                    }
+                    exact_session_resize_with_insets(
+                        raw,
+                        sample.width,
+                        sample.height,
+                        sample.font,
+                        sample.safe_area,
+                    )
+                }
+                "placed" => exact_session_resize_placed(raw, &sample, 0.),
+                "native" => {
+                    exact_session_resize_native(raw, &sample, 0., ptr::null(), 0, ptr::null())
+                }
+                // Bypassing the publisher lets the sample retire the target first.
+                _ => session.base.report_layout(|engine| {
+                    engine.resize_with_insets(sample.viewport(), sample.safe_area)
+                }),
+            }
+        };
+        assert_eq!(result, 1, "{path}");
+        session.publish();
+        let (verdict, recorded) = session.run_next::<0>().unwrap();
+        let engine = &mut session.base.engine().unwrap().engine;
+        let taps = engine.state(&["taps".into()]).unwrap();
+        if path == "bypass" {
+            assert_eq!(taps, ["0"]);
+        } else {
+            assert_eq!(taps, ["1"], "{path}");
+            assert_eq!((verdict, recorded), (Verdict::Idle, false), "{path}");
         }
     }
 }

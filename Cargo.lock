@@ -3183,6 +3183,7 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "contract-types",
+ "exact-apple-stamp",
  "exact-apple-tool",
  "exact-core-engine",
  "exact-core-link",

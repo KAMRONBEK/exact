@@ -1324,7 +1324,7 @@ fn build_window_fixture(
         compile.arg(ws.join("modules/packages/webview/swift/ExactWebView.swift"));
         compile.args(["-framework", "WebKit"]);
     }
-    if selected.vectors {
+    if selected.vectors || selected.template_icons {
         compile.arg(ws.join("apple/vectors/swift/VectorRecord.swift"));
     }
     let core = if selected.tier2 {

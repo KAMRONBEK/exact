@@ -135,7 +135,7 @@ pub use products::{
     compile_app, compile_app_from, product_directory,
 };
 mod paths;
-use paths::{list_fixtures, source_paths};
+use paths::{cargo_home, list_fixtures, source_paths};
 pub mod prebuilt;
 mod publication;
 mod scene_headers;

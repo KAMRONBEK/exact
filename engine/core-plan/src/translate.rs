@@ -498,7 +498,7 @@ fn resolve_theme_literal(
     value: exact_plan::Value,
 ) -> exact_plan::Value {
     match theme {
-        Some(t) => (t.themed)(plan, Field::HostStyle(binding.id), value),
+        Some(t) => (t.themed)(plan, &[], Field::HostStyle(binding.id), value),
         None => value,
     }
 }

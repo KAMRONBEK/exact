@@ -768,7 +768,7 @@ rule = """
 Prebuilt iOS development hosts (`ios-dev-host`, `ios-sim-host`) serve
 development-flavor builds only. Every `--release` build across all five
 distribution profiles uses per-app dead-stripped catalogue linking on macOS
-with Xcode or a configured remote iOS host.
+with Xcode. On Windows, EXACT_REMOTE_IOS_HOST affects planning only.
 """
 
 [[diagnostic]]
@@ -790,8 +790,9 @@ class = "environment"
 severity = "error"
 title = "Code signing is unavailable on this host"
 rule = """
-For iOS devices, pass `--unsigned` and sign a copy externally with a
-provisioning profile and the inputs in `product.json`.
+For iOS devices, pass `--unsigned` on macOS or Linux and sign a copy
+externally with a provisioning profile and the inputs in `product.json`.
+Windows builds no iOS bundle. Use a Mac with Xcode.
 For Simulator, macOS uses `/usr/bin/codesign`. On Linux set
 `EXACT_IOS_SIGNER` to the path of `rcodesign` or install it on `PATH`.
 """

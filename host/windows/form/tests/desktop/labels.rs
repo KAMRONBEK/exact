@@ -133,6 +133,30 @@ fn seeded_contrast_replaces_the_page_and_visible_label_colors() -> Result<()> {
                 if visible { colors.text } else { colors.paper }
             );
         }
+        page.labels.clear();
+        page.painted.frame = exact_windows::Frame {
+            width: 1,
+            height: 1,
+            pixels: vec![0xffff0000, 0xff0000ff],
+        };
+        let view = Viewport {
+            contrast: None,
+            ..view
+        };
+        let dc = surface.GetMemoryDC();
+        assert_ne!(SetStretchBltMode(dc, BLACKONWHITE), 0);
+        // An extra row exposes an unchecked upload without reading past the buffer.
+        assert!(compose(&page, view, &surface, &factory, &target).is_err());
+        assert_eq!(GetPixel(dc, 0, 0), colors.paper);
+        assert_eq!(GetStretchBltMode(dc), BLACKONWHITE.0);
+
+        // Switching contrast off must restore the top-down picture on the same DC.
+        page.painted.frame.height = 2;
+        assert!(exact_windows::draw_frame(dc.0, &page.painted.frame, (0, 620)).is_err());
+        let dc = compose(&page, view, &surface, &factory, &target)?;
+        assert_eq!(GetStretchBltMode(dc), BLACKONWHITE.0);
+        assert_eq!(GetPixel(dc, 0, 0), COLORREF(0xff));
+        assert_eq!(GetPixel(dc, 539, 619), COLORREF(0xff0000));
         Ok(())
     }
 }

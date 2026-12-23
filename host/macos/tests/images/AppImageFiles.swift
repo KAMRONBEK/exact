@@ -1,3 +1,5 @@
+func macTemplateIcon(_ name: String, _ points: CGFloat, tint: NSColor? = nil) -> NSImage? { nil }
+
 extension MacImageLoader {
   @MainActor static func checkAppFiles() throws {
     let manager = FileManager.default

@@ -1093,6 +1093,13 @@ pub fn navigation_chrome(plan: &Plan) -> bool {
         && (native_property(plan, &[NavigationBar, NavigationScroll, ViewportFit])
             || listens(plan, EventKind::Navigate))
 }
+/// Whether a page can hide its navigation bar.
+pub fn hidden_bars(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        node_props(plan, &node)
+            .any(|b| b.is_prop(PropId::NavigationBar) && may_return_word(plan, &b, "none"))
+    })
+}
 pub fn local_drops(plan: &Plan) -> bool {
     use EventKind::{Dragenter, Dragleave, Dragover};
     native_property(plan, &[PropId::TransferType])

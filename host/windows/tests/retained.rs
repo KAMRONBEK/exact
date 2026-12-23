@@ -14,6 +14,7 @@ fn seeded_invalid_surface_cannot_reach_an_upload() {
         (1, 2, 1),
         (1, 2, 3),
         (1 << 30, 1, 1 << 30),
+        (1, 1 << 31, 1 << 31),
     ] {
         assert!(pitch(w, h, n).is_err());
     }

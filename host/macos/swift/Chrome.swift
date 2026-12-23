@@ -114,7 +114,8 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     item.isEnabled = spec.enabled
     item.tag = Int(spec.nodeId)
     if let sym = spec.symbolName,
-      let img = NSImage(systemSymbolName: sym, accessibilityDescription: spec.title)
+      let img = macTemplateIcon(sym, 17)
+        ?? NSImage(systemSymbolName: sym, accessibilityDescription: spec.title)
     {
       item.image = img
     } else {
