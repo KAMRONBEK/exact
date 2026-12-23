@@ -80,7 +80,7 @@ Put `prefer` lines first to set preferences before the app opens, or between ste
 
 For each photo, `pick` supplies a file handle, name, media type and byte count. Opening or decoding the photo requires a host.
 
-The [grammar reference](../../@main/contract/reference/docs/contract-grammar.md#authored-tests) gives every form of every step, and the ones that need a host. `exact test` names the step when it cannot run one without a host.
+The [authored test reference](../../@main/contract/reference/docs/contract-grammar.md#authored-tests) lists every step and which commands run it. `exact test` names the step when it cannot run one without a host.
 
 ## Answer a source or module
 
@@ -350,7 +350,9 @@ after "reset" "reset writes only the count":
 cargo run --locked -p contract -- verify path/to/app.contract
 ```
 
-It runs your tests and 20 random walks of up to 40 events, and prints each property as held or false with the number of steps it checked. It also prints properties it observed, which you can copy into the file if the app means them. `exact verify` proves `only writes` and `writes none` lines from the source without running the app, and checks `expect <expr>` properties (while skipping `expect state` properties). `exact test` does not check properties.
+It runs your tests and 20 random walks of up to 40 events, and prints each property as held or false with the number of steps it checked. It also prints properties it observed, which you can copy into the file if the app means them.
+
+In `app.test.contract`, `exact verify` checks properties made up entirely of `only writes`, `writes none` and `expect <expr>` lines. It can prove write limits from the source alone. It skips `never refuses` and any property containing `expect state` or `command`. `exact test` does not check properties.
 
 Some walks start from other stored values of each `persist` state, so a property must hold for any value the store could give back. For the counter above, `always "the count is at least one"` is false: one walk starts with a stored count of -1. Without `persist` on `count`, it holds.
 

@@ -6,6 +6,8 @@
 mod android;
 #[path = "table/authored.rs"]
 mod authored;
+#[path = "../../contract/cli/tests/it/docs/examples.rs"]
+mod examples;
 #[path = "table/ios.rs"]
 mod ios;
 #[path = "table/macos.rs"]

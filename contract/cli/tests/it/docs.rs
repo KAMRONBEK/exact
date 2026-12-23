@@ -91,38 +91,22 @@ fn testing_guide_covers_hostless_steps_and_each_example_parses() {
     }
 }
 
-/// The section shows each step the parser produces in an example that parses, and an
-/// example of each property form.
 #[test]
 fn grammar_reference_shows_every_authored_test_step() {
-    let guide = Path::new(env!("CARGO_MANIFEST_DIR")).join("../reference/docs/contract-grammar.md");
-    let guide = std::fs::read_to_string(guide).unwrap();
-    let section = guide.split_once("\n## Authored tests\n").unwrap().1;
-    let (steps, properties) = section.split_once("\n### Properties\n").unwrap();
-    let examples = |text: &str| -> Vec<String> {
-        let rows = text.lines().filter(|line| line.starts_with("| `"));
-        rows.filter_map(|row| Some(row.strip_suffix("` |")?.rsplit_once("| `")?.1.to_owned()))
-            .collect()
-    };
-    let rows = examples(steps);
-    let tables = rows
-        .iter()
-        .map(|step| format!("test \"example\"\n  {step}\n"));
-    let fences = steps
-        .split("```contract-test\n")
-        .skip(1)
-        .map(|rest| rest.split_once("```").unwrap().0.to_owned());
+    let examples = examples::authored_tests();
     let mut shown = std::collections::BTreeSet::new();
-    for source in tables.chain(fences) {
+    for source in std::iter::once(examples.opening)
+        .chain(examples.hostless)
+        .chain(examples.unsupported)
+    {
         let tests = contract::tests(&source).unwrap_or_else(|e| panic!("{e}\n{source}"));
         shown.extend(tests.iter().flat_map(|t| &t.steps).map(|step| step.kind()));
     }
-    let kinds = contract_syntax::Step::KINDS.iter().copied().collect();
-    assert_eq!(shown, kinds, "the steps shown, against the parser's");
+    for kind in contract_syntax::Step::KINDS {
+        assert!(shown.contains(kind), "missing {kind} in Authored tests");
+    }
 
-    let properties = examples(properties);
-    assert!(!properties.is_empty());
-    for example in properties {
+    for example in examples.properties {
         let sources = if example.ends_with(':') {
             vec![format!("{example}\n  expect state count == 1\n")]
         } else if example.starts_with("never ") {
@@ -133,7 +117,9 @@ fn grammar_reference_shows_every_authored_test_step() {
                 .into()
         };
         assert!(
-            sources.iter().any(|s| contract::properties(s).is_ok()),
+            sources
+                .iter()
+                .any(|s| contract::properties(s).is_ok_and(|p| p.len() == 1)),
             "`{example}` is no property form"
         );
     }
