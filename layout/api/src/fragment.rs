@@ -298,7 +298,7 @@ pub(crate) struct Storage {
     /// Saved incremental records for Grid Lanes containers; none unless used.
     pub(crate) lanes: Option<Box<dyn crate::lanes::LanesTable>>,
     /// Cached subtree natural-size predicates, keyed by tree `natural_gen`.
-    natural_flags: crate::pages::Pages<(u64, u8)>,
+    natural_flags: crate::pages::Pages<(u64, u16)>,
 }
 
 /// The column records of an arena.
@@ -1018,14 +1018,14 @@ impl FragmentArena {
         if entry_gen != gen {
             return None;
         }
-        let known = 1u8 << (slot * 2);
+        let known = 1u16 << (slot * 2);
         ((bits & known) != 0).then_some((bits & (known << 1)) != 0)
     }
     /// Stores a cached natural-size predicate bit for `node` at tree generation `gen`.
     #[inline]
     pub fn set_natural_flag(&self, node: NodeKey, gen: u64, slot: u8, value: bool) {
         let mut store = self.store.borrow_mut();
-        let known = 1u8 << (slot * 2);
+        let known = 1u16 << (slot * 2);
         let val = if value { known << 1 } else { 0 };
         let entry = store.natural_flags.get_or_insert_with(node, || (gen, 0));
         if entry.0 != gen {
@@ -1033,6 +1033,25 @@ impl FragmentArena {
         } else {
             entry.1 = (entry.1 & !(known << 1)) | known | val;
         }
+    }
+    /// What `find` answers of `node`, kept until the tree's generation changes. It must read
+    /// only what that generation covers (`LayoutTree::natural_gen`).
+    #[inline]
+    pub fn known(
+        &self,
+        tree: &dyn crate::LayoutTree,
+        node: NodeKey,
+        slot: u8,
+        find: impl FnOnce() -> bool,
+    ) -> bool {
+        let Some(gen) = tree.natural_gen() else {
+            return find();
+        };
+        self.natural_flag(node, gen, slot).unwrap_or_else(|| {
+            let found = find();
+            self.set_natural_flag(node, gen, slot, found);
+            found
+        })
     }
     #[inline]
     pub(crate) fn clear_natural(&self, node: &NodeKey) {

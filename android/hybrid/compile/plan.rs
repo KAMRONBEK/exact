@@ -1,17 +1,44 @@
-//! Read the plan and verify that the compiled host agrees on child order.
+//! Select the Android presenters and their wire formats from the compiled plan.
+use exact_core_plan::{
+    node_bindings,
+    paint::{PaintOp, PaintValue},
+    presentation,
+    vocab::{PropId, StyleId},
+    BindingKey, Declaration,
+};
 use exact_plan::Plan;
 use std::path::Path;
 
 mod child_order;
 pub use child_order::needs_child_order;
+use child_order::possible;
+
+pub fn needs_material_backdrop(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        let bindings = || node_bindings(plan, &node);
+        bindings().any(|b| {
+            b.is_style(StyleId::GlassTint)
+                && possible(plan, &b, |v| {
+                    match exact_core_link::parse_style(plan, &b, v) {
+                        Some(Declaration::Clear) => false,
+                        Some(Declaration::Paint(PaintOp {
+                            value: PaintValue::Pair(colors),
+                            ..
+                        })) => colors.iter().any(|c| (1..255).contains(&(c & 255))),
+                        _ => true,
+                    }
+                })
+        }) && bindings().any(|b| {
+            b.is_prop(PropId::BackgroundMaterial)
+                && possible(plan, &b, |v| {
+                    matches!(v.as_str(), Some("glass" | "glass-clear"))
+                })
+        })
+    })
+}
 
 /// The scene supplies translation and rotation without a live controller.
 pub fn needs_gestures(plan: &Plan) -> bool {
-    use exact_core_plan::{
-        presentation,
-        vocab::{PropId, StyleId},
-        BindingKey,
-    };
     plan.nodes
         .iter()
         .any(|node| presentation::may_have_gesture(plan, &node))
@@ -34,15 +61,22 @@ pub fn read_plan(path: &Path) -> crate::Result<Plan> {
 }
 
 /// The compiled halves of a host pack can come from separate builds.
-pub(crate) fn check_child_order(
+pub(crate) fn check_scene_wire(
+    plan: &Plan,
     dex: &std::collections::HashSet<String>,
     exports: &str,
 ) -> crate::Result<()> {
-    let encoder = crate::verify::export_names(exports).any(|s| s == "EXACT_CHILD_ORDER");
-    if encoder != dex.contains("exact.android.ChildOrder") {
+    let has = |name: &str| crate::verify::export_names(exports).any(|s| s == name);
+    if has("EXACT_CHILD_ORDER") != dex.contains("exact.android.ChildOrder") {
         return Err(
             "Android library and DEX disagree on child order. Rebuild both together.".into(),
         );
+    }
+    let glass = needs_material_backdrop(plan);
+    if glass != has("EXACT_MATERIAL_BACKDROP")
+        || glass != dex.contains("exact.android.MaterialBackdrop")
+    {
+        return Err("Android plan, library and DEX disagree on the material backdrop. Rebuild the host for this plan.".into());
     }
     Ok(())
 }

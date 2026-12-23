@@ -103,6 +103,12 @@ component A:
       none:
         text "b"
 ---
+== type-not-a-record
+component A:
+  state name: string? = none
+  view:
+    text `${name?.length ?? 0}`
+---
 == syntax-expression-depth
 component A:
   derive d = (((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((1)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
@@ -2262,6 +2268,12 @@ component A
     play
   view
     button "t" press=toggle
+---
+== syntax-refused-idiom
+component A:
+  state name: string? = none
+  view:
+    text (name?.toUpperCase() ?? "anonymous")
 ---
 == type-prop-hides-fn
 # In B the call `pick(…)` under `text` is the fn to the checker && the bound action once inlined;

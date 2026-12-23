@@ -5,6 +5,7 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Context
+import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.Gravity
@@ -18,6 +19,12 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+internal fun SceneNode.sheetCardColor(surface: Int) = when (bgColor ushr 24) {
+    0 -> surface
+    255 -> bgColor
+    else -> Color.TRANSPARENT
+}
 
 internal const val GRABBER_AUTO: Int = 0
 internal const val GRABBER_VISIBLE: Int = 1

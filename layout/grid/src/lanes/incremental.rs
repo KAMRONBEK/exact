@@ -451,19 +451,6 @@ impl LanesRun {
     }
 }
 
-/// Whether the previous fragment holds this child as it is.
-fn unchanged(
-    ch: NodeKey,
-    placed: &PlacedChild,
-    ctx: &StepContext<'_>,
-    cold: &ColdContext<'_>,
-) -> bool {
-    !cold.has_patched(ch)
-        && ctx.arena.with(placed.fragment, |f| {
-            f.node == ch && f.key.1 == ctx.tree.epoch(ch)
-        })
-}
-
 /// The range that holds each changed child of `list`, empty and past its end if none did,
 /// and whether every child in the range counts as changed.
 fn changed_range(
@@ -478,7 +465,7 @@ fn changed_range(
     }
     let mut range = (usize::MAX, 0, false);
     for (i, (&ch, placed)) in p.info.children.iter().zip(list.iter()).enumerate() {
-        if !unchanged(ch, placed, ctx, cold) {
+        if !cold.stands(ctx, ch, placed.fragment) {
             range = (range.0.min(i), i + 1, false);
         }
     }
@@ -663,7 +650,7 @@ fn try_patch_grid_lanes(
         let at = p.pick(&run.state, cs)?;
         let old_rec = rec.items.get(i)?;
         let old_placed = *run.list.get(i)?;
-        let in_dirty = i < end_dirty && (all_dirty || !unchanged(ch, &old_placed, ctx, cold));
+        let in_dirty = i < end_dirty && (all_dirty || !cold.stands(ctx, ch, old_placed.fragment));
         let old_lane = old_rec.start_lane as usize;
         let old_span = old_rec.span as usize;
         let same_width = at.span == old_span

@@ -503,7 +503,7 @@ impl<'a> Layout<'a> {
         if let Some(routes) = &file.routes {
             self.attributes.extend(routes.fields.iter().map(|a| a.span));
             for route in &routes.rows {
-                self.attributes.extend(route.fields.iter().map(|a| a.span));
+                self.mark_attributes(&route.fields);
                 // Route query params `?edit: bool = false` are not ternary expressions
                 // (`LLP 1212.002` D1): keep `?` attached to its param name and remove the
                 // param's type `:` from `ternary_colons`.
@@ -545,8 +545,18 @@ impl<'a> Layout<'a> {
                         previous = Some(t);
                     }
                     if indent * 2 + one.chars().count() > WIDTH {
-                        for field in header_fields {
-                            self.breaks.insert(field.span, indent + 1);
+                        // Only a suffix of complete fields can move. A block colon
+                        // or screen component must stay on the route header.
+                        let mut end = previous.map(|t| &t.span);
+                        for field in header_fields.into_iter().rev() {
+                            if file.names.extents.get(&field.span) != end {
+                                break;
+                            }
+                            let Some(start) = self.position(field.span) else {
+                                break;
+                            };
+                            self.breaks.insert(self.tokens[start].span, indent + 1);
+                            end = self.tokens[..start].last().map(|t| &t.span);
                         }
                     }
                 }

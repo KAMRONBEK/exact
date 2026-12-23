@@ -41,15 +41,14 @@ export async function appShortcuts(build, visit, engine, dev) {
     await hold('Space');
     expect(await values()).toEqual([3,3,2]);
     const ignored = await page.evaluate(() => {
-      const fire = (event, cancel) => {
-        if (cancel) document.body.addEventListener('keydown', e => e.preventDefault(), {once:true});
-        document.body.dispatchEvent(event);
-        return event.defaultPrevented;
-      };
-      return [fire(new KeyboardEvent('keydown',{key:' ',code:'Space',bubbles:true,cancelable:true,isComposing:true})),
-              fire(new KeyboardEvent('keydown',{key:' ',code:'Space',bubbles:true,cancelable:true}),true)];
+      const space = {key:' ', code:'Space', bubbles:true, cancelable:true};
+      const fire = init => document.body.dispatchEvent(new KeyboardEvent('keydown', {...space, ...init}));
+      const composing = fire({isComposing:true});
+      const candidate = fire({keyCode:229});
+      document.body.addEventListener('keydown', e => e.preventDefault(), {once:true});
+      return [composing, candidate, fire({})];
     });
-    expect(ignored).toEqual([false,true]);
+    expect(ignored).toEqual([true,true,false]);
     expect(await values()).toEqual([3,3,2]);
     for (const chord of ['.', ',']) await hold(chord);
     await press(['p'], [3,3,6]);

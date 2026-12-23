@@ -6,7 +6,7 @@ css/css-display	0	0	0	0	0	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495
 css/css-flexbox	235	168	0	67	0	0	d1f01a4b16236165199e80acb44c791fa8ec546c73e0285535a26bf89ebb17a7
 css/css-grid	574	286	0	288	0	0	40eb895038084fa4a3caf6f8dfab104a8335190a56d99aef902cfc021f7207d1
 css/css-position	4	2	0	2	0	0	5e9eec89eb8762d17e74a38feecf97d82c31a01c9591a5c12cbdeecd328aeb3c
-css/css-sizing	100	71	0	29	0	0	e556f6fb3f9c2b90b7da87451a5f8accc168acace237198116e9db4e46090b80
+css/css-sizing	100	72	0	28	0	0	c9afe774436aa9f58ee11727d7e777add01a67ed3ce6c73121428dbd85b285e0
 css/css-values	10	10	0	0	0	0	b23db708af6f80c59de0914dd23f4820a591c038caf3e9546cabbf1a2af2d9b8
 # matched files
 css/CSS2/floats/zero-space-between-floats-001.html
@@ -573,6 +573,7 @@ css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-029.html
 css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-030.html
 css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-031.html
 css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-032.html
+css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-033.html
 css/css-sizing/intrinsic-percent-replaced-028.html
 css/css-sizing/intrinsic-size-fallback-video.html
 css/css-sizing/keyword-min-max-width-with-fixed-width-contribution.html

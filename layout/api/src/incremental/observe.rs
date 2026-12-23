@@ -31,6 +31,18 @@ struct Kept {
     replaced: bool,
 }
 
+/// Whether a boundary held below a box since the box was laid out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Held {
+    #[default]
+    Nothing,
+    /// The box's answers hold the layout that the boundary replaced.
+    Below,
+    /// Its accepted layout and its cache have what the boundary answered. A layout of its
+    /// parent can still hold an earlier one.
+    Renewed,
+}
+
 /// Whether the recorded questions are all that the parent asked.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Missed {
@@ -219,6 +231,9 @@ impl ObservedQuestions {
     }
 }
 
+/// The `run_serial` of a box whose children's records no longer hold what its last run asked.
+const LOST: u64 = u64::MAX;
+
 #[derive(Clone)]
 pub(crate) struct ObservedNode {
     parent_raw: NodeKey,
@@ -232,7 +247,7 @@ pub(crate) struct ObservedNode {
     accepted_raw: FragmentId,
     pub(crate) standing: u8,
     pub(crate) missed: Missed,
-    pub(crate) has_patched_descendant: bool,
+    pub(crate) held: Held,
     /// The layouts among the answers are not all of the run `run_serial`, so the records
     /// of the children do not cover them.
     pub(crate) mixed: bool,
@@ -252,7 +267,7 @@ impl Default for ObservedNode {
             accepted_raw: NO_FRAGMENT,
             standing: 0,
             missed: Missed::Nothing,
-            has_patched_descendant: false,
+            held: Held::Nothing,
             mixed: false,
         }
     }
@@ -335,6 +350,10 @@ impl ObservedNode {
             _ => Missed::Asked,
         };
     }
+    /// The last layout run, where the children's records hold what it asked.
+    pub(crate) fn last_run(&self) -> Option<u64> {
+        Some(self.run_serial).filter(|&run| run != 0 && run != LOST)
+    }
     /// Whether `run_serial` made `layout`.
     fn made(&self, layout: FragmentId) -> bool {
         self.accepted() == Some(layout) || !self.mixed && self.layouts().any(|id| id == layout)
@@ -398,7 +417,7 @@ impl crate::job::JobState {
         let pending = self.txn.pending_obs.get(&node).copied();
         let kept = obs.kept_for(caller, pending).questions;
         (!obs.mixed
-            && obs.run_serial != 0
+            && obs.last_run().is_some()
             && obs.missed == Missed::Nothing
             && obs
                 .questions
@@ -406,6 +425,140 @@ impl crate::job::JobState {
                 .take(kept)
                 .any(|e| e.layout().is_some()))
         .then_some(obs.run_serial)
+    }
+}
+
+impl crate::job::JobState {
+    /// Before a question to `node`: where a boundary held below it, puts what its children now
+    /// answer in the layouts its parent asked for, and forgets its other answers. `false`
+    /// where that takes too long: all are forgotten, and the box is laid out again.
+    #[inline]
+    pub(crate) fn renew(&mut self, tree: &dyn LayoutTree, node: NodeKey) -> bool {
+        !(self.any_patched_descendant && self.holds_patched(node))
+            || self.renew_or_forget(tree, node)
+    }
+
+    #[inline(never)]
+    fn renew_or_forget(&mut self, tree: &dyn LayoutTree, node: NodeKey) -> bool {
+        let renewed = self.renew_within(tree, node, &mut { 512 });
+        if !renewed {
+            let cache = self.caches.cache_for(&self.arena, node);
+            cache.evict_older_epochs(Epoch(u64::MAX));
+        }
+        renewed
+    }
+
+    /// Whether a boundary held below `node` since its accepted layout was made.
+    pub(crate) fn holds_patched(&self, node: NodeKey) -> bool {
+        (self.caches.observation(&node)).is_some_and(|o| o.held == Held::Below)
+    }
+
+    /// `left` counts the children still to visit; a box or a child that changes takes 16.
+    fn renew_within(&mut self, tree: &dyn LayoutTree, node: NodeKey, left: &mut usize) -> bool {
+        let accepted = (self.caches.observation(&node)).and_then(ObservedNode::accepted);
+        let renewed = accepted.and_then(|old| Some((old, self.renewed(tree, old, left)?)));
+        let Some((old, new)) = renewed else {
+            return false;
+        };
+        self.save_observed_for_txn(node);
+        let arena = self.arena.clone();
+        let cache = self.caches.cache_for(&arena, node);
+        cache.evict_older_epochs(Epoch(u64::MAX));
+        let solver = tree.style(node).display.child_solver();
+        cache.store(solver, CacheKind::Layout, new);
+        for i in 0..cache.observed.as_ref().unwrap().questions.len() {
+            let cache = self.caches.cache_for(&arena, node);
+            let obs = cache.observed.as_ref().unwrap();
+            let (kind, solver, space, asked) = match obs.questions.as_slice()[i] {
+                ObservedEntry::Box(kind, solver, space, id) => (kind, solver, space, id),
+                ObservedEntry::Intrinsic(solver, ref answer) => {
+                    let (input, sizes) = (answer.input(), answer.sizes);
+                    cache.store_intrinsic(solver, input, sizes);
+                    continue;
+                }
+            };
+            // Nobody reads the boxes inside a measure.
+            let measure = kind == CacheKind::Measure;
+            let answer = if asked == old || measure {
+                let answer = if asked == old { new } else { asked };
+                arena.retain(answer);
+                answer
+            } else if let Some(answer) = self.renewed(tree, asked, left) {
+                answer
+            } else {
+                continue;
+            };
+            let cache = self.caches.cache_for(&arena, node);
+            cache.store(
+                solver,
+                if measure { kind } else { CacheKind::Layout },
+                answer,
+            );
+            let entry = ObservedEntry::Box(kind, solver, space, answer);
+            entry.retain(&arena);
+            let questions = &mut cache.observed.as_mut().unwrap().questions;
+            questions.replace_at(i, entry).release(&arena);
+            arena.release(answer);
+        }
+        let obs = self.caches.observation_mut(&node).unwrap();
+        obs.set_accepted(&arena, new);
+        obs.held = Held::Renewed;
+        arena.release(new);
+        if let Some(mark) = self.bookmarks.get_mut(&node).filter(|m| m.fragment == old) {
+            mark.fragment = new;
+        }
+        true
+    }
+
+    /// `layout` with what each child now answers to the same question, for the caller to
+    /// release. `None` where a child has no such answer.
+    fn renewed(
+        &mut self,
+        tree: &dyn LayoutTree,
+        layout: FragmentId,
+        left: &mut usize,
+    ) -> Option<FragmentId> {
+        let arena = self.arena.clone();
+        *left = left.checked_sub(16 + arena.with(layout, |f| f.children.len()))?;
+        let mut renewed = arena.with(layout, Fragment::clone);
+        if renewed.key.1 != tree.epoch(renewed.node) || renewed.provisional.is_some() {
+            return None;
+        }
+        let mut changed = false;
+        for i in 0..renewed.children.len() {
+            let placed = *renewed.children.get(i).unwrap();
+            let (child, space) = arena.with(placed.fragment, |f| (f.node, f.key.0));
+            let Some(obs) = self.caches.observation(&child) else {
+                continue;
+            };
+            if obs.held == Held::Below && !self.renew_within(tree, child, left) {
+                return None;
+            }
+            let cache = self.caches.get(&child)?;
+            let accepted = cache.observed.as_ref()?.accepted()?;
+            if accepted == placed.fragment {
+                continue;
+            }
+            let key = (space, tree.epoch(child));
+            let fragment = if arena.with(accepted, |f| f.key == key && f.index == 0) {
+                accepted
+            } else {
+                let solver = tree.style(child).display.child_solver();
+                cache.lookup(solver, CacheKind::Layout, key)?.0
+            };
+            if fragment != placed.fragment {
+                changed = true;
+                *left = left.checked_sub(16)?;
+                let placed = PlacedChild { fragment, ..placed };
+                renewed.children.replace(&arena, i, placed);
+            }
+        }
+        Some(if changed {
+            arena.insert(renewed)
+        } else {
+            arena.retain(layout);
+            layout
+        })
     }
 }
 
@@ -422,6 +575,23 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
         node_run: Option<u64>,
     ) {
         self.record_observation_inner(caller, node, solver, kind, answer, node_run, false);
+    }
+
+    /// A measuring frame at a new epoch of the parent replaces what the parent's layout run
+    /// asked. The next layout then goes on with no run, and records every child: it would
+    /// leave this one out if the box stayed as it is.
+    fn lose_run(&mut self, node: NodeKey, caller: &Caller, pending: Option<(Epoch, u64, u8)>) {
+        let loses = self.state.caches.observation(&node).is_some_and(|obs| {
+            obs.parent() == Some(caller.node)
+                && obs.parent_run != 0
+                && obs.kept_for(caller, pending).questions < obs.questions.len()
+        });
+        let above = self.state.caches.observation(&caller.node);
+        if loses && above.is_some_and(|above| above.last_run().is_some()) {
+            self.state.save_observed_for_txn(caller.node);
+            let above = self.state.caches.observation_mut(&caller.node);
+            above.expect("just read").run_serial = LOST;
+        }
     }
 
     #[inline(never)]
@@ -559,6 +729,9 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
         let pending = (!self.state.txn.pending_obs.is_empty())
             .then(|| self.state.txn.pending_obs.remove(&node))
             .flatten();
+        if let Some(caller) = caller.filter(|caller| caller.measuring) {
+            self.lose_run(node, caller, pending);
+        }
         let layout = match (kind, answer) {
             (
                 CacheInput::Box(ck @ (CacheKind::Layout | CacheKind::MeasuredByLayout), ..),
@@ -584,6 +757,9 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
         let mut mixed = had && obs.mixed;
         if let Some((id, placed)) = layout {
             let made = made.or_else(|| obs.made(id).then_some(obs.run_serial));
+            if node_run.is_some() && obs.held == Held::Below {
+                obs.held = Held::Renewed;
+            }
             mixed |= made.is_none_or(|run| run != obs.run_serial && (had || !placed));
             if placed {
                 obs.run_serial = made.unwrap_or_else(|| {
@@ -700,6 +876,7 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
                 if stands && at >= usize::from(obs.standing) {
                     obs.questions.move_to(at, usize::from(obs.standing));
                     obs.standing += 1;
+                    self.state.any_standing = true;
                 }
             }
         }

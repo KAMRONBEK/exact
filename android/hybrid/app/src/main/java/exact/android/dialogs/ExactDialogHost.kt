@@ -1373,12 +1373,7 @@ internal class ExactDialogHost(
                 card.syncGrabber(visible = false, pillArgb = 0, canCycle = false)
             }
 
-            val bgAlpha = node.bgColor ushr 24
-            val surfaceBg = when {
-                bgAlpha == 0xFF -> node.bgColor
-                bgAlpha != 0 -> Color.TRANSPARENT
-                else -> themeState.sheetSurfaceArgb(darkMode)
-            }
+            val surfaceBg = node.sheetCardColor(themeState.sheetSurfaceArgb(darkMode))
             val topRadiusPx = if (node.radiusTL > 0f || node.radiusTR > 0f) {
                 maxOf(node.radiusTL, node.radiusTR) * density
             } else {

@@ -233,8 +233,8 @@ impl ColdContext<'_> {
     /// parent, which returns `true`, or from the cache.
     #[inline(always)]
     pub fn reuse_child(
-        &self,
-        arena: &FragmentArena,
+        &mut self,
+        ctx: &StepContext<'_>,
         slot: Option<(FragmentId, usize)>,
         child: (NodeKey, &NodeInfo<'_>),
         space: &ConstraintSpace,
@@ -243,26 +243,53 @@ impl ColdContext<'_> {
         if slot.is_none() && !self.has_caches() {
             return None;
         }
-        self.find_child(arena, slot, child, space)
+        self.find_child(ctx, slot, child, space)
+    }
+
+    /// The layout in `slot`, an earlier layout and a child's place in it, where the child still
+    /// answers so. The caller releases it.
+    #[inline(always)]
+    pub fn reuse_slot(
+        &self,
+        arena: &FragmentArena,
+        slot: Option<(FragmentId, usize)>,
+        child: (NodeKey, &NodeInfo<'_>),
+        space: &ConstraintSpace,
+    ) -> Option<FragmentId> {
+        self.reuse_at(arena, slot?, child, space)
+    }
+
+    #[inline(never)]
+    fn reuse_at(
+        &self,
+        arena: &FragmentArena,
+        (parent, index): (FragmentId, usize),
+        (node, info): (NodeKey, &NodeInfo<'_>),
+        space: &ConstraintSpace,
+    ) -> Option<FragmentId> {
+        let (deps, hints) = (info.deps, info.hints);
+        let id =
+            arena.reuse_child_if_matches(parent, index, node, info.epoch, space, deps, hints)?;
+        if self.outdated(node, id) {
+            arena.release(id);
+            return None;
+        }
+        Some(id)
     }
 
     fn find_child(
-        &self,
-        arena: &FragmentArena,
+        &mut self,
+        ctx: &StepContext<'_>,
         slot: Option<(FragmentId, usize)>,
         (node, info): (NodeKey, &NodeInfo<'_>),
         space: &ConstraintSpace,
     ) -> Option<(FragmentId, bool)> {
-        let (deps, hints, epoch) = (info.deps, info.hints, info.epoch);
-        if let Some((parent, index)) = slot.filter(|_| !self.has_patched(node)) {
-            if let Some(id) =
-                arena.reuse_child_if_matches(parent, index, node, epoch, space, deps, hints)
-            {
-                return Some((id, true));
-            }
+        if let Some(id) = self.reuse_slot(ctx.arena, slot, (node, info), space) {
+            return Some((id, true));
         }
+        let (deps, hints, epoch) = (info.deps, info.hints, info.epoch);
         let solver = info.style.display.child_solver();
-        let id = self.lookup_cached(arena, node, solver, space, deps, hints, epoch)?;
+        let id = self.lookup_cached(ctx, node, solver, space, deps, hints, epoch)?;
         Some((id, false))
     }
 
@@ -297,7 +324,7 @@ impl ColdContext<'_> {
         prev: Option<FragmentId>,
         budget: &mut Budget,
     ) -> Option<(FragmentId, u64, bool)> {
-        if let Some((id, in_slot)) = self.reuse_child(ctx.arena, slot, child, &space) {
+        if let Some((id, in_slot)) = self.reuse_child(ctx, slot, child, &space) {
             return Some((id, 0, in_slot));
         }
         let prev = prev.or_else(|| {

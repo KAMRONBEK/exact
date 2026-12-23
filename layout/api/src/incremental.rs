@@ -13,7 +13,7 @@ pub use children::{ChildAnswers, ChildResume, CompletedChildren, SavedChildren};
 pub(crate) use deferred::Deferred;
 mod observe;
 pub(crate) use observe::{
-    parent_summary_eq, Caller, IntrinsicAnswer, Missed, ObservedEntry, ObservedNode,
+    parent_summary_eq, Caller, Held, IntrinsicAnswer, Missed, ObservedEntry, ObservedNode,
 };
 mod revalidate;
 mod rollback;
@@ -1242,14 +1242,10 @@ impl LayoutJob {
                 break;
             };
             node = obs.parent();
-            if !obs.has_patched_descendant {
+            if obs.held != Held::Below {
                 self.state.save_observed_for_txn(id);
                 self.state.any_patched_descendant = true;
-                self.state
-                    .caches
-                    .observation_mut(&id)
-                    .unwrap()
-                    .has_patched_descendant = true;
+                self.state.caches.observation_mut(&id).unwrap().held = Held::Below;
             }
             walked += 1;
             if walked % LEVELS == 0 {

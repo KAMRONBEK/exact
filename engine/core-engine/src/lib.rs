@@ -1059,16 +1059,30 @@ where
             }
         }
         #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
-        let activates = !cfg!(exact_host_appkit)
+        let origin = if !cfg!(exact_host_appkit)
             && queued.captured
             && queued.order == clock_arm::PostedOrder::Arrival
             && !self.plan.modules.is_empty()
-            && match input {
-                Event::Press { .. } => true,
+        {
+            use exact_engine_api::ContentOwnerId;
+            match *input {
+                Event::Press { node } => self
+                    .node_generation(node)
+                    .map(|generation| ContentOwnerId { node, generation }),
                 #[cfg(exact_native)]
-                Event::Native { kind, .. } => *kind == exact_scene::NativeEvent::Submit,
-                _ => false,
-            };
+                Event::Native {
+                    target,
+                    kind: exact_scene::NativeEvent::Submit,
+                    ..
+                } => Some(ContentOwnerId {
+                    node: target.node,
+                    generation: target.generation,
+                }),
+                _ => None,
+            }
+        } else {
+            None
+        };
         let mut writes = Vec::new();
         let verdict = self.dispatch(input, &mut writes);
         #[cfg(exact_back_fence_active)]
@@ -1087,9 +1101,11 @@ where
         let arrival = None;
         let verdict = self.record_with_arrival(Cause::Event(event), verdict, writes, arrival);
         #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
-        if activates && verdict == Verdict::Accepted {
+        if let Some(origin) = origin.filter(|_| verdict == Verdict::Accepted) {
             let turn = self.log.turns.last().expect("recorded input");
-            self.calls.activated.extend(&turn.released);
+            self.calls
+                .activated
+                .extend(turn.released.iter().map(|&ticket| (ticket, origin)));
         }
         #[cfg(exact_engine_development)]
         if let Some((target, handler, old)) = dev_aimed {

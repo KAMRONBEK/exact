@@ -3,6 +3,13 @@ use super::*;
 use crate::MinMaxSizes;
 
 impl BoxStyle {
+    /// A parent can read the host's ratio before it measures the leaf.
+    /// Size containment suppresses that ratio at both reads (CSS Containment 2 §3.1).
+    pub fn preferred_ratio(&self) -> Result<Option<AspectRatio>, UnitDiagnostic> {
+        Ok(AspectRatio::preferred(self.aspect_ratio)?
+            .filter(|_| !self.leaf_sizing.ratio_from_host() || self.size_containment().is_none()))
+    }
+
     /// Transfer a border-box size through the preferred ratio in the
     /// authored sizing box. A posted gutter lies inside that box.
     pub fn transfer_border_size(

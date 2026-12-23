@@ -57,12 +57,8 @@ pub(super) fn try_patch_prev_block(
     let mut first_dirty: Option<usize> = None;
     let mut last_dirty = 0usize;
     for (i, &ch) in kids.iter().enumerate() {
-        let clean = !cold.has_patched(ch)
-            && ctx
-                .arena
-                .prev_child_at(pf, i, ch)
-                .is_some_and(|(_, epoch)| epoch == tree.epoch(ch));
-        if !clean {
+        let placed = ctx.arena.prev_child_at(pf, i, ch);
+        if !placed.is_some_and(|(id, _)| cold.stands(ctx, ch, id)) {
             if first_dirty.is_none() {
                 first_dirty = Some(i);
             }
@@ -104,7 +100,7 @@ pub(super) fn try_patch_prev_block(
         let strut = margin(pending, m.top);
         let base = cursor.saturate_to_unit();
         let child_space = in_flow_space(cs, &cinfo, m, inner_w, None, strut, sp.env, calc);
-        let reused = cold.reuse_child(ctx.arena, None, (ch, &cinfo), &child_space);
+        let reused = cold.reuse_child(ctx, None, (ch, &cinfo), &child_space);
         let (child_id, child_run, child) = if let Some((id, _)) = reused {
             (id, 0, ctx.arena.read_child(id, cs)?)
         } else {

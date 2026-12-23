@@ -413,11 +413,7 @@ pub(super) fn try_patch_prev_grid(
     let mut dirty_len = 0usize;
     for (i, &ch) in kids.iter().enumerate() {
         let p = list.get(i)?;
-        let clean = !cold.has_patched(ch)
-            && ctx
-                .arena
-                .with(p.fragment, |f| f.node == ch && f.key.1 == tree.epoch(ch));
-        if !clean {
+        if !cold.stands(ctx, ch, p.fragment) {
             if dirty_len == MAX_DIRTY {
                 return None;
             }
@@ -873,10 +869,13 @@ fn patch_in_place_multi<F: Fn(usize) -> Option<Track>>(
         let cinfo = tree.node_info(ch);
         let (_, cw) = env.col_area_x(cell);
         let old_p = *list.get(di)?;
-        let (old_sp_id, old_sz, old_bl_c) =
-            arena.with(old_p.fragment, |f| (f.key.0, f.size, f.baselines));
-        let old_sp = arena.space(old_sp_id);
-        let mut old_row_h_opt = env.recover_row_h(ch, &old_sp, cw);
+        let (old_key, old_sz, old_bl_c) =
+            arena.with(old_p.fragment, |f| (f.key, f.size, f.baselines));
+        let old_sp = arena.space(old_key.0);
+        // The old space gives the row's height less the margins, which an edit may have changed.
+        let same_style = cinfo.style_epoch <= old_key.1;
+        let from_style = || env.recover_row_h(ch, &old_sp, cw).filter(|_| same_style);
+        let mut old_row_h_opt = old_sp.percent_basis[1].or_else(from_style);
         let mut area_y_opt = None;
         for (j, cj) in cells.iter().enumerate() {
             if j == di || dirty.contains(&j) || cj.row_start != cell.row_start {
@@ -889,8 +888,8 @@ fn patch_in_place_multi<F: Fn(usize) -> Option<Track>>(
             if old_row_h_opt.is_none() && cj.row_end == cell.row_end {
                 old_row_h_opt = Some(j_rh);
             }
-            area_y_opt = j_ry;
-            if area_y_opt.is_some() {
+            area_y_opt = area_y_opt.or(j_ry);
+            if area_y_opt.is_some() && old_row_h_opt.is_some() {
                 break;
             }
         }

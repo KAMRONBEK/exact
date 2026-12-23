@@ -29,11 +29,10 @@ use record::{flex_prev_keep_serial, record_flex_child_obs};
 use support::{
     all_zero_edges, block_has_only_abs_children, child_layout_space, cold_child_intrinsic,
     fill_deferred_minimums, fill_minimum, held_max_content_width, item_max_content_width,
-    leaf_widths, ratio_minimum, ratio_transfer, reads_incoming_percent, reads_main,
+    leaf_widths, own_size, ratio_minimum, ratio_transfer, reads_incoming_percent, reads_main,
     resolve_border_axis, resolve_line_flex, root_container_is_simple, stands_at_its_size,
     validate_flex_children, ContainerMetrics, OptU, PrebuiltGuard, SimpleItem, SimpleLine,
     SmallLines, ALLOW_BLOCK, ALLOW_GRID, ALLOW_LEAF, MAX_INLINE_ITEMS, MAX_VEC_INLINE_ITEMS,
-    READER_LEVELS,
 };
 
 #[inline(never)]
@@ -118,35 +117,8 @@ fn solve_simple_flex_items(
         let mut max = [None; 2];
         let mut size = [None; 2];
         for axis in 0..2 {
-            if cs.min_size[axis] != LengthValue::Auto && !cs.min_size[axis].is_zero_px() {
-                min[axis] = resolve_border_axis(
-                    cs.min_size[axis],
-                    item_basis[axis].or(Some(ZERO)),
-                    cs.box_sizing,
-                    edges[axis],
-                    calc,
-                )?
-                .unwrap_or(edges[axis]);
-            }
-            if cs.size[axis] != LengthValue::Auto {
-                size[axis] = resolve_border_axis(
-                    cs.size[axis],
-                    item_basis[axis],
-                    cs.box_sizing,
-                    edges[axis],
-                    calc,
-                )?;
-            }
-            if cs.max_size[axis] != LengthValue::Auto {
-                cold_path();
-                max[axis] = resolve_border_axis(
-                    cs.max_size[axis],
-                    item_basis[axis],
-                    cs.box_sizing,
-                    edges[axis],
-                    calc,
-                )?;
-            }
+            let (basis, max) = (item_basis[axis], &mut max[axis]);
+            size[axis] = own_size(cs, axis, basis, calc, &mut min[axis], max)?;
         }
         let cross_auto = if b == 0 {
             (auto_margin & ((1 << 3) | (1 << 1))) != 0
@@ -762,7 +734,7 @@ fn solve_simple_flex_items(
                 let reuse = guard.ids[idx].is_some()
                     && it.prebuilt_size[a] == main_border
                     && stands_at_its_size(it, a, m, ctx, cold)
-                    && !reads_main(it, a, tree)
+                    && !reads_main(it, a, ctx, cold)
                     || settled == Some(idx);
                 if reuse {
                     it.cross_used = it.prebuilt_size[b];
@@ -890,13 +862,7 @@ fn solve_simple_flex_items(
             );
             let became_definite = |it: &SimpleItem| {
                 !it.cross_known.is_some()
-                    && reads_incoming_percent(
-                        tree,
-                        it.node,
-                        b,
-                        b == 1 && !it.max[1].is_some(),
-                        READER_LEVELS,
-                    )
+                    && reads_incoming_percent(ctx, cold, it.node, b, b == 1 && !it.max[1].is_some())
             };
             if final_cross == it.prebuilt_size[b]
                 && (it.cross_known.is_some() || stands_at_its_size(it, b, m, ctx, cold))
@@ -913,13 +879,13 @@ fn solve_simple_flex_items(
                 && !it.basis_definite()
                 && it.prebuilt_size[1] == it.target + it.edges[1];
             let reads_height = content_height
-                && (reads_main(it, a, tree)
+                && (reads_main(it, a, ctx, cold)
                     || c_definite[1] && !stands_at_its_size(it, 1, m, ctx, cold));
             // A wrapping column in it can break its lines again at its new width.
             let relines = b == 0
                 && !single_line
                 && (it.holds_taken_answer() && cold.answers_generally()
-                    || crate::intrinsic::breaks_at_content_height(tree, it.node));
+                    || crate::intrinsic::breaks_at_content_height(tree, ctx.arena, it.node));
             if reads_height || relines {
                 return None;
             }
@@ -1117,21 +1083,8 @@ fn solve_simple_flex_items(
                     first: child_baseline,
                     last: child_baseline,
                 };
-                let reused = match prev {
-                    Some(pf) if !cold.has_patched(it.node) => {
-                        cold_path();
-                        ctx.arena.reuse_child_if_matches(
-                            pf,
-                            idx,
-                            it.node,
-                            cinfo.epoch,
-                            &child_space,
-                            cinfo.deps,
-                            cinfo.hints,
-                        )
-                    }
-                    _ => None,
-                };
+                let slot = prev.map(|pf| (pf, idx));
+                let reused = cold.reuse_slot(ctx.arena, slot, (it.node, &cinfo), &child_space);
                 let cid = if let Some(id) = reused {
                     cold_path();
                     it.set_obs_reused_prev(true);

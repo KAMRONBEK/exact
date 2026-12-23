@@ -12,7 +12,9 @@ pub(super) fn prepare(
         .elements
         .iter()
         .enumerate()
-        .filter(|(_, e)| matches!(e.name.as_str(), "fieldset" | "legend"))
+        .filter(|(i, e)| {
+            matches!(e.name.as_str(), "fieldset" | "legend") && styles[*i].intrinsic_box.is_none()
+        })
         .peekable();
     if boxes.peek().is_none() {
         return Ok(());

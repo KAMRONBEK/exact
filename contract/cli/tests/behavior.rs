@@ -28,6 +28,9 @@ mod action_bodies;
 #[path = "behavior/duo_lab.rs"]
 mod duo_lab;
 
+#[path = "behavior/route_detents.rs"]
+mod route_detents;
+
 #[test]
 fn watch_buttons_can_disable_reset_at_zero() {
     let source = include_str!("../../../host/trials/watchos/Counter.contract");

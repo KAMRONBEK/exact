@@ -176,6 +176,12 @@ impl<'a> ColdContext<'a> {
         outer
     }
 
+    /// Whether the turn only resizes a root.
+    #[inline]
+    pub fn resizes(&self) -> bool {
+        self.state.deferred.collecting.is_some()
+    }
+
     /// The levels this run's solvers may descend.
     #[inline]
     pub fn depth(&self) -> u8 {
@@ -251,22 +257,29 @@ impl<'a> ColdContext<'a> {
             .or_else(|| self.state.caches.observation(&node)?.accepted())
     }
 
-    /// True iff `node` is a held patched boundary or has a held patched descendant whose
-    /// `prev` fragment must not be reused verbatim.
+    /// Whether `node` is a boundary that held, or has one below that its answers do not hold.
     #[inline]
     pub fn has_patched(&self, node: NodeKey) -> bool {
-        self.patches && (self.state.patched_live.contains_key(&node) || self.holds_patched(node))
+        self.patches
+            && (self.state.patched_live.contains_key(&node) || self.state.holds_patched(node))
     }
 
-    /// True iff a boundary held below `node` since its answers were cached: they still
-    /// hold what the boundary replaced (`LayoutJob::retire_patched`).
-    fn holds_patched(&self, node: NodeKey) -> bool {
-        self.patches
-            && self
-                .state
-                .caches
-                .observation(&node)
-                .is_some_and(|o| o.has_patched_descendant)
+    /// Whether `fragment`, which an earlier layout placed for `node`, holds a layout that a
+    /// boundary has replaced.
+    #[inline]
+    pub(crate) fn outdated(&self, node: NodeKey, fragment: FragmentId) -> bool {
+        self.has_patched(node)
+            || self.patches
+                && (self.state.caches.observation(&node))
+                    .is_some_and(|o| o.held == Held::Renewed && o.accepted() != Some(fragment))
+    }
+
+    /// Whether `node` stands as an earlier layout placed it in `fragment`.
+    #[inline]
+    pub fn stands(&self, ctx: &StepContext<'_>, node: NodeKey, fragment: FragmentId) -> bool {
+        let epoch = ctx.tree.epoch(node);
+        !self.outdated(node, fragment)
+            && (ctx.arena).with(fragment, |f| f.node == node && f.key.1 == epoch)
     }
 
     /// True iff this cold-inline pass must record `TX` observations for incremental revalidation.
@@ -356,8 +369,8 @@ impl<'a> ColdContext<'a> {
             .caches
             .observation(&node)
             .filter(|o| o.accepted() == self.prev)
-            .map(|o| o.run_serial)
-            .filter(|&s| s != 0 && (joins.is_none_or(|run| run == s)))
+            .and_then(ObservedNode::last_run)
+            .filter(|&s| joins.is_none_or(|run| run == s))
     }
 
     /// Whether the child's observation from the container's last run records all that `obs`
@@ -405,8 +418,8 @@ impl<'a> ColdContext<'a> {
     #[inline]
     #[allow(clippy::too_many_arguments)]
     pub fn lookup_cached(
-        &self,
-        arena: &FragmentArena,
+        &mut self,
+        ctx: &StepContext<'_>,
         node: NodeKey,
         solver: Solver,
         space: &ConstraintSpace,
@@ -414,9 +427,8 @@ impl<'a> ColdContext<'a> {
         hints: SubtreeHints,
         epoch: Epoch,
     ) -> Option<FragmentId> {
-        if self.holds_patched(node) {
-            return None;
-        }
+        let arena = ctx.arena;
+        self.state.renew(ctx.tree, node);
         let cache = self.state.caches.get(&node)?;
         let norm = space.normalize_for(deps, hints);
         let space_id = arena.lookup_normalized_space(&norm)?;
@@ -551,9 +563,16 @@ fn probe_builtin(
     ok
 }
 
-/// The serial the pass's run `run` shares with an earlier one.
-fn shared_with(shared: &[(u64, u64)], run: u64) -> Option<u64> {
-    shared.iter().find(|r| r.0 == run).map(|r| r.1)
+/// For each run of a cold pass, which counted on from this serial, the serial it shares with
+/// an earlier run of its box, or 0.
+#[derive(Clone, Copy)]
+pub(crate) struct Shared<'a>(pub(crate) u64, pub(crate) &'a [u64]);
+
+impl Shared<'_> {
+    fn with(self, run: u64) -> Option<u64> {
+        let at = run.checked_sub(self.0 + 1)?;
+        self.1.get(at as usize).copied().filter(|&run| run != 0)
+    }
 }
 
 impl<T: LayoutTree> Asking<'_, T> {
@@ -582,9 +601,16 @@ impl<T: LayoutTree> Asking<'_, T> {
         }
         work.cold_obs.last_serial = 0;
         let mut records = core::mem::take(&mut work.cold_obs.records);
-        let shared = joins.map(|run| self.shared_runs(&records, serial, run));
-        let shared = shared.as_deref().unwrap_or_default();
+        let base = self.state.pass_serial;
         self.state.pass_serial = work.cold_obs.pass_serial;
+        // The records of a pass that waits join nothing, so a resize looks for nothing to join.
+        let waits = self.state.deferred.collecting.is_some();
+        let shared = if joins.is_some() || self.state.any_standing && !waits {
+            self.shared_runs(&records, base, joins.map(|joins| (serial, joins)))
+        } else {
+            Vec::new()
+        };
+        let shared = Shared(base, &shared);
         let asked = &mut work.cold_obs.drained_questions;
         *asked = asked.saturating_add(records.len() as u32);
         #[cfg(debug_assertions)]
@@ -610,25 +636,23 @@ impl<T: LayoutTree> Asking<'_, T> {
                 &self.state.arena,
                 bnode,
                 bfrag,
-                shared_with(shared, bserial).unwrap_or(bserial),
+                shared.with(bserial).unwrap_or(bserial),
             );
         }
         if bookmarks.capacity() <= 64 {
             work.cold_obs.bookmarks = bookmarks;
         }
-        shared_with(shared, serial).unwrap_or(serial)
+        shared.with(serial).unwrap_or(serial)
     }
 
     /// Records what the boxes of a cold pass asked.
-    pub(crate) fn apply_records(&mut self, records: &[ColdObs], shared: &[(u64, u64)]) {
+    pub(crate) fn apply_records(&mut self, records: &[ColdObs], shared: Shared<'_>) {
         let mut last_parent: Option<(NodeKey, Epoch)> = None;
         for rec in records {
             let info = self.tree.node_info(rec.child);
             if rec.child_run.is_some() {
-                self.state
-                    .caches
-                    .cache_for(&self.state.arena, rec.child)
-                    .store(rec.child_solver, CacheKind::Layout, rec.fragment);
+                let cache = self.state.caches.cache_for(&self.state.arena, rec.child);
+                cache.store(rec.child_solver, CacheKind::Layout, rec.fragment);
             }
             let parent_epoch = match last_parent {
                 Some((p, ep)) if p == rec.parent => ep,
@@ -638,7 +662,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                     ep
                 }
             };
-            let joins = shared_with(shared, rec.parent_run);
+            let joins = shared.with(rec.parent_run);
             let caller = Some(&Caller {
                 node: rec.parent,
                 solver: rec.parent_solver,
@@ -647,9 +671,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                 joined: joins.is_some(),
                 measuring: false,
             });
-            let child_run = rec
-                .child_run
-                .map(|run| shared_with(shared, run).unwrap_or(run));
+            let child_run = rec.child_run.map(|run| shared.with(run).unwrap_or(run));
             let space = (rec.intrinsic_sizes.is_some() || rec.measure_unconstrained_block)
                 .then(|| self.state.arena.space(rec.space));
             let intrinsic_input = rec.intrinsic_sizes.map(|sizes| {
@@ -717,27 +739,38 @@ impl<T: LayoutTree> Asking<'_, T> {
         }
     }
 
-    /// The runs of a cold pass that go on with an earlier run of their box, each with the
-    /// serial it shares: the pass's own run `serial`, and those of the boxes below.
+    /// What `Shared` holds for a pass that counted on from `base`. `own` is the pass's own run
+    /// and the serial it shares.
     #[inline(never)]
-    fn shared_runs(&self, records: &[ColdObs], serial: u64, joins: u64) -> Vec<(u64, u64)> {
-        let mut shared = alloc::vec![(serial, joins)];
+    fn shared_runs(&self, records: &[ColdObs], base: u64, own: Option<(u64, u64)>) -> Vec<u64> {
+        let at = |run: u64| run.checked_sub(base + 1).map(|at| at as usize);
+        let mut shared = alloc::vec![0; (self.state.pass_serial - base) as usize];
+        if let Some((at, joins)) = own.and_then(|(run, joins)| Some((at(run)?, joins))) {
+            shared[at] = joins;
+        }
         // A box's answer is recorded after what it asked.
         for rec in records.iter().rev() {
-            let Some(run) = rec.child_run else { continue };
-            let Some(&(_, joins)) = shared.iter().find(|r| r.0 == rec.parent_run) else {
+            let Some(run) = rec.child_run.and_then(at) else {
                 continue;
             };
+            let joins = at(rec.parent_run).map(|at| shared[at]);
+            // A caller that shares nothing holds only what stands.
+            if joins == Some(0)
+                && (self.state.caches.observation(&rec.child)).is_none_or(|o| o.standing == 0)
+            {
+                continue;
+            }
+            let joins = joins.filter(|&run| run != 0);
             let caller = Caller {
                 node: rec.parent,
                 solver: rec.parent_solver,
                 epoch: self.tree.epoch(rec.parent),
-                run: joins,
-                joined: true,
+                run: joins.unwrap_or(rec.parent_run),
+                joined: joins.is_some(),
                 measuring: false,
             };
             if let Some(joins) = self.state.joins(rec.child, &caller) {
-                shared.push((run, joins));
+                shared[run] = joins;
             }
         }
         shared

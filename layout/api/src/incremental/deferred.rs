@@ -3,7 +3,7 @@
 //! A resize keeps what it would record until the next edit of a box below the root
 //! (LLP 1186.006).
 use super::*;
-use crate::job::{Asking, ColdObs, JobState};
+use crate::job::{Asking, ColdObs, JobState, Shared};
 use crate::no_std_collections::{HashMap, HashSet};
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
@@ -176,7 +176,7 @@ impl<T: LayoutTree> Asking<'_, T> {
         let active = self.state.txn.active;
         for resize in waiting {
             self.state.txn.active = active && resize.of_turn;
-            self.apply_records(&resize.records, &[]);
+            self.apply_records(&resize.records, Shared(0, &[]));
             let arena = &self.state.arena;
             arena.release_all(resize.records.iter().map(|rec| rec.fragment));
         }

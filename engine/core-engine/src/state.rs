@@ -639,7 +639,7 @@ impl<const SELECT: u32> PublicationState<SELECT> {
 #[derive(Default)]
 pub(super) struct CallMetrics {
     #[cfg(feature = "app-modules")]
-    pub(super) activated: alloc::collections::BTreeSet<Ticket>,
+    pub(super) activated: BTreeMap<Ticket, exact_engine_api::ContentOwnerId>,
     pub(super) refusals: BTreeMap<Ticket, String>,
     pub(super) keep_finished: core::cell::Cell<bool>,
     pub(super) settled: core::cell::Cell<usize>,

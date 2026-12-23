@@ -80,6 +80,7 @@ pub fn element_defaults(
         ],
         "button" => &[("padding", "1px 6px"), ("border", "2px outset")],
         "input" => &[("padding", "1px 2px"), ("border", "2px inset")],
+        "iframe" => &[("border", "2px inset")],
         "select" => &[("border", "1px solid")],
         "textarea" => &[("padding", "2px"), ("border", "1px solid")],
         "legend" => &[("padding-inline", "2px")],

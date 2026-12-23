@@ -128,15 +128,16 @@ Add a dedicated interactive simulator module in `exact-apple-tool`, keeping `app
 
 - The Core and Calls residents share one clock policy. On interactive launch, a plan that reads `exactTime()` samples the device date, time zone and locale before the first frame. A socket-driven launch keeps the fixed epoch, UTC and default locale so the same drive gives the same result on every simulator (LLP 1172.005 E13).
 - **Shared opening sequence in `apple/swift/App.swift` and `apple/development/Listener.swift`:**
-  - Extract the routed navigation-bar safe-area probe (`Listener.swift:30-39`, using `exact_host_routes` and a probe `UINavigationController`) into a shared helper `sizeOpeningScene(_ host: SessionView) throws` called by both `HostListener.init` and interactive startup.
-  - Add `SessionView.openInteractive(_ location: String)` under `#if RESIDENT`:
-    1. Guard `if let session = self.session` (no force-unwrap).
-    2. Run `sizeOpeningScene(self)`.
-    3. Call `exact_session_open(session, ...)` first; on failure, call `refuse(sessionError())` and return.
-    4. Run `#if VIEWPORT` `prepareOpeningViewport()`; on error, call `refuse(error)` and return.
-    5. Set `hostStarted = true`.
-    6. Under `#if CLOCK`, if `!wake.live`, call `exact_session_live_clock(session, { hostNow() })` (checking its boolean return value and refusing on failure) and set `wake.live = true`. Because `exact_session_open` already succeeded, `lend_clock` is accepted rather than returning `Ended`.
-    7. Clear any prior failure label and call `take()` (presenting the first frame and arming live wakes).
+  - Interactive launch and the socket listener share `sizeOpeningScene`. A root that declares cover uses its mounted view directly. For other routed plans, a temporary navigation controller measures the space below the bar.
+  - On a covered launch, call `prepareOpeningViewport()` just before the engine opens the URL, including when the socket waits for its first command. For a computed fit or a later URL, sample after the engine resolves the route. Refuse a failed sample before publishing a frame. Check both launch paths with `resident_opening_child_reads_the_window_insets` (LLP 1245.000).
+  - `SessionView.openInteractive` follows these steps.
+    1. Require a live session.
+    2. Run `sizeOpeningScene`. For a covered launch, prepare the viewport now.
+    3. Open the location. On failure, show the session diagnostic and return.
+    4. Prepare the viewport if the launch still needs a measurement.
+    5. Set `hostStarted` once opening and sizing succeed.
+    6. Lend the live clock once after opening. Refuse a clock failure.
+    7. Pump the transport and call `take()` to present the first frame and arm live wakes.
   - In `ScreenController.viewDidLayoutSubviews()` under `#if RESIDENT`:
     - If `--host-socket <path>` is present, run `ResidentListener` unchanged.
     - Else if `--interactive` is in `CommandLine.arguments`, call `first.openInteractive(location)` (where `location` defaults to `"exact3:///"`).

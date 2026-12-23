@@ -235,6 +235,7 @@ fn rewrite_declarations_and_blocks_slate(
     let mut paren_depth: i32 = 0;
     let mut bracket_depth: i32 = 0;
     let mut multiline_start = 0;
+    let mut in_routes = false;
 
     while i < lines.len() {
         boundary(out.len(), i, 0);
@@ -299,6 +300,13 @@ fn rewrite_declarations_and_blocks_slate(
             continue;
         }
         multiline_start = i;
+        if indent == 0 {
+            in_routes = code_trimmed
+                .trim_start_matches('\u{feff}')
+                .split_whitespace()
+                .next()
+                == Some("routes");
+        }
 
         // Top-level `shape Name` (indented or braced) -> `type Name = { ... }`
         if indent == 0 && code_trimmed.starts_with("shape ") {
@@ -446,22 +454,17 @@ fn rewrite_declarations_and_blocks_slate(
             continue;
         }
 
-        // Check if the current line is inside an element's continued attribute block
-        // (e.g. a previous line had `k=v` attributes, and THIS line is also `k=v` followed by children).
-        if is_attr_assignment_line(code_trimmed)
-            && !code_trimmed.ends_with('{')
-            && next_non_blank_indent(&lines, i + 1) > indent
-        {
-            // Never put `:` on a continued attribute line!
+        // A route named `collection` or `style` can continue its fields just like any
+        // other route. The declaration rules for those names apply outside `routes`.
+        let route_fields = in_routes && indent > 0 && next_is_assignment(&lines[i + 1..], indent);
+        let continued =
+            is_attr_assignment_line(code_trimmed) && next_non_blank_indent(&lines, i + 1) > indent;
+        if (continued || route_fields) && !code_trimmed.ends_with('{') {
             out.push_str(raw_line);
             out.push('\n');
             i += 1;
             continue;
         }
-        // Also check lines inside a `view` element's continued attribute block: if the
-        // line starts with `attr=value` and is NOT inside a style/theme/provide/chrome block,
-        // never rewrite it as a block header even when followed by deeper children!
-        let _ = code_trimmed;
 
         let rewritten = rewrite_single_line_header(
             code_trimmed,
@@ -732,8 +735,11 @@ fn next_is_continued_attr_only(lines: &[&str], start: usize, parent_indent: usiz
     {
         return false;
     }
-    // Look at the first non-blank, non-comment line inside the child block.
-    for &l in &lines[start..] {
+    next_is_assignment(&lines[start..], parent_indent)
+}
+
+fn next_is_assignment(lines: &[&str], parent_indent: usize) -> bool {
+    for &l in lines {
         let t = l.trim();
         if t.is_empty() || t.starts_with("//") {
             continue;

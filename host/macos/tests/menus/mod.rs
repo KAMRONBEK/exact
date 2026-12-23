@@ -215,6 +215,24 @@ fn only_a_reusable_host_reads_the_accessory_setting_at_launch() {
 }
 
 #[test]
+fn only_an_app_with_text_to_select_links_the_services_menu() {
+    use exact_macos::{
+        build::{emit_links, select_for_plan},
+        MacosAppConfig,
+    };
+    for (view, services) in [
+        ("text \"Panel\"", false),
+        ("text \"Panel\" user-select=\"text\"", true),
+        ("input value=\"\" aria-label=\"Search\"", true),
+    ] {
+        let plan = contract::compile(&format!("component App:\n  view:\n    {view}\n")).unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Panel"), true);
+        let (_, links) = emit_links(&selected);
+        assert_eq!(links.contains("NSApp.servicesMenu"), services, "{view}");
+    }
+}
+
+#[test]
 fn standard_menu_settings_work_without_an_authored_command() {
     use exact_macos::{build::select_for_plan, MacosAppConfig};
     for attr in [

@@ -1047,6 +1047,11 @@ pub(crate) fn defers_until_stamp(plan: &Plan, data_module: bool) -> bool {
         || crate::commands::selected(plan).queues_window(plan, data_module)
 }
 
+/// Whether the router keeps more than one stack, so that one can be left.
+pub(crate) fn tab_contexts(plan: &Plan) -> bool {
+    plan.routes.iter().filter(|r| !r.notfound && r.tab).count() >= 2
+}
+
 pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     use exact_kernel_style::PropId;
     use exact_plan::{Opcode, RoutesRow};
@@ -1177,8 +1182,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
         .iter()
         .any(|r| r.presentation != exact_plan::RoutePresentation::Push);
     let source = select_template(&source, "modal", has_modal);
-    let has_tab_contexts = plan.routes.iter().filter(|r| !r.notfound && r.tab).count() >= 2;
-    let source = select_template(&source, "tab-contexts", has_tab_contexts);
+    let source = select_template(&source, "tab-contexts", tab_contexts(plan));
     let source = select_template(&source, "reset", ops.reset);
     let source = select_template(&source, "select", ops.select);
     let expanded = expanded(plan);

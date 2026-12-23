@@ -573,6 +573,7 @@ css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-029.html	pass	8	1
 css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-030.html	pass	24	1
 css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-031.html	pass	12	1
 css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-032.html	pass	9	1
+css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-033.html	pass	42	1
 css/css-sizing/intrinsic-percent-replaced-028.html	pass	8	1
 css/css-sizing/intrinsic-size-fallback-video.html	pass	4	1
 css/css-sizing/keyword-min-max-width-with-fixed-width-contribution.html	pass	3	1

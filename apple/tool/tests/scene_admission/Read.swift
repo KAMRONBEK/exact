@@ -111,8 +111,8 @@ final class SceneAdmissionObserver {
       }
       let spacing: [CGFloat] = [8, 4, 4, 4, 5, 4, 8, 5]
       // Box 7 can be recycled as 12 while row 8 still contains the group.
-      if let group = effect(11), let container = group.effect as? UIGlassContainerEffect,
-        container.spacing == spacing[groupReads % spacing.count],
+      if let group = effect(11),
+        observer.glassSpacing(group.effect) == spacing[groupReads % spacing.count],
         views[8]?.superview === views[open ? 5 : 7],
         group.contentView.subviews.map(\.tag) == (open ? [12, 13, 16] : [13, 16]),
         let inner = views[14], inner.superview === effect(13)?.contentView, hit(inner) === inner,

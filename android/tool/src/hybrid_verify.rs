@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 
 pub(crate) const HYBRID_LIB: &str = "lib/arm64-v8a/libexact_android.so";
 const SURFACE_LIB: &str = "lib/arm64-v8a/libexact_surface.so";
-const HYBRID_PLAN: &str = "assets/app.plan";
+pub(crate) const HYBRID_PLAN: &str = "assets/app.plan";
 const INVENTORY: &str = "assets/ExactResources.json";
 const MODULES: &str = "assets/ExactModules.json";
 const HYBRID_ADMISSION: &str = "assets/app.plan.admission.json";
@@ -838,7 +838,6 @@ pub(crate) fn verify_hybrid_with(
 
     // Fail-closed app.plan / app.ibc / IbexNative DEX & ELF P9 parity.
     let android_exports_raw = tools.exported(HYBRID_LIB, android_lib)?;
-    crate::plan::check_child_order(&dex_classes, &android_exports_raw)?;
     let android_exports: HashSet<_> = verify::export_names(&android_exports_raw).collect();
     if let Some(vb) = vectors_bytes {
         validate_vectors_bin(vb)?;
@@ -848,6 +847,7 @@ pub(crate) fn verify_hybrid_with(
         "Stale Android host pack. Rebuild the full stage for this app revision to update app.plan.");
     let decoded_plan = exact_plan::Plan::decode(raw_plan)
         .map_err(|e| format!("{HYBRID_PLAN} decode failed: {e}"))?;
+    crate::plan::check_scene_wire(&decoded_plan, &dex_classes, &android_exports_raw)?;
     let local_ids = decoded_plan
         .package_extensions()
         .into_values()

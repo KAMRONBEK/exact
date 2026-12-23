@@ -21,6 +21,7 @@ pub(crate) struct Features {
     decoration: bool,
     rounded_clips: bool,
     gradients: bool,
+    material_backdrop: bool,
     child_order: bool,
     tier2: bool,
     colours: bool,
@@ -75,6 +76,7 @@ impl Features {
             image_sizes,
             tier2,
             gradients: link::plan_uses_gradient(plan),
+            material_backdrop: crate::needs_material_backdrop(plan),
             rounded_clips: link::plan_uses_android_rounded_clips(plan),
             child_order: crate::needs_child_order(plan),
             paragraphs: link::plan_uses_paragraphs(plan),
@@ -110,37 +112,23 @@ impl Features {
         } else if src.join("Tier2HostStub.kt").is_file() {
             sources.retain(|p| !p.ends_with("Tier2Shaper.kt"));
         }
-        if self.rounded_clips {
-            sources.retain(|p| !p.ends_with("RoundedClipsStub.kt"));
-            sources.push(src.join("scroll/RoundedClips.kt"));
-        }
-        if self.child_order {
-            sources.retain(|p| !p.ends_with("ChildOrderStub.kt"));
-            sources.push(src.join("order/ChildOrder.kt"));
-        }
-        if self.gradients {
-            sources.retain(|p| !p.ends_with("ExactGradientsStub.kt"));
-            sources.push(src.join("gradients/ExactGradients.kt"));
-        }
-        if self.colours {
-            sources.retain(|p| !p.ends_with("ExactDynamicPaletteStub.kt"));
-            sources.push(src.join("colours/ExactDynamicPalette.kt"));
-        }
-        if self.paragraphs {
-            sources.retain(|p| !p.ends_with("ParagraphStub.kt"));
-            sources.push(src.join("paragraph/Paragraph.kt"));
-        }
-        if self.inline_controls {
-            sources.retain(|p| !p.ends_with("InlineControlsStub.kt"));
-            sources.push(src.join("paragraph/InlineControls.kt"));
-        }
-        if self.inline_controls || self.rounded_clips {
-            sources.retain(|p| !p.ends_with("VirtualHitTestStub.kt"));
-            sources.push(src.join("geometry/VirtualHitTest.kt"));
-        }
-        if self.decoration {
-            sources.retain(|p| !p.ends_with("TextDecorationStub.kt"));
-            sources.push(src.join("text/TextDecoration.kt"));
+        let hit_test = self.inline_controls || self.rounded_clips;
+        for (selected, directory, name) in [
+            (self.rounded_clips, "scroll", "RoundedClips"),
+            (self.child_order, "order", "ChildOrder"),
+            (self.gradients, "gradients", "ExactGradients"),
+            (self.material_backdrop, "glass", "MaterialBackdrop"),
+            (self.colours, "colours", "ExactDynamicPalette"),
+            (self.paragraphs, "paragraph", "Paragraph"),
+            (self.inline_controls, "paragraph", "InlineControls"),
+            (hit_test, "geometry", "VirtualHitTest"),
+            (self.decoration, "text", "TextDecoration"),
+        ] {
+            if selected {
+                let stub = format!("{name}Stub.kt");
+                sources.retain(|p| !p.ends_with(&stub));
+                sources.push(src.join(directory).join(format!("{name}.kt")));
+            }
         }
         if let Some(samples) = &self.material {
             sources.retain(|p| !p.ends_with("WindowFont.kt"));
@@ -178,6 +166,7 @@ pub(crate) fn check_host_api<'a>(
 ) -> Result<()> {
     use crate::hybrid_verify::{dex_entry_index, order_dex, HYBRID_LIB};
     let mut library = None;
+    let mut plan = None;
     let mut dex = Vec::new();
     for item in entries {
         let item = item?;
@@ -185,6 +174,8 @@ pub(crate) fn check_host_api<'a>(
             if library.replace(item.data).is_some() {
                 return Err(format!("Duplicate {HYBRID_LIB}. Restage the Android host."));
             }
+        } else if item.name == crate::hybrid_verify::HYBRID_PLAN {
+            plan = Some(Plan::decode(item.data).map_err(|e| format!("Invalid Android plan: {e}"))?);
         } else if let Some(index) = dex_entry_index(item.name) {
             dex.push((index, item.data));
         }
@@ -196,7 +187,8 @@ pub(crate) fn check_host_api<'a>(
     for &(_, bytes) in &dex {
         crate::game::collect_dex_classes(bytes, &mut classes)?;
     }
-    crate::plan::check_child_order(&classes, exports)?;
+    let plan = plan.ok_or("Missing app.plan. Restage the Android host.")?;
+    crate::plan::check_scene_wire(&plan, &classes, exports)?;
     check_host_dex(&classes, &dex, min_sdk, from_jars)
 }
 
@@ -338,20 +330,17 @@ pub(crate) fn compile_rust(
             .args(features.tier2.then_some("--tier2")),
         "generate Android core links",
     )?;
-    if !features.stub_inputs {
-        flags.push("--cfg=exact_single_line_inputs");
-    }
-    if features.colours {
-        flags.push("--cfg=exact_dynamic_colours");
-    }
-    if features.child_order {
-        flags.push("--cfg=exact_android_child_order");
-    }
-    if features.gradients {
-        flags.push("--cfg=exact_gradients");
-    }
-    if features.material.is_some() {
-        flags.push("--cfg=exact_material_type");
+    for (selected, flag) in [
+        (!features.stub_inputs, "--cfg=exact_single_line_inputs"),
+        (features.colours, "--cfg=exact_dynamic_colours"),
+        (features.child_order, "--cfg=exact_android_child_order"),
+        (features.gradients, "--cfg=exact_gradients"),
+        (features.material_backdrop, "--cfg=exact_material_backdrop"),
+        (features.material.is_some(), "--cfg=exact_material_type"),
+    ] {
+        if selected {
+            flags.push(flag);
+        }
     }
     let script = format!("-Clink-arg=--version-script={}", map.display());
     flags.extend([

@@ -256,9 +256,14 @@ final class MacMarkdownArea: SceneTextAreaView {
       as? MacInlineImage
   }
 
+  // The name AppKit uses for plain text when it asks for a service's selection.
+  private static let serviceText = NSPasteboard.PasteboardType("NSStringPboardType")
+
   override var writablePasteboardTypes: [NSPasteboard.PasteboardType] {
     guard formatting != nil, selectedRanges.count == 1 else { return super.writablePasteboardTypes }
-    let types: [NSPasteboard.PasteboardType] = [MacMarkdownPaste.markdown, .string, .html]
+    let types: [NSPasteboard.PasteboardType] = [
+      MacMarkdownPaste.markdown, .string, .html, Self.serviceText,
+    ]
     return imageSelection?.png == nil ? types : [.png] + types
   }
 
@@ -269,7 +274,7 @@ final class MacMarkdownArea: SceneTextAreaView {
     {
       return board.setString(macMarkdownHTML(selection), forType: .html)
     }
-    if type == .string || type == MacMarkdownPaste.markdown, formatting != nil,
+    if [.string, Self.serviceText, MacMarkdownPaste.markdown].contains(type), formatting != nil,
       let storage = textStorage, selectedRanges.count == 1
     {
       var unused = NSRange()

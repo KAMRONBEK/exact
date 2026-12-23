@@ -583,6 +583,44 @@ fn separated_negations_stay_separate() {
 }
 
 #[test]
+fn route_detents_wrap_at_the_platform_name() {
+    use contract_syntax::fmt::format_canonical;
+    let src = r#"routes nav:
+  collection "/projects/recently-opened/applications/settings" modal android.detents="48%,large" detents="370,large"
+"#;
+    let formatted = preserved(src);
+    assert!(
+        formatted.contains("\n    android.detents=\"48%,large\"\n    detents=\"370,large\""),
+        "{formatted}"
+    );
+    assert_eq!(format_canonical(src).unwrap(), formatted);
+    assert_eq!(format_canonical(&formatted).unwrap(), formatted);
+}
+
+#[test]
+fn route_detents_keep_the_block_colon_on_the_header() {
+    let src = r#"routes nav:
+  chooser "/projects/recently-opened/applications/settings" modal detents="370,large" android.detents="48%,large":
+    ?edit: bool = false
+"#;
+    assert_eq!(preserved(src), src);
+}
+
+#[test]
+fn route_detents_wrap_only_fields_after_the_screen_component() {
+    let src = r#"routes nav:
+  chooser "/projects/recently-opened/applications/settings" modal detents="370,large" Chooser android.detents="48%,large"
+"#;
+    assert_eq!(
+        preserved(src),
+        r#"routes nav:
+  chooser "/projects/recently-opened/applications/settings" modal detents="370,large" Chooser
+    android.detents="48%,large"
+"#
+    );
+}
+
+#[test]
 fn route_clauses_query_colons_and_break_only_wrapping_preserve_ast_1212_002() {
     use contract_syntax::{parse, Span, VisitSpans};
     let src = r#"routes nav shell=Shell pending=Splash

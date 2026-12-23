@@ -321,6 +321,7 @@ impl Parser<'_> {
             }
             if self.eat_punct("?.") {
                 let (field, span) = self.field_name()?;
+                self.refuse_optional_call(&field, span)?;
                 self.built(self.last, span)?;
                 e = self.build_optional_member(e, field, span);
                 self.record_expression(start, &mut e);
