@@ -891,18 +891,6 @@ impl CompiledScreen {
         out
     }
 
-    /// Encode a length-prefixed `[u32_le len][frame]` binary stream: `[Init, Skeleton, deltas..., Done]`.
-    pub fn encode_stream_with_deltas(&self, deltas: &[Vec<u8>]) -> Vec<u8> {
-        let mut frames: Vec<&[u8]> = Vec::with_capacity(3 + deltas.len());
-        frames.push(self.init_bytes.as_slice());
-        frames.push(self.skeleton_bytes.as_slice());
-        for d in deltas {
-            frames.push(d.as_slice());
-        }
-        frames.push(self.done_bytes.as_slice());
-        encode_stream(frames)
-    }
-
     /// Encode a length-prefixed `[u32_le len][frame]` binary stream: `[Init, Skeleton, SlotDelta?, Done]`.
     pub fn encode_stream_with_delta(&self, delta_bytes: Option<&[u8]>) -> Vec<u8> {
         match delta_bytes {
