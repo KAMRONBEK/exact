@@ -1717,6 +1717,26 @@ component A
     each x in xs key=x
       text x
 ---
+== contract-match-arms
+component A:
+  state note: string? = none
+  derive label = match note { case some(text) => text }
+  view:
+    text label
+---
+== type-match-unreachable
+component A:
+  state note: string? = none
+  view:
+    column:
+      match note:
+        some(text):
+          text text
+        _:
+          text "Empty"
+        none:
+          text "None"
+---
 == syntax-match-default
 component A:
   state name = "b"

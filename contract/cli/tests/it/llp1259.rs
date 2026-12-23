@@ -78,6 +78,92 @@ fn llp1259_string_match_exhaustive_and_fail_closed() {
     assert_eq!(err.id, "type-match-duplicate", "{err:?}");
 }
 
+/// An app whose one option `match` stands in each position a `match` can: a braced
+/// expression, the end of a `fn`, an action and a view.
+fn option_matches(cases: &[(&str, &str)]) -> [(&'static str, String); 4] {
+    let lines = |before: &str, between: &str, after: &str| -> String {
+        cases
+            .iter()
+            .map(|(pattern, value)| format!("{before}{pattern}{between}{value}{after}"))
+            .collect()
+    };
+    let braced = lines("case ", " => ", ", ").replace("case /- ", "/- case ");
+    [
+        ("expression", format!("fn f(s: string?) -> string = match s {{ {braced}}}\ncomponent App:\n  state s: string? = none\n  view:\n    text(f(s))\n")),
+        ("fn", format!("fn f(s: string?) -> string:\n  match s:\n{}\ncomponent App:\n  state s: string? = none\n  view:\n    text(f(s))\n", lines("    ", ": ", "\n"))),
+        ("action", format!("component App:\n  state s: string? = none\n  state to = \"\"\n  action go:\n    match s:\n{}  view:\n    button(to, press=go)\n", lines("      ", ":\n        to = ", "\n"))),
+        ("view", format!("component App:\n  state s: string? = none\n  view:\n    column:\n      match s:\n{}", lines("        ", ":\n          text(", ")\n"))),
+    ]
+}
+
+#[test]
+fn llp1259_option_match_reads_alike_in_every_position() {
+    let (some, none, rest) = (("some(x)", "x"), ("none", "\"n\""), ("_", "\"n\""));
+    let plans = |cases: &[(&str, &str)]| {
+        option_matches(cases).map(|(position, src)| {
+            contract::compile(&src)
+                .unwrap_or_else(|e| panic!("{position} {cases:?}: {e}"))
+                .encode()
+        })
+    };
+    let written = plans(&[some, none]);
+    assert_eq!(written[0], written[1], "the braced and the indented value");
+    for cases in [
+        &[none, some][..],
+        &[some, rest],
+        &[some, ("/- none", "\"off\""), none],
+        &[("/- none", "\"off\""), none, some],
+    ] {
+        assert!(plans(cases) == written, "{cases:?}");
+    }
+    // `_` after `none` runs for a value, which it does not name.
+    let (present, wild) = (("some(_)", "\"y\""), ("_", "\"y\""));
+    assert!(plans(&[none, wild]) == plans(&[none, present]));
+
+    for (cases, id) in [
+        (
+            &[some, ("some(y)", "y"), none][..],
+            "syntax-duplicate-declaration",
+        ),
+        (&[none, none, some], "syntax-duplicate-declaration"),
+        (&[rest, some], "type-match-unreachable"),
+        (&[some, rest, none], "type-match-unreachable"),
+        (&[some, none, rest], "type-match-unreachable"),
+        (&[none], "contract-match-arms"),
+        (&[some, ("Big", "\"b\"")], "syntax-expected"),
+        (&[none, ("_", "_")], "type-unknown-name"),
+    ] {
+        for (position, src) in option_matches(cases) {
+            let e = contract::compile(&src).expect_err(position);
+            assert_eq!(e.id, id, "{position} {cases:?}: {e}");
+        }
+    }
+    // Only a view may leave `none` out, and a disabled case is left out.
+    let missing = Some("contract-match-arms".to_string());
+    for cases in [&[some][..], &[some, ("/- none", "\"off\"")]] {
+        let ids = option_matches(cases)
+            .map(|(_, src)| contract::compile(&src).err().map(|e| e.id.to_string()));
+        assert_eq!(
+            ids,
+            [missing.clone(), missing.clone(), missing.clone(), None],
+            "{cases:?}"
+        );
+    }
+}
+
+/// `_`, like `??`, reads the option's value under a name only the parser knows.
+#[test]
+fn llp1259_option_value_without_a_name_is_no_symbol() {
+    let name = format!("contract-llp1259-symbols-{}.contract", std::process::id());
+    let path = std::env::temp_dir().join(name);
+    for (position, src) in option_matches(&[("none", "\"n\""), ("_", "s ?? \"y\"")]) {
+        std::fs::write(&path, src).unwrap();
+        let graph = contract::symbols_json(&path, None).unwrap();
+        assert!(!graph.contains("\"local\""), "{position}: {graph}");
+    }
+    std::fs::remove_file(&path).unwrap();
+}
+
 #[test]
 fn llp1259_scalar_text_coercion() {
     let src = r#"routes nav:

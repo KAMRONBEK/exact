@@ -69,3 +69,22 @@ fn view_match_optional_none_parses_and_formats() {
     assert!(formatted.contains("some(v):"), "{formatted}");
     assert!(!formatted.contains("none:"), "{formatted}");
 }
+
+#[test]
+fn option_match_cases_keep_their_order_and_wildcard_when_formatted() {
+    let body = "component App:\n  state s: string? = none\n  derive d = match s { case none => \"n\", case some(x) => x }\n  action go:\n    match s:\n      none:\n        s = some(\"a\")\n      _:\n        s = none\n  view:\n    column:\n      text(f(s) + d)\n      match s:\n        /- none:\n          text(\"off\")\n        some(x):\n          text(x)\n        _:\n          text(\"n\")\n";
+    let written = format!(
+        "fn f(s: string?) -> string:\n  match s:\n    none: \"n\"\n    some(x): x\n\n{body}"
+    );
+    assert_eq!(format_slate(&written).unwrap(), written);
+
+    // The earlier block form gets the same colons as an enum's cases do.
+    let legacy = written
+        .replace("      _:\n", "      case _\n")
+        .replace("      none:\n        s =", "      case none\n        s =");
+    assert_ne!(legacy, written);
+    let canonical = format_slate(&legacy).unwrap();
+    assert_eq!(parse(&canonical).unwrap().components[0].actions.len(), 1);
+    assert!(canonical.contains("none:\n        s ="), "{canonical}");
+    assert!(canonical.contains("_:\n        s ="), "{canonical}");
+}

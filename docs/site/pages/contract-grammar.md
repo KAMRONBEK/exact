@@ -875,7 +875,7 @@ component App:
 
 The web refuses this example because `grow` changes both inputs to the label, the enum `size` and the option `note`. See [Restrictions on the web](#restrictions-on-the-web).
 
-Use the form in braces anywhere an expression goes. For an option, put `case some(x)` first and `case none` second. An indented `match` expression works for an enum as the result of a `fn` block or one of its `if` branches.
+Use the form in braces anywhere an expression goes. Write the cases in any order, with `_` last. An indented `match` expression works as the result of a `fn` block or one of its `if` branches.
 
 ### Options
 

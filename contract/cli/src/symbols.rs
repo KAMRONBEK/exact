@@ -477,7 +477,8 @@ struct Resolver<'a> {
     graph: Graph,
     component: Option<&'a Component>,
     scope: Scope,
-    locals: Vec<(String, usize)>,
+    /// Each binder in scope, with its definition if the source names it.
+    locals: Vec<(String, Option<usize>)>,
     owner: Option<String>,
 }
 impl<'a> Resolver<'a> {
@@ -678,7 +679,9 @@ impl<'a> Resolver<'a> {
     }
     fn name(&mut self, name: &str, span: Span) {
         if let Some((_, to)) = self.locals.iter().rev().find(|(n, _)| n == name) {
-            self.graph.refer(span, *to);
+            if let Some(to) = to {
+                self.graph.refer(span, *to);
+            }
             return;
         }
         if let Some(c) = self.component {
@@ -727,8 +730,22 @@ impl<'a> Resolver<'a> {
             self.owner.as_deref(),
         );
         self.graph.definitions[to].ty = self.typescript(&ty, None);
-        self.locals.push((name.into(), to));
+        self.locals.push((name.into(), Some(to)));
         self.scope.push(vec![(name.into(), Ref::Local(0), ty)]);
+    }
+    /// The value of the option a `match` at `at` reads. Only `some(x)` names it: the
+    /// parser names it for `_`, `??` and `isSome()`, and that defines nothing.
+    fn option_local(&mut self, name: &str, at: Span, subject: &Expr) {
+        let ty = match self.infer(subject) {
+            Ty::Option(t) => *t,
+            _ => Ty::Unknown,
+        };
+        if let Some(&span) = self.file.names.names.get(&at) {
+            self.local("local", name, span, ty);
+        } else {
+            self.locals.push((name.into(), None));
+            self.scope.push(vec![(name.into(), Ref::Local(0), ty)]);
+        }
     }
     fn pop_local(&mut self) {
         self.locals.pop();
@@ -1045,11 +1062,7 @@ impl<'a> Resolver<'a> {
                     span,
                 } => {
                     self.expr(subject);
-                    let ty = match self.infer(subject) {
-                        Ty::Option(t) => *t,
-                        _ => Ty::Unknown,
-                    };
-                    self.local("local", &some.0, self.file.names.name(*span), ty);
+                    self.option_local(&some.0, *span, subject);
                     self.stmts(&some.1);
                     self.pop_local();
                     self.stmts(none);
@@ -1158,11 +1171,7 @@ impl<'a> Resolver<'a> {
                     ..
                 } => {
                     self.expr(subject);
-                    let ty = match self.infer(subject) {
-                        Ty::Option(t) => *t,
-                        _ => Ty::Unknown,
-                    };
-                    self.local("local", &some.0, self.file.names.name(*span), ty);
+                    self.option_local(&some.0, *span, subject);
                     self.nodes(&some.1);
                     self.pop_local();
                     self.nodes(none);
@@ -1318,11 +1327,7 @@ impl<'a> Resolver<'a> {
                 span,
             } => {
                 self.expr(subject);
-                let ty = match self.infer(subject) {
-                    Ty::Option(t) => *t,
-                    _ => Ty::Unknown,
-                };
-                self.local("local", var, self.file.names.name(*span), ty);
+                self.option_local(var, *span, subject);
                 self.expr(some);
                 self.pop_local();
                 self.expr(none);
