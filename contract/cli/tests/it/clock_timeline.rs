@@ -123,6 +123,20 @@ fn a_style_row_reads_a_parameter_by_its_bare_name() {
     );
 }
 
+/// A `use` line cannot bring a style's parameter, so the check offers none.
+#[test]
+fn an_unknown_name_in_a_style_row_adds_no_use_line() {
+    let app = App::new("style-row-use");
+    let source = "style Tile(w: number)\n  width=wide\ncomponent App\n  view\n    text \"x\" style=[Tile(120)]\n";
+    let path = app.write("app.contract", source);
+    app.write("sizes.contract", "fn wide() -> number = 120\n");
+    let (report, _) = contract::check_and_fix_path(&path).unwrap();
+    let found = &report.diagnostics[0];
+    assert_eq!(found.error.id, "type-unknown-name");
+    assert!(found.fixes.is_empty(), "{:?}", found.fixes);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+}
+
 #[test]
 fn a_timeline_declared_twice_in_one_file_is_refused() {
     let e = contract::compile("timeline A\ntimeline A\ncomponent App\n  view\n    text \"x\"\n")

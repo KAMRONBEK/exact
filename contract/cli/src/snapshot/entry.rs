@@ -483,24 +483,26 @@ pub fn write_entries(entries: &BTreeMap<String, Entry>, out: &Path) -> Result<()
 /// supplies, with its type (`runner::viewport::FIELDS`).
 fn viewport_shape(shape: &TypeExpr, file: &File, at: Span) -> Result<(), Vec<CompileError>> {
     let fail = |m: String| vec![refusal("snapshot-viewport", m, at)];
-    let name = match shape {
-        TypeExpr::Named(name, _)
-            if !matches!(name.as_str(), "string" | "number" | "bool" | "unit")
-                && !file.enums.iter().any(|e| &e.name == name) =>
-        {
-            name
-        }
-        _ => {
-            return Err(fail(format!(
+    let named = match shape {
+        TypeExpr::Named(name, _) => Some(name),
+        _ => None,
+    };
+    let Some(declared) = file.shapes.iter().find(|s| Some(&s.name) == named) else {
+        // A primitive's or an enum's name cannot be the shape to declare.
+        let missing = named.filter(|name| {
+            !matches!(name.as_str(), "string" | "number" | "bool" | "unit")
+                && !file.enums.iter().any(|e| &e.name == *name)
+        });
+        return Err(fail(match missing {
+            Some(name) => format!("`{}` needs a declared shape of the viewport's fields: declare `type {name} = {{ width: number, height: number }}`", super::VIEWPORT_SLOT),
+            None => format!(
                 "`{}` takes a shape of the viewport's fields (`width`, `height`, …), not `{}`",
                 super::VIEWPORT_SLOT,
                 crate::modules::written(shape)
-            )))
-        }
+            ),
+        }));
     };
-    let Some(declared) = file.shapes.iter().find(|s| &s.name == name) else {
-        return Err(fail(format!("`{}` needs a declared shape of the viewport's fields: declare `type {name} = {{ width: number, height: number }}`", super::VIEWPORT_SLOT)));
-    };
+    let name = &declared.name;
     for field in &declared.fields {
         if field.name == "segments" {
             viewport_segments(&field.ty, file, at)?;

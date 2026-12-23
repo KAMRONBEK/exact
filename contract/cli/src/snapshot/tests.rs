@@ -173,15 +173,21 @@ fn the_family_size_is_injected_and_no_resource_is_declared() {
             "{shape}: {errors:?}"
         );
     }
-    compile(
-        &source(
-            "    column:\n      text title",
-            written,
-            "  inject:\n    snapshot_viewport: Viewport\n",
-        ),
-        &widget(),
-    )
-    .unwrap();
+    // A shape may take a primitive's name.
+    for (shape, name) in [
+        (written, "Viewport"),
+        ("type unit = { width: number }", "unit"),
+    ] {
+        compile(
+            &source(
+                "    column:\n      text title",
+                shape,
+                &format!("  inject:\n    snapshot_viewport: {name}\n"),
+            ),
+            &widget(),
+        )
+        .unwrap_or_else(|e| panic!("{shape}: {e:?}"));
+    }
     let errors = compile(
         &source(
             "    column:\n      text title",
