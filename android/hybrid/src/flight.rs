@@ -4,10 +4,7 @@
 //! per-publication `flight_seq` so consecutive theme-only refreshes and engine revisions can
 //! never alias settlement identity.
 
-use crate::{
-    core_engine::{APP_SCHEME, COMMANDS},
-    Session,
-};
+use crate::Session;
 use exact_engine_api::{Acknowledgement, Engine, Verdict};
 
 /// Publication lifecycle held by [`Session`] (`P12`).
@@ -62,7 +59,13 @@ impl FlightState {
 impl Session {
     fn queue_commands(&mut self, shown: Option<Acknowledgement>) {
         use exact_core_engine::HostCommand::*;
-        if !COMMANDS {
+        if !cfg!(any(
+            exact_android_open_url,
+            exact_list_reveals,
+            exact_field_commands,
+            exact_app_scheme,
+            not(exact_core_product)
+        )) {
             return;
         }
         // The engine applies a task's setScheme only when the host takes it here.
@@ -326,10 +329,8 @@ impl Session {
                 }
             }
         }
-        if APP_SCHEME {
-            // This turn or another window may have called setScheme.
-            self.set_dark(self.system_dark);
-        }
+        #[cfg(any(exact_app_scheme, not(exact_core_product)))]
+        self.follow_app_scheme();
         let Some((rev, ack, renamed, rev_has_pos_only_move)) = chosen else {
             let hdr = self.snapshot.header;
             if self.roots.is_empty() {

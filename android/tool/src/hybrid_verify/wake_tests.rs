@@ -221,20 +221,29 @@ fn seeded_motion_bridge_matches_the_viewport_fields() {
 
 #[test]
 fn app_scheme_bridge_must_match_the_set_scheme_command() {
-    for (body, required) in [("setScheme(\"dark\")", true), ("focus(\"note\")", false)] {
+    // Other host commands link their own bridge and none of this one.
+    for (body, required, own) in [
+        ("setScheme(\"dark\")", true, None),
+        ("focus(\"note\")", false, None),
+        ("openURL(\"https://example.com\")", false, Some("OpenUrlNative")),
+    ] {
         let plan = contract::compile(&format!(
             "component App:\n  action go:\n    {body}\n  view:\n    button press=go:\n      text \"Go\"\n"
         ))
         .unwrap();
         for class in [false, true] {
-            let dex = class
-                .then(|| "exact.android.SchemeNative".to_owned())
+            let dex = own
                 .into_iter()
+                .chain(class.then_some("SchemeNative"))
+                .map(|name| format!("exact.android.{name}"))
                 .collect();
             for kind in ["T", "U"] {
-                let symbol = format!("00000100 {kind} Java_exact_android_SchemeNative_take");
+                let mut symbols = format!("00000100 {kind} Java_exact_android_SchemeNative_take\n");
+                if let Some(own) = own {
+                    symbols += &format!("00000200 T Java_exact_android_{own}_take\n");
+                }
                 assert_eq!(
-                    verify(&plan, false, &dex, &symbol).is_ok(),
+                    verify(&plan, false, &dex, &symbols).is_ok(),
                     required == class && required == (kind == "T"),
                     "{body}, class={class}, symbol={kind}"
                 );
