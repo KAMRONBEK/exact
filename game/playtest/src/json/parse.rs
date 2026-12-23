@@ -498,11 +498,12 @@ pub(super) fn hex_decode(s: &str) -> Result<Vec<u8>, PlaytestError> {
     if !tail.is_empty() {
         return Err(PlaytestError::InvalidJson("odd hex payload length".into()));
     }
-    pairs
-        .iter()
-        .map(|pair| hex_value(pair).map(|byte| byte as u8))
-        .collect::<Option<_>>()
-        .ok_or_else(|| PlaytestError::InvalidJson("invalid hex byte".into()))
+    let invalid = || PlaytestError::InvalidJson("invalid hex byte".into());
+    let mut out = Vec::with_capacity(pairs.len());
+    for pair in pairs {
+        out.push(hex_value(pair).ok_or_else(invalid)? as u8);
+    }
+    Ok(out)
 }
 
 /// The value of up to four hex digits.

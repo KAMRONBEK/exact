@@ -173,7 +173,6 @@ fn embedded_images_get_different_advice_than_missing_or_malformed_uris() {
 }
 
 #[test]
-#[cfg(debug_assertions)]
 fn a_sign_is_no_hex_digit_in_a_picture_uri() {
     let bake = |uri| exact_game_asset_bake::gltf::bake(&models::textured(uri, true), "a/t.glb");
     for uri in ["p%41.png", r"p\u0041.png"] {

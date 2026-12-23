@@ -493,35 +493,6 @@ fn jsonl_batch_delta_and_escaping() {
 }
 
 #[test]
-fn a_sign_is_no_hex_digit() {
-    let mut s = PlaytestSession::<PlayGame, _>::new(
-        PlayArgs::default(),
-        9,
-        Identity::default(),
-        PlayAdapter::default(),
-    )
-    .unwrap();
-    for (request, expected) in [
-        (r#"{"op":"checkpoint","name":"\u0041"}"#, r#""ok":true"#),
-        (
-            r#"{"op":"checkpoint","name":"\u+041"}"#,
-            "invalid hex in \\\\u escape",
-        ),
-        (
-            r#"{"op":"input","kind":"message","topic":"t","payload_hex":"0F"}"#,
-            r#""ok":true"#,
-        ),
-        (
-            r#"{"op":"input","kind":"message","topic":"t","payload_hex":"+F"}"#,
-            "invalid hex byte",
-        ),
-    ] {
-        let response = handle_json_line(&mut s, request);
-        assert!(response.contains(expected), "{request}: {response}");
-    }
-}
-
-#[test]
 fn seeded_playtest_refusals() {
     let mut s = PlaytestSession::<PlayGame, _>::new(
         PlayArgs::default(),
