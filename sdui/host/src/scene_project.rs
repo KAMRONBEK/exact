@@ -327,27 +327,6 @@ pub fn prj1_max_nodes_for_profile(profile: &str) -> usize {
     }
 }
 
-fn hash_series_points(points: Option<&[exact_sdui_wire::SeriesPoint]>) -> u64 {
-    let Some(pts) = points else {
-        return 0;
-    };
-    let mut h = 0xcbf2_9ce4_8422_2325u64;
-    let mut mix = |bytes: [u8; 8]| {
-        for b in bytes {
-            h ^= u64::from(b);
-            h = h.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-    };
-    mix((pts.len() as u64).to_le_bytes());
-    for p in pts {
-        let x = if p.x == 0.0 { 0.0f64 } else { p.x };
-        let y = if p.y == 0.0 { 0.0f64 } else { p.y };
-        mix(x.to_bits().to_le_bytes());
-        mix(y.to_bits().to_le_bytes());
-    }
-    h
-}
-
 const PRJ1_FLAG_TEXT: u32 = 1 << 0;
 const PRJ1_FLAG_LABEL: u32 = 1 << 1;
 const PRJ1_FLAG_VALUE: u32 = 1 << 2;
@@ -983,13 +962,12 @@ pub fn build_widget_nodes(
             Some((mark, series_idx)) => {
                 let ci = next_chart_idx;
                 next_chart_idx = next_chart_idx.saturating_add(1);
-                let series_hash = hash_series_points(graph.series_points(series_idx));
                 (
                     Some(ProjectedChartSpec {
                         mark,
                         series_idx,
                         fmt,
-                        series_hash,
+                        series_hash: graph.series_hash(series_idx),
                     }),
                     Some(ci),
                 )
