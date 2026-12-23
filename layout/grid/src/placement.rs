@@ -142,7 +142,6 @@ enum Phase {
     Probe(Candidate),
     Mark(Candidate),
     Placed,
-    LockRows(i64),
     ClearOccupancy,
     Done,
 }
@@ -225,6 +224,8 @@ pub struct GridPlacement {
     pub(crate) items: Vec<Item>,
     pub(crate) has_table_cells: bool,
     table: bool,
+    /// Whether a child is a cell or another part of a table, as in every table of a document.
+    pub(crate) has_table_parts: bool,
     pub(crate) measure_intrinsic_rows: bool,
     pub(crate) intrinsic_grid_mode: Option<WritingMode>,
     pub(crate) out_of_flow: Vec<NodeKey>,
@@ -292,6 +293,7 @@ impl GridPlacement {
             items: Vec::with_capacity(tree.children(grid).len()),
             has_table_cells: false,
             table: style.display == Display::Table,
+            has_table_parts: false,
             measure_intrinsic_rows: false,
             intrinsic_grid_mode: None,
             out_of_flow: Vec::new(),
@@ -456,7 +458,9 @@ impl GridPlacement {
                     self.out_of_flow.push(node);
                     return Ok(false);
                 }
-                self.has_table_cells |= self.table && style.display == Display::TableCell;
+                let cell = style.display == Display::TableCell;
+                self.has_table_cells |= self.table && cell;
+                self.has_table_parts |= self.table && (cell || style.part.is_some());
                 if self
                     .intrinsic_grid_mode
                     .is_some_and(|mode| mode.is_vertical() != style.writing.mode.is_vertical())
@@ -634,8 +638,9 @@ impl GridPlacement {
                     }
                 }
                 if self.group == 1 && !self.dense {
-                    self.phase = Phase::LockRows(item.start[major]);
-                    return Ok(false);
+                    // Only for items that start in the same row, as browsers do.
+                    let end = item.start[minor] + item.span[minor];
+                    self.locked_cursor.insert(item.start[major], end);
                 }
                 if self.group == 2 {
                     if self.dense {
@@ -653,20 +658,6 @@ impl GridPlacement {
                 }
                 self.index += 1;
                 self.phase = Phase::Start;
-            }
-            Phase::LockRows(row) => {
-                let item = self.items[self.queue[self.group].get(self.index).unwrap()];
-                let end = item.start[minor] + item.span[minor];
-                self.locked_cursor
-                    .entry(row)
-                    .and_modify(|locked| *locked = (*locked).max(end))
-                    .or_insert(end);
-                if row + 1 == item.start[major] + item.span[major] {
-                    self.index += 1;
-                    self.phase = Phase::Start;
-                } else {
-                    self.phase = Phase::LockRows(row + 1);
-                }
             }
             Phase::ClearOccupancy => {
                 for _ in 0..CELLS_PER_CHARGE {

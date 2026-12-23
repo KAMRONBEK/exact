@@ -105,17 +105,8 @@ pub(super) fn stores_live(
 ) -> Option<()> {
     use RouterOperand::*;
     use exact_plan::Opcode as O;
-    let mut stack: Option<Vec<RouterOperand>> = Some(Vec::new());
-    let mut destinations = std::collections::BTreeMap::<usize, Vec<RouterOperand>>::new();
-    for inst in code {
-        if let Some(branch) = destinations.remove(&inst.pc) {
-            if let Some(values) = &mut stack {
-                merge_router_operands(values, &branch)?;
-            } else {
-                stack = Some(branch);
-            }
-        }
-        let Some(values) = &mut stack else { continue };
+    let join = |values: &mut Vec<_>, incoming: Vec<_>| merge_router_operands(values, &incoming);
+    super::forward(code.iter().copied().map(Some), join, |values, inst| {
         let id = inst.args[0];
         let (pop, produces) = plan.stack_effect(inst)?;
         let first = values.len().checked_sub(pop)?;
@@ -142,21 +133,7 @@ pub(super) fn stores_live(
         if matches!(inst.op, O::StoreSlot | O::Command | O::CallActionProp | O::Send | O::Refresh | O::MoreResource | O::RetryResource) {
             values.fill(Other);
         }
-        if matches!(
-            inst.op,
-            O::Jump | O::JumpIfFalse | O::JumpIfNone | O::Map | O::Filter
-        ) {
-            let target = id as usize;
-            (target > inst.pc).then_some(())?;
-            if let Some(incoming) = destinations.get_mut(&target) {
-                merge_router_operands(incoming, values)?;
-            } else {
-                destinations.insert(target, values.clone());
-            }
-        }
-        if matches!(inst.op, O::Jump | O::Map | O::Filter | O::Return) {
-            stack = None;
-        }
-    }
+        Some(())
+    })?;
     Some(())
 }

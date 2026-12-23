@@ -9,10 +9,12 @@
 # Format-7 development site metadata (LLP 1248), development console.error logging for unobserved resource failures,
 # bounded release resource.js history, and auth.js peer-leave TTL + CommitRefused backoff (LLP 1184).
 # Cookie sessions check Exact-Login and confirm sign-out before leaving the page (LLP 1172.009 E5 and E15).
+# The auth page can swap the rows around a focused control when its session changes, so it leaves that control in place.
 # The root release page emits fixed GET URLs and evaluates independent gates once per update.
+# Development pages print why a turn was refused.
 d2bd3f6bc2c71618bdb79b19edc247b9c6a886bb0c241c507b0ef39fd62d7071  root-false
-acc66eeea5d082307ba41aa2cba6b61d6ef78d5321a6fe1bbfeb45c99f86ebf2  root-true
+8dd343e9447e48d267ffbfc67ad494638fddf5d08025d148e7d715f0f5b69d0d  root-true
 4e787c48f9113eec8669176c20db13047b6ba53e5934880e00ade2ddbc38d139  keyed-false
-2dd64e4d352a2e4eab9591533ae082b9d9922b157046748054e9ccd5040836a4  keyed-true
-e77ee825a659a587692cb128b90fe19daff86cc2ead95242a119c6afe9f8caf3  auth-false
-3d7f6ae36c57cac3a95c06784a0387b5400d6df965b8d6f19841966a6026de23  auth-true
+7f8fae742b323a3381737e26c6b480c4e35d511b7f1eb6e9aba188a60e25c992  keyed-true
+adc93e5b9bf626388b64f444cfe7be08159618ffe3bb35e06df3dd1e3137d92e  auth-false
+bbe22d28f16b3a0af6d4e37f94caec1f0600d06d4a3c7786ba880cac90392d4e  auth-true

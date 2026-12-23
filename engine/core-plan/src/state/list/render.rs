@@ -150,6 +150,7 @@ impl List {
             Child::Row(i) => {
                 let row = exact_core_regions::template::Occurrence {
                     plan: p,
+                    depth: self.site.depth,
                     at: (self.site.region, &self.site.path, &self.site.context),
                     previous,
                     writes,
@@ -170,7 +171,7 @@ impl List {
                 }
                 let mut r = result?;
                 if let Some(theme) = program.theme {
-                    (theme.rows)(p, &mut r.nodes)
+                    theme.rows(p, &mut r.nodes)
                 }
                 (r.nodes, r.reads, r.bytes)
             }

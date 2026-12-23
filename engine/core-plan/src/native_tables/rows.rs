@@ -12,7 +12,7 @@ use exact_schema::{NodeType, PropId};
 
 pub(super) fn check<const MASK: u8, const POPOVERS: bool>(
     plan: &Plan,
-    sheet_host: bool,
+    sheet_host: crate::AdmissionHost,
     admission: &mut crate::Admission,
 ) {
     let mut targets = None;

@@ -57,3 +57,35 @@ fn an_overflowing_box_stays_in_the_grid() {
     );
     assert_eq!(got, [(45, 0), (0, 0)].map(|(x, y)| point(x, y)));
 }
+
+/// A box in a grid area may leave the area, but not the grid's padding box. Insets that
+/// cross leave an empty space at the start one.
+#[test]
+fn an_overflowing_box_in_a_grid_area_stays_in_the_grid() {
+    let left = |columns: [i32; 2], inset: [f32; 2], width, align| {
+        let mut grid = source(vec![length(30.), length(20.), length(50.)], vec![]);
+        grid.size[0] = LengthValue::Px(100.);
+        grid.padding = [LengthValue::Px(4.); 4];
+        grid.position = Position::Relative;
+        let mut item = BoxStyle {
+            position: Position::Absolute,
+            ..Default::default()
+        };
+        item.size[0] = LengthValue::Px(width);
+        [item.inset[3], item.inset[1]] = inset.map(LengthValue::Px);
+        item.grid_item.placement[0] = columns.map(GridLine::Line);
+        item.grid_item.justify_self = GridAlignment::Standard(align);
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(None, grid);
+        tree.insert(Some(root), item);
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, registry());
+        let (id, _, _) = run(&mut job, root, 16);
+        geometry(&job, id)[0].0.x.raw() as f32 / 64.
+    };
+    use AlignSelf::{Center, End, Start};
+    assert_eq!(left([2, 3], [12., 15.], 41., Center), 25.5);
+    assert_eq!(left([2, 3], [12., 15.], 41., End), 5.);
+    assert_eq!(left([2, 3], [12., 15.], 41., Start), 46.);
+    assert_eq!(left([1, 2], [2., 5.], 80., Center), 0.);
+    assert_eq!(left([3, 4], [2., 5.], 80., Center), 28.);
+}

@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
+import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
@@ -55,12 +56,13 @@ internal class CanvasPrimitives(
     val measurer: TextMeasurer,
     private val vectors: ExactVectorRenderer,
     val themeState: ExactThemeState,
-) {
+) : BackdropCanvas() {
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val rectFillPaint = Paint().apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val shaderPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private var clearPaint: Paint? = null
     private var lastTintColor: Int = 0
     private var lastTintFilter: PorterDuffColorFilter? = null
     private val shaderMatrix = Matrix()
@@ -76,6 +78,7 @@ internal class CanvasPrimitives(
         node.kind == KIND_BOX &&
             node.children.isEmpty() &&
             node.bgColor == 0 &&
+            (!BOX_SHADOWS || !scene.castsShadow(node)) &&
             (!EXACT_GRADIENTS_ENABLED || !scene.gradients.hasGradient(node.id)) &&
             !hasBorder(node)
 
@@ -211,9 +214,14 @@ internal class CanvasPrimitives(
 
     fun drawBackground(canvas: Canvas, scene: SceneState, node: SceneNode, wPx: Float, hPx: Float, hasRadius: Boolean) {
         if (!EXACT_GRADIENTS_ENABLED || (node.bgColor != 0 && !scene.gradients.isOpaque(node.id))) {
-            val paint = if (hasRadius) fillPaint else rectFillPaint
-            paint.color = node.bgColor
-            drawFill(canvas, paint, node, wPx, hPx, hasRadius)
+            val blurred = MATERIAL_BACKDROPS && node.backdrop != null && drawBackdrop(
+                canvas, node, density, wPx, hPx, if (hasRadius) roundPath(node, wPx, hPx) else null,
+            )
+            if (!blurred) {
+                val paint = if (hasRadius) fillPaint else rectFillPaint
+                paint.color = if (MATERIAL_BACKDROPS) node.paintedBackground else node.bgColor
+                drawFill(canvas, paint, node, wPx, hPx, hasRadius)
+            }
         }
         if (EXACT_GRADIENTS_ENABLED) {
             val gradient = scene.gradients.paintFor(node.id, wPx, hPx) ?: return
@@ -245,7 +253,9 @@ internal class CanvasPrimitives(
         hPx: Float,
     ): Boolean {
         if (node.kind != KIND_BOX || node.children.isNotEmpty() || node.opacity < 0.999f ||
-            hasBorder(node) || (EXACT_GRADIENTS_ENABLED && scene.gradients.hasGradient(node.id))
+            hasBorder(node) || (BOX_SHADOWS && scene.castsShadow(node)) ||
+            (MATERIAL_BACKDROPS && node.backdrop != null) ||
+            (EXACT_GRADIENTS_ENABLED && scene.gradients.hasGradient(node.id))
         ) {
             return false
         }
@@ -266,8 +276,19 @@ internal class CanvasPrimitives(
         return false
     }
 
-    fun punchClearShape(canvas: Canvas, clear: Paint, node: SceneNode, wPx: Float, hPx: Float) {
+    /** Open a translucent layer for [node]. A shadow in it can reach past the node's box. */
+    fun saveLayer(canvas: Canvas, scene: SceneState, node: SceneNode, wPx: Float, hPx: Float, opacity: Float): Int {
+        val alpha = (opacity * 255f).roundToInt().coerceIn(0, 255)
+        if (BOX_SHADOWS && scene.shadowBranch(node)) return canvas.saveLayerAlpha(null, alpha)
+        return canvas.saveLayerAlpha(0f, 0f, wPx, hPx, alpha)
+    }
+
+    fun punchClearShape(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float) {
         if (wPx <= 0f || hPx <= 0f) return
+        val clear = clearPaint ?: Paint(Paint.ANTI_ALIAS_FLAG).also {
+            it.xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+            clearPaint = it
+        }
         val hasRadius = node.radiusTL > 0f || node.radiusTR > 0f || node.radiusBR > 0f || node.radiusBL > 0f
         drawFill(canvas, clear, node, wPx, hPx, hasRadius)
     }
@@ -543,7 +564,7 @@ internal class CanvasPrimitives(
     private fun uniformRadius(n: SceneNode): Boolean =
         n.radiusTL == n.radiusTR && n.radiusTR == n.radiusBR && n.radiusBR == n.radiusBL
 
-    private fun outerRadii(n: SceneNode): FloatArray {
+    fun outerRadii(n: SceneNode): FloatArray {
         // Android squares every corner when one radius is infinite.
         fun corner(index: Int, radius: Float) =
             tmpRadii.fill(minOf(radius * density, Float.MAX_VALUE), index, index + 2)
@@ -554,7 +575,7 @@ internal class CanvasPrimitives(
         return tmpRadii
     }
 
-    private fun roundPath(n: SceneNode, wPx: Float, hPx: Float): Path {
+    fun roundPath(n: SceneNode, wPx: Float, hPx: Float): Path {
         tmpPath.rewind()
         tmpPath.addRoundRect(0f, 0f, wPx, hPx, outerRadii(n), Path.Direction.CW)
         return tmpPath

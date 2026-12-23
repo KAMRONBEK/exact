@@ -398,20 +398,33 @@ mod account_tests;
 #[path = "selection_tests.rs"]
 mod tests;
 
-/// Only UIKit reads the accent mask to follow a view's tint.
+/// UIKit also reads the accent mask and reports marked text.
 pub fn native_hints(plan: &Plan) -> bool {
-    shared_native_hints(plan) || exact_core_link::plan_paints_accent(plan)
+    shared_native_hints(plan)
+        || marked_input(plan)
+        || composition_end(plan)
+        || exact_core_link::plan_paints_accent(plan)
 }
 
 pub(crate) fn shortcuts(plan: &Plan) -> bool {
     native_property(plan, &[PropId::AccessibilityKeyShortcuts])
 }
 
-pub(crate) fn button_hints(plan: &Plan) -> bool {
-    use exact_scene_images::Kind::{Button, Pressable};
+pub(crate) fn control_hints(plan: &Plan) -> bool {
+    use exact_scene_images::Kind::{Button, Field, Image, NativeView, Pressable, Switch};
     plan.nodes.iter().any(|n| {
-        has_prop(plan, &n, PropId::AccessibilityHint)
-            && matches!(native_kind(plan, &n), Some(Button | Pressable))
+        if !has_prop(plan, &n, PropId::AccessibilityHint) {
+            return false;
+        }
+        match native_kind(plan, &n) {
+            Some(Button | Pressable | Field | Switch | Image) => true,
+            Some(NativeView) => false,
+            _ => {
+                has_prop(plan, &n, PropId::Href)
+                    || crate::admit::last_prop(plan, &n, PropId::AccessibilityRole)
+                        .is_some_and(|b| names_role(plan, b.expr, &["link", "img", "image"]))
+            }
+        }
     })
 }
 
@@ -528,6 +541,12 @@ pub(crate) fn file_picker(plan: &Plan, canvas: bool, all_controls: bool) -> bool
     !canvas && (all_controls || native(plan, "File"))
 }
 
+pub fn scroll_edge_bar(plan: &Plan) -> bool {
+    plan.router.is_some()
+        && property_values(plan, exact_schema::PropId::Hatch)
+            .any(|code| literal_string(plan, code) == Some("scroll-edge-bar"))
+}
+
 /// Select Swift sources with the complete catalogue. The base catalogue omits Image.
 pub fn native(plan: &Plan, kind: &str) -> bool {
     let Some(want) = exact_scene_images::Kind::named(kind).filter(|k| k.name() == kind) else {
@@ -547,6 +566,20 @@ pub(crate) use fields::{
     field_completion, field_handles, field_insets, field_policy, markdown_menu, secure_field_text,
     DatePickers,
 };
+
+pub(crate) fn composition_end(plan: &Plan) -> bool {
+    field_handles(plan, EventKind::Compositionend)
+}
+
+pub(crate) fn marked_input(plan: &Plan) -> bool {
+    fields::inputs(plan).any(|node| {
+        node.handlers.iter().any(|id| {
+            let handler = plan.handler(id);
+            handler.event == EventKind::Input
+                && plan.action(handler.action).params.len > handler.args.len + 1
+        })
+    })
+}
 
 pub(crate) fn field_selection(plan: &Plan) -> bool {
     field_handles(plan, EventKind::Selectionchange)
@@ -922,18 +955,7 @@ pub fn typography(plan: &Plan) -> bool {
     })
 }
 
-/// Native dialogs and invokers select their own presentation and input adapter.
-pub fn alerts(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| {
-        b.kind == BindingKind::Prop
-            && match PropId::from_wire(b.id) {
-                Some(PropId::Commandfor | PropId::Popovertarget | PropId::Popover) => true,
-                Some(PropId::SemanticTag) => names_role(plan, b.expr, &["dialog"]),
-                Some(PropId::AccessibilityRole) => names_role(plan, b.expr, &["alertdialog"]),
-                _ => false,
-            }
-    })
-}
+pub use exact_core_plan::needs_dialogs as alerts;
 
 pub fn dialog_sheet(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| {
@@ -1098,6 +1120,13 @@ pub fn navigation_chrome(plan: &Plan) -> bool {
         && (native_property(plan, &[NavigationBar, NavigationScroll, ViewportFit])
             || listens(plan, EventKind::Navigate))
 }
+/// Whether a page can hide its navigation bar.
+pub fn hidden_bars(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        node_props(plan, &node)
+            .any(|b| b.is_prop(PropId::NavigationBar) && may_return_word(plan, &b, "none"))
+    })
+}
 pub fn local_drops(plan: &Plan) -> bool {
     use EventKind::{Dragenter, Dragleave, Dragover};
     native_property(plan, &[PropId::TransferType])
@@ -1121,7 +1150,7 @@ pub fn hrefs(plan: &Plan) -> bool {
     native_property(plan, &[PropId::Href])
 }
 #[path = "../../inset_readers.rs"]
-pub(crate) mod inset_readers;
+pub mod inset_readers;
 pub(crate) use inset_readers::style_reads;
 use inset_readers::{reads_local_safe_area, reads_window_safe_area};
 

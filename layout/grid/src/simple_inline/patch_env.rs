@@ -24,16 +24,6 @@ pub(super) struct ItemCell {
     pub(super) col_end: u8,
 }
 
-#[inline]
-pub(super) fn rect_fits_in_box(ov: LayoutRect, off: LayoutPoint, size: LayoutSize) -> bool {
-    i64::from(off.x.raw()) + i64::from(ov.x.raw()) >= 0
-        && i64::from(off.y.raw()) + i64::from(ov.y.raw()) >= 0
-        && i64::from(off.x.raw()) + i64::from(ov.x.raw()) + i64::from(ov.width.raw())
-            <= i64::from(size.width.raw())
-        && i64::from(off.y.raw()) + i64::from(ov.y.raw()) + i64::from(ov.height.raw())
-            <= i64::from(size.height.raw())
-}
-
 /// When normalization drops the area basis, undo the margin subtraction
 /// only if the offer or a stretched border box still determines the area.
 /// Row recovery already knows the column width for percentage edges.
@@ -91,6 +81,7 @@ pub(super) struct PatchedItem {
     pub(super) offset: LayoutPoint,
     run: u64,
     in_slot: bool,
+    fitted: bool,
 }
 
 pub(super) struct PatchEnv<'a, 'b> {
@@ -130,8 +121,8 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
     }
 
     pub(super) fn item_eligible(&self, ch: NodeKey, cinfo: &NodeInfo<'_>) -> Option<(bool, bool)> {
-        self.solvers
-            .eligible(self.ctx.tree, self.s, self.calc, ch, cinfo)
+        let (tree, s) = (self.ctx.tree, self.s);
+        Some(self.solvers.eligible(tree, s, self.calc, ch, cinfo)?.0)
     }
 
     pub(super) fn expected_offset(
@@ -221,6 +212,7 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
             ItemGeometry::new((self.geom, self.s), (cs, is_leaf), area, false, self.calc).ok()?;
         let arena = self.ctx.arena;
         let slot = Some((self.pf, idx));
+        let fitted = fgeo.fit_inline;
         let (id, run, in_slot, child) = if has_kids {
             if fgeo.fit_inline {
                 return None;
@@ -256,6 +248,7 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
             offset,
             run,
             in_slot,
+            fitted,
         })
     }
 
@@ -300,6 +293,7 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
                     row_auto,
                 ),
                 (item.id, item.run),
+                (item.fitted, false),
             );
         }
         list.replace(

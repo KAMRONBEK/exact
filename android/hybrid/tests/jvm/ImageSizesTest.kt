@@ -6,14 +6,67 @@ import exact.android.images.ImageMeasurement
 import exact.android.images.ImageStore
 import java.awt.image.BufferedImage
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.file.Files
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import javax.imageio.ImageIO
 
 internal object ImageSizesTest {
+    private fun rotatedImageWithoutGestures() {
+        val scene = SceneState()
+        val image = SceneNode(1).apply {
+            kind = KIND_IMAGE
+            width = 60f
+            height = 20f
+            flags = FLAG_PRESSABLE
+        }
+        scene.nodes[1] = image
+        scene.roots = intArrayOf(1)
+        // The SDK's View constructor throws on the JVM.
+        val field = sun.misc.Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }
+        val view = (field.get(null) as sun.misc.Unsafe).allocateInstance(android.view.View::class.java) as android.view.View
+        val controller = GestureController(view, scene, 1f, 4f, { _, _, _ -> }, { _, _ -> }, {})
+        fun hit() = hitTestScene(scene, 0, controller::transformFor, 45f, 35f).pressableId
+        check(hit() == 0)
+        val tail = ByteBuffer.allocate(41).order(ByteOrder.LITTLE_ENDIAN)
+        tail.putInt(0x45585446).put(2).putInt(0).putInt(1).putInt(1)
+        tail.putFloat(10f).putFloat(0f).putFloat(0f).putFloat(0f).putFloat(0f).putFloat(90f)
+        tail.flip()
+        scene.transforms.applyTail(tail, scene)
+        check(controller.transformFor(1)?.rotateDeg == 90f && hit() == 1)
+        fun explore(x: Float, y: Float) = CanvasAccessibility.hitVirtualAt(
+            scene, x, y, 100f, 100f, controller::transformFor,
+        )
+        check(explore(45f, 35f) == hit() && explore(15f, 10f) != 1)
+        scene.motionIds.add(1)
+        val moved = CanvasMotion(0, 0, 1, 10f, 0f, 1f, null)
+        image.motion = moved
+        controller.syncFromScene()
+        fun refuses(channel: String) {
+            val error = runCatching { controller.syncFromScene() }.exceptionOrNull()
+            check(error is IllegalStateException && channel in error.message.orEmpty()) { channel }
+        }
+        scene.gestureNodeIds.add(1)
+        refuses("gesture")
+        scene.gestureNodeIds.clear()
+        scene.reorderHandles.add(ReorderHandleMeta(1, 2, 3, false))
+        refuses("reorder")
+        scene.reorderHandles.clear()
+        image.motion = moved.copy(kind = HEIGHT_HANDLE, depth = 1)
+        refuses("gesture")
+        image.motion = moved.copy(scale = 2f)
+        refuses("scale")
+        image.motion = moved.copy(timing = CanvasTiming(0, 1f, 0f, 0f, 0f, 0f, 0f))
+        refuses("transition")
+        scene.transforms.clear()
+        check(controller.transformFor(1) == null && hit() == 0)
+    }
+
     @JvmStatic
     fun main(args: Array<String>) {
+        rotatedImageWithoutGestures()
         check(!IMAGE_EVENTS)
         val root = Files.createTempDirectory("image-sizes").toFile()
         val context = object : ContextWrapper(null) {

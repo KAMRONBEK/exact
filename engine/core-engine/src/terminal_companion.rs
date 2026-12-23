@@ -5,13 +5,12 @@
 //! untouched and costing zero bytes in mobile and web builds (P9, P12).
 
 use super::*;
-use alloc::collections::BTreeMap;
+use alloc::borrow::Cow;
 use alloc::sync::Arc;
-use exact_core::scene_delta::{columns::Value as Column, StringProperty, TextNode};
+use exact_core::scene_delta::columns::Value as Column;
 pub use exact_core_plan::terminal_surface::Sample as TerminalSurfaceSample;
-use exact_core_plan::vocab::PropId;
 use exact_engine_api::FieldAction;
-use exact_plan::{EventKind, Value};
+use exact_schema::{AxisOffer, OverflowWrap, TextMeasureRequest, WhiteSpace};
 
 /// Input method preferences carried alongside a field's value.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -59,7 +58,57 @@ pub struct ParagraphFacts {
     pub spacing: f32,
     pub clamp: u32,
     pub balance: bool,
+    pub break_words: bool,
     pub rtl: Option<bool>,
+}
+
+impl ParagraphFacts {
+    /// Resolve the ordered runs and emergency wrap policy together. Break-word
+    /// keeps a word's intrinsic minimum, while anywhere can shrink it.
+    pub fn measurement<'a>(request: &'a TextMeasureRequest<'_>) -> (Cow<'a, str>, bool) {
+        let text = match request.runs {
+            [run] => Cow::Borrowed(run.text.as_ref()),
+            runs => Cow::Owned(runs.iter().map(|run| run.text.as_ref()).collect()),
+        };
+        let split = match request.paragraph.overflow_wrap {
+            OverflowWrap::Normal => false,
+            OverflowWrap::BreakWord => matches!(request.width, AxisOffer::Definite(_)),
+            OverflowWrap::Anywhere => true,
+        };
+        (text, split)
+    }
+
+    /// Apply the same Markdown whitespace default when painting and measuring.
+    pub fn wrapping(meta: Option<&TerminalNodeMeta>) -> (WhiteSpace, bool) {
+        let Some(meta) = meta else {
+            return Default::default();
+        };
+        let authored = viewport::compact_white_space(meta.white_space);
+        let space = viewport::text_white_space(false, meta.markup_markdown, authored);
+        (space, meta.paragraph.is_some_and(|p| p.break_words))
+    }
+
+    /// Hard lines with the same spaces for bitmap and platform labels.
+    pub fn lines(text: &str, space: WhiteSpace) -> impl Iterator<Item = Cow<'_, str>> {
+        let breaks = space.preserves() || space == WhiteSpace::PreLine;
+        text.split(move |c| breaks && c == '\n').map(move |line| {
+            if space.preserves() {
+                return Cow::Borrowed(line);
+            }
+            let line = line.trim_ascii();
+            // After trimming, every collapsible byte has a following byte.
+            let collapse = line.as_bytes().windows(2).any(|pair| match pair[0] {
+                b' ' => pair[1] == b' ',
+                byte => byte.is_ascii_whitespace(),
+            });
+            if !collapse {
+                return Cow::Borrowed(line);
+            }
+            let mut out = String::with_capacity(line.len());
+            exact_core_plan::presentation::append_caption(&mut out, line, 0);
+            Cow::Owned(out)
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,6 +147,7 @@ fn presentation<const SPARSE: bool>(
     core: &exact_core::CoreSession,
     row: &TextNode,
     style: &exact_core::style_ir::ComputedStyle,
+    field: bool,
     meta: &mut TerminalNodeMeta,
 ) {
     use exact_core::style_ir::literal::{scroll_snap_align_along, scroll_snap_type_axes};
@@ -118,7 +168,8 @@ fn presentation<const SPARSE: bool>(
     meta.text_decoration_line = style.text_decoration_line();
     meta.white_space = style.white_space();
     meta.text_overflow = style.text_overflow();
-    if let Some(layout) = row.layout.filter(|_| !SPARSE || row.text != "") {
+    // A field has no text of its own, but its placeholder and editor need its type.
+    if let Some(layout) = row.layout.filter(|_| !SPARSE || field || row.text != "") {
         let text = layout.text;
         let size = text.size(layout.font_size);
         let typo = style.measurement_typography().unwrap_or_default();
@@ -131,6 +182,7 @@ fn presentation<const SPARSE: bool>(
             spacing: f32::from_bits(typo.spacing),
             clamp: typo.clamp,
             balance: typo.text_wrap_style != 0,
+            break_words: typo.overflow_wrap != 0,
             rtl: text.directed().then_some(layout.direction as u32 != 0),
         });
     }
@@ -562,6 +614,14 @@ where
         })
     }
 
+    /// What the plan says of a dialog, or of a part of one: its `closedby` rule
+    /// and which part of an alert it is.
+    #[cfg(feature = "dialog-facts")]
+    pub fn dialog_facts(&self, node: u32, generation: u32) -> [Option<String>; 2] {
+        let row = self.shown_row(node, generation);
+        [PropId::Closedby, PropId::AlertPart].map(|id| carried_str(row.as_ref()?, id))
+    }
+
     pub(super) fn shown_row(&self, node: u32, generation: u32) -> Option<TextNode> {
         let (session, slot) = self.shown_node(node, generation)?;
         session.reader().get(slot)
@@ -651,7 +711,7 @@ where
             {
                 return true;
             }
-            let Some((_, site)) = self.view.sites.site(session.core(), row.id) else {
+            let Some((kind, site)) = self.view.sites.site(session.core(), row.id) else {
                 continue;
             };
             let frame = reader.host_frame(row);
@@ -682,7 +742,8 @@ where
             if let Some(style) = reader.computed_style(row.id) {
                 opacity = style.opacity();
                 let mut next = TerminalNodeMeta::default();
-                presentation::<SPARSE>(session.core(), row, &style, &mut next);
+                let field = kind == exact_scene::Kind::Field;
+                presentation::<SPARSE>(session.core(), row, &style, field, &mut next);
                 if next.paragraph != prev.paragraph
                     || next.snap != prev.snap
                     || next.sticky != prev.sticky
@@ -708,7 +769,7 @@ where
     pub fn drain_terminal_commands(&mut self) -> Vec<(String, Vec<Value>)> {
         let mut out = Vec::new();
         if const { SELECT & exact_core_plan::HOST_COMMANDS != 0 } {
-            use crate::state::HostCommand::*;
+            use crate::HostCommand::*;
 
             let text = |s: &str| alloc::vec![Value::str(s)];
             for cmd in core::mem::take(&mut self.window.pending_host_commands) {
@@ -816,10 +877,8 @@ where
 
     /// Programmatically close an open modal `id` without firing `EventKind::Cancel`.
     pub fn close_terminal_modal_silently(&mut self, modal_id: &str) -> bool {
-        let Some(session) = self.session.as_mut() else {
-            return false;
-        };
-        let closed = session.close_modal(modal_id);
+        let session = self.session.as_mut();
+        let closed = session.is_some_and(|s| s.close_modal(modal_id));
         if closed {
             self.view.status.changed(false);
         }
@@ -828,12 +887,8 @@ where
 
     /// The Linux host sends Cancel before dismissing and Close only after a transition.
     pub fn terminal_dialog_event(&mut self, node: u32, cancel: bool) -> Result<(), String> {
-        let kind = if cancel {
-            EventKind::Cancel
-        } else {
-            EventKind::Close
-        };
-        self.companion_event(node, kind, None)
+        use EventKind::{Cancel, Close};
+        self.companion_event(node, if cancel { Cancel } else { Close }, None)
     }
 
     pub fn terminal_handles_field(&self, node: u32, action: &FieldAction) -> bool {
@@ -905,6 +960,14 @@ where
                 })
             })
             .collect()
+    }
+
+    /// The authored padding of a mounted node, from its top edge clockwise.
+    /// Percentages count as none.
+    pub fn terminal_padding(&self, node: u32) -> Option<[f32; 4]> {
+        let (session, slot) = self.mounted_node(node)?;
+        let style = session.style_reader().computed_style(slot)?.padding;
+        Some(style.map(|edge| crate::carried::spacing(edge).unwrap_or(0.)))
     }
 
     /// Resolve one current scene node through its compiled declaration.
@@ -1201,7 +1264,8 @@ where
             if let Some(style) = reader.computed_style(slot_id) {
                 meta.border_style = style.border_style;
                 meta.opacity = style.opacity();
-                presentation::<SPARSE>(session.core(), row, &style, &mut meta);
+                let field = item.node.kind == exact_scene::Kind::Field as u32;
+                presentation::<SPARSE>(session.core(), row, &style, field, &mut meta);
             }
             let paint =
                 site_info.and_then(|(_, site)| reader.paint(site.declaration, row, box_size));

@@ -207,7 +207,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
           ["show", reopen ? "Details" : "Other"], ["close"],
         ]
       case "overlapping dismissal", "detached child":
-        opener = (sheet as? DialogHost.SheetController)?.opener
+        opener = (sheet as? DialogHost.ContentController)?.opener
         check(opener != nil, "missing keyed opener")
         if scenario == "detached child" { expected = [["close"]] }
       case "unchanged":

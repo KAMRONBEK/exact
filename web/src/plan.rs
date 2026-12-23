@@ -213,6 +213,7 @@ pub(crate) struct ViewIndex {
     children: OnceLock<ChildrenIndex>,
     slot_callers: OnceLock<HashMap<ArmsId, Option<ArmsId>>>,
     pub(crate) constant_guards: OnceLock<Vec<(u32, usize)>>,
+    pub(crate) every_page_lists: OnceLock<bool>,
     pub(crate) dialog_rows: OnceLock<crate::commands::DialogRows>,
     baked_arms: OnceLock<BTreeMap<exact_plan::RegionsId, usize>>,
     pub(crate) row_labels:
@@ -239,6 +240,7 @@ pub(crate) struct Facts {
     dialog_arguments: Cell<Option<Box<Facts>>>,
     pub(crate) dialog_copies: OnceCell<Arc<[crate::projection::props::idref::ComponentCopy]>>,
     pub(crate) part_rules: RefCell<BTreeSet<String>>,
+    pub(crate) materials: RefCell<BTreeSet<String>>,
     pub(crate) dialog_row_ids: RefCell<BTreeMap<usize, String>>,
     pub(crate) dialog_row_handlers: RefCell<BTreeSet<u32>>,
     pub(crate) scoped_dialog: Cell<bool>,
@@ -257,6 +259,8 @@ pub(crate) struct Facts {
     pub(crate) expr_helpers: Cell<crate::expr::Helpers>,
     pub(crate) expr_finite: Cell<bool>,
     pub(crate) list_maximum: Cell<bool>,
+    pub(crate) scalar_decoder: Cell<bool>,
+    pub(crate) array_decoder: Cell<bool>,
     pub(crate) flat_view: Cell<bool>,
     pub(crate) outer_item_reads: RefCell<BTreeSet<(exact_plan::RegionsId, exact_plan::RegionsId)>>,
     pub(crate) route_inputs: BTreeSet<usize>,
@@ -279,7 +283,11 @@ pub(crate) struct Facts {
     pub(crate) member_version: Cell<bool>,
     pub(crate) visit_resource_inputs: Cell<bool>,
     pub(crate) binding_instances: OnceCell<bool>,
+    /// Whether a view of a split keeps binding scopes of its own accord.
+    pub(crate) own_instances: OnceCell<bool>,
     pub(crate) leaf_slots: OnceCell<BTreeSet<u32>>,
+    /// The leaf slots that some page leaves out of its rows.
+    pub(crate) leaf_row_slots: OnceCell<BTreeSet<u32>>,
     pub(crate) binding_graph: Cell<bool>,
     pub(crate) passive_lists: OnceCell<bool>,
     pub(crate) hatch_bindings: OnceCell<Vec<usize>>,
@@ -536,40 +544,17 @@ impl<'p> Plan<'p> {
             | O::Unit
             | O::LoadSlot
             | O::LoadDerive
-            | O::LoadResource
             | O::LoadParam
             | O::LoadItem
             | O::LoadIndex
             | O::LoadBound
-            | O::LoadLocal
-            | O::PendingResource
-            | O::FailedResource
-            | O::CurrentResource
-            | O::HasMoreResource
-            | O::CappedResource
-            | O::FailedMoreResource
-            | O::FailureMoreResource
-            | O::PendingMoreResource
-            | O::FailureResource
-            | O::PendingMutation
-            | O::FailedMutation
-            | O::FailureMutation => (0, true),
-            O::Field | O::Neg | O::Not | O::Some | O::Unwrap | O::Map | O::Filter => (1, true),
-            O::Add
-            | O::Sub
-            | O::Mul
-            | O::Div
-            | O::Rem
-            | O::Eq
-            | O::Ne
-            | O::Lt
-            | O::Le
-            | O::Gt
-            | O::Ge
-            | O::Concat => (2, true),
+            | O::LoadLocal => (0, true),
+            op if crate::active::reads_request_state(op) => (0, true),
+            O::Field | O::Some | O::Unwrap | O::Map | O::Filter => (1, true),
             O::List => (id, true),
             O::NativeProps => (id * 2, true),
             O::Record => (self.types[id].fields.len as usize, true),
+            op => (crate::expr::primitive_arity(op)?, true),
         })
     }
 

@@ -12,7 +12,7 @@ pub(super) fn window_plist(
     root: &Path,
     name: &str,
     mode: WindowMode,
-) {
+) -> String {
     let plist = contents.join("Info.plist");
     fs::copy(shipped.join("Info.plist"), &plist).unwrap();
     let stamp = |args: [&str; 4]| {
@@ -33,6 +33,7 @@ pub(super) fn window_plist(
     if matches!(mode, WindowMode::Offscreen) {
         stamp(["-insert", "LSBackgroundOnly", "-bool", "YES"]);
     }
+    suite
 }
 
 #[test]

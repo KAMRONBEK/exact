@@ -50,6 +50,15 @@ pub fn hears_pan(plan: &Plan) -> bool {
     plan.handlers.iter().any(|h| h.event == EventKind::Pan)
 }
 
+pub(crate) fn owns_drag(plan: &Plan, node: &NodesRow) -> bool {
+    may_have_gesture(plan, node)
+        || node_bindings(plan, node).any(|b| {
+            b.is_prop(PropId::ReorderFor)
+                || b.is_prop(PropId::HeightDragFor)
+                || b.is_prop(PropId::TransformDragFor)
+        })
+}
+
 pub const ROTATION_GUARDS: u32 = BOUND_STYLE | GUARD_CALLS | VIEWPORT_GUARD;
 
 pub(crate) struct RotationChecks {
@@ -100,7 +109,7 @@ pub fn rotation_guards(p: &Plan, host: AdmissionHost) -> u32 {
     let mut guards = BOUND_STYLE;
     for node in p.nodes.iter() {
         for b in node_bindings(p, &node).filter(|b| b.is_style(StyleId::Rotate)) {
-            if host == AdmissionHost::AppKit && !crate::computed::needs_guard_calls(p, &b) {
+            if host == AdmissionHost::AppKit && !crate::computed::inline_guard_calls(p, &b) {
                 continue;
             }
             // Omit each reader in turn so a derive can require either or both.
@@ -159,7 +168,7 @@ fn rotation_on_node_with<const SELECT: u32>(
         computed |= SELECT & BOUND_STYLE != 0
             && crate::literal_value(p, &angle).is_none()
             && (host != AdmissionHost::AppKit
-                || SELECT & GUARD_CALLS != 0 && crate::computed::needs_guard_calls(p, &angle));
+                || SELECT & GUARD_CALLS != 0 && crate::computed::inline_guard_calls(p, &angle));
         axes.next()
             .is_some_and(|axis| p.code_at(axis.expr) == p.code_at(angle.expr))
             && (!computed || (index == 0 && scalar_choice::<SELECT>(p, node.arm, &angle, calls)))

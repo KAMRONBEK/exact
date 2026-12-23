@@ -13,6 +13,9 @@ component App:
     stepped = stepped + 1
   action show:
     showModal("modal")
+  action dismiss(key: string, event: KeyboardEvent):
+    if key == "ArrowRight":
+      close("modal")
   view:
     column:
       button "Toolbar" aria-keyshortcuts="Escape Shift+Escape" press=edit testId="toolbar"
@@ -36,5 +39,5 @@ component App:
       text "Manual" id="manual" popover="manual"
       text "Fallback" id="fallback" popover="unknown"
       button "Dialog" press=show
-      dialog id="modal" aria-label="Editor":
+      dialog id="modal" aria-label="Editor" keydown=dismiss:
         button "Inside" press=edit

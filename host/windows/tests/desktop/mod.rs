@@ -15,13 +15,26 @@ use windows_sys::{
     },
 };
 
+#[cfg(all(feature = "reads", feature = "fields"))]
+mod feed;
 #[cfg(feature = "files")]
 mod files;
-#[cfg(any(feature = "player", feature = "files"))]
+#[cfg(feature = "global-shortcuts")]
+mod hotkey;
+#[cfg(any(
+    feature = "player",
+    feature = "files",
+    feature = "global-shortcuts",
+    all(feature = "reads", feature = "fields")
+))]
 mod isolated;
 #[cfg(feature = "player")]
 mod player;
-#[cfg(any(feature = "player", feature = "files"))]
+#[cfg(any(
+    feature = "player",
+    feature = "files",
+    all(feature = "reads", feature = "fields")
+))]
 mod process;
 
 #[cfg(feature = "shortcut-menu")]

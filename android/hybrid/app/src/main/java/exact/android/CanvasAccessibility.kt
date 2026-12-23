@@ -750,7 +750,7 @@ internal class CanvasAccessibility(
         hasActiveModal: Boolean,
         allowDialogRoot: Boolean = false,
     ) {
-        if (node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.isAxHidden || node.id == gestures.hiddenReorderRowId) return
+        if ((NATIVE_CONTROLS && node.nativeControl) || node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.isAxHidden || node.id == gestures.hiddenReorderRowId) return
         if (node.inert && !hasActiveModal) return
         val gt = gestures.transformFor(node.id)
         if (EXACT_NATIVE_VIEWS_ENABLED && gt != null && gt.scale <= 0f) return
@@ -1305,7 +1305,7 @@ internal class CanvasAccessibility(
             nativeViewsEnabled: Boolean = EXACT_NATIVE_VIEWS_ENABLED && scene.trackNativeViews,
             includeSentinels: Boolean = false,
         ): Int {
-            if (ROUNDED_CLIPS || INLINE_CONTROLS || EXACT_NATIVE_VIEWS_ENABLED && (nativeViewsEnabled || includeSentinels)) {
+            if (TRANSFORM_HIT_TEST) {
                 return hitVirtualAtWithTransforms(
                     scene,
                     xDp,
@@ -1385,7 +1385,7 @@ internal class CanvasAccessibility(
             hasActiveModal: Boolean,
             allowDialogRoot: Boolean = false,
         ): Int {
-            if (node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.isAxHidden || node.id == hiddenReorderRowId) return HOST_VIEW_ID
+            if ((NATIVE_CONTROLS && node.nativeControl) || node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.isAxHidden || node.id == hiddenReorderRowId) return HOST_VIEW_ID
             if (node.inert && !hasActiveModal) return HOST_VIEW_ID
             val gt = transformFor(node.id)
             val effAlpha = parentAlpha * node.opacity * (gt?.opacity ?: 1f)

@@ -1,6 +1,27 @@
 //! Navigation keys, back guards, scene extent and native rows that depend on several nodes.
 use super::*;
 
+/// The last projection: its tables, each host node's place among their items, and the
+/// rows that decide its navigation entries.
+#[derive(Clone)]
+pub(crate) struct Projection {
+    pub rows: exact_core::scene_names::PublishedRows,
+    pub tables: Tables,
+    pub keyed: Keyed,
+    pub stacking_inputs: Option<alloc::rc::Rc<crate::stacking::Retained>>,
+    #[cfg(exact_native)]
+    pub nav: Option<crate::native::Navigation>,
+    #[cfg(exact_native)]
+    pub dialogs: crate::native::Dialogs,
+}
+
+#[cfg(exact_native)]
+impl AsRef<Tables> for Projection {
+    fn as_ref(&self) -> &Tables {
+        &self.tables
+    }
+}
+
 #[cfg(exact_native)]
 pub(super) fn route_insets(
     node: u32,
@@ -146,12 +167,7 @@ impl Keyed {
         self.nodes.contains_key(&node) || self.backs.contains(&node)
     }
     pub(crate) fn walked_with_key(&mut self, host: &HostRow, key: Option<u64>) {
-        if host
-            .row
-            .properties
-            .string(StringProperty::NavigationBack)
-            .is_some()
-        {
+        if has_back_action(&host.row) {
             self.backs.insert(host.node);
         }
         if let (Some(key), Some(outlet)) = (key, host.outlet) {
@@ -185,42 +201,19 @@ pub(crate) fn is_split_placeholder(row: &exact_core::scene_delta::TextNode) -> b
     })
 }
 
+pub(super) fn has_back_action(row: &TextNode) -> bool {
+    row.properties
+        .string(StringProperty::NavigationBack)
+        .is_some()
+}
+
 /// Whether a row carries a navigation key, a back action, or a split placeholder.
 pub(crate) fn navigates(row: &exact_core::scene_delta::TextNode) -> bool {
     row.properties
         .string(StringProperty::NavigationKey)
         .is_some()
-        || row
-            .properties
-            .string(StringProperty::NavigationBack)
-            .is_some()
+        || has_back_action(row)
         || is_split_placeholder(row)
-}
-
-/// A scene's node items and side rows, and the bytes they hold: what comparing or copying
-/// it visits. Development builds read it for the table-work counters.
-#[cfg(debug_assertions)]
-pub(crate) fn extent(t: &Tables) -> (u64, u64) {
-    struct Rows<'a>(&'a exact_scene::Sides, u64, u64);
-    impl exact_scene::Visit for Rows<'_> {
-        fn side<R: exact_scene::Side>(&mut self) {
-            for (_, text) in R::of(self.0).values() {
-                self.1 += 1;
-                self.2 += (core::mem::size_of::<(u64, R, String)>() + text.len()) as u64;
-            }
-        }
-    }
-    let mut rows = Rows(&t.sides, 0, 0);
-    exact_scene::each_side(&mut rows);
-    let items = t.items.len() as u64;
-    let children: usize = t.items.iter().map(|i| i.children.len()).sum();
-    let bytes = items * core::mem::size_of::<Item>() as u64 + 4 * children as u64;
-    (items + rows.1, bytes + rows.2)
-}
-
-#[cfg(not(debug_assertions))]
-pub(crate) fn extent(_: &Tables) -> (u64, u64) {
-    (0, 0)
 }
 
 pub(crate) fn fault(e: exact_core::CoreFault) -> String {
@@ -265,7 +258,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             for &child in &last.tables.items[last.rows.index(row.id)?].children {
                 let id = numbers.id(child)?;
                 let (_, s) = self.site(core, id)?;
-                if crate::stacking::Inputs::child_reads_item(core, &reader.get(id)?, s) {
+                if crate::stacking::child_reads_item(core, &reader.get(id)?, s) {
                     return None;
                 }
             }
@@ -398,5 +391,16 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
             }
         }
+    }
+}
+
+#[cfg(any(test, exact_android_canvas))]
+pub(super) fn fixed_label(host: &HostRow, sides: &mut exact_scene::Sides, text: String) {
+    if !text.is_empty() {
+        insert(sides, Text::new(host.node), text);
+    }
+    if let Some(layout) = host.row.layout {
+        let size = layout.text.size(layout.font_size);
+        side(sides, Font::new(host.node, size));
     }
 }

@@ -7,14 +7,6 @@ use crate::plan::Plan;
 use crate::resource::{comma, quote};
 use serde_json::{json, Value as Json};
 
-#[derive(Clone)]
-struct QuerySpec {
-    name: String,
-    required: bool,
-    identity: bool,
-    default_value: String,
-}
-
 /// Single-hop static redirect from a disjoint source pattern to a declared target route.
 #[derive(Clone)]
 pub(crate) struct StaticRedirect {
@@ -34,7 +26,9 @@ pub(crate) struct RouteSpec {
     tab: bool,
     notfound: bool,
     presentation: exact_plan::RoutePresentation,
-    query_params: Vec<QuerySpec>,
+    query_names: Vec<String>,
+    required_queries: Vec<String>,
+    identity_defaults: Vec<[String; 2]>,
     types: serde_json::Map<String, Json>,
     static_pages: Option<Vec<String>>,
 }
@@ -114,7 +108,9 @@ impl CodecSpec {
                 tab: r.tab,
                 notfound: r.notfound,
                 presentation: r.presentation,
-                query_params: Vec::new(),
+                query_names: Vec::new(),
+                required_queries: Vec::new(),
+                identity_defaults: Vec::new(),
                 types: serde_json::Map::new(),
                 static_pages: plan.route_static_pages(r),
             })
@@ -125,15 +121,17 @@ impl CodecSpec {
             let row = &mut routes[p.route.0 as usize];
             let name = plan.str(p.name);
             if p.is_query {
-                if p.identity && !identity_queries.iter().any(|q| q == name) {
-                    identity_queries.push(name.to_owned());
+                row.query_names.push(name.to_owned());
+                if p.required {
+                    row.required_queries.push(name.to_owned());
                 }
-                row.query_params.push(QuerySpec {
-                    name: name.to_owned(),
-                    required: p.required,
-                    identity: p.identity,
-                    default_value: plan.str(p.default_value).to_owned(),
-                });
+                if p.identity {
+                    if !identity_queries.iter().any(|q| q == name) {
+                        identity_queries.push(name.to_owned());
+                    }
+                    row.identity_defaults
+                        .push([name.to_owned(), plan.str(p.default_value).to_owned()]);
+                }
             }
             let descriptor = match p.kind {
                 Text => continue,
@@ -206,16 +204,16 @@ impl CodecSpec {
 
     fn all_query_names(&self) -> Vec<String> {
         let mut names = self.shared_queries.clone();
-        for q in self.routes.iter().flat_map(|r| &r.query_params) {
-            if !names.contains(&q.name) {
-                names.push(q.name.clone());
+        for name in self.routes.iter().flat_map(|r| &r.query_names) {
+            if !names.contains(name) {
+                names.push(name.clone());
             }
         }
         names
     }
 
     fn has_route_scoped_queries(&self) -> bool {
-        self.routes.iter().any(|r| !r.query_params.is_empty())
+        self.routes.iter().any(|r| !r.query_names.is_empty())
     }
 
     pub(crate) fn has_typed_params(&self) -> bool {
@@ -411,7 +409,7 @@ fn emit(spec: &CodecSpec, opening: bool) -> String {
         .routes
         .iter()
         .filter(|r| r.tab && !r.notfound && r.path_params().next().is_none())
-        .filter(|r| !r.query_params.iter().any(|q| q.required))
+        .filter(|r| r.required_queries.is_empty())
         .map(|r| r.name.as_str())
         .collect();
     let destinations = spec.routes.iter().filter(|r| !r.notfound && !r.tab).count();
@@ -466,23 +464,12 @@ fn emit(spec: &CodecSpec, opening: bool) -> String {
                 row["spell"] = json!(spell);
             }
             if has_scoped_queries {
-                let mut qlist: Vec<&str> = r
-                    .query_params
-                    .iter()
-                    .map(|q| q.name.as_str())
-                    .chain(spec.shared_queries.iter().map(String::as_str))
-                    .collect();
-                qlist.sort_unstable();
-                qlist.dedup();
-                row["queries"] = json!(qlist);
-                let req: Vec<&str> = r
-                    .query_params
-                    .iter()
-                    .filter(|q| q.required)
-                    .map(|q| q.name.as_str())
-                    .collect();
-                if !req.is_empty() {
-                    row["req"] = json!(req);
+                let mut names: Vec<_> = r.query_names.iter().chain(&spec.shared_queries).collect();
+                names.sort_unstable();
+                names.dedup();
+                row["queries"] = json!(names);
+                if !r.required_queries.is_empty() {
+                    row["req"] = json!(r.required_queries);
                 }
             }
             if !r.types.is_empty() {
@@ -502,16 +489,8 @@ fn emit(spec: &CodecSpec, opening: bool) -> String {
                     row["anc"] = json!(anc);
                 }
             }
-            if has_identity_queries {
-                let id_q: Vec<[&str; 2]> = r
-                    .query_params
-                    .iter()
-                    .filter(|q| q.identity)
-                    .map(|q| [q.name.as_str(), q.default_value.as_str()])
-                    .collect();
-                if !id_q.is_empty() {
-                    row["idQ"] = json!(id_q);
-                }
+            if !r.identity_defaults.is_empty() {
+                row["idQ"] = json!(r.identity_defaults);
             }
             if let Some(pages) = &r.static_pages {
                 row["pages"] = json!(pages);

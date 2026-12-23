@@ -168,6 +168,10 @@ impl CoreSession {
             yield_checkpoint().await;
         }
         let mut changed = false;
+        #[cfg(exact_positions)]
+        {
+            changed |= self.prepare_positions(reader, pending);
+        }
         let mut needs_order_recompose = false;
         for i in 0..splice_count {
             if i != 0 && i % 32 == 0 {

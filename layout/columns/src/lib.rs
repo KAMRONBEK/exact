@@ -108,6 +108,13 @@ fn unit(raw: i64) -> U {
     LayoutSum::from_raw(raw).saturate_to_unit()
 }
 
+/// The font size in whole pixels, halves up, as Chromium takes a `normal` gap.
+fn whole_pixels(font: f32) -> Result<U, LayoutRefusal> {
+    let size = U::saturating_from_f64(f64::from(font), Rounding::Trunc)
+        .map_err(LayoutRefusal::InvalidLength)?;
+    Ok(U::from_raw(size.raw().saturating_add(32) & !63))
+}
+
 /// One column gap as its terms against the inline size, not yet summed: the sum of
 /// several gaps is resolved before it is truncated (LLP 1186 §1.2, column track width).
 /// A percentage and its `calc()` spelling are one gap; a negative gap is none.
@@ -121,42 +128,24 @@ impl Gap {
         inline: U,
         calc: &CalcTable,
     ) -> Result<Self, LayoutRefusal> {
-        let terms = match value {
-            LengthValue::Auto => CalcExpression {
-                px: f64::from(font.round()),
-                ..Default::default()
-            },
+        let mut terms = match value {
+            LengthValue::Auto => CalcExpression::pixels(whole_pixels(font)?.to_f64()),
             LengthValue::Keyword(k) => return Err(LayoutRefusal::UnlinkedSolver(k.name())),
-            LengthValue::Px(px) => CalcExpression {
-                px: f64::from(px),
-                ..Default::default()
-            },
-            LengthValue::Percent(fraction) => CalcExpression {
-                fraction: f64::from(fraction),
-                ..Default::default()
-            },
-            LengthValue::AuthoredPercent(percent) => CalcExpression {
-                percent,
-                ..Default::default()
-            },
             // A comparison entry resolves through the shared resolver.
-            LengthValue::Calc(id) if calc.get(id).fraction.is_infinite() => CalcExpression {
-                px: exact_layout::resolve_length(value, Some(inline), calc)
+            LengthValue::Calc(id) if calc.get(id).fraction.is_infinite() => CalcExpression::pixels(
+                exact_layout::resolve_length(value, Some(inline), calc)
                     .map_err(LayoutRefusal::InvalidLength)?
                     .map_or(f64::NAN, |v| v.to_f64()),
-                ..Default::default()
-            },
-            LengthValue::Calc(id) => *calc.get(id),
+            ),
+            _ => value.sum(calc).unwrap_or_default(),
         };
         let px = terms.at(inline);
         if !px.is_finite() {
             return Err(LayoutRefusal::InvalidLength(UnitDiagnostic::NanInput));
         }
-        let terms = if px < 0. {
-            CalcExpression::default()
-        } else {
-            terms
-        };
+        if px < 0. {
+            terms = CalcExpression::default();
+        }
         Ok(Self(terms, inline))
     }
 
@@ -895,7 +884,7 @@ impl Columns {
         let reverse = style.writing.reversed_physical_axes();
         for (rect, offset) in std::mem::take(&mut self.scrolled) {
             let port = style.scrollport(self.size);
-            self.scroll.include_in_flow(rect, offset, port, reverse);
+            self.scroll.include_reachable(rect, offset, port, reverse);
         }
         let width = self.tracks.as_ref().unwrap().width;
         if width == ZERO && self.column != 0 {
@@ -1163,6 +1152,25 @@ mod tests {
                 Gap::new(gap, 16., U::ZERO, &calc).unwrap().sum(1),
                 i64::from(expected.raw())
             );
+        }
+    }
+
+    /// Chromium's `normal` gaps. 17.4999px is nearest to 17.5px in units of 1/64, and gives 17px.
+    #[test]
+    fn a_normal_gap_is_the_font_size_in_whole_pixels() {
+        let calc = CalcTable::default();
+        for (font, px) in [
+            (0.4, 0),
+            (0.5, 1),
+            (1.5, 2),
+            (10.499, 10),
+            (10.5, 11),
+            (13.33, 13),
+            (17.4999, 17),
+            (100.5, 101),
+        ] {
+            let gap = Gap::new(LengthValue::Auto, font, U::ZERO, &calc).unwrap();
+            assert_eq!(gap.sum(1), px * 64, "{font}");
         }
     }
 

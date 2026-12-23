@@ -328,3 +328,289 @@ fn an_edit_below_a_box_measured_by_its_earlier_layout_reaches_the_boxes_above() 
     let (tree, root, _) = build([&wrapping, &row]);
     assert_eq!(edited, relaid(tree, root, &[]));
 }
+
+/// A flex item laid out once at its content height is laid out at that height when a
+/// percentage inside begins to read it, though a hidden percentage was there before.
+#[test]
+fn a_height_that_becomes_a_percentage_of_a_content_height_resolves() {
+    let block = BoxStyle {
+        display: Display::Block,
+        ..Default::default()
+    };
+    let tall = |height| BoxStyle {
+        size: [20., height].map(LengthValue::Px),
+        ..block.clone()
+    };
+    let half = |display| BoxStyle {
+        display,
+        size: [LengthValue::Auto, LengthValue::Percent(0.5)],
+        ..Default::default()
+    };
+    let hidden = BoxStyle {
+        display: Display::None,
+        ..Default::default()
+    };
+    let build = |edited: &BoxStyle| {
+        let (mut tree, root) = flat(container(), &[]);
+        let item = tree.insert(Some(root), block.clone());
+        tree.insert(Some(item), tall(40.));
+        let edited = tree.insert(Some(item), edited.clone());
+        tree.insert(Some(edited), half(Display::None));
+        tree.insert(Some(edited), tall(10.));
+        (tree, root, edited)
+    };
+    let percent = half(Display::Block);
+    for before in [block.clone(), hidden, half(Display::None)] {
+        for solver in [flex_factory as SolverFactory, general_flex_factory] {
+            let (tree, root, edited) = build(&before);
+            let edited = relaid_by(solver, true, tree, root, &[(edited, percent.clone())]);
+            let (tree, root, _) = build(&percent);
+            assert_eq!(edited, relaid_by(solver, true, tree, root, &[]));
+        }
+    }
+}
+
+/// What a row read of an item that keeps its layout reaches the row after an edit.
+#[test]
+fn a_width_a_row_read_and_its_item_does_not_show_reaches_it_after_an_edit() {
+    let px = LengthValue::Px;
+    let block = BoxStyle {
+        display: Display::Block,
+        ..Default::default()
+    };
+    let hidden = BoxStyle {
+        display: Display::None,
+        ..Default::default()
+    };
+    let wide = BoxStyle {
+        size: [px(200.), LengthValue::Auto],
+        ..block.clone()
+    };
+    let flex = |flex_direction, width| BoxStyle {
+        display: Display::Flex,
+        flex_direction,
+        size: [width, LengthValue::Auto],
+        ..Default::default()
+    };
+    let text = |tree: &mut SimpleTree, parent, style: &BoxStyle| {
+        let text = tree.insert(Some(parent), style.clone());
+        let epoch = tree.epoch(text);
+        tree.set_measured_leaf(text, epoch, Some(std::rc::Rc::new(Words)))
+            .unwrap();
+        text
+    };
+    // Both items are 200 px wide. In the shrinking row, `wide` holds the second there: its
+    // minimum, at its natural width.
+    let shrinking = |first: &BoxStyle, wide: &BoxStyle| {
+        let row = BoxStyle {
+            size: [300., 400.].map(px),
+            ..flex(FlexDirection::Row, LengthValue::Auto)
+        };
+        let (mut tree, root) = flat(row, &[]);
+        let first = text(&mut tree, root, first);
+        let column = tree.insert(Some(root), flex(FlexDirection::Column, LengthValue::Auto));
+        text(&mut tree, column, &block);
+        let wide = tree.insert(Some(column), wide.clone());
+        (tree, root, [first, wide])
+    };
+    let (tree, root, [first, inner]) = shrinking(&hidden, &wide);
+    let edits = [(first, block.clone()), (inner, block.clone())];
+    let edited = relaid(tree, root, &edits);
+    let (tree, root, _) = shrinking(&block, &block);
+    assert_eq!(edited, relaid(tree, root, &[]));
+
+    // Stretched by a column to 300 px and then shrunk to them by a row, the item keeps its
+    // layout. Only the row reads its 400 px of content.
+    let turned = |direction, wide: &BoxStyle| {
+        let (mut tree, root) = flat(flex(direction, px(300.)), &[]);
+        let item = tree.insert(Some(root), flex(FlexDirection::Row, LengthValue::Auto));
+        let wide = tree.insert(Some(item), wide.clone());
+        let rigid = BoxStyle {
+            flex_shrink: 0.,
+            ..block.clone()
+        };
+        text(&mut tree, item, &rigid);
+        (tree, root, wide)
+    };
+    let (tree, root, inner) = turned(FlexDirection::Column, &wide);
+    let row = flex(FlexDirection::Row, px(300.));
+    let edits = [
+        (root, flex(FlexDirection::Column, px(310.))),
+        (root, flex(FlexDirection::Column, px(300.))),
+        (root, row),
+        (inner, block.clone()),
+    ];
+    let edited = relaid(tree, root, &edits);
+    let (tree, root, _) = turned(FlexDirection::Row, &block);
+    assert_eq!(edited, relaid(tree, root, &[]));
+}
+
+/// The padding of a border box counts in the base size of a growing item, though the item
+/// keeps its size when the padding changes.
+#[test]
+fn a_padding_edit_that_changes_a_base_size_reaches_the_row() {
+    let row = BoxStyle {
+        display: Display::Flex,
+        size: [300., 50.].map(LengthValue::Px),
+        ..Default::default()
+    };
+    let item = |basis, padding| BoxStyle {
+        display: Display::Flex,
+        box_sizing: BoxSizing::BorderBox,
+        flex_grow: 1.,
+        flex_basis: basis,
+        padding: [0., padding, 0., 0.].map(LengthValue::Px),
+        ..Default::default()
+    };
+    for basis in [LengthValue::Auto, LengthValue::Px(10.)] {
+        for solver in [flex_factory as SolverFactory, general_flex_factory] {
+            let build = |padding| {
+                let (mut tree, root) = flat(row.clone(), &[]);
+                tree.insert(Some(root), item(LengthValue::Px(0.), 0.));
+                let edited = tree.insert(Some(root), item(basis, padding));
+                (tree, root, edited)
+            };
+            let (tree, root, edited) = build(4.);
+            // The first edit's layout records what the row asked.
+            let edits = [(edited, item(basis, 6.)), (edited, item(basis, 40.))];
+            let edited = relaid_by(solver, true, tree, root, &edits);
+            let (tree, root, _) = build(40.);
+            assert_eq!(
+                edited,
+                relaid_by(solver, true, tree, root, &[]),
+                "{basis:?}"
+            );
+        }
+    }
+}
+
+/// A text of one word of the size given.
+struct Word([f32; 2]);
+
+impl MeasureLeaf for Word {
+    fn natural_block_is_final(&self) -> bool {
+        true
+    }
+    fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+        let word = self.0.map(px);
+        let mut m = LeafMetrics::fixed([0, 1].map(|a| known[a].unwrap_or(word[a])));
+        m.contributions = word.map(MinMaxSizes::fixed);
+        Ok(m)
+    }
+}
+
+/// An item that its automatic minimum held at its own size follows its content when that
+/// gets smaller.
+#[test]
+fn an_item_held_at_its_size_by_its_minimum_follows_its_content_after_an_edit() {
+    let px = LengthValue::Px;
+    let auto = LengthValue::Auto;
+    // The container's size, the item's basis and own size, and whether the item grows to 100px
+    // on a line that has no room for the box of 60px after it.
+    for ((container, basis, own, wraps), a) in [
+        (50., px(30.), px(50.), false),
+        (50., px(30.), LengthValue::Percent(1.), false),
+        (30., auto, px(50.), false),
+        (60., px(30.), px(50.), false),
+        (100., px(30.), px(50.), true),
+    ]
+    .into_iter()
+    .flat_map(|case| [(case, 0), (case, 1)])
+    {
+        let mut flex = BoxStyle {
+            display: Display::Flex,
+            flex_direction: [FlexDirection::Row, FlexDirection::Column][a],
+            size: [px(100.); 2],
+            ..Default::default()
+        };
+        flex.size[a] = px(container);
+        let mut item = BoxStyle {
+            display: Display::Block,
+            leaf_sizing: LeafSizing::BlockText,
+            flex_basis: basis,
+            ..Default::default()
+        };
+        item.size[a] = own;
+        let empty = BoxStyle {
+            display: Display::Block,
+            ..Default::default()
+        };
+        let mut items = vec![empty.clone(), item];
+        if wraps {
+            flex.flex_wrap = FlexWrap::Wrap;
+            flex.align_items = AlignItems::FlexStart;
+            items[1].flex_grow = 1.;
+            let mut last = empty;
+            last.size[a] = px(60.);
+            items.push(last);
+        }
+        let held = if wraps { 100. } else { 50. };
+        let (mut tree, root) = flat(flex, &items);
+        let [empty, text] = [0, 1].map(|i| tree.children(root)[i]);
+        let word = |size| {
+            let mut word = [16.; 2];
+            word[a] = size;
+            Some(std::rc::Rc::new(Word(word)) as std::rc::Rc<dyn MeasureLeaf>)
+        };
+        let epoch = tree.epoch(text);
+        tree.set_measured_leaf(text, epoch, word(50.)).unwrap();
+        let mut registry =
+            SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+        exact_layout_flex::register_flex(&mut registry);
+        registry.register_measured_leaves();
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+        for (turn, expected) in [held, held, 40.].into_iter().enumerate() {
+            job.begin_txn();
+            if turn == 1 {
+                let hidden = BoxStyle {
+                    display: Display::None,
+                    ..Default::default()
+                };
+                job.txn_set_style(empty, hidden);
+            }
+            if turn == 2 {
+                job.txn_set_leaf(text, word(40.));
+            }
+            flush(&mut job, root, true);
+            let size = job.arena().with(job.accepted_fragment(text).unwrap(), |f| {
+                [f.size.width, f.size.height][a]
+            });
+            let case = (container, basis, own, wraps, a);
+            assert_eq!(size.to_f64(), expected, "{case:?}, turn {turn}");
+        }
+    }
+}
+
+/// An edit that changes the size of every box above it finds out for each whether it can be
+/// laid out alone, and how deep it is, without a walk to the root.
+#[test]
+fn an_edit_climbs_a_deep_tree_in_steps_that_follow_its_depth() {
+    let charges = |depth: u32| {
+        let column = BoxStyle {
+            flex_direction: FlexDirection::Column,
+            ..container()
+        };
+        let (mut tree, root) = flat(column.clone(), &[]);
+        let within = (1..depth).fold(root, |at, _| tree.insert(Some(at), column.clone()));
+        let leaf = tree.insert(Some(within), item(20.));
+        let mut registry =
+            SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+        registry.flex = flex_factory;
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+        flush(&mut job, root, true);
+        job.settle();
+        job.begin_txn();
+        job.txn_set_style(leaf, item(30.));
+        let slices = LayoutCheckpoints::default();
+        let roots = [(root, ConstraintSpace::default(), Solver::Flex)];
+        let mut budget = Budget::new(u32::MAX);
+        let mut task = job.txn_revalidate_roots(&roots, &slices);
+        let out = slices
+            .run_to_completion(task.as_mut(), &mut budget)
+            .unwrap();
+        assert_eq!((out.nodes_revalidated, out.full_roots), (depth, 1));
+        u32::MAX - budget.remaining
+    };
+    let (near, far) = (charges(256), charges(512));
+    assert!(far <= 2 * near, "{near} {far}");
+}

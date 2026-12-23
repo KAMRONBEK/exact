@@ -526,6 +526,10 @@ impl CoreEngine {
             if engine.admitted.used().contains_key("prop.autofocus") {
                 dev.autofocus = Some(Box::default());
             }
+            if !plan.mutations.is_empty() {
+                let launch = engine.admitted.development.get_or_insert_default();
+                launch.watch_sends = true;
+            }
             dev.scroll_requests = authored_scroll::bound(plan).then(BTreeMap::new);
             #[cfg(exact_native)]
             {
@@ -649,7 +653,15 @@ where
         let caret = text.encode_utf16().count();
         let value = Value::str(&text);
         use exact_core_plan::input_record;
-        let record = input_record(&value, false, [caret; 2], "none", input_type, Some(data));
+        let record = input_record(
+            &value,
+            false,
+            [caret; 2],
+            "none",
+            input_type,
+            Some(data),
+            false,
+        );
         self.deliver_action_args(id, kind, &[value, record], writes)
     }
 
@@ -707,6 +719,8 @@ where
             }
             #[cfg(exact_native)]
             Event::Submit { target } => (target.node, EventKind::Submit),
+            Event::Reveal { node } => (*node, EventKind::Scroll),
+            Event::Touch(touch) => (touch.node, viewport::pointer_kind(touch.phase)),
             Event::Scroll { node, .. } => (*node, EventKind::Reachend),
             _ => (0, EventKind::Press),
         };
@@ -795,6 +809,14 @@ where
         }
     }
 
+    /// Committed sends in the current launch, including those still queued.
+    pub fn sent(&self, source: exact_plan::StrId) -> (u64, &[exact_plan::Value]) {
+        self.session
+            .as_ref()
+            .and_then(|s| s.sent(source))
+            .unwrap_or_default()
+    }
+
     /// Borrow the open engine's running plan and app directory for development reads.
     pub fn read_development<T>(
         &self,
@@ -839,21 +861,19 @@ where
         Ok(projection.tables)
     }
 
-    fn read_scene(&self) -> Result<(&Session<DATA, SELECT>, exact_scene::Producer), String> {
+    fn read_scene(&self) -> Result<(&Session<DATA, SELECT>, exact_scene::Snapshot), String> {
         let session = self
             .session
             .as_ref()
             .ok_or("open the app before reading the screen")?;
         let tables = Self::walked(session, &self.view, self.inspect.dev.as_deref())?;
-        let mut producer = exact_scene::Producer::new(1, 1)?;
-        producer.walked(tables)?;
-        Ok((session, producer))
+        let scene = exact_scene::Snapshot::for_reading(tables, self.selected_tab_orders())?;
+        Ok((session, scene))
     }
 
     /// The active screen's text, in the scene's reading order, for development sessions.
     pub fn screen(&self) -> Result<Vec<String>, String> {
-        let (_, producer) = self.read_scene()?;
-        let scene = producer.snapshot();
+        let (_, scene) = self.read_scene()?;
         Ok(scene
             .reading_order()
             .into_iter()

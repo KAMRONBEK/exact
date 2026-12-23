@@ -404,7 +404,7 @@ where
         #[cfg(exact_native)]
         let dialog = snapshot
             .row::<exact_scene::Dialog>(owner.node)
-            .is_some_and(|(row, _)| row.kind == 1);
+            .is_some_and(|(row, _)| matches!(row.kind, 1 | 3));
         #[cfg(not(exact_native))]
         let dialog = false;
         #[cfg(exact_native)]

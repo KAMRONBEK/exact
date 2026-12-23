@@ -465,7 +465,7 @@ export function formatCount(count: number): { label: string } {
     ))
     .unwrap();
     let take_body = applier_take
-        .split("func take() {")
+        .split("func take(")
         .nth(1)
         .expect("func take()");
     let guard_pos = take_body
@@ -614,6 +614,8 @@ mod native {
         _: u64,
         _: u64,
         _: bool,
+        _: u32,
+        _: u32,
         target: *const u8,
         len: usize,
         _: *const u8,

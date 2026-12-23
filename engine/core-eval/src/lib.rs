@@ -369,6 +369,7 @@ scope_methods! {
     routes(&) -> Option<&exact_core_eval::routes::Routes>;
     clock(&mut) -> Option<f64>;
     slot(&mut, id: exact_plan::SlotsId, pc: usize) -> Result<Value, Trap>;
+    slot_changes(&) -> Option<exact_core_eval::SlotChanges<'_>>;
     derive(&mut, id: u32, pc: usize) -> Result<Value, Trap>;
     resource(&mut, id: u32, part: exact_core_eval::ResourcePart, pc: usize) -> Result<Value, Trap>;
     mutation(&mut, id: usize, failed: bool, pc: usize) -> Result<Value, Trap>;
@@ -386,6 +387,12 @@ scope_methods! {
     demand(&mut, resource: usize, demand: exact_core_eval::Demand, pc: usize) -> Result<(), Trap>;
     send(&mut, index: usize, source: exact_plan::StrId, args: Vec<Value>, pc: usize) -> Result<(), Trap>;
 }
+
+/// Committed sources and their settled changes, borrowed without subscribing.
+pub type SlotChanges<'a> = (
+    &'a [exact_core::demand::bindings::Source<Value>],
+    &'a alloc::collections::BTreeMap<usize, Value>,
+);
 
 /// A body reads its caller's snapshot. Only an action has a write set.
 pub trait Scope {
@@ -420,6 +427,9 @@ pub trait Scope {
         })
     }
     fn slot(&mut self, slot: SlotsId, pc: usize) -> Result<Value, Trap>;
+    fn slot_changes(&self) -> Option<SlotChanges<'_>> {
+        None
+    }
     fn derive(&mut self, _index: u32, pc: usize) -> Result<Value, Trap> {
         Err(Trap::Malformed { pc })
     }
@@ -720,8 +730,10 @@ pub fn run(steps: &[Step], plan: &Plan, scope: &mut dyn Scope) -> Result<Value, 
     run_at_depth(steps, plan, scope, 0)
 }
 
-/// Evaluate `steps` at an explicit call depth (used by compiled-once component prop
-/// thunks so nested derive/prop chains preserve the 64-level call-depth bound).
+/// Maximum number of nested derive and component argument evaluations.
+pub const MAX_CALL_DEPTH: usize = 64;
+
+/// Evaluate an argument at its caller's depth plus one.
 pub fn run_at_depth(
     steps: &[Step],
     plan: &Plan,
@@ -884,7 +896,7 @@ pub mod op {
                 .cut(region)
                 .filter(|cut| *cut >= f.cut)
                 .ok_or(Trap::BadScope { pc, depth: 0 })?;
-            if f.depth >= 64 {
+            if f.depth >= super::MAX_CALL_DEPTH {
                 return Err(Trap::CallDepth { pc });
             }
             f.fuel.calls += 1;
@@ -1239,6 +1251,7 @@ pub fn equal(a: &Value, b: &Value) -> Option<bool> {
 
 /// Whether `a` and `b` are the same object: equal scalars (numbers by bits),
 /// or one shared allocation (O(1)).
+#[inline]
 pub fn same(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Number(a), Value::Number(b)) => a.to_bits() == b.to_bits(),

@@ -528,7 +528,8 @@ component DetentSheet:
     serial = serial + 1
   derive lower = custom ? "300" : "medium"
   derive selected = request == "" ? lower : request
-  derive name = custom ? "sheet-detents-sheet" : "sheet-detents-medium"
+  derive variant = custom ? "sheet" : "medium"
+  derive name = `sheet-detents-${variant}`
   resource customChain = exactNativeChain("sheet-detents-sheet") as shape Hierarchy
   resource customBox = exactGeometry("sheet-detents-sheet") as shape DetentBox
   resource mediumChain = exactNativeChain("sheet-detents-medium") as shape Hierarchy
@@ -541,7 +542,7 @@ component DetentSheet:
   derive height = match box.frame { case some(f) => f.height, case none => 0 }
   view:
     column navigationKey=routeKey navigationPresentation="modal" navigationBar="none" navigationSelectedDetent=selected navigationDetentRequest=serial navigationGrabber=(hideGrabber ? "hidden" : "auto") navigationScroll=name class=Surface:
-      scroll id=`sheet-detents-${custom ? "sheet" : "medium"}` testId=`${name}-scroll` flex=1 min-height=0:
+      scroll id=`sheet-detents-${variant}` testId=`${name}-scroll` flex=1 min-height=0:
         column padding=16 gap=10:
           row gap=8 align-items="center":
             button (custom ? "300" : "Medium") press=choose(lower) buttonStyle="bordered" testId=(custom ? "sheet-detents-300" : "sheet-detents-medium")
@@ -1401,3 +1402,75 @@ component AdditionalScreen:
           column flex=1
           text `Bottom adjustment  ${change} pt` testId="sa-additional-title"
           column height=4 background-color="-exact-system-teal" testId="sa-additional-mark"
+
+fn geometrySize(r: Frame) -> string = dimensions(round(r.width * 10) / 10, round(r.height * 10) / 10)
+fn originText(x: number, y: number) -> string = `${round(x * 10) / 10}, ${round(y * 10) / 10}`
+fn geometryCheck(ok: bool) -> string = ok ? "as expected" : "differs"
+fn measuredShare(page: Frame, tile: Frame) -> string = geometryCheck(aligned(tile.width, page.width / 2) && aligned(tile.height, page.height / 10))
+fn measuredPosition(port: Frame, tile: Frame, caption: Frame) -> string = geometryCheck(aligned(tile.x - port.x, 16) && aligned(tile.y - port.y, 16) && aligned(caption.x - tile.x, (tile.width - caption.width) / 2) && aligned(caption.y - tile.y, (tile.height - caption.height) / 2))
+
+component GeometryScreen:
+  props:
+    routeKey: string
+  resource route = exactGeometry("sa-geometry-route") as shape RegionBox
+  resource chain = exactNativeChain("sa-geometry-route") as shape Hierarchy
+  resource tile = exactGeometry("sa-geometry-units") as shape Probe
+  resource labelBox = exactGeometry("sa-geometry-caption") as shape Probe
+  derive share = match route.frame { case some(r) => match tile.frame { case some(t) => measuredShare(r, t), case none => "Waiting" }, case none => "Waiting" }
+  resource port = exactGeometry("sa-geometry-scroll") as shape Probe
+  derive position = match port.frame { case some(r) => match tile.frame { case some(t) => match labelBox.frame { case some(c) => measuredPosition(r, t, c), case none => "Waiting" }, case none => "Waiting" }, case none => "Waiting" }
+  derive wide = match route.frame { case some(r) => r.width >= 500, case none => false }
+  state measured = ""
+  state runs = 0
+  action sample:
+    let box = frame("sa-geometry-units")
+    let caption = frame("sa-geometry-caption")
+    measured = `Viewport at tap  ${originText(box.x, box.y)}\nLabel in box  ${originText(caption.x - box.x, caption.y - box.y)}`
+  action grow:
+    runs = runs + 1
+  action reset:
+    runs = 0
+  view:
+    column navigationKey=routeKey id="sa-geometry-route" navigationScroll="sa-geometry-scroll" position="absolute" inset=0 testId="screen-sa-geometry":
+      header:
+        text "Geometry" role="heading" aria-level=1
+      scroll id="sa-geometry-scroll" flex=1 min-height=0 testId="sa-geometry-scroll":
+        column gap=12 padding=16:
+          column id="sa-geometry-units" width="50cqw" height="10cqh" justify-content="center" align-items="center" background-color="-exact-system-teal" testId="sa-geometry-units":
+            text "50cqw × 10cqh" id="sa-geometry-caption" font-weight=600 testId="sa-geometry-caption"
+          text (match route.frame { case some(r) => `Page  ${geometrySize(r)}`, case none => "Waiting for page" }) testId="sa-geometry-page"
+          row gap=6:
+            text (match tile.frame { case some(t) => `Box  ${geometrySize(t)}`, case none => "Waiting for box" }) flex=1 testId="sa-geometry-size"
+            text share color="-exact-secondary-label" testId="sa-geometry-units-verdict"
+          row gap=6:
+            text (match tile.frame { case some(t) => `Origin  ${originText(t.x, t.y)}`, case none => "Waiting for controller" }) flex=1 testId="sa-geometry-controller"
+            text position color="-exact-secondary-label" testId="sa-geometry-spaces-verdict"
+          button "Measure positions" press=sample buttonStyle="bordered" testId="sa-geometry-measure"
+          if measured != "":
+            text measured white-space="pre-wrap" testId="sa-geometry-window"
+          row flex-direction=(wide ? "row" : "column") gap=6 testId="sa-geometry-chips":
+            for name in ["Folds", "Bands", "Margins"] key=name:
+              text name padding=6 background-color="-exact-secondary-background" testId=`sa-geometry-chip-${name}`
+          text (wide ? "Row at 500 points and wider" : "Column below 500 points") color="-exact-secondary-label" testId="sa-geometry-branch"
+          if runs == 0:
+            button "Start growing" press=grow buttonStyle="bordered" testId="sa-geometry-loop"
+          else:
+            row gap=8:
+              button "Continue" press=grow buttonStyle="bordered" testId="sa-geometry-next"
+              button "Reset" press=reset buttonStyle="bordered" testId="sa-geometry-reset"
+            GrowingBox(run=runs)
+          text "Each measurement adds one point. After eight updates the box waits for another input." color="-exact-secondary-label"
+          text "What sets the page size?" font-weight=600
+          text "The teal box follows the page inside the controller’s safe area. Scroll to shrink the title and measure again."
+          RootChecks(name="sa-geometry", box=contentBox(route), chain=chain)
+          ReservedRegions(name="sa-geometry", items=route.regions)
+
+component GrowingBox:
+  props:
+    run: number
+  resource box = exactGeometry("sa-geometry-grower") as shape Probe
+  derive last = match box.frame { case some(f) => f.width, case none => 0 }
+  view:
+    column gap=6:
+      column id="sa-geometry-grower" width=(last + 1) height=8 background-color="-exact-system-orange" testId="sa-geometry-grower"
+      text `Run ${run}  ·  Last reading ${last} pt` testId="sa-geometry-grown"

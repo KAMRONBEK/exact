@@ -63,15 +63,10 @@ impl<'a> Item<'a> {
         track: Option<&'a dyn Fn(template::WindowRead)>,
     ) -> Self {
         Self {
-            region: None,
-            value: None,
-            index: None,
-            outer,
             context: context.clone(),
-            initializing: Default::default(),
             track_owned: true,
-            forward_siblings: false,
             track,
+            ..Self::branch(outer, None, None)
         }
     }
 
@@ -114,7 +109,7 @@ macro_rules! forward_reads {
             derive, resource, mutation, resource_failure, mutation_failure,
             clock, routes, refuse, reads,
         );
-        exact_core_eval::forward_scope!($outer; executable);
+        exact_core_eval::forward_scope!($outer; executable, slot_changes);
     };
 }
 pub(crate) use forward_reads;
@@ -273,7 +268,7 @@ impl Scope for ComponentFrame<'_> {
                     }
                     return Ok(Some(value.clone()));
                 }
-                if depth >= 64 {
+                if depth >= exact_core_eval::MAX_CALL_DEPTH {
                     return Err(Trap::CallDepth { pc });
                 }
                 let prior = self.outer.reads().map(core::mem::take);

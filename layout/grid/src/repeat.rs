@@ -56,21 +56,22 @@ impl RepeatPlan {
         let [min, max] = geometry.repeat_limits[axis];
         let ceiling = geometry.basis[axis].or((max != LayoutUnit::MAX).then_some(max));
         let limit = ceiling.or((min != LayoutUnit::ZERO).then_some(min));
-        let gap = resolve_length(style.gap[axis], limit, calc)
-            .map_err(LayoutRefusal::InvalidLength)?
-            .unwrap_or_default()
-            .max(LayoutUnit::ZERO);
+        // A maximum is no basis for a percentage. Chromium takes a minimum as one for tracks,
+        // where Firefox has none, and neither takes it for gaps (CSS Align 3 §8.3).
+        let basis = Some(geometry.basis[axis].unwrap_or(min));
+        let gap = used_gap(style.gap[axis], geometry.basis[axis], calc)
+            .map_err(LayoutRefusal::InvalidLength)?;
         let Some(limit) = limit else {
             self.expanded = repeat.tracks.len();
             return Ok(true);
         };
         let gap = i64::from(gap.raw());
         if let Some(track) = fixed.get(self.index) {
-            self.explicit_size += tracks::counting_breadth(track, Some(limit), calc)
+            self.explicit_size += tracks::counting_breadth(track, basis, calc)
                 .map_err(LayoutRefusal::InvalidLength)?
                 + gap;
         } else if let Some(track) = repeat.tracks.get(self.index - fixed.len()) {
-            let pixels = tracks::counting_breadth(track, Some(limit), calc)
+            let pixels = tracks::counting_breadth(track, basis, calc)
                 .map_err(LayoutRefusal::InvalidLength)?;
             self.repeat_size += pixels.max(64) + gap;
         } else {
@@ -83,8 +84,19 @@ impl RepeatPlan {
                 let copies = free.saturating_mul(64) / self.repeat_size;
                 (copies + 63) / 64
             };
-            let repetitions = repetitions.max(1) as usize;
-            if repetitions > room / repeat.tracks.len() {
+            let mut repetitions = repetitions.max(1) as usize;
+            let most = room / repeat.tracks.len();
+            // Percentages of no width count as one pixel each, too many of which are left out
+            // (CSS Grid 2 §5.4).
+            if geometry.basis[axis].is_none()
+                && repeat
+                    .tracks
+                    .iter()
+                    .any(|t| tracks::track_reads_basis(t, calc))
+            {
+                repetitions = repetitions.min(most);
+            }
+            if repetitions > most {
                 return Err(placement::track_limit());
             }
             self.expanded = repetitions * repeat.tracks.len();

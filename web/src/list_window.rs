@@ -1,7 +1,7 @@
 //! Plan facts shared by cold projection and the browser window.
-use crate::control_emission::{choose, pick, when};
+use crate::control_emission::{choose, optional, pick, when};
 use crate::events::reach::EdgeMargin;
-use crate::plan::{descendants, first_prop, first_style, scalar_literal, Plan};
+use crate::plan::{descendants, first_prop, first_style, literal_string, scalar_literal, Plan};
 use exact_kernel_style::{Dimension, NodeType, PropId, RowValue, StyleId, StyleProps, StyleValue};
 use exact_plan::{BindingKind, EventKind, NodesId, NodesRow, Opcode, RegionKind, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,9 +27,11 @@ pub(crate) struct Window {
     fragment_children: bool,
     pub edge_margin: bool,
     margin: Option<EdgeMargin>,
+    pub image_rows: bool,
     pub lazy: bool,
     pub recycle: bool,
     pub item_only_key: bool,
+    images: bool,
     pub row_root: usize,
 }
 
@@ -77,6 +79,11 @@ impl Window {
                 ",windowMargin:true",
             ),
             (self.recycle && mixed(|w| w.recycle), ",windowRecycle:true"),
+            (self.images && mixed(|w| w.images), ",windowImages:true"),
+            (
+                self.measured && self.image_rows && mixed(|w| !w.measured || w.image_rows),
+                ",windowImageRows:true",
+            ),
         ] {
             if selected {
                 fields.push_str(property);
@@ -120,7 +127,23 @@ fn fixed_pixels(value: Value) -> Option<f64> {
     }
 }
 
+// Descendant margins can collapse through a block row before its slot becomes absolute.
+pub(crate) fn contains_margin(node: exact_core_engine::SsrNode<'_>) -> bool {
+    [StyleId::MarginTop, StyleId::MarginBottom]
+        .into_iter()
+        .any(|side| {
+            node.style.mask.has(side)
+                && (node.style.relative.get(side).is_some_and(|(_, n)| n != 0.)
+                    || !matches!(
+                        node.style.get(side),
+                        RowValue::Dimension(Dimension::Points(0.))
+                    ))
+        })
+        || node.child_nodes().any(contains_margin)
+}
+
 fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
+    use NodeType::{Image, Text, View};
     use StyleId::*;
     let prop = |n: &NodesRow, p: PropId| scalar_literal(plan, first_prop(plan, n, p)?.expr);
     let style = |n: &NodesRow, s: StyleId| scalar_literal(plan, first_style(plan, n, s)?.expr);
@@ -142,36 +165,58 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         && allows(node, Display, &["block"])
         && plan.nodes_at(Some(id), node.arm).next().is_none()
         && in_flow(node)
-        && !any_style(
-            node,
-            &[RowGap, BorderWidthTop, BorderWidthBottom, ScrollSnapType],
-        ))
+        && !any_style(node, &[RowGap, ScrollSnapType]))
     .then_some(())?;
     let mut regions = plan.regions_at(Some(id), node.arm);
     let (_, region) = regions.next()?;
     (region.kind == RegionKind::Each && region.key.len != 0 && regions.next().is_none())
         .then_some(())?;
     let (arm, root, row) = single_row(plan, &region)?;
-    // The platform button bezel can impose its own minimum height.
-    let button = row.node_type == NodeType::Pressable as u8
-        && one_of(&row, Appearance, &["none"])
-        && one_of(&row, Display, &["block"]);
-    let passive = matches!(
-        NodeType::from_wire(row.node_type),
-        Some(NodeType::View | NodeType::Text)
-    );
+    let (tag, _) = crate::projection::nodes::plan_element(plan, &row).ok()?;
+    let kind = NodeType::from_wire(row.node_type);
+    let passive = matches!(kind, Some(View | Text | Image));
+    // Plain views and text can vary in height. A percentage needs the list
+    // as its containing block, which an absolute slot cannot provide.
+    let other = [MarginTop, MarginBottom, MinHeight, MaxHeight];
+    let variable = matches!(kind, Some(View | Text))
+        && !any_style(&row, &other)
+        && !any_style(node, &[BorderWidthTop, BorderWidthBottom])
+        && first_style(plan, &row, Height)
+            .and_then(|b| literal_string(plan, b.expr))
+            .is_none_or(|height| !height.contains('%'));
+    let pixels = |id| {
+        first_style(plan, &row, id)
+            .is_none_or(|b| crate::list_hint::literal_length(plan, b.expr, id).is_some())
+    };
+    // A negative margin makes a slot shorter than its row, and a computed one can be negative.
+    // Contract refuses both on this element, except in `margin-block`.
+    let overlaps = |margin| {
+        has_style(&row, margin)
+            && !style(&row, margin).is_some_and(|value| match value.as_str() {
+                Some(text) => !text.contains('-'),
+                None => matches!(value, Value::Number(n) if n >= 0.),
+            })
+    };
+    // Past its `max-height`, a row that doesn't clip paints over the rows after it.
+    let spills = kind != Some(Image)
+        && has_style(&row, MaxHeight)
+        && !one_of(&row, OverflowY, &["hidden", "clip", "auto", "scroll"]);
     (plan.regions_at(None, Some(arm)).next().is_none()
-        && (button || passive)
+        && (passive || matches!(tag.as_str(), "a" | "button"))
         && in_flow(&row)
-        && !any_style(&row, &[MarginTop, MarginBottom, MinHeight, MaxHeight])
+        && !spills
+        && pixels(MinHeight)
+        && pixels(MaxHeight)
+        && (variable || pixels(Height))
+        && ![MarginTop, MarginBottom].into_iter().any(overlaps)
         && allows(&row, Display, &["block", "flex", "grid"]))
     .then_some(())?;
-
+    // The platform button bezel can impose its own minimum height.
+    let plain = passive || one_of(&row, Appearance, &["none"]);
     let edges = [PaddingTop, PaddingBottom, BorderWidthTop, BorderWidthBottom];
     let fixed = style(&row, Height)
         .and_then(fixed_pixels)
-        .filter(|_| !any_style(&row, &edges));
-    (!button || fixed.is_some()).then_some(())?;
+        .filter(|_| plain && !any_style(&row, &edges) && !any_style(&row, &other));
     allows(node, OverflowY, &["auto", "scroll"]).then_some(())?;
     let port = style(node, Height).and_then(fixed_pixels);
     let capped = !allows(node, MaxHeight, &["none"]);
@@ -246,6 +291,15 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         }
         None => None,
     };
+    let mut image_rows = tag == "img";
+    let mut pins = keep.is_some() || can_pin(plan, &row);
+    reached(plan, vec![(parent, row.arm)], |node| {
+        image_rows |= node.node_type == Image as u8
+            && crate::projection::nodes::plan_element(plan, node)
+                .is_ok_and(|(tag, _)| tag == "img");
+        pins |= can_pin(plan, node);
+        true
+    });
     let edge_margin =
         end && fixed.is_none() || (start || end) && margin.is_none_or(EdgeMargin::nonzero);
     let fragments = fragment_children || row_id(&row, 0);
@@ -267,9 +321,7 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         padded,
         keep,
         estimate,
-        pins: keep.is_some()
-            || can_pin(plan, &row)
-            || descendants(plan, parent, row.arm, 0, &|node, _| can_pin(plan, node)),
+        pins,
         start,
         scroll,
         fragments,
@@ -278,9 +330,15 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         end,
         edge_margin,
         margin,
+        image_rows,
         lazy,
         recycle,
         item_only_key,
+        images: lazy
+            && (lazy::image(plan, &row, 0)
+                || descendants(plan, parent, row.arm, 0, &|node, depth| {
+                    lazy::image(plan, node, depth)
+                })),
         row_root: root,
     })
 }
@@ -302,18 +360,17 @@ fn can_pin(plan: &Plan, node: &NodesRow) -> bool {
         b.kind == BindingKind::Prop
             && matches!(
                 PropId::from_wire(b.id),
-                Some(PropId::Href | PropId::Focusable | PropId::Selectable | PropId::TabIndex)
+                Some(
+                    PropId::Href
+                        | PropId::Focusable
+                        | PropId::Markup
+                        | PropId::Selectable
+                        | PropId::TabIndex
+                )
             )
     }) || kind == Some(NodeType::Text)
-        && !matches!(
-            first_style(plan, node, StyleId::UserSelect)
-                .and_then(|b| exact_plan::bytecode::instructions(plan.code(b.expr))
-                    .next()?
-                    .ok())
-                .filter(|instruction| instruction.op == Opcode::Str)
-                .map(|instruction| plan.str(exact_plan::StrId(instruction.args[0] as u32))),
-            Some("none")
-        )
+        && first_style(plan, node, StyleId::UserSelect).and_then(|b| literal_string(plan, b.expr))
+            != Some("none")
 }
 
 pub(crate) fn visit_list(plan: &Plan, id: NodesId) -> bool {
@@ -340,6 +397,12 @@ pub(crate) fn pitch(plan: &Plan, id: NodesId) -> Option<Window> {
     windows(plan).get(&(id.0 as usize)).copied()
 }
 
+/// A row is a block in its slot, also when its element is inline in a page.
+pub(crate) fn block_row(plan: &Plan, site: usize) -> bool {
+    first_style(plan, &plan.node(NodesId(site as u32)), StyleId::Display).is_none()
+        && windows(plan).values().any(|w| w.row_root == site)
+}
+
 pub(crate) fn contains_region(plan: &Plan, id: usize) -> bool {
     !windows(plan).is_empty()
         && plan
@@ -350,22 +413,33 @@ pub(crate) fn contains_region(plan: &Plan, id: usize) -> bool {
 }
 
 // A shared factory must emit element rows if any caller is in a window.
-// Its definition has no lexical parent, so walk from the windows to their calls.
 fn window_regions(plan: &Plan) -> BTreeSet<usize> {
-    let mut regions = BTreeSet::new();
-    let mut seen = BTreeSet::new();
-    let scopes = exact_core_regions::template::component_scopes(plan);
-    let mut pending: Vec<_> = windows(plan)
+    let lists = windows(plan)
         .keys()
         .map(|&i| NodesId(i as u32))
         .map(|site| (Some(site), plan.node(site).arm))
         .collect();
+    reached(plan, lists, |node| {
+        !matches!(
+            NodeType::from_wire(node.node_type),
+            Some(NodeType::List | NodeType::ScrollView)
+        )
+    })
+}
+
+// A shared component has no lexical parent, so walk to it from its calls. `enter` sees each
+// node on the way and says whether to walk its children. The answer is the regions reached.
+fn reached(
+    plan: &Plan,
+    mut pending: Vec<(Option<NodesId>, Option<exact_plan::ArmsId>)>,
+    mut enter: impl FnMut(&NodesRow) -> bool,
+) -> BTreeSet<usize> {
+    let mut regions = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    let scopes = exact_core_regions::template::component_scopes(plan);
     while let Some((parent, arm)) = pending.pop() {
         for (i, node) in plan.nodes_at(parent, arm) {
-            if !matches!(
-                NodeType::from_wire(node.node_type),
-                Some(NodeType::List | NodeType::ScrollView)
-            ) {
+            if enter(&node) {
                 pending.push((Some(NodesId(i as u32)), arm));
             }
         }
@@ -556,8 +630,12 @@ window_flags! {
     pub(crate) patch_items => window.patch_items,
     literal_items => !window.patch_items,
     fragment_children => window.fragment_children,
+    images => window.images,
+    no_images => !window.images,
     pub edge_margin => window.edge_margin,
     no_edge_margin => !window.edge_margin,
+    image_rows => window.image_rows && window.measured,
+    no_image_rows => !window.image_rows && window.measured,
     no_recycle => !window.recycle,
 }
 
@@ -655,6 +733,9 @@ pub(crate) fn runtime(
     let mixed_margin = selection.edge_margin && selection.no_edge_margin;
     let mixed_items = selection.patch_items && selection.literal_items;
     let mixed_recycle = selection.recycle && selection.no_recycle;
+    let images = selection.images && selection.lazy;
+    let mixed_images = images && selection.no_images;
+    let mixed_rows = selection.image_rows && selection.no_image_rows;
     let lazy_parts = lazy::parts(
         development,
         selection,
@@ -844,7 +925,7 @@ pub(crate) fn runtime(
                 }.as_str(),
             ),
             ("placement-argument", measured(",placing")),
-            ("measured-placement", &if selection.estimated {
+            ("measured-placement", &optional(selection.estimated, || {
                 let count = counter("windowWork.positions++;");
                 let restore = if mixed_extent {
                     "offset=state.restore?.(offset,actual-top,placing)??offset;"
@@ -852,19 +933,15 @@ pub(crate) fn runtime(
                     "offset=state.restore(offset,actual-top,placing);"
                 };
                 format!("{restore}if(placing){{if(changed)for(const [i,slot]of slots){{{count}windowSlotStyle(offsetAt(i),slot);}}if(offset!==actual){correct}return;}}")
-            } else {
-                String::new()
-            }),
+            })),
             (
                 "measured-port",
-                &if selection.estimated {
+                &optional(selection.estimated, || {
                     let guard = variable_extent("if(row.windowEstimate)");
                     format!(
                         "{guard}measuredWindowExtent(state,observer,{width_argument}signal,scrollTarget);"
                     )
-                } else {
-                    String::new()
-                },
+                }),
             ),
             ("observe-document-rail", port_part("", "observer.observe(rail);", "if(port!==node)observer.observe(rail);")),
             ("port-rect", port_part(
@@ -909,6 +986,10 @@ pub(crate) fn runtime(
                 format!("if({frame}&&state.a){{{count}if(state.a.h!==height)state.a=null;}}")
             } else { String::new() }),
             ("edge-height", if save_height { "state.height=" } else { "" }),
+            ("empty-edges", measured(concat!(
+                "while(first&&state.empty?.(first-1))first--;\n  ",
+                "while(end<rows.length&&state.empty?.(end))end++;\n  ",
+            ))),
             ("read-offset", &relative(port_part("port.scrollTop", "-rect.top", "rect?-rect.top:port.scrollTop"))),
             ("read-clamped", &read_offset),
             // CSS Scroll Anchoring suppresses adjustments at a scroller's zero offset.
@@ -1001,6 +1082,14 @@ pub(crate) fn runtime(
             ("order-pins", pins("for(const pin of pins)if(pin>i&&(!next||pin<Number(next.getAttribute('aria-posinset'))-1))next=slots.get(pin);")),
             ("skip-pin", pins("if(slots.has(i))return;")),
             ("save-pins", pins("state.pins=pins;")),
+            ("image-selection", &format!("{}{}",
+                pick(mixed_images, "fetches:row.windowImages,"),
+                pick(mixed_rows, "imageRows:row.windowImageRows,"))),
+            ("fetch-images", match (images, mixed_images) {
+                (_, true) => "if(state.fetches)windowImages(state);",
+                (true, _) => "windowImages(state);",
+                _ => "",
+            }),
             ("queue-edge", match (selection.start, selection.end) {
                 (true, true) => "node._edgeQueue?.();node._startQueue?.();",
                 (true, false) => "node._startQueue?.();",
@@ -1130,6 +1219,12 @@ pub(crate) fn runtime(
             selection.measured_element,
         );
         let template = crate::routes::select_template(&template, "window-kept", kept);
+        let template = crate::control_emission::parts(
+            &template,
+            &[("image-guard", pick(mixed_rows, "state.imageRows&&"))],
+        )?;
+        let template =
+            crate::routes::select_template(&template, "window-image", selection.image_rows);
         let extent = crate::control_emission::parts(
             &template,
             &[
@@ -1194,7 +1289,7 @@ pub(crate) fn runtime(
                 ),
                 (
                     "approached",
-                    &if selection.measured_end {
+                    &optional(selection.measured_end, || {
                         let count = counter(
                             "const work=node.windowRowWork,key=c?'endChecks':'endPins';work[key]=(work[key]??0)+1;",
                         );
@@ -1202,9 +1297,7 @@ pub(crate) fn runtime(
                         format!(
                             "state.near=(h,m,c)=>{{{count}const a=state.a;return a?.h===h&&a.n>a.o+h+m&&a.n<=a.x+h+m&&a.n;}};"
                         )
-                    } else {
-                        String::new()
-                    },
+                    }),
                 ),
                 ("work-reindex", counter("node.windowRowWork.reindexed++;")),
                 (

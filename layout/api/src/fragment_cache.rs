@@ -41,6 +41,13 @@ impl CacheEntry {
         }
     }
     #[inline(always)]
+    fn space(&self, arena: &FragmentArena) -> SpaceId {
+        match self.space_and_solver.get() & Self::WIDE {
+            Self::WIDE => arena.with(self.fragment, |f| f.key.0),
+            id => SpaceId(id),
+        }
+    }
+    #[inline(always)]
     fn matches_packed(
         &self,
         packed: core::num::NonZeroU32,
@@ -100,7 +107,8 @@ impl CompactIntrinsicKey {
             | (u16::from(key.definite_block.is_some()) << 7)
             | (u16::from(key.orthogonal_flow) << 8)
             | (u16::from(key.ignore_preferred_block_size) << 9)
-            | (u16::from(key.max_content_only) << 10);
+            | (u16::from(key.max_content_only) << 10)
+            | (u16::from(key.fits_nested_table) << 11);
         Self::Inline {
             epoch: key.epoch,
             env: key.env,
@@ -153,6 +161,7 @@ impl CompactIntrinsicKey {
                 ignore_preferred_block_size: flags & (1 << 9) != 0,
                 ignore_inline_bounds: flags & (1 << 4) != 0,
                 max_content_only: flags & (1 << 10) != 0,
+                fits_nested_table: flags & (1 << 11) != 0,
             },
         }
     }
@@ -456,12 +465,39 @@ impl NodeCache {
             .flatten()
             .map(|e| e.fragment)
     }
+    /// The layout that answers for a box in `space`. The few spaces here are compared,
+    /// not looked up: an edit or a resize asks each box above it in a space it has not had.
+    pub(crate) fn layout_in(
+        &self,
+        solver: crate::Solver,
+        info: &NodeInfo<'_>,
+        space: &ConstraintSpace,
+    ) -> Option<FragmentId> {
+        let store = self.arena.store.borrow();
+        let same = |e: &&CacheEntry| {
+            e.epoch == info.epoch
+                && e.space_and_solver.get() >> 28 == solver as u32 + 1
+                && store.space(e.space(&self.arena)).answers(space, info)
+        };
+        let find = |entries: &[Option<CacheEntry>]| {
+            let found = entries.iter().flatten().find(same);
+            found.map(|e| e.fragment)
+        };
+        find(&self.layouts).or_else(|| find(&self.overflow.as_deref()?.full.as_deref()?.layouts))
+    }
     /// A borrowed cache answer. Retain the id when giving it to another owner.
     #[inline]
     /// The fragment of this epoch the node was last laid out with.
     pub(crate) fn latest_layout(&self, epoch: Epoch) -> Option<FragmentId> {
         let last = self.layouts[0].as_ref()?;
         (last.epoch == epoch).then_some(last.fragment)
+    }
+    /// Whether a layout or measure of this epoch can be here, without reading them all.
+    #[inline]
+    pub(crate) fn may_answer(&self, epoch: Epoch) -> bool {
+        self.latest_layout(epoch).is_some()
+            || self.layouts[1].is_some_and(|e| e.epoch == epoch)
+            || self.overflow.is_some()
     }
     pub fn lookup(
         &self,

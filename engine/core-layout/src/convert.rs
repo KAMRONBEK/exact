@@ -211,6 +211,13 @@ impl CoreLayoutDriver {
             },
             _ => LeafSizing::Intrinsic,
         };
+        if (LeafSizing::Replaced {
+            ratio_from_host: true,
+        }) == leaf_sizing
+        {
+            // The leaf answers with the natural ratio, or else with this one.
+            aspect_ratio = None;
+        }
         // A block or grid parent also reads preferred sizes. Only the basis
         // belongs to the flex item and requires a flex parent.
         let mut preferred = |value| match value {
@@ -266,6 +273,13 @@ impl CoreLayoutDriver {
                 Align::Start => AlignItems::Start,
                 Align::Center => AlignItems::Center,
                 Align::End => AlignItems::End,
+                // The initial value is `normal`, which a grid does not stretch
+                // images or boxes with a ratio for (CSS Grid 2 §6.2).
+                Align::Stretch
+                    if display == Display::Grid && !style.written(StylePropId::ALIGN) =>
+                {
+                    AlignItems::Normal
+                }
                 Align::Stretch => AlignItems::Stretch,
                 Align::FlexStart => AlignItems::FlexStart,
                 Align::FlexEnd => AlignItems::FlexEnd,
@@ -369,7 +383,7 @@ impl CoreLayoutDriver {
         if kind == LayoutKind::TableCell {
             crate::table::apply_cell_padding(style, self.terminal_tables, &mut out);
         }
-        if out.is_scroll_container() && self.math.is_some() {
+        if self.math.is_some() && (out.is_scroll_container() || kind == LayoutKind::TextArea) {
             if let Some((slot, _)) = self.math_slot {
                 self.record_padding(slot, limits);
             }
@@ -393,7 +407,7 @@ const OVERFLOW: [Overflow; 5] = [
     Overflow::Clip,
 ];
 
-const POSITION: [Position; 4] = [
+pub(crate) const POSITION: [Position; 4] = [
     Position::Static,
     Position::Relative,
     Position::Absolute,

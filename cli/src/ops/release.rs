@@ -9,6 +9,7 @@ mod installed;
 mod sets;
 #[path = "store.rs"]
 mod store;
+mod windows;
 pub use store::publish;
 
 use super::check_admit::{self as admit, check_source_fix, source_finding};
@@ -26,8 +27,8 @@ use exact_delivery::{check_beta_ota_evolution, symbolicate as resolve_fault, Evo
 use exact_diag::{ids, Applicability, Diagnostic, Fix};
 use exact_op::{Outcome, Request};
 use exact_toolchain_api::{
-    plan_host_target, DistributionProfile, HostBuildMode, HostEnvironment, ReleasePlatform, Target,
-    BETA_OS_SUPPORT_POLICY, STABILITY_INVENTORY, TARGET,
+    plan_host_target, DistributionProfile, HostBuildMode, HostEnvironment, Refusal,
+    ReleasePlatform, Target, BETA_OS_SUPPORT_POLICY, STABILITY_INVENTORY, TARGET,
 };
 use serde_json::json;
 use std::io::Write;
@@ -84,10 +85,7 @@ fn xcode_selection_reason(
 
 /// The matrix knows only that Xcode is not ready. On an Apple silicon Mac the
 /// cause is the developer directory, so name it.
-fn xcode_not_selected(
-    platform: ReleasePlatform,
-    refusal: exact_toolchain_api::Refusal,
-) -> exact_toolchain_api::Refusal {
+fn xcode_not_selected(platform: ReleasePlatform, refusal: Refusal) -> Refusal {
     let missing = matches!(
         refusal.code,
         "setup.macos-requires-xcode" | "setup.missing-xcode"
@@ -103,8 +101,10 @@ fn xcode_not_selected(
     if platform == ReleasePlatform::Ios {
         reason.push_str(" A configured LLP 1172.010 E1 remote iOS host also works.");
     }
-    exact_toolchain_api::Refusal::new("setup.xcode-not-selected", reason)
+    Refusal::new("setup.xcode-not-selected", reason)
 }
+
+const WINDOWS_IOS: &str = "Run the iOS build on macOS with Xcode. EXACT_REMOTE_IOS_HOST identifies a planned host only. This CLI cannot start a remote job.";
 
 fn detect_host_env(target: ReleasePlatform) -> HostEnvironment {
     let has_xcode = cfg!(target_os = "macos")
@@ -113,7 +113,8 @@ fn detect_host_env(target: ReleasePlatform) -> HostEnvironment {
         && exact_toolchain_api::android_sdk::root().is_some_and(|root| {
             exact_toolchain_api::android_sdk::resolve_platform_jar(&root, true).is_ok()
         });
-    let has_remote_ios_host = std::env::var_os("EXACT_REMOTE_IOS_HOST").is_some();
+    let has_remote_ios_host =
+        std::env::var("EXACT_REMOTE_IOS_HOST").is_ok_and(|s| !s.trim().is_empty());
     HostEnvironment {
         has_xcode,
         has_android_sdk,
@@ -133,13 +134,17 @@ fn plan_host(
     stage: Option<&Path>,
     app: Option<&Path>,
 ) -> exact_toolchain_api::Result<HostBuildMode> {
-    let mode = plan_host_target(current_target(), platform, detect_host_env(platform))
+    let env = detect_host_env(platform);
+    let remote_plan = app.is_some() && env.has_remote_ios_host;
+    if cfg!(windows) && platform == ReleasePlatform::Ios && !remote_plan {
+        return Err(Refusal::new("setup.remote-ios-required", WINDOWS_IOS));
+    }
+    let mode = plan_host_target(current_target(), platform, env)
         .map_err(|refusal| xcode_not_selected(platform, refusal))?;
     if platform == ReleasePlatform::Android {
         let core = std::env::var_os("EXACT_TOOLCHAIN_ROOT").map(PathBuf::from);
         let from_source = stage.is_none() && core.is_none();
-        let unavailable =
-            |why| exact_toolchain_api::Refusal::new("setup.missing-android-prerequisite", why);
+        let unavailable = |why| Refusal::new("setup.missing-android-prerequisite", why);
         exact_android_tool::hybrid_preflight(from_source, app).map_err(unavailable)?;
         if let Some(dir) = stage {
             exact_android_tool::check_stage(dir).map_err(unavailable)?;
@@ -152,7 +157,15 @@ fn plan_host(
     Ok(mode)
 }
 
-fn host_unavailable(refusal: exact_toolchain_api::Refusal) -> Outcome {
+/// Windows can plan an iOS development build. It never starts one.
+fn block_ios(plan: &mut Outcome) {
+    plan.result["state"] = json!("blocked");
+    plan.result["blockers"] = json!([WINDOWS_IOS]);
+    let text = format!("\nBuild blocked. {WINDOWS_IOS}");
+    plan.text.push_str(&text);
+}
+
+fn host_unavailable(refusal: Refusal) -> Outcome {
     Outcome::refused(vec![Diagnostic::new(
         ids::BUILD_HOST_UNAVAILABLE,
         refusal.reason,
@@ -175,6 +188,7 @@ pub fn setup(request: &Request) -> Outcome {
         ("ios", ReleasePlatform::Ios),
         ("macos", ReleasePlatform::Macos),
         ("linux", ReleasePlatform::Linux),
+        ("windows", ReleasePlatform::Windows),
         ("android", ReleasePlatform::Android),
     ] {
         let readiness = plan_host(platform, None, None)
@@ -186,14 +200,15 @@ pub fn setup(request: &Request) -> Outcome {
                         super::linux::probe(kind)?;
                     }
                 }
+                if platform == ReleasePlatform::Windows {
+                    super::windows::setup()?;
+                }
                 Ok(mode)
             });
         let row = match readiness {
             Ok(mode) => {
                 let mode = json!(mode);
-                let tag = mode
-                    .as_str()
-                    .expect("host build modes serialize as strings");
+                let tag = mode.as_str().expect("string build mode");
                 lines.push(format!("  {name} ready ({tag})"));
                 json!({ "ready": true, "mode": mode, "remedy": null })
             }
@@ -346,6 +361,12 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
     };
     let unsigned = request.flag("unsigned");
     let device_signing = request.string("sign-identity").is_some();
+    if cfg!(windows) && !planning && (device_signing || (sdk == SdkTarget::Device && !unsigned)) {
+        let missing = Diagnostic::new(ids::BUILD_SIGNING_UNAVAILABLE, WINDOWS_IOS)
+            .lost("No iOS app bundle was produced.");
+        let fix = Fix::command("Inspect the iOS plan", Applicability::None, plan);
+        return Outcome::refused(vec![missing.fix(fix)]);
+    }
     if device_signing && !cfg!(target_os = "macos") {
         return Outcome::refused(vec![signing_unavailable(current_target().tag())]);
     }
@@ -353,6 +374,9 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
         return Outcome::refused(vec![signing_refusal(
             "Use --sign-identity and --provisioning-profile for local development on macOS or pass --unsigned and sign externally.".into(),
         )]);
+    }
+    if cfg!(windows) && !planning {
+        return host_unavailable(Refusal::new("setup.remote-ios-required", WINDOWS_IOS));
     }
     let allow_unpinned = request.flag("allow-unpinned-host-pack");
     let host_target = current_target();
@@ -401,30 +425,19 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
         );
     let archive = sdk == SdkTarget::Device && profile == DistributionProfile::AppDrop;
     if planning {
-        let flavor = classification.flavor;
+        let flavor = classification.flavor.as_str();
+        let sdk = sdk.as_str();
+        let prefix = format!("build ios --plan ({flavor}, {sdk})");
+        let host = classification.host.as_ref();
         let mut summary = if module_link {
             format!(
-                "build ios --plan ({}): link the app with the installed module SDK and Xcode",
-                sdk.as_str()
+                "build ios --plan ({sdk}): link the app with the installed module SDK and Xcode"
             )
-        } else if let Some(host) = classification
-            .host
-            .as_ref()
-            .filter(|_| classification.stampable)
-        {
-            format!(
-                "build ios --plan ({}, {}): stampable onto {}",
-                flavor.as_str(),
-                sdk.as_str(),
-                host.host_id
-            )
+        } else if let Some(host) = host.filter(|_| classification.stampable) {
+            format!("{prefix}: stampable onto {}", host.host_id)
         } else {
-            format!(
-                "build ios --plan ({}, {}): native binary required ({} blocker(s))",
-                flavor.as_str(),
-                sdk.as_str(),
-                classification.native_reasons.len()
-            )
+            let count = classification.native_reasons.len();
+            format!("{prefix}: native binary required ({count} blocker(s))")
         };
         for reason in &classification.native_reasons {
             if (reason.kind == "svg_bake_refused"
@@ -438,12 +451,12 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
                 summary.push_str(&reason.detail);
             }
         }
-        return Outcome::new(
+        let mut outcome = Outcome::new(
             json!({
                 "target": "ios",
                 "release": release,
-                "flavor": flavor.as_str(),
-                "sdk": sdk.as_str(),
+                "flavor": flavor,
+                "sdk": sdk,
                 "profile": profile.as_str(),
                 "build_mode": classification.build_mode,
                 "permits_native_code_ota": profile.permits_native_code_ota(),
@@ -460,6 +473,10 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
             }),
             summary,
         );
+        if cfg!(windows) && !release {
+            block_ios(&mut outcome);
+        }
+        return outcome;
     }
 
     if !classification.stampable && !module_link {
@@ -548,6 +565,7 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
     };
 
     let signed = stamped.product.signed;
+    let product = stamped.product.ipa.as_ref().unwrap_or(&stamped.bundle_path);
     Outcome::new(
         json!({
             "target": "ios",
@@ -582,17 +600,12 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
             sdk.as_str(),
             if signed { "signed" } else { "unsigned" },
             if module_link { "linked" } else { "stamped" },
-            stamped
-                .product
-                .ipa
-                .as_ref()
-                .unwrap_or(&stamped.bundle_path)
-                .display()
+            product.display()
         ),
     )
 }
 
-fn profile_refusal(raw: &str, refusal: exact_toolchain_api::Refusal) -> Outcome {
+fn profile_refusal(raw: &str, refusal: Refusal) -> Outcome {
     let finding = Diagnostic::new(ids::CLI_ARGUMENT_MALFORMED, refusal.reason).actual(raw);
     Outcome::refused(vec![finding])
 }
@@ -620,7 +633,12 @@ fn build_target(request: &Request) -> Outcome {
     {
         return usage("--link-resources requires android --host-pack STAGE.");
     }
-    if contract::Manifest::declares_data_actor(&request.cwd) {
+    let ios_development = host_str == "ios" && !request.flag("release");
+    if contract::Manifest::needs_standalone_build(&request.cwd, ios_development) {
+        let direct = request.string("profile").unwrap_or("direct") == "direct";
+        if cfg!(windows) && ios_development && direct && !request.flag("plan") {
+            return host_unavailable(Refusal::new("setup.remote-ios-required", WINDOWS_IOS));
+        }
         let mut target = request.clone();
         target.host = Some(host_str);
         let checked = super::check::check_source(&target, "app.contract", false, None);
@@ -632,6 +650,9 @@ fn build_target(request: &Request) -> Outcome {
         if host_str == "ios" {
             let mut result = exact_apple_tool::build::actor::link(request)
                 .unwrap_or_else(exact_apple_tool::Failure::outcome);
+            if cfg!(windows) && result.result["state"] == "prepared" {
+                block_ios(&mut result);
+            }
             result.findings.extend(checked.findings);
             return result;
         }
@@ -695,25 +716,10 @@ fn build_target(request: &Request) -> Outcome {
         if request.flag("unsigned") || request.flag("allow-unpinned-host-pack") {
             return usage("Omit --unsigned and --allow-unpinned-host-pack for Windows.");
         }
-        let missing = "This toolchain has no Windows packager. For a plain preview on Windows, \
-            run `contract build app.contract --target windows -o app.plan` and then \
-            `exact-windows app.plan`. For apps with native integrations or TypeScript, \
-            see host/windows/README.md.";
-        if !request.flag("plan") {
-            let finding = Diagnostic::new(ids::BUILD_PRODUCER_UNAVAILABLE, missing);
-            return package_refusal(host_str, profile, release, finding);
-        }
-        let mut blockers = vec![missing.to_owned()];
-        let mode = plan_host(platform, None, None).map_err(|e| blockers.push(e.reason));
-        return Outcome::new(
-            json!({
-                "target":host_str, "profile":profile.as_str(), "release":release,
-                "permits_native_code_ota":profile.permits_native_code_ota(),
-                "build_mode":mode.ok(), "privacy_manifest":null, "symbol_archive":null,
-                "state":"blocked", "blockers":blockers, "distributable":false,
-            }),
-            format!("build windows --plan blocked. {}", blockers.join(" ")),
-        );
+        return match windows::source_hello(request) {
+            true => windows::build(request, profile),
+            false => super::windows::build(request),
+        };
     }
     build_mobile(request, platform, profile, release)
 }
@@ -847,9 +853,9 @@ fn build_mobile(
     let resolve = if plan { !cfg!(windows) } else { mode.is_ok() };
     if !local_apk {
         let missing = match (platform, profile) {
-            (ReleasePlatform::Ios, DistributionProfile::AppStore) => "Supply a prepared device archive with --store-input and its approved digest with --expect.",
+            (ReleasePlatform::Ios, DistributionProfile::AppStore) => "Supply a prepared device archive from a Mac with --store-input and its approved digest with --expect.",
             (ReleasePlatform::Ios, DistributionProfile::AppDrop) => "An iOS release requires a per-app catalogue link. Check preview support with exact build ios --profile app-drop --plan --json. If a native binary is required, follow the ios-payload and appdrop steps in toolchain/guides/store.md on a Mac.",
-            (ReleasePlatform::Ios, _) => "Building an iOS release from source for this profile requires a per-app catalogue link.",
+            (ReleasePlatform::Ios, _) => "Building an iOS release from source for this profile requires a per-app catalogue link on macOS with Xcode.",
             (_, DistributionProfile::Play) => "Supply a Play module with --store-input and --expect.",
             _ => "The Android APK packager is unavailable.",
         };

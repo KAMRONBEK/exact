@@ -8,6 +8,16 @@ pub fn catalogue_archive(simulator: bool, directory: &str, piece: &str) -> Resul
         .join(format!("libexact_apple_{piece}.a")))
 }
 
+pub(super) fn cargo_home(
+    workspace: &Path,
+    env: &BTreeMap<std::ffi::OsString, std::ffi::OsString>,
+) -> Option<PathBuf> {
+    let home = |key: &str| env.get(std::ffi::OsStr::new(key)).map(PathBuf::from);
+    home("CARGO_HOME")
+        .or_else(|| home("HOME").map(|p| p.join(".cargo")))
+        .map(|path| workspace.join(path))
+}
+
 /// Preserve readable locations without embedding checkout or generated-directory names.
 pub(super) fn source_paths(args: &mut Vec<String>, out: &Path, sdk: &str) {
     for (from, to) in [

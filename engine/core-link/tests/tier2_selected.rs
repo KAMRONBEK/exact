@@ -1,6 +1,54 @@
 //! Per-plan Tier-2 driver selection and shared Tier-2 promotion checks (`LLP 1236.000` D1).
 
 #[test]
+fn android_selects_layout_pan_only_for_a_plan_with_a_listener() {
+    use std::io::Write;
+    struct PlanFile(std::path::PathBuf);
+    impl Drop for PlanFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let name = format!("android-pan-{}-{stamp}.plan", std::process::id());
+    for (body, expected) in [
+        ("text \"Hello\"", "0"),
+        ("view touch-action=\"pan-y\"", "0"),
+        ("view pan=moveBy", "1"),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state x = 0
+  action moveBy(dx: number, dy: number):
+    x = x + dx
+  view:
+    {body}
+"#
+        ))
+        .unwrap();
+        let path = std::env::temp_dir().join(&name);
+        let mut file = std::fs::File::create_new(&path).unwrap();
+        let scratch = PlanFile(path);
+        file.write_all(&plan.encode()).unwrap();
+        drop(file);
+        let run = std::process::Command::new(env!("CARGO_BIN_EXE_exact-core-link"))
+            .arg("--has-pan")
+            .arg(&scratch.0)
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{run:?}");
+        assert_eq!(
+            String::from_utf8(run.stdout).unwrap().trim(),
+            expected,
+            "{body}"
+        );
+    }
+}
+
+#[test]
 fn rotation_keeps_its_presenter_across_tiers_and_development_builds() {
     use exact_core_link as link;
     use exact_core_plan::AdmissionHost;
@@ -1357,7 +1405,7 @@ component App:
                 host,
                 Some(true),
                 false,
-                &mut Vec::new(),
+                &mut exact_core_link::ProductGaps::default(),
             )
             .unwrap();
             let padding = format!(
@@ -1366,5 +1414,34 @@ component App:
             assert!(code.contains(&padding), "{choice} missing {padding}");
         }
         exact_core_link::emit(&plan).unwrap();
+    }
+}
+
+#[test]
+fn android_selects_status_icons_and_shadows_independently() {
+    let path = std::env::temp_dir().join(format!("exact-paint-{}.plan", std::process::id()));
+    for (style, flags) in [
+        ("", "0 0"),
+        (r#"status-bar-style=(on ? "auto" : "light-content")"#, "1 0"),
+        (r#"box-shadow=(on ? "none" : "0 2px 4px red")"#, "0 1"),
+        (
+            r#"status-bar-style="dark-content" box-shadow="0 0 4px red""#,
+            "1 1",
+        ),
+    ] {
+        let source = format!("component App:\n  state on = true\n  view:\n    main {style}\n");
+        std::fs::write(&path, contract::compile(&source).unwrap().encode()).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_exact-core-link"))
+            .args(["--has-status-bar-style", "--has-box-shadows"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap().trim(),
+            flags,
+            "{style}"
+        );
     }
 }

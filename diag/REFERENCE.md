@@ -1543,6 +1543,13 @@ The engine answers each input, delivery and question with a verdict, and
 refuses a URL no route matches. Anything but acceptance is reported with the
 engine's verdict and its fix; a refused input commits nothing.
 
+Plain `exact test` also reports this id when a test can run without a host
+but `app.contract` or a file it imports does not compile. One finding gives
+the compiler's code, message and source range, and the tests it blocks are
+unknown, not failed. In an app with an origin collection, an error found
+after type checking instead fails each of those tests with `verify.false`.
+Run `exact check`, fix the error and run the tests again.
+
 Failing input:
   --- app.contract
   // A list over one declared source, for the session's diagnostic fixtures.
@@ -2090,7 +2097,7 @@ Release iOS builds require per-app catalogue linking. finding, error; emitted by
 Prebuilt iOS development hosts (`ios-dev-host`, `ios-sim-host`) serve
 development-flavor builds only. Every `--release` build across all five
 distribution profiles uses per-app dead-stripped catalogue linking on macOS
-with Xcode or a configured remote iOS host.
+with Xcode. On Windows, EXACT_REMOTE_IOS_HOST affects planning only.
 
 Failing input:
   --- app.contract
@@ -2103,7 +2110,7 @@ Failing input:
 
 Its record:
   error[build.release-requires-catalogue-link] finding: Release iOS builds require per-app catalogue linking
-    Building an iOS release from source for this profile requires a per-app catalogue link.
+    Building an iOS release from source for this profile requires a per-app catalogue link on macOS with Xcode.
     lost      No package or symbol archive was produced.
     fix       Inspect the build plan: exact build ios --plan --json --release --profile direct [a step to complete]
     doc       diag/REFERENCE.md#build.release-requires-catalogue-link
@@ -2141,8 +2148,9 @@ It has no machine-applicable fix: its fixes are steps to complete.
 Code signing is unavailable on this host. environment, error; emitted by cli.
 
 ```text
-For iOS devices, pass `--unsigned` and sign a copy externally with a
-provisioning profile and the inputs in `product.json`.
+For iOS devices, pass `--unsigned` on macOS or Linux and sign a copy
+externally with a provisioning profile and the inputs in `product.json`.
+Windows builds no iOS bundle. Use a Mac with Xcode.
 For Simulator, macOS uses `/usr/bin/codesign`. On Linux set
 `EXACT_IOS_SIGNER` to the path of `rcodesign` or install it on `PATH`.
 

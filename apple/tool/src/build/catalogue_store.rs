@@ -2,7 +2,7 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::{
     fs::{File, OpenOptions},
-    io::{self, Read},
+    io,
     sync::Once,
 };
 
@@ -247,14 +247,9 @@ fn check(entry: &Path) -> io::Result<Option<String>> {
 }
 
 fn digest(path: &Path) -> io::Result<String> {
-    let mut file = File::open(path)?;
     let mut hash = Sha256::new();
-    let mut buffer = [0; 128 * 1024];
-    loop {
-        let size = file.read(&mut buffer)?;
-        return_if!(size == 0 => Ok(format!("{:x}", hash.finalize())));
-        hash.update(&buffer[..size]);
-    }
+    io::copy(&mut File::open(path)?, &mut hash)?;
+    Ok(format!("{:x}", hash.finalize()))
 }
 
 pub(super) fn build_lock(root: &Path, key: &str) -> PathBuf {

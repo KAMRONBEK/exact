@@ -262,17 +262,17 @@ mod dialog_tests {
     #[test]
     fn sheet_footer_follows_the_canvas_and_releases_its_height_on_close() {
         let bytes = compile_plan(
-            r#"component App:
+            r##"component App:
   view:
     column(height="100%", testId="page"):
       button("Open", commandfor="sheet", command="show-modal", testId="open")
-      dialog(id="sheet", width="100%", height="100%", navigationDetent="95%", navigationGrabber="hidden"):
+      dialog(id="sheet", background-color="#203040", width="100%", height="100%", navigationDetent="95%", navigationGrabber="hidden"):
         column(height="100%", width="100%"):
           text("Fixed header", padding=16)
           scroll(flex=1, min-height=0, overflow-y="auto", testId="list"):
             column(height=1400)
           button("Close footer", commandfor="sheet", command="close", height=60, testId="close")
-"#,
+"##,
         );
         let mut session = Session::boot(
             &bytes,
@@ -297,6 +297,7 @@ mod dialog_tests {
             pump_all(&mut session, &mut scene);
             let [_, top, _, h] = scene.nodes[&close].frame;
             let [_, y, _, visible] = scene.nodes[&list].frame;
+            assert_eq!(scene.nodes[&sheet].background, 0xff203040);
             assert_eq!(top + h, height);
             assert_eq!(h, 60.);
             assert_eq!(y + visible, top);
@@ -1368,7 +1369,27 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
     assert!(build_sh.contains("--cfg exact_popovers"));
     assert!(build_sh.contains("--cfg exact_dialogs"));
     assert!(build_sh.contains("Java_exact_android_DialogNative_*;"));
-    assert!(build_sh.contains("jni-dialogs.map"));
+    #[cfg(not(unix))]
+    assert!(build_sh.contains("$has_dialogs:dialogs"));
+    #[cfg(unix)]
+    {
+        let start = build_sh.find("jni_map_file=").unwrap();
+        let (select, _) = build_sh[start..].split_once("\n{\n").unwrap();
+        for (dialogs, name) in [("0", "jni.map"), ("1", "jni-dialogs.map")] {
+            let result = std::process::Command::new("/bin/sh")
+                .args(["-ec", &format!("{select}\necho \"$jni_map_file\"")])
+                .env_clear()
+                .env("storage", "maps")
+                .env("has_dialogs", dialogs)
+                .output()
+                .unwrap();
+            assert!(result.status.success());
+            assert_eq!(
+                String::from_utf8(result.stdout).unwrap(),
+                format!("maps/{name}\n")
+            );
+        }
+    }
     assert!(build_sh.contains("ExactDialogHostStub.kt"));
     assert!(build_sh.contains("dialogs/ExactDialogHost.kt"));
     assert!(build_sh.contains("dialogs/SheetDetentState.kt"));
@@ -1379,8 +1400,32 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
     assert!(real.contains("builder.setPositiveButton(act.title, null)"));
     assert!(real.contains("builder.setNeutralButton(act.title, null)"));
     assert!(real.contains("btn.setOnClickListener {"));
-    // 2. Prompt AlertDialogs host only prompt fields via syncPromptDialogFields (no duplicate alert canvas).
-    assert!(real.contains("syncPromptDialogFields"));
+    // Android decides whether the alert can use the IME when it installs its content.
+    let body = |name: &str| {
+        let after = real.split_once(name).unwrap().1;
+        after.split_once("\n    }\n").unwrap().0
+    };
+    let alert = body("private fun presentAlert(");
+    let (before_show, after_show) = alert.split_once("dialog.show()").unwrap();
+    assert!(before_show.contains("syncPromptDialogFields("));
+    assert!(before_show
+        .contains("chooseAlertAction(record, record.spec.actions.firstOrNull { it.style == 0 })"));
+    // The buttons do not exist until the content is installed.
+    assert!(!before_show.contains("bindAlertButtons("));
+    assert!(after_show.contains("bindAlertButtons("));
+    // A press blurs the editor before the engine runs the action.
+    let listener = body("btn.setOnClickListener {");
+    assert!(listener.trim_start().starts_with("chooseAlertAction("));
+    let choose = body("private fun chooseAlertAction(");
+    let (before_action, _) = choose.split_once("activateDialogAction(").unwrap();
+    let (before_blur, before_action) = before_action.split_once("clearFocus()").unwrap();
+    assert!(before_action.contains("flushChangeDraft("));
+    assert!(!before_blur.contains("act.enabled") && !before_action.contains("act.enabled"));
+    let submit = field_kt.split_once("setOnEditorActionListener").unwrap().1;
+    assert!(submit.contains("prompt()"));
+    assert!(submit.contains("(prompt == null && !binding.acceptsSubmit)"));
+    // A draft a service set before focus is still a draft after it.
+    assert!(field_kt.contains("if (!binding.changeDraftDirty) binding.changeDraftOriginal ="));
     assert!(field_kt.contains("fun syncPromptDialogFields("));
     // 3. Disabled destructive buttons use ColorStateList + alpha dimming.
     assert!(real.contains("destructiveButtonColorStateList()"));
@@ -1404,6 +1449,9 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
         rec_pos < insets_pos,
         "presentSheet must initialize record before setOnApplyWindowInsetsListener"
     );
+    let (_, modal) = sheet_fn.split_once("return@let").unwrap();
+    assert!(modal.contains("configureSheet(Build.VERSION.SDK_INT)"));
+    assert!(modal.contains("applyEdgeToEdge(Color.TRANSPARENT)"));
     assert!(scene_kt.contains("FLAG_DIALOG_ROOT"));
     assert!(scene_kt.contains("gesturesVersion"));
     assert!(canvas_kt.contains("renderRootOverride"));

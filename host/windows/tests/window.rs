@@ -5,8 +5,13 @@ mod close;
 #[cfg(feature = "sheet")]
 #[path = "window/fields.rs"]
 mod fields;
+#[cfg(feature = "global-shortcuts")]
+#[path = "window/hotkey.rs"]
+mod hotkey;
 #[path = "window/slider.rs"]
 mod slider;
+#[path = "window/spare.rs"]
+mod spare;
 
 fn boot() -> Display {
     let plan = contract::compile(include_str!("tally.contract")).unwrap();
@@ -273,7 +278,7 @@ component App:
 "#,
     )
     .unwrap();
-    refused(plan, "text services");
+    refused(plan, "no text field");
 }
 
 fn refused(plan: exact_plan::Plan, reason: &str) {
@@ -391,7 +396,7 @@ component App:
             "component App:\n  view:\n    image \"cover.png\" aria-label=\"Cover\"\n",
         )
         .unwrap(),
-        "Image",
+        "picture",
     );
 }
 
@@ -720,47 +725,6 @@ fn seeded_dark_quads_remain_dark_on_resize_and_expose() {
     assert_eq!(paints, 3);
 }
 
-#[test]
-fn seeded_dirty_spare_and_failed_resize_preserve_the_displayed_frame() {
-    use exact_windows::dispatch_reusing;
-    let mut host = boot().host;
-    let mut spare = vec![0x1234_5678; 320 * 240];
-    let initial = spare.as_ptr();
-    dispatch_reusing(&mut host, Expose, &mut spare, Ok).unwrap();
-    let first = host.presented().unwrap();
-    assert_eq!(first.frame.pixels.as_ptr(), initial);
-    assert_eq!(first.frame, host.stage().frame);
-    assert!(spare.is_empty());
-
-    dispatch_reusing(&mut host, Size(384, 258), &mut spare, Ok).unwrap();
-    assert_eq!(spare.as_ptr(), initial);
-    spare.fill(0x1234_5678);
-    dispatch_reusing(&mut host, Size(279, 233), &mut spare, Ok).unwrap();
-    let shown = host.presented().unwrap().clone();
-    assert_eq!(host.presented().unwrap().frame.pixels.as_ptr(), initial);
-    assert_eq!(shown.frame, host.stage().frame);
-    assert_eq!(shown.controls, host.stage().controls);
-    let failed = dispatch_reusing(&mut host, Size(501, 320), &mut spare, |_| {
-        Err("lost surface".into())
-    });
-    assert_eq!(failed.unwrap_err(), "lost surface");
-    assert!(host.stale());
-    assert_eq!(host.presented().unwrap().frame, shown.frame);
-    assert_eq!(host.presented().unwrap().controls, shown.controls);
-    dispatch_reusing(&mut host, Tick, &mut spare, Ok).unwrap();
-    assert_eq!(host.presented().unwrap().frame, host.stage().frame);
-}
-
-#[test]
-fn seeded_large_spare_is_released_when_the_window_shrinks() {
-    use exact_windows::dispatch_reusing;
-    let mut host = boot().host;
-    let mut spare = Vec::new();
-    dispatch_reusing(&mut host, Size(2048, 1025), &mut spare, Ok).unwrap();
-    dispatch_reusing(&mut host, Size(320, 240), &mut spare, Ok).unwrap();
-    assert_eq!(spare.capacity(), 0);
-}
-
 #[cfg(feature = "script")]
 #[test]
 fn seeded_script_checks_exports_and_wakes_a_display_for_typed_results() {
@@ -976,22 +940,23 @@ fn seeded_export_expires_and_writes_one_new_file_verbatim() {
 #[cfg(feature = "copy-text")]
 #[test]
 fn seeded_delayed_copy_dies_on_focus_loss_and_never_replaces_an_earlier_write() {
+    let copy = |text: &str| copies::Output::Copy(text.into());
     let mut copies = copies::Pending::default();
     let first = copies.interval();
-    assert!(!copies.queue(None, "no press", || true));
-    assert!(!copies.queue(Some(first), "no wake", || false));
-    assert!(copies.queue(Some(first), "early", || true));
+    assert!(!copies.queue(None, copy("no press"), || true));
+    assert!(!copies.queue(Some(first), copy("no wake"), || false));
+    assert!(copies.queue(Some(first), copy("early"), || true));
     copies.cancel();
-    assert!(!copies.queue(Some(first), "late", || true));
+    assert!(!copies.queue(Some(first), copy("late"), || true));
     assert!(copies.take().is_none());
     let next = Some(copies.interval());
-    assert!(!copies.queue(next, &"a".repeat(65537), || true));
+    assert!(!copies.queue(next, copy(&"a".repeat(65537)), || true));
     for i in 0..16 {
-        assert!(copies.queue(next, &i.to_string(), || true));
+        assert!(copies.queue(next, copy(&i.to_string()), || true));
     }
-    assert!(!copies.queue(next, "overflow", || true));
+    assert!(!copies.queue(next, copy("overflow"), || true));
     for i in 0..16 {
-        assert_eq!(copies.take(), Some(i.to_string()));
+        assert!(matches!(copies.take(), Some(copies::Output::Copy(t)) if t == i.to_string()));
     }
     assert!(copies.take().is_none());
 }
@@ -1177,7 +1142,7 @@ mod entry {
     }
 
     #[test]
-    fn seeded_persistent_input_rejects_other_writers_and_unstable_mounts() {
+    fn seeded_input_rejects_other_writers_and_invalid_limits() {
         let input = SOURCE.lines().find(|s| s.contains("input value")).unwrap();
         for invalid in [
             SOURCE.replace("input value", "textarea value").replace(
@@ -1196,10 +1161,9 @@ mod entry {
                 )
                 .replace("query = value", "query = value\n    row = 0"),
             SOURCE.replace("maxlength=80", "maxlength=4097"),
-            SOURCE.replace("maxlength=80", ""),
+            SOURCE.replace("maxlength=80", "maxlength=0"),
             SOURCE.replace("input=update", "readonly=true"),
             SOURCE.replace(input, &format!("{input}\n{input}")),
-            SOURCE.replace(input, &format!("      if query == \"\":\n  {input}")),
             SOURCE
                 .replace("  view:", "  action reset:\n    query = \"\"\n  view:")
                 .replace(

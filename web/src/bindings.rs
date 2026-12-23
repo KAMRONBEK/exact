@@ -1,12 +1,12 @@
 //! Build-time input sets bound the walk before it enters a retained subtree.
-use crate::control_emission::pick;
+use crate::control_emission::{choose, optional, pick};
 use crate::events::Template;
 use crate::{expr::Scope, plan::Plan};
 use exact_plan::{ArmsId, BindingsId, Code, NodesId, Opcode};
 use std::collections::{BTreeMap, BTreeSet};
 #[path = "binding-constants.rs"]
 mod constants;
-pub(crate) use constants::ConstantScope;
+pub(crate) use constants::{evaluate, ConstantScope};
 #[path = "binding-members.rs"]
 mod members;
 #[path = "binding-stops.rs"]
@@ -94,7 +94,7 @@ pub(crate) fn dead_length_arms<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<ArmsId> {
             .any(|b| live_length(plan, &b) || length(&b) && fixed_value(plan, b.expr).is_some())
         {
             let constants = Plan::new(plan);
-            let scope = Scope::guards();
+            let scope = Scope::proof_scan();
             for region in &plan.regions {
                 let selected = match (
                     region.kind,
@@ -144,6 +144,23 @@ pub(crate) fn selection(plan: &Plan) -> (bool, bool) {
     selection_by(plan, graph_controls)
 }
 
+/// Record on the app whether it caches derives and whether it needs a binding graph.
+pub(crate) fn select_graph(app: &Plan) {
+    let (derives, mut graph) = selection(app);
+    graph |= crate::resource::sources::platforms(app) || crate::mode::retained(app);
+    app.facts.derive_cache.set(derives);
+    app.facts.binding_graph.set(graph);
+}
+
+/// Give a selected view its app's decisions. The pages and templates of a split run in one
+/// session, so they must agree.
+pub(crate) fn share_graph(app: &Plan, view: &Plan) {
+    view.facts.derive_cache.set(app.facts.derive_cache.get());
+    view.facts.binding_graph.set(app.facts.binding_graph.get());
+    let _ = view.facts.own_instances.set(needs_instances(view));
+    let _ = view.facts.binding_instances.set(instances(app));
+}
+
 /// The controls that select the graph: one only the row patcher writes, or any control that
 /// writes on a page where a component's local state can unmount (a slot an arm owns). The graph
 /// keeps that state in its instance and retires it with the arm (`scoped`).
@@ -177,7 +194,7 @@ pub(crate) fn selection_by(plan: &Plan, controls: fn(&Plan) -> bool) -> (bool, b
     (derive, derive || retained_each(plan) || controls(plan))
 }
 
-fn retained_each(plan: &Plan) -> bool {
+pub(crate) fn retained_each(plan: &Plan) -> bool {
     plan.regions.iter().any(|r| {
         r.kind == exact_plan::RegionKind::Each && crate::regions::included(plan, r.parent, r.arm)
     })
@@ -186,13 +203,22 @@ pub(crate) fn scoped(plan: &Plan) -> bool {
     plan.facts.cold_region.is_none()
         && !crate::binding_elide::passive_lists(plan)
         && plan.facts.binding_graph.get()
-        && *plan.facts.binding_instances.get_or_init(|| {
-            plan.slots.iter().any(|s| s.owner.is_some())
-                || retained_each(plan)
-                || plan.facts.tx_split && crate::list_window::enabled(plan)
-                || crate::leaf_updates::flat_controls(plan)
-                    && !crate::leaf_updates::slots(plan).is_empty()
-        })
+        && instances(plan)
+}
+fn instances(plan: &Plan) -> bool {
+    *plan
+        .facts
+        .binding_instances
+        .get_or_init(|| needs_instances(plan))
+}
+fn needs_instances(plan: &Plan) -> bool {
+    app_needs_instances(plan) || retained_each(plan)
+}
+/// Whether every view keeps binding scopes, whatever it shows.
+pub(crate) fn app_needs_instances(plan: &Plan) -> bool {
+    plan.slots.iter().any(|s| s.owner.is_some())
+        || plan.facts.tx_split && crate::list_window::enabled(plan)
+        || crate::leaf_updates::flat_controls(plan) && !crate::leaf_updates::slots(plan).is_empty()
 }
 pub(crate) const EQUALITY: &str = include_str!("cache-equal.js");
 pub(crate) const RUNTIME: &str = include_str!("bindings.js");
@@ -200,56 +226,13 @@ pub(crate) const RUNTIME: &str = include_str!("bindings.js");
 // Evaluate a binding proved independent of page inputs. Some plans keep derives
 // in settled slots, so their pure bodies are pulled from the same VM on demand.
 pub(crate) fn constant_value(plan: &Plan, code: Code) -> Option<exact_plan::Value> {
-    use exact_core_eval::{lower, run, Scope, Step, Trap};
-    use exact_plan::SlotsId;
-
-    struct Derives<'a> {
-        plan: &'a Plan<'a>,
-        depth: usize,
-        values: BTreeMap<u32, exact_plan::Value>,
-    }
-    impl Scope for Derives<'_> {
-        fn slot(&mut self, _: SlotsId, pc: usize) -> Result<exact_plan::Value, Trap> {
-            Err(Trap::Malformed { pc })
-        }
-
-        fn derive(&mut self, index: u32, pc: usize) -> Result<exact_plan::Value, Trap> {
-            if let Some(value) = self.values.get(&index).cloned() {
-                return Ok(value);
-            }
-            if self.depth >= 64 {
-                return Err(Trap::CallDepth { pc });
-            }
-            let body = self
-                .plan
-                .derives
-                .get(index as usize)
-                .ok_or(Trap::Malformed { pc })?
-                .body;
-            let steps = lower(self.plan.code(body)).map_err(|_| Trap::Malformed { pc })?;
-            self.depth += 1;
-            let result = run(&steps, self.plan, self);
-            self.depth -= 1;
-            let value = result?;
-            self.values.insert(index, value.clone());
-            Ok(value)
-        }
-
-        fn executable(&self, _: u32) -> Option<std::rc::Rc<[Step]>> {
-            None
-        }
-
-        fn cut(&self, _: Option<u32>) -> Option<u16> {
-            Some(0)
-        }
-    }
-    let steps = lower(plan.code(code)).ok()?;
-    let mut scope = Derives {
-        plan,
-        depth: 0,
-        values: BTreeMap::new(),
+    let steps = exact_core_eval::lower(plan.code(code)).ok()?;
+    let mut scope = ConstantScope {
+        plan: Some(plan),
+        lazy_derives: Some((0, BTreeMap::new())),
+        ..Default::default()
     };
-    run(&steps, plan, &mut scope).ok()
+    exact_core_eval::run(&steps, plan, &mut scope).ok()
 }
 
 pub(crate) fn data_attr_step(plan: &Plan) -> &'static str {
@@ -450,9 +433,7 @@ fn version_inputs(
                     continue;
                 }
                 Opcode::LoadSlot
-                    if kind == Version::Full
-                        && crate::leaf_updates::enabled(plan)
-                        && crate::leaf_updates::slots(plan).contains(&id) =>
+                    if kind == Version::Full && crate::leaf_updates::left_to_leaves(plan, id) =>
                 {
                     continue;
                 }
@@ -475,7 +456,13 @@ fn version_inputs(
         }
     }
     if !scope.flat && kind != Version::Resource {
-        values.extend(scope.values(plan));
+        // A row is kept until an input changes, and a shared component reads its caller
+        // only through its parameters.
+        values.extend(if scope.component_def.is_some() {
+            crate::shapes::environment(plan, scope)
+        } else {
+            scope.values(plan)
+        });
     }
     let mut values: Vec<_> = values.into_iter().collect();
     let router = router.then(|| {
@@ -590,6 +577,7 @@ fn codes_where(
         }
     }
     for (use_idx, u) in plan.uses_at(parent, arm) {
+        navigation |= crate::routes::split::visit_depth(plan, u).is_some();
         for arg_id in u.args.iter() {
             all.push(plan.arg(arg_id).expr);
         }
@@ -631,6 +619,57 @@ pub(crate) fn keep(
     }
 }
 
+/// A leaf updates without its row, so the row leaves its slot out. Put back the slots that
+/// components in the row take as arguments, because they read them when the row is drawn.
+fn argument_inputs(plan: &Plan, id: usize, deps: &mut Vec<String>) {
+    if !crate::leaf_updates::enabled(plan) {
+        return;
+    }
+    let id = NodesId(id as u32);
+    let mut arguments = vec![];
+    let entered = &mut BTreeSet::new();
+    shown_arguments(plan, Some(id), plan.node(id).arm, entered, &mut arguments);
+    for slot in crate::leaf_updates::indices(plan, &arguments) {
+        let input = format!("s{slot}");
+        if !deps.contains(&input) {
+            deps.push(input);
+        }
+    }
+}
+
+/// The component arguments below a node or an arm. An arm that this view never shows has none.
+fn shown_arguments(
+    plan: &Plan,
+    parent: Option<NodesId>,
+    arm: Option<ArmsId>,
+    entered: &mut BTreeSet<u32>,
+    arguments: &mut Vec<Code>,
+) {
+    let dead = |arm| dead_length_arms(plan).contains(&arm);
+    if !crate::regions::included(plan, parent, arm) || arm.is_some_and(dead) {
+        return;
+    }
+    for (id, _) in plan.nodes_at(parent, arm) {
+        shown_arguments(plan, Some(NodesId(id as u32)), arm, entered, arguments);
+    }
+    for (_, region) in plan.regions_at(parent, arm) {
+        for arm in region.arms.iter() {
+            shown_arguments(plan, None, Some(arm), entered, arguments);
+        }
+    }
+    for (id, used) in plan.uses_at(parent, arm) {
+        arguments.extend(used.args.iter().map(|id| plan.arg(id).expr));
+        let frame = plan.use_frame(exact_plan::ComponentUsesId(id as u32));
+        if let Some(slot) = frame.and_then(|frame| frame.slot_arm) {
+            shown_arguments(plan, None, Some(slot), entered, arguments);
+        }
+        if entered.insert(used.def.0) {
+            let body = plan.component_def(used.def).arm;
+            shown_arguments(plan, None, Some(body), entered, arguments);
+        }
+    }
+}
+
 pub(crate) fn row_plan(
     plan: &Plan,
     id: usize,
@@ -654,6 +693,7 @@ pub(crate) fn row_plan(
     for slot in &fast {
         deps.push(format!("s{slot}"));
     }
+    argument_inputs(plan, id, &mut deps);
     if plan.router.is_some()
         && (navigation
             || crate::plan::first_prop(plan, &node, exact_kernel_style::PropId::NavigationKey)
@@ -752,6 +792,7 @@ pub(crate) fn hidden(
     let node = plan.node(NodesId(id as u32));
     let (codes, navigation) = codes(plan, Some(NodesId(id as u32)), node.arm);
     let mut deps = inputs(plan, codes, scope)?;
+    argument_inputs(plan, id, &mut deps);
     if plan.router.is_some() && navigation {
         deps.push("nav".into());
     }
@@ -801,11 +842,8 @@ pub(crate) fn hidden(
         deps.retain(|dep| !narrow.contains(dep));
         deps.extend(narrow.iter().cloned());
         let narrow = print(narrow);
-        let flag = if scope.flat && !crate::viewport_list::enabled(plan) {
-            "m ?"
-        } else {
-            "m?"
-        };
+        let spaced = scope.flat && !crate::viewport_list::enabled(plan);
+        let flag = choose(spaced, "m ?", "m?");
         (narrow != full).then(|| format!("{flag}{narrow}:{}", print(deps)))
     } else if partitioned {
         let depth = membership
@@ -1177,11 +1215,17 @@ const SCOPE_COMMIT_HOOKS: &[(&str, &str)] = &[
         "routeLocals=saved.instances;bindingVersions=saved.bindingVersions;",
     ),
 ];
+pub(crate) const FLAT_MEMBER_HOOKS: &[(&str, &str)] = &[
+    (
+        "scopeCovered(identity,old,version,members)",
+        "scopeCovered(identity,old,version,members,site,key)",
+    ),
+    ("members()", "members(site,key)"),
+];
+
 pub(crate) fn hooks(source: &str, rows: &[(&str, &str)]) -> Result<String, String> {
     let mut source = source.to_owned();
-    for (from, to) in rows {
-        source.patch(from, to)?;
-    }
+    source.patch_all(rows)?;
     Ok(source)
 }
 
@@ -1220,16 +1264,7 @@ fn membership_reader(source: &str, flat: bool, narrow: bool) -> Result<String, S
         ],
     )?;
     if flat {
-        hooks(
-            &source,
-            &[
-                (
-                    "scopeCovered(identity,old,version,members)",
-                    "scopeCovered(identity,old,version,members,site,key)",
-                ),
-                ("members()", "members(site,key)"),
-            ],
-        )
+        hooks(&source, FLAT_MEMBER_HOOKS)
     } else {
         Ok(source)
     }
@@ -1301,11 +1336,9 @@ fn scope_header(plan: &Plan, locals: bool) -> Result<String, String> {
     } else {
         (include_str!("scope-retire.js"), "key")
     };
-    let forget = if crate::viewport_list::enabled(plan) {
+    let forget = optional(crate::viewport_list::enabled(plan), || {
         format!("if({key}.startsWith('b|viewport-list:'))viewportForget({key}.slice(2));")
-    } else {
-        String::new()
-    };
+    });
     // Visiting each prepared scope includes keys created and dropped in the same turn.
     let walk = if plan.facts.cache_journal.get() && plan.facts.route_blur.get() {
         "for(const scope of cacheUndo?.via||[]){walk(old,scope);old=scope}walk(old,next);"

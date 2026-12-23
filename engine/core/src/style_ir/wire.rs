@@ -38,9 +38,7 @@ impl StyleValue {
 // SIR1, rule count, body length; each declaration has a u16 byte length.
 // All operands are packed little-endian values and are read without casts.
 fn take<'a>(input: &mut &'a [u8], len: usize) -> Result<&'a [u8], CoreFault> {
-    let (value, rest) = input.split_at_checked(len).ok_or(MalformedStyle)?;
-    *input = rest;
-    Ok(value)
+    input.split_off(..len).ok_or(MalformedStyle)
 }
 fn bytes<const N: usize>(input: &mut &[u8]) -> Result<[u8; N], CoreFault> {
     take(input, N)?.try_into().map_err(|_| MalformedStyle)

@@ -812,7 +812,18 @@ fn app_logic_imports_the_http_capability_and_nothing_else_virtual() {
     };
     let app = tempfile::tempdir().unwrap();
     let write = |import: &str| {
-        let source = format!("export const grants = \"net.fetch https://api.example.test\";\nimport {{ fetch }} from \"{import}\";\nexport function load(): string {{ return fetch(\"https://api.example.test/x\"); }}\n");
+        let source = format!(
+            r#"export const grants = "net.fetch https://api.example.test";
+import {{ fetch }} from "{import}";
+export function load(): string {{
+    const url = "https://api.example.test/x";
+    const body = new Uint8Array(4);
+    const r = fetch(url, {{ method: "PUT", headers: {{ "x-k": "v" }}, body }});
+    // @ts-expect-error A response can omit any header.
+    const missing: string = r.headers["x-missing"];
+    return fetch(url) + r.status + r.body.byteLength + (r.headers["content-type"] ?? "");
+}}"#,
+        );
         std::fs::write(app.path().join("app.ts"), source).unwrap();
     };
     let req = BuildRequest {
@@ -1127,7 +1138,8 @@ fn mounted_source_errors_name_the_authored_file() {
 fn driver_and_web_sources_resolve_workspace_packages() {
     use std::fs;
 
-    let Some(_) = resolve_tools_or_skip("driver_and_web_sources_resolve_workspace_packages") else {
+    let Some(tools) = resolve_tools_or_skip("driver_and_web_sources_resolve_workspace_packages")
+    else {
         return;
     };
     let tmp = tempfile::tempdir().unwrap();
@@ -1164,6 +1176,7 @@ export function countLetters(text: string) { return text.length + word.length + 
 
             let mut observed = std::collections::BTreeSet::new();
             let files = exact_js_ts_build::bundle_app_sources(
+                &tools,
                 &app,
                 "org.exact.fixture",
                 &Default::default(),
@@ -1196,7 +1209,8 @@ export function countLetters(text: string) { return text.length + word.length + 
                 dep_root: Some(workspace),
                 ..req
             };
-            let err = exact_js_ts_build::bundle_local_esm(&explicit, &[], None).unwrap_err();
+            let err =
+                exact_js_ts_build::bundle_local_esm(&tools, &explicit, &[], None).unwrap_err();
             assert_eq!(err.code(), "contract-ts-typecheck", "{err}");
             assert_eq!(err.location.unwrap().file, workspace.join(suffix));
         },

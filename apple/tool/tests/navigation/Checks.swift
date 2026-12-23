@@ -461,8 +461,8 @@ final class NavigationChecks {
       headingInset(h)
       return
     }
-    if argument("--nested-sheet") != nil {
-      nestedSheet(h)
+    if let mode = argument("--nested-sheet") {
+      mode == "picker" ? sheetPicker(h) : nestedSheet(h)
       return
     }
     if let sample = argument("--scroll-inset-limit") {

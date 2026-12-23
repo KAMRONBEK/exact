@@ -228,6 +228,32 @@ pub enum Event {
         y: f32,
         modifiers: u8,
     },
+    /// Reveal a mounted target in an authored test without activating it.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    Reveal {
+        node: Node,
+    },
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    Touch(Touch),
+}
+
+/// A single pointer edge addressed to the mount where the test started the drag.
+#[cfg(not(any(exact_core_no_std, exact_core_product)))]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Touch {
+    pub node: Node,
+    pub mount: u32,
+    pub phase: TouchPhase,
+    pub offset: [f64; 2],
+    pub client: [f64; 2],
+}
+
+#[cfg(not(any(exact_core_no_std, exact_core_product)))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TouchPhase {
+    Down,
+    Move,
+    Up,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -843,6 +869,22 @@ pub struct ClockStep {
 pub struct ShownIdentity {
     #[doc(hidden)]
     pub construction: Construction,
+}
+
+impl Event {
+    /// An editor value waiting for the engine, including a provisional IME edit.
+    pub fn text_edit_node(&self) -> Option<Node> {
+        match self {
+            Self::Text { node, .. } => Some(*node),
+            #[cfg(exact_native)]
+            Self::Native {
+                target,
+                kind: exact_scene::NativeEvent::MarkedInput,
+                ..
+            } => Some(target.node),
+            _ => None,
+        }
+    }
 }
 
 /// Input posted by the trusted host against a displayed target.

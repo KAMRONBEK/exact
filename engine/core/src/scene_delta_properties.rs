@@ -797,12 +797,6 @@ impl super::TextNode {
             face: layout.text.face,
         })
     }
-    pub fn paint_position(&self) -> Option<(bool, bool)> {
-        self.paint_position_with_tint(false)
-    }
-    pub fn paint_position_with_tint(&self, tinted_image: bool) -> Option<(bool, bool)> {
-        self.paint_position_for(tinted_image, true)
-    }
     #[inline]
     pub fn paint_position_for(
         &self,
@@ -1011,10 +1005,16 @@ impl Turn<'_> {
                 _ => {}
             }
         }
-        match kind {
-            DialogTarget::Modal => dialog || (popover && alert),
-            DialogTarget::Popover => popover && !alert,
-            DialogTarget::Anchor => true,
+        kind.accepts(dialog, alert, popover)
+    }
+}
+
+impl crate::DialogTarget {
+    pub fn accepts(self, dialog: bool, alert: bool, popover: bool) -> bool {
+        match self {
+            Self::Modal => dialog || (popover && alert),
+            Self::Popover => popover && !alert,
+            Self::Anchor => true,
         }
     }
 }

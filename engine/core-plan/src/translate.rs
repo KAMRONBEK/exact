@@ -4,7 +4,7 @@ use crate::{
     inspect,
     paint::{PaintField, PaintValue},
     support::{Field, Lower},
-    AdmissionHost, Declaration, Links, RegionLinks, StyleColumn, STYLE_MASK,
+    AdmissionHost, BindingKey, Declaration, Links, RegionLinks, StyleColumn, STYLE_MASK,
 };
 use alloc::{format, string::String, vec, vec::Vec};
 use exact_core::style_ir::literal as styles;
@@ -29,16 +29,22 @@ pub(super) enum Binding {
     Clear(StylePropId),
 }
 
-pub(super) fn href(s: &str) -> bool {
+/// Empty links, absolute app paths and URLs are valid. Only non-native hosts accept fragments.
+#[inline]
+pub fn href(s: &str) -> bool {
     s.is_empty()
         || (!cfg!(exact_native) && s.starts_with('#'))
         || (s.starts_with('/') && !s.starts_with("//"))
-        || s.split_once(':').is_some_and(|(scheme, _)| {
-            !scheme.is_empty()
-                && scheme.chars().enumerate().all(|(i, c)| {
-                    c.is_ascii_alphabetic() || (i > 0 && (c.is_ascii_digit() || "+-.".contains(c)))
-                })
-        })
+        || valid_href_scheme(s)
+}
+
+pub fn valid_href_scheme(s: &str) -> bool {
+    s.split_once(':').is_some_and(|(scheme, _)| {
+        !scheme.is_empty()
+            && scheme.chars().enumerate().all(|(i, c)| {
+                c.is_ascii_alphabetic() || (i > 0 && (c.is_ascii_digit() || "+-.".contains(c)))
+            })
+    })
 }
 
 /// A named value that cannot produce the first revision in this catalogue.
@@ -127,7 +133,7 @@ fn binding_in<const SELECT: u32>(
         }
         (Lower::Paint(_), _) if SELECT & STYLE_MASK != 0 => {
             let value = crate::literal_value(plan, binding)?;
-            let value = resolve_theme_literal(plan, links.theme, value);
+            let value = resolve_theme_literal(plan, binding, links.theme, value);
             let decl = links
                 .styles
                 .and_then(|s| s.metric?(plan, binding, &value, links.style_column?))
@@ -169,13 +175,17 @@ fn binding_in<const SELECT: u32>(
                     let named = theme.and_then(|t| {
                         if id == StylePropId::FIELD_SIZING {
                             None
-                        } else if t.contextual || id == StylePropId::COLOR {
-                            (t.colour)(plan, raw)
+                        } else if t.contextual {
+                            crate::theme::token(plan, raw, true)
+                        } else if id == StylePropId::COLOR {
+                            (t.colour)(plan, raw).map(|text| (0, text))
                         } else {
-                            crate::theme::fixed_scalar(plan, raw).map(|(_, text)| text)
+                            crate::theme::fixed_scalar(plan, raw)
                         }
                     });
-                    styles::Literal::Str(named.unwrap_or(raw))
+                    named.map_or(styles::Literal::Str(raw), |token| {
+                        crate::theme::literal(token, crate::theme::takes_number(binding.id))
+                    })
                 }
             };
             if let Some(v) = styles::value_in(id, value, names) {
@@ -205,7 +215,8 @@ fn binding_in<const SELECT: u32>(
                     _ => {}
                 }
             }
-            let original = resolve_theme_literal(plan, theme, crate::literal_value(plan, binding)?);
+            let original =
+                resolve_theme_literal(plan, binding, theme, crate::literal_value(plan, binding)?);
             // The controller supplies outer margins separately. Inside a card
             // the cell and its separator share the platform's text inset.
             let grouped = !binding.written
@@ -317,28 +328,6 @@ pub fn names_text_style(p: &Plan, b: &BindingsRow, links: Links) -> bool {
     }
 }
 
-/// Whether a declaration changes how text measures: spacing, clamping, wrapping or
-/// overflow, which only a session's typography rows carry.
-fn measures_text(b: &BindingsRow) -> bool {
-    use StylePropId as P;
-    b.kind == BindingKind::Style
-        && matches!(
-            crate::support::binding(b.kind, b.id).and_then(|rule| rule.style()),
-            Some(
-                P::LETTER_SPACING
-                    | P::LINE_CLAMP
-                    | P::WHITE_SPACE
-                    | P::TEXT_OVERFLOW
-                    | P::OVERFLOW_WRAP
-                    | P::HYPHENS
-                    | P::TEXT_WRAP_STYLE
-                    | P::TEXT_BOX_TRIM
-                    | P::TEXT_BOX_EDGE
-                    | P::TEXT_TRANSFORM
-            )
-        )
-}
-
 pub(super) fn with_support(
     p: &Plan,
     space: Constraints,
@@ -368,8 +357,12 @@ pub(super) fn with_support(
             Some(StyleValue::GridColumns(_)) => "a grid template",
             Some(StyleValue::Inset(_)) => "a safe-area inset",
             Some(StyleValue::Math(_)) => "a calculated length",
-            // The program below measures text with no typography rows.
-            _ if measures_text(&b) => "measurement typography",
+            // Standalone translation also lacks the session's text transformation.
+            _ if crate::style_selection::typography_style(&b)
+                || b.is_style(crate::vocab::StyleId::TextTransform) =>
+            {
+                "measurement typography"
+            }
             _ => continue,
         };
         return Err(format!("{resource} requires a Contract session; use boot"));
@@ -482,21 +475,14 @@ pub(super) fn scene<const SELECT: u32>(
 
 fn resolve_theme_literal(
     plan: &Plan,
+    binding: &BindingsRow,
     theme: Option<crate::ThemeLink>,
     value: exact_plan::Value,
 ) -> exact_plan::Value {
-    if let Some(theme) = theme {
-        if let Some(resolved) = value.as_str().and_then(|name| {
-            if theme.contextual {
-                (theme.colour)(plan, name)
-            } else {
-                crate::theme::fixed_literal(plan, name)
-            }
-        }) {
-            return exact_plan::Value::str(resolved);
-        }
+    match theme {
+        Some(t) => (t.themed)(plan, &[], Field::HostStyle(binding.id), value),
+        None => value,
     }
-    value
 }
 
 /// Parents precede children, with siblings in declared order on the validated plan.

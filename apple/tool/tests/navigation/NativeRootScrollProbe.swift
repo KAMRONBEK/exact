@@ -229,6 +229,12 @@ struct NativeRootScrollProbeMain {
       sm != nil && modalVC.contentScrollView(for: .top) === sm,
       "modal chrome missed lone native root scroll")
 
+    // A flattened text field can be a sibling even when authored in a layout slot.
+    let editor = UITextView()
+    routeRoot.addSubview(editor)
+    host.applyNavigationChrome(changed: true, coverage: [])
+    check(routeVC.topSetCalls.last ?? nil === s1, "text editing displaced the page scroller")
+
     // 3. Explicit chrome.scroll wins over nativeRootScrollView.
     let explicit = BarScroll()
     explicit.contentSize = CGSize(width: 800, height: 1200)
@@ -280,6 +286,20 @@ struct NativeRootScrollProbeMain {
     check(
       explicit.contentOffset == CGPoint(x: 24, y: -150),
       "nomination pinned a previously fitting document to its end")
+    for shift in [CGFloat(37), 35] {
+      explicit.band = 42
+      explicit.contentOffset.y = -42
+      nav.navigationBar.bounds.size.height = 91
+      routeVC.onSelection = {
+        $0.band = 150
+        nav.navigationBar.bounds.size.height = 54
+        $0.contentOffset.y = -98 + shift
+      }
+      host.applyNavigationChrome(changed: true, coverage: [])
+      check(
+        explicit.contentOffset == CGPoint(x: 24, y: shift == 37 ? -150 : -98 + shift),
+        "nomination lost the top or overwrote a distinct offset during title collapse")
+    }
     routeVC.onSelection = nil
 
     // 4. Two native scroll containers -> ambiguous, returns nil.

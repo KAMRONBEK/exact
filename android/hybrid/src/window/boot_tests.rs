@@ -6,6 +6,144 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 #[test]
+fn reduced_motion_is_known_when_the_first_state_is_initialized() {
+    let plan = contract::compile(
+        r#"type Media = { prefersReducedMotion: bool }
+component App:
+  resource media = exactViewport() as shape Media
+  view:
+    Intro(still=media.prefersReducedMotion)
+component Intro(still: bool):
+  state launch = still
+  view:
+    text (launch ? "still" : "animate")
+"#,
+    )
+    .unwrap()
+    .encode();
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let app = super::AndroidApp::from_bytes(&plan).unwrap();
+    for (reduced_motion, expected) in [(true, "still"), (false, "animate")] {
+        let inputs = || crate::BootInputs {
+            reduced_motion,
+            ..Default::default()
+        };
+        let insets = Default::default;
+        let measure = crate::FixedMeasure;
+        let shared = Session::new_in_app_with_hook(
+            &app,
+            1,
+            true,
+            false,
+            "/",
+            None,
+            inputs(),
+            viewport,
+            insets(),
+            measure,
+            || {},
+            |_| Ok(()),
+        );
+        let alone =
+            Session::boot_with_inputs(&plan, 1, viewport, insets(), crate::FixedMeasure, inputs());
+        for session in [shared, alone] {
+            let mut session = session.unwrap();
+            session.take_and_acknowledge_delta().unwrap();
+            let texts = session.snapshot().tables().sides.texts;
+            assert!(
+                texts.values().any(|(_, text)| text == expected),
+                "{texts:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_motion_change_starts_a_timer_and_a_refused_change_is_tried_again() {
+    let plan = contract::compile(
+        r#"type Media = { prefersReducedMotion: bool }
+component App:
+  resource media = exactViewport() as shape Media
+  state beat = 0
+  state played = 0
+  action play:
+    played = played + 1
+  action wait:
+    beat = 100
+  task autoplay when !media.prefersReducedMotion key=(100 / beat):
+    every(100, play)
+  view:
+    button press=wait:
+      text "Wait"
+"#,
+    )
+    .unwrap()
+    .encode();
+    let mut session = Session::boot_with_inputs(
+        &plan,
+        1,
+        Viewport {
+            width: 390.,
+            height: 844.,
+            font: 16.,
+        },
+        Default::default(),
+        crate::FixedMeasure,
+        crate::BootInputs {
+            reduced_motion: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(session.set_reduced_motion(false, 0));
+    let refused = session.last_error().to_owned();
+    assert!(refused.contains("reduced motion refused"), "{refused}");
+    assert_eq!(session.engine().viewport_sample().preferences & 1, 1);
+    assert_eq!(session.next_deadline(), None);
+    press(&mut session, 10);
+    assert!(session.set_reduced_motion(false, 20));
+    assert_eq!(session.engine().viewport_sample().preferences & 1, 0);
+    assert_eq!(session.last_error(), refused);
+    assert!(session.next_deadline().is_some());
+}
+
+#[test]
+fn reduced_motion_reaches_the_first_frame_and_changes_without_a_resize() {
+    let plan = contract::compile(
+        r#"type Media = { prefersReducedMotion: bool }
+component App:
+  resource media = exactViewport() as shape Media
+  view:
+    text (media.prefersReducedMotion ? "still" : "animate")
+"#,
+    )
+    .unwrap();
+    let mut session = open_with_kept(&Store::default(), &plan, None);
+    let mut sample = session.engine().viewport_sample();
+    sample.preferences = 16 | 2;
+    sample.safe_area.top = 24.;
+    sample.keyboard_height = 210.;
+    session.engine_mut().resize_with_sample(sample);
+    for (reduced, expected) in [(true, "still"), (false, "animate"), (true, "still")] {
+        assert!(session.set_reduced_motion(reduced, 0));
+        session.take_and_acknowledge_delta().unwrap();
+        let texts = session.snapshot().tables().sides.texts;
+        assert!(
+            texts.values().any(|(_, text)| text == expected),
+            "{texts:?}"
+        );
+        sample.preferences = 16 | 2 | u32::from(reduced);
+        assert_eq!(session.engine().viewport_sample(), sample);
+        assert!(!session.set_reduced_motion(reduced, 0));
+        assert!(session.take_delta().is_none());
+    }
+}
+
+#[test]
 fn keyboard_policy_keeps_ime_separate_and_counts_safe_placement_once() {
     let window = Viewport {
         width: 402.,
@@ -94,7 +232,7 @@ fn open(store: &Store) -> Session {
 fn open_with_kept(store: &Store, plan: &exact_plan::Plan, kept: Option<&[u8]>) -> Session {
     let mut app = super::AndroidApp::from_bytes(&plan.encode()).unwrap();
     app.settings = Some(preferences(store));
-    Session::new_in_app_with_kept(
+    let session = Session::new_in_app_with_kept(
         &app,
         1,
         true,
@@ -111,7 +249,12 @@ fn open_with_kept(store: &Store, plan: &exact_plan::Plan, kept: Option<&[u8]>) -
         crate::FixedMeasure,
         || {},
     )
-    .unwrap()
+    .unwrap();
+    assert!(std::ptr::eq(
+        app.app.plan().as_ref(),
+        session.engine().plan()
+    ));
+    session
 }
 
 fn press(session: &mut Session, time: u64) -> (u32, u32) {
@@ -635,4 +778,29 @@ fn a_self_moving_inset_warns_on_the_refused_turn() {
     let warning = crate::turn_warning(&session.engine, index).unwrap();
     assert!(warning.starts_with("show refused."));
     assert!(warning.contains("inset") && warning.contains("padding"));
+}
+
+#[test]
+fn the_product_must_link_every_reachable_markup_mode() {
+    for markup in [
+        r#""none""#,
+        r#""markdown""#,
+        r#"(plain ? "none" : "markdown")"#,
+    ] {
+        let src = format!(
+            "component App:\n  state plain = true\n  view:\n    text \"A **word**\" markup={markup}\n"
+        );
+        let bytes = contract::compile(&src).unwrap().encode();
+        use crate::core_engine::decode_with_markdown;
+        assert!(decode_with_markdown(&bytes, true).is_ok(), "{markup}");
+        let reduced = decode_with_markdown(&bytes, false);
+        if markup == r#""none""# {
+            assert!(reduced.is_ok());
+        } else {
+            assert_eq!(
+                reduced.err().as_deref(),
+                Some("Rebuild the Android host with Markdown for this plan.")
+            );
+        }
+    }
 }

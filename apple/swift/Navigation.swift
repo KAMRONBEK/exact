@@ -112,7 +112,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     #if BACK_GUARDS
       if backGuardsActive { return GuardedNavigationController(outlet: outlet) }
     #endif
-    return UINavigationController()
+    return RouteStack()
   }
   func entriesForPop(_ outlet: UInt32, column: UInt32? = nil) -> [ExactSceneEntry] {
     (entryGroups()[outlet] ?? []).filter {
@@ -1449,3 +1449,19 @@ private func isRefreshControlHook(_: some UIView, _: UIView) -> Bool { false }
 
 func searchDetailStack(_: some UINavigationController, _: [UIViewController]) -> [UIViewController]?
 { nil }
+
+@MainActor func routePresentationOwner(
+  _ host: SessionView, _ entry: ExactSceneEntry, _ starting: Bool
+) -> UIViewController? {
+  guard let page = host.controllers[entry.visit], let nav = page.navigationController,
+    nav.topViewController === page, !host.modals.isRetiring(nav)
+  else { return nil }
+  let group = entry.modal_group
+  if group != 0 {
+    guard host.modals.navigation[group] === nav, nav.presentingViewController != nil,
+      !starting || host.modals.dismissalOwners[group] == nil
+    else { return nil }
+  }
+  if !starting { return page }
+  return host.settledTop(nav) === page && nav.presentedViewController == nil ? page : nil
+}

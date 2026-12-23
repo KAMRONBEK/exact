@@ -95,7 +95,7 @@ impl Mounted {
         }
         let (_, binding) = style_binding(&self.plan, row.bindings, prop, written)?;
         if crate::code::Scan::scalar(&self.plan.code_at(binding.expr)).is_some()
-            || (check_product && unit.prepare(&self.plan, &binding, false).is_none())
+            || (check_product && unit.prepare(&self.plan, &binding, false, None).is_none())
         {
             return None;
         }
@@ -383,7 +383,7 @@ pub fn prepare_with<const SELECT: u32>(p: &Plan, links: Links) -> Option<Box<dyn
                 let mut store = |v: &Value| table.store((prop, b.written), v, typed);
                 if let Some(theme) = links.theme {
                     let field = exact_core::scene_delta::Field::Style(prop, b.written);
-                    let themed = (theme.themed)(p, field, raw.clone());
+                    let themed = (theme.themed)(p, &[], field, raw.clone());
                     if themed != raw {
                         store(&themed)?;
                     }
@@ -411,7 +411,7 @@ pub fn prepare_with<const SELECT: u32>(p: &Plan, links: Links) -> Option<Box<dyn
                         };
                         table.store((prop, b.written), &v, value)?;
                     }
-                } else if (links.product.is_some() && unit.prepare(p, &b, false).is_none())
+                } else if (links.product.is_some() && unit.prepare(p, &b, false, None).is_none())
                     || !crate::computed::open_style_supported(prop)
                     || crate::code::guarded_values::<SELECT>(p, &b, |_| Some(())).is_some()
                 {

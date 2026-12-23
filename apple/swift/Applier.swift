@@ -718,7 +718,7 @@ final class SessionView: UIView {
       #endif
       (viewport, self.font) = (size, font)
       if exact_session_resize(session, Float(size.width), Float(size.height), font) {
-        take()
+        take(resizingDialog: changed && hasMeasuredDialog(self))
       } else {
         refuse(sessionError())
       }
@@ -772,6 +772,10 @@ final class SessionView: UIView {
         wake.live = true
       }
     #endif
+    #if VIEWPORT
+      let covered = launching && viewportCover
+      if covered, let error = prepareOpeningViewport() { return refuse(error) }
+    #endif
     let opened = openAppSession(self, session, location, launching: launching)
     let refusal = opened ? nil : sessionError()
     if let refusal, launching {
@@ -788,7 +792,7 @@ final class SessionView: UIView {
     if launching { pumpAppTransport(self) }
     _ = pumpIbexCarrier(self)
     #if VIEWPORT
-      if let error = prepareOpeningViewport() { return refuse(refusal ?? error) }
+      if !covered, let error = prepareOpeningViewport() { return refuse(refusal ?? error) }
     #endif
     failure?.removeFromSuperview()
     failure = nil
@@ -1053,6 +1057,7 @@ private func closeWorkerHost(_: some UIView) {}
 private func closeHapticCommands(_: some UIView) {}
 private func updateHapticWindow(_: some UIView) {}
 private func closeFoldHost(_: some UIView) {}
+private func hasMeasuredDialog(_: some UIView) -> Bool { false }
 typealias SceneAckHandler = (CFRunLoopObserver?, CFRunLoopActivity) -> Void
 func setViewportAck(_: some UIView, _: SceneAckHandler?) {}
 private func disposeAccess(_: some UIView) {}

@@ -58,7 +58,7 @@ Verbs:
   check            Check Contract files and host admission or emit editor grammars.
   setup            Check host prerequisites.
   release          Inspect, sign or stage a mobile release.
-  build            Build Web, Mac or Linux, stamp iOS, or export mobile packages.
+  build            Build Web, Mac, Linux or Windows, stamp iOS, or export mobile packages.
   keys             Create an offline trust root and release keys.
   sign             Sign an approved update manifest offline.
   push             Check, stage or publish local updates.
@@ -95,14 +95,22 @@ Run `exact --static-web build APP --out DIRECTORY` to publish a site. See the [w
 | Verb | What it does |
 | --- | --- |
 | `contract build <file.contract> --json` | Compiles a file and its imports and prints the diagnostics. `[]` means there are none. |
+| `contract check <file.contract> [--fix]` | Compiles a file as `build` does and prints `ok` or the diagnostics as text. `--fix` applies the fixes that need no choice. |
 | `contract vocab [<name>]` | Prints the [Contract lookup card](../contract/reference/CARD.md), or the entry for one function, tag, style or concept. |
+| `contract fmt <file.contract> [--check]` | Formats a file in place. `--check` prints the changes instead and exits with status 1 if there are any. `contract fmt --uses <file.contract>` adds the `use` lines a file is missing. |
 | `contract migrate <file.contract>` | Rewrites the Exact 2 spellings in one file in place. See [Migrate from Exact 2](../docs/site/pages/migrate.md#update-contract-files). |
 | `contract forma check <app>` | Checks the app's design tokens. See [Forma's commands](../docs/site/pages/forma.md#commands). |
 | `contract types <file.contract> [-o app.d.ts]` | Writes the TypeScript types of the file's data shapes. |
 | `contract rust <file.contract> [-o shapes.rs]` | Writes the Rust structs of the file's data shapes. |
 | `contract symbols <file.contract>` | Prints each definition and reference in the file and its imports, with its file, line and column, as JSON. |
+| `contract sources <file.contract>` | Lists the files the compiler reads, as JSON. |
+| `contract why <file.contract> <name>` | Prints what a state, derive or other name reads, what reads it and which actions write it, as JSON. |
 | `contract preflight <app-directory> [--target <host>]` | Checks offline that `app.json` lists each package the app uses, with the grants, configuration and permissions it needs. |
 | `contract verify <file.contract>` | Checks the properties in the app’s test file during tests and generated runs. See [State properties](../docs/site/pages/testing.md#state-properties). |
+| `contract test <file.test.contract>` | Prints a test file’s tests and steps as JSON for a tool to run. To run them, use [`exact test`](#test). |
+| `contract previews <file.contract> [--verify]` | Lists the `preview` blocks in a file and its imports as JSON. `--verify` checks each one. See [Preview a component](../docs/site/pages/testing.md#preview-a-component). |
+| `contract gallery <app> -o <directory>` | Shows components the app imports from private packages that ship a Forma design, varying one prop at a time. Writes the gallery app under `node_modules` or `target` in a directory Git ignores. |
+| `contract lean <file.contract> [-o <file.lean>]` | Writes the program as a term for the Lean model of Contract in `semantics/`. |
 
 ### Verbs by section
 
@@ -906,7 +914,7 @@ exact setup: Check host prerequisites.
 
 Usage: exact setup [--check]
 
-Checks SDKs and installed hosts, including Linux presenters. Signing is unprobed.
+Checks SDKs and installed hosts, including Linux and Windows presenters. Signing is unprobed.
 
 Hosts: none; it takes no host.
 Target: none.
@@ -1154,10 +1162,10 @@ Watches the app in the current directory and reloads it on edits. The web
 preview uses loopback HTTP by default. In a terminal, press w for web, i
 for iOS Simulator, Shift+I to pick a simulator, m for macOS, r to rebuild,
 l for logs or q to quit. The macOS host starts the web server only when
-you press w. Linux restarts the native window on valid edits and keeps
-development data separate.
+you press w. Linux and Windows restart the native window on valid edits
+and keep development data separate.
 
-Hosts: web, ios, macos, linux; optional (with none, serves the app interactively).
+Hosts: web, ios, macos, linux, windows; optional (with none, serves the app interactively).
 Target: none.
 Arguments:
   --port <integer>  optional. HTTP port. Use 0 for an ephemeral port or omit the flag to scan 8765..=8864.
@@ -1165,7 +1173,7 @@ Arguments:
 Flags:
   --pick            Open an interactive iOS Simulator picker before launching iOS.
   --no-interactive  Disable TTY single-key controls and interactive pickers.
-  --once            Build, resolve the simulator for iOS, and exit.
+  --once            Build for the selected host (default web) and exit without launching.
   --lan             Share the web preview on a trusted private IPv4 network.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns, device.
@@ -1187,6 +1195,7 @@ Its result, when it passes:
         "ios",
         "macos",
         "linux",
+        "windows",
         null
       ]
     },
@@ -1195,7 +1204,7 @@ Its result, when it passes:
       "type": "boolean"
     },
     "product_path": {
-      "description": "Movable Linux executable under --once.",
+      "description": "Movable Linux or Windows executable under --once.",
       "type": [
         "string",
         "null"
@@ -1383,7 +1392,7 @@ Usage: exact check [host] [path] [--sdk <string>] [--profile <string>] [--host-p
 Checks the entry and imports. Omit the host to check configured hosts and
 add --strict for preview. Use --stdin with --stdin-as for editor buffers.
 
-Hosts: web, ios, macos, android, linux; optional (with none, checks Contract and configured hosts).
+Hosts: web, ios, macos, android, linux, windows; optional (with none, checks Contract and configured hosts).
 Target: <path>, optional. Contract file to check (default app.contract).
 Arguments:
   --sdk <string>  optional. iOS SDK for dataActor.
@@ -4794,14 +4803,15 @@ Its result, when it passes:
 ### `build`
 
 ```text
-exact build: Build Web, Mac or Linux, stamp iOS, or export mobile packages.
+exact build: Build Web, Mac, Linux or Windows, stamp iOS, or export mobile packages.
 
 Usage: exact build [host] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-profile <string>] [--sign-identity <string>] [--provisioning-profile <string>] [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
 
 For play or app-store use --release, --store-input, --expect and a fresh --out.
 --plan checks offline without signing and exits zero even if blocked.
 Linux emits a portable GTK 4 app. --release adds an unsigned x86-64 .deb
-with --version. Xcode links Swift modules. For IPA or APK use --profile app-drop.
+with --version. Windows emits an x64 folder. --release adds a zip of it.
+Xcode links Swift modules. For IPA or APK use --profile app-drop.
 
 Hosts: web, ios, android, macos, windows, linux; optional (with none, builds for the web).
 Target: none.
@@ -4840,6 +4850,9 @@ Its result, when it passes:
 {
   "additionalProperties": false,
   "properties": {
+    "archive": {
+      "type": "string"
+    },
     "blockers": {
       "items": {
         "type": "string"

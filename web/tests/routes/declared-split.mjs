@@ -136,6 +136,222 @@ export function declaredSplitTests({ test, afterAll }) {
       'a modal in another stack leaves the live and cold lists interactive');
   });
 
+  const press = (page, name) => page.getByRole('button', { name, exact: true }).click();
+  // The panels that take input, then the one that holds the separator, if there is one.
+  async function activePanels(page) {
+    await frames(page);
+    const separator = page.getByRole('separator');
+    if (await separator.count()) await separator.focus();
+    return page.evaluate(() => [
+      ...[...document.querySelectorAll('[role=tabpanel]')].filter(panel => !panel.inert).map(panel => panel.id),
+      document.querySelector('[role=separator]:focus')?.closest('[role=tabpanel]').id,
+    ]);
+  }
+
+  async function sharedRoot(page, url) {
+    await page.goto(url.href);
+    for (const name of ['two', 'one']) {
+      await press(page, name === 'two' ? 'Two' : 'One');
+      const panel = 'panel-' + name;
+      assert.deepEqual(await activePanels(page), [panel, panel], 'only the selected tab has a separator');
+      const visible = page.locator('[data-testid=press]:visible');
+      assert.deepEqual(await visible.evaluateAll(buttons => buttons.map(b => b.closest('[role=tabpanel]').id)),
+        [panel], 'only the selected list paints');
+      await page.keyboard.press('ArrowRight');
+      assert.equal((await visible.boundingBox()).width, 256, 'each tab resizes its own list');
+      await visible.click();
+      assert.equal(await visible.textContent(), '1', 'each visit has its own count');
+    }
+  }
+  regressionTest('shared-root', 900, 'separates visits to the same list', async (page, url, errors) => {
+    await sharedRoot(page, url);
+    assert.deepEqual(errors, []);
+    await page.goto(new URL('/two?cold', url).href);
+    assert.equal(await page.locator('#panel-one').getByTestId('press').isVisible(), false);
+    assert.equal((await page.locator('#panel-two').getByTestId('press').boundingBox()).width, 240);
+  }, engines);
+
+  regressionTest('shared-stack', 900, 'keeps one panel active without empty content', async (page, url) => {
+    await page.goto(new URL('/thing?cold', url).href);
+    assert.equal(await page.locator('[data-exact-visit] [data-exact-visit]').count(), 0, 'slot content stays inside its pane');
+    assert.equal((await page.locator('#panel-two').getByTestId('press').boundingBox()).width, 240);
+    assert.deepEqual(await activePanels(page), ['panel-two', undefined]);
+    await page.goto(url.href);
+    await press(page, 'Two');
+    const visits = page.locator('[data-exact-visit]');
+    assert.deepEqual(await visits.evaluateAll(nodes => nodes.map(n => n.dataset.routeTop)), ['false', 'true']);
+    await press(page, 'Open');
+    assert.deepEqual(await activePanels(page), ['panel-two', 'panel-two']);
+    await press(page, 'One');
+    assert.deepEqual(await activePanels(page), ['panel-one', undefined]);
+  }, engines);
+
+  test('declared split rejects a shared visit id', async () => {
+    await fixtures('shared-root');
+    const server = serve('same-visit', join(root, 'shared-root', 'release'), source =>
+      once(source, 'function patch(parent,rows){', `function patch(parent,rows){
+        for(const {attrs} of rows)if(attrs['data-exact-visit']!==undefined)attrs['data-exact-visit']=0;`));
+    await assert.rejects(() => withPage('chromium', 900, page => sharedRoot(page, server.url)),
+      error => error.code === 'ERR_ASSERTION' && error.message.startsWith('only the selected tab has a separator'));
+  }, 45_000);
+
+  regressionTest('field-tab', 900, 'restores width across a form with a field named style', async (page, url, errors) => {
+    await page.goto(url.href);
+    const list = page.locator('#panel-one').getByTestId('press');
+    await page.getByRole('separator').press('ArrowRight');
+    assert.equal((await list.boundingBox()).width, 256);
+    await press(page, 'Two');
+    assert.deepEqual(errors, []);
+    const field = page.getByLabel('Search');
+    assert.ok(await field.isVisible(), 'the tab switch reaches the form');
+    assert.ok(await field.evaluate(input => input.form.style === input));
+    await field.fill('draft');
+    await press(page, 'One');
+    await frames(page);
+    assert.deepEqual(errors, []);
+    assert.equal((await list.boundingBox()).width, 256, 'the returning list keeps its width');
+    await page.reload();
+    await frames(page);
+    assert.equal((await list.boundingBox()).width, 256, 'the saved width survives a reload');
+  }, engines);
+
+  regressionTest('shared-field', 900, 'sizes a submit form as the list', async (page, url, errors) => {
+    const form = page.locator('#panel-two > form');
+    await page.goto(new URL('/two?cold', url).href);
+    assert.equal((await form.boundingBox())?.width, 240);
+    await page.goto(url.href);
+    await press(page, 'Two');
+    assert.deepEqual(errors, []);
+    await page.getByRole('separator').press('ArrowRight');
+    await form.getByLabel('Search').fill('draft');
+    assert.equal((await form.boundingBox()).width, 256);
+    await page.reload();
+    await frames(page);
+    assert.equal((await form.boundingBox()).width, 256, 'the form keeps its width on reload');
+    assert.deepEqual(errors, []);
+  }, engines);
+
+  for (const variant of ['empty-tabs', 'shared-detail', 'field-tab', 'guarded-tab']) {
+    regressionTest(variant, 900, `gives the active tab its input and separator (${variant})`, async (page, url, errors) => {
+      let admit;
+      const admitted = new Promise(resolve => { admit = resolve; });
+      await page.route('https://session.example/check', async route => {
+        await admitted;
+        await route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { ok: true } });
+      });
+      await page.goto(url.href);
+      await frames(page);
+      assert.equal((await page.getByTestId('main').boundingBox()).width, 640, 'the tab bar sizes the panels');
+      admit();
+      for (const [name, count] of [['one', '1'], ['two', '1'], ['one', '2']]) {
+        await press(page, name === 'one' ? 'One' : 'Two');
+        const counter = page.locator('#panel-' + name).getByTestId('press');
+        await counter.waitFor();
+        const other = page.locator('#panel-' + (name === 'one' ? 'two' : 'one'));
+        assert.equal(await other.getByTestId('press').isVisible(), false, 'the other tab paints nothing');
+        assert.deepEqual(await activePanels(page), ['panel-' + name, 'panel-' + name], 'one panel takes input and holds the separator');
+        await counter.click({ timeout: 5000 });
+        if (await counter.evaluate(node => node.localName === 'button')) assert.equal(await counter.textContent(), count);
+        else assert.ok(await counter.evaluate(node => node === document.activeElement));
+      }
+      if (variant === 'field-tab') {
+        await press(page, 'Two');
+        await press(page, 'Open');
+        assert.deepEqual(await activePanels(page), ['panel-two', 'panel-two'], 'the form stays beside its detail');
+      }
+      assert.deepEqual(errors, []);
+    });
+  }
+
+  for (const variant of ['empty-tabs', 'authored-tabs']) {
+    regressionTest(variant, 900, `resizes the active tab's split (${variant})`, async (page, url, errors) => {
+      await page.goto(url.href);
+      const width = name => page.locator(`#panel-${name}>[data-route-top=false]`)
+        .evaluate(node => node.getBoundingClientRect().width);
+      for (const name of ['one', 'two', 'one']) {
+        await press(page, name === 'one' ? 'One' : 'Two');
+        await press(page, 'Open');
+        assert.deepEqual(await activePanels(page), ['panel-' + name, 'panel-' + name]);
+        const before = await width(name);
+        await page.keyboard.press('ArrowRight');
+        assert.equal(await width(name), before + 16, 'the keyboard resizes the active list');
+        const { x, y, height } = await page.getByRole('separator').boundingBox();
+        await page.mouse.move(x + 1, y + height / 2);
+        await page.mouse.down();
+        await page.mouse.move(x + 31, y + height / 2);
+        await page.mouse.up();
+        assert.equal(await width(name), before + 46, 'a drag resizes the active list');
+        // Only the active panel narrows, so its own width has to close the split.
+        const panel = page.locator('#panel-' + name);
+        await panel.evaluate(node => { node.style.right = '200px'; });
+        await frames(page);
+        assert.equal(await page.locator('[role=separator]').count(), 0, 'a narrow panel has no separator');
+        await panel.evaluate(node => { node.style.right = '0px'; });
+        await frames(page);
+        assert.equal(await page.locator('[role=separator]').count(), 1, 'one panel holds the separator');
+        await press(page, 'Back');
+      }
+      assert.deepEqual(errors, []);
+    });
+  }
+
+  regressionTest('flat-tabs', 900, `releases the list of the tab it leaves`, async (page, url) => {
+    await page.goto(url.href);
+    const lists = () => page.getByTestId('press').evaluateAll(nodes => nodes.map(node =>
+      [getComputedStyle(node).visibility, !!node.closest('[inert]')]));
+    await press(page, 'Open');
+    await press(page, 'Two');
+    await frames(page);
+    assert.deepEqual(await lists(), [['hidden', true], ['visible', false]]);
+    await press(page, 'Open');
+    await press(page, 'One');
+    await frames(page);
+    assert.deepEqual(await lists(), [['visible', false], ['hidden', true]]);
+  });
+
+  // WebKit does not focus a slider that is dragged, so no blur ends the drag.
+  regressionTest('flat-tabs', 900, `ends a drag in the tab it leaves`, async (page, url) => {
+    await page.goto(url.href);
+    await press(page, 'Open');
+    const level = page.getByLabel('Level');
+    const { x, y, height } = await level.boundingBox();
+    await page.mouse.move(x + 8, y + height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + 120, y + height / 2);
+    assert.notEqual(await level.inputValue(), '0');
+    await page.getByRole('button', { name: 'Two', exact: true }).evaluate(node => node.click());
+    await frames(page);
+    assert.equal(await level.inputValue(), '0', 'the list drops the value it never sent');
+    await page.mouse.up();
+  }, ['chromium', 'webkit']);
+
+  regressionTest('empty-tabs', 900, `observes the active tab with one observer`, async (page, url) => {
+    await page.addInitScript(() => {
+      const Observer = ResizeObserver;
+      window.observers = 0;
+      window.ResizeObserver = class extends Observer {
+        constructor(run) { super(run); window.observers++; }
+      };
+    });
+    await page.goto(url.href);
+    await frames(page);
+    const before = await page.evaluate(() => window.observers);
+    assert.ok(before > 0);
+    for (const name of ['Two', 'One', 'Two']) {
+      await press(page, name);
+      await frames(page);
+    }
+    assert.equal(await page.evaluate(() => window.observers), before);
+  });
+
+  regressionTest('empty-tabs', 900, `keeps the separator in the active tab through a new root`, async (page, url) => {
+    await page.goto(url.href);
+    await page.locator('#panel-one').getByTestId('press').click();
+    await press(page, 'Renew');
+    assert.equal(await page.locator('#panel-one').getByTestId('press').textContent(), '0', 'the root is a new visit');
+    assert.deepEqual(await activePanels(page), ['panel-one', 'panel-one']);
+  });
+
   regressionTest('list-wait', 900, `settles a pending restore when its list is covered`, async (page, url) => {
     await page.goto(url.href);
     await page.getByTestId('first-link').click();

@@ -6,6 +6,9 @@
 #[cfg(all(exact_native, exact_native_views))]
 #[path = "jvm/tools.rs"]
 mod tools;
+#[cfg(all(exact_native, exact_native_views))]
+#[path = "jvm/video_playback.rs"]
+mod video_playback;
 mod wire;
 
 fn compile_module_app(manifest_json: &str, source: &str) -> Vec<u8> {
@@ -154,14 +157,14 @@ mod native_call_tests {
             "a resource remains unactivated when a press reveals it"
         );
         let first = Value::from("First").to_bytes();
-        assert!(!session.publish_local_sample(ticket, 1, &Value::Bool(true).to_bytes()));
-        assert!(!session.publish_local_sample(ticket, 2, &first));
-        assert!(session.publish_local_sample(ticket, 1, &first));
+        assert!(!session.publish_local_sample(ticket, 1, &Value::Bool(true).to_bytes(), 11));
+        assert!(!session.publish_local_sample(ticket, 2, &first, 12));
+        assert!(session.publish_local_sample(ticket, 1, &first, 13));
         mirror.apply(&session.take_and_acknowledge_delta().unwrap());
         let node = mirror.by_test_id("sample").unwrap();
         assert_eq!(mirror.nodes[&node].text, "First");
-        assert!(!session.publish_local_sample(ticket, 1, &first));
-        assert!(session.publish_local_sample(ticket, 2, &Value::from("Second").to_bytes()));
+        assert!(!session.publish_local_sample(ticket, 1, &first, 14));
+        assert!(session.publish_local_sample(ticket, 2, &Value::from("Second").to_bytes(), 15));
         mirror.apply(&session.take_and_acknowledge_delta().unwrap());
         assert_eq!(mirror.nodes[&node].text, "Second");
         assert!(session.press(
@@ -175,7 +178,7 @@ mod native_call_tests {
             i64::from_le_bytes(revoke[4..12].try_into().unwrap()),
             -(ticket as i64)
         );
-        assert!(!session.publish_local_sample(ticket, 3, &first));
+        assert!(!session.publish_local_sample(ticket, 3, &first, 21));
         assert!(!session.complete_local_call(ticket, Some(first), 30));
     }
 
@@ -1046,6 +1049,15 @@ component NotFound:
             &stub_kt,
             r#"package exact.android
 class TextMeasurer
+class ExactFieldHost {
+    class ExactEditText(context: android.content.Context) : android.widget.EditText(context) {
+        var port = 0
+        var portX = 0f
+        var portY = 0f
+        val drawInPort get() = port != 0
+        var viewportClip: android.graphics.Rect? = null
+    }
+}
 class CanvasPrimitives
 class Tier2Host {
     fun clear() {}
@@ -1054,7 +1066,11 @@ class Tier2Host {
     fun render(canvas: android.graphics.Canvas, node: SceneNode, l: Float, t: Float, r: Float, b: Float) {}
     fun invalidate(id: Int) {}
 }
-class GestureController {
+class GestureController : CanvasGestureState() {
+    var scene = SceneState()
+    var canvasRoot = 0
+    var density = 1f
+    var onCommit: (Int, Int, String) -> Unit = { _, _, _ -> }
     class TransformState {
         var tx: Float = 0f
         var ty: Float = 0f
@@ -1086,6 +1102,10 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
     class ScrollAxisLock(val nodeId: Int, val axis: Int)
     class ScrollStepResult(val nextX: Float, val nextY: Float)
     var renderRootOverride: Int = 0
+    val touchSlop = 16
+    internal var fieldTouch: (android.view.MotionEvent, CanvasHitResult?) -> Boolean = { _, _ -> false }
+    internal fun handleTouch(event: android.view.MotionEvent, hit: CanvasHitResult?) = fieldTouch(event, hit)
+    override fun onTouchEvent(event: android.view.MotionEvent) = fieldTouch(event, null)
     var isAnnouncementSurfaceActive: () -> Boolean = { true }
     var videoLiveSpecCheck: ((Int) -> Boolean)? = null
     var nativeViewAncestorCheck: ((Int) -> Boolean)? = null
@@ -1104,19 +1124,16 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
     fun acquireHardwareLayer() { hardwareLayerAcquireCount++ }
     fun releaseHardwareLayer() { if (hardwareLayerAcquireCount > 0) hardwareLayerAcquireCount-- }
     fun exposedAccessibilityIds(): Set<Int> = exposedIdsForTest
-    fun dispatchNativeViewHandoffTouch(event: android.view.MotionEvent): Boolean = false
+    var nativeTouch: (Int, android.view.MotionEvent) -> Boolean = { _, _ -> false }
+    fun dispatchNativeViewHandoffTouch(origin: Int, event: android.view.MotionEvent) = nativeTouch(origin, event)
     internal fun handleNativeGenericMotion(event: android.view.MotionEvent): Boolean = false
     companion object {
-        fun isUnboundedQuiet(quietLo: Float, quietHi: Float): Boolean =
-            quietLo == Float.NEGATIVE_INFINITY && quietHi == Float.POSITIVE_INFINITY
         const val PUNCH_SKIP_HIDDEN = -2
         const val SCROLL_AXIS_NONE = 0
         const val SCROLL_AXIS_Y = 1
         const val SCROLL_AXIS_X = 2
         fun exceededTouchSlop(totalDxPx: Float, totalDyPx: Float, touchSlopPx: Float): Boolean =
             totalDxPx * totalDxPx + totalDyPx * totalDyPx > touchSlopPx * touchSlopPx
-        fun pickScrollAxisLock(scene: SceneState, scrollChain: IntArray, fallbackScrollId: Int, dx: Float, dy: Float): ScrollAxisLock =
-            pickCanvasScrollAxisLock(scene, scrollChain, fallbackScrollId, dx, dy)
         fun accessibilityScrollAxis(node: SceneNode, forward: Boolean, preferredAxis: Int = SCROLL_AXIS_NONE): Int =
             computeCanvasAccessibilityScrollAxis(node, forward, preferredAxis)
         fun computeAccessibilityScrollStep(node: SceneNode, forward: Boolean, preferredAxis: Int = SCROLL_AXIS_NONE): ScrollStepResult? =
@@ -1137,13 +1154,20 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/Scene.kt"))
             .arg(root.join("app/src/main/java/exact/android/ScenePositions.kt"))
             .arg(root.join("app/src/main/java/exact/android/order/ChildOrder.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ExactControlsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactPickerHostStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ScrollSnapStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneMetadata.kt"))
+            .arg(root.join("app/src/main/java/exact/android/CaretStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/MaterialBackdropStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/BoxShadowStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/StatusBarStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneCommands.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneOcclusion.kt"))
             .arg(root.join("app/src/main/java/exact/android/CanvasTouchMath.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactVideoHostStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/FieldScrollLayout.kt"))
+            .arg(root.join("app/src/main/java/exact/android/pan/LayoutPan.kt"))
             .arg(root.join("app/src/main/java/exact/android/CanvasHitTest.kt"))
             .arg(root.join("app/src/main/java/exact/android/CanvasMotion.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactTransformsStub.kt"))
@@ -1219,6 +1243,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("tests/jvm/NativeViewHostTest.kt"))
             .arg(root.join("tests/jvm/NativeViewOcclusionAndLifecycleTest.kt"))
             .arg(root.join("tests/jvm/NativeViewHostLifecycleTest.kt"))
+            .arg(root.join("tests/jvm/NativeHandoffTest.kt"))
             .arg(root.join("tests/jvm/NativeViewHardeningTest.kt"))
             .output()
             .expect("invoke kotlinc for JVM tests");
@@ -1304,6 +1329,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             "NativeViewHostTest did not finish all suites:\nstdout: {stdout}\nstderr: {}",
             tools::diagnostic(&run.stderr)
         );
+        super::video_playback::check(&kotlinc, &jdk, &scratch.0, &test_cp, &prod_classes);
     }
 }
 

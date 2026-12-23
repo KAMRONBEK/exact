@@ -640,10 +640,12 @@ number text. The request-only native writer calls the existing number formatter;
 the general seam JSON codec retains its format.
 
 A `graphql` source posts `{"query": <document>, "variables": <arguments>}`, the
-bytes the runner sends. A reply whose `errors` list is not empty fails the read
-or the write, whatever its status and `data`: the first error's `message` is the
-failure's message after the source's name, and its `extensions.code`, when a
-string, is the reason
+bytes the runner sends. In an HTTP 2xx reply, a nonempty `errors` list fails
+the read or write even if the reply includes `data`. The failure message names
+the source and includes the first error's `message`. Exact checks that error's
+`extensions.code` and then `extensions.errorCode`. The first nonempty string
+supplies both `reason` and `code`. Otherwise `reason` is empty and `code` is
+`"error"`
 ([GraphQL response format](https://spec.graphql.org/October2021/#sec-Response-Format)).
 A page with a GraphQL read runs the transactional turn. The document's
 operation is not parsed or named here: it holds one operation, and a mutation
@@ -657,6 +659,12 @@ both infinities. A raw arithmetic value converted to text can print `Infinity`,
 `-Infinity` or `NaN`; equality in a condition uses IEEE numeric equality.
 A refused resource reply keeps its old rows, finishes pending and reports
 failure. A refused continuation is spent, and its delivery returns `CommitRefused`.
+
+If a press appears to do nothing, check the browser console in a development
+build. When a turn rolls back, Exact prints `exact: refused turn, changes undone.`
+followed by the error. For example, `path("item", id)` reports `PathParameter`
+when `id` is empty. Exact skips this message if the length check already
+reports the error.
 
 ## Viewport
 

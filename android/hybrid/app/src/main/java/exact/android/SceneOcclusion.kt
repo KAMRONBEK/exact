@@ -2,8 +2,10 @@ package exact.android
 
 import android.graphics.Matrix
 
-internal fun SceneState.hasOpaqueBackground(node: SceneNode, threshold: Int): Boolean =
-    (node.bgColor ushr 24) >= threshold || (EXACT_GRADIENTS_ENABLED && gradients.isOpaque(node.id))
+internal fun SceneState.hasOpaqueBackground(node: SceneNode, threshold: Int): Boolean {
+    val color = if (MATERIAL_BACKDROPS) node.paintedBackground else node.bgColor
+    return color ushr 24 >= threshold || (EXACT_GRADIENTS_ENABLED && gradients.isOpaque(node.id))
+}
 
 /**
  * Whether a later opaque sibling of [id] or of one of its ancestors (or an opaque node
@@ -293,7 +295,7 @@ private fun SceneState.subtreeCovers(
     if (EXACT_NATIVE_VIEWS_ENABLED && gt != null && gt.scale <= 0f) return false
     val effAlpha = parentAlpha * n.opacity * (gt?.opacity ?: 1f)
     val effH = gt.heightOr(n.shownHeight)
-    if (n.isCovered || n.isDialogRoot || effAlpha <= 0f) {
+    if ((NATIVE_CONTROLS && n.nativeControl) || n.isCovered || n.isDialogRoot || effAlpha <= 0f) {
         return false
     }
     val hasArea = n.shownWidth > 0f && effH > 0f

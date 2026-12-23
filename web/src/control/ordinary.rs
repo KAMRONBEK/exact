@@ -16,24 +16,6 @@ impl Hooks {
         self.ordinary && self.text_reader_only() && self.all_read()
     }
 
-    pub(super) fn ordinary_paint(&self, values: bool, shown: &str) -> String {
-        let text_only = self.text_reader_only();
-        let bound = pick(self.unbound_text, "n.model!==undefined&&");
-        let write_value = self.write_value();
-        let range = self.range_paint();
-        if text_only && self.text_writer && !self.unbound_text {
-            write_value.to_owned()
-        } else if text_only && self.text_writer {
-            format!("if({bound}(write||n.value!==n.model)){{{write_value}}}")
-        } else if text_only {
-            format!("if({bound}(write||n.value!==n.model))n.value=n.model;")
-        } else if values {
-            format!("if({bound}(write||n.value!==(n._painted??n.model))){{{write_value}{range}{shown}}}")
-        } else {
-            String::new()
-        }
-    }
-
     pub(super) fn ordinary_adoption(&self) -> String {
         let (focused, queued, fields, guard) = if self.ordinary_inputs_only() {
             ("last=[n,p];", "[n,p]", "[n,p]", "")
@@ -57,6 +39,11 @@ impl Hooks {
             self.text && self.change,
             "else if(n._change){n._edit=(n._edit||0)+1;p.edit=n._edit;controlOffer(n,p);}",
         );
+        let opening_edit = if self.change {
+            "(r._ed.type==='input'||r._ed.type==='change'&&n._change)"
+        } else {
+            "r._ed.type==='input'"
+        };
         let bound_val = pick(self.unbound_text, "value!==undefined&&");
         let persisted = when(self.persisted_text);
         let reload = persisted("const edited=r._draftEdits?.();");
@@ -86,7 +73,7 @@ impl Hooks {
                  if({restored}cur===cold){{if({bound_val}cur!==value)controlRepair(n,true);continue;}}\
                  {editable_guard}\
                  {unread}\
-                 const seen=cur===value||r._ed?.target===n&&(r._ed.type==='input'||r._ed.type==='change'&&n._change);\
+                 const seen=cur===value||r._ed?.target===n&&{opening_edit};\
                  if(n===active){{n._hold=true;n.addEventListener('keyup',e=>{{if(!e.isComposing)controlRelease(n);}});n.addEventListener('blur',()=>controlRelease(n));if(!seen){{{focused}{hold_offer}}}continue;}}\
                  if(seen)continue;\
                  deliveries.push({queued});\

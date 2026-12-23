@@ -9,7 +9,7 @@ fn admitted_keyframes(plan: &Plan, binding: &BindingsRow) -> bool {
         Declaration::EmptyAnim(_) => true,
         Declaration::KeyframeAnims(list) => (list.entries().iter())
             .flat_map(|entry| entry.stops.iter())
-            .all(|s| s.scale.is_none() && s.background.is_none()),
+            .all(|s| s.background.is_none()),
         _ => false,
     };
     let parse = crate::parse_style;
@@ -18,6 +18,24 @@ fn admitted_keyframes(plan: &Plan, binding: &BindingsRow) -> bool {
     }
     exact_core_plan::guarded_forms::<{ exact_core_plan::GUARD_CALLS }>(plan, binding, parse)
         .is_some_and(|forms| forms.iter().all(|(_, d)| supported(d)))
+}
+
+/// Password, search and address-list inputs have editors of their own.
+fn pastes(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    use exact_core_plan::{vocab::PropId, BindingKey};
+    node.node_type == NodeType::TextInput as u8
+        && exact_core_plan::node_bindings(plan, node).all(|b| {
+            let single = exact_plan::Value::Bool(false);
+            let mut plain = !b.is_prop(PropId::Multiple)
+                || exact_core_plan::literal_value(plan, &b) == Some(single);
+            let closed = !b.is_prop(PropId::Type)
+                || exact_core_plan::closed_string_words(plan, &b, |word| {
+                    plain &= !["password", "search"]
+                        .iter()
+                        .any(|own| word.eq_ignore_ascii_case(own));
+                });
+            closed && plain
+        })
 }
 
 /// Check AppKit presenters against the plan. A refused motion still needs native
@@ -47,6 +65,27 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
         "handlers.event.selectionchange",
         "selectionchange needs a text field or a selectable paragraph on macOS",
         "Set user-select to text on a passive paragraph.",
+    );
+    let pasted = exact_core_plan::native_tables::listeners(plan, EventKind::Paste);
+    let (message, guidance) = if is_origin {
+        (
+            "a macOS Origin app cannot hand pasted files to its server",
+            "Use `input` or `change` to read the updated field value, including pasted text.",
+        )
+    } else {
+        (
+            "`paste=` needs a `textarea` or a one-line text `input` on macOS",
+            "Move `paste=` to the `textarea` or `input` that takes the keyboard. Password, search and `multiple` inputs keep AppKit's paste.",
+        )
+    };
+    report(
+        pasted
+            .filter(|(_, node)| is_origin || !pastes(plan, node))
+            .map(|(id, _)| AdmissionSite::Node(id))
+            .collect(),
+        "handlers.event.paste",
+        message,
+        guidance,
     );
     if is_origin {
         report(
@@ -98,8 +137,8 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
             .map(AdmissionSite::Binding)
             .collect(),
         "host.macos.keyframe-animations",
-        "macOS native host supports only opacity, translate and planar rotate tracks in CSS keyframe animations (`Table::KeyframeAnim`)",
-        "use opacity, translate or rotate keyframes with fixed timing choices or target iOS",
+        "macOS native host supports only opacity, scale, translate and planar rotate tracks in CSS keyframe animations (`Table::KeyframeAnim`)",
+        "use opacity, scale, translate or rotate keyframes with fixed timing choices or target iOS",
     );
     (out, presses || animations)
 }

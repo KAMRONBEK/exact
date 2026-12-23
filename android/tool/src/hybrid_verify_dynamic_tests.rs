@@ -542,17 +542,48 @@ fn seeded_relink_requires_both_executables_at_the_declared_minimum() {
 
 #[test]
 fn seeded_child_order_requires_matching_library_and_reader() {
+    check_wire_pair(
+        "ChildOrder",
+        "EXACT_CHILD_ORDER",
+        "child order",
+        minimal_plan_bytes(),
+        None,
+    );
+}
+
+#[test]
+fn seeded_backdrop_requires_matching_plan_library_and_reader() {
+    let glass = contract::compile(
+        r##"component App:
+  view:
+    box backgroundMaterial="glass" -exact-glass-tint="#ffffff40"
+"##,
+    )
+    .unwrap()
+    .encode();
+    for (plan, selected) in [(&glass[..], true), (minimal_plan_bytes(), false)] {
+        check_wire_pair(
+            "MaterialBackdrop",
+            "EXACT_MATERIAL_BACKDROP",
+            "material backdrop",
+            plan,
+            Some(selected),
+        );
+    }
+}
+
+fn check_wire_pair(class: &str, marker: &str, label: &str, plan: &[u8], selected: Option<bool>) {
     let opts = HybridVerifyOptions::default();
     let expected = resolve_expectations(&opts).unwrap();
     let so = host_library(expected.min_sdk);
     let mut activity = minimal_dex("Lexact/android/ExactActivity;");
     set_marker(&mut activity, "R8", expected.min_sdk);
-    let order = minimal_dex("Lexact/android/ChildOrder;");
+    let order = minimal_dex(&format!("Lexact/android/{class};"));
     for reader in [false, true] {
         let mut entries = vec![
             ("AndroidManifest.xml", b"manifest".as_slice(), 0),
             ("resources.arsc", b"res", 0),
-            ("assets/app.plan", minimal_plan_bytes(), 0),
+            ("assets/app.plan", plan, 0),
             ("lib/arm64-v8a/libexact_android.so", &so, 0),
             ("classes.dex", &activity, 0),
         ];
@@ -565,7 +596,7 @@ fn seeded_child_order_requires_matching_library_and_reader() {
             if encoder {
                 tools
                     .android_exports
-                    .push_str("EXACT_CHILD_ORDER R 00002000 00000001\n");
+                    .push_str(&format!("{marker} R 00002000 00000001\n"));
             }
             let zip = crate::verify::zip_directory(std::io::Cursor::new(&apk)).unwrap();
             let entries = zip.entries(&apk, None, "invalid test archive");
@@ -579,12 +610,84 @@ fn seeded_child_order_requires_matching_library_and_reader() {
                 pack,
                 verify_hybrid_with(&apk, &opts, &expected, &tools).map(drop),
             ] {
-                if reader == encoder {
+                if reader == encoder && selected.is_none_or(|v| v == reader) {
                     result.unwrap();
                 } else {
-                    assert!(result.unwrap_err().contains("child order"));
+                    assert!(result.is_err_and(|e| e.contains(label)), "{label} accepted or misdiagnosed reader={reader} encoder={encoder} plan={selected:?}");
                 }
             }
         }
+    }
+}
+
+fn product_apk(body: &str, full: bool) -> Vec<u8> {
+    let source = format!("component App:\n  state plain = true\n  view:\n    {body}\n");
+    let plan = contract::compile(&source).unwrap().encode();
+    let so = host_library(29);
+    let activity = minimal_dex("Lexact/android/ExactActivity;");
+    let controller = minimal_dex("Lexact/android/GestureController$ScaleSlot;");
+    let mut entries = vec![
+        ("AndroidManifest.xml", b"manifest".as_slice(), 0),
+        ("resources.arsc", b"res", 0),
+        ("assets/app.plan", &plan, 0),
+        ("lib/arm64-v8a/libexact_android.so", &so, 0),
+        ("classes.dex", &activity, 0),
+    ];
+    if full {
+        entries.push(("classes2.dex", &controller, 0));
+    }
+    build_zip(&entries, true)
+}
+
+#[test]
+fn seeded_gesture_controller_must_match_the_packaged_plan() {
+    let mut opts = HybridVerifyOptions::default();
+    let expected = resolve_expectations(&opts).unwrap();
+    for (body, needs) in [
+        ("column", false),
+        (r#"column gesture="swipe(both, knee=64, commit=110)""#, true),
+    ] {
+        for full in [false, true] {
+            let apk = product_apk(body, full);
+            for kind in ["T", "U"] {
+                let mut tools = MockTools::plain(&expected.package, false);
+                tools.android_symbols.push_str(&format!(
+                    "00002000 {kind} Java_exact_android_Native_gestureCreate\n"
+                ));
+                for host_dev in [false, true] {
+                    opts.host_dev = host_dev;
+                    let result = verify_hybrid_with(&apk, &opts, &expected, &tools);
+                    if (host_dev || needs) == full && full == (kind == "T") {
+                        result.unwrap();
+                    } else {
+                        assert!(result.unwrap_err().contains("gestureCreate"));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn seeded_markdown_must_be_present_in_the_packaged_library() {
+    let opts = HybridVerifyOptions::default();
+    let expected = resolve_expectations(&opts).unwrap();
+    for markup in [
+        r#""none""#,
+        r#""markdown""#,
+        r#"(plain ? "none" : "markdown")"#,
+    ] {
+        let apk = product_apk(&format!(r#"text "**A**" markup={markup}"#), false);
+        let mut tools = MockTools::plain(&expected.package, false);
+        let result = verify_hybrid_with(&apk, &opts, &expected, &tools);
+        if markup == r#""none""# {
+            result.unwrap();
+        } else {
+            assert!(result.unwrap_err().contains("Markdown"));
+        }
+        tools
+            .android_symbols
+            .push_str("00002000 R EXACT_MARKDOWN\n");
+        verify_hybrid_with(&apk, &opts, &expected, &tools).unwrap();
     }
 }

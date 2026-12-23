@@ -289,20 +289,34 @@ impl AssetFlow {
     }
 }
 
-fn stdlib_preserves_asset_strings(f: Stdlib) -> Option<bool> {
+fn call_assets(f: Stdlib, stack: &mut Vec<AssetFlow>) -> AssetFlow {
+    let arity = f.arity();
+    let mut args = stack.drain(stack.len().saturating_sub(arity)..);
+    // Missing operands precede the values on the stack.
+    let mut result = if args.len() == arity {
+        args.next().unwrap_or_default()
+    } else {
+        AssetFlow::default()
+    };
     match f {
+        Stdlib::ToLowerCase => result.apply_case(CaseTransform::Lower),
+        Stdlib::ToUpperCase => result.apply_case(CaseTransform::Upper),
+        Stdlib::ToString => {}
+        Stdlib::Concat => {
+            for arg in args {
+                result.extend_from(&arg);
+            }
+            result.clear_url_flags();
+        }
         Stdlib::Slice
         | Stdlib::First
         | Stdlib::At
         | Stdlib::SortBy
         | Stdlib::Trim
-        | Stdlib::ToString
-        | Stdlib::ToLowerCase
-        | Stdlib::ToUpperCase
-        | Stdlib::Flat => Some(false),
-        Stdlib::Concat => Some(true),
-        _ => None,
+        | Stdlib::Flat => result.clear_url_flags(),
+        _ => return AssetFlow::default(),
     }
+    result
 }
 
 fn collect_value_assets(
@@ -312,29 +326,21 @@ fn collect_value_assets(
     out: &mut Vec<String>,
 ) {
     match value {
-        Value::HeapStr(_) | Value::InlineStr(_) if field_path.is_empty() => {
-            if let Some(s) = value.as_str() {
-                let candidate = case.apply(s);
-                if local_asset_literal(&candidate) {
-                    out.push(candidate);
-                }
+        exact_plan::str_value!() if field_path.is_empty() => {
+            let candidate = case.apply(value.text());
+            if local_asset_literal(&candidate) {
+                out.push(candidate);
             }
         }
         Value::Option(Some(inner)) => collect_value_assets(inner, field_path, case, out),
-        Value::List(items) => {
-            for item in items.iter() {
-                collect_value_assets(item, field_path, case, out);
+        Value::Record(fields) if !field_path.is_empty() => {
+            if let Some(field) = fields.get(field_path[0] as usize) {
+                collect_value_assets(field, &field_path[1..], case, out);
             }
         }
-        Value::Record(fields) => {
-            if let Some((&idx, rest)) = field_path.split_first() {
-                if let Some(field) = fields.get(idx as usize) {
-                    collect_value_assets(field, rest, case, out);
-                }
-            } else {
-                for field in fields.iter() {
-                    collect_value_assets(field, &[], case, out);
-                }
+        Value::List(items) | Value::Record(items) => {
+            for item in items.iter() {
+                collect_value_assets(item, field_path, case, out);
             }
         }
         _ => {}
@@ -562,33 +568,7 @@ fn analyze_flow_range(
                         idx += 1;
                         continue;
                     };
-                    let arity = f.arity();
-                    let mut args = Vec::with_capacity(arity);
-                    for _ in 0..arity {
-                        args.push(stack.pop().unwrap_or_default());
-                    }
-                    args.reverse();
-                    let mut out = AssetFlow::default();
-                    if let Some(all_args) = stdlib_preserves_asset_strings(f) {
-                        if all_args {
-                            for arg in &args {
-                                out.extend_from(arg);
-                            }
-                        } else if let Some(first) = args.first() {
-                            out.extend_from(first);
-                        }
-                    }
-                    match f {
-                        Stdlib::ToLowerCase => out.apply_case(CaseTransform::Lower),
-                        Stdlib::ToUpperCase => out.apply_case(CaseTransform::Upper),
-                        _ => {}
-                    }
-                    if !matches!(
-                        f,
-                        Stdlib::ToString | Stdlib::ToLowerCase | Stdlib::ToUpperCase
-                    ) {
-                        out.clear_url_flags();
-                    }
+                    let out = call_assets(f, &mut stack);
                     stack.push(out);
                 }
                 _ => {
@@ -624,7 +604,6 @@ fn analyze_flow_range(
 
 struct AssetWalker<'a, 'b> {
     plan: &'a Plan<'b>,
-    slot_owners: BTreeMap<exact_plan::RegionsId, ComponentUsesId>,
     writers: BTreeMap<Output, Vec<u32>>,
     action_handlers: BTreeMap<ActionsId, Vec<(NodesId, HandlersId)>>,
     action_slots: BTreeMap<ActionsId, Vec<(ComponentUsesId, usize, ComponentUseActionsId)>>,
@@ -683,12 +662,8 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
                 entry.or_default().push((NodesId(site as u32), hid));
             }
         }
-        let mut slot_owners = BTreeMap::new();
         let mut action_slots: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for uf in &plan.component_use_frames {
-            if let Some(arm) = uf.slot_arm {
-                slot_owners.insert(plan.arm(arm).region, uf.use_id);
-            }
             for (slot_idx, act_id) in uf.action_args.iter().enumerate() {
                 let entry = action_slots.entry(plan.component_use_action(act_id).target);
                 entry.or_default().push((uf.use_id, slot_idx, act_id));
@@ -703,7 +678,6 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
         }
         Self {
             plan,
-            slot_owners,
             writers,
             action_handlers,
             action_slots,
@@ -726,28 +700,11 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
     }
 
     /// Slot fills inherit the caller's scope. Only lexical regions consume depth.
-    fn scope_region(
-        &self,
-        mut arm: Option<ArmsId>,
-        mut depth: u16,
-    ) -> Option<exact_plan::RegionsId> {
-        let mut hops = 0;
-        while let Some(id) = arm {
-            let rid = self.plan.arm(id).region;
-            if let Some(&uid) = self.slot_owners.get(&rid) {
-                hops += 1;
-                (hops <= self.plan.component_use_frames.len()).then_some(())?;
-                let u = self.plan.component_use(uid);
-                arm = self.plan.caller_arm(u);
-            } else if depth == 0 {
-                return Some(rid);
-            } else {
-                depth -= 1;
-                hops = 0;
-                arm = self.plan.region(rid).arm;
-            }
-        }
-        None
+    fn scope_region(&self, arm: Option<ArmsId>, depth: u16) -> Option<exact_plan::RegionsId> {
+        self.plan
+            .lexical_arms(arm)
+            .get(depth as usize)
+            .map(|&(_, rid)| rid)
     }
 
     fn enqueue_action_param(

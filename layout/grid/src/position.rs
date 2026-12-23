@@ -10,6 +10,8 @@ const ZERO: U = U::ZERO;
 struct Axis {
     bounds: U,
     origin: U,
+    /// The space between the positioned grid area and the grid's padding edges.
+    beyond: [U; 2],
     inset: [Option<U>; 2],
     margin: [Option<U>; 2],
     static_start: U,
@@ -48,7 +50,8 @@ impl Axis {
                             AlignSelf::Center => U::from_raw(free.raw() / 2),
                             _ => ZERO,
                         };
-                        let outside = [lo, self.bounds - lo - self.available()];
+                        let hi = self.bounds - lo - self.available();
+                        let outside = [lo + self.beyond[0], hi + self.beyond[1]];
                         abspos_overflow_shift(
                             self.authored,
                             shift,
@@ -126,9 +129,12 @@ impl Positioned {
             container.absolute_clearance
         };
         let cl_logical = logical_sides(writing, cl_sides);
-        let origins = [0, 1].map(|a| track_edges[a][0].unwrap_or(borders[a][0] + cl_logical[a][0]));
-        let ends =
-            [0, 1].map(|a| track_edges[a][1].unwrap_or(size[a] - borders[a][1] - cl_logical[a][1]));
+        let outer = [0, 1].map(|a| {
+            let start = borders[a][0] + cl_logical[a][0];
+            [start, size[a] - borders[a][1] - cl_logical[a][1]]
+        });
+        let origins = [0, 1].map(|a| track_edges[a][0].unwrap_or(outer[a][0]));
+        let ends = [0, 1].map(|a| track_edges[a][1].unwrap_or(outer[a][1]));
         let bounds = [0, 1].map(|a| (ends[a] - origins[a]).max(ZERO));
         let physical = physical_size(writing, bounds);
         let area = physical_offset(writing, size, bounds, origins.map(|o| i64::from(o.raw())));
@@ -186,6 +192,7 @@ impl Positioned {
                     != style.writing.reversed_physical_axes()[physical],
                 bounds: bounds[axis],
                 origin: origins[axis],
+                beyond: [origins[axis] - outer[axis][0], outer[axis][1] - ends[axis]],
                 inset: inset[axis],
                 margin: margin[axis],
                 static_start: if static_grid_area {

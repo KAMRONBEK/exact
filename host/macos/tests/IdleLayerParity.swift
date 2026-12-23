@@ -159,6 +159,7 @@ func macRetainsFocus(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
 func forwardBoxWheelToScrollOwner(_ view: NSView, _ event: NSEvent) -> Bool { false }
 func removeAppMaterialFromBox(_ view: SceneBoxView) {}
 func macGlassContent(_ view: NSView) -> NSView? { nil }
+func macBackdropRadius(_ box: SceneBoxView) -> CGFloat? { nil }
 func appContextClick(_ box: SceneBoxView) -> Bool { false }
 func isLocalDropHit(_ box: SceneBoxView) -> Bool { false }
 func paintMacChoice(_ view: SceneControlView, _ layer: CALayer, _ pressed: Bool) {}
@@ -434,15 +435,9 @@ private func checkIdleLayerParity() {
   panel.addSubview(icon)
 
   let paintlessBox = SceneBoxView(nodeId: 3, frame: NSRect(x: 0, y: 120, width: 120, height: 32))
-  var emptyRounded = ExactScenePaint()
-  emptyRounded.top_left_x = 8
-  emptyRounded.top_left_y = 8
-  emptyRounded.top_right_x = 8
-  emptyRounded.top_right_y = 8
-  emptyRounded.bottom_right_x = 8
-  emptyRounded.bottom_right_y = 8
-  emptyRounded.bottom_left_x = 8
-  emptyRounded.bottom_left_y = 8
+  let emptyRounded = ExactScenePaint(
+    top_left_x: 8, top_left_y: 8, top_right_x: 8, top_right_y: 8,
+    bottom_right_x: 8, bottom_right_y: 8, bottom_left_x: 8, bottom_left_y: 8)
   paintlessBox.paint = emptyRounded
   panel.addSubview(paintlessBox)
   paintlessBox.updateLayer()
@@ -458,6 +453,14 @@ private func checkIdleLayerParity() {
   overhang.apply(
     wire: makeWire("K", font: host.font), lightInk: 0, darkInk: 0, hasInk: false, host: host)
   let srgb = NSColorSpace.sRGB.cgColorSpace!
+  final class FocusMask: SceneControlView {
+    override func draw(_ dirtyRect: NSRect) { drawFocusRingMask() }
+  }
+  let mask = FocusMask(nodeId: 4, frame: NSMakeRect(0, 0, 16, 16))
+  mask.paint = emptyRounded
+  let rgba = pixels(mask, scale: 2, space: srgb, direct: true)
+  func alpha(_ x: Int, _ y: Int) -> UInt8 { rgba[(y * 32 + x) * 4 + 3] }
+  precondition(alpha(3, 3) == 0 && alpha(16, 3) == 255, "expected a circular focus mask")
   for scale: CGFloat in [1, 2] {
     window.scale = scale
     overhang.updateLayer()

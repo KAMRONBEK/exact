@@ -94,6 +94,84 @@ impl Slot {
     }
 }
 
+/// Whether this window lets another process or a global shortcut reach its commands.
+pub(super) const fn exposed<C: Sources>() -> bool {
+    #[cfg(feature = "fields")]
+    if C::INPUTS > 1 {
+        return false;
+    }
+    C::COMMAND_BUTTONS
+}
+
+/// Refuse a shortcut that could never run a command before the window reserves it.
+#[cfg(feature = "global-shortcuts")]
+pub(super) fn check_shortcut<C: Sources>(
+    plan: &exact_plan::Plan,
+    manifest: Option<&str>,
+) -> Result<(), String> {
+    use exact_core_plan::{
+        binds_focus_or_link, button, closed_words, enclosing_row, handles, node_bindings,
+        vocab::PropId::{AccessibilityKeyShortcuts, AccessibilityRole},
+        BindingKey,
+    };
+    use std::iter::successors;
+    let Some(key) = C::GLOBAL_SHORTCUT else {
+        return Ok(());
+    };
+    if !matches!(key, "PrintScreen" | "Control+Shift+PrintScreen") {
+        return Err("Set GLOBAL_SHORTCUT to PrintScreen or Control+Shift+PrintScreen".into());
+    }
+    let manifest = serde_json::from_str(manifest.unwrap_or("{}"));
+    let manifest = manifest.map_err(|e| format!("app.json: {e}"))?;
+    require_grant(&manifest, "device.global-shortcuts")?;
+    if !exposed::<C>() {
+        return Err("GLOBAL_SHORTCUT requires COMMAND_BUTTONS and at most one input".into());
+    }
+    // Follow what `publish_buttons` lists. A component's own body can mount
+    // elsewhere, so look no further than its root.
+    let runs = |node: &exact_plan::NodesRow| {
+        let native = node.node_type == NodeType::Pressable as u8 || button(plan, node);
+        let command = match node_bindings(plan, node).find(|b| b.is_prop(AccessibilityRole)) {
+            Some(role) => {
+                let mut named = false;
+                let button = |s: &str| {
+                    let mut words = s.split_ascii_whitespace();
+                    named |= words.any(|word| word.eq_ignore_ascii_case("button"));
+                };
+                let possible = !closed_words(plan, &role, button) || named;
+                possible && (native || binds_focus_or_link(plan, node))
+            }
+            None => native,
+        };
+        let scrolls = |n: exact_plan::NodesRow| {
+            NodeType::from_wire(n.node_type).is_some_and(NodeType::scrolls_by_default)
+        };
+        command
+            && handles(plan, node, exact_plan::EventKind::Press)
+            && (C::SCROLL_BUTTONS
+                || !successors(Some(*node), |n| {
+                    enclosing_row(plan, n).map(|p| plan.node(p))
+                })
+                .any(scrolls))
+    };
+    let mut named = false;
+    let known = plan.nodes.iter().filter(runs).all(|node| {
+        node_bindings(plan, &node).all(|b| {
+            let word = |s: &str| named |= names(s, key);
+            !b.is_prop(AccessibilityKeyShortcuts) || closed_words(plan, &b, word)
+        })
+    });
+    if known && !named {
+        return Err(format!("Name {key} in one button's aria-keyshortcuts"));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "global-shortcuts")]
+pub(super) fn names(shortcuts: &str, key: &str) -> bool {
+    shortcuts.split_ascii_whitespace().any(|k| k == key)
+}
+
 #[derive(Clone)]
 pub struct Watch {
     pub(super) targets: Targets,
@@ -128,6 +206,14 @@ impl Watch {
     #[cfg(windows)]
     pub(super) fn items(&self) -> Items {
         self.shown.lock().unwrap().items.clone()
+    }
+
+    /// Whether a displayed control is at this window pixel. A window with DirectWrite maps a
+    /// click to the same pixels at any scale.
+    #[cfg(all(windows, feature = "titlebar", not(feature = "warp")))]
+    pub(super) fn covers(&self, x: i32, y: i32) -> bool {
+        let shown = self.shown.lock().unwrap();
+        shown.items.controls.iter().any(|b| b.bounds.contains(x, y))
     }
 
     pub fn current(&self) -> Arc<[Button]> {
@@ -185,18 +271,37 @@ impl Watch {
         self.request(id, Action::Focus).ok()
     }
 
+    /// Run the one presented button that names `key`.
+    #[cfg(feature = "global-shortcuts")]
+    pub fn shortcut(&self, key: &str) -> Option<Message> {
+        let only = |items: &Items| {
+            let named = items.controls.iter().filter(|b| names(&b.shortcuts, key));
+            #[cfg(feature = "slider")]
+            let named = named.filter(|b| items.range(b.id).is_none());
+            let mut named = named.map(|b| b.id);
+            named.next().filter(|_| named.next().is_none())
+        };
+        self.submit(only, Action::Invoke).ok()
+    }
+
     pub(super) fn request(&self, id: Id, action: Action) -> Result<Message, Denied> {
+        self.submit(|_| Some(id), action)
+    }
+
+    /// Choose the button in the same presentation the message carries.
+    fn submit(
+        &self,
+        choose: impl FnOnce(&Items) -> Option<Id>,
+        action: Action,
+    ) -> Result<Message, Denied> {
         let shown = self.shown.lock().unwrap();
         let mut message = self.targets.capture(Input::Tick);
         if message.version != shown.version {
             return Err(Denied::Retired);
         }
-        let item = shown
-            .items
-            .controls
-            .iter()
-            .find(|b| b.id == id)
-            .ok_or(Denied::Retired)?;
+        let id = choose(&shown.items).ok_or(Denied::Retired)?;
+        let mut items = shown.items.controls.iter();
+        let item = items.find(|b| b.id == id).ok_or(Denied::Retired)?;
         if !item.enabled {
             return Err(Denied::Disabled);
         }
@@ -290,11 +395,7 @@ fn eligible<C: Sources>(scene: &exact_scene::Snapshot, node: u32) -> bool {
 
 impl Viewport {
     pub(super) fn publish_buttons<C: Sources>(&self, host: &Host<C>, controls: &[Control]) {
-        if !C::COMMAND_BUTTONS || self.shown.0 == 0 || self.shown.1 == 0 {
-            return;
-        }
-        #[cfg(feature = "fields")]
-        if C::INPUTS > 1 {
+        if !exposed::<C>() || self.shown.0 == 0 || self.shown.1 == 0 {
             return;
         }
         let Some(slot) = self

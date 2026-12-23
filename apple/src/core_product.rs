@@ -382,6 +382,8 @@ pub(super) fn engine<M: Measurer>(
     )
 }
 
+pub const ROUTES_LINKED: bool = exact_core_engine::routes(&LINKS);
+
 #[cfg(exact_host_appkit)]
 pub const PAGE_LINKED: bool = match LINKS.data {
     Some(data) => data.reads_page(),

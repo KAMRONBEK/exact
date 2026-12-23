@@ -7,6 +7,8 @@
 //! `web/tests/styles-browser.test.mjs`; its recorded verdicts are
 //! `web/tests/styles-chrome.json`.
 
+use crate::control_emission::choose;
+use crate::events::Template;
 use contract_lower::{style_names::STYLE_NAMES, tags::AttrTarget};
 use cssparser::{Parser, ParserInput, Token};
 use exact_kernel_style::style::env::{Edge, InlineInset, Region, KEYBOARD_BOTTOM, LOCAL_PREFIX};
@@ -226,9 +228,7 @@ pub(crate) fn local_insets(css: &mut String, selector: &str, selected: u32, shee
 fn inline_insets(css: &mut String, root: &str, selected: u32, sheets: bool) {
     use std::fmt::Write;
     let mut boundaries = root.to_string();
-    if sheets {
-        boundaries.push_str(",[data-route-modal][navigationpresentation=modal]");
-    }
+    boundaries.push_if(sheets, ",[data-route-modal][navigationpresentation=modal]");
     for style in [false, true] {
         for (dir, rtl) in [("ltr", 0), ("rtl", 1)] {
             let selector = if style {
@@ -550,18 +550,16 @@ impl LayoutDefaults {
 
     pub fn css(&self) -> String {
         let mut css = String::new();
-        if self.heading {
-            css.push_str(":where([data-exact-layout=h]){margin-block:0}");
-        }
-        if self.button {
-            css.push_str(":where([data-exact-layout=b]){box-sizing:content-box}");
-        }
-        if self.rule {
-            css.push_str(":where([data-exact-layout=r]){width:100%}");
-        }
-        if self.markdown.outside {
-            css.push_str("[data-exact-layout=m]>li::marker{font-variant-numeric:inherit;color:color-mix(in srgb,currentColor 62%,transparent)}");
-        }
+        css.push_if(
+            self.heading,
+            ":where([data-exact-layout=h]){margin-block:0}",
+        );
+        css.push_if(
+            self.button,
+            ":where([data-exact-layout=b]){box-sizing:content-box}",
+        );
+        css.push_if(self.rule, ":where([data-exact-layout=r]){width:100%}");
+        css.push_if(self.markdown.outside, "[data-exact-layout=m]>li::marker{font-variant-numeric:inherit;color:color-mix(in srgb,currentColor 62%,transparent)}");
         // An outside marker stays at the margin when the line is centred.
         // Hang one marker on the line, sharing the item's existing counter.
         if self.markdown.inside {
@@ -788,9 +786,6 @@ pub(crate) const fn css_name(id: StyleId) -> &'static str {
         StyleId::TextStrokeWidth => return "-webkit-text-stroke-width",
         StyleId::TextStrokeColor => return "-webkit-text-stroke-color",
         StyleId::ColumnRuleWidth => return "column-rule-width",
-        StyleId::OutlineWidth => return "outline-width",
-        StyleId::OutlineOffset => return "outline-offset",
-        StyleId::OutlineColor => return "outline-color",
         _ => {}
     }
     // Resolve each row once at compile time. The first
@@ -907,12 +902,7 @@ pub(crate) fn value(
     plan: &crate::plan::Plan,
 ) -> Result<String, String> {
     if !style.mask.has(id) {
-        return Ok(if id == StyleId::PressHaptic {
-            "none"
-        } else {
-            "unset"
-        }
-        .into());
+        return Ok(choose(id == StyleId::PressHaptic, "none", "unset").into());
     }
     if let Some((relative, value)) = style.relative.get(id) {
         let mut out = String::new();

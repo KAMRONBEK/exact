@@ -418,6 +418,7 @@ fn image_extension_links_only_for_authored_edges() {
 fn image_extension_follows_the_local_title_bar_with_one_bitmap() {
     let mut source = exact_apple_tool::build::image_data_swift(true);
     source.push_str(concat!(
+        include_str!("../../../apple/image-pipeline/ExactAppFiles.swift"),
         include_str!("../../../apple/image-pipeline/ImagePixels.swift"),
         include_str!("../swift/ActualSize.swift"),
         include_str!("../swift/IdentifiedView.swift"),
@@ -562,6 +563,63 @@ let wire2 = Data({:?}).base64EncodedString()
     ]
     .join("\n");
     run_swift(&source, Some(scene_h));
+}
+
+#[test]
+fn editor_links_only_matching_safe_padding() {
+    for (kind, padding, reads) in [
+        (
+            "textarea",
+            "calc(5px + var(--exact-safe-area-inset-bottom))",
+            true,
+        ),
+        ("textarea", "5px", false),
+        ("input", "var(--exact-safe-area-inset-bottom)", false),
+    ] {
+        for worker in [false, true] {
+            let mut source = format!(
+                r#"component App:
+  state rows = range(40)
+  view:
+    main viewport-fit="cover":
+      {kind} aria-label="Note" padding-bottom="{padding}"
+"#
+            );
+            if worker {
+                source.push_str(r#"      list id="rows" virtualized=true width=200 height=100 estimated-item-height=40:
+        for i in rows key=i:
+          row height=40:
+            text "Row"
+"#);
+            }
+            let plan = contract::compile(&source).unwrap();
+            let mut cfg = MacosAppConfig::defaults_for("Note");
+            cfg.worker_engine = worker;
+            let selected = select_for_plan(&plan, &cfg, true);
+            assert_eq!(selected.worker_engine, worker);
+            assert!(!selected.navigation_scroll);
+            let (header, swift) = emit_links(&selected);
+            assert!(swift.contains("SceneTextFieldCell: NSTextFieldCell"));
+            assert!(swift.contains("SceneSecureTextFieldCell: NSSecureTextFieldCell"));
+            assert_eq!(
+                swift
+                    .matches("setAccessibleText(value, using: super.setAccessibilityValue)")
+                    .count(),
+                2
+            );
+            assert!(!swift.contains("SceneRecipientCell:"));
+            assert_eq!(swift.contains("exact_session_navigation_clearance("), reads);
+            assert_eq!(
+                header.contains("exact_worker_navigation_clearance("),
+                worker && reads
+            );
+            let mut origin = selected;
+            origin.origin = true;
+            assert!(!emit_links(&origin)
+                .1
+                .contains("exact_session_navigation_clearance("));
+        }
+    }
 }
 
 #[test]

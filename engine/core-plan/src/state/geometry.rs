@@ -2,6 +2,7 @@
 use super::*;
 use exact_core::layout_seam::driver::ViewReport;
 use exact_core::scene_delta::{ReaderProjection, StringProperty};
+use exact_core_data::viewport::project_record;
 use exact_plan::{ResourcesRow, TypeKind, TypesId};
 
 mod chain;
@@ -238,39 +239,6 @@ pub fn geometry_keyboard(plan: &Plan) -> bool {
         || any_wants(plan, "observations", "keyboardUndocked")
 }
 
-fn record(
-    plan: &Plan,
-    ty: TypesId,
-    mut field: impl FnMut(&str, TypesId) -> Option<Value>,
-) -> Option<Value> {
-    let row = plan.type_(ty);
-    if row.kind != TypeKind::Record {
-        return None;
-    }
-    let len = row.fields.len as usize;
-    let mut iter = named_fields(plan, ty);
-    let mut next = || -> Option<Value> {
-        let (name, field_ty) = iter.next()?;
-        let value = field(name, field_ty)?;
-        value.conforms(plan, field_ty).then_some(value)
-    };
-    let items = match len {
-        0 => exact_plan::Items::default(),
-        1 => [next()?].into(),
-        2 => [next()?, next()?].into(),
-        3 => [next()?, next()?, next()?].into(),
-        4 => [next()?, next()?, next()?, next()?].into(),
-        _ => {
-            let mut fields = Vec::with_capacity(len);
-            for _ in 0..len {
-                fields.push(next()?);
-            }
-            fields.into()
-        }
-    };
-    Some(Value::Record(items))
-}
-
 // Admission checks all nested types once. During publication an unavailable
 // family needs no temporary record, even for a large requested shape.
 #[derive(Clone, Copy)]
@@ -308,7 +276,7 @@ fn numbers<const N: usize>(
     names: [&str; N],
     values: [f64; N],
 ) -> Option<Value> {
-    record(plan, ty, |name, _| {
+    project_record::<0>(plan, ty, |name, _| {
         let i = names.iter().position(|&key| key == name)?;
         Some(Value::Number(values[i]))
     })
@@ -329,7 +297,7 @@ fn keyboard(fields: Projection<'_>, ty: TypesId, keys: Option<Keyboard>) -> Opti
             keys.and_then(|k| k.guide),
             keys.and_then(|k| k.tracking),
         );
-        record(p, inner, |name, field| match name {
+        project_record::<0>(p, inner, |name, field| match name {
             "docked" => fields.optional(field, true, |_| {
                 Some(Value::Bool(keys.is_some_and(|k| k.docked)))
             }),
@@ -339,7 +307,7 @@ fn keyboard(fields: Projection<'_>, ty: TypesId, keys: Option<Keyboard>) -> Opti
             "occupancy" => fields.optional(field, true, |t| numbers(p, t, AXES, rect.map(points))),
             "near" | "away" => fields.optional(field, tracking.is_some(), |t| {
                 let mask = tracking.unwrap_or_default()[usize::from(name == "away")];
-                record(p, t, |edge, _| {
+                project_record::<0>(p, t, |edge, _| {
                     let i = EDGES.iter().position(|&key| key == edge)?;
                     Some(Value::Bool(mask & (1 << i) != 0))
                 })
@@ -362,7 +330,7 @@ pub(crate) fn project(plan: &Plan, row: &ResourcesRow, reading: Option<&Reading>
     }
     let available = reading.frame.is_some();
     let frame = reading.frame.unwrap_or_default();
-    record(plan, ty, |name, ty| match name {
+    project_record::<0>(plan, ty, |name, ty| match name {
         "available" => Some(Value::Bool(available)),
         "generation" => Some(Value::Number(reading.generation as f64)),
         "frame" => fields.optional(ty, available, |ty| numbers(plan, ty, AXES, frame)),
@@ -375,7 +343,7 @@ pub(crate) fn project(plan: &Plan, row: &ResourcesRow, reading: Option<&Reading>
             numbers(plan, ty, ["width", "height"], size.map(points))
         }),
         "observations" => fields.optional(ty, available, |inner| {
-            record(plan, inner, |family, edges| {
+            project_record::<0>(plan, inner, |family, edges| {
                 let band = match family {
                     "safeArea" => reading.safe,
                     "safeAreaCorners" => reading.safe_corners,
@@ -397,7 +365,7 @@ pub(crate) fn project(plan: &Plan, row: &ResourcesRow, reading: Option<&Reading>
         "keyboard" => keyboard(fields, ty, reading.keyboard),
         "scroll" => fields.optional(ty, reading.scroll.is_some(), |ty| {
             let [insets, frame, content] = reading.scroll.unwrap_or_default();
-            record(plan, ty, |field, ty| {
+            project_record::<0>(plan, ty, |field, ty| {
                 let (keys, values) = match field {
                     "adjustedContentInset" => (EDGES, insets),
                     "frameLayoutGuide" => (AXES, frame),
@@ -414,7 +382,7 @@ pub(crate) fn project(plan: &Plan, row: &ResourcesRow, reading: Option<&Reading>
                 || reading.auxiliary.is_some(),
             |ty| {
                 let edges = ["", "unspecified", "leading", "trailing"];
-                record(plan, ty, |field, ty| match field {
+                project_record::<0>(plan, ty, |field, ty| match field {
                     "verticalBarEdge" => {
                         fields.optional(ty, reading.vertical_bar_edge != 0, |_| {
                             Some(Value::str(edges.get(reading.vertical_bar_edge as usize)?))

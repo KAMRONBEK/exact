@@ -1,5 +1,5 @@
 {
-  "version": 222,
+  "version": 310,
   "paint_styles": [
     "BackgroundColor",
     "BorderWidthTop",
@@ -1704,11 +1704,8 @@
         "backGuarded": 31,
         "presenterLive": 30
       },
+      "default_fields": [["presented_stack"]],
       "native_fields": [
-        [
-          "presented_stack",
-          "u32"
-        ],
         [
           "back_withheld",
           "u32",
@@ -1766,6 +1763,10 @@
             3
           ],
           "adaptive split column ordinal (0..=3); distinct from outlet (scene container NodeId) and modal_group (LLP 1212.000 D2)"
+        ],
+        [
+          "presented_stack",
+          "u32"
         ]
       ],
       "rules": {
@@ -2418,10 +2419,10 @@
           "LLP 1253.000 D5. 0 for plain source, 1 for Markdown, 2 for Markdown with paragraph breaks on Return."
         ],
         [
-          "selection_change",
+          "editor_events",
           "u32",
-          [0, 1],
-          "Report the multiline editor's UTF-16 selection with its source text."
+          [0, 3],
+          "Report UTF-16 selection and source text (bit 0) or composition completion (bit 1), independently."
         ],
         [
           "content_sizing",
@@ -3121,6 +3122,9 @@
           ],
           "0 platform default, otherwise kernel ObjectFit discriminant plus one"
         ],
+        ["volume", "f32", [0.0, 1.0]],
+        ["rate", "f32", [0.25, 4.0]],
+        ["position", "f32", "finite", "Seconds. Each new value seeks the player. -1 without a currentTime."],
         [
           "src",
           "str"
@@ -3359,6 +3363,7 @@
     {
       "name": "Transform",
       "rows": "transforms",
+      "exclusive_arena": "positions",
       "feature": "native",
       "presented": false,
       "key": [
@@ -3835,7 +3840,7 @@
       "name": "AdvisoryTitle",
       "rows": "advisory_titles",
       "standalone": "advisory",
-      "source": "UIKit builds with button hints publish aria-description on buttons and pressables. Other builds publish title.",
+      "source": "UIKit builds with control hints publish aria-description on buttons (including projected tabs), pressables, links, switches, text fields and images. Other native builds publish title.",
       "feature": "native",
       "presented": true,
       "key": [
@@ -4368,7 +4373,7 @@
           "u32",
           [
             0,
-            11
+            27
           ]
         ],
         [
@@ -4377,7 +4382,7 @@
         ]
       ],
       "rules": {
-        "flags": "Bit 0 marks an explicit Tab rank, including zero. Bit 1 retains focus on a click. Bits 2 and 3 govern Return on descendants, with 0 for inheritance, 1 for platform handling and 2 for activation as with Space."
+        "flags": "Bit 0 marks an explicit Tab rank, including zero. Bit 1 retains focus on a click. Bits 2 and 3 govern Return on descendants, with 0 for inheritance, 1 for platform handling and 2 for activation as with Space. Bit 4 marks a field with a `paste` handler."
       }
     },
     {
@@ -5206,9 +5211,35 @@
       "swift": "ExactSceneReplace",
       "sparse": true,
       "doc": "List row roots the engine paired (LLP 1078, LLP 1251.000): each created `node` may take the views of the removed `from`, and matching descendants in preorder take those of `from`'s (exact preorder match, or matching non-leaf skeleton with bounded optional leaf differences handled by the consumer's child subsequence walk; neither subtree holds a field). Complete for the revision: read it before the revision's removals and node records. Each `from` is a node the consumer holds and this revision removes, each `node` one it creates. A whole revision carries none; a reader that ignores it reads the revision as without it."
+    },
+    {
+      "name": "positions",
+      "feature": "native",
+      "rust": "Position",
+      "swift": "ExactScenePosition",
+      "sparse": true,
+      "doc": "Plain translations in ascending mounted node order. Zero clears the transform."
     }
   ],
   "records": [
+    {
+      "name": "Position",
+      "feature": "native",
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "tx",
+          "f32"
+        ],
+        [
+          "ty",
+          "f32"
+        ]
+      ]
+    },
     {
       "name": "GradientStop",
       "fields": [
@@ -5669,8 +5700,8 @@
       ]
     }
   ],
-  "core_version": 241,
-  "typography_version": 242,
+  "core_version": 309,
+  "typography_version": 311,
   "uikit_decoration": {
     "none": [],
     "underline": [
@@ -5689,8 +5720,8 @@
   "shortcuts_version_bit": 262144,
   "advisory_version_bit": 524288,
   "markdown_labels_version_bit": 1048576,
-  "native_version": 299,
-  "admission_version": 300,
+  "native_version": 303,
+  "admission_version": 304,
   "field_traits": {
     "content": [
       [
@@ -6173,6 +6204,18 @@
     [
       "file-cancel",
       48
+    ],
+    [
+      "paste",
+      49
+    ],
+    [
+      "marked-input",
+      50
+    ],
+    [
+      "composition-end",
+      51
     ]
   ],
   "geometry_events": [
@@ -6350,10 +6393,10 @@
       }
     ]
   },
-  "vector_version": 225,
-  "typography_vector_version": 226,
-  "native_vector_version": 301,
-  "admission_vector_version": 302,
+  "vector_version": 307,
+  "typography_vector_version": 308,
+  "native_vector_version": 305,
+  "admission_vector_version": 306,
   "vector_kinds": [
     {
       "name": "Svg",

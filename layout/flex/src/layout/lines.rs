@@ -64,19 +64,25 @@ impl Layout {
 
     /// Whether this is a wrapping column whose parent gave it an indefinite height (CSS
     /// Flexbox 1 §9.8). If that is the height of its content, it keeps the lines it was
-    /// measured with, though a negative margin can make them overflow it on the way.
+    /// measured with, though a negative margin can make them overflow it on the way. A
+    /// parent that also gives it another width leaves its own height out: as in browsers,
+    /// it then breaks its lines at the given height.
     fn fits_its_content(&self, parent: &BoxStyle) -> bool {
         self.c.main == 1
             && parent.flex_wrap != FlexWrap::Nowrap
             && self.space.fixed[1].is_some_and(|(_, definite)| !definite.0)
+            && !self.space.ignore_own_size[1]
     }
 
-    /// Whether the given height differs from the content's, so that it breaks the lines.
+    /// Whether the given height differs from the one the lines were measured at, the
+    /// column's own or else its content's, so that it breaks them.
     pub(super) fn breaks_again(&self, parent: &BoxStyle) -> bool {
+        let own = parent.size[1].is_nonneg_finite_px();
+        let measured = self.c.metrics.size[1].filter(|_| own);
+        let measured = measured.unwrap_or(self.natural_main + self.c.metrics.edges[1]);
         self.items.len() > 1
             && self.fits_its_content(parent)
-            && self.content_limit(Some(self.natural_main + self.c.metrics.edges[1]))
-                != self.c.inner[1]
+            && self.content_limit(Some(measured)) != self.c.inner[1]
     }
 
     /// Collects one item again, at the given height. Returns whether it was the last one.

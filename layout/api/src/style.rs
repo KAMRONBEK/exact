@@ -53,6 +53,16 @@ keywords! {
     TextOrientation { Mixed, Sideways };
     UnicodeBidi { Normal, Embed, Isolate, BidiOverride, IsolateOverride, Plaintext }
 }
+impl FlexDirection {
+    #[inline]
+    pub fn is_column(self) -> bool {
+        matches!(self, Self::Column | Self::ColumnReverse)
+    }
+    #[inline]
+    pub fn is_reverse(self) -> bool {
+        matches!(self, Self::RowReverse | Self::ColumnReverse)
+    }
+}
 impl Display {
     /// Route a child after its parent has checked eligibility for the layout path.
     #[inline]
@@ -98,14 +108,25 @@ pub enum LengthValue {
 impl LengthValue {
     fn has_nan(self, calc: &CalcTable) -> bool {
         match self {
-            Self::Auto | Self::Keyword(_) => false,
             Self::Px(n) | Self::Percent(n) => n.is_nan(),
-            Self::AuthoredPercent(_) => false,
             Self::Calc(id) => calc.get(id).has_nan(),
+            _ => false,
         }
     }
     pub fn is_percentage(self) -> bool {
         matches!(self, Self::Percent(_) | Self::AuthoredPercent(_))
+    }
+    /// This length as a sum. `auto` and the sizing keywords have none.
+    pub fn sum(self, calc: &CalcTable) -> Option<CalcExpression> {
+        let mut sum = CalcExpression::default();
+        match self {
+            Self::Auto | Self::Keyword(_) => return None,
+            Self::Px(px) => sum.px = f64::from(px),
+            Self::Percent(fraction) => sum.fraction = f64::from(fraction),
+            Self::AuthoredPercent(percent) => sum.percent = percent,
+            Self::Calc(id) => sum = *calc.get(id),
+        }
+        Some(sum)
     }
     /// Whether this value is literally `0px` (positive or negative zero).
     #[inline]
@@ -197,6 +218,12 @@ pub struct CalcExpression {
     pub percent: AuthoredPercentage,
 }
 impl CalcExpression {
+    pub fn pixels(px: f64) -> Self {
+        Self {
+            px,
+            ..Self::default()
+        }
+    }
     /// Pixels. Scaling by 64 is exact, so a sum without a percentage term
     /// equals `px + fraction * basis`.
     pub fn at(self, basis: LayoutUnit) -> f64 {
@@ -231,14 +258,12 @@ impl CalcTable {
         if expression.fraction.is_infinite() {
             expression.px = f64::NAN;
         }
-        let id = CalcId(
-            self.expressions
-                .len()
-                .try_into()
-                .expect("calc table exhausted"),
-        );
+        let id = self.next_id();
         self.expressions.push(expression);
         id
+    }
+    pub(crate) fn next_id(&self) -> CalcId {
+        CalcId(u32::try_from(self.expressions.len()).expect("calc table exhausted"))
     }
     pub fn get(&self, id: CalcId) -> &CalcExpression {
         &self.expressions[id.0 as usize]
@@ -335,6 +360,10 @@ pub struct GridContainerStyle {
     pub auto_tracks: [Vec<GridTrackSize>; 2],
     pub auto_repeat: [Option<GridAutoRepeat>; 2],
     pub justify_items: GridAlignment,
+    /// A `-webkit-` text alignment also places normally aligned blocks.
+    /// Store its `Left`, `Center` or `Right` edge in `TextStyle::text_align`.
+    /// Other values place blocks at inline-start.
+    pub legacy_text_align: bool,
     pub align_items: GridAlignment,
     pub flow_tolerance: GridFlowTolerance,
     /// Both axes share parent tracks. The parent places the projected
@@ -404,7 +433,7 @@ pub struct FlexOutset {
     pub fixed: LayoutUnit,
 }
 
-/// Intrinsic inner sizes of a size-contained block in logical axes.
+/// Intrinsic inner sizes of a size-contained box in logical axes.
 /// An absent override sizes the axis as if empty, which can still
 /// leave room for the block's own columns (CSS Sizing 4 §5.2).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -421,6 +450,24 @@ pub struct BlockStyle {
     pub size_containment: Option<SizeContainment>,
 }
 
+/// What a box is to the parent that lays it out by rules of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoxPart {
+    /// The first in-flow block of a fieldset, placed over its block-start
+    /// border. The caller supplies a blockified legend with zero block margins.
+    RenderedLegend,
+    TableCaption,
+    TableRow,
+    TableHead,
+    TableBody,
+    TableFoot,
+    /// A cell of a table. It fills its slot, and its inline sizes count only towards the
+    /// widths of the columns (CSS Tables 3 §3.8).
+    TableCell,
+    /// A table in a flex container, a grid or a cell. Its content sizes leave out the
+    /// percentages of its columns.
+    NestedTable,
+}
 #[derive(Clone, Debug, PartialEq)]
 pub struct BoxStyle {
     pub display: Display,
@@ -434,9 +481,7 @@ pub struct BoxStyle {
     /// inline content, placed in a line (CSS 2.2 §10.3.7). False for every
     /// other box.
     pub hypothetical_inline: bool,
-    /// The first in-flow block of a fieldset, placed over its block-start
-    /// border. The caller supplies a blockified legend with zero block margins.
-    pub rendered_legend: bool,
+    pub part: Option<BoxPart>,
     pub size: [LengthValue; 2],
     pub min_size: [LengthValue; 2],
     pub max_size: [LengthValue; 2],
@@ -492,7 +537,7 @@ impl Default for BoxStyle {
             leaf_sizing: Default::default(),
             position: Position::default(),
             hypothetical_inline: false,
-            rendered_legend: false,
+            part: None,
             size: [LengthValue::Auto; 2],
             min_size: [LengthValue::Auto; 2],
             max_size: [LengthValue::Auto; 2],
@@ -608,6 +653,13 @@ impl BoxStyle {
     }
 }
 impl BoxStyle {
+    /// Whether this is a table cell with a definite height. Those of its row and row group are
+    /// not its own.
+    pub fn has_cell_height(&self, calc: &CalcTable) -> bool {
+        self.part == Some(BoxPart::TableCell)
+            && self.min_size[1] != LengthValue::Auto
+            && !self.min_size[1].reads_basis(calc)
+    }
     pub fn ratio_box_sizing(&self) -> BoxSizing {
         if self.aspect_ratio_content_box {
             BoxSizing::ContentBox
@@ -641,10 +693,7 @@ impl BoxStyle {
         read_maybe_dep(
             &mut deps,
             calc,
-            usize::from(matches!(
-                self.flex_direction,
-                FlexDirection::Column | FlexDirection::ColumnReverse
-            )),
+            usize::from(self.flex_direction.is_column()),
             self.flex_basis,
         );
         if let GridFlowTolerance::Length(l) = self.grid_container.flow_tolerance {
@@ -815,6 +864,36 @@ pub struct NodeInfo<'a> {
     pub has_leaf: bool,
 }
 
+/// The tree may keep a yes in `SubtreeHints::node_flags`. Without one, the style is read.
+impl NodeInfo<'_> {
+    /// `BoxStyle::is_simple_flex`.
+    #[inline(always)]
+    pub fn is_simple_flex(&self) -> bool {
+        let kept = self.hints.node_flags & SubtreeHints::NODE_SIMPLE_FLEX != 0;
+        debug_assert!(!kept || self.style.is_simple_flex(), "a stale style flag");
+        kept || self.style.is_simple_flex()
+    }
+
+    #[inline(always)]
+    fn keeps_plain_item(&self) -> bool {
+        let kept = self.hints.node_flags & SubtreeHints::NODE_PLAIN_ITEM != 0;
+        debug_assert!(!kept || self.style.is_plain_item(), "a stale style flag");
+        kept
+    }
+
+    /// `BoxStyle::is_plain_item`.
+    #[inline(always)]
+    pub fn is_plain_item(&self) -> bool {
+        self.keeps_plain_item() || self.style.is_plain_item()
+    }
+
+    /// `BoxStyle::needs_general_sizing`, which no plain item does.
+    #[inline(always)]
+    pub fn needs_general_sizing(&self) -> bool {
+        !self.keeps_plain_item() && self.style.needs_general_sizing()
+    }
+}
+
 pub trait LayoutTree {
     /// Release one owned tree slot after the last question. Borrowed stores have none.
     fn retire_slot(&mut self) -> bool;
@@ -850,7 +929,8 @@ pub trait LayoutTree {
     fn style_epoch(&self, node: NodeKey) -> Epoch {
         self.epoch(node)
     }
-    /// Generation bumped on any style, structure, text, or leaf-contract change.
+    /// Generation bumped on any style, structure, text, or leaf-contract change, but for one
+    /// of a size from some pixels to others: an answer cached for it must not read how many.
     /// Returns `None` when the tree does not track a subtree-validity generation.
     fn natural_gen(&self) -> Option<u64> {
         None
@@ -1145,7 +1225,10 @@ impl SimpleTree {
     }
     #[inline]
     pub(crate) fn set_node_has_leaf(&mut self, key: NodeKey, has_leaf: bool) {
-        self.node_mut(key).has_leaf = has_leaf;
+        let node = self.node_mut(key);
+        node.has_leaf = has_leaf;
+        // The other flags do not hold of a measured box.
+        node.hints.node_flags &= SubtreeHints::NODE_PLAIN_ITEM;
     }
     fn replace_text(&mut self, key: NodeKey, bytes: String) {
         let text = (!bytes.is_empty()).then(|| {
