@@ -36,9 +36,7 @@ function throwDom(name, message) {
 }
 
 // --- arguments, by Web IDL's rules ------------------------------------------
-// A method converts every argument, in order, before it checks any of them.
-// `+v` is the conversion to a number: it throws for a BigInt, as `Number(v)`
-// does not.
+// Convert arguments in order before drawing. Unary + rejects BigInt.
 
 /** Whether up to eight numbers are all finite: only a finite one times 0 is 0. */
 const finite = (a, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, h = 0) =>
@@ -49,23 +47,34 @@ function need(count, given) {
   if (given < count) throw new TypeError(`${count} argument${count === 1 ? "" : "s"} required, but only ${given} present.`);
 }
 function mustBe(Class, name, v) { if (!(v instanceof Class)) throw new TypeError(`The argument is not of type '${name}'.`); }
-/** A `sequence<unrestricted double>`: any iterable object, and not a string. */
-function numbers(v) {
-  if (!isObject(v) || v[Symbol.iterator] == null) throw new TypeError("The provided value cannot be converted to a sequence.");
-  return Array.from(v, toNumber);
+// Web IDL stops at a failed conversion without calling the iterator's return().
+function sequence(v, convert) {
+  if (!isObject(v)) throw new TypeError("The provided value cannot be converted to a sequence.");
+  const iterator = v[Symbol.iterator]();
+  if (!isObject(iterator)) throw new TypeError("Expected an iterator object.");
+  const next = iterator.next, list = [];
+  for (;;) {
+    const step = Reflect.apply(next, iterator, []);
+    if (!isObject(step)) throw new TypeError("Expected an iterator result object.");
+    if (step.done) return list;
+    list.push(convert(step.value));
+  }
+}
+function double(v) {
+  v = +v;
+  if (!Number.isFinite(v)) throw new TypeError("The provided double value is non-finite.");
+  return v;
 }
 /** A `long` that must be in range. */
 function long(v) {
-  v = +v;
-  if (!Number.isFinite(v)) throwDom("TypeError", "The provided double value is non-finite.");
-  v = Math.trunc(v);
-  if (v < -2147483648 || v > 2147483647) throwDom("TypeError", "Value is outside the 'long' value range.");
+  v = Math.trunc(double(v));
+  if (v < -2147483648 || v > 2147483647) throw new TypeError("Value is outside the 'long' value range.");
   return v;
 }
 const RULES = ["nonzero", "evenodd"];
-function fillRule(v) {
-  const k = v === undefined ? 0 : RULES.indexOf(`${v}`);
-  if (k < 0) throw new TypeError(`The provided value '${v}' is not a valid enum value of type CanvasFillRule.`);
+function fillRule(v = "nonzero") {
+  const rule = `${v}`, k = RULES.indexOf(rule);
+  if (k < 0) throw new TypeError(`The provided value '${rule}' is not a valid enum value of type CanvasFillRule.`);
   return k;
 }
 const ENTRIES = [["a", "m11", 1], ["b", "m12", 0], ["c", "m21", 0], ["d", "m22", 1], ["e", "m41", 0], ["f", "m42", 0]];
@@ -73,12 +82,16 @@ const ENTRIES = [["a", "m11", 1], ["b", "m12", 0], ["c", "m21", 0], ["d", "m22",
 function matrixInit(m) {
   if (m === undefined || m === null) return M.identity();
   if (!isObject(m)) throw new TypeError("The provided value is not of type 'DOMMatrix2DInit'.");
-  return ENTRIES.map(([name, alias, initial]) => {
-    const a = m[name], b = m[alias];
-    if (a === undefined) return b === undefined ? initial : +b;
-    const x = +a, y = b === undefined ? x : +b;
-    if (x !== y && (x === x || y === y)) throw new TypeError(`The '${name}' property should equal the '${alias}' property.`);
-    return x;
+  // Web IDL reads and converts dictionary members in lexicographic order.
+  const read = key => { const v = m[key]; return v === undefined ? undefined : +v; };
+  const values = ENTRIES.map(([name]) => read(name));
+  const aliases = ENTRIES.map(([, alias]) => read(alias));
+  return ENTRIES.map(([name, alias, initial], i) => {
+    const x = values[i], y = aliases[i];
+    if (x !== undefined && y !== undefined && x !== y && !Object.is(x, y)) {
+      throw new TypeError(`The '${name}' property should equal the '${alias}' property.`);
+    }
+    return x ?? y ?? initial;
   });
 }
 
@@ -706,8 +719,8 @@ export class CanvasGradient {
   constructor(inner, id) { Object.defineProperty(this, "_inner", { value: inner }); Object.defineProperty(this, "_id", { value: id }); }
   addColorStop(offset, color) {
     need(2, arguments.length);
-    offset = +offset; color = `${color}`;
-    if (!Number.isFinite(offset)) throwDom("TypeError", "The provided double value is non-finite.");
+    offset = double(offset);
+    color = `${color}`;
     if (offset < 0 || offset > 1) throwDom("IndexSizeError", `The provided value (${offset}) is outside the range (0.0, 1.0).`);
     let c = parseColor(color);
     if (c === "current") c = BLACK;
@@ -757,11 +770,6 @@ class ImageDataShim {
 }
 const ImageDataClass = globalThis.ImageData ?? ImageDataShim;
 if (!globalThis.ImageData) globalThis.ImageData = ImageDataShim;
-function dimension(v, which) {
-  const n = Math.abs(long(v));
-  if (!n) throwDom("IndexSizeError", `The source ${which} is zero or not a number.`);
-  return n;
-}
 
 class Inner {
   constructor() { this.state = defaults(); this.stack = []; this.writer = new Writer(); this.sealed = []; this.subpath = null; this.outline = null; this.nextId = 0; this.imageIds = new Map(); this.env = { canvas: 0, currentColor: null, rtl: false, p3: false, host: null }; this.notes = []; }
@@ -1025,22 +1033,28 @@ export class Path2D {
   arcTo(x1, y1, x2, y2, r) {
     need(5, arguments.length); x1 = +x1; y1 = +y1; x2 = +x2; y2 = +y2; r = +r;
     if (!finite(x1, y1, x2, y2, r)) return;
+    if (r < 0) throwDom("IndexSizeError", `The radius provided (${r}) is negative.`);
     const d = this[PATH];
     d.ensure(x1, y1);
-    if (r < 0) throwDom("IndexSizeError", `The radius provided (${r}) is negative.`);
     const res = arcToSegs(d.subpath ? d.subpath[1] : [0, 0], [x1, y1], [x2, y2], r);
     if (!res) d.lineTo(x1, y1); else { d.lineTo(res[0][0], res[0][1]); d.segments(res[1]); }
   }
 }
 /** A corner as a number or a `DOMPointInit`; one left out is a point at 0. */
 function cornerRadius(r) {
-  if (isObject(r)) return { x: +(r.x ?? 0), y: +(r.y ?? 0) };
+  if (isObject(r)) {
+    // DOMPointInit converts all four members, even for a 2D corner.
+    toNumber(r.w);
+    const point = { x: +(r.x ?? 0), y: +(r.y ?? 0) };
+    toNumber(r.z);
+    return point;
+  }
   r = +(r ?? 0);
   return { x: r, y: r };
 }
 /** `roundRect`'s radii, or null when one, or the rectangle (`drawn` false), is not finite. */
 function radiiList(radii, drawn) {
-  const list = isObject(radii) && radii[Symbol.iterator] != null ? Array.from(radii, cornerRadius) : [cornerRadius(radii)];
+  const list = isObject(radii) && radii[Symbol.iterator] != null ? sequence(radii, cornerRadius) : [cornerRadius(radii)];
   if (list.length < 1 || list.length > 4) throwDom("RangeError", `${list.length} radii provided. Between one and four radii are necessary.`);
   if (!drawn) return null;
   for (const p of list) {
@@ -1149,9 +1163,10 @@ export class Recorder {
   arcTo(x1, y1, x2, y2, radius) {
     const g = this._;
     need(5, arguments.length); x1 = +x1; y1 = +y1; x2 = +x2; y2 = +y2; radius = +radius;
-    if (!finite(x1, y1, x2, y2, radius) || !M.invertible(g.state.transform)) return;
-    g.ensure(x1, y1);
+    if (!finite(x1, y1, x2, y2, radius)) return;
     if (radius < 0) throwDom("IndexSizeError", `The radius provided (${radius}) is negative.`);
+    if (!M.invertible(g.state.transform)) return;
+    g.ensure(x1, y1);
     const last = g.subpath ? g.subpath[1] : [0, 0], inv = M.invert(g.state.transform) ?? M.identity();
     const r = arcToSegs(M.apply(inv, last[0], last[1]), [x1, y1], [x2, y2], radius);
     if (!r) g.lineTo(x1, y1); else { g.lineTo(r[0][0], r[0][1]); g.segments(r[1]); }
@@ -1167,15 +1182,16 @@ export class Recorder {
   // Painting
   _paintPath(path, code, rule) {
     mustBe(Path2D, "Path2D", path);
+    const operands = code === OP.StrokePath ? [] : [fillRule(rule)];
     const g = this._;
     if (!g.paints()) return;
     const m = g.state.transform;
     for (const s of path[PATH].segs) { const t = transformSeg(s, m); g.op(PATH_OPS[t[0]], t.slice(1)); }
     if (code === OP.StrokePath && g.state.dash.length && outline.rectangle(path[PATH].outline)) g.op(OP.AxisRectangle, [1]);
-    g.op(code, rule === undefined ? [] : [rule]);
+    g.op(code, operands);
   }
   fill(a, b) {
-    if (arguments.length > 1 || a instanceof Path2D) return this._paintPath(a, OP.FillPath, fillRule(b));
+    if (arguments.length > 1 || a instanceof Path2D) return this._paintPath(a, OP.FillPath, b);
     const rule = fillRule(a), g = this._;
     if (g.paints()) g.op(OP.Fill, [rule]);
   }
@@ -1187,7 +1203,7 @@ export class Recorder {
     g.op(OP.Stroke, []);
   }
   clip(a, b) {
-    if (arguments.length > 1 || a instanceof Path2D) return this._paintPath(a, OP.ClipPath, fillRule(b));
+    if (arguments.length > 1 || a instanceof Path2D) return this._paintPath(a, OP.ClipPath, b);
     const rule = fillRule(a), g = this._;
     if (g.paints()) g.op(OP.Clip, [rule]);
   }
@@ -1216,7 +1232,7 @@ export class Recorder {
   get miterLimit() { return this._.state.miter; }
   set miterLimit(v) { v = Number(v); const g = this._; if (Number.isFinite(v) && v > 0 && g.state.miter !== v) { g.state.miter = v; g.op(OP.MiterLimit, [v]); } }
   setLineDash(segments) {
-    const list = numbers(segments);
+    const list = sequence(segments, toNumber);
     if (list.some((v) => !Number.isFinite(v) || v < 0)) return;
     const dash = list.length % 2 ? list.concat(list) : list;
     this._.op(OP.LineDash, dash); this._.state.dash = dash;
@@ -1255,20 +1271,18 @@ export class Recorder {
   set strokeStyle(v) { this._setStyle(false, v); }
   _gradient(code, operands) { const g = this._, id = g.nextObject(); g.op(code, [id,...operands]); return new CanvasGradient(g, id); }
   createLinearGradient(x0, y0, x1, y1) {
-    const v = [x0, y0, x1, y1].map(toNumber);
-    if (!finite(...v)) throwDom("TypeError", "The provided double value is non-finite.");
-    return this._gradient(OP.LinearGradient, v);
+    need(4, arguments.length);
+    return this._gradient(OP.LinearGradient, [x0, y0, x1, y1].map(double));
   }
   createRadialGradient(x0, y0, r0, x1, y1, r1) {
-    const v = [x0, y0, r0, x1, y1, r1].map(toNumber);
-    if (!finite(...v)) throwDom("TypeError", "The provided double value is non-finite.");
+    need(6, arguments.length);
+    const v = [x0, y0, r0, x1, y1, r1].map(double);
     if (v[2] < 0 || v[5] < 0) throwDom("IndexSizeError", `The ${v[2] < 0 ? "r0" : "r1"} provided is less than 0.`);
     return this._gradient(OP.RadialGradient, v);
   }
   createConicGradient(angle, x, y) {
-    const v = [angle, x, y].map(toNumber);
-    if (!finite(...v)) throwDom("TypeError", "The provided double value is non-finite.");
-    return this._gradient(OP.ConicGradient, v);
+    need(3, arguments.length);
+    return this._gradient(OP.ConicGradient, [angle, x, y].map(double));
   }
   // Compositing
   get globalAlpha() { return this._.state.alpha; }
@@ -1365,13 +1379,18 @@ export class Recorder {
     g.op(OP.Pattern, [id, img, rep]);
     return new CanvasPattern(g, id);
   }
-  createImageData(a, b) {
-    const settings = { colorSpace: this._.env.p3 ? "display-p3" : "srgb" };
-    if (arguments.length < 2) { mustBe(ImageDataClass, "ImageData", a); return new ImageDataClass(a.width, a.height, settings); }
-    const width = dimension(a, "width"), height = dimension(b, "height");
-    try { return new ImageDataClass(width, height, settings); }
+  createImageData(a, b, settings) {
+    if (arguments.length < 2) {
+      mustBe(ImageDataClass, "ImageData", a);
+      return new ImageDataClass(a.width, a.height, { colorSpace: a.colorSpace });
+    }
+    const width = Math.abs(long(a)), height = Math.abs(long(b));
+    if (settings != null && !isObject(settings)) throw new TypeError("Expected ImageDataSettings.");
+    const space = settings?.colorSpace;
+    const colorSpace = space === undefined ? (this._.env.p3 ? "display-p3" : "srgb") : `${space}`;
+    try { return new ImageDataClass(width, height, { colorSpace }); }
     catch (e) {
-      if (e.name === "IndexSizeError") throwDom("RangeError", "Out of memory at ImageData creation.");
+      if (width && height && e.name === "IndexSizeError") throwDom("RangeError", "Out of memory at ImageData creation.");
       throw e;
     }
   }

@@ -40,6 +40,18 @@ g.rect(1, 2, 3) ! TypeError
 g.roundRect(1, 2, 3) ! TypeError
 g.addPath() ! TypeError
 
+## conversion stops at the first invalid argument
+createLinearGradient({valueOf() { throw new RangeError() }}, 0) ! TypeError
+createRadialGradient(NaN, {valueOf() { throw new RangeError() }}, 0, 0, 0, 0) ! TypeError
+createConicGradient(0, 0, 1n) ! TypeError
+g = createLinearGradient(0, 0, 1, 1)
+g.addColorStop(NaN, {toString() { throw new RangeError() }}) ! TypeError
+g.addColorStop(-1, {toString() { throw new RangeError() }}) ! RangeError
+clip({}, {toString() { throw new RangeError() }}) ! TypeError
+fill(null, {toString() { throw new RangeError() }}) ! TypeError
+fill({toString() { ctx.translate(1, 0); return "bogus" }}) ! TypeError
+? getTransform() => 1,0,0,1,1,0
+
 ## numbers are converted, then checked
 translate("3", "4")
 ? getTransform() => 1,0,0,1,3,4
@@ -103,6 +115,13 @@ setTransform({a: null})
 setTransform(null)
 ? getTransform() => 1,0,0,1,0,0
 
+## matrix entries convert in dictionary order before alias checks
+setTransform({get b() { this.m11 = 2; return 0 }})
+? getTransform() => 2,0,0,1,0,0
+setTransform({a: 1, m11: 2, get m42() { throw new RangeError() }}) ! RangeError
+setTransform({a: NaN, m11: NaN})
+? getTransform() => 2,0,0,1,0,0
+
 ## addPath takes a path and a matrix
 g = new Path2D()
 g.addPath({}) ! TypeError
@@ -121,6 +140,11 @@ setLineDash([1n]) ! TypeError
 ? getLineDash() => 3,4
 setLineDash(new Set([1, 2]))
 ? getLineDash() => 1,2
+setLineDash({get [Symbol.iterator]() { ctx.translate(1, 0); return function*() { yield 3; yield 4 } }})
+? getLineDash() => 3,4
+? getTransform() => 1,0,0,1,1,0
+setLineDash((function*() { try { yield 1n } finally { ctx.translate(1, 0) } })()) ! TypeError
+? getTransform() => 1,0,0,1,1,0
 
 ## roundRect's radii are any iterable
 roundRect(1, 2, 3, 4, new Set([-1])) ! RangeError
@@ -128,6 +152,8 @@ roundRect(1, 2, 3, 4, new Float32Array(5)) ! RangeError
 roundRect(1, 2, 3, 4, "-1") ! RangeError
 roundRect(1, 2, 3, 4, {y: "-1"}) ! RangeError
 roundRect(1, 2, 3, 4, [1n]) ! TypeError
+roundRect(1, 2, 3, 4, {w: 1n}) ! TypeError
+roundRect(1, 2, 3, 4, [{z: 1n}]) ! TypeError
 g = new Path2D()
 g.roundRect(NaN, 0, 10, 10, [1, 2, 3, 4, 5]) ! RangeError
 g.roundRect(NaN, 0, 10, 10, []) ! RangeError
@@ -136,12 +162,17 @@ g.roundRect(NaN, 0, 10, 10, [-1])
 ## image data is an ImageData at whole coordinates in range
 createImageData(5) ! TypeError
 createImageData({width: 1, height: 1}) ! TypeError
+createImageData(1, 1, 1) ! TypeError
+createImageData(0, 1, {colorSpace: "unknown"}) ! TypeError
+? createImageData(1, 1, {colorSpace: "display-p3"}).colorSpace => display-p3
+? createImageData(new ImageData(1, 1, {colorSpace: "display-p3"})).colorSpace => display-p3
 putImageData({width: 1, height: 1, data: [0, 0, 0, 0]}, 1, 2) ! TypeError
 putImageData(ctx.createImageData(2, 2), 1) ! TypeError
 putImageData(ctx.createImageData(2, 2), 1, 2, 0) ! TypeError
 putImageData(ctx.createImageData(2, 2), 1, 2, 0, 0, 1) ! TypeError
 putImageData(ctx.createImageData(2, 2), 1, 2, undefined, 0, 1, 1) ! TypeError
 putImageData(ctx.createImageData(2, 2), 2147483648, 2) ! TypeError
+putImageData(ctx.createImageData(2, 2), 1, 2, 0, 0, 1, -2147483649) ! TypeError
 putImageData(ctx.createImageData(2, 2), "1", "2")
 
 ## a style reads back as the gradient it was given

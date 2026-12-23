@@ -551,6 +551,23 @@ fn matrices_and_longs_are_checked_as_the_idl_checks_them() {
 }
 
 #[test]
+fn a_rejected_arc_to_leaves_both_paths_empty() {
+    let ctx = Context2d::new();
+    let path = exact_canvas::Path2d::new();
+    for result in [
+        ctx.arc_to(1.0, 1.0, 10.0, 10.0, -1.0),
+        path.arc_to(1.0, 1.0, 10.0, 10.0, -1.0),
+    ] {
+        assert_eq!(result.unwrap_err().name, "IndexSizeError");
+    }
+    ctx.stroke_with_path(&path);
+    let lists = ctx.take_lists();
+    let records = list::records(&lists[0]).unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].op, list::Op::StrokePath);
+}
+
+#[test]
 fn arc_to_near_collinear_turns_record_a_line_to_the_corner() {
     use exact_canvas::{list::Op, Path2d};
 
@@ -675,6 +692,8 @@ fn a_display_p3_canvas_records_display_p3_bytes() {
         exact_canvas::ImageData::new_with_u8_clamped_array_and_sh(vec![255, 0, 0, 255], 1, None)
             .unwrap();
     ctx.put_image_data(&srgb, 0.0, 0.0).unwrap();
+    let copy = ctx.create_image_data_with_imagedata(&srgb).unwrap();
+    assert_eq!(copy.color_space, srgb.color_space);
     let mine = ctx.create_image_data_with_sw_and_sh(1.0, 1.0).unwrap();
     assert_eq!(mine.color_space, exact_canvas::ColorSpace::DisplayP3);
     let lists = ctx.take_lists();

@@ -409,8 +409,7 @@ impl Context2d {
         }
     }
 
-    /// `letterSpacing = v`: a CSS length; anything else ignored, and so is a
-    /// length with spaces round it.
+    /// `letterSpacing` accepts a CSS length without surrounding whitespace.
     pub fn set_letter_spacing(&self, v: &str) {
         self.set_spacing(true, v);
     }

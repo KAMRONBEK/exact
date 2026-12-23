@@ -81,8 +81,9 @@ test('converted arguments record what the numbers record', () => {
     [(c) => { c.fillStyle = c.createPattern('tile', []); c.fillRect(0, 0, 9, 9); }, (c) => { c.fillStyle = c.createPattern('tile', 'repeat'); c.fillRect(0, 0, 9, 9); }],
   ];
   for (const [converted, numeric] of pairs) {
-    expect(recorded(numeric)).not.toEqual([]);
-    expect(recorded(converted)).toEqual(recorded(numeric));
+    const expected = recorded(numeric);
+    expect(expected).not.toEqual([]);
+    expect(recorded(converted)).toEqual(expected);
   }
 });
 
@@ -108,6 +109,15 @@ test('fillStyle and strokeStyle return the object they were given', () => {
     ctx.reset();
     expect(ctx[style]).toBe('#000000');
   }
+});
+
+test('a rejected arcTo leaves both paths empty', () => {
+  const ctx = new Recorder(), path = new RecorderPath2D();
+  for (const target of [ctx, path]) {
+    expect(() => target.arcTo(1, 1, 10, 10, '-1')).toThrow();
+  }
+  ctx.stroke(path);
+  expect(records(ctx._.take()[0])).toEqual([[86, []]]); // StrokePath alone
 });
 
 test('arcTo near-collinear turns record a line to the corner', () => {

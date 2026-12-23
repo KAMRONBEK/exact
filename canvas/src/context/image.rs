@@ -187,7 +187,7 @@ pub struct ImageData {
     pub height: u32,
     /// `width × height × 4` bytes.
     pub data: Vec<u8>,
-    /// The pixels' space: the canvas's for `createImageData`, else sRGB.
+    /// The pixels' color space.
     pub color_space: ColorSpace,
 }
 
@@ -201,17 +201,6 @@ fn long(v: f64) -> Result<f64, DomException> {
         return throw("TypeError", "Value is outside the 'long' value range.");
     }
     Ok(whole)
-}
-
-fn dimension(v: f64, which: &str) -> Result<u32, DomException> {
-    let n = long(v)?.abs();
-    if n == 0.0 {
-        return throw(
-            "IndexSizeError",
-            format!("The source {which} is zero or not a number."),
-        );
-    }
-    Ok(n as u32)
 }
 
 impl ImageData {
@@ -554,23 +543,24 @@ impl Context2d {
         sw: f64,
         sh: f64,
     ) -> Result<ImageData, DomException> {
-        let image = ImageData::new_with_sw(dimension(sw, "width")?, dimension(sh, "height")?)
-            .map_err(|mut error| {
-                if error.name == "IndexSizeError" {
-                    error.name = "RangeError";
-                    error.message = "Out of memory at ImageData creation.".into();
-                }
-                error
-            })?;
+        let width = long(sw)?.abs() as u32;
+        let height = long(sh)?.abs() as u32;
+        let image = ImageData::new_with_sw(width, height).map_err(|mut error| {
+            if width != 0 && height != 0 && error.name == "IndexSizeError" {
+                error.name = "RangeError";
+                error.message = "Out of memory at ImageData creation.".into();
+            }
+            error
+        })?;
         Ok(image.with_color_space(self.color_space()))
     }
 
-    /// `createImageData(imagedata)`: the same size, transparent black.
+    /// `createImageData(imagedata)` returns transparent black in the same size and color space.
     pub fn create_image_data_with_imagedata(
         &self,
         data: &ImageData,
     ) -> Result<ImageData, DomException> {
-        Ok(ImageData::new_with_sw(data.width, data.height)?.with_color_space(self.color_space()))
+        Ok(ImageData::new_with_sw(data.width, data.height)?.with_color_space(data.color_space))
     }
 
     /// The canvas's space (LLP 1100 D12a): HTML's `getContextAttributes().colorSpace`.
