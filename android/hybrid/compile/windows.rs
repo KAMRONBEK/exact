@@ -407,11 +407,12 @@ fn compile_for(
     installed: bool,
 ) -> Result<(Plan, Option<PathBuf>)> {
     let source = app.join("app.contract");
-    let Ok(contract::PortCompiled::Ordinary(plan, _)) =
+    let Ok(contract::PortCompiled::Ordinary(mut plan, map)) =
         contract::compile_path_ported_for_target(&source, "android")
     else {
         return Err("The Windows Android builder requires a plain Contract app.".into());
     };
+    map.select_native_scroll_views(&mut plan, "android", |_, _| ());
     let pack = pack.map(|root| {
         // The directory selects a candidate. Compatibility still requires the full plan check.
         if installed && link::plan_uses_images(&plan) {

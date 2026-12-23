@@ -188,13 +188,7 @@ fn write_contract(app: &Path, source: &str) {
 
 fn hello_plan(app: &Path, body: &str) -> Plan {
     write_app(app, body);
-    let contract::PortCompiled::Ordinary(mut plan, map) =
-        contract::compile_path_ported_for_target(&app.join("app.contract"), "android").unwrap()
-    else {
-        panic!("expected an ordinary plan");
-    };
-    map.select_native_scroll_views(&mut plan, "android", |_, _| ());
-    plan
+    android::compile(app, Some(app), false).unwrap()
 }
 
 const CARD: &str = r##"column display="flex" padding=8:
