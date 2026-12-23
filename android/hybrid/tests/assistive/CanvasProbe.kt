@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.View
@@ -225,24 +226,25 @@ class CanvasProbe : Instrumentation() {
         val list = scroller(2, 100f, 100f + notch).apply { parentId = 1 }
         scene.roots = intArrayOf(1)
         val reports = mutableListOf<Pair<Int, Float>>()
+        val firstReport = CountDownLatch(1)
+        val snapped = CountDownLatch(1)
         lateinit var view: ExactCanvasView
         fun wheel(axis: Float, target: View = view, top: Float = 20f) = turnWheel(target, axis, top)
-        fun touch(action: Int) {
-            val now = SystemClock.uptimeMillis()
-            val event = MotionEvent.obtain(now, now, action, 20f * density, 20f * density, 0)
-            view.dispatchTouchEvent(event)
-            event.recycle()
-        }
         try {
             onMain {
                 view = ExactCanvasView(
                     activity, scene, TextMeasurer(density),
                     ImageStore(activity, activity.assets, HttpTransport({ error("no requests") }, false), { it }, {}),
                     ExactVectorRenderer(activity.assets), ExactThemeState(),
-                    onPress = { _, _, _ -> }, onScrollReport = { id, offset -> reports.add(id to offset) },
+                    onPress = { _, _, _ -> },
+                    onScrollReport = { id, offset ->
+                        reports.add(id to offset)
+                        if (id == list.id) firstReport.countDown()
+                        if (page.reportsScrollX) snapped.countDown()
+                    },
                     onGestureCommit = { _, _, _, _, _ -> }, onLocalScroll = {},
                 )
-                activity.setContentView(view)
+                activity.setContentView(FrameLayout(activity).apply { addView(view) })
             }
             waitForIdleSync()
             onMain {
@@ -250,18 +252,30 @@ class CanvasProbe : Instrumentation() {
                 check(wheel(-1f) && list.scrollY == notch) { "Expected $notch, got ${list.scrollY}" }
                 check(reports.isEmpty()) { "Reported before the wheel stopped: $reports" }
             }
-            SystemClock.sleep(500)
+            check(firstReport.await(5, TimeUnit.SECONDS)) { "Missing final list offset" }
             onMain {
                 check(reports == listOf(2 to notch)) { "After the wheel stopped: $reports" }
                 check(wheel(-1f) && wheel(-1f) && page.scrollY == 2 * notch) { "The page did not take over" }
                 view.onScrollReportComplete(2, true, 0f, 0f)
                 check(reports.size == 1) { "Reported while the wheel was turning: $reports" }
                 // A finger that lands before the pause ends the wheel's scroll.
-                touch(MotionEvent.ACTION_DOWN)
+                touch(view, MotionEvent.ACTION_DOWN)
                 check(reports.last() == 1 to 2 * notch) { "On contact: $reports" }
                 check(wheel(-1f) && page.scrollY == 2 * notch) { "The wheel moved the page under a finger" }
-                touch(MotionEvent.ACTION_UP)
+                touch(view, MotionEvent.ACTION_UP)
                 check(wheel(1f) && page.scrollY == notch) { "The wheel stayed off after the finger lifted" }
+
+                // Back can own a visit before its route has a drawable node.
+                scene.entries.add(SceneEntry(
+                    1L, 0, 1, 0f, 0f, 1, 0, 0, 0,
+                    selected = true, backGuarded = false, isPlaceholder = false, isBackTop = true,
+                ))
+                view.onPredictiveBackStarted(ExactPredictiveBack.EDGE_LEFT, 20f, false)
+                check(wheel(-1f) && page.scrollY == notch) { "Wheel moved the page during Back without a preview" }
+                view.onPredictiveBackCancelled()
+                view.onScrollReportComplete(1, true, 0f, 0f)
+                check(reports.last() == 1 to notch) { "Back left the wheel report pending" }
+                view.onScrollReportComplete(1, true, 0f, 0f)
 
                 val edit = ExactFieldHost.ExactEditText(activity)
                 edit.setText("line\n".repeat(40))
@@ -271,13 +285,105 @@ class CanvasProbe : Instrumentation() {
                 edit.viewportClip = Rect(0, 0, edit.width, edit.height / 2)
                 check(!wheel(-1f, edit, top = 100f) && edit.scrollY == 0) { "Scrolled a field from outside its viewport" }
                 check(wheel(-1f, edit) && edit.scrollY > 0) { "The field did not scroll" }
+
+                page.contentWidth = page.width + 4 * notch
+                page.scrollFlags = 2
+                val port = ByteBuffer.allocate(18).put(1).put(1)
+                scene.readSnap(page.id, 32, port.apply { rewind() })
+                val card = ByteBuffer.allocate(22).putInt(page.id).put(1).put(0).putFloat(2 * notch)
+                scene.readSnap(3, 64, card.apply { rewind() })
+                check(turnWheel(view, -1f, 150f, KeyEvent.META_SHIFT_ON) && page.scrollX == notch)
             }
+            check(snapped.await(5, TimeUnit.SECONDS)) { "Missing report after wheel snap" }
+            onMain {
+                check(page.scrollX == 2 * notch && reports.last() == page.id to page.scrollX) { "After snap: $reports" }
+                view.onScrollReportComplete(page.id, true, 0f, 0f)
+                check(turnWheel(view, -1f, 150f, KeyEvent.META_SHIFT_ON))
+                val request = ScrollRequest(page.generation, notch, null, scene.applyStamp, true, null)
+                scene.scrollRequests = hashMapOf(page.id to request)
+                page.applyScrollBounds(null, request, false)
+                view.applyAuthoredScroll()
+                check(!view.isScrolling && page.scrollX == notch) { "Wheel still owns the offset after an app write" }
+            }
+            checkNativeWheel(activity, scene, view, page, notch)
         } finally {
             onMain(activity::finish)
         }
     }
 
-    private fun turnWheel(target: View, axis: Float, top: Float): Boolean {
+    private fun checkNativeWheel(activity: Activity, scene: SceneState, canvas: ExactCanvasView, page: SceneNode, notch: Float) {
+        lateinit var host: ExactNativeViewHost
+        lateinit var root: FrameLayout
+        var takes = true
+        var offered = 0
+        var held = false
+        onMain {
+            root = canvas.parent as FrameLayout
+            page.children = intArrayOf(4)
+            scene.nodes[4] = SceneNode(4).apply {
+                parentId = page.id
+                kind = KIND_NATIVE_VIEW
+                x = page.scrollX
+                y = page.scrollY
+                width = 120f
+                height = 120f
+            }
+            scene.nativeViewIds = hashSetOf(4)
+            host = ExactNativeViewHost(
+                activity, activity.packageName, root, scene, canvas, onNativeEvent = { _, _, _, _, _ -> },
+                moduleFactory = { context ->
+                    object : ExactModule(context) {
+                        override val views = mapOf("test-view" to ExactNativeFactory { _, _, events ->
+                            object : ExactNativeInstance(events) {
+                                override val view = View(activity).apply {
+                                    setOnTouchListener { _, event ->
+                                        held = event.actionMasked == MotionEvent.ACTION_DOWN
+                                        true
+                                    }
+                                    setOnGenericMotionListener { _, _ ->
+                                        offered++
+                                        takes
+                                    }
+                                }
+                                override fun setProps(props: Map<String, String>) {}
+                            }
+                        })
+                    }
+                },
+            )
+            host.shared.specs[4] = NativeViewSpec("test-view", "{}")
+            host.sync(failClosed = true)
+        }
+        try {
+            waitForIdleSync()
+            onMain {
+                check(turnWheel(root, -1f, 50f) && offered == 1 && page.scrollY == notch) { "Native view missed the wheel" }
+                takes = false
+                check(turnWheel(root, -1f, 50f) && offered == 2 && page.scrollY == 2 * notch) { "Native handoff failed" }
+                touch(root, MotionEvent.ACTION_DOWN)
+                check(held && turnWheel(root, -1f, 200f) && page.scrollY == 3 * notch) { "A native contact blocked the page" }
+                touch(root, MotionEvent.ACTION_UP)
+                check(!held)
+                page.scrollY = page.maxScrollY
+                check(!turnWheel(root, -1f, 200f)) { "Native host took a wheel at the page edge" }
+                root.removeView(canvas)
+                check(!canvas.isScrolling) { "A detached canvas kept its wheel timer" }
+            }
+        } finally {
+            onMain(host::onDestroy)
+        }
+    }
+
+    private fun touch(target: View, action: Int) {
+        val now = SystemClock.uptimeMillis()
+        val at = 20f * target.resources.displayMetrics.density
+        val event = MotionEvent.obtain(now, now, action, at, at, 0)
+        event.source = InputDevice.SOURCE_TOUCHSCREEN
+        target.dispatchTouchEvent(event)
+        event.recycle()
+    }
+
+    private fun turnWheel(target: View, axis: Float, top: Float, modifiers: Int = 0): Boolean {
         val density = target.resources.displayMetrics.density
         val now = SystemClock.uptimeMillis()
         val pointer = MotionEvent.PointerProperties().apply { toolType = MotionEvent.TOOL_TYPE_MOUSE }
@@ -288,7 +394,7 @@ class CanvasProbe : Instrumentation() {
         }
         val event = MotionEvent.obtain(
             now, now, MotionEvent.ACTION_SCROLL, 1, arrayOf(pointer), arrayOf(at),
-            0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0,
+            modifiers, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0,
         )
         return target.dispatchGenericMotionEvent(event).also { event.recycle() }
     }
@@ -322,8 +428,16 @@ class CanvasProbe : Instrumentation() {
         lateinit var content: FieldScrollLayout
         lateinit var fields: ExactFieldHost
         lateinit var edit: EditText
-        try {
+        fun frame(block: () -> Unit) {
+            val drawn = CountDownLatch(1)
             onMain {
+                block()
+                content.viewTreeObserver.registerFrameCommitCallback { drawn.countDown() }
+            }
+            check(drawn.await(5, TimeUnit.SECONDS)) { "Missing editor frame" }
+        }
+        try {
+            frame {
                 content = FieldScrollLayout(activity)
                 val canvas = ExactCanvasView(
                     activity, scene, TextMeasurer(activity.resources.displayMetrics.density),
@@ -343,17 +457,14 @@ class CanvasProbe : Instrumentation() {
                 activity.setContentView(content)
                 edit = content.getChildAt(1) as EditText
             }
-            SystemClock.sleep(500)
-            onMain { check(turnWheel(content, -1f, 100f) && edit.scrollY > 0 && page.scrollY == 0f) }
-            SystemClock.sleep(500)
+            frame { check(turnWheel(content, -1f, 100f) && edit.scrollY > 0 && page.scrollY == 0f) }
             var end = 0
-            onMain {
+            frame {
                 check(!edit.isDirty) { "The scrolled text was not drawn" }
                 repeat(40) { if (page.scrollY == 0f) turnWheel(content, -1f, 100f) }
                 check(page.scrollY > 0f && !edit.canScrollVertically(1)) { "The page did not follow the text" }
                 end = edit.scrollY
             }
-            SystemClock.sleep(500)
             onMain { check(edit.scrollY == end) { "Moving the page scrolled the text from $end to ${edit.scrollY}" } }
         } finally {
             onMain(activity::finish)

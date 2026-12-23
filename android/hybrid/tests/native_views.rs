@@ -1105,7 +1105,6 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
     fun releaseHardwareLayer() { if (hardwareLayerAcquireCount > 0) hardwareLayerAcquireCount-- }
     fun exposedAccessibilityIds(): Set<Int> = exposedIdsForTest
     fun dispatchNativeViewHandoffTouch(event: android.view.MotionEvent): Boolean = false
-    internal fun handleNativeGenericMotion(event: android.view.MotionEvent): Boolean = false
     companion object {
         fun isUnboundedQuiet(quietLo: Float, quietHi: Float): Boolean =
             quietLo == Float.NEGATIVE_INFINITY && quietHi == Float.POSITIVE_INFINITY
@@ -1139,6 +1138,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/order/ChildOrder.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactPickerHostStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ScrollSnapStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/WheelScrollStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneMetadata.kt"))
             .arg(root.join("app/src/main/java/exact/android/MaterialBackdropStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneCommands.kt"))

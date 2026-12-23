@@ -90,7 +90,11 @@ class ExactCanvasView(
         val prev = handlingNativeHandoff
         handlingNativeHandoff = true
         return try {
-            if (event.actionMasked == MotionEvent.ACTION_SCROLL) scrollByWheel(event) else onTouchEvent(event)
+            if (event.actionMasked == MotionEvent.ACTION_SCROLL) {
+                CANVAS_SCROLL && scrollByWheel(event)
+            } else {
+                onTouchEvent(event)
+            }
         } finally {
             handlingNativeHandoff = prev
         }
@@ -106,7 +110,7 @@ class ExactCanvasView(
         onCommit = ::commitGesture,
         onAutoScroll = { node, force ->
             scrolledLocally(node)
-            if (!node.reportsScrollX) reports.offer(node, force = force)
+            if (!node.reportsScrollX) reports?.offer(node, force = force)
         },
         onTransformsChanged = { ax.onVisibilityGeometryChanged() },
     )
@@ -138,11 +142,9 @@ class ExactCanvasView(
     private var flinging: Boolean = false
     private var flingGeneration = 0
     private var lastGesturesVersion: Int = -1
-    private val reports = ScrollReports(scene, onScrollReport)
-    private val wheel = WheelHold(this) {
-        release(scene.nodes[activeScrollId], activeScrollAxis == SCROLL_AXIS_X, 0f)
-        if (!flinging) stopScroll()
-    }
+    private val reports = if (CANVAS_SCROLL) ScrollReports(scene, onScrollReport) else null
+    private var wheelEnd: Runnable? = null
+    private inline val wheeling get() = CANVAS_SCROLL && wheelEnd != null
 
     // Give the ripple its own display list so its frames can reuse the recorded scene.
     private val rippleLayer = object : View(context) {
@@ -154,6 +156,7 @@ class ExactCanvasView(
 
     init {
         if (MATERIAL_BACKDROPS) primitives.observeMaterialBackdrop(this, scene)
+        if (CANVAS_SCROLL || EXACT_NATIVE_VIEWS_ENABLED) setOnGenericMotionListener { _, event -> handleGenericMotion(event) }
         setWillNotDraw(false)
         rippleLayer.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         addView(rippleLayer)
@@ -184,7 +187,11 @@ class ExactCanvasView(
         if (flinging && (scene.nodes[activeScrollId]?.generation != flingGeneration ||
                 LIST_REVEALS && downHit?.landing?.let { it() == null } == true)
         ) stopFling()
-        if (activeScrollId != 0 && downHit?.live(scene, activeScrollId) == false) {
+        val replaced = activeScrollId != 0 && downHit?.live(scene, activeScrollId) == false
+        if (wheeling && (replaced || scene.nodes[activeScrollId]?.let { scene.canReplayScroll(it, renderRootOverride) } != true)) {
+            stopScroll()
+        }
+        if (replaced) {
             activeScrollId = 0
             activeScrollAxis = SCROLL_AXIS_NONE
         }
@@ -193,7 +200,7 @@ class ExactCanvasView(
         }
         invalidate()
         ax.onSceneUpdated()
-        reports.sendPending(renderRootOverride)
+        reports?.sendPending(renderRootOverride)
     }
 
     internal fun scrolledLocally(node: SceneNode, syncOverlays: Boolean = true) {
@@ -326,6 +333,7 @@ class ExactCanvasView(
             pbRender?.discardExitSnapshot()
         }
         val started = pb.onStarted(scene, swipeEdge, touchYPx, ExactPredictiveBack.isReducedMotion(), hasOpenDialog)
+        if (wheeling && pb.blocksWheel) stopScroll()
         if (started) {
             if (outgoingHasRenderConflict(pb)) {
                 pb.suppressVisualPreviewKeepSwipe()
@@ -475,11 +483,14 @@ class ExactCanvasView(
         }
     }
 
-    private fun stopScroll() {
-        wheel.stop()
-        if (flinging) return stopFling()
+    private fun stopScroll(report: Boolean = true) {
+        if (wheeling) {
+            removeCallbacks(wheelEnd)
+            wheelEnd = null
+        }
+        if (flinging) return stopFling(report)
         if (LIST_PLACEMENT) scene.placements.rest(scene, activeScrollId, downHit)
-        reports.flush(renderRootOverride)
+        reports?.flush(renderRootOverride)
     }
 
     private fun stopFling(report: Boolean = true) {
@@ -487,24 +498,24 @@ class ExactCanvasView(
         flinging = false
         if (LIST_REVEALS && downHit?.landing != null) {
             val owner = scene.glideOwner(downHit, activeScrollId, renderRootOverride)
-            if (report && owner != null) reports.offer(owner, force = true)
-            else reports.dropDeferred(activeScrollId)
+            if (report && owner != null) reports?.offer(owner, force = true)
+            else reports?.dropDeferred(activeScrollId)
             downHit = null
         }
         scroller.abortAnimation()
         removeCallbacks(flingRunnable)
         reportVelocity(0f)
         if (LIST_PLACEMENT) scene.placements.rest(scene, activeScrollId, downHit)
-        reports.flush(renderRootOverride)
+        reports?.flush(renderRootOverride)
     }
 
     // An app-written axis supersedes feedback and motion that came before it.
     internal fun applyAuthoredScroll() {
-        reports.dropReplaced()
-        if (flinging) scene.interruptScroll(
-            activeScrollId, activeScrollAxis == SCROLL_AXIS_X, LIST_REVEALS && downHit?.landing != null, ::stopFling,
-        )
-        reports.queueWrites(renderRootOverride)
+        reports?.dropReplaced()
+        if (flinging || wheeling) scene.interruptScroll(
+            activeScrollId, activeScrollAxis == SCROLL_AXIS_X, LIST_REVEALS && downHit?.landing != null,
+        ) { stopScroll(it) }
+        reports?.queueWrites(renderRootOverride)
     }
 
     internal fun revealRows(buf: java.nio.ByteBuffer, finalBatch: Boolean) {
@@ -513,15 +524,15 @@ class ExactCanvasView(
             val drag = if (busy) activeScrollId else 0
             val glide = if (flinging) activeScrollId else 0
             scene.revealRows(
-                buf, velocityTracker != null || busy, drag, { reports.offer(it, force = true) }, glide, { stopFling() }, renderRootOverride,
+                buf, velocityTracker != null || busy, drag, { reports?.offer(it, force = true) }, glide, { stopFling() }, renderRootOverride,
             ) { node, x, y, landing ->
                 // Stopping a swipe flushes its last offset. A reveal has already replaced it.
-                reports.dropDeferred(node.id)
-                if (wheel.active) stopScroll() else stopFling(activeScrollId != node.id)
+                reports?.dropDeferred(node.id)
+                if (wheeling || flinging) stopScroll(activeScrollId != node.id)
                 if (landing == null || !finalBatch || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
                     applyScrollStep(node, ScrollStepResult(x, y))
                 } else {
-                    reports.dropWrite(node.id)
+                    reports?.dropWrite(node.id)
                     activeScrollId = node.id
                     downHit = CanvasHitResult().apply { trackScroll(node, landing) }
                     startListScroll(scroller, node, x, y, density)
@@ -544,10 +555,11 @@ class ExactCanvasView(
     }
 
     private fun applyScrollStep(node: SceneNode, step: ScrollStepResult, syncOverlays: Boolean = true) {
-        if (!LIST_PLACEMENT || node.id == activeScrollId) stopFling()
+        if (node.id == activeScrollId && wheeling) stopScroll()
+        else if (!LIST_PLACEMENT || node.id == activeScrollId) stopFling()
         val report = node.moveScroll(step.nextX, step.nextY)
         scrolledLocally(node, syncOverlays)
-        if (report) reports.offer(node, force = true)
+        if (report) reports?.offer(node, force = true)
         invalidate()
     }
 
@@ -555,9 +567,11 @@ class ExactCanvasView(
 
     fun rejectReorderHold() = gestures.rejectReorderHold()
 
+    internal val isScrolling: Boolean
+        get() = dragging || flinging || wheeling || gestures.isReorderAutoScrolling()
+
     fun onScrollReportComplete(nodeId: Int, hasDelta: Boolean, quietLo: Float, quietHi: Float) {
-        val settled = !dragging && !flinging && !wheel.active && !gestures.isReorderAutoScrolling()
-        reports.complete(nodeId, hasDelta, quietLo, quietHi, renderRootOverride, settled)
+        reports?.complete(nodeId, hasDelta, quietLo, quietHi, renderRootOverride, settled = !isScrolling)
     }
 
     private fun reportVelocity(pxPerSec: Float) {
@@ -572,7 +586,7 @@ class ExactCanvasView(
     private fun moveAlong(node: SceneNode, across: Boolean, offset: Float) {
         val report = if (across) node.moveScroll(offset, node.scrollY) else node.moveScroll(node.scrollX, offset)
         scrolledLocally(node)
-        if (report) reports.offer(node, force = false)
+        if (report) reports?.offer(node, force = false)
     }
 
     private fun release(node: SceneNode?, across: Boolean, velocity: Float) {
@@ -583,31 +597,34 @@ class ExactCanvasView(
             postOnAnimation(flingRunnable)
         } else {
             reportVelocity(0f)
-            reports.flush(renderRootOverride)
+            reports?.flush(renderRootOverride)
         }
     }
 
     private fun scrollByWheel(event: MotionEvent): Boolean {
-        val step = ViewConfiguration.get(context).wheelStep(event) ?: return false
-        // A contact on the canvas or a page turn already decides what moves.
-        if (velocityTracker != null || ExactPredictiveBack.ENABLED && predictiveBack?.isActive == true) return true
-        val hits = hitTest(event.x / density, event.y / density)
-        // A native view reads the wheel first and hands back a step it does not take.
-        if (nativeViewsEnabled && !handlingNativeHandoff && scene.nodes[hits.nativeViewId]?.kind == KIND_NATIVE_VIEW) return false
-        return scene.scrollByWheel(hits, step, density) { node, offset ->
-            if (!wheel.active || activeScrollId != node.id || activeScrollAxis != step.axis) {
+        val blocked = velocityTracker != null || ExactPredictiveBack.ENABLED && predictiveBack?.blocksWheel == true
+        val nativeFirst = nativeViewsEnabled && !handlingNativeHandoff
+        return scene.dispatchWheel(this, event, density, blocked, nativeFirst) { node, hit, axis, offset ->
+            if (!wheeling || activeScrollId != node.id || activeScrollAxis != axis) {
                 stopScroll()
-                downHit = scene.holdForWheel(node, step)
+                downHit = hit
                 activeScrollId = node.id
-                activeScrollAxis = step.axis
+                activeScrollAxis = axis
+                scene.holdForWheel(node, axis, hit)
+                wheelEnd = Runnable {
+                    wheelEnd = null
+                    release(scene.nodes[activeScrollId], activeScrollAxis == SCROLL_AXIS_X, 0f)
+                    if (LIST_PLACEMENT && !flinging) scene.placements.rest(scene, activeScrollId, downHit)
+                }
+            } else {
+                removeCallbacks(wheelEnd)
             }
-            moveAlong(node, step.across, offset)
+            // A wheel has no release. Settle after 120 ms without another step.
+            postDelayed(checkNotNull(wheelEnd), 120L)
+            moveAlong(node, axis == SCROLL_AXIS_X, offset)
             invalidate()
-            wheel.extend()
         }
     }
-
-    override fun onGenericMotionEvent(event: MotionEvent): Boolean = scrollByWheel(event) || super.onGenericMotionEvent(event)
 
     private val flingRunnable: Runnable = object : Runnable {
         override fun run() {
@@ -630,7 +647,7 @@ class ExactCanvasView(
                 val report = node.moveScroll(newX, newY)
                 scrolledLocally(node)
                 reportVelocity(scroller.currVelocity)
-                if (report && landing == null) reports.offer(node, force = false)
+                if (report && landing == null) reports?.offer(node, force = false)
             }
             if (scroller.isFinished) stopFling() else postOnAnimation(this)
             if (moved || edges.active) {
@@ -1101,12 +1118,16 @@ class ExactCanvasView(
         return EXACT_NATIVE_VIEWS_ENABLED && isPointOverContractOverlay(event)
     }
 
-    internal fun handleNativeGenericMotion(event: MotionEvent): Boolean {
+    private fun handleGenericMotion(event: MotionEvent): Boolean {
         val a = event.actionMasked
+        if (a == MotionEvent.ACTION_SCROLL) {
+            if (CANVAS_SCROLL) return scrollByWheel(event)
+            return nativeViewsEnabled && hasVisibleNativeViewAt?.invoke(event.x, event.y) == true && isPointOverContractOverlay(event)
+        }
         if (a == MotionEvent.ACTION_HOVER_ENTER || a == MotionEvent.ACTION_HOVER_MOVE || a == MotionEvent.ACTION_HOVER_EXIT) {
             return false
         }
-        return scrollByWheel(event) || isPointOverContractOverlay(event)
+        return isPointOverContractOverlay(event)
     }
 
     private fun releaseVelocityTracker() {
@@ -1316,7 +1337,7 @@ class ExactCanvasView(
                 cancelActivePress()
                 edges.release()
                 reportVelocity(0f)
-                reports.flush(renderRootOverride)
+                reports?.flush(renderRootOverride)
                 releaseVelocityTracker()
                 return true
             }
@@ -1324,7 +1345,7 @@ class ExactCanvasView(
         return super.onTouchEvent(event)
     }
 
-    internal fun hitTest(xDp: Float, yDp: Float): CanvasHitResult =
+    internal fun hitTest(xDp: Float, yDp: Float, wheel: Boolean = false): CanvasHitResult =
         hitTestScene(
             scene,
             renderRootOverride,
@@ -1333,6 +1354,7 @@ class ExactCanvasView(
             yDp,
             nativeViewsEnabled,
             gestures.hiddenReorderRowId,
+            wheel,
         )
 
     fun enableImmediateLiveAnnouncements() = ax.enableImmediateLiveAnnouncements()
@@ -1371,7 +1393,7 @@ class ExactCanvasView(
     }
 
     override fun onDetachedFromWindow() {
-        if (LIST_PLACEMENT) cancelActiveInteractionForPredictiveBack()
+        if (LIST_PLACEMENT || wheeling || flinging) cancelActiveInteractionForPredictiveBack()
         if (ExactPredictiveBack.ENABLED) cancelPredictiveBackImmediate(clearGestureFence = true)
         clearPressRipple()
         ax.detach()

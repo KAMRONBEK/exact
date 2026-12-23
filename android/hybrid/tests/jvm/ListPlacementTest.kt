@@ -132,7 +132,8 @@ object ListPlacementTest {
 
         with(Trace()) {
             publish()
-            val wheel = scene.holdForWheel(node, WheelStep(across = false, px = 10))
+            val wheel = CanvasHitResult()
+            scene.holdForWheel(node, ExactCanvasView.SCROLL_AXIS_Y, wheel)
             for (y in listOf(10f, 20f)) {
                 node.scrollY = y
                 check(scene.placements.move(scene, node, false))

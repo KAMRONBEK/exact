@@ -17,6 +17,7 @@ internal data class CanvasHitResult(
     var scrollId: Int = 0,
     val scrollables: ArrayList<Int> = ArrayList(4),
     val gestures: ArrayList<Int> = ArrayList(4),
+    private val wheel: Boolean = false,
 ) {
     var nativeViewId: Int = 0
     var videoTap: VideoTouch? = null
@@ -33,17 +34,13 @@ internal data class CanvasHitResult(
         pressableH = height
     }
 
-    /** Every scroller under the point, innermost first. `touch-action` does not narrow a wheel. */
-    val scrollers = ArrayList<Int>(4)
-
     private var axes = 3
     private data class Candidate(val id: Int, val generation: Int, val axes: Int)
     private val candidates = ArrayList<Candidate>(2)
 
     // The hit unwinds from child to parent. An outer policy cannot revoke an inner pan.
     fun include(node: SceneNode) {
-        if (node.isScrollable) scrollers.add(node.id)
-        val touch = node.motion?.touch ?: 0
+        val touch = if (CANVAS_SCROLL && wheel) 0 else node.motion?.touch ?: 0
         axes = axes and when (touch) {
             1 -> 0
             2 -> ExactCanvasView.SCROLL_AXIS_X
@@ -60,7 +57,7 @@ internal data class CanvasHitResult(
     }
 
     var landing: ListLanding? = null
-    fun trackScroll(node: SceneNode, end: ListLanding? = null) {
+    fun trackScroll(node: SceneNode, end: ListLanding) {
         landing = end
         candidates.add(Candidate(node.id, node.generation, 3))
     }
@@ -102,8 +99,9 @@ internal fun hitTestScene(
     yDp: Float,
     nativeViewsEnabled: Boolean = EXACT_NATIVE_VIEWS_ENABLED && scene.trackNativeViews,
     hiddenReorderRowId: Int = 0,
+    wheel: Boolean = false,
 ): CanvasHitResult {
-    val result = CanvasHitResult()
+    val result = CanvasHitResult(wheel = wheel)
     val hasActiveModal = scene.hasActiveModalEntry()
     if (renderRootOverride != 0) {
         val root = scene.nodes[renderRootOverride]

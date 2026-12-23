@@ -807,6 +807,9 @@ for f in "$host_dir"/*.kt; do
     if [ "$base" = TextDecorationStub.kt ] && [ "$has_text_decoration" = 1 ]; then
         f="$root/android/hybrid/app/src/main/java/exact/android/text/TextDecoration.kt"
     fi
+    if [ "$base" = WheelScrollStub.kt ] && [ "$has_scene_overflow" = 1 ]; then
+        f="$host_dir/scroll/WheelScroll.kt"
+    fi
     if [ "$base" = ScrollSnapStub.kt ] && [ "$has_scroll_snap" = 1 ]; then
         f="$root/android/hybrid/app/src/main/java/exact/android/scroll/ScrollSnap.kt"
     fi
@@ -1216,12 +1219,10 @@ compile_host() {
             "$stage/classes/exact/android/PlacementStub.class" \
             "$stage/classes/exact/android/PlacementNative.class"
     fi
-    if [ "$has_native_views" = "0" ]; then
-        # All stub helpers in ExactNativeViewHostStub.kt are inline; remove the unreferenced
-        # facade class so D8 fallback builds also ship zero native-view or stub classes (P9).
-        rm -f "$stage/classes/exact/android/ExactNativeViewHostStubKt.class"
-    fi
-    rm -f "$stage/classes/exact/android/ExactPickerHostStubKt.class" \
+    # D8 keeps unused classes. Remove the facades for inlined stubs.
+    rm -f "$stage/classes/exact/android/WheelScrollStubKt.class" \
+        "$stage/classes/exact/android/ExactNativeViewHostStubKt.class" \
+        "$stage/classes/exact/android/ExactPickerHostStubKt.class" \
         "$stage/classes/exact/android/FieldCommandsStubKt.class" \
         "$stage/classes/exact/android/ListRevealsStubKt.class" \
         "$stage/classes/exact/android/ExactLocalCallsStubKt.class" \

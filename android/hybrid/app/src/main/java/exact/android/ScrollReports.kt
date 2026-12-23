@@ -5,7 +5,7 @@ internal class ScrollReports(private val scene: SceneState, private val onReport
     private var deferredNodeId = 0
     private var deferredGeneration = 0
     private var deferredAcross = false
-    private var pending = if (LIST_REVEALS) LinkedHashMap<Int, Pair<Int, Boolean>>() else null
+    private var pending: LinkedHashMap<Int, Pair<Int, Boolean>>? = null
     private var lastNodeId = 0
     private var lastOffset = -1f
     private var lastGeneration = 0
@@ -58,6 +58,10 @@ internal class ScrollReports(private val scene: SceneState, private val onReport
             return
         }
         val defer = inFlight || !ExactCanvasView.shouldWakeForScroll(offset, node.quietLo, node.quietHi, force)
+        // A second scroller can take over before the first one's report returns.
+        if (pending == null && defer && deferredNodeId != 0 && deferredNodeId != node.id) {
+            pending = LinkedHashMap()
+        }
         val pending = pending
         if (pending != null) {
             deferredNodeId = pending.nextDeferred(
@@ -91,7 +95,7 @@ internal class ScrollReports(private val scene: SceneState, private val onReport
         val node = scene.nodes[deferredNodeId]
         deferredNodeId = 0
         if (node == null || node.generation != deferredGeneration || node.reportsScrollX != deferredAcross) return
-        if (pending != null && !scene.canReplayScroll(node, root)) return
+        if (!scene.canReplayScroll(node, root)) return
         offer(node, force = settled)
     }
 }

@@ -674,7 +674,7 @@ internal class ExactFieldHost(
 
     private fun installListeners(id: Int, binding: FieldBinding) {
         val edit = binding.view
-        if (rootLayout is FieldScrollLayout && canvasView != null) rootLayout.watch(edit, id, scene, canvasView)
+        if (CANVAS_SCROLL && rootLayout is FieldScrollLayout && canvasView != null) rootLayout.watch(edit, id, scene, canvasView)
         edit.onCompositionChanged = {
             if (!isComposing(edit)) {
                 binding.deferredInputTypeHints?.let { deferred ->

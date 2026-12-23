@@ -9,6 +9,7 @@ internal fun testWheelScroll() {
     requireHybridEquals(WheelStep(true, -64), wheelStep(-64f, 0f, shift = true), "shift and tilt left")
     requireHybridEquals(WheelStep(false, 30), wheelStep(10f, -30f, shift = false), "the longer axis wins")
     requireHybridEquals(null, wheelStep(0f, 0.4f, shift = false), "less than half a pixel")
+    requireHybridEquals(null, wheelStep(0f, Float.NaN, shift = false), "invalid axis")
 
     val scene = SceneState()
     fun scroller(id: Int, parent: Int, top: Float, height: Float, contentWidth: Float, contentHeight: Float) =
@@ -29,7 +30,7 @@ internal fun testWheelScroll() {
     scene.roots = intArrayOf(1)
 
     fun wheel(y: Float, right: Float = 0f, up: Float = 0f): Int {
-        val hit = hitTestScene(scene, 0, { null }, 20f, y)
+        val hit = hitTestScene(scene, 0, { null }, 20f, y, wheel = true)
         var moved = 0
         scene.scrollByWheel(hit, wheelStep(right, up, shift = false)!!, density = 2f) { node, offset ->
             moved = node.id
