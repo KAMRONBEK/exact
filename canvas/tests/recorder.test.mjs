@@ -1,6 +1,7 @@
 // The TypeScript recorder against the shared cases (LLP 1056 §4): the same
 // getters and throws Chrome gave, as the Rust recorder is held to them.
 import { test, expect } from 'bun:test';
+import { spawnSync } from 'node:child_process';
 import { runCases, untypedCases } from './cases.mjs';
 import { Recorder, Path2D as RecorderPath2D, parseColor, serializeColor } from '../recorder.js';
 
@@ -94,6 +95,27 @@ test('a pattern checks its repetition and its matrix', () => {
   const pattern = ctx.createPattern('tile', null);
   expect(() => pattern.setTransform(5)).toThrow(TypeError);
   expect(() => pattern.setTransform({ a: 1, m11: 2 })).toThrow(TypeError);
+});
+
+test('a matrix refuses the CSS strings only a page can read', () => {
+  const m = new Recorder().getTransform();
+  expect(() => new DOMMatrix('scale(2)')).toThrow('CSS transform string');
+  expect(() => m.setMatrixValue('scale(2)')).toThrow('CSS transform string');
+  expect(() => new DOMMatrix({ a: 2 })).toThrow('DOMMatrix.fromMatrix()');
+  expect(m.isIdentity).toBe(true);
+});
+
+test('getTransform returns the DOMMatrix of a realm that has one', () => {
+  // The class is chosen as the module loads, so this needs a realm of its own.
+  const run = spawnSync(process.execPath, ['-e', `
+    globalThis.DOMMatrix = class { constructor(entries) { this.entries = entries; } };
+    const { Recorder } = await import(${JSON.stringify(new URL('../recorder.js', import.meta.url).href)});
+    const ctx = new Recorder();
+    ctx.translate(5, 6);
+    const m = ctx.getTransform();
+    console.log(m instanceof DOMMatrix, m.entries.join());
+  `], { encoding: 'utf8' });
+  expect(run.stdout.trim() || run.stderr).toBe('true 1,0,0,1,5,6');
 });
 
 test('fillStyle and strokeStyle return the object they were given', () => {

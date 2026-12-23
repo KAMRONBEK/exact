@@ -6,6 +6,9 @@
 // `draw`. Plain ES2020: it runs under Hermes natively and in the page's
 // module realm on the web.
 
+import { DOMMatrixClass, M, matrixInit } from "./matrix.js";
+import { double, finite, isObject, long, mustBe, need, sequence, throwDom, toNumber } from "./webidl.js";
+
 const MAGIC = 0x44324345, VERSION = 1, SEAL = 1 << 20;
 const OP = {
   Save: 1, Restore: 2, Reset: 3, SetTransform: 4,
@@ -25,74 +28,11 @@ export const COMPOSITE = ["source-over", "source-in", "source-out", "source-atop
 const CAPS_LINE = ["butt", "round", "square"], JOINS = ["miter", "round", "bevel"];
 const TAU = Math.PI * 2, HALF_PI = Math.PI / 2;
 
-class DOMExceptionLike extends Error {
-  constructor(message, name) { super(message); this.name = name; }
-}
-function throwDom(name, message) {
-  if (name === "TypeError") throw new TypeError(message);
-  if (name === "RangeError") throw new RangeError(message);
-  const Native = globalThis.DOMException;
-  throw Native ? new Native(message, name) : new DOMExceptionLike(message, name);
-}
-
-// --- arguments, by Web IDL's rules ------------------------------------------
-// Convert arguments in order before drawing. Unary + rejects BigInt.
-
-/** Whether up to eight numbers are all finite: only a finite one times 0 is 0. */
-const finite = (a, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, h = 0) =>
-  a * 0 + b * 0 + c * 0 + d * 0 + e * 0 + f * 0 + g * 0 + h * 0 === 0;
-const toNumber = (v) => +v;
-const isObject = (v) => v !== null && (typeof v === "object" || typeof v === "function");
-function need(count, given) {
-  if (given < count) throw new TypeError(`${count} argument${count === 1 ? "" : "s"} required, but only ${given} present.`);
-}
-function mustBe(Class, name, v) { if (!(v instanceof Class)) throw new TypeError(`The argument is not of type '${name}'.`); }
-// Web IDL stops at a failed conversion without calling the iterator's return().
-function sequence(v, convert) {
-  if (!isObject(v)) throw new TypeError("The provided value cannot be converted to a sequence.");
-  const iterator = v[Symbol.iterator]();
-  if (!isObject(iterator)) throw new TypeError("Expected an iterator object.");
-  const next = iterator.next, list = [];
-  for (;;) {
-    const step = Reflect.apply(next, iterator, []);
-    if (!isObject(step)) throw new TypeError("Expected an iterator result object.");
-    if (step.done) return list;
-    list.push(convert(step.value));
-  }
-}
-function double(v) {
-  v = +v;
-  if (!Number.isFinite(v)) throw new TypeError("The provided double value is non-finite.");
-  return v;
-}
-/** A `long` that must be in range. */
-function long(v) {
-  v = Math.trunc(double(v));
-  if (v < -2147483648 || v > 2147483647) throw new TypeError("Value is outside the 'long' value range.");
-  return v;
-}
 const RULES = ["nonzero", "evenodd"];
 function fillRule(v = "nonzero") {
   const rule = `${v}`, k = RULES.indexOf(rule);
   if (k < 0) throw new TypeError(`The provided value '${rule}' is not a valid enum value of type CanvasFillRule.`);
   return k;
-}
-const ENTRIES = [["a", "m11", 1], ["b", "m12", 0], ["c", "m21", 0], ["d", "m22", 1], ["e", "m41", 0], ["f", "m42", 0]];
-/** A `DOMMatrix2DInit`'s six entries, each under either of its names. */
-function matrixInit(m) {
-  if (m === undefined || m === null) return M.identity();
-  if (!isObject(m)) throw new TypeError("The provided value is not of type 'DOMMatrix2DInit'.");
-  // Web IDL reads and converts dictionary members in lexicographic order.
-  const read = key => { const v = m[key]; return v === undefined ? undefined : +v; };
-  const values = ENTRIES.map(([name]) => read(name));
-  const aliases = ENTRIES.map(([, alias]) => read(alias));
-  return ENTRIES.map(([name, alias, initial], i) => {
-    const x = values[i], y = aliases[i];
-    if (x !== undefined && y !== undefined && x !== y && !Object.is(x, y)) {
-      throw new TypeError(`The '${name}' property should equal the '${alias}' property.`);
-    }
-    return x ?? y ?? initial;
-  });
 }
 
 // --- colours (canvas/src/color.rs) ------------------------------------------
@@ -533,22 +473,6 @@ function spacing(v) {
   return px === null ? null : [`${writtenNumber(value)}${unit}`, px, em];
 }
 const usedSpacing = (s, size) => s[1] + s[2] * size;
-
-// --- geometry (canvas/src/geom.rs) ------------------------------------------
-
-const M = {
-  identity: () => [1, 0, 0, 1, 0, 0],
-  then: (s, m) => [s[0] * m[0] + s[2] * m[1], s[1] * m[0] + s[3] * m[1], s[0] * m[2] + s[2] * m[3], s[1] * m[2] + s[3] * m[3],
-    s[0] * m[4] + s[2] * m[5] + s[4], s[1] * m[4] + s[3] * m[5] + s[5]],
-  apply: (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]],
-  det: (m) => m[0] * m[3] - m[1] * m[2],
-  invertible: (m) => m.every(Number.isFinite) && M.det(m) !== 0 && Number.isFinite(M.det(m)),
-  invert(m) {
-    if (!M.invertible(m)) return null;
-    const k = 1 / M.det(m);
-    return [m[3] * k, -m[1] * k, -m[2] * k, m[0] * k, (m[2] * m[5] - m[3] * m[4]) * k, (m[1] * m[4] - m[0] * m[5]) * k];
-  },
-};
 
 // --- the one closed rectangle along the axes (canvas/src/outline.rs) ---------
 // A path as far as a dashed stroke's question needs it: `null` while no call
@@ -1111,12 +1035,7 @@ export class Recorder {
     if (finite(...m)) this._.replaceTransform(m);
   }
   resetTransform() { this._.replaceTransform(M.identity()); }
-  getTransform() {
-    const [a, b, c, d, e, f] = this._.state.transform;
-    return { a, b, c, d, e, f, m11: a, m12: b, m21: c, m22: d, m41: e, m42: f, is2D: true,
-      get isIdentity() { return a === 1 && b === 0 && c === 0 && d === 1 && e === 0 && f === 0; },
-      inverse() { const i = M.invert([a, b, c, d, e, f]) ?? [NaN, NaN, NaN, NaN, NaN, NaN]; return { a: i[0], b: i[1], c: i[2], d: i[3], e: i[4], f: i[5], is2D: true }; } };
-  }
+  getTransform() { return new DOMMatrixClass(this._.state.transform); }
   // Paths
   beginPath() { const g = this._; g.subpath = null; g.outline = null; g.op(OP.BeginPath, []); }
   moveTo(x, y) { need(2, arguments.length); x = +x; y = +y; if (finite(x, y)) this._.moveTo(x, y); }
