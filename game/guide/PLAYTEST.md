@@ -139,6 +139,11 @@ of 1,280 by 720 unless you pass `view_width` and `view_height`. `entity` is a
 two-element array `[index, generation]`, and `click_owner` or `longpress` with
 `entity` needs a look provider attached with `with_look_provider`.
 
+A `drag`, `flick`, `detent_drag`, `longpress`, `click_owner` or `tap` queues
+input for later ticks. `reset_input` stops it partway: it cancels the player's
+pointers where they are, releases the held actions and drops the rest of the
+queued input.
+
 ### Run until something happens
 
 `stop` holds one condition:

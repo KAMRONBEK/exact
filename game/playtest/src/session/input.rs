@@ -1,4 +1,4 @@
-use super::{ActivePointer, GestureLease, PlaytestSession};
+use super::{GestureLease, PlaytestSession};
 use crate::types::{
     PlaytestAdapter, PlaytestError, ResetInputOutcome, MAX_GESTURE_ID_BYTES, MAX_RETIRED_GESTURES,
 };
@@ -226,57 +226,42 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
         held.iter().cloned().collect()
     }
 
-    /// Cancels every active pointer for `player`, releases every held action, and retires
-    /// any active gesture lease atomically (`LLP 1214.000` D1, D2).
+    /// Cancels every active pointer for `player`, releases every held action, drops the
+    /// input queued for later ticks, and retires any active gesture lease (`LLP 1214.000` D1, D2).
     pub fn reset_input(&mut self, player: Player) -> Result<ResetInputOutcome, PlaytestError> {
         let at = self.sim.tick();
-        let pointers: Vec<(ViewId, ActivePointer)> = self
-            .active_pointers
-            .iter()
-            .filter_map(|((p, v), ap)| (*p == player.0).then_some((ViewId(*v), *ap)))
-            .collect();
-        let actions = self.held_actions_for_player(player);
-        let mut events = Vec::with_capacity(pointers.len() + actions.len());
-        for (view, ap) in &pointers {
-            let ptr = make_pointer(
-                *view,
-                PointerPhase::Cancel,
-                ap.pos_px[0],
-                ap.pos_px[1],
-                ap.view_size_px,
-                ap.scale,
-            )?;
-            events.push(InputEvent {
-                at,
-                player,
-                kind: InputKind::Pointer(ptr),
-            });
+        let mut events = Vec::new();
+        for ((owner, _), pointer) in &self.active_pointers {
+            if *owner == player.0 {
+                let kind = InputKind::Pointer(Pointer {
+                    phase: PointerPhase::Cancel,
+                    ..*pointer
+                });
+                events.push(InputEvent { at, player, kind });
+            }
         }
-        for name in &actions {
-            events.push(InputEvent {
-                at,
-                player,
-                kind: InputKind::Released(name.clone()),
-            });
+        let canceled_pointers = events.len();
+        let actions = self.held_actions_for_player(player);
+        let released_actions = actions.len();
+        for name in actions {
+            let kind = InputKind::Released(name);
+            events.push(InputEvent { at, player, kind });
         }
         self.admit_events(events)?;
-        for (view, _) in &pointers {
-            self.active_pointers.remove(&(player.0, view.0));
-        }
+        self.later_input.retain(|event| event.player != player);
         let retired_gesture = self.active_gestures.remove(&player.0).map(|lease| {
             let id = lease.id;
             self.retire_gesture_id(id.clone());
             id
         });
         Ok(ResetInputOutcome {
-            canceled_pointers: pointers.len(),
-            released_actions: actions.len(),
+            canceled_pointers,
+            released_actions,
             retired_gesture,
         })
     }
 
-    /// Queues `Pressed` at current tick and `Released` at `now + hold_ticks` (both with
-    /// `enqueue: now`) so `Sim::hash()` and exported `Drive` stay identical mid-tap.
+    /// Queues `Pressed` for the next tick and `Released` for `hold_ticks` after it.
     pub fn tap(
         &mut self,
         player: Player,
@@ -389,26 +374,9 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
             kind: InputKind::Pointer(ptr),
         })?;
         match phase {
-            PointerPhase::Down => {
-                self.active_pointers.insert(
-                    (player.0, view.0),
-                    ActivePointer {
-                        pos_px: [x_px, y_px],
-                        view_size_px,
-                        scale,
-                    },
-                );
-                self.record_pointer_hold(player, gid.as_deref(), view);
-            }
-            PointerPhase::Move => {
-                if let Some(ap) = self.active_pointers.get_mut(&(player.0, view.0)) {
-                    ap.pos_px = [x_px, y_px];
-                    ap.view_size_px = view_size_px;
-                    ap.scale = scale;
-                }
-            }
+            PointerPhase::Down => self.record_pointer_hold(player, gid.as_deref(), view),
+            PointerPhase::Move => {}
             PointerPhase::Up | PointerPhase::Cancel => {
-                self.active_pointers.remove(&(player.0, view.0));
                 self.release_pointer_hold(player, view);
                 self.finish_self_completing_gesture(player, gid.as_deref());
             }
