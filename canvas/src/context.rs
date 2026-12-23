@@ -725,14 +725,12 @@ impl Context2d {
         Ok(())
     }
 
-    /// `setTransform(DOMMatrix2DInit)`: the matrix, already validated
-    /// finite by the caller's init dictionary (a non-finite entry throws
-    /// `TypeError`, as the dictionary conversion does).
+    /// `setTransform(DOMMatrix2DInit)`: the matrix; ignored if an entry is
+    /// non-finite.
     pub fn set_transform_with_dom_matrix_2d_init(&self, m: &DomMatrix) -> Result<(), DomException> {
-        if !m.operands().iter().all(|v| v.is_finite()) {
-            return throw("TypeError", "The matrix has non-finite entries.");
+        if m.operands().iter().all(|v| v.is_finite()) {
+            self.g().replace_transform(*m);
         }
-        self.g().replace_transform(*m);
         Ok(())
     }
 
@@ -963,7 +961,6 @@ impl Context2d {
         h: f64,
         radii: &[Radius],
     ) -> Result<(), DomException> {
-        finite_ok!(x, y, w, h);
         if radii.is_empty() || radii.len() > 4 {
             return throw(
                 "RangeError",
@@ -973,6 +970,7 @@ impl Context2d {
                 ),
             );
         }
+        finite_ok!(x, y, w, h);
         for r in radii {
             finite_ok!(r.x, r.y);
             if r.x < 0.0 || r.y < 0.0 {

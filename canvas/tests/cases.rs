@@ -506,6 +506,50 @@ fn an_infinite_max_width_and_a_singular_clip_record_nothing() {
     assert!(clip.contains(&Op::FillRect), "{clip:?}");
 }
 
+/// `setTransform` and `addPath` ignore a matrix with a non-finite entry, and
+/// `putImageData` refuses a coordinate no `long` holds, as Chrome does
+/// (`untyped.txt` holds the TypeScript recorder to the same).
+#[test]
+fn matrices_and_longs_are_checked_as_the_idl_checks_them() {
+    use exact_canvas::Path2d;
+    let ctx = Context2d::new();
+    ctx.translate(3.0, 4.0).unwrap();
+    let before = ctx.get_transform().unwrap();
+    for bad in [f64::NAN, f64::INFINITY] {
+        let m = DomMatrix::new(1.0, 0.0, 0.0, 1.0, bad, 0.0);
+        assert_eq!(ctx.set_transform_with_dom_matrix_2d_init(&m), Ok(()));
+        assert_eq!(
+            ctx.get_transform().unwrap().operands(),
+            before.operands(),
+            "{bad}"
+        );
+        let path = Path2d::new();
+        let line = Path2d::new_with_path_string("M0 0 L5 5");
+        assert_eq!(path.add_path_with_transformation(&line, &m), Ok(()));
+        ctx.take_lists();
+        ctx.stroke_with_path(&path);
+        let lists = ctx.take_lists();
+        let drawn = list::records(&lists[0]).unwrap();
+        assert_eq!(drawn.len(), 1, "only the stroke: {drawn:?}");
+    }
+    // The radii are counted before the rectangle is looked at.
+    let path = Path2d::new();
+    for count in [0, 5] {
+        let radii = vec![exact_canvas::Radius { x: 1.0, y: 1.0 }; count];
+        let on_path = path.round_rect_with_radii(f64::NAN, 0.0, 1.0, 1.0, &radii);
+        assert_eq!(on_path.err().map(|e| e.name), Some("RangeError"), "{count}");
+    }
+    let data = ctx.create_image_data_with_sw_and_sh(1.0, 1.0).unwrap();
+    for (x, thrown) in [
+        (2147483647.5, None),
+        (2147483648.0, Some("TypeError")),
+        (-2147483649.0, Some("TypeError")),
+    ] {
+        let put = ctx.put_image_data(&data, x, 0.0);
+        assert_eq!(put.err().map(|e| e.name), thrown, "{x}");
+    }
+}
+
 #[test]
 fn arc_to_near_collinear_turns_record_a_line_to_the_corner() {
     use exact_canvas::{list::Op, Path2d};

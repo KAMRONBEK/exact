@@ -34,7 +34,53 @@ function throwDom(name, message) {
   const Native = globalThis.DOMException;
   throw Native ? new Native(message, name) : new DOMExceptionLike(message, name);
 }
-const finite = (...v) => v.every(Number.isFinite);
+
+// --- arguments, by Web IDL's rules ------------------------------------------
+// A method converts every argument, in order, before it checks any of them.
+// `+v` is the conversion to a number: it throws for a BigInt, as `Number(v)`
+// does not.
+
+/** Whether up to eight numbers are all finite: only a finite one times 0 is 0. */
+const finite = (a, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, h = 0) =>
+  a * 0 + b * 0 + c * 0 + d * 0 + e * 0 + f * 0 + g * 0 + h * 0 === 0;
+const toNumber = (v) => +v;
+const isObject = (v) => v !== null && (typeof v === "object" || typeof v === "function");
+function need(count, given) {
+  if (given < count) throw new TypeError(`${count} argument${count === 1 ? "" : "s"} required, but only ${given} present.`);
+}
+function mustBe(Class, name, v) { if (!(v instanceof Class)) throw new TypeError(`The argument is not of type '${name}'.`); }
+/** A `sequence<unrestricted double>`: any iterable object, and not a string. */
+function numbers(v) {
+  if (!isObject(v) || v[Symbol.iterator] == null) throw new TypeError("The provided value cannot be converted to a sequence.");
+  return Array.from(v, toNumber);
+}
+/** A `long` that must be in range. */
+function long(v) {
+  v = +v;
+  if (!Number.isFinite(v)) throwDom("TypeError", "The provided double value is non-finite.");
+  v = Math.trunc(v);
+  if (v < -2147483648 || v > 2147483647) throwDom("TypeError", "Value is outside the 'long' value range.");
+  return v;
+}
+const RULES = ["nonzero", "evenodd"];
+function fillRule(v) {
+  const k = v === undefined ? 0 : RULES.indexOf(`${v}`);
+  if (k < 0) throw new TypeError(`The provided value '${v}' is not a valid enum value of type CanvasFillRule.`);
+  return k;
+}
+const ENTRIES = [["a", "m11", 1], ["b", "m12", 0], ["c", "m21", 0], ["d", "m22", 1], ["e", "m41", 0], ["f", "m42", 0]];
+/** A `DOMMatrix2DInit`'s six entries, each under either of its names. */
+function matrixInit(m) {
+  if (m === undefined || m === null) return M.identity();
+  if (!isObject(m)) throw new TypeError("The provided value is not of type 'DOMMatrix2DInit'.");
+  return ENTRIES.map(([name, alias, initial]) => {
+    const a = m[name], b = m[alias];
+    if (a === undefined) return b === undefined ? initial : +b;
+    const x = +a, y = b === undefined ? x : +b;
+    if (x !== y && (x === x || y === y)) throw new TypeError(`The '${name}' property should equal the '${alias}' property.`);
+    return x;
+  });
+}
 
 // --- colours (canvas/src/color.rs) ------------------------------------------
 
@@ -439,7 +485,7 @@ export function serializeFont(f) {
   const families = f.families.map((name, i) => quoteFamily(name, f.quotedGenerics?.[i]));
   return `${s}${writtenNumber(f.size)}px ${families.join(", ")}`;
 }
-const prepareText = (t) => String(t).replace(/[\t\n\f\r]/g, " ");
+const prepareText = (t) => `${t}`.replace(/[\t\n\f\r]/g, " ");
 /** A run's metrics at left/alphabetic when no host engine is given (canvas/src/font.rs `Estimate`). */
 function estimate(run) {
   const size = run.font.size, n = [...run.text].length, spaces = [...run.text].filter((c) => c === " ").length;
@@ -465,7 +511,7 @@ export class TextMetrics {
 }
 // [text, px, em]. Relative units follow the font in force (canvas/src/context/text.rs `spacing`).
 function spacing(v) {
-  const t = String(v).trim().toLowerCase();
+  const t = String(v).toLowerCase();
   let i = t.length;
   while (i && /[a-z]/.test(t[i - 1])) i--;
   const n = t.slice(0, i), unit = t.slice(i), value = fnum(n);
@@ -659,10 +705,11 @@ const textOperands = (s, out) => { for (const c of String(s)) out.push(c.codePoi
 export class CanvasGradient {
   constructor(inner, id) { Object.defineProperty(this, "_inner", { value: inner }); Object.defineProperty(this, "_id", { value: id }); }
   addColorStop(offset, color) {
-    offset = Number(offset);
+    need(2, arguments.length);
+    offset = +offset; color = `${color}`;
     if (!Number.isFinite(offset)) throwDom("TypeError", "The provided double value is non-finite.");
     if (offset < 0 || offset > 1) throwDom("IndexSizeError", `The provided value (${offset}) is outside the range (0.0, 1.0).`);
-    let c = parseColor(String(color));
+    let c = parseColor(color);
     if (c === "current") c = BLACK;
     if (!c) throwDom("SyntaxError", `The value provided ('${color}') could not be parsed as a color.`);
     this._inner.op(OP.ColorStop, [this._id, offset,...operands(c, this._inner.env.p3)]);
@@ -673,8 +720,8 @@ export class CanvasGradient {
 /** `CanvasPattern`: an id in its context's list. */
 export class CanvasPattern {
   constructor(inner, id) { Object.defineProperty(this, "_inner", { value: inner }); Object.defineProperty(this, "_id", { value: id }); }
-  setTransform(m = {}) {
-    const v = [m.a ?? m.m11 ?? 1, m.b ?? m.m12 ?? 0, m.c ?? m.m21 ?? 0, m.d ?? m.m22 ?? 1, m.e ?? m.m41 ?? 0, m.f ?? m.m42 ?? 0].map(Number);
+  setTransform(m) {
+    const v = matrixInit(m);
     if (!finite(...v)) throwDom("TypeError", "The matrix has non-finite entries.");
     this._inner.op(OP.PatternTransform, [this._id,...v]);
   }
@@ -711,11 +758,7 @@ class ImageDataShim {
 const ImageDataClass = globalThis.ImageData ?? ImageDataShim;
 if (!globalThis.ImageData) globalThis.ImageData = ImageDataShim;
 function dimension(v, which) {
-  v = Number(v);
-  if (!Number.isFinite(v)) throwDom("TypeError", "The provided double value is non-finite.");
-  const whole = Math.trunc(v);
-  if (whole < -2147483648 || whole > 2147483647) throwDom("TypeError", "Value is outside the 'long' value range.");
-  const n = Math.abs(whole);
+  const n = Math.abs(long(v));
   if (!n) throwDom("IndexSizeError", `The source ${which} is zero or not a number.`);
   return n;
 }
@@ -792,10 +835,9 @@ class Inner {
     if (!sent || sent.length !== rec.length || !rec.every((v, i) => v === sent[i])) { this.op(OP.Font, rec); this.state.fontSent = rec; }
   }
   drawText(code, text, x, y, maxWidth) {
-    x = Number(x); y = Number(y);
+    text = prepareText(text); x = +x; y = +y;
+    if (maxWidth !== undefined) { maxWidth = +maxWidth; if (!Number.isFinite(maxWidth) || maxWidth <= 0) return; }
     if (!finite(x, y) || !this.paints()) return;
-    if (maxWidth !== undefined) { maxWidth = Number(maxWidth); if (!Number.isFinite(maxWidth) || maxWidth <= 0) return; }
-    text = prepareText(text);
     const raw = this.measureRaw(text);
     const squeeze = maxWidth !== undefined && maxWidth < raw[0];
     const width = squeeze ? maxWidth : raw[0], scale = squeeze ? (raw[0] > 0 ? maxWidth / raw[0] : 0) : 1;
@@ -877,7 +919,7 @@ function svgArc(d, p0, rx, ry, phiDeg, large, sweep, p) {
   return true;
 }
 function svgPath(text, d) {
-  const s = String(text); let at = 0, cmd = "", cur = [0, 0], start = [0, 0], lastC = null, lastQ = null, first = true;
+  const s = `${text}`; let at = 0, cmd = "", cur = [0, 0], start = [0, 0], lastC = null, lastQ = null, first = true;
   const skip = (comma) => { let seen = false; while (at < s.length && (/\s/.test(s[at]) || (comma && s[at] === "," && !seen))) { if (s[at] === ",") seen = true; at++; } };
   const number = () => { skip(true); const m = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?/.exec(s.slice(at)); if (!m) return null; at += m[0].length; const v = Number(m[0]); return Number.isFinite(v) ? v : null; };
   const flag = () => { skip(true); const c = s[at++]; return c === "0" ? false : c === "1" ? true : null; };
@@ -931,10 +973,10 @@ export class Path2D {
     else if (init !== undefined) svgPath(init, d);
   }
   get [Symbol.toStringTag]() { return "Path2D"; }
-  addPath(path, m = {}) {
-    if (!(path instanceof Path2D)) throw new TypeError("Failed to execute 'addPath' on 'Path2D': parameter 1 is not of type 'Path2D'.");
-    const t = [m.a ?? m.m11 ?? 1, m.b ?? m.m12 ?? 0, m.c ?? m.m21 ?? 0, m.d ?? m.m22 ?? 1, m.e ?? m.m41 ?? 0, m.f ?? m.m42 ?? 0].map(Number);
-    if (!finite(...t)) throwDom("TypeError", "The matrix has non-finite entries.");
+  addPath(path, m) {
+    mustBe(Path2D, "Path2D", path);
+    const t = matrixInit(m);
+    if (!finite(...t)) return;
     const d = this[PATH];
     // An empty path takes the added one's points through the matrix, in single precision as the browser maps them.
     const added = d.outline === null ? outline.through(outline.copy(path[PATH].outline), t) : OTHER;
@@ -943,35 +985,45 @@ export class Path2D {
     }
     d.outline = added;
   }
-  moveTo(x, y) { if (finite(x, y)) this[PATH].moveTo(x, y); }
-  lineTo(x, y) { if (finite(x, y)) this[PATH].lineTo(x, y); }
-  quadraticCurveTo(a, b, x, y) { if (finite(a, b, x, y)) this[PATH].quad(a, b, x, y); }
-  bezierCurveTo(a, b, c, d, x, y) { if (finite(a, b, c, d, x, y)) this[PATH].cubic(a, b, c, d, x, y); }
+  moveTo(x, y) { need(2, arguments.length); x = +x; y = +y; if (finite(x, y)) this[PATH].moveTo(x, y); }
+  lineTo(x, y) { need(2, arguments.length); x = +x; y = +y; if (finite(x, y)) this[PATH].lineTo(x, y); }
+  quadraticCurveTo(a, b, x, y) {
+    need(4, arguments.length); a = +a; b = +b; x = +x; y = +y;
+    if (finite(a, b, x, y)) this[PATH].quad(a, b, x, y);
+  }
+  bezierCurveTo(a, b, c, d, x, y) {
+    need(6, arguments.length); a = +a; b = +b; c = +c; d = +d; x = +x; y = +y;
+    if (finite(a, b, c, d, x, y)) this[PATH].cubic(a, b, c, d, x, y);
+  }
   closePath() { this[PATH].close(); }
   rect(x, y, w, h) {
+    need(4, arguments.length); x = +x; y = +y; w = +w; h = +h;
     if (!finite(x, y, w, h)) return;
     const d = this[PATH], empty = d.outline === null;
     d.moveTo(x, y); d.lineTo(x + w, y); d.lineTo(x + w, y + h); d.lineTo(x, y + h); d.close(); d.moveTo(x, y);
     d.outline = empty ? outline.rect(x, y, w, h) : OTHER;
   }
   roundRect(x, y, w, h, radii = 0) {
-    if (!finite(x, y, w, h)) return;
-    const norm = radiiList(radii);
+    need(4, arguments.length); x = +x; y = +y; w = +w; h = +h;
+    const norm = radiiList(radii, finite(x, y, w, h));
     if (!norm) return;
     const [start, segs] = roundRectSegs(x, y, w, h, norm), d = this[PATH];
     d.moveTo(start[0], start[1]); d.segments(segs); d.close(); d.moveTo(x, y);
   }
   arc(x, y, r, s, e, ac = false) {
+    need(5, arguments.length); x = +x; y = +y; r = +r; s = +s; e = +e;
     if (!finite(x, y, r, s, e)) return;
     if (r < 0) throwDom("IndexSizeError", `The radius provided (${r}) is negative.`);
     this[PATH].ellipse(x, y, r, r, 0, s, e, !!ac);
   }
   ellipse(x, y, rx, ry, rot, s, e, ac = false) {
+    need(7, arguments.length); x = +x; y = +y; rx = +rx; ry = +ry; rot = +rot; s = +s; e = +e;
     if (!finite(x, y, rx, ry, rot, s, e)) return;
     if (rx < 0 || ry < 0) throwDom("IndexSizeError", `The radius provided (${rx < 0 ? rx : ry}) is negative.`);
     this[PATH].ellipse(x, y, rx, ry, rot, s, e, !!ac);
   }
   arcTo(x1, y1, x2, y2, r) {
+    need(5, arguments.length); x1 = +x1; y1 = +y1; x2 = +x2; y2 = +y2; r = +r;
     if (!finite(x1, y1, x2, y2, r)) return;
     const d = this[PATH];
     d.ensure(x1, y1);
@@ -980,17 +1032,22 @@ export class Path2D {
     if (!res) d.lineTo(x1, y1); else { d.lineTo(res[0][0], res[0][1]); d.segments(res[1]); }
   }
 }
-function radiiList(radii) {
-  const list = Array.isArray(radii) ? radii : [radii];
+/** A corner as a number or a `DOMPointInit`; one left out is a point at 0. */
+function cornerRadius(r) {
+  if (isObject(r)) return { x: +(r.x ?? 0), y: +(r.y ?? 0) };
+  r = +(r ?? 0);
+  return { x: r, y: r };
+}
+/** `roundRect`'s radii, or null when one, or the rectangle (`drawn` false), is not finite. */
+function radiiList(radii, drawn) {
+  const list = isObject(radii) && radii[Symbol.iterator] != null ? Array.from(radii, cornerRadius) : [cornerRadius(radii)];
   if (list.length < 1 || list.length > 4) throwDom("RangeError", `${list.length} radii provided. Between one and four radii are necessary.`);
-  const norm = [];
-  for (const r of list) {
-    const p = typeof r === "object" && r !== null ? { x: Number(r.x ?? 0), y: Number(r.y ?? 0) } : { x: Number(r), y: Number(r) };
+  if (!drawn) return null;
+  for (const p of list) {
     if (!finite(p.x, p.y)) return null;
     if (p.x < 0 || p.y < 0) throwDom("RangeError", `Radius value ${p.x < 0 ? p.x : p.y} is negative.`);
-    norm.push(p);
   }
-  return norm;
+  return list;
 }
 // The recorder's Path2D is the realm's: a module's `new Path2D()` must be
 // one the recorder can paint, on the web too, where the realm's own exists.
@@ -1014,19 +1071,26 @@ export class Recorder {
   // Transforms
   // Each change of the matrix takes the path's outline through its opposite, as the browser takes its path.
   _change(m, back) { const g = this._, was = g.state.transform; g.setTransform(M.then(was, m)); g.carry(was, [back]); }
-  translate(x, y) { if (finite(x, y)) this._change([1, 0, 0, 1, x, y], [1, 0, 0, 1, -x, -y]); }
-  rotate(a) { if (finite(a)) { const s = Math.sin(a), c = Math.cos(a), t = Math.sin(-a), k = Math.cos(-a); this._change([c, s, -s, c, 0, 0], [k, t, -t, k, 0, 0]); } }
-  scale(x, y) { if (finite(x, y)) this._change([x, 0, 0, y, 0, 0], [1 / single(x), 0, 0, 1 / single(y), 0, 0]); }
-  transform(a, b, c, d, e, f) { if (finite(a, b, c, d, e, f)) this._change([a, b, c, d, e, f], outline.inverse([a, b, c, d, e, f].map(single))); }
+  translate(x, y) {
+    need(2, arguments.length); x = +x; y = +y;
+    if (finite(x, y)) this._change([1, 0, 0, 1, x, y], [1, 0, 0, 1, -x, -y]);
+  }
+  rotate(a) {
+    need(1, arguments.length); a = +a;
+    if (finite(a)) { const s = Math.sin(a), c = Math.cos(a), t = Math.sin(-a), k = Math.cos(-a); this._change([c, s, -s, c, 0, 0], [k, t, -t, k, 0, 0]); }
+  }
+  scale(x, y) {
+    need(2, arguments.length); x = +x; y = +y;
+    if (finite(x, y)) this._change([x, 0, 0, y, 0, 0], [1 / single(x), 0, 0, 1 / single(y), 0, 0]);
+  }
+  transform(a, b, c, d, e, f) {
+    need(6, arguments.length); a = +a; b = +b; c = +c; d = +d; e = +e; f = +f;
+    if (finite(a, b, c, d, e, f)) this._change([a, b, c, d, e, f], outline.inverse([a, b, c, d, e, f].map(single)));
+  }
   setTransform(a, b, c, d, e, f) {
-    if (typeof a === "object" && a !== null) {
-      const m = [a.a ?? a.m11 ?? 1, a.b ?? a.m12 ?? 0, a.c ?? a.m21 ?? 0, a.d ?? a.m22 ?? 1, a.e ?? a.m41 ?? 0, a.f ?? a.m42 ?? 0];
-      if (!finite(...m)) throwDom("TypeError", "The matrix has non-finite entries.");
-      this._.replaceTransform(m);
-      return;
-    }
-    if (a === undefined) { this._.replaceTransform(M.identity()); return; }
-    if (finite(a, b, c, d, e, f)) this._.replaceTransform([a, b, c, d, e, f]);
+    // Fewer than six arguments are the matrix form, which reads the first.
+    const m = arguments.length < 6 ? matrixInit(a) : [+a, +b, +c, +d, +e, +f];
+    if (finite(...m)) this._.replaceTransform(m);
   }
   resetTransform() { this._.replaceTransform(M.identity()); }
   getTransform() {
@@ -1037,10 +1101,11 @@ export class Recorder {
   }
   // Paths
   beginPath() { const g = this._; g.subpath = null; g.outline = null; g.op(OP.BeginPath, []); }
-  moveTo(x, y) { if (finite(x, y)) this._.moveTo(x, y); }
-  lineTo(x, y) { if (finite(x, y)) this._.lineTo(x, y); }
+  moveTo(x, y) { need(2, arguments.length); x = +x; y = +y; if (finite(x, y)) this._.moveTo(x, y); }
+  lineTo(x, y) { need(2, arguments.length); x = +x; y = +y; if (finite(x, y)) this._.lineTo(x, y); }
   quadraticCurveTo(cpx, cpy, x, y) {
     const g = this._;
+    need(4, arguments.length); cpx = +cpx; cpy = +cpy; x = +x; y = +y;
     if (!finite(cpx, cpy, x, y) || !M.invertible(g.state.transform)) return;
     g.ensure(cpx, cpy);
     const c = M.apply(g.state.transform, cpx, cpy), p = M.apply(g.state.transform, x, y);
@@ -1050,6 +1115,7 @@ export class Recorder {
   }
   bezierCurveTo(a, b, c, d, x, y) {
     const g = this._;
+    need(6, arguments.length); a = +a; b = +b; c = +c; d = +d; x = +x; y = +y;
     if (!finite(a, b, c, d, x, y) || !M.invertible(g.state.transform)) return;
     g.ensure(a, b);
     g.segments([["C", a, b, c, d, x, y]]);
@@ -1057,6 +1123,7 @@ export class Recorder {
   closePath() { const g = this._; if (g.subpath) { g.subpath = [g.subpath[0], g.subpath[0]]; g.outline = outline.close(g.outline); g.op(OP.ClosePath, []); } }
   rect(x, y, w, h) {
     const g = this._;
+    need(4, arguments.length); x = +x; y = +y; w = +w; h = +h;
     if (!finite(x, y, w, h) || !M.invertible(g.state.transform)) return;
     const empty = g.outline === null;
     g.moveTo(x, y); g.lineTo(x + w, y); g.lineTo(x + w, y + h); g.lineTo(x, y + h);
@@ -1064,12 +1131,14 @@ export class Recorder {
     g.outline = empty ? outline.rect(x, y, w, h) : OTHER;
   }
   arc(x, y, radius, start, end, anticlockwise = false) {
+    need(5, arguments.length); x = +x; y = +y; radius = +radius; start = +start; end = +end;
     if (!finite(x, y, radius, start, end)) return;
     if (radius < 0) throwDom("IndexSizeError", `The radius provided (${radius}) is negative.`);
     this.ellipse(x, y, radius, radius, 0, start, end, anticlockwise);
   }
   ellipse(x, y, rx, ry, rotation, start, end, anticlockwise = false) {
     const g = this._;
+    need(7, arguments.length); x = +x; y = +y; rx = +rx; ry = +ry; rotation = +rotation; start = +start; end = +end;
     if (!finite(x, y, rx, ry, rotation, start, end)) return;
     if (rx < 0 || ry < 0) throwDom("IndexSizeError", `The radius provided (${rx < 0 ? rx : ry}) is negative.`);
     if (!M.invertible(g.state.transform)) return;
@@ -1079,6 +1148,7 @@ export class Recorder {
   }
   arcTo(x1, y1, x2, y2, radius) {
     const g = this._;
+    need(5, arguments.length); x1 = +x1; y1 = +y1; x2 = +x2; y2 = +y2; radius = +radius;
     if (!finite(x1, y1, x2, y2, radius) || !M.invertible(g.state.transform)) return;
     g.ensure(x1, y1);
     if (radius < 0) throwDom("IndexSizeError", `The radius provided (${radius}) is negative.`);
@@ -1088,39 +1158,54 @@ export class Recorder {
   }
   roundRect(x, y, w, h, radii = 0) {
     const g = this._;
-    if (!finite(x, y, w, h)) return;
-    const norm = radiiList(radii);
+    need(4, arguments.length); x = +x; y = +y; w = +w; h = +h;
+    const norm = radiiList(radii, finite(x, y, w, h));
     if (!norm || !M.invertible(g.state.transform)) return;
     const [start, segs] = roundRectSegs(x, y, w, h, norm);
     g.moveTo(start[0], start[1]); g.segments(segs); this.closePath(); g.moveTo(x, y);
   }
   // Painting
   _paintPath(path, code, rule) {
+    mustBe(Path2D, "Path2D", path);
     const g = this._;
     if (!g.paints()) return;
     const m = g.state.transform;
     for (const s of path[PATH].segs) { const t = transformSeg(s, m); g.op(PATH_OPS[t[0]], t.slice(1)); }
     if (code === OP.StrokePath && g.state.dash.length && outline.rectangle(path[PATH].outline)) g.op(OP.AxisRectangle, [1]);
-    g.op(code, rule === undefined ? [] : [rule === "evenodd" ? 1 : 0]);
+    g.op(code, rule === undefined ? [] : [rule]);
   }
-  fill(a = "nonzero", b = "nonzero") {
-    if (a instanceof Path2D) return this._paintPath(a, OP.FillPath, b);
-    const g = this._; if (g.paints()) g.op(OP.Fill, [a === "evenodd" ? 1 : 0]);
+  fill(a, b) {
+    if (arguments.length > 1 || a instanceof Path2D) return this._paintPath(a, OP.FillPath, fillRule(b));
+    const rule = fillRule(a), g = this._;
+    if (g.paints()) g.op(OP.Fill, [rule]);
   }
   stroke(path) {
-    if (path instanceof Path2D) return this._paintPath(path, OP.StrokePath, undefined);
+    if (arguments.length) return this._paintPath(path, OP.StrokePath, undefined);
     const g = this._;
     if (!g.paints()) return;
     if (g.state.dash.length && outline.rectangle(g.outline)) g.op(OP.AxisRectangle, [0]);
     g.op(OP.Stroke, []);
   }
-  clip(a = "nonzero", b = "nonzero") {
-    if (a instanceof Path2D) return this._paintPath(a, OP.ClipPath, b);
-    const g = this._; if (g.paints()) g.op(OP.Clip, [a === "evenodd" ? 1 : 0]);
+  clip(a, b) {
+    if (arguments.length > 1 || a instanceof Path2D) return this._paintPath(a, OP.ClipPath, fillRule(b));
+    const rule = fillRule(a), g = this._;
+    if (g.paints()) g.op(OP.Clip, [rule]);
   }
-  fillRect(x, y, w, h) { const g = this._; if (finite(x, y, w, h) && g.paints()) g.op(OP.FillRect, [x, y, w, h]); }
-  strokeRect(x, y, w, h) { const g = this._; if (finite(x, y, w, h) && g.paints()) g.op(OP.StrokeRect, [x, y, w, h]); }
-  clearRect(x, y, w, h) { const g = this._; if (finite(x, y, w, h) && g.paints()) g.op(OP.ClearRect, [x, y, w, h]); }
+  fillRect(x, y, w, h) {
+    const g = this._;
+    need(4, arguments.length); x = +x; y = +y; w = +w; h = +h;
+    if (finite(x, y, w, h) && g.paints()) g.op(OP.FillRect, [x, y, w, h]);
+  }
+  strokeRect(x, y, w, h) {
+    const g = this._;
+    need(4, arguments.length); x = +x; y = +y; w = +w; h = +h;
+    if (finite(x, y, w, h) && g.paints()) g.op(OP.StrokeRect, [x, y, w, h]);
+  }
+  clearRect(x, y, w, h) {
+    const g = this._;
+    need(4, arguments.length); x = +x; y = +y; w = +w; h = +h;
+    if (finite(x, y, w, h) && g.paints()) g.op(OP.ClearRect, [x, y, w, h]);
+  }
   // Line styles
   get lineWidth() { return this._.state.lineWidth; }
   set lineWidth(v) { v = Number(v); const g = this._; if (Number.isFinite(v) && v > 0 && g.state.lineWidth !== v) { g.state.lineWidth = v; g.op(OP.LineWidth, [v]); } }
@@ -1131,7 +1216,7 @@ export class Recorder {
   get miterLimit() { return this._.state.miter; }
   set miterLimit(v) { v = Number(v); const g = this._; if (Number.isFinite(v) && v > 0 && g.state.miter !== v) { g.state.miter = v; g.op(OP.MiterLimit, [v]); } }
   setLineDash(segments) {
-    const list = Array.from(segments, Number);
+    const list = numbers(segments);
     if (list.some((v) => !Number.isFinite(v) || v < 0)) return;
     const dash = list.length % 2 ? list.concat(list) : list;
     this._.op(OP.LineDash, dash); this._.state.dash = dash;
@@ -1145,7 +1230,7 @@ export class Recorder {
     let p;
     if (v instanceof CanvasGradient || v instanceof CanvasPattern) {
       if (v._inner !== g) { g.notes.push(`a ${v instanceof CanvasGradient ? "gradient" : "pattern"} from another canvas was ignored`); return; }
-      p = v instanceof CanvasGradient ? { gradient: v._id } : { pattern: v._id };
+      p = v instanceof CanvasGradient ? { gradient: v._id, object: v } : { pattern: v._id, object: v };
       g.paintOp(fill, p);
       g.state[slot] = p;
       return;
@@ -1162,9 +1247,7 @@ export class Recorder {
   }
   _style(fill) {
     const p = fill ? this._.state.fill : this._.state.stroke;
-    if (p.gradient !== undefined) return new CanvasGradient(this._, p.gradient);
-    if (p.pattern !== undefined) return new CanvasPattern(this._, p.pattern);
-    return p.color.shown ?? serializeColor(p.color);
+    return p.object ?? p.color.shown ?? serializeColor(p.color);
   }
   get fillStyle() { return this._style(true); }
   set fillStyle(v) { this._setStyle(true, v); }
@@ -1172,18 +1255,18 @@ export class Recorder {
   set strokeStyle(v) { this._setStyle(false, v); }
   _gradient(code, operands) { const g = this._, id = g.nextObject(); g.op(code, [id,...operands]); return new CanvasGradient(g, id); }
   createLinearGradient(x0, y0, x1, y1) {
-    const v = [x0, y0, x1, y1].map(Number);
+    const v = [x0, y0, x1, y1].map(toNumber);
     if (!finite(...v)) throwDom("TypeError", "The provided double value is non-finite.");
     return this._gradient(OP.LinearGradient, v);
   }
   createRadialGradient(x0, y0, r0, x1, y1, r1) {
-    const v = [x0, y0, r0, x1, y1, r1].map(Number);
+    const v = [x0, y0, r0, x1, y1, r1].map(toNumber);
     if (!finite(...v)) throwDom("TypeError", "The provided double value is non-finite.");
     if (v[2] < 0 || v[5] < 0) throwDom("IndexSizeError", `The ${v[2] < 0 ? "r0" : "r1"} provided is less than 0.`);
     return this._gradient(OP.RadialGradient, v);
   }
   createConicGradient(angle, x, y) {
-    const v = [angle, x, y].map(Number);
+    const v = [angle, x, y].map(toNumber);
     if (!finite(...v)) throwDom("TypeError", "The provided double value is non-finite.");
     return this._gradient(OP.ConicGradient, v);
   }
@@ -1240,17 +1323,18 @@ export class Recorder {
   set letterSpacing(v) { const s = spacing(v); if (s) this._.state.text.ls = s; }
   get wordSpacing() { return this._.state.text.ws[0]; }
   set wordSpacing(v) { const s = spacing(v); if (s) this._.state.text.ws = s; }
-  fillText(text, x, y, maxWidth) { this._.drawText(OP.FillText, text, x, y, maxWidth); }
-  strokeText(text, x, y, maxWidth) { this._.drawText(OP.StrokeText, text, x, y, maxWidth); }
+  fillText(text, x, y, maxWidth) { need(3, arguments.length); this._.drawText(OP.FillText, text, x, y, maxWidth); }
+  strokeText(text, x, y, maxWidth) { need(3, arguments.length); this._.drawText(OP.StrokeText, text, x, y, maxWidth); }
   measureText(text) {
+    need(1, arguments.length);
     const g = this._, t = g.state.text;
     return new TextMetrics(g.measureRaw(prepareText(text)), t.align, t.baseline, g.rtl());
   }
   // Images and pixels
   drawImage(image,...a) {
     const g = this._;
-    if (![3, 5, 9].includes(a.length + 1)) throw new TypeError(`Failed to execute 'drawImage': ${a.length + 1} arguments present.`);
-    const n = a.map(Number);
+    if (![2, 4].includes(a.length) && a.length < 8) throw new TypeError(`Failed to execute 'drawImage': ${a.length + 1} arguments present.`);
+    const n = a.slice(0, 8).map(toNumber);
     if (!finite(...n) || !g.paints()) return;
     const size = g.imageSize(image);
     if (!size) return;
@@ -1271,9 +1355,10 @@ export class Recorder {
     g.op(OP.DrawImage, [id, x0, y0, x1 - x0, y1 - y0, dx, dy, dw, dh]);
   }
   createPattern(image, repetition) {
-    repetition = repetition === null || repetition === undefined ? "" : String(repetition);
-    const rep = { "": 0, repeat: 0, "repeat-x": 1, "repeat-y": 2, "no-repeat": 3 }[repetition];
-    if (rep === undefined) throwDom("SyntaxError", `The provided type ('${repetition}') is not one of 'repeat', 'no-repeat', 'repeat-x', or 'repeat-y'.`);
+    need(2, arguments.length);
+    repetition = repetition === null ? "" : `${repetition}`;
+    const rep = ["repeat", "repeat-x", "repeat-y", "no-repeat"].indexOf(repetition || "repeat");
+    if (rep < 0) throwDom("SyntaxError", `The provided type ('${repetition}') is not one of 'repeat', 'no-repeat', 'repeat-x', or 'repeat-y'.`);
     const g = this._;
     if (!g.imageSize(image)) return null;
     const img = g.imageId(image), id = g.nextObject();
@@ -1282,7 +1367,7 @@ export class Recorder {
   }
   createImageData(a, b) {
     const settings = { colorSpace: this._.env.p3 ? "display-p3" : "srgb" };
-    if (a && typeof a === "object") return new ImageDataClass(a.width, a.height, settings);
+    if (arguments.length < 2) { mustBe(ImageDataClass, "ImageData", a); return new ImageDataClass(a.width, a.height, settings); }
     const width = dimension(a, "width"), height = dimension(b, "height");
     try { return new ImageDataClass(width, height, settings); }
     catch (e) {
@@ -1290,10 +1375,10 @@ export class Recorder {
       throw e;
     }
   }
-  putImageData(data, dx, dy, x = 0, y = 0, w = data.width, h = data.height) {
-    const all = [dx, dy, x, y, w, h].map(Number);
-    if (!finite(...all)) throwDom("TypeError", "Value is not of type 'long'.");
-    [dx, dy, x, y, w, h] = all.map(Math.trunc);
+  putImageData(data,...a) {
+    if (a.length !== 2 && a.length < 6) throw new TypeError(`Failed to execute 'putImageData': ${arguments.length} arguments present.`);
+    mustBe(ImageDataClass, "ImageData", data);
+    let [dx, dy, x = 0, y = 0, w = data.width, h = data.height] = a.slice(0, 6).map(long);
     if (w < 0) { x += w; w = -w; }
     if (h < 0) { y += h; h = -h; }
     if (x < 0) { w += x; x = 0; }

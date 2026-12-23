@@ -175,15 +175,15 @@ impl Path2d {
         let _ = self.add_path_with_transformation(path, &Matrix::IDENTITY);
     }
 
-    /// `addPath(path, transform)`: its segments through `transform`; a
-    /// non-finite matrix is a `TypeError`, as the dictionary's conversion is.
+    /// `addPath(path, transform)`: its segments through `transform`; nothing
+    /// is added if an entry of the matrix is non-finite.
     pub fn add_path_with_transformation(
         &self,
         path: &Path2d,
         m: &Matrix,
     ) -> Result<(), DomException> {
         if !m.operands().iter().all(|v| v.is_finite()) {
-            return throw("TypeError", "The matrix has non-finite entries.");
+            return Ok(());
         }
         let transform = segment_transform(*m);
         let push_seg = |d: &mut PathData, s: PathSeg| {
@@ -297,7 +297,6 @@ impl Path2d {
         h: f64,
         radii: &[Radius],
     ) -> Result<(), DomException> {
-        finite!(x, y, w, h);
         if radii.is_empty() || radii.len() > 4 {
             return throw(
                 "RangeError",
@@ -307,6 +306,7 @@ impl Path2d {
                 ),
             );
         }
+        finite!(x, y, w, h);
         for r in radii {
             finite!(r.x, r.y);
             if r.x < 0.0 || r.y < 0.0 {

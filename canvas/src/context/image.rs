@@ -191,7 +191,8 @@ pub struct ImageData {
     pub color_space: ColorSpace,
 }
 
-fn dimension(v: f64, which: &str) -> Result<u32, DomException> {
+/// A `long` argument that must be in range, its fraction dropped.
+fn long(v: f64) -> Result<f64, DomException> {
     if !v.is_finite() {
         return throw("TypeError", "The provided double value is non-finite.");
     }
@@ -199,7 +200,11 @@ fn dimension(v: f64, which: &str) -> Result<u32, DomException> {
     if whole < i32::MIN as f64 || whole > i32::MAX as f64 {
         return throw("TypeError", "Value is outside the 'long' value range.");
     }
-    let n = whole.abs();
+    Ok(whole)
+}
+
+fn dimension(v: f64, which: &str) -> Result<u32, DomException> {
+    let n = long(v)?.abs();
     if n == 0.0 {
         return throw(
             "IndexSizeError",
@@ -604,11 +609,9 @@ impl Context2d {
         dirty_width: f64,
         dirty_height: f64,
     ) -> Result<(), DomException> {
-        let all = [dx, dy, dirty_x, dirty_y, dirty_width, dirty_height];
-        if !all.iter().all(|v| v.is_finite()) {
-            return throw("TypeError", "Value is not of type 'long'.");
-        }
-        let [dx, dy, mut x, mut y, mut w, mut h] = all.map(|v| v.trunc());
+        let (dx, dy) = (long(dx)?, long(dy)?);
+        let (mut x, mut y) = (long(dirty_x)?, long(dirty_y)?);
+        let (mut w, mut h) = (long(dirty_width)?, long(dirty_height)?);
         if w < 0.0 {
             x += w;
             w = -w;
