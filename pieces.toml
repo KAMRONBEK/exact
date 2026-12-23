@@ -2300,6 +2300,7 @@ grow = [
   [17, "Resolve computed px terms added to a fixed length or percentage in offsets and sizes on native products."],
   [273, "Android apps can keep a drag on its original control across sheet movement and finish it once when a dialog covers that control."],
   [111, "Host/macos: 167 lines hand files and pictures pasted into a text field to the app's paste handler, copy them off the main thread, keep one field's pastes in order, and offer the Paste command for them."],
+  [93, "Native apps can use Forma number tokens for opacity, flex growth and press feedback even when a conditional action or component argument supplies the token."],
 ]
 
 [[piece]]
