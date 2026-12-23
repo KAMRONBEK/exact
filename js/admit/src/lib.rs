@@ -184,16 +184,21 @@ fn inspect(
             }
         }
         if let Some(locals) = bundle.locals.get() {
-            let annotations = &locals.annotations;
-            if !annotations.is_empty() {
+            let types = &locals.types;
+            if !types.is_empty() {
                 let mut cursor = 0usize;
                 let mut end = 0usize;
-                tokens.retain(|tok| {
-                    while cursor < annotations.len() && annotations[cursor].0 < tok.start {
+                tokens.retain_mut(|tok| {
+                    while cursor < types.len() && types[cursor].0 < tok.start {
                         cursor += 1;
                     }
-                    while cursor < annotations.len() && annotations[cursor].0 == tok.start {
-                        end = end.max(annotations[cursor].1);
+                    while cursor < types.len() && types[cursor].0 == tok.start {
+                        end = end.max(types[cursor].1);
+                        if types[cursor].2 {
+                            // The code around the statement stays apart.
+                            tok.kind = TokKind::Other(';');
+                            return true;
+                        }
                         cursor += 1;
                     }
                     tok.start >= end
@@ -410,7 +415,7 @@ fn inspect(
                             last_rbrace_was_expr,
                         ) || is_computed_prop_key)
                             && !is_provably_numeric_bracket(&tokens, i, close)
-                            && !locals().numeric_members.contains(&tokens[close].end)
+                            && !locals().safe_brackets.contains(&tokens[close].end)
                         {
                             report.findings.push(Finding {
                                 symbol: "[<dynamic>]".into(),

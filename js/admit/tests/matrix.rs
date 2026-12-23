@@ -778,20 +778,216 @@ fn seeded_numeric_indices() {
         "let i = 0; function f(a) { return a[i]; }",
         "function f(a) { let i = 0; return a[i];",
     ];
+    // One annotation makes the source TypeScript and must not change a verdict.
+    let typed = |src: &str| format!("{src}\nlet typed: number;");
+    let numeric = numeric.map(|src| [src.to_owned(), typed(src)]);
+    let unknown = unknown.map(|src| [src.to_owned(), typed(src)]);
 
     for origin in [ModuleOrigin::AppAuthored, ModuleOrigin::NodeModules] {
-        for src in unknown {
+        for src in unknown.as_flattened() {
             let report = admit_source(src, origin, Default::default());
             assert!(
                 report.findings.iter().any(|f| f.symbol == "[<dynamic>]"),
                 "{origin:?} {src} {report:?}"
             );
         }
-        for src in numeric {
+        for src in numeric.as_flattened() {
             let (out, report) = admit_and_rewrite_traps(src, origin, Default::default())
                 .unwrap_or_else(|e| panic!("{origin:?} {src} {e:?}"));
             assert!(report.passed());
-            assert_eq!(out, src);
+            assert_eq!(out, *src);
+        }
+    }
+}
+
+#[test]
+fn seeded_typescript_index_needs_a_runtime_proof() {
+    let check = |body: &str| {
+        let src = format!("export function read(a: any, k: any, n: number) {{ {body} }}");
+        check_standalone(&src, GrantedCapabilities::default()).map_err(|f| f.symbol)
+    };
+    for body in [
+        "const i: number = 1; return a[i];",
+        "const i = 1 as number; return a[i as any];",
+        "let i = 0; i = 2 satisfies number; return a[i!];",
+        "return a[<number>(n * 2)];",
+        "return a![a!.length - 1];",
+        "return [![k], !![k], ![k]];",
+    ] {
+        assert_eq!(check(body), Ok(()), "{body}");
+    }
+    for body in [
+        "return a[n];",
+        "return a[k as number];",
+        "return a[<number>k];",
+        "return a[k!];",
+        "return a![k];",
+        "return a.b!![k];",
+        "return a[k satisfies number];",
+        "return a[(k as number) + 1];",
+        "const i = k as number; return a[i];",
+        "const i: number = k; return a[i];",
+        "let i = 0; i = k as number; return a[i];",
+        "let i = 0; (i as any) = k; return a[i];",
+        "let i = 0; (<any>i) = k; return a[i];",
+        "let i = 0; i! = k; return a[i];",
+        "let i = 0; (i satisfies any) = k; return a[i];",
+        "let i = 0; [i as any] = [k]; return a[i];",
+        "let i = 0; ({ x: i as any } = k); return a[i];",
+        "let i = 0; for ((i as any) of k) a[i];",
+        "enum E { i = k } return a[E.i];",
+    ] {
+        assert_eq!(check(body), Err("[<dynamic>]".into()), "{body}");
+    }
+    for module in [
+        "declare const i = 0; export const read = (a: any) => a[i];",
+        "const i = 0; enum E { i = 'x' as any } enum E { b = a[i] }",
+        "const i = 0; namespace N { export let i: any = 'x'; } namespace N { a[i]; }",
+        "namespace N { export let i = 0; export const read = (a: any) => a[i]; } (N as any).i = 'x';",
+    ] {
+        let finding = check_standalone(module, GrantedCapabilities::default()).unwrap_err();
+        assert_eq!(finding.symbol, "[<dynamic>]", "{module}");
+    }
+}
+
+/// A type's member names and indexes are not reads. The value beside it still is.
+#[test]
+fn seeded_typescript_types_are_not_runtime_reads() {
+    let check =
+        |src: &str| check_standalone(src, GrantedCapabilities::default()).map_err(|f| f.symbol);
+    for (declaration, expression) in [
+        (
+            "interface Post { id: number; content: string; [key: string]: any }",
+            "p as Post",
+        ),
+        (
+            "export type Box = { left: number; top: number };",
+            "p satisfies Box & { top: number }",
+        ),
+        (
+            "const rows = [1]; type Row = (typeof rows)[number];",
+            "<Row | { content: string }>p",
+        ),
+        ("type Rows = string[];", "p as Rows[number]"),
+        (
+            "function same<T extends { parent: T[] }>(t: T) { return t; }",
+            "same<any[]>(p)",
+        ),
+        (
+            "type Make = Function;",
+            "new Map<string, Function>(p) as { window: Make }",
+        ),
+    ] {
+        let source = |read: &str| {
+            format!("{declaration}\nexport function read(p: any, k: any) {{ return {read}; }}")
+        };
+        assert_eq!(check(&source(expression)), Ok(()), "{expression}");
+        for (read, symbol) in [
+            (format!("[{expression}, content]"), "content"),
+            (format!("({expression})[k]"), "[<dynamic>]"),
+            (format!("[{expression}, p.constructor]"), ".constructor"),
+        ] {
+            assert_eq!(check(&source(&read)), Err(symbol.into()), "{read}");
+        }
+    }
+}
+
+/// Without semicolons, erasing a type must not join the code on its two sides.
+#[test]
+fn seeded_typescript_erased_types_end_their_statement() {
+    let check =
+        |src: &str| check_standalone(src, GrantedCapabilities::default()).map_err(|f| f.symbol);
+    for before in [
+        "a\ninterface Row { id: string }",
+        "a\ntype Row = { id: string }",
+        "a\ntype Row = { id: string };",
+        "const b = a as { id: string }",
+        "const b = a satisfies { id: string }",
+        "let b: { id: string }",
+    ] {
+        let source =
+            |next: &str| format!("export function read(a: any, k: any) {{ {before}\n{next} }}");
+        for next in ["[a].length", "[a, k] = [k, a]"] {
+            assert_eq!(check(&source(next)), Ok(()), "{before} {next}");
+        }
+        for next in ["[a[k]].length", "[a][k]", "[a[k]] = [1]"] {
+            let found = check(&source(next));
+            assert_eq!(found, Err("[<dynamic>]".into()), "{before} {next}");
+        }
+    }
+    let dynamic = Err("[<dynamic>]".into());
+    for (next, expected) in [
+        ("![a].length", Ok(())),
+        ("![a][k]", dynamic),
+        (
+            "interface Row {}\ntypeof window !== 'undefined' && window.x",
+            Ok(()),
+        ),
+        ("interface Row {}\nwindow.x", Err("window".into())),
+    ] {
+        let source = format!("export function read(a: any, k: any) {{ a()\n{next} }}");
+        assert_eq!(check(&source), expected, "{next}");
+    }
+}
+
+/// Only a declaration that survives type erasure hides a host global.
+#[test]
+fn seeded_typescript_local_names_must_exist_at_run_time() {
+    let report = |src: &str| admit_source(src, ModuleOrigin::AppAuthored, Default::default());
+    for name in ["top", "document", "crypto"] {
+        let named = |src: &str| src.replace('$', name);
+        for src in [
+            "export function read(): string { const $ = 'x'; return $; }",
+            "export function read($: string): string { return $.trim(); }",
+            "export function read({ $ }: { size: number }) { return { $ }; }",
+            "export function read(a: any) { try { a(); } catch ($: any) { return $.message; } }",
+            "class $ { id: number = 1; } export const made = new $();",
+            "function $(a: string): string; function $(a: any) { return a; } export const r = $('');",
+            "interface $ { size: number } const $ = { size: 1 }; export const size = $.size;",
+            "enum Edge { $, other } export const edge: number = Edge.$;",
+        ] {
+            let src = named(src);
+            assert!(report(&src).passed(), "{src}: {:?}", report(&src));
+        }
+        for src in [
+            "declare const $: any;",
+            "declare let $: any;",
+            "declare var $: any;",
+            "declare function $(): any;",
+            "declare class $ { static size: number }",
+            "declare enum $ { size }",
+            "declare namespace $ { const size: number }",
+            "declare global { const $: any; }",
+            "function $(): any;",
+            "interface $ { size: number }",
+            "type $ = { size: number };",
+            "namespace $ { export type Size = number; }",
+            "import type $ from 'x';",
+            "import { type $ } from 'x';",
+            "import type { $ } from 'x';",
+            "import $ = Size.Of;",
+            "{ const $: any = 1; }",
+            "function other($: number) {}",
+            "function other<$>(a: number) {}",
+            "namespace N { export const $: any = 1; }",
+            "enum Edge { $, other }",
+        ] {
+            // The read is on its own line, so its finding is not the declaration's.
+            let src = named(&format!("{src}\nexport const read = () => $.size;"));
+            assert!(
+                report(&src).findings.iter().any(|f| f.line == 2),
+                "{src}: {:?}",
+                report(&src)
+            );
+        }
+        for src in [
+            "const $: any = 1; namespace N { export declare const $: any; } namespace N { $.size; }",
+            "const $: any = 1; enum E { a = $.size }",
+            "enum E { $ = 1 } enum E { a = $ }",
+            "class A { constructor(private $: string) {} }",
+        ] {
+            let src = named(src);
+            assert!(!report(&src).passed(), "{src}");
         }
     }
 }

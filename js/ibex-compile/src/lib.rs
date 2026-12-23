@@ -313,9 +313,22 @@ mod tests {
             "crypto.randomUUID()",
             "Math.random()",
             "a[key]",
+            "a[key as number]",
+            "document.title",
         ] {
-            let src = format!("export function run(a: any, key: string) {{ return {expr}; }}");
+            let src = format!(
+                "declare const document: any;
+export function run(a: any, key: any) {{ return {expr}; }}"
+            );
             assert!(compile_app_entry(&src).is_err(), "{expr}");
+        }
+        for body in [
+            "return a[a.length - 1];",
+            "for (let i = 0; i < a.length; i++) if (a[i]) return a[i];",
+            "const document = a; return document.title;",
+        ] {
+            let src = format!("export function run(a: any): string {{ {body} }}");
+            compile_app_entry(&src).unwrap_or_else(|e| panic!("{body}: {e}"));
         }
 
         let granted = r#"export const grants = `clock

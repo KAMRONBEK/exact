@@ -7,7 +7,7 @@ use oxc_ast::{
     AstKind,
 };
 use oxc_parser::{Parser, ParserReturn};
-use oxc_semantic::{NodeId, ReferenceId, Semantic, SemanticBuilder};
+use oxc_semantic::{NodeId, ReferenceId, Semantic, SemanticBuilder, SymbolFlags, SymbolId};
 use oxc_span::{GetSpan, SourceType};
 use std::collections::HashSet;
 
@@ -16,10 +16,11 @@ pub(crate) struct Locals {
     pub uses_intl: bool,
     pub native_intl: Option<super::Finding>,
     pub names: HashSet<(usize, usize)>,
-    // Each computed member ends at its own closing bracket.
-    pub numeric_members: HashSet<usize>,
-    /// Sorted `(start, end)` spans of TypeScript type annotations.
-    pub annotations: Vec<(usize, usize)>,
+    // Closing brackets of proven numeric members and of arrays, which have no key.
+    pub safe_brackets: HashSet<usize>,
+    /// Sorted `(start, end, is a statement)` spans of TypeScript syntax that names
+    /// no runtime value.
+    pub types: Vec<(usize, usize, bool)>,
 }
 
 pub(crate) enum Scope {
@@ -91,40 +92,72 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
     if matches!(scope, Scope::Module) && might_use_intl(src) {
         intl_usage(src, &built.semantic, &mut locals);
     }
-    if parsed.program.source_type.is_typescript() {
-        // A type-only declaration cannot establish a runtime binding.
+    let typescript = parsed.program.source_type.is_typescript();
+    if typescript {
         for node in built.semantic.nodes().iter() {
-            if let AstKind::TSTypeAnnotation(annotation) = node.kind() {
-                locals
-                    .annotations
-                    .push((annotation.span.start as usize, annotation.span.end as usize));
-            }
+            let span = match node.kind() {
+                AstKind::TSTypeAnnotation(_)
+                | AstKind::TSTypeAliasDeclaration(_)
+                | AstKind::TSInterfaceDeclaration(_)
+                | AstKind::TSTypeParameterDeclaration(_)
+                | AstKind::TSTypeParameterInstantiation(_) => node.kind().span(),
+                AstKind::TSAsExpression(e) => e.type_annotation.span(),
+                AstKind::TSSatisfiesExpression(e) => e.type_annotation.span(),
+                AstKind::TSTypeAssertion(e) => e.type_annotation.span(),
+                _ => continue,
+            };
+            let statement = matches!(
+                node.kind(),
+                AstKind::TSTypeAliasDeclaration(_) | AstKind::TSInterfaceDeclaration(_)
+            );
+            locals
+                .types
+                .push((span.start as usize, span.end as usize, statement));
         }
-        locals.annotations.sort_unstable_by_key(|&(start, _)| start);
-        return locals;
+        locals.types.sort_unstable_by_key(|&(start, ..)| start);
     }
     let scoping = built.semantic.scoping();
     let mut numbers: Option<HashSet<ReferenceId>> = None;
     let checked_name = |name: &str| name == "crypto" || super::is_foreign_global(name);
+    let bound = |symbol: Option<SymbolId>, node: NodeId| {
+        symbol.is_some_and(|symbol| {
+            !typescript
+                || (runtime_binding(&built.semantic, symbol) && !in_merged(&built.semantic, node))
+        })
+    };
     for node in built.semantic.nodes().iter() {
         let span = match node.kind() {
             AstKind::ComputedMemberExpression(member) => {
-                let nums = numbers.get_or_insert_with(|| numeric_references(&built.semantic));
-                if numeric(&member.expression, Some(nums), 0) {
-                    locals.numeric_members.insert(member.span.end as usize);
+                let nums = if typescript && in_merged(&built.semantic, node.id()) {
+                    None
+                } else {
+                    Some(&*numbers.get_or_insert_with(|| numeric_references(&built.semantic)))
+                };
+                if numeric(&member.expression, nums, 0) {
+                    locals.safe_brackets.insert(member.span.end as usize);
                 }
                 continue;
             }
+            // Without semicolons an array can follow what looks like its receiver.
+            AstKind::ArrayExpression(_) | AstKind::ArrayAssignmentTarget(_) => {
+                locals.safe_brackets.insert(node.kind().span().end as usize);
+                continue;
+            }
+            // An enum member is emitted as a string key.
+            AstKind::TSEnumMember(member) => member.id.span(),
             AstKind::ExportSpecifier(spec) if spec.exported.name() == "crypto" => {
                 spec.exported.span()
             }
-            AstKind::BindingIdentifier(id) if checked_name(&id.name) => id.span,
+            AstKind::BindingIdentifier(id)
+                if checked_name(&id.name) && bound(id.symbol_id.get(), node.id()) =>
+            {
+                id.span
+            }
             AstKind::IdentifierReference(id)
                 if checked_name(&id.name)
-                    && id
-                        .reference_id
-                        .get()
-                        .is_some_and(|r| scoping.has_binding(r)) =>
+                    && id.reference_id.get().is_some_and(|r| {
+                        bound(scoping.get_reference(r).symbol_id(), node.id())
+                    }) =>
             {
                 id.span
             }
@@ -135,6 +168,36 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
             .insert((span.start as usize, span.end as usize));
     }
     locals
+}
+
+/// Whether a TypeScript declaration still binds its name once types are erased.
+/// `declare`, types and overload signatures leave a read of the host global.
+fn runtime_binding(semantic: &Semantic<'_>, symbol: SymbolId) -> bool {
+    let scopes = semantic.scoping();
+    let flags = scopes.symbol_flags(symbol);
+    let first = semantic.nodes().kind(scopes.symbol_declaration(symbol));
+    // A parameter property also emits a class field, whose name is not a local.
+    if flags.is_ambient() || matches!(first, AstKind::FormalParameter(p) if p.has_modifier()) {
+        return false;
+    }
+    let has_body = |kind| matches!(kind, AstKind::Function(f) if f.body.is_some());
+    flags.intersects(SymbolFlags::Variable | SymbolFlags::Class)
+        || has_body(first)
+        || scopes
+            .symbol_redeclarations(symbol)
+            .iter()
+            .any(|again| has_body(semantic.nodes().kind(again.declaration)))
+}
+
+/// A name in a namespace or enum body can be a member of another declaration
+/// that merges with it, so its lexical binding proves nothing.
+fn in_merged(semantic: &Semantic<'_>, node: NodeId) -> bool {
+    semantic.nodes().ancestor_kinds(node).any(|kind| {
+        matches!(
+            kind,
+            AstKind::TSNamespaceDeclaration(_) | AstKind::TSEnumDeclaration(_)
+        )
+    })
 }
 
 /// The manifest records possible uses. Only a runtime dependency on the
@@ -234,7 +297,8 @@ fn numeric(expr: &Expression<'_>, numbers: Option<&HashSet<ReferenceId>>, depth:
     let known =
         |id: Option<ReferenceId>| numbers.is_some_and(|set| id.is_some_and(|r| set.contains(&r)));
     let operand = |expr| numeric(expr, numbers, depth + 1);
-    match expr.without_parentheses() {
+    // A type assertion returns its operand unchanged and proves nothing itself.
+    match expr.get_inner_expression() {
         Expression::NumericLiteral(_) => true,
         Expression::Identifier(id) => known(id.reference_id.get()),
         Expression::UpdateExpression(_) => true,
@@ -310,6 +374,7 @@ fn numeric_references(semantic: &Semantic<'_>) -> HashSet<ReferenceId> {
         let scope = scopes.symbol_scope_id(symbol);
         if !matches!(decl.id, BindingPattern::BindingIdentifier(_))
             || !scopes.symbol_redeclarations(symbol).is_empty()
+            || scopes.symbol_flags(symbol).is_ambient()
             || !decl.init.as_ref().is_some_and(independent_number)
             // Other segments can write a mutable module binding.
             || (scope == scopes.root_scope_id() && vars.kind != VariableDeclarationKind::Const)
