@@ -19,6 +19,8 @@ pub(crate) struct Features {
     paragraphs: bool,
     inline_controls: bool,
     decoration: bool,
+    overflow: bool,
+    scroll_snap: bool,
     rounded_clips: bool,
     gradients: bool,
     material_backdrop: bool,
@@ -77,6 +79,8 @@ impl Features {
             tier2,
             gradients: link::plan_uses_gradient(plan),
             material_backdrop: crate::needs_material_backdrop(plan),
+            overflow: link::plan_uses_android_overflow(plan),
+            scroll_snap: exact_core_plan::native_tables::uses_scroll_snap(plan),
             rounded_clips: link::plan_uses_android_rounded_clips(plan),
             child_order: crate::needs_child_order(plan),
             paragraphs: link::plan_uses_paragraphs(plan),
@@ -114,6 +118,9 @@ impl Features {
         }
         let hit_test = self.inline_controls || self.rounded_clips;
         for (selected, directory, name) in [
+            (self.overflow, "scroll", "WheelScroll"),
+            (self.overflow, "scroll", "SceneOverflow"),
+            (self.scroll_snap, "scroll", "ScrollSnap"),
             (self.rounded_clips, "scroll", "RoundedClips"),
             (self.child_order, "order", "ChildOrder"),
             (self.gradients, "gradients", "ExactGradients"),
