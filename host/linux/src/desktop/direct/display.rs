@@ -39,6 +39,31 @@ pub(super) enum Input {
     TouchCancel,
 }
 
+pub(super) struct Contact {
+    down: (f32, f32),
+    last: (f32, f32),
+    dragging: bool,
+}
+
+impl Contact {
+    fn new(x: f32, y: f32) -> Self {
+        Self {
+            down: (x, y),
+            last: (x, y),
+            dragging: false,
+        }
+    }
+    fn motion(&mut self, x: f32, y: f32) -> Option<f32> {
+        let (_, old) = std::mem::replace(&mut self.last, (x, y));
+        if self.dragging {
+            return Some(old - y);
+        }
+        let (dx, dy) = (x - self.down.0, y - self.down.1);
+        self.dragging = dx.hypot(dy) > crate::TOUCH_SLOP;
+        self.dragging.then_some(-dy)
+    }
+}
+
 /// A third slot lets one input frame follow a pending commit without reusing busy storage.
 struct Buffers {
     edit: u64,
@@ -221,6 +246,12 @@ pub(super) fn run(
             match event {
                 Input::Resize(w, h) => host.resize(w, h, host.scale)?,
                 Input::Scale(scale) => host.resize(0, 0, scale)?,
+                // A finger owns the press and the scroll thumb until it lifts.
+                Input::PointerDown(..)
+                | Input::PointerUp(..)
+                | Input::PointerMove(..)
+                | Input::PointerLeave
+                    if host.touch.is_some() => {}
                 Input::PointerDown(x, y) => {
                     pressed = !host.dirty;
                     host.press(x, y, true);
@@ -279,23 +310,30 @@ pub(super) fn run(
                     host.window_focus(active);
                 }
                 Input::TouchDown(id, x, y) if host.touch.is_none() => {
-                    host.touch = Some((id, x, y));
+                    host.touch = Some((id, Contact::new(x, y)));
                     host.press(x, y, true);
                 }
-                Input::TouchMove(id, x, y) if host.touch.is_some_and(|t| t.0 == id) => {
-                    let (_, _, old) = host.touch.replace((id, x, y)).unwrap();
-                    if (y - old).abs() > 1. || host.held.is_none() {
+                Input::TouchMove(id, x, y) => {
+                    let Some((_, touch)) = host.touch.as_mut().filter(|t| t.0 == id) else {
+                        continue;
+                    };
+                    if host.thumb.is_some() {
+                        host.drag_thumb(y);
+                    } else if let Some(dy) = touch.motion(x, y) {
+                        let (x, y) = touch.down;
                         host.held = None;
-                        host.scroll_by(x, y, old - y, true);
+                        host.scroll_by(x, y, dy, true);
                     }
                 }
-                Input::TouchUp(id) if host.touch.is_some_and(|t| t.0 == id) => {
-                    let (_, x, y) = host.touch.take().unwrap();
-                    host.press(x, y, false);
+                Input::TouchUp(id) => {
+                    if let Some((_, touch)) = host.touch.take_if(|t| t.0 == id) {
+                        host.press(touch.down.0, touch.down.1, false);
+                    }
                 }
                 Input::TouchCancel => {
                     host.touch = None;
                     host.held = None;
+                    host.thumb = None;
                 }
                 _ => {}
             }

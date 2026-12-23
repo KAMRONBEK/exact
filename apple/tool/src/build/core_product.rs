@@ -231,7 +231,8 @@ impl Selected {
             reject_if!(!per_app => message.into());
             self.config.orientationlock = true;
         }
-        let hatches = self.packages.has_hatches();
+        let hatches = self.packages.has_hatches() || selection::scroll_edge_bar(plan);
+        self.config.hatches = hatches;
         reject_if!(hatches && !per_app =>
             "UIKit element hatches require a per-app standalone UIKit archive".into());
         let screen = self.config.wakelock || self.config.orientationlock;
@@ -529,7 +530,6 @@ impl Selected {
             host_requires_std,
             app_modules: self.packages.calls,
             app_module_views: self.packages.local_views(),
-            hatches: self.packages.has_hatches(),
             bundle_version: self.config.bundle_version || self.config.delivery_check,
             ..self.config.clone()
         }

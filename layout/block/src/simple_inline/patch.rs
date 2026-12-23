@@ -5,6 +5,7 @@ use crate::geometry::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
+use crate::resume::{flow_after, flow_margins};
 use exact_layout::*;
 
 /// Lays out only the children of `node` that changed since `pf`, and moves the ones after
@@ -80,25 +81,7 @@ pub(super) fn try_patch_prev_block(
     }
     let (mut cursor, mut pending) = if let Some(prev_i) = first.checked_sub(1) {
         let p = ctx.arena.with(pf, |f| f.children.get(prev_i).copied())?;
-        let prev_key = kids[prev_i];
-        let prev_style = tree.style(prev_key);
-        if !crate::resume::child_style_ok(prev_style) {
-            return None;
-        }
-        let prev_m = block_margins(prev_style, Some(inner_w), calc).ok()?;
-        if prev_m.top < Z || prev_m.bottom < Z {
-            return None;
-        }
-        let (prev_h, prev_end, prev_sc) = ctx.arena.with(p.fragment, |f| {
-            (f.size.height, f.end_margin_strut, f.self_collapsing)
-        });
-        if prev_sc {
-            return None;
-        }
-        (
-            LayoutSum::ZERO.add_unit(p.offset.y).add_unit(prev_h),
-            margin(prev_end, prev_m.bottom),
-        )
+        flow_after(ctx.arena, &p, tree.style(kids[prev_i]), inner_w, calc)?
     } else {
         (
             LayoutSum::ZERO.add_unit(metrics.start.y),
@@ -112,19 +95,12 @@ pub(super) fn try_patch_prev_block(
         None
     };
     let mut list = ctx.arena.with(pf, |f| f.children.clone());
-    let basis = [Some(inner_w), None];
     let mut touched = 0u32;
     for i in first..=last_dirty {
         let ch = kids[i];
         let cinfo = tree.node_info(ch);
         let cs = cinfo.style;
-        if !crate::resume::child_style_ok(cs) {
-            return None;
-        }
-        let m = block_margins(cs, basis[0], calc).ok()?;
-        if m.top < Z || m.bottom < Z {
-            return None;
-        }
+        let m = flow_margins(cs, inner_w, calc)?;
         let strut = margin(pending, m.top);
         let base = cursor.saturate_to_unit();
         let child_space = in_flow_space(cs, &cinfo, m, inner_w, None, strut, sp.env, calc);
@@ -184,13 +160,7 @@ pub(super) fn try_patch_prev_block(
     for i in (last_dirty + 1)..kids.len() {
         let ch = kids[i];
         let cs = tree.style(ch);
-        if !crate::resume::child_style_ok(cs) {
-            return None;
-        }
-        let m = block_margins(cs, basis[0], calc).ok()?;
-        if m.top < Z || m.bottom < Z {
-            return None;
-        }
+        let m = flow_margins(cs, inner_w, calc)?;
         let old = *list.get(i)?;
         let (old_space_id, old_h, old_end, old_sc, old_bfc_off, old_ok) =
             ctx.arena.with(old.fragment, |f| {
@@ -244,22 +214,10 @@ pub(super) fn try_patch_prev_block(
         touched += 1;
     }
     let last = *list.get(kids.len() - 1)?;
-    let last_style = tree.style(kids[kids.len() - 1]);
     // The end of the flow is read from its offset, which a relative inset moves.
-    if !crate::resume::child_style_ok(last_style) {
-        return None;
-    }
-    let last_m = block_margins(last_style, basis[0], calc).ok()?;
-    let (last_h, last_end, last_sc) = ctx.arena.with(last.fragment, |f| {
-        (f.size.height, f.end_margin_strut, f.self_collapsing)
-    });
-    if last_sc {
-        return None;
-    }
-    let end_cursor = LayoutSum::ZERO
-        .add_unit(last.offset.y)
-        .add_unit(last_h)
-        .add_unit(sum(margin(last_end, last_m.bottom)));
+    let last_style = tree.style(kids[kids.len() - 1]);
+    let (cursor, pending) = flow_after(ctx.arena, &last, last_style, inner_w, calc)?;
+    let end_cursor = cursor.add_unit(sum(pending));
     let height = metrics.used(1, end_cursor.sub_unit(metrics.start.y).saturate_to_unit());
     if height < ctx.arena.with(pf, |f| f.size.height)
         && !ctx.arena.holds_overflow(tree, &list, last_dirty, height)

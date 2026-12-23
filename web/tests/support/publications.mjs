@@ -117,6 +117,62 @@ component Field(name: string):
     });
   });
 
+  test('materials paint alike from a split link and from the address', async () => {
+    const source = splitPage(`        column backgroundMaterial=(on ? "glass" : "none") backdrop-filter="blur(4px)" testId="glass":
+          text (on ? "On" : "Off")
+        column backgroundMaterial="sidebar" backdrop-filter="blur(4px)" testId="bar":
+          button press=toggle backgroundMaterial=(on ? "none" : "regular") testId="toggle":
+            text "Toggle"
+          button press=toggle backgroundMaterial="regular" background-color="#123456" testId="color":
+            text "Color"
+        column backgroundMaterial=(fixed ? "thin" : "none"):
+          text "Fixed"
+        text (searchParam(top(nav), "q") == "shoes" ? "Shoes" : "Other")`).replace('component App:\n', `component App:
+  state on = false
+  state fixed = false
+  action toggle:
+    on = !on
+`);
+    const {result, out} = build('split-materials', source, false);
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    const [home, search] = ['index.html', 'search/index.html'].map(file => readFileSync(join(out, file), 'utf8'));
+    expect(home).not.toContain('exact-material');
+    expect(search).not.toContain('=thin]');
+    const clear = ['rgba(0, 0, 0, 0)', 'none'];
+    const sidebar = ['rgba(238, 238, 238, 0.7)', 'blur(30px) saturate(1.8)'];
+    const regular = 'blur(30px) saturate(1)';
+    const color = ['rgb(18, 52, 86)', regular];
+    const off = [[clear[0], 'blur(4px)'], sidebar, ['rgba(255, 255, 255, 0.3)', regular], color];
+    const on = [['rgba(255, 255, 255, 0.7)', 'blur(20px) saturate(1.5)'], sidebar, clear, color];
+    for (const engine of ['chromium', 'firefox', 'webkit']) {
+      const host = await suiteBrowser(engine);
+      try {
+        await visit(home, async (page, url) => {
+          const paint = () => page.evaluate(() => ['glass', 'bar', 'toggle', 'color'].map(id => {
+            const style = getComputedStyle(document.querySelector(`[data-testid=${id}]`));
+            return [style.backgroundColor, style.backdropFilter.replace('saturate(100%)', 'saturate(1)')];
+          }));
+          for (const link of [false, true]) {
+            await page.goto(new URL(link ? '/' : '/search', url).href);
+            await page.evaluate(() => { window.openingDocument = document; });
+            if (link) await page.getByRole('link', {name: 'Search'}).click();
+            for (const [text, expected] of [['Off', off], ['On', on], ['Off', off]]) {
+              await page.getByText(text, {exact: true}).waitFor();
+              expect(await paint(), `${engine} link=${link} ${text}`).toEqual(expected);
+              await page.getByTestId('toggle').click();
+            }
+            expect(await page.evaluate(() => window.openingDocument === document)).toBe(true);
+          }
+        }, path => {
+          if (path === '/search') return new Response(search, {headers: {'content-type': 'text/html'}});
+          if (path.startsWith('/regions/')) return new Response(Bun.file(join(out, path)));
+        }, host);
+      } finally {
+        await host.close();
+      }
+    }
+  });
+
   test('a split page reads a query passed only to a shared component', async () => {
     const source = splitPage(`        Field(name=searchParam(top(nav), "q"))
         Field(name="Last")`);
@@ -1216,7 +1272,7 @@ component App:
             text searchParam(entry, "saved")
             button "Show" press=show
         if entry.name == "add":
-          column navigationKey=entry.id.toString() navigationPresentation=(entry.name == "add" ? "modal" : "") navigationDetent=(viewport.width >= 1000 ? "fit-content large" : viewport.width == 700 ? "medium large" : "large"):
+          column backgroundMaterial="sidebar" navigationKey=entry.id.toString() navigationPresentation=(entry.name == "add" ? "modal" : "") navigationDetent=(viewport.width >= 1000 ? "fit-content large" : viewport.width == 700 ? "medium large" : "large"):
             box testId="edges" padding-top="var(--exact-safe-area-inset-top)" padding-right="var(--exact-layout-margins-inset-right)" padding-bottom="var(--exact-safe-area-inset-bottom)" padding-left="var(--exact-safe-area-inset-left)"
             box testId="override" --exact-safe-area-inset-top="7px" padding-top="var(--exact-safe-area-inset-top)"
             input aria-label="Name" autofocus=true keydown=save testId="entry"
@@ -1231,6 +1287,8 @@ component App:
         const dialog = page.getByRole('dialog');
         expect(await dialog.getAttribute('aria-modal')).toBe('true');
         expect((await dialog.boundingBox()).height).toBeLessThan(100);
+        // A sheet keeps its opaque ground under a material.
+        expect(await dialog.evaluate(node => getComputedStyle(node).backgroundColor)).toBe('rgb(255, 255, 255)');
         expect(await page.getByTestId('list').getAttribute('inert')).toBe('');
         await page.setViewportSize({width:480,height:640});
         await page.waitForSelector('[navigationdetent=large]');

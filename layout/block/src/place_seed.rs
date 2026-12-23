@@ -40,47 +40,15 @@ fn measure(
     excess: Option<Excess>,
     mut record: impl FnMut(u32),
 ) -> usize {
-    let registry = SolverRegistry::new(block_factory).with_configured_factory(move |q| {
-        (q.solver == Solver::Block).then(|| {
-            let mut frame = BlockFrame::new(&q.kind);
-            frame.flow.place_excess = excess;
-            Ok(Box::new(frame) as Box<dyn SolverFrame>)
-        })
-    });
-    let releases = LayoutReleases::default();
-    let mut job = releases.job(1, 1, tree, registry);
-    let available = [
-        Available::Definite(U::from_raw(100_000 * 64)),
-        Available::MaxContent,
-    ];
-    job.start(
-        root,
-        ConstraintSpace::root(available, EnvRevision(1)),
-        Solver::Block,
-    )
-    .unwrap();
-    loop {
-        let mut budget = Budget::new(64);
-        let poll = job.step(&mut budget);
-        record(budget.layout_work.positioned_place_reads);
-        match poll {
-            Poll::Done(accepted) => {
-                let arena = job.arena();
-                let root = arena.get(accepted.root);
-                return root
-                    .lines
-                    .map_or(0, |l| lines::line_boxes(&arena.lines(l)).len());
-            }
-            Poll::Yielded => (),
-            Poll::NeedsShaping(batch) => {
-                for (ticket, input) in batch.requests {
-                    let shaped = DeterministicShaper::default().shape(&input.request());
-                    job.deliver_shaping(ticket, Ok(shaped)).unwrap();
-                }
-            }
-            other => panic!("{other:?}"),
-        }
-    }
+    let frame = move |mut frame: BlockFrame| -> Box<dyn SolverFrame> {
+        frame.flow.place_excess = excess;
+        Box::new(frame)
+    };
+    let record = |work: &LayoutWork| record(work.positioned_place_reads);
+    work_seed::run((tree, root), (100_000, 64), frame, record, |arena, root| {
+        root.lines
+            .map_or(0, |l| lines::line_boxes(&arena.lines(l)).len())
+    })
 }
 
 /// `n` inline-level positioned boxes each followed by a span of text,

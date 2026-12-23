@@ -713,7 +713,15 @@ where
             return None;
         };
         let key = self.refusal(self.recorded().checked_sub(1)?)?;
-        (key == insets.key()).then(|| format!("turn CommitRefused ({key}). {}", insets.fix()))
+        (key == insets.key()).then(|| {
+            let mut error = format!("turn CommitRefused ({key}). {}", insets.fix());
+            exact_core::layout_diagnostics! {
+                if let Some(session) = &self.session {
+                    refusal::describe_insets(&mut error, session);
+                }
+            }
+            error
+        })
     }
 
     /// Display a refused input after rollback, even when the host has no turn inspector.

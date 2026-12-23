@@ -1243,6 +1243,16 @@ fn duo_presentations(name: &str, route: &str, steps: &[super::Value]) -> Result<
         &[],
         |device, shot, record, i, _| {
             let step = steps.get(i);
+            if let Some(which) = step.and_then(|s| s["check-reach"].as_str()) {
+                return duo_navigation::reach::capture(
+                    device,
+                    &product.identifier,
+                    record,
+                    i,
+                    shot,
+                    which == "access",
+                );
+            }
             if step.is_some_and(|s| s["check-photo"].is_string()) {
                 let [x, y, w, h]: Frame = serde_json::from_value(
                     record["walk"][i]["artLayout"]["sa-extend-picture"].clone(),

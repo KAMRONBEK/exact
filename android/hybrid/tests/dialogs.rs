@@ -1399,8 +1399,32 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
     assert!(real.contains("builder.setPositiveButton(act.title, null)"));
     assert!(real.contains("builder.setNeutralButton(act.title, null)"));
     assert!(real.contains("btn.setOnClickListener {"));
-    // 2. Prompt AlertDialogs host only prompt fields via syncPromptDialogFields (no duplicate alert canvas).
-    assert!(real.contains("syncPromptDialogFields"));
+    // Android decides whether the alert can use the IME when it installs its content.
+    let body = |name: &str| {
+        let after = real.split_once(name).unwrap().1;
+        after.split_once("\n    }\n").unwrap().0
+    };
+    let alert = body("private fun presentAlert(");
+    let (before_show, after_show) = alert.split_once("dialog.show()").unwrap();
+    assert!(before_show.contains("syncPromptDialogFields("));
+    assert!(before_show
+        .contains("chooseAlertAction(record, record.spec.actions.firstOrNull { it.style == 0 })"));
+    // The buttons do not exist until the content is installed.
+    assert!(!before_show.contains("bindAlertButtons("));
+    assert!(after_show.contains("bindAlertButtons("));
+    // A press blurs the editor before the engine runs the action.
+    let listener = body("btn.setOnClickListener {");
+    assert!(listener.trim_start().starts_with("chooseAlertAction("));
+    let choose = body("private fun chooseAlertAction(");
+    let (before_action, _) = choose.split_once("activateDialogAction(").unwrap();
+    let (before_blur, before_action) = before_action.split_once("clearFocus()").unwrap();
+    assert!(before_action.contains("flushChangeDraft("));
+    assert!(!before_blur.contains("act.enabled") && !before_action.contains("act.enabled"));
+    let submit = field_kt.split_once("setOnEditorActionListener").unwrap().1;
+    assert!(submit.contains("prompt()"));
+    assert!(submit.contains("(prompt == null && !binding.acceptsSubmit)"));
+    // A draft a service set before focus is still a draft after it.
+    assert!(field_kt.contains("if (!binding.changeDraftDirty) binding.changeDraftOriginal ="));
     assert!(field_kt.contains("fun syncPromptDialogFields("));
     // 3. Disabled destructive buttons use ColorStateList + alpha dimming.
     assert!(real.contains("destructiveButtonColorStateList()"));

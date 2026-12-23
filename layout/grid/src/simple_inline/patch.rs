@@ -7,7 +7,7 @@
 //! - Single-row patch (Sparse): when a single row's height changes by `dy`,
 //!   re-solves only the `<= ncols` cells on that row and shifts subsequent rows
 //!   via `ChildList::shift_y_from`.
-use super::patch_env::{recover_extent, rect_fits_in_box, ItemCell, PatchEnv, Prebuilt};
+use super::patch_env::{recover_extent, ItemCell, PatchEnv, Prebuilt};
 use crate::geometry::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
@@ -498,7 +498,7 @@ pub(super) fn try_patch_prev_grid(
     };
 
     if relaxed_block_fixed {
-        // Prove `pf`'s fixed[1] equaled the grid's natural content height (not clamped/stretched).
+        // Prove `pf`'s fixed[1] equaled the grid's natural content height (not clamped).
         let bottom_edge = i64::from(geom.edges[1].raw()) - i64::from(geom.start[1].raw());
         let mut natural_verified = false;
         for j in (0..kids.len()).rev() {
@@ -513,7 +513,7 @@ pub(super) fn try_patch_prev_grid(
                 j_ry + i64::from(j_rh.raw()) + bottom_edge == i64::from(old_size.height.raw());
             break;
         }
-        if !natural_verified {
+        if !natural_verified || !rows_fit_content(&env, &list, cold, budget)? {
             return None;
         }
     }
@@ -582,6 +582,38 @@ pub(super) fn try_patch_prev_grid(
     }
 
     patch_in_place_multi(&env, row_track_for, list, cold, budget)
+}
+
+/// Whether a row is as tall as the content of an unchanged item. Automatic rows stretch by
+/// one amount, so then none did. The last few items are tried.
+fn rows_fit_content(
+    env: &PatchEnv<'_, '_>,
+    list: &ChildList,
+    cold: &mut ColdContext<'_>,
+    budget: &mut Budget,
+) -> Option<bool> {
+    if env.geom.align[1] != ContentAlign::Stretch {
+        return Some(true);
+    }
+    let single =
+        |&j: &usize| !env.dirty.contains(&j) && env.cells[j].row_end == env.cells[j].row_start + 1;
+    for j in (0..env.kids.len()).rev().filter(single).take(4) {
+        let placed = *list.get(j)?;
+        let Some((height, _)) = env.recover_cell_row(placed, env.kids[j], env.cells[j]) else {
+            continue;
+        };
+        let info = env.ctx.tree.node_info(env.kids[j]);
+        let flags = env.item_eligible(env.kids[j], &info)?;
+        let (content, prebuilt) =
+            env.measure_natural_height(j, &info, flags, placed.fragment, cold, budget)?;
+        if let Some((id, _, _)) = prebuilt {
+            env.ctx.arena.release(id);
+        }
+        if content == height {
+            return Some(true);
+        }
+    }
+    Some(false)
 }
 
 struct PrebuiltsGuard<'a, const N: usize> {

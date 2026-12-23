@@ -150,3 +150,29 @@ fn column_lanes_export_baselines_before_items_align() {
     );
     line(|s| s.align_content = AlignContent::End, 76);
 }
+
+/// Lanes align their content in a minimum height that a flex row or a column of definite
+/// height gives them, and not in one that they only reach themselves.
+#[test]
+fn lanes_align_their_content_in_the_height_a_flex_container_gives() {
+    use FlexDirection::{Column, Row};
+    let auto = LengthValue::Auto;
+    for (direction, height, used, y) in [
+        (Row, auto, 40., 20.),
+        (Column, px(60.), 60., 20.),
+        (Column, auto, 40., 0.),
+    ] {
+        let mut parent = style(Display::Flex);
+        parent.flex_direction = direction;
+        parent.size[1] = height;
+        let mut lanes = columns(Display::GridLanes, &[20.]);
+        lanes.align_content = AlignContent::Center;
+        lanes.min_size[1] = px(40.);
+        lanes.flex_grow = if direction == Row { 1. } else { 0. };
+        let lanes = node(lanes, vec![node(style(Display::Block), vec![])]);
+        assert_boxes(
+            node(parent, vec![lanes]),
+            &[[0., 0., 320., used], [0., 0., 320., 40.], [0., y, 20., 0.]],
+        );
+    }
+}

@@ -175,10 +175,7 @@ pub(crate) fn style_natural_ok(s: &BoxStyle, calc: &CalcTable, deps: &SubtreeDep
         && !s.uses_intrinsic_keyword(1)
         && (s.display != Display::Flex
             || s.flex_wrap == FlexWrap::Nowrap
-            || matches!(
-                s.flex_direction,
-                FlexDirection::Row | FlexDirection::RowReverse
-            ))
+            || !s.flex_direction.is_column())
         // Sticky displacement is projected from the accepted flow geometry.
         // Absolute descendants contained inside the subtree see the same containing
         // block when the measured height holds; escaping ones are refused via out_of_flow.
@@ -316,11 +313,7 @@ fn natural_box(
                 .all(|track| row_track_independent(track, calc));
     }
     let is_flex = s.display == Display::Flex
-        && (s.flex_wrap == FlexWrap::Nowrap
-            || matches!(
-                s.flex_direction,
-                FlexDirection::Row | FlexDirection::RowReverse
-            ));
+        && (s.flex_wrap == FlexWrap::Nowrap || !s.flex_direction.is_column());
     if depth == 0 || (s.display != Display::Block && !is_flex) {
         return false;
     }
@@ -348,11 +341,7 @@ fn natural_box(
         return false;
     }
     *budget -= children.len() as u16;
-    let col_flex = is_flex
-        && matches!(
-            s.flex_direction,
-            FlexDirection::Column | FlexDirection::ColumnReverse
-        );
+    let col_flex = is_flex && s.flex_direction.is_column();
     for &c in children {
         let cs = tree.style(c);
         if cs.display == Display::None {
@@ -375,13 +364,24 @@ fn natural_box(
         if !matches!(cs.position, Position::Static | Position::Relative) {
             return false;
         }
+        // The offset of a relative box is a percentage of this box's height.
+        if cs.position == Position::Relative
+            && [cs.inset[0], cs.inset[2]]
+                .iter()
+                .any(|v| v.reads_basis(calc))
+        {
+            return false;
+        }
         let col_px_basis = col_flex && cs.flex_basis.is_nonneg_finite_px();
         if col_flex && cs.flex_basis != LengthValue::Auto && !col_px_basis {
             return false;
         }
         let fixed_block_isolated = cs.aspect_ratio.is_none()
             && (matches!(resolve_length(cs.size[1], None, calc), Ok(Some(v)) if v >= LayoutUnit::ZERO)
-                || (col_px_basis && !cs.automatic_content_minimum(1)))
+                // A wrapping column in it can still take its width from a percentage height.
+                || (col_px_basis
+                    && !cs.automatic_content_minimum(1)
+                    && !cs.size[1].reads_basis(calc)))
             && !cs.min_size[1].reads_basis(calc)
             && !cs.max_size[1].reads_basis(calc)
             && !cs.uses_intrinsic_keyword(1)
@@ -393,7 +393,8 @@ fn natural_box(
             && matches!(cs.display, Display::Block | Display::Flex | Display::Grid);
         let child_ok = if tree.has_measured_leaf(c) {
             tree.leaf_source(c).flatten().is_some_and(|src| {
-                cs.aspect_ratio.is_none()
+                !own_reads_block_basis(cs, col_flex, calc)
+                    && cs.aspect_ratio.is_none()
                     && (cs.size[1] == LengthValue::Auto
                         || matches!(resolve_length(cs.size[1], None, calc), Ok(Some(v)) if v >= LayoutUnit::ZERO))
                     && (cs.min_size[1] == LengthValue::Auto

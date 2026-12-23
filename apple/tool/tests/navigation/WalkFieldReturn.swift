@@ -505,9 +505,43 @@ extension FrameObserver {
           id.hasPrefix("sa-art-") || id.hasPrefix("sa-ignore-") || id.hasPrefix("sa-padding-")
             || id.hasPrefix("sa-additional-") || id.hasPrefix("sa-geometry-")
             || id.hasPrefix("popover-") || id.hasPrefix("sa-extend-") || id.hasPrefix("dialog-")
-            || id.hasPrefix("extended-")
+            || id.hasPrefix("extended-") || id.hasPrefix("feedback-") || id.hasPrefix("reach-")
+            || id.hasPrefix("bars-")
         else { continue }
         layout[id] = rect(view.convert(view.bounds, to: window))
+        if ["reach-plain", "reach-stop", "reach-border"].contains(id) {
+          let frame = view.convert(view.bounds, to: window)
+          func hits(_ y: CGFloat) -> Bool {
+            let target = window.hitTest(CGPoint(x: frame.midX, y: y), with: nil)
+            return target?.isDescendant(of: view) == true
+          }
+          layout[id + "-tap"] = hits(frame.midY)
+          layout[id + "-outside"] = hits(frame.maxY + 2)
+        }
+        if id == "reach-scroll", let scroll = view as? UIScrollView {
+          layout["reach-adjusted"] = scroll.adjustedContentInset.top
+          layout["reach-visible"] = rect(
+            window.convert(scroll.accessibilityFrame, from: window.screen.coordinateSpace))
+        }
+        if id == "bars-filters", #available(iOS 26.0, *) {
+          let links = view.interactions.compactMap {
+            $0 as? UIScrollEdgeElementContainerInteraction
+          }
+          layout["links"] = links.count
+          if let link = links.first, let target = link.scrollView {
+            layout["link"] = String(describing: ObjectIdentifier(link))
+            layout["target"] = String(describing: ObjectIdentifier(target))
+            layout["top"] = link.edge == .top
+          }
+        }
+        if id == "bars-list", let scroll = view as? UIScrollView {
+          layout["scrollID"] = String(describing: ObjectIdentifier(scroll))
+          layout["adjusted"] = scroll.adjustedContentInset.top
+          layout["offset"] = scroll.contentOffset.y
+          layout["track"] = scroll.verticalScrollIndicatorInsets.top
+          layout["visible"] = rect(
+            window.convert(scroll.accessibilityFrame, from: window.screen.coordinateSpace))
+        }
         if id == "extended-line",
           let page = sequence(first: view as UIResponder, next: { $0.next })
             .compactMap({ $0 as? UIViewController }).first,
@@ -586,7 +620,8 @@ extension FrameObserver {
         }
         if id == "sa-extend-picture" || id == "sa-art-hero" || id == "sa-ignore-top-text"
           || id == "sa-padding-row-text"
-          || id == "sa-additional-title" || id == "sa-geometry-units",
+          || id == "sa-additional-title" || id == "sa-geometry-units" || id == "feedback-strip"
+          || id == "reach-scroll" || id == "bars-list",
           let page = sequence(first: view as UIResponder, next: { $0.next })
             .compactMap({ $0 as? UIViewController }).first?.viewIfLoaded
         {

@@ -715,7 +715,7 @@ pub(crate) fn script(
         runtime
     };
     let mut runtime = if development {
-        let runtime = crate::turn_work::instrument(&runtime)?;
+        let runtime = crate::turn_work::instrument(runtime)?;
         if strip_finite {
             host::replace_many(&runtime, &[("args.forEach(finite);", "")], false).unwrap_or(runtime)
         } else {
@@ -965,15 +965,13 @@ pub(crate) fn script(
         row_hooks.after_patch =
             crate::media::after_patch(!row_hooks.after_patch.is_empty(), split, media);
     }
+    let routes = if census.split_regions {
+        &mut head
+    } else {
+        &mut js
+    };
     if routed {
-        let win_runtime = crate::route_window::runtime(plan, census, data_module);
-        if !win_runtime.is_empty() {
-            if census.split_regions {
-                head.push_str(&win_runtime);
-            } else {
-                js.push_str(&win_runtime);
-            }
-        }
+        routes.push_str(&crate::route_window::runtime(plan, census, data_module));
     }
     let (guard, mut inert) = panes
         .then(|| crate::output::inert_patch(plan, controls.change, split))
@@ -989,15 +987,13 @@ pub(crate) fn script(
         );
         if census.split_regions {
             page.region_edits.push(Edit::template(
-                head.len(),
+                routes.len(),
                 &runtime,
                 "routeSplitMedia.addEventListener(",
                 "regionListen(routeSplitMedia,",
             )?);
-            head.push_str(&runtime);
-        } else {
-            js.push_str(&runtime);
         }
+        routes.push_str(&runtime);
         inert = format!("if(!row.split){{{inert}}}");
     }
     row_hooks
@@ -1058,6 +1054,9 @@ pub(crate) fn script(
         dom = crate::bindings::dom(&dom, mode_sheet, pins, count_scans, row_hooks.placement())?;
     }
     if split && crate::routes::split::has_resizable(plan) {
+        // A style write clears the measured widths. A layout read before the
+        // commit would then clamp a strip against the default divider position.
+        dom.before("if(row.text!==undefined){", "routeSplitRestore(node);")?;
         let record = "old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);";
         if dom.contains(record) {
             dom.before(record, "if(n.dataset.routeSplitRail===undefined)")?;
@@ -1220,7 +1219,7 @@ pub(crate) fn script(
             &instance_slots,
         )?;
     }
-    js = crate::tx_opt::prune_dead_mutation_runtime(plan, development, delivery, cold_patch, js);
+    js = crate::tx_opt::prune_runtime(plan, development, delivery, cold_patch, js);
     if plan.facts.tx_split {
         page.boot.writer = crate::region_tx::Writer::record(&mut js);
     }

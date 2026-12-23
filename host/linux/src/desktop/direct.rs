@@ -163,7 +163,7 @@ struct Model {
     drafts: HashMap<Target, Editor>,
     window_active: bool,
     serial: u64,
-    touch: Option<(i32, f32, f32)>,
+    touch: Option<(i32, display::Contact)>,
     thumb: Option<(Target, f32)>,
     keyboard_focus: bool,
     offsets: HashMap<Target, f64>,

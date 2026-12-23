@@ -62,16 +62,26 @@ impl Intrinsic {
         let replaced = s.leaf_sizing.is_replaced();
         let orthogonal = item.axis != c.main;
         let child_inline_axis = usize::from(orthogonal);
-        // A ratio transfer supplies a content basis for distribution. Only a
-        // resolved basis length can clamp the preferred contribution (§9.9.3).
+        // A ratio transfer supplies a content basis for distribution. Only a resolved basis
+        // length, or the width that an automatic basis takes, can clamp the preferred
+        // contribution (§9.9.3).
+        let sized = s.flex_basis == LengthValue::Auto && item.metrics.size[item.axis].is_some();
         let basis = item
             .base
-            .filter(|_| c.main == 0 && item.basis_from_length)
+            .filter(|_| c.main == 0 && (item.basis_from_length || sized))
             .filter(|_| !replaced || !s.has_intrinsic_bounds(1 - child_inline_axis))
             .map(|v| v + item.metrics.edges[item.axis]);
+        let reads_offer =
+            [s.min_size[0], s.max_size[0]].contains(&LengthValue::Keyword(SizeKeyword::FitContent));
         let mut contribution = sizes;
         if c.main == 0 && !orthogonal {
             let fitted = item.resolve_inline_keywords(s, sizes.max_content, sizes);
+            if s.min_size[0] == LengthValue::Keyword(SizeKeyword::FitContent) {
+                // As in Chromium, only the narrowest fit holds the flex base size.
+                let edges = item.metrics.edges[0];
+                item.metrics.min[0] = fitted.min_content.max(edges);
+                item.minimum = Some(item.metrics.min[0] - edges);
+            }
             if !s.ratio_can_grow_to_content(0) {
                 contribution = fitted;
             }
@@ -82,31 +92,33 @@ impl Intrinsic {
         let sizes = item.column_sizes(s, c, contribution);
         let pref_kw = item.keywords.preferred(child_inline_axis);
         let gap = if self.count == 0 { ZERO } else { c.gap[0] };
+        let floor = item.minimum.unwrap_or(ZERO) + item.metrics.edges[item.axis];
+        let basis = basis.map(|v| (v, item.metrics.clamp(child_inline_axis, v).max(floor)));
+        let fits_limits = !orthogonal && (c.main == 1 || reads_offer);
         for (i, contribution) in [sizes.min_content, sizes.max_content]
             .into_iter()
             .enumerate()
         {
-            let mut value = match pref_kw {
+            let value = match pref_kw {
                 Some(IntrinsicSizeKeyword::MinContent) => sizes.min_content,
                 Some(IntrinsicSizeKeyword::MaxContent) => sizes.max_content,
                 Some(IntrinsicSizeKeyword::FitContent) => contribution,
                 None => item.metrics.size[child_inline_axis].unwrap_or(contribution),
             };
             let sum = c.main == 0 && (i == 1 || parent.flex_wrap == FlexWrap::Nowrap);
-            if let Some(base) = basis.filter(|_| sum) {
-                if s.flex_grow == 0. {
-                    value = value.min(base);
-                }
-                if s.flex_shrink == 0. {
-                    value = value.max(base);
-                }
-            }
-            if c.main == 1 && !orthogonal {
+            if fits_limits {
                 item.fit_width_limits(s, contribution, sizes);
             }
             let mut border = item.metrics.clamp(child_inline_axis, value);
             if c.main == 0 {
-                border = border.max(item.minimum.unwrap_or(ZERO) + item.metrics.edges[item.axis]);
+                border = border.max(floor);
+                if let Some((base, hypothetical)) = basis.filter(|_| sum) {
+                    let stays = (border > base && s.flex_grow == 0.)
+                        || (border < base && s.flex_shrink == 0.);
+                    if stays {
+                        border = hypothetical;
+                    }
+                }
             } else if s.display == Display::Table {
                 border = border.max(sizes.min_content);
             }
@@ -178,8 +190,9 @@ impl Intrinsic {
                         self.accumulate(item, s, parent, MinMaxSizes::default());
                         return FrameStep::Continue;
                     }
-                    let mut question = if !orthogonal && self.c.main == 0 && item.minimum.is_none()
-                    {
+                    // A keyword refers to the content, not to the item's own width.
+                    let reads_content = item.minimum.is_none() || item.has_keywords(s, 0);
+                    let mut question = if !orthogonal && self.c.main == 0 && reads_content {
                         item.content_question(s, &self.c, ctx, self.input.env, None)
                     } else {
                         let mut space = item.base_space(s, &self.c, self.input.env);
@@ -434,7 +447,8 @@ pub(crate) fn simple_min_content_width(
             resolve_nonneg_edges(&s.padding, None, calc).ok()?
         };
         let edges = pad[3] + pad[1] + s.border.left + s.border.right;
-        let min_x = resolve_x(s.min_size[0], None, s.box_sizing, edges, calc)?.unwrap_or(edges);
+        let min_x =
+            resolve_x(s.min_size[0], Some(ZERO), s.box_sizing, edges, calc)?.unwrap_or(edges);
         let max_x = resolve_x(s.max_size[0], None, s.box_sizing, edges, calc)?;
         let clamp = |v: U| v.min(max_x.unwrap_or(U::MAX)).max(min_x);
         if let Some(fixed) = resolve_x(s.size[0], None, s.box_sizing, edges, calc)? {
@@ -498,7 +512,7 @@ pub(crate) fn simple_max_content_width(
         resolve_nonneg_edges(&s.padding, None, calc).ok()?
     };
     let edges = pad[3] + pad[1] + s.border.left + s.border.right;
-    let min_x = resolve_x(s.min_size[0], None, s.box_sizing, edges, calc)?.unwrap_or(edges);
+    let min_x = resolve_x(s.min_size[0], Some(ZERO), s.box_sizing, edges, calc)?.unwrap_or(edges);
     let max_x = resolve_x(s.max_size[0], None, s.box_sizing, edges, calc)?;
     let clamp = |v: U| v.min(max_x.unwrap_or(U::MAX)).max(min_x);
     if let Some(fixed) = resolve_x(s.size[0], None, s.box_sizing, edges, calc)? {
@@ -646,10 +660,7 @@ fn simple_flex_intrinsic(
     let tree = ctx.tree;
     let info = tree.node_info(node);
     let s = info.style;
-    let is_row = matches!(
-        s.flex_direction,
-        FlexDirection::Row | FlexDirection::RowReverse
-    );
+    let is_row = !s.flex_direction.is_column();
     if s.display != Display::Flex
         || s.writing != Writing::default()
         || (s.flex_wrap != FlexWrap::Nowrap && !is_row && !wraps_to_one_column(s))
@@ -685,7 +696,14 @@ fn simple_flex_intrinsic(
     let min_x = if ignore_inline_bounds || s.min_size[0].is_zero_px() {
         edges
     } else {
-        resolve_x(s.min_size[0], percent_basis_x, s.box_sizing, edges, calc)?.unwrap_or(edges)
+        resolve_x(
+            s.min_size[0],
+            percent_basis_x.or(Some(ZERO)),
+            s.box_sizing,
+            edges,
+            calc,
+        )?
+        .unwrap_or(edges)
     };
     let max_x = if ignore_inline_bounds {
         None
@@ -693,10 +711,7 @@ fn simple_flex_intrinsic(
         resolve_x(s.max_size[0], percent_basis_x, s.box_sizing, edges, calc)?
     };
     let gap = if is_row && !s.gap[0].is_zero_px() {
-        resolve_length(s.gap[0], None, calc)
-            .ok()?
-            .unwrap_or(ZERO)
-            .max(ZERO)
+        used_gap(s.gap[0], None, calc).ok()?
     } else {
         ZERO
     };
@@ -749,13 +764,13 @@ fn simple_flex_intrinsic(
         let cm_x = if all_zero(&cs.margin) {
             0
         } else {
-            let cm = resolve_lengths(cs.margin, [None; 4], calc).ok()?;
+            let cm = resolve_lengths(cs.margin, [Some(ZERO); 4], calc).ok()?;
             i64::from(cm[3].unwrap_or(ZERO).raw()) + i64::from(cm[1].unwrap_or(ZERO).raw())
         };
         let cmin = if cs.min_size[0].is_zero_px() {
             cedges
         } else {
-            resolve_x(cs.min_size[0], None, cs.box_sizing, cedges, calc)?.unwrap_or(cedges)
+            resolve_x(cs.min_size[0], Some(ZERO), cs.box_sizing, cedges, calc)?.unwrap_or(cedges)
         };
         let cmax = resolve_x(cs.max_size[0], None, cs.box_sizing, cedges, calc)?;
         let csize = resolve_x(cs.size[0], None, cs.box_sizing, cedges, calc)?;

@@ -1,10 +1,11 @@
 //! Protocol events common to the panel and desktop windows. Each presenter
 //! supplies its own Output and Input, with separate keyboard and frame policies.
 use super::{Buffers, Input, Output};
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 pub(super) use std::time::{Duration, Instant};
+use wayland_client::backend::WaylandError::Io;
 pub(super) use wayland_client::globals::{registry_queue_init, GlobalList, GlobalListContents};
 pub(super) use wayland_client::protocol::{
     wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm,
@@ -148,7 +149,7 @@ impl Surface {
         wait: Option<rustix::time::Timespec>,
     ) -> Result<(), String> {
         if let Some(reading) = queue.prepare_read() {
-            let (display, mail) = {
+            let [display, mail] = {
                 let fd = reading.connection_fd();
                 let readable = rustix::event::PollFlags::IN;
                 let mut ready = [
@@ -167,17 +168,17 @@ impl Surface {
                     &mut ready[..]
                 };
                 match rustix::event::poll(&mut ready, wait.as_ref()) {
-                    Ok(_) => (
-                        !ready[0].revents().is_empty(),
-                        !ready[1].revents().is_empty(),
-                    ),
-                    Err(rustix::io::Errno::INTR) => (false, false),
+                    Ok(_) => [0, 1].map(|i| !ready[i].revents().is_empty()),
+                    Err(rustix::io::Errno::INTR) => [false; 2],
                     Err(e) => return Err(lost(e)),
                 }
             };
-            match display {
-                true => drop(reading.read().map_err(lost)?),
-                false => drop(reading),
+            // A readable socket can contain only delete_id events. The
+            // library consumes them without queueing a presenter event.
+            match display.then(|| reading.read()) {
+                Some(Err(Io(e))) if e.kind() == ErrorKind::WouldBlock => {}
+                Some(Err(e)) => return Err(lost(e)),
+                _ => {}
             }
             let mut wakes = [0; 64];
             while mail && woken.read(&mut wakes).is_ok_and(|read| read == wakes.len()) {}

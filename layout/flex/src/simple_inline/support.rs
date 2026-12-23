@@ -618,11 +618,33 @@ pub(super) fn prebuilt_info(
     })
 }
 
+impl SimpleItem {
+    /// Reads the item's layout into it. Returns whether nothing out of flow waits there for
+    /// a box above.
+    #[inline]
+    pub(super) fn read_layout(
+        &mut self,
+        arena: &FragmentArena,
+        id: FragmentId,
+        s: &BoxStyle,
+    ) -> bool {
+        let settled;
+        (
+            self.prebuilt_size,
+            self.prebuilt_overflow,
+            self.baselines,
+            self.prebuilt_proof,
+            settled,
+        ) = prebuilt_info(arena, id, s);
+        settled
+    }
+}
+
 /// Whether a container laid out at its content size on `axis` is laid out the same once
-/// that size is given. The cold solvers' own layouts are, but for a grid held at a maximum
-/// height, whose rows then share that height; one that holds an answer of the general
-/// solver needs that solver's natural-size proof, or to be a wrapping column in a column of
-/// indefinite height: its own is then indefinite too, and it keeps its single line.
+/// that size is given. The cold solvers' own layouts are, unless one holds a grid at its
+/// maximum height, whose rows then share that height. One that holds an answer of the
+/// general solver needs that solver's natural-size proof, or to be a wrapping column in a
+/// column of indefinite height: its own is then indefinite too, and it keeps its single line.
 #[inline(always)]
 pub(super) fn stands_at_its_size(
     it: &SimpleItem,
@@ -631,6 +653,9 @@ pub(super) fn stands_at_its_size(
     ctx: &StepContext<'_>,
     cold: &ColdContext<'_>,
 ) -> bool {
+    if axis == 1 && it.prebuilt_proof == HeightProof::Unproved {
+        return false;
+    }
     let grid = it.child_display.child_solver() == Solver::Grid;
     if !it.holds_taken_answer() && (axis == 0 || cold.answers_generally() && !grid) {
         return true;
@@ -652,7 +677,11 @@ fn read_stands(
         let grid = s.display.child_solver() == Solver::Grid;
         // An edit does not tell a general answer it finds again from the cold solvers' own,
         // which hold no column that breaks and no grid that reads its height.
-        return !(grid && s.max_size[1] != LengthValue::Auto)
+        // Lanes align their content in a minimum height only once that height is given.
+        let aligns = s.display == Display::GridLanes
+            && s.min_size[1] != LengthValue::Auto
+            && (m.a == 0 || m.c_definite[1]);
+        return !aligns
             && (cold.answers_generally()
                 || !crate::intrinsic::breaks_at_content_height(ctx.tree, node)
                     && !(grid && own_reads_block_basis(s, false, ctx.tree.calc_table())));
@@ -1046,57 +1075,6 @@ pub(super) fn all_zero_edges(edges: &[LengthValue; 4]) -> bool {
     edges[0].is_zero_px() && edges[1].is_zero_px() && edges[2].is_zero_px() && edges[3].is_zero_px()
 }
 
-/// Inserts the fragment of a box with no in-flow child: a leaf, an empty box, or a
-/// childless scroll container, whose scrollport is its whole content. `edges` are its
-/// padding and border.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn insert_childless(
-    arena: &FragmentArena,
-    space: &ConstraintSpace,
-    cinfo: &NodeInfo<'_>,
-    node: NodeKey,
-    size: LayoutSize,
-    edges: [LayoutSides; 2],
-    baselines: Baselines,
-    bfc_block_offset: Option<U>,
-    proof: HeightProof,
-) -> FragmentId {
-    let [padding, border] = edges;
-    if !cinfo.style.is_scroll_container() {
-        return arena.insert_leaf_in_space(
-            space,
-            cinfo.deps,
-            cinfo.hints,
-            cinfo.epoch,
-            node,
-            size,
-            padding,
-            border,
-            baselines,
-            bfc_block_offset,
-            proof,
-        );
-    }
-    let fragment = Fragment {
-        node,
-        size,
-        overflow: LayoutRect {
-            x: ZERO,
-            y: ZERO,
-            width: size.width,
-            height: size.height,
-        },
-        scroll: ScrollContent::default().finish(cinfo.style, size, [false; 2]),
-        padding,
-        border,
-        baselines,
-        bfc_block_offset,
-        proof,
-        ..Default::default()
-    };
-    arena.insert_in_space(space, cinfo.deps, cinfo.hints, cinfo.epoch, fragment)
-}
-
 /// An item's max-content border-box width, read without a layout and held to its bounds.
 pub(super) fn held_max_content_width(
     it: &SimpleItem,
@@ -1300,9 +1278,9 @@ pub(super) fn child_layout_space(
     child_space
 }
 
-/// Whether making `node`'s cross axis `axis` definite can be observed by any unshielded
-/// descendant percentage/calc length on `axis`. With `same_height`, `node` was laid out at
-/// its automatic height, no maximum held it below its content, and it keeps that height.
+/// Whether making `node`'s cross axis `axis` definite can be observed by its own gap or by any
+/// unshielded descendant percentage/calc length on `axis`. With `same_height`, `node` was laid
+/// out at its automatic height, no maximum held it below its content, and it keeps that height.
 pub(super) fn reads_incoming_percent(
     tree: &dyn LayoutTree,
     node: NodeKey,
@@ -1311,7 +1289,9 @@ pub(super) fn reads_incoming_percent(
     depth: u8,
 ) -> bool {
     let info = tree.node_info(node);
-    info_may_read_basis(&info, axis) && reads_percent_inside(tree, &info, axis, same_height, depth)
+    info_may_read_basis(&info, axis)
+        && (info.style.gap[axis].reads_basis(tree.calc_table())
+            || reads_percent_inside(tree, &info, axis, same_height, depth))
 }
 
 fn reads_percent_inside(
@@ -1328,10 +1308,7 @@ fn reads_percent_inside(
     let calc = tree.calc_table();
     let col_flex = axis == 1
         && matches!(node_s.display, Display::Flex | Display::InlineFlex)
-        && matches!(
-            node_s.flex_direction,
-            FlexDirection::Column | FlexDirection::ColumnReverse
-        );
+        && node_s.flex_direction.is_column();
     // The only growing item of a line that does not overflow takes the space its siblings
     // leave, whether its `0%` basis is its content height or zero (CSS Flexbox 1 §9.7).
     let keeps_height = same_height && col_flex && node_s.flex_wrap == FlexWrap::Nowrap;

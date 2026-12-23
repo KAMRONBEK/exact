@@ -1,3 +1,6 @@
+use Bars from "./bars.contract"
+use Reach from "./reach.contract"
+use Feedback from "./feedback.contract"
 use Captures from "./captures.contract"
 use ExtendedLayout from "./extended-layout.contract"
 use DocumentScreen, DocumentLayers from "./dialog.contract"
@@ -55,6 +58,9 @@ routes nav:
     keyboard-resize "/safe-areas/keyboard-resize"
     keyboard-tracking "/safe-areas/keyboard-tracking"
     composer "/safe-areas/composer"
+    bars "/safe-areas/bars"
+    reach "/safe-areas/reach"
+    feedback "/safe-areas/feedback"
     captures "/safe-areas/captures"
     ancestors "/safe-areas/ancestors":
       ancestor-sheet "/safe-areas/ancestors/sheet" modal
@@ -275,6 +281,12 @@ component DuoLab:
     nav = push(nav, path("keyboard-tracking"))
   action openComposer:
     nav = push(nav, path("composer"))
+  action openBars:
+    nav = push(nav, path("bars"))
+  action openReach:
+    nav = push(nav, path("reach"))
+  action openFeedback:
+    nav = push(nav, path("feedback"))
   action openCaptures:
     nav = push(nav, path("captures"))
   action openAncestors:
@@ -382,7 +394,7 @@ component DuoLab:
   action checkSearchBlur:
     checkBlurs = checkBlurs + 1
   view:
-    main testId="root" navigationKey=`${current.id}` navigationBack="back" navigate=navigate viewport-fit=(current.name == "edge-art" || current.name == "extend" || current.name == "ignore" || current.name == "padding" || current.name == "additional" || current.name == "geometry" || current.name == "popover" || current.name == "dialog" || current.name == "captures" ? "auto" : "cover") interactive-widget="resizes-content" width="100%" height="100%" display="flex" flex-direction="column" overflow="hidden" font-family="system-ui":
+    main testId="root" navigationKey=`${current.id}` navigationBack="back" navigate=navigate viewport-fit=(current.name == "edge-art" || current.name == "extend" || current.name == "ignore" || current.name == "padding" || current.name == "additional" || current.name == "geometry" || current.name == "popover" || current.name == "dialog" || current.name == "captures" || current.name == "reach" || current.name == "bars" ? "auto" : "cover") interactive-widget="resizes-content" width="100%" height="100%" display="flex" flex-direction="column" overflow="hidden" font-family="system-ui":
       column flex=1 min-height=0 position="relative":
         for t in nav.tabs key=t.name:
           column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
@@ -665,6 +677,12 @@ component DuoLab:
                 KeyboardTracking(routeKey=`${entry.id}`)
               if entry.name == "composer":
                 Composer(routeKey=`${entry.id}`)
+              if entry.name == "bars":
+                Bars(routeKey=`${entry.id}`)
+              if entry.name == "reach":
+                Reach(routeKey=`${entry.id}`)
+              if entry.name == "feedback":
+                Feedback(routeKey=`${entry.id}`)
               if entry.name == "captures":
                 Captures(routeKey=`${entry.id}`)
               if entry.name == "ancestors":
@@ -740,6 +758,9 @@ component DuoLab:
                         button "Resizes Content" press=openResize buttonStyle="bordered" testId="open-keyboard-resize"
                         button "Keyboard Tracking" press=openTracking buttonStyle="bordered" testId="open-keyboard-tracking"
                         button "Composer" press=openComposer buttonStyle="bordered" testId="open-composer"
+                        button "Bars" press=openBars buttonStyle="bordered" testId="open-bars"
+                        button "Reach" press=openReach buttonStyle="bordered" testId="open-reach"
+                        button "Feedback" press=openFeedback buttonStyle="bordered" testId="open-feedback"
                         button "Captures" press=openCaptures buttonStyle="bordered" testId="open-captures"
                         button "Ancestors" press=openAncestors buttonStyle="bordered" testId="open-ancestors"
                         button "Nested sheets" press=openNestedSheets buttonStyle="bordered" testId="open-sheet-nested"

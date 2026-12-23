@@ -9,12 +9,12 @@ use alloc::{
 };
 use exact_core::{
     layout_seam::LayoutKind,
-    style_ir::{ComputedStyle, Display as CoreDisplay, StylePropId, StyleValue},
+    style_ir::{ComputedStyle, Display as CoreDisplay, StylePropId},
     CoreFault, SlotId,
 };
 use exact_layout::*;
 use exact_layout_grid::{
-    set_table_tracks, use_sizes_as_minimums, TableArea, TableGroup, MAX_TABLE_COLUMNS,
+    set_part_sizes, set_table_tracks, TableArea, TableGroup, MAX_TABLE_COLUMNS,
 };
 
 /// HTML UA default `border-spacing: 2px`.
@@ -73,7 +73,8 @@ struct Formed {
     context: Option<Context>,
     parts: Vec<SlotId>,
     anon: Vec<Anonymous>,
-    padding: Option<[LengthValue; 4]>,
+    /// The table's padding and borders, which its caption covers.
+    edges: Option<([LengthValue; 4], LayoutSides)>,
 }
 
 struct Item {
@@ -655,7 +656,7 @@ impl CoreLayoutDriver {
                 context: ctx,
                 parts,
                 anon: Vec::new(),
-                padding: None,
+                edges: None,
             },
             out,
         )
@@ -703,7 +704,7 @@ impl CoreLayoutDriver {
         let table_style = table_meta.style.clone();
         let table_base = self.box_style(table_kind, &table_style)?;
         let spacing = self.spacing();
-        formed.padding = laid.then_some(table_base.padding);
+        formed.edges = laid.then_some((table_base.padding, table_base.border));
 
         let prior_anon: Vec<NodeKey> = self
             .tables
@@ -817,7 +818,7 @@ impl CoreLayoutDriver {
             self.tables_mut().stale.extend(child_contexts);
         }
 
-        let padded = before.padding != formed.padding;
+        let edged = before.edges != formed.edges;
         let columns = formed.columns;
 
         // Write the table owner's own style.
@@ -844,7 +845,7 @@ impl CoreLayoutDriver {
             let is_caption = self.part_of(slot) == Some(Part::Caption);
             let dirtied = self.tables_mut().dirty_parts.remove(&slot);
             let needs_restyle =
-                moved || dirtied || (padded && is_caption) || before.columns != columns;
+                moved || dirtied || (edged && is_caption) || before.columns != columns;
             if !needs_restyle {
                 continue;
             }
@@ -859,7 +860,7 @@ impl CoreLayoutDriver {
             } else {
                 formed.anon.get(p.grid).map_or(0, |g| g.columns)
             };
-            self.apply_part_style(slot, kind, &style, table, laid, p.area, grid_cols, &mut out);
+            self.apply_part_style(kind, &style, formed.edges, p.area, grid_cols, &mut out);
             out.overflow = Overflow::computed_pair(out.overflow);
             if self.job.tree().style(key) != &out {
                 self.job.txn_set_shared_style(key, Rc::new(out));
@@ -872,14 +873,11 @@ impl CoreLayoutDriver {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn apply_part_style(
         &mut self,
-        _slot: SlotId,
         kind: LayoutKind,
         style: &ComputedStyle,
-        table: SlotId,
-        table_laid: bool,
+        edges: Option<([LengthValue; 4], LayoutSides)>,
         area: TableArea,
         grid_cols: u32,
         out: &mut BoxStyle,
@@ -887,20 +885,19 @@ impl CoreLayoutDriver {
         let Some(part) = Part::of(kind) else { return };
         match part {
             Part::Caption => {
+                out.part = Some(BoxPart::TableCaption);
                 let [across, down] = self.spacing();
-                let t_style = self.nodes.find(&slot_key(table)).map(|m| m.style.clone());
-                let inset = |v: Option<StyleValue>, spacing: f32| match v {
-                    Some(StyleValue::Length(raw)) if table_laid => {
-                        (raw as f32 / 64.).max(0.) + spacing
-                    }
-                    Some(StyleValue::Points(bits)) if table_laid => {
-                        f32::from_bits(bits).max(0.) + spacing
-                    }
-                    _ => spacing,
+                let (padding, border) = edges.unwrap_or_default();
+                let inset = |side: usize, border: LayoutUnit, spacing: f32| {
+                    let padding = match padding[side] {
+                        LengthValue::Px(px) => px.max(0.),
+                        _ => 0.,
+                    };
+                    f64::from(padding) + border.to_f64() + f64::from(spacing)
                 };
-                let left = inset(t_style.as_ref().map(|s| s.padding[3]), across);
-                let right = inset(t_style.as_ref().map(|s| s.padding[1]), across);
-                let top = inset(t_style.as_ref().map(|s| s.padding[0]), down);
+                let left = inset(3, border.left, across);
+                let right = inset(1, border.right, across);
+                let top = inset(0, border.top, down);
                 // An unsaid margin is zero; `auto` has no value.
                 let said = |prop: StylePropId, v: LengthValue| {
                     let sum = v.sum(self.job.tree().calc_table());
@@ -914,12 +911,13 @@ impl CoreLayoutDriver {
                     (StylePropId::MARGIN_LEFT, 3, left),
                     (StylePropId::MARGIN_RIGHT, 1, right),
                     (StylePropId::MARGIN_TOP, 0, top),
-                    (StylePropId::MARGIN_BOTTOM, 2, 0.),
+                    // The table's border and padding are below the caption.
+                    (StylePropId::MARGIN_BOTTOM, 2, f64::from(down) - top),
                 ];
                 let margins = sides.map(|(prop, side, _)| said(prop, out.margin[side]));
                 for ((_, side, at), m) in sides.into_iter().zip(margins) {
                     if let Some((p, v)) = m {
-                        let px = v + p * f64::from(left + right) - f64::from(at);
+                        let px = v + p * (left + right) - at;
                         out.margin[side] = if p == 0. {
                             LengthValue::Px(px as f32)
                         } else {
@@ -931,32 +929,25 @@ impl CoreLayoutDriver {
                         };
                     }
                 }
-                let sized = style.written(StylePropId::WIDTH)
-                    || style.written(StylePropId::MIN_WIDTH)
-                    || style.written(StylePropId::MAX_WIDTH);
-                if !sized {
-                    let (sp, sv) = margins[0].unwrap_or_default();
-                    let (ep, ev) = margins[1].unwrap_or_default();
-                    let share = 1. - sp - ep;
-                    let wider = f64::from(left + right) * share - sv - ev;
-                    out.size[0] = LengthValue::Px(0.);
-                    out.min_size[0] = LengthValue::Calc(self.job.intern_calc(CalcExpression {
-                        px: wider,
-                        fraction: share,
-                        percent: AuthoredPercentage::default(),
-                    }));
-                }
             }
             Part::Group | Part::Row => {
                 out.padding = [LengthValue::Px(0.); 4];
                 out.margin = [LengthValue::Px(0.); 4];
                 out.border = LayoutSides::default();
                 out.overflow = [Overflow::Visible, Overflow::Visible];
-                use_sizes_as_minimums(out);
+                set_part_sizes(
+                    match kind {
+                        LayoutKind::TableRow => BoxPart::TableRow,
+                        LayoutKind::TableHead => BoxPart::TableHead,
+                        LayoutKind::TableFoot => BoxPart::TableFoot,
+                        _ => BoxPart::TableBody,
+                    },
+                    out,
+                );
             }
             Part::Cell => {
                 out.margin = [LengthValue::Px(0.); 4];
-                use_sizes_as_minimums(out);
+                set_part_sizes(BoxPart::TableCell, out);
                 if out.display == Display::Block {
                     out.align_content = AlignContent::Center;
                 }

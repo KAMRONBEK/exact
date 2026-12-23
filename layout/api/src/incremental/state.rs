@@ -71,15 +71,15 @@ impl LayoutJob {
         for (key, o) in &observed {
             let _ = writeln!(
                 out,
-                "observed {key:?} parent {:?} at {:?} run {} serial {} ineligible {} patched below {} standing {} lost {} accepted {:?}",
+                "observed {key:?} parent {:?} at {:?} run {} serial {} missed {:?} patched below {} standing {} mixed {} accepted {:?}",
                 o.parent(),
                 o.parent_epoch,
                 o.parent_run,
                 o.run_serial,
-                o.ineligible,
+                o.missed,
                 o.has_patched_descendant,
                 o.standing,
-                o.lost,
+                o.mixed,
                 o.accepted(),
             );
             if let Some(id) = o.accepted() {

@@ -220,10 +220,17 @@ impl BoxGeometry {
                     limits[axis] = repeat_limits[axis];
                 }
             }
-            let [min, max] = limits[axis];
             let size = if let Some((size, fixed)) = space.fixed[axis] {
                 definite[axis] = fixed.0;
-                Some((size - edges[axis]).max(LayoutUnit::ZERO))
+                let size = (size - edges[axis]).max(LayoutUnit::ZERO);
+                // A height that a flex container assigns without a definite height of its own
+                // leaves the rows to size to their items first (CSS Flexbox 1 §9.8).
+                if axis == 1 && !fixed.0 {
+                    limits[1] = [size; 2];
+                    None
+                } else {
+                    Some(size)
+                }
             } else if !space.ignore_own_size[axis] {
                 let specified = resolve(style.size[axis])?;
                 definite[axis] = specified.is_some();
@@ -231,6 +238,7 @@ impl BoxGeometry {
             } else {
                 None
             };
+            let [min, max] = limits[axis];
             basis[axis] = size.map(|v| v.max(min).min(max));
         }
         let ratio = AspectRatio::preferred(style.aspect_ratio)?;
@@ -476,6 +484,10 @@ pub(crate) fn orthogonal_fit_reads_edges(style: &BoxStyle, calc: &CalcTable) -> 
             .any(|e| e.reads_basis(calc))
 }
 
+pub(super) fn has_inline_sizes(style: &BoxStyle) -> bool {
+    [style.size[0], style.min_size[0], style.max_size[0]] != [LengthValue::Auto; 3]
+}
+
 fn orthogonal_stretch(child: &BoxStyle, align: AlignSelf, margin: [Option<LayoutUnit>; 2]) -> bool {
     !margin.contains(&None)
         && (align == AlignSelf::Stretch
@@ -569,7 +581,12 @@ impl ItemGeometry {
                         || align[grid_axis] == AlignSelf::Normal
                             && (ratio.is_none() || normal_inline))
             };
-            if stretch
+            if grid_axis == 0 && style.part == Some(BoxPart::TableCell) {
+                space.fixed[child_axis] = Some((available_size, Definite(true)));
+                let sized = has_inline_sizes(style);
+                space.ignore_own_size[child_axis] = sized;
+                space.ignore_own_bounds[child_axis] = sized;
+            } else if stretch
                 && !margin[grid_axis].contains(&None)
                 && style.size[child_axis] == LengthValue::Auto
             {
