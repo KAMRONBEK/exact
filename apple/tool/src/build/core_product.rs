@@ -208,7 +208,7 @@ impl Selected {
         standalone: bool,
     ) -> std::result::Result<(), String> {
         self.config.timer_delays = plan.has_timer_delays();
-        self.config.button_hints = selection::button_hints(plan);
+        self.config.button_hints = selection::control_hints(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
         self.config.button_metrics = per_app && super::button_metrics::sized(plan);
         self.config.audio = crate::admit::audio(plan, manifest, per_app)?;

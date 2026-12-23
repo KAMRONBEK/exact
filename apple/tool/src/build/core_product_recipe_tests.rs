@@ -57,13 +57,33 @@ pub(super) fn recipe_with_options(
 }
 
 #[test]
-fn only_described_buttons_select_the_hint_publisher() {
+fn described_controls_select_the_hint_publisher() {
     for (element, enabled) in [
         (r#"button "Share" title="Send""#, false),
         (r#"button "Share" aria-description="Send""#, true),
         (
             r#"input aria-label="Name" aria-description="Full name""#,
-            false,
+            true,
+        ),
+        (
+            r#"text "Guide" href="/guide" aria-description="Opens guide""#,
+            true,
+        ),
+        (
+            r#"image "symbol:star" alt="Star" aria-description="Favorite""#,
+            true,
+        ),
+        (
+            r#"column role="img" aria-label="Chart" aria-description="Trend""#,
+            true,
+        ),
+        (
+            r#"column role="link" aria-label="Details" aria-description="Opens guide""#,
+            true,
+        ),
+        (
+            r#"input type="checkbox" switch aria-label="Daily reminder" aria-description="Uses the default time""#,
+            true,
         ),
     ] {
         let plan = contract::compile(&format!("component App:\n  view:\n    {element}\n")).unwrap();

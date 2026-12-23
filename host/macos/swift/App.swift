@@ -210,6 +210,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
       ("Show All", #selector(NSApplication.unhideAllApplications(_:)), ""),
     ] { appMenu.addItem(withTitle: t, action: a, keyEquivalent: k) }
     appMenu.items[1].keyEquivalentModifierMask = [.command, .option]
+    addMacServices(to: appMenu)
     appMenu.addItem(.separator())
     add(appMenu, [("Quit \(macAppName)", #selector(NSApplication.terminate(_:)), "q")])
     let editMenu = NSMenu(title: "Edit")

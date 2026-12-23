@@ -104,14 +104,16 @@ import UIKit
       object.accessibilityElements = nil
       setAutomationElements(object, nil)
     }
-    func resetRecycledAccess(_ id: UInt32, _ view: UIView) {
+    func retireAccess(_ id: UInt32) {
       if let element = accessObjects.removeValue(forKey: id)?.1 {
         containerAccess.remove(ObjectIdentifier(element))
       }
-      syncSeparatorHook(self, view, id, true)
-      view.accessibilityValue = nil
       presentedStates.removeValue(forKey: id)
       liveRegionCadence.removeValue(forKey: id)
+    }
+    func resetRecycledPresentation(_ id: UInt32, _ view: UIView) {
+      syncSeparatorHook(self, view, id, true)
+      view.accessibilityValue = nil
       containerAccess.remove(ObjectIdentifier(view))
       view.accessibilityContainerType = .none
       view.accessibilityViewIsModal = false
@@ -308,6 +310,7 @@ import UIKit
         return false
       #endif
     }
+    private func applyViewlessHint<T>(_ node: T, _ scene: Snapshot) {}
     /// Keep the object that speaks for a viewless node across changes to its state.
     func accessObject(_ id: UInt32) -> UIAccessibilityElement? {
       guard let snapshot = snapshot, let n = snapshot.node(id), let (parent, frame) = placement(id)
@@ -322,6 +325,7 @@ import UIKit
       }
       let element = held ?? UIAccessibilityElement(accessibilityContainer: parent)
       accessObjects[id] = (n.generation, element)
+      if held == nil { applyViewlessHint(n, snapshot) }
       element.accessibilityContainer = parent
       element.accessibilityFrameInContainerSpace = safeFrame
       element.accessibilityIdentifier = testIdentifier(id) ?? String(id)

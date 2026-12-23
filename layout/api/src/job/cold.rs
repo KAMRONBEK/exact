@@ -416,25 +416,20 @@ impl<'a> ColdContext<'a> {
     /// Look up an already-cached `Layout` fragment for `node` at `(space, epoch)`,
     /// returning a retained `FragmentId` on hit (e.g. a boundary already revalidated in `TX`).
     #[inline]
-    #[allow(clippy::too_many_arguments)]
     pub fn lookup_cached(
         &mut self,
         ctx: &StepContext<'_>,
         node: NodeKey,
         solver: Solver,
-        space: &ConstraintSpace,
-        deps: &SubtreeDeps,
-        hints: SubtreeHints,
+        norm: &ConstraintSpace,
         epoch: Epoch,
     ) -> Option<FragmentId> {
         let arena = ctx.arena;
         self.state.renew(ctx.tree, node);
         let cache = self.state.caches.get(&node)?;
-        let norm = space.normalize_for(deps, hints);
-        let space_id = arena.lookup_normalized_space(&norm)?;
-        let (frag_id, _) = cache.lookup(solver, CacheKind::Layout, (space_id, epoch))?;
-        arena.retain(frag_id);
-        Some(frag_id)
+        let id = cache.layout_in(solver, norm, epoch)?;
+        arena.retain(id);
+        Some(id)
     }
 
     /// True if `node` already dynamically declined cold-inline during this layout run.
@@ -669,6 +664,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                 epoch: parent_epoch,
                 run: joins.unwrap_or(rec.parent_run),
                 joined: joins.is_some(),
+                earlier: joins.is_some_and(|run| run <= self.state.txn.run_before),
                 measuring: false,
             });
             let child_run = rec.child_run.map(|run| shared.with(run).unwrap_or(run));
@@ -767,6 +763,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                 epoch: self.tree.epoch(rec.parent),
                 run: joins.unwrap_or(rec.parent_run),
                 joined: joins.is_some(),
+                earlier: joins.is_some_and(|run| run <= self.state.txn.run_before),
                 measuring: false,
             };
             if let Some(joins) = self.state.joins(rec.child, &caller) {

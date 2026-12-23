@@ -17,13 +17,13 @@ fn retained_region(plan: &Plan, id: usize) -> bool {
         && !crate::list_window::contains_region(plan, id)
         && !crate::resource::range_rows::viewport_text(plan, id)
 }
-/// A retained range directly inside a row of an outer loop, with no element between.
-fn repeated_range(plan: &Plan, id: usize) -> bool {
+/// The two loops put their rows under the same DOM parent.
+pub(crate) fn nested_each(plan: &Plan, id: usize) -> bool {
     let mut region = &plan.regions[id];
     while let (None, Some(arm)) = (region.parent, region.arm) {
         region = plan.region(plan.arm(arm).region);
         if region.kind == RegionKind::Each {
-            return retained_region(plan, id);
+            return plan.regions[id].kind == RegionKind::Each;
         }
     }
     false
@@ -117,7 +117,8 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
         &format!("cursor=viewportCursor(parent,{placed}.nextSibling)"),
     );
     // Only a range directly inside a repeated row can change places with another.
-    let moved = focused && (0..plan.regions.len()).any(|id| repeated_range(plan, id));
+    let moved = focused
+        && (0..plan.regions.len()).any(|id| nested_each(plan, id) && retained_region(plan, id));
     if moved {
         source.patch(
             "unit.start!==cursor)",

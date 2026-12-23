@@ -8,6 +8,7 @@ use crate::mode;
 use crate::projection::props;
 use crate::tx_opt::is_unconditional_static_keep as keep_static;
 use crate::{active, census::Census, plan::Plan, projection::Page, routes::plain_link};
+use exact_core_engine::style_snapshot::SsrOccurrence;
 use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{ArmsId, BindingKind, Code, NodesId, Value};
 type Checked<T> = Result<T, String>;
@@ -195,6 +196,35 @@ pub(crate) fn row_key(key: &exact_plan::Value) -> String {
         exact_plan::Value::Bool(b) => b.to_string(),
         _ => serde_json::to_string(&key.as_str()).unwrap(),
     }
+}
+
+/// The standalone resource patcher finds published elements by key on its first render.
+pub(crate) fn adopts_by_key(plan: &Plan, development: bool) -> bool {
+    !(development || crate::routes::enabled(plan) || transactional(plan))
+}
+
+/// The patcher looks up keys among siblings. A loop can start a new key only
+/// when its rows have a different parent from the enclosing loop's rows.
+pub(crate) fn row_suffix<'a>(
+    plan: &Plan,
+    steps: impl Iterator<Item = SsrOccurrence<'a>>,
+) -> String {
+    use std::fmt::Write;
+    let mut suffix = String::new();
+    for step in steps {
+        match step {
+            SsrOccurrence::Component(id) => write!(suffix, ":u{}", id.0),
+            SsrOccurrence::Row(region, key, ordinal) => {
+                if !crate::viewport_list::nested_each(plan, region.0 as usize) {
+                    suffix.clear();
+                    write!(suffix, "r{}", region.0).unwrap();
+                }
+                write!(suffix, ":{}:{ordinal}", row_key(key))
+            }
+        }
+        .unwrap();
+    }
+    suffix
 }
 
 pub(crate) fn key_expr(plan: &Plan, code: Code, scope: &Scope) -> Checked<String> {
@@ -1297,7 +1327,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     if crate::routes::enabled(plan) || census.development && plan.router.is_some() {
         return crate::routes::script(plan, page, census);
     }
-    if census.development || transactional(plan) {
+    if !adopts_by_key(plan, census.development) {
         return crate::mutation::script(plan, page, census, census.development, None);
     }
     if plan.router.is_some() || !plan.mutations.is_empty() {

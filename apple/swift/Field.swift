@@ -121,6 +121,7 @@ extension SessionView {
   @inline(__always) func clearTextInputHeldKeys<T>(_ id: T) {}
   @inline(__always) func clearTextInputPrivateCapture<T>(_ id: T) {}
   @inline(__always) func recordTextInputSink<T>(_ target: T) {}
+  private func applyControlHint<T>(_ view: NSObject, _ node: T, _ scene: Snapshot) {}
   @inline(__always) func applyTextInputHints<T>(_ id: T, _ input: TextInputView) -> Bool { false }
   @inline(__always) func textInputAlignmentFor<T>(_ id: T) -> NSTextAlignment? { nil }
   @inline(__always) func applyTextInputDirection<T>(_ id: T, _ input: TextInputView) {}
@@ -437,6 +438,7 @@ extension SessionView: UITextFieldDelegate {
   func fieldFace(_ id: UInt32) {
     guard let snapshot, let node = snapshot.node(id), let input = views[id] as? TextInputView
     else { return }
+    applyControlHint(input, node, snapshot)
     applyEditorStyle(id, input, snapshot)
     guard textInputReadsValue(node.flags) else { return }
     let value = snapshot.text(id)

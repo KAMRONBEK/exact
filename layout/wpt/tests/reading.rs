@@ -138,6 +138,48 @@ pub fn group_template(root: scraper::ElementRef<'_>) -> Option<String> {
     Some(scraper::ElementRef::wrap(tree.get(root.id())?)?.html())
 }
 
+impl crate::mutations::construct::Measurements {
+    /// The script adds the reference classes only after cloning. The wrapper
+    /// class switches to the final positions after the templates are gone.
+    pub fn measured_html(
+        &self,
+        doc: &Document<'_>,
+        styles: &Styles,
+        targets: &[usize],
+        items: &[usize],
+        samples: [&Styles; 2],
+    ) -> String {
+        let mut css = String::new();
+        let mut rules = |selector: &str, reading: &Styles, index: usize| {
+            write!(css, "{selector}{{{}}}", reading.elements[index]).unwrap();
+            if let Some(before) = &reading.before[index] {
+                write!(css, "{selector}::before{{content:'';{before}}}").unwrap();
+            }
+        };
+        for (n, &i) in items.iter().enumerate() {
+            let selector = format!(
+                "#{}:not(.{})>:nth-child({}).{}",
+                self.id,
+                self.complete,
+                n + 1,
+                self.reference
+            );
+            rules(&format!("{selector}:not(.{})", self.changed), samples[0], i);
+            rules(&format!("{selector}.{}", self.changed), samples[1], i);
+        }
+        for (n, &i) in targets.iter().enumerate() {
+            rules(
+                &format!("#{}.{}>:nth-child({})", self.id, self.complete, n + 1),
+                styles,
+                i,
+            );
+        }
+        let mut out = String::from("<!DOCTYPE html>");
+        element(doc, styles, &css, 0, &mut out);
+        out
+    }
+}
+
 pub fn html(doc: &Document<'_>, styles: &Styles) -> String {
     let mut out = String::from(if doc.quirks { "" } else { "<!DOCTYPE html>" });
     let mut extra_style = String::new();

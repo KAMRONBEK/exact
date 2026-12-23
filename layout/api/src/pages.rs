@@ -414,9 +414,20 @@ impl<V> Pages<V> {
         key: &impl PageKey,
         predicate: impl FnOnce(&V) -> bool,
     ) -> Option<V> {
+        self.vacate(key, |slot| slot.take_if(|value| predicate(value)))
+    }
+
+    /// Empties the slot of `key` unless `take` returns nothing. `take` leaves the slot
+    /// empty when it returns what it read there.
+    #[inline]
+    pub(crate) fn vacate<R>(
+        &mut self,
+        key: &impl PageKey,
+        take: impl FnOnce(&mut Option<V>) -> Option<R>,
+    ) -> Option<R> {
         let (i, at) = self.locate(key.slot())?;
         let page = &mut self.chunks[i / PAGES_PER_CHUNK][i % PAGES_PER_CHUNK];
-        let value = page.slots.get_mut(at)?.take_if(|value| predicate(value))?;
+        let value = take(page.slots.get_mut(at)?)?;
         self.live -= 1;
         page.live -= 1;
         let number = page.number;

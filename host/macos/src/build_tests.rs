@@ -57,6 +57,12 @@ fn seeded_shared_development_host_links_no_playback_controls() {
 }
 
 #[test]
+fn the_shared_development_host_has_the_services_menu() {
+    let shared = crate::select::dynamic_dev_selection(crate::DEFAULT_MIN_OS);
+    assert!(super::emit_links(&shared).1.contains("NSApp.servicesMenu"));
+}
+
+#[test]
 fn video_controls_require_a_dedicated_development_host() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
@@ -424,9 +430,7 @@ fn seeded_swift_bundle_plan_decoder() {
     }
     let resources = dir.path().join("Resources");
     fs::create_dir(&resources).unwrap();
-    compiled
-        .stage(dir.path(), dir.path(), &config, dedicated.vectors)
-        .unwrap();
+    compiled.stage(dir.path(), dir.path(), &config).unwrap();
     assert_eq!(
         fs::read(resources.join("vectors.bin")).unwrap(),
         exact_vector::bake_uikit(&compiled.plan).unwrap()

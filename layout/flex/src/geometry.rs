@@ -102,7 +102,7 @@ impl BoxMetrics {
                 max[a] = resolve(s.max_size[a], basis[a])?;
             }
         }
-        let ratio = AspectRatio::preferred(s.aspect_ratio)?;
+        let ratio = s.preferred_ratio()?;
         let ratio_edges = if ratio.is_some() && s.ratio_box_sizing() == BoxSizing::ContentBox {
             authored_edges
         } else {

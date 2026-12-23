@@ -24,7 +24,7 @@ use exact_apple_tool::{
         prebuilt::compile_clock_object,
         scene_headers,
     },
-    reject_if, root, run_swift, sdk_tool, selection, strings,
+    reject_if, root, run_swift, sdk_tool, strings,
 };
 use exact_diag::{ids, Diagnostic, Range};
 use exact_plan::Plan;
@@ -253,7 +253,10 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
         ),
         (s.worlds, "apple/world/swift/WorldAudio.swift"),
         (s.worlds, "apple/world/swift/WorldGamepads.swift"),
-        (s.vectors, "apple/vectors/swift/VectorRecord.swift"),
+        (
+            s.vectors || s.template_icons,
+            "apple/vectors/swift/VectorRecord.swift",
+        ),
         (s.transport, "apple/transport/Carrier.swift"),
     ] {
         if enabled {
@@ -501,7 +504,6 @@ impl PresentedApp {
         app: &Path,
         contents: &Path,
         config: &MacosAppConfig,
-        vectors: bool,
     ) -> Result<(), String> {
         let dir = contents.join("Resources");
         let write = |name: &str, bytes: &[u8]| {
@@ -511,8 +513,8 @@ impl PresentedApp {
             Some(envelope) => write("origin.plan", envelope)?,
             None => write("plan.bin", &self.plan_bytes)?,
         }
-        if vectors {
-            let bytes = exact_vector::bake_uikit(&self.plan)
+        if exact_apple_stamp::vectors::needed(&self.plan) {
+            let bytes = exact_apple_stamp::vectors::bake(&self.plan)
                 .map_err(|e| format!("bake vectors.bin: {e}"))?;
             write("vectors.bin", &bytes)?;
         }
@@ -930,7 +932,7 @@ fn build_compiled(
         None
     };
 
-    compiled.stage(app_dir, &contents_dir, &config, selected.vectors)?;
+    compiled.stage(app_dir, &contents_dir, &config)?;
     let delivery_json =
         crate::links::updates::record_host(delivery_json, &selected, (plan, &compiled.plan_bytes))?;
     apple_tool!("write Mac update manifest" =>
@@ -1128,7 +1130,6 @@ pub fn build_dev_generation_observing(
     let current = templates.join(".dynamic-template");
     let template_bundle = current.join("ExactDevHost.template.app");
     let template_exec = template_bundle.join("Contents/MacOS/ExactDevHost");
-    let vectors = selection::native(&compiled.plan, "Svg");
     config.name = "ExactDevHost".to_owned();
     let name = match generation {
         Some(id) => format!("ExactDevHost.app.gen-{id}"),
@@ -1144,7 +1145,7 @@ pub fn build_dev_generation_observing(
         // Rust's macOS copy clones on APFS and falls back to a regular copy.
         fs::copy(&template_exec, binaries.join("ExactDevHost")).map_err(|e| e.to_string())?;
         fs::create_dir_all(contents.join("Resources")).map_err(|e| e.to_string())?;
-        compiled.stage(&app_dir, &contents, &config, vectors)?;
+        compiled.stage(&app_dir, &contents, &config)?;
         run_tool!("codesign", "--force", "--sign", "-", &candidate_bundle =>
             "codesign failed on dev host")?;
         Ok::<_, String>((stage, candidate_bundle))

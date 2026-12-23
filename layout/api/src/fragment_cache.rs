@@ -458,6 +458,24 @@ impl NodeCache {
             .flatten()
             .map(|e| e.fragment)
     }
+    /// The layout answered in `norm`, a normalized space. The few spaces here are compared,
+    /// not looked up: an edit or a resize asks each box above it in a space it has not had.
+    pub(crate) fn layout_in(
+        &self,
+        solver: crate::Solver,
+        norm: &ConstraintSpace,
+        epoch: Epoch,
+    ) -> Option<FragmentId> {
+        let more = self.overflow.as_deref().and_then(|o| o.full.as_deref());
+        let more = more.map_or(&[][..], |full| &full.layouts);
+        let answers = self.layouts.iter().chain(more).flatten();
+        let same = |e: &&CacheEntry| {
+            e.epoch == epoch
+                && e.space_and_solver.get() >> 28 == solver as u32 + 1
+                && self.arena.laid_out_in(e.fragment, norm)
+        };
+        answers.into_iter().find(same).map(|e| e.fragment)
+    }
     /// A borrowed cache answer. Retain the id when giving it to another owner.
     #[inline]
     /// The fragment of this epoch the node was last laid out with.

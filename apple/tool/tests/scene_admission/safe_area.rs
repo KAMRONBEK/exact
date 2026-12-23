@@ -1,5 +1,3 @@
-const PRESS_BEFORE_VIEWPORT: &str = "a queued image-host press survives a viewport sample";
-
 #[test]
 #[ignore = "reads the image host with a press queued ahead of an inset change"]
 fn image_press_before_viewport_sample() -> Result<()> {
@@ -15,7 +13,6 @@ fn image_press_before_viewport_sample() -> Result<()> {
         true,
         |_| Ok(()),
     )?;
-    let mut findings = Vec::new();
     for development in [false, true] {
         let product = build::build_app_from(
             Options {
@@ -51,15 +48,25 @@ fn image_press_before_viewport_sample() -> Result<()> {
             frames.len() >= 2,
             "the sampled inset change must publish: {reading}"
         );
-        let final_frame = frames.last().unwrap();
-        if final_frame["padding"] != json!([0, 0, 0, 0]) {
-            let old_top = frames[0]["padding"][0].as_f64().unwrap();
-            assert_eq!(final_frame["padding"][0].as_f64(), Some(old_top + 100.0));
-            findings.push(format!("development={development} the inset revision published but Show plain was dropped: {final_frame}"));
-        }
+        let last = frames.last().unwrap();
+        let top = frames[0]["safeArea"][0].as_f64().unwrap();
+        assert_eq!(frames[0]["padding"][0].as_f64(), Some(top));
+        assert_eq!(last["safeArea"][0].as_f64(), Some(top + 100.0));
+        assert_eq!(reading["sessions"][0]["refusal"], "");
+        assert!(reading["sessions"][0]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|n| n["text"] != "Show plain"));
+        assert_eq!(
+            last["padding"],
+            json!([0, 0, 0, 0]),
+            "development={development} dropped the queued press: {frames:?}"
+        );
+        eprintln!("development={development} press before inset change: {frames:?}");
     }
     device.delete()?;
-    transition(PRESS_BEFORE_VIEWPORT, findings)
+    Ok(())
 }
 
 #[test]

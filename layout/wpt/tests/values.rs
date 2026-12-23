@@ -784,6 +784,7 @@ fn validate(name: &str, value: &str) -> Result<(), String> {
         "column-width" => column_width(value),
         "column-count" => column_count(value),
         "contain" => matches!(value, "none" | "size" | "strict"),
+        "content-visibility" => value == "hidden",
         "contain-intrinsic-width" | "contain-intrinsic-height" => {
             value == "none" || matches!(dimension(value), Some((n, "px")) if n >= 0.)
         }

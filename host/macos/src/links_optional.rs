@@ -113,6 +113,8 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
         exact_scene_images::SYMBOL_INK_SWIFT,
         include_str!("../../../apple/image-pipeline/SymbolPaint.swift")
     ]);
+    swift_sources!(swift; selected.template_icons => [include_str!("../swift/TemplateIcons.swift")]
+        else "@inline(__always) func macTemplateIcon(_: String, _: CGFloat, tint: NSColor? = nil) -> NSImage? { nil }\n");
     swift_sources!(swift; selected.focus_ring_override => [r#"@MainActor func syncMacFocusRing(_ view: NSView, _ flags: UInt32) {
   let suppress = flags & SceneFlag.suppressFocusRing != 0
   guard suppress || view.focusRingType == .none else { return }
@@ -350,6 +352,15 @@ fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) 
     swift_sources!(swift; selected.workspace => [r#"@MainActor func workspaceKeyView(_ host: SessionView, _ id: UInt32) -> NSView? {
   (host.workspaceStorage as? MacWorkspace)?.keyView(id) ?? "#, editor, "\n}\n"]
         else &format!("@inline(__always) func workspaceKeyView(_ host: SessionView, _ id: UInt32) -> NSView? {{ {key_view} }}\n"));
+    swift_sources!(swift; selected.field || (selected.text_selection && selected.native_hints) => [r#"@MainActor func addMacServices(to menu: NSMenu) {
+  let services = NSMenu(title: "Services")
+  menu.insertItem(withTitle: services.title, action: nil, keyEquivalent: "", at: 0).submenu =
+    services
+  menu.insertItem(.separator(), at: 1)
+  // Registering takes several milliseconds. Launch does not wait for it.
+  DispatchQueue.main.async { NSApp.servicesMenu = services }
+}
+"#] else "@inline(__always) func addMacServices(to menu: NSMenu) {}\n");
     swift_sources!(swift; !selected.field => [r#"@inline(__always) func addMacPlainPaste(to menu: NSMenu) {}
 @inline(__always) func macWorkspaceComposing(_ host: SessionView) -> Bool { false }
 @inline(__always) func finishAppFieldComposition(_ host: SessionView) -> Bool { false }
@@ -1009,6 +1020,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
 @MainActor private func installMacToolbar(_ host: SessionView, _ snapshot: Snapshot, _ win: NSWindow,
   _ source: MacToolbarHost, _ th: MacToolbarHost, _ activeRoutes: Set<UInt32>,
   _ showBack: Bool, _ backRoute: UInt32?) {
+    let showBack = showBack && !macHidesBack(host, snapshot, backRoute)
     let actions = source.actions.values
     let search = macToolbarSearch(host, snapshot, win, th, activeRoutes, actions)
     let items = actions.filter { action in
@@ -1041,6 +1053,25 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     }
 }
 "#,
+        if selected.hidden_bars {
+            r#"
+@MainActor func macHidesBack(_ host: SessionView, _ snapshot: Snapshot, _ route: UInt32?) -> Bool {
+  let entries = snapshot.entries
+  // A tab numbers the pages of each split column from zero, so any visible page can be in front.
+  let ordered = entries.contains {
+    $0.node != 0 && $0.node == route && ($0.modal_group != 0 || entryPresentedStack($0) == 0)
+  }
+  let pages = entries.filter {
+    ordered ? $0.node == route
+      : $0.modal_group == 0 && $0.column != 3 && host.routeRoots.visible.contains($0.node)
+  }
+  let modes = pages.compactMap { (snapshot.row($0.node, .chrome) as ExactSceneChrome?)?.mode }
+  return !modes.isEmpty && modes.allSatisfy { $0 == 1 }
+}
+"#
+        } else {
+            "@inline(__always) func macHidesBack(_: SessionView, _: Snapshot, _: UInt32?) -> Bool { false }\n"
+        },
         optional(selected.route_sheets && selected.captured.is_some() && !selected.origin, r#"@MainActor func syncRouteToolbars(_ host: SessionView, _ snapshot: Snapshot) {
   guard let th = host.toolbarHostStorage as? MacToolbarHost else { return }
   for sheet in host.routeSheets.windows {

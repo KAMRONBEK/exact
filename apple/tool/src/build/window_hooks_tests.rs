@@ -1,27 +1,6 @@
 use super::*;
 
 #[test]
-fn a_button_description_links_just_the_hint_reader() {
-    let reader = |property: &str, reloadable| {
-        let plan = contract::compile(&format!(
-            "component App:\n  view:\n    button \"Favorites\" {property}\n"
-        ))
-        .unwrap();
-        assert!(!crate::selection::native_hints(&plan));
-        assert!(!crate::selection::accessibility(&plan));
-        let mut hooks = super::super::SwiftHooks::default();
-        hooks.configure_window_hosts(&plan, false, false, false, false, reloadable);
-        let mut source = String::new();
-        hooks.emit(&mut source);
-        source.contains(".accessibilityHint =")
-    };
-    assert!(reader(r#"aria-description="Shows only favorites""#, false));
-    assert!(reader("", true));
-    assert!(!reader("", false));
-    assert!(!reader(r#"title="Favorites""#, false));
-}
-
-#[test]
 fn only_shortcuts_and_reloadable_windows_link_key_commands() {
     let app = |attr| {
         contract::compile(&format!(

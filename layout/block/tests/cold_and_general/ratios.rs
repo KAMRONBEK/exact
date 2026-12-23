@@ -299,3 +299,88 @@ fn a_column_does_not_read_an_items_height_from_the_grid() {
         ],
     );
 }
+
+/// A stretched item's width follows its row, so Chromium sizes the rows again within the
+/// grid's maximum height. Firefox never does.
+#[test]
+fn rows_are_sized_again_only_for_an_item_with_a_ratio_that_stretches() {
+    let grid = |item: BoxStyle| {
+        let mut grid = style(Display::Grid);
+        grid.max_size[1] = px(100.);
+        let mut clipped = style(Display::Block);
+        clipped.size[0] = px(40.);
+        clipped.overflow = [Overflow::Hidden; 2];
+        node(grid, vec![node(item, vec![]), text(clipped)])
+    };
+    let wide = ratio(Display::Block, 4., 1.);
+    let mut centered = wide.clone();
+    centered.align_self = AlignSelf::Center;
+    let mut pushed = wide.clone();
+    pushed.margin[0] = LengthValue::Auto;
+    for (item, second) in [(wide, 20.), (centered, 80.), (pushed, 80.)] {
+        assert_boxes(
+            grid(item),
+            &[
+                [0., 0., 320., 100.],
+                [0., 0., 320., 80.],
+                [0., 80., 40., second],
+            ],
+        );
+    }
+}
+
+/// The space that `align-content` puts between rows counts for an item's percentage height
+/// when the columns are sized again only if the grid's own height is given.
+#[test]
+fn columns_are_sized_again_without_the_space_between_the_rows_of_an_automatic_height() {
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = [GridTrackSize::Auto, GridTrackSize::Auto].into();
+    grid.justify_content = JustifyContent::Start;
+    grid.align_content = AlignContent::SpaceBetween;
+    let mut half = style(Display::Block);
+    half.size[1] = LengthValue::Percent(0.5);
+    half.grid_item.placement[1][0] = GridLine::Span(2);
+    let mut narrow = style(Display::Block);
+    narrow.size[0] = px(10.);
+    let (mut least, mut given) = (grid.clone(), grid);
+    least.min_size[1] = px(100.);
+    given.size[1] = px(100.);
+    for (grid, second) in [(least, 20.), (given, 100.)] {
+        assert_boxes(
+            node(
+                grid,
+                vec![image(half.clone()), node(narrow.clone(), vec![])],
+            ),
+            &[
+                [0., 0., 320., 100.],
+                [0., 0., 100., 50.],
+                [second, 0., 10., 0.],
+            ],
+        );
+    }
+}
+
+/// Firefox keeps the column 40px wide, though the image in it is 80px wide.
+#[test]
+fn a_column_is_sized_again_for_an_image_inside_its_item() {
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = [GridTrackSize::Auto, GridTrackSize::Auto].into();
+    grid.justify_content = JustifyContent::Start;
+    let mut half = style(Display::Block);
+    half.size[1] = LengthValue::Percent(0.5);
+    let mut half = image(half);
+    // The host alone gives the ratio.
+    half.0.aspect_ratio = None;
+    let mut tall = style(Display::Block);
+    tall.size = [px(10.), px(80.)];
+    let item = node(style(Display::Block), vec![half]);
+    assert_boxes(
+        node(grid, vec![item, node(tall, vec![])]),
+        &[
+            [0., 0., 320., 80.],
+            [0., 0., 80., 80.],
+            [0., 0., 80., 40.],
+            [80., 0., 10., 80.],
+        ],
+    );
+}

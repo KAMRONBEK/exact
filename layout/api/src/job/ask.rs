@@ -52,6 +52,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                     epoch: self.tree.epoch(f.node),
                     run: f.joins.unwrap_or(f.run_serial),
                     joined: f.joins.is_some(),
+                    earlier: f.joins.is_some_and(|run| run <= self.state.txn.run_before),
                     measuring: f.run_serial == 0,
                 })
             })

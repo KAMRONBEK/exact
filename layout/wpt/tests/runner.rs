@@ -16,6 +16,48 @@ use std::{
     rc::Rc,
 };
 
+mod measurements;
+
+fn publish(laid: &mut LaidOut, root_node: NodeKey) -> Result<Result<(), LayoutRefusal>, String> {
+    let writing = laid.job.tree().style(root_node).writing;
+    let vp = if writing.mode.is_vertical() {
+        [crate::VIEWPORT[1], crate::VIEWPORT[0]]
+    } else {
+        crate::VIEWPORT
+    };
+    let mut space = ConstraintSpace::root(
+        vp.map(|px| Available::Definite(crate::parity::unit(px))),
+        EnvRevision(1),
+    );
+    space.writing = writing;
+    let solver = match laid.job.tree().style(root_node).display {
+        Display::Flex => Solver::Flex,
+        Display::Grid => Solver::Grid,
+        _ => Solver::Block,
+    };
+    let slices = LayoutCheckpoints::default();
+    let roots = [(root_node, space, solver)];
+    let reval_res = {
+        let mut fut = laid.job.txn_revalidate_roots(&roots, &slices);
+        loop {
+            let mut budget = Budget::new(4096);
+            match slices.poll(fut.as_mut(), &mut budget) {
+                std::task::Poll::Ready(res) => break res,
+                std::task::Poll::Pending => (),
+            }
+        }
+    };
+    while !laid.job.commit_txn(&mut Budget::new(4096)) {}
+    match reval_res {
+        Ok(_) => {
+            laid.root = laid.job.accepted_root().unwrap_or(laid.root);
+            Ok(Ok(()))
+        }
+        Err(LayoutRefusal::InvalidLength(_)) => Err("length out of range".into()),
+        Err(reason) => Ok(Err(reason)),
+    }
+}
+
 // check-layout-th.js registers a test for each selected node but accumulates
 // checkedLayout across the whole call. Grids waiting for their first edit
 // must still be visited, then checked by the same query after that edit.
@@ -101,7 +143,7 @@ pub fn evaluate_scripted(
     select: impl Fn(&str) -> bool,
 ) -> Result<(Outcome, Reading, &'static str, String), String> {
     let mut inline_overrides: BTreeMap<usize, BTreeMap<String, String>> = BTreeMap::new();
-    let mut attr_overrides: BTreeMap<usize, BTreeMap<String, String>> = BTreeMap::new();
+    let mut attr_overrides = crate::compare::AttributeWrites::new();
 
     // Build initial model and start a persistent `LayoutSession`.
     let mut faces = FaceSizes::default();
@@ -271,49 +313,6 @@ pub fn evaluate_scripted(
         laid.lines = updated.lines;
         *rtl = updated.rtl;
         Ok(())
-    }
-
-    fn publish(
-        laid: &mut LaidOut,
-        root_node: NodeKey,
-    ) -> Result<Result<(), LayoutRefusal>, String> {
-        let writing = laid.job.tree().style(root_node).writing;
-        let vp = if writing.mode.is_vertical() {
-            [crate::VIEWPORT[1], crate::VIEWPORT[0]]
-        } else {
-            crate::VIEWPORT
-        };
-        let mut space = ConstraintSpace::root(
-            vp.map(|px| Available::Definite(crate::parity::unit(px))),
-            EnvRevision(1),
-        );
-        space.writing = writing;
-        let solver = match laid.job.tree().style(root_node).display {
-            Display::Flex => Solver::Flex,
-            Display::Grid => Solver::Grid,
-            _ => Solver::Block,
-        };
-        let slices = LayoutCheckpoints::default();
-        let roots = [(root_node, space, solver)];
-        let reval_res = {
-            let mut fut = laid.job.txn_revalidate_roots(&roots, &slices);
-            loop {
-                let mut budget = Budget::new(4096);
-                match slices.poll(fut.as_mut(), &mut budget) {
-                    std::task::Poll::Ready(res) => break res,
-                    std::task::Poll::Pending => (),
-                }
-            }
-        };
-        while !laid.job.commit_txn(&mut Budget::new(4096)) {}
-        match reval_res {
-            Ok(_) => {
-                laid.root = laid.job.accepted_root().unwrap_or(laid.root);
-                Ok(Ok(()))
-            }
-            Err(LayoutRefusal::InvalidLength(_)) => Err("length out of range".into()),
-            Err(reason) => Ok(Err(reason)),
-        }
     }
 
     for action in &doc.actions {

@@ -129,7 +129,7 @@ fn inline_controls_follow_their_words_across_reflow() -> Result<()> {
         let report = report?;
         eprintln!("{report}");
         assert_eq!(report["failures"], serde_json::json!([]), "{report}");
-        assert_eq!(report["steps"].as_array().unwrap().len(), 2, "{report}");
+        assert_eq!(report["steps"].as_array().unwrap().len(), 3, "{report}");
         let observe = include_str!("accessibility/InlineSnapshot.swift")
             .replace("BUNDLE_ID", &product.identifier);
         inline_observer::observe(&device.id, out.path(), &observe, "Inline")?;

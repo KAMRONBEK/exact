@@ -426,7 +426,7 @@ pub struct FlexOutset {
     pub fixed: LayoutUnit,
 }
 
-/// Intrinsic inner sizes of a size-contained block in logical axes.
+/// Intrinsic inner sizes of a size-contained box in logical axes.
 /// An absent override sizes the axis as if empty, which can still
 /// leave room for the block's own columns (CSS Sizing 4 §5.2).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

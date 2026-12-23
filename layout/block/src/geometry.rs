@@ -230,7 +230,7 @@ impl Metrics {
         s: &BoxStyle,
         sp: &ConstraintSpace,
     ) -> Result<(), UnitDiagnostic> {
-        let Some(r) = AspectRatio::preferred(s.aspect_ratio)? else {
+        let Some(r) = s.preferred_ratio()? else {
             return Ok(());
         };
         let edges = self.edges;
@@ -345,7 +345,7 @@ impl Metrics {
         }
     }
     fn inline_transfer(&self, style: &BoxStyle) -> Result<Option<InlineTransfer>, UnitDiagnostic> {
-        Ok(AspectRatio::preferred(style.aspect_ratio)?.map(|ratio| {
+        Ok(style.preferred_ratio()?.map(|ratio| {
             InlineTransfer::new(style, ratio, self.edges, self.size[1], self.block_bounds())
         }))
     }

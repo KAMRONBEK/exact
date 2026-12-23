@@ -189,6 +189,10 @@ def publish(out):
         stage = Path(tmp) / "ready"
         stage.mkdir(mode=0o700)
         yield stage
+        if os.name == "nt":
+            # A Windows rename refuses an existing name, even an empty directory.
+            stage.rename(out)
+            return
         # Reserve the name exclusively before replacing the empty directory.
         out.mkdir(mode=0o700)
         try:

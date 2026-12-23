@@ -491,6 +491,53 @@ macro_rules! viewport_entries {
                 .is_ok_and(|e| e.engine.viewport_cover())
         }
     };
+    (@samples $prefix:literal, $session:ty, $export:meta) => {
+        $crate::document_chain_entry!(
+            $session,
+            cfg_attr($export, export_name = concat!($prefix, "resize_placed_chain")),
+            cfg_attr($export, export_name = concat!($prefix, "resize_native"))
+        );
+
+        $crate::viewport_entries!(@update $session,
+            cfg_attr($export, export_name = concat!($prefix, "resize_with_insets")),
+            exact_session_resize_with_insets(width: f32, height: f32, font: f32, insets: SafeAreaInsets)
+                => resize_with_insets($crate::host_viewport(width, height, font), insets)
+        );
+
+        /// # Safety
+        /// The session is live and exclusive. A non-null sample is readable.
+        #[cfg_attr($export, export_name = concat!($prefix, "resize_with_sample"))]
+        pub unsafe extern "C" fn exact_session_resize_with_sample(
+            raw: *mut c_void,
+            sample: *const $crate::ViewportSample,
+        ) -> i32 {
+            exact_session_resize_placed(raw, sample, 0.)
+        }
+
+        /// # Safety
+        /// The session is live and exclusive. The sample is readable for this call.
+        #[cfg_attr($export, export_name = concat!($prefix, "resize_placed"))]
+        pub unsafe extern "C" fn exact_session_resize_placed(
+            raw: *mut c_void,
+            sample: *const $crate::ViewportSample,
+            gap: f32,
+        ) -> i32 {
+            let s = &mut *raw.cast::<$session>();
+            let Some(sample) = sample.as_ref() else {
+                s.record(Err(
+                    "viewport sample pointer must be non-null; pass a valid ExactViewportSample"
+                        .into(),
+                ));
+                return -1;
+            };
+            s.report_layout(|engine| engine.resize_placed(*sample, gap))
+        }
+
+        $crate::viewport_entries!(@update $session,
+            cfg_attr($export, export_name = concat!($prefix, "keyboard_settled")),
+            exact_session_keyboard_settled(height: f32) => keyboard_settled(height)
+        );
+    };
     (@shared $prefix:literal, $session:ty, $export:meta) => {
         /// # Safety
         /// The caller owns the live session.
@@ -539,51 +586,7 @@ macro_rules! viewport_entries {
             }
         }
 
-        $crate::document_chain_entry!(
-            $session,
-            cfg_attr($export, export_name = concat!($prefix, "resize_placed_chain")),
-            cfg_attr($export, export_name = concat!($prefix, "resize_native"))
-        );
-
-        $crate::viewport_entries!(@update $session,
-            cfg_attr($export, export_name = concat!($prefix, "resize_with_insets")),
-            exact_session_resize_with_insets(width: f32, height: f32, font: f32, insets: SafeAreaInsets)
-                => resize_with_insets($crate::host_viewport(width, height, font), insets)
-        );
-
-        /// # Safety
-        /// The session is live and exclusive. A non-null sample is readable.
-        #[cfg_attr($export, export_name = concat!($prefix, "resize_with_sample"))]
-        pub unsafe extern "C" fn exact_session_resize_with_sample(
-            raw: *mut c_void,
-            sample: *const $crate::ViewportSample,
-        ) -> i32 {
-            exact_session_resize_placed(raw, sample, 0.)
-        }
-
-        /// # Safety
-        /// The session is live and exclusive. The sample is readable for this call.
-        #[cfg_attr($export, export_name = concat!($prefix, "resize_placed"))]
-        pub unsafe extern "C" fn exact_session_resize_placed(
-            raw: *mut c_void,
-            sample: *const $crate::ViewportSample,
-            gap: f32,
-        ) -> i32 {
-            let s = &mut *raw.cast::<$session>();
-            let Some(sample) = sample.as_ref() else {
-                s.record(Err(
-                    "viewport sample pointer must be non-null; pass a valid ExactViewportSample"
-                        .into(),
-                ));
-                return -1;
-            };
-            s.report_layout(|engine| engine.resize_placed(*sample, gap))
-        }
-
-        $crate::viewport_entries!(@update $session,
-            cfg_attr($export, export_name = concat!($prefix, "keyboard_settled")),
-            exact_session_keyboard_settled(height: f32) => keyboard_settled(height)
-        );
+        $crate::viewport_entries!(@samples $prefix, $session, $export);
 
         $crate::apple_scroll_query!(@queries $prefix, $session, $export;
             exact_session_scroll_terms => scroll_terms: $crate::ScrollTerms;

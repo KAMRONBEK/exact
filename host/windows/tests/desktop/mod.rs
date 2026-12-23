@@ -19,9 +19,12 @@ use windows_sys::{
 mod feed;
 #[cfg(feature = "files")]
 mod files;
+#[cfg(feature = "global-shortcuts")]
+mod hotkey;
 #[cfg(any(
     feature = "player",
     feature = "files",
+    feature = "global-shortcuts",
     all(feature = "reads", feature = "fields")
 ))]
 mod isolated;

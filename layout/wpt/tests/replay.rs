@@ -237,6 +237,7 @@ mod seeds {
         );
         let empty_grid = scripted(crate::findings::grid_position::EMPTY);
         let lists = scripted(crate::findings::containment::LISTS);
+        let copies = scripted(crate::findings::containment_copies::COPIES);
         let graphic = simple(
             "",
             r#"<div style="width:240px"><svg id="t" viewBox="0 0 6 1"
@@ -406,6 +407,22 @@ mod seeds {
             Seed {
                 edit: Some(("host.removeChild(item);", "")),
                 ..same("retained-grid-item", empty_grid, "reading-differs")
+            },
+            same("skipped-contents", simple("", crate::findings::containment::HIDDEN), "pass"),
+            Seed {
+                edit: Some(("content-visibility:hidden;", "contain:size;")),
+                ..same(
+                    "laid-out-contents",
+                    simple("", r#"<style>#t::before{content:'';display:block;width:73px;height:40px}</style>
+                        <div id="t" style="content-visibility:hidden;width:max-content;height:max-content;
+                            contain-intrinsic-size:15px" data-expected-client-width="15"></div>"#),
+                    "reading-differs",
+                )
+            },
+            same("measured-copies", copies.clone(), "pass"),
+            Seed {
+                believed: copies.replace("size:43px 27px", "size:41px 27px"),
+                ..same("changed-template-width", copies, "reading-differs")
             },
             same("select-rows", lists.clone(), "pass"),
             Seed {

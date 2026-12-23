@@ -523,3 +523,32 @@ component Panels:
         );
     }
 }
+
+#[cfg(exact_native)]
+#[test]
+fn viewport_fit_follows_the_open_route_before_the_host_takes_a_frame() {
+    let plan = compile(
+        r#"routes nav
+  contained "/"
+  covered "/covered"
+component App:
+  view:
+    main viewport-fit=(top(nav).name == "covered" ? "cover" : "auto"):
+      column viewport-fit="cover":
+        text "Notes"
+"#,
+    );
+    for first in ["/", "/covered"] {
+        let mut engine = CoreEngine::new(&plan, 1, host(sample_at(390., 844.).viewport())).unwrap();
+        let mut scene = Snapshot::default();
+        let mut readings = Vec::new();
+        for path in [first, "/covered", "/"] {
+            engine.open(path).unwrap();
+            let opening = engine.viewport_cover();
+            sync_snapshot(&mut engine, &mut scene);
+            readings.push((opening, engine.viewport_cover()));
+        }
+        let cover = first == "/covered";
+        assert_eq!(readings, [(cover, cover), (true, true), (false, false)]);
+    }
+}

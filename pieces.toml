@@ -515,6 +515,8 @@ grow = [
   [178, "Record a native drawing release and prepare signed content against it without a compiler (LLP 1231.000 D30)."],
   [11, "Link the artwork compositor separately from the button projector (LLP 1231.000 D30)."],
   [3, "Check Android URL commands against the APK builder’s product and reply rules (LLP 1247.000 D2)."],
+  [25, "The command line refuses an iOS build or store export that Windows cannot finish before it downloads a host, and names the offline check of the same archive."],
+  [169, "Exact build windows packs Hello and its plan into one executable and lets it admit the plan before it replaces the previous one."],
 ]
 
 [[piece]]
@@ -1457,6 +1459,8 @@ grow = [
   [9, "Let focus() reach an editor inside a pointer-events=\"none\" wrapper, while hidden, inert and disabled ancestors still refuse."],
   [7, "Refresh the pop guard when leading bar items change, through a stub that links nothing in apps without Back guards."],
   [131, "An iOS app can present a picker from the sheet that received the press and discard the reply when its draft goes away."],
+  [5, "5 lines tell a build whether an app can ever set navigationBar to none, so that other apps link no code for it. host/macos: 20 lines leave the Back item out of the toolbar while the page in front hides its bar, in windows, sheets and splits inside a tab."],
+  [49, "UIKit keeps VoiceOver hints current on controls in the scene and on native tabs without changing names, values or badges."],
 ]
 
 [[piece]]
@@ -3274,6 +3278,7 @@ grow = [
   [6, "Lay out reversed and scrolling flex containers on the fast path, which a resize then keeps to (LLP 1186.000)."],
   [120, "Lay the only growing item of a column out once, at its final height, so that a resize does not repeat the chain of such items (LLP 1186.007 E10)."],
   [154, "Put an edited box's new layout in the answers of the boxes above it, and keep from one resize to the next what a search below a box found (LLP 1186.006, 1186.007 E11)."],
+  [25, "Size a contained image from the sizes its style gives, once its host has measured it, without passing the image's own ratio to the boxes around it (LLP 1186.000)."],
 ]
 
 [[piece]]
@@ -4034,6 +4039,10 @@ grow = [
   [57, "Keep optional playback clock updates from expiring queued Windows accessibility commands (LLP 1197 D5)."],
   [236, "Load declared GET sources and follow one native input through tabs and branches in the plain runner (LLP 1197 D1 and D2)."],
   [135, "Fetch, decode and keep pictures named by URL in the plain runner (LLP 1197 D1)."],
+  [66, "Files opens HEIC and AVIF photos through the decoder installed in Windows, with a size limit before any pixel is copied."],
+  [156, "One optional system-wide shortcut: which button may own it, its registration with Windows and its route to that button's command (LLP 1197 D5)."],
+  [21, "The window and the fixed form copy a CPU frame through one function that checks its size first."],
+  [11, "Exact build windows packs Hello and its plan into one executable and lets it admit the plan before it replaces the previous one."],
 ]
 
 [[piece]]
@@ -4782,6 +4791,8 @@ grow = [
   [5, "Five lines let a click in an empty toolbar strip under a transparent title bar reach the content that draws there."],
   [10, "Gives a Mac app the standard Hide, Hide Others and Show All commands and returns their shortcuts when an app's own command for the same keys cannot act."],
   [17, "18 lines draw the focus ring in the shape a button shows, read a glass button's radius, and ask AppKit for a new ring when a focused button changes shape."],
+  [63, "69 lines pack an app's own template icons into its build and draw them, in their tint, wherever an image, button, toolbar item or menu bar item names a symbol."],
+  [34, "Play scale keyframes on AppKit about the centre of the placed view, and start an exit from the scale on screen (LLP 1252 D3)."],
 ]
 
 [[piece]]

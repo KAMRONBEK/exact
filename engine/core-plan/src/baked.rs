@@ -383,7 +383,7 @@ pub fn prepare_with<const SELECT: u32>(p: &Plan, links: Links) -> Option<Box<dyn
                 let mut store = |v: &Value| table.store((prop, b.written), v, typed);
                 if let Some(theme) = links.theme {
                     let field = exact_core::scene_delta::Field::Style(prop, b.written);
-                    let themed = (theme.themed)(p, field, raw.clone());
+                    let themed = (theme.themed)(p, &[], field, raw.clone());
                     if themed != raw {
                         store(&themed)?;
                     }

@@ -513,6 +513,18 @@ impl AxisSizing {
         (start, unit(last.start - start + i64::from(last.base.raw())))
     }
 
+    /// The extent of tracks for sizing the other axis again. In a container that takes its
+    /// size from its content, browsers leave out the space `align-content` puts between.
+    pub fn review_extent(&self, range: Range<usize>) -> LayoutUnit {
+        if self.fit.basis.is_some() {
+            return self.area(range).1;
+        }
+        let tracks = self.tracks[range].iter().filter(|t| !t.collapsed);
+        let gap = i64::from(self.fit.gap.raw());
+        let sum: i64 = tracks.map(|t| i64::from(t.base.raw()) + gap).sum();
+        unit((sum - gap).max(0))
+    }
+
     /// The aligned start of the first track and end of the last, in raw units. An empty
     /// axis has one line (CSS Grid 2 §7.1).
     pub fn track_span(&self) -> [i64; 2] {

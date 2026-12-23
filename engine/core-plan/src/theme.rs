@@ -1,12 +1,95 @@
 //! Read theme entries for admission and mounting. A product without a theme omits the link.
 use crate::{code::Scan, vocab::PropId, Links, ThemeLink, IMAGES, PAINT_ORDER};
 use alloc::vec::Vec;
-use exact_core::{layout_seam::LayoutKind, scene_delta::Field, style_ir::StylePropId};
+use exact_core::{
+    keyed::tree::Node, layout_seam::LayoutKind, scene_delta::Field, style_ir::StylePropId,
+};
 use exact_plan::{BindingsRow, Plan, StackMemberKind, ThemeRow, Value};
 
 pub(crate) fn entry<'p>(p: &'p Plan, name: &str) -> Option<&'p ThemeRow> {
-    p.theme.iter().find(|r| p.str(r.name) == name)
+    p.theme.iter().find(|r| row_name(p, r) == name)
 }
+
+/// The [`entry`] of a kind that `kind` accepts. The compiler gives a name to one row, so a row
+/// of another kind is passed without reading its name.
+fn entry_of<'p>(p: &'p Plan, name: &str, kind: impl Fn(u8) -> bool) -> Option<&'p ThemeRow> {
+    let mut rows = p.theme.iter().filter(|r| kind(r.kind));
+    rows.find(|r| row_name(p, r) == name)
+}
+
+fn row_name<'p>(p: &'p Plan, row: &ThemeRow) -> &'p str {
+    #[cfg(test)]
+    tests::READ.set(tests::READ.get() + 1);
+    p.str(row.name)
+}
+
+/// A scan of fewer rows than this costs no more than a search.
+const SEARCHED: usize = 16;
+
+/// The theme readers a product links, and its plan's rows in name order when the theme
+/// is long enough to search. The plan itself keeps the declared order, which generated
+/// types and pages follow.
+pub struct SessionTheme {
+    rows: fn(&Plan, &[u32], &mut [Node<Value>]),
+    themed: fn(&Plan, &[u32], Field, Value) -> Value,
+    order: Vec<u32>,
+}
+
+impl SessionTheme {
+    /// A plan without a theme has nothing to read, whatever its product links.
+    pub(crate) fn of(link: Option<ThemeLink>, p: &Plan) -> Option<Self> {
+        link.filter(|_| !p.theme.is_empty())
+            .map(|link| (link.open)(p))
+    }
+
+    /// Rows of one name keep their order, so the first still answers for it.
+    pub(crate) fn open<const FULL: bool>(p: &Plan) -> Self {
+        let name = |i: u32| p.str(p.theme[i as usize].name);
+        let mut order = Vec::new();
+        if p.theme.len() >= SEARCHED {
+            order.reserve_exact(p.theme.len());
+            for i in 0..p.theme.len() as u32 {
+                let after = order.partition_point(|&j| name(j) <= name(i));
+                order.insert(after, i);
+            }
+        }
+        Self {
+            rows: rows::<FULL>,
+            themed: themed::<FULL>,
+            order,
+        }
+    }
+
+    pub(crate) fn rows(&self, p: &Plan, rows: &mut [Node<Value>]) {
+        (self.rows)(p, &self.order, rows);
+    }
+
+    pub(crate) fn themed(&self, p: &Plan, field: Field, v: Value) -> Value {
+        (self.themed)(p, &self.order, field, v)
+    }
+}
+
+/// [`entry`] by a search of `order`, or by a scan where there is no order.
+#[inline]
+fn find<'p>(p: &'p Plan, order: &[u32], name: &str) -> Option<&'p ThemeRow> {
+    if order.is_empty() {
+        return entry(p, name);
+    }
+    search(p, order, name)
+}
+
+/// Out of line, so that reading a short theme costs what its scan costs.
+#[inline(never)]
+fn search<'p>(p: &'p Plan, order: &[u32], name: &str) -> Option<&'p ThemeRow> {
+    let row = |i: u32| &p.theme[i as usize];
+    let at = order.partition_point(|&i| row_name(p, row(i)) < name);
+    let found = row(*order.get(at)?);
+    (row_name(p, found) == name).then_some(found)
+}
+
+#[cfg(test)]
+#[path = "theme_tests.rs"]
+mod tests;
 
 fn is_hex(s: &str) -> bool {
     s.strip_prefix('#')
@@ -17,7 +100,11 @@ fn is_hex(s: &str) -> bool {
 /// literal or a `light-dark(#hex, #hex)` pair, as the current engine's row setter reads
 /// the name with the plan's theme bound.
 pub fn colour<'p>(p: &'p Plan, name: &str) -> Option<&'p str> {
-    fixed_colour(p, entry(p, name)?)
+    // A row is named by an identifier, or by a function over tokens such as `light-dark(ink, #fff)`.
+    if p.theme.is_empty() || name.starts_with('#') {
+        return None;
+    }
+    fixed_colour(p, entry_of(p, name, |k| k == 0)?)
 }
 
 fn fixed_colour<'p>(p: &'p Plan, row: &ThemeRow) -> Option<&'p str> {
@@ -33,7 +120,10 @@ fn fixed_colour<'p>(p: &'p Plan, row: &ThemeRow) -> Option<&'p str> {
 
 /// The declared stack of a fixed family token.
 pub(crate) fn family(p: &Plan, name: &str) -> Option<u16> {
-    let row = entry(p, name)?;
+    fixed_family(p, entry_of(p, name, |k| k == 6)?)
+}
+
+fn fixed_family(p: &Plan, row: &ThemeRow) -> Option<u16> {
     if row.kind != 6 || row.slices.len != 0 || !p.str(row.role).is_empty() {
         return None;
     }
@@ -42,11 +132,8 @@ pub(crate) fn family(p: &Plan, name: &str) -> Option<u16> {
 
 /// A number or length literal, including a single base name for the column reader.
 pub fn fixed_scalar<'p>(p: &'p Plan, name: &str) -> Option<(u8, &'p str)> {
-    let row = entry(p, name)?;
-    match row.kind {
-        1 | 2 => Some((row.kind, fixed_style(p, row, true)?)),
-        _ => None,
-    }
+    let row = entry_of(p, name, |k| matches!(k, 1 | 2))?;
+    Some((row.kind, fixed_style(p, row, true)?))
 }
 
 /// Non-colour values shared by product admission and the baked choice table.
@@ -75,7 +162,10 @@ pub(crate) fn fixed_style<'p>(p: &'p Plan, row: &ThemeRow, allow_scale: bool) ->
 
 /// A fixed colour, length, number or box shadow.
 pub fn fixed_literal<'p>(p: &'p Plan, name: &str) -> Option<&'p str> {
-    let row = entry(p, name)?;
+    literal(p, entry(p, name)?)
+}
+
+fn literal<'p>(p: &'p Plan, row: &ThemeRow) -> Option<&'p str> {
     if row.kind == 0 {
         fixed_colour(p, row)
     } else {
@@ -93,31 +183,34 @@ pub(crate) fn line_height(p: &Plan, value: &Value) -> Option<Value> {
 }
 
 /// Resolve a mounted field using the product's fixed tokens or the contextual theme.
-pub fn themed<const FULL: bool>(p: &Plan, field: Field, v: Value) -> Value {
-    let Some(name) = v.as_str() else { return v };
-    let resolved = match field {
+pub fn themed<const FULL: bool>(p: &Plan, order: &[u32], field: Field, v: Value) -> Value {
+    let row = match field {
         // Field sizing takes a keyword. Line height matches the authored spelling
         // before its reader can distinguish a number token from numeric text.
         Field::Style(StylePropId::FIELD_SIZING | StylePropId::LINE_HEIGHT, _) => None,
-        Field::Style(..) | Field::HostStyle(..) if FULL => any_token(p, name),
-        Field::Style(StylePropId::COLOR, _) => colour(p, name),
+        Field::Style(..) | Field::HostStyle(..) => v.as_str().and_then(|s| find(p, order, s)),
+        _ => None,
+    };
+    let Some(row) = row else { return v };
+    let resolved = match field {
+        _ if FULL => Some(p.str(row.value)),
+        Field::Style(StylePropId::COLOR, _) => fixed_colour(p, row),
         Field::Style(StylePropId::FONT_FAMILY, _) => {
-            return family(p, name)
+            return fixed_family(p, row)
                 .map(|idx| Value::Number(f64::from(idx)))
                 .unwrap_or(v);
         }
-        Field::Style(..) | Field::HostStyle(..) => fixed_literal(p, name),
-        _ => None,
+        _ => literal(p, row),
     };
     resolved.map(Value::str).unwrap_or(v)
 }
 
-pub fn rows<const FULL: bool>(p: &Plan, rows: &mut [exact_core::keyed::tree::Node<Value>]) {
+fn rows<const FULL: bool>(p: &Plan, order: &[u32], rows: &mut [Node<Value>]) {
     for row in rows {
         for (field, value) in &mut row.fields {
-            *value = value.take().map(|v| themed::<FULL>(p, *field, v));
+            *value = value.take().map(|v| themed::<FULL>(p, order, *field, v));
         }
-        self::rows::<FULL>(p, &mut row.children);
+        self::rows::<FULL>(p, order, &mut row.children);
     }
 }
 
@@ -130,7 +223,7 @@ pub fn any_token<'p>(p: &'p Plan, name: &str) -> Option<&'p str> {
 pub const FULL_THEME: ThemeLink = ThemeLink {
     batch: None,
     colour: any_token,
-    rows: rows::<true>,
+    open: SessionTheme::open::<true>,
     themed: themed::<true>,
     contextual: true,
 };

@@ -19,6 +19,9 @@ pub(crate) struct Caller {
     /// The run shares its serial with an earlier one whose answer the box above still
     /// holds: the children keep what that one asked.
     pub(crate) joined: bool,
+    /// The run is of an earlier turn. It vouches only for the children whose records are of it:
+    /// what became of another's is not known.
+    pub(crate) earlier: bool,
     pub(crate) measuring: bool,
 }
 
@@ -337,7 +340,9 @@ impl ObservedNode {
         Kept {
             questions,
             same_run,
-            replaced: caller.joined && !same_run && (run > caller.run || run == 0 && same_epoch),
+            replaced: caller.joined
+                && !same_run
+                && (caller.earlier || run == 0 || run > caller.run),
         }
     }
     fn miss(&mut self, stands: bool) {

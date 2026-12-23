@@ -617,7 +617,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         None
                     };
                     let value = match links.theme {
-                        Some(t) if forms.is_none() => value.map(|v| (t.themed)(p, field, v)),
+                        Some(t) if forms.is_none() => value.map(|v| (t.themed)(p, &[], field, v)),
                         _ => value,
                     };
                     dynamic.push((slot, field, value, forms));
@@ -720,7 +720,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             self.styles = styles;
         }
         if let Some(state) = self.state.as_mut() {
-            state.theme = links.theme;
+            state.theme = crate::theme::SessionTheme::of(links.theme, &self.plan);
             if let Some(region) = &mut state.region {
                 #[cfg(exact_positions)]
                 if let Some(change) = replacement {

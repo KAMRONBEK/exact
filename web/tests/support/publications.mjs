@@ -1,4 +1,5 @@
 import { test, expect } from 'bun:test';
+import { countMagentaPixels } from '../routes/covering-descendants.mjs';
 import { duoGuest } from './duo-guest.mjs';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -849,7 +850,7 @@ component App:
         if entry.name == "home":
           column testId="list" navigationKey=entry.id.toString() navigationSplit=(viewport.width >= 769 ? size.toString() : "none"):
             button "Show" press=show
-            button "Resize" visibility="visible" testId="resize" press=resize
+            button "Resize" visibility="visible" background-color="#ff00ff" testId="resize" press=resize
             column navigationSplit="placeholder" testId="empty":
               text "Select an item"
         if entry.name == "item":
@@ -884,9 +885,18 @@ component App:
         await page.evaluate(() => new Promise(requestAnimationFrame));
         expect(await notes.evaluate(el => el.scrollTop)).toBe(80);
         expect((await detail.boundingBox()).x).toBe(360);
+        // The child keeps its layout box even when the pane suppresses paint and input.
+        const painted = async () => countMagentaPixels(await page.screenshot());
+        expect(await painted()).toBeGreaterThan(100);
         await page.setViewportSize({width:480,height:640});
         await list.waitFor({state:'hidden'});
-        expect(await page.getByTestId('resize').isVisible()).toBe(false);
+        expect(await painted()).toBe(0);
+        expect(await page.getByTestId('resize').evaluate(button => {
+          const {x, y, width, height} = button.getBoundingClientRect();
+          const hit = document.elementFromPoint(x + width / 2, y + height / 2);
+          button.focus();
+          return {pointer:button.contains(hit), focus:button.matches(':focus')};
+        })).toEqual({pointer:false, focus:false});
         expect(new URL(page.url()).pathname).toBe('/items/123');
         expect(await detail.isVisible()).toBe(true);
         await page.setViewportSize({width:1200,height:640});

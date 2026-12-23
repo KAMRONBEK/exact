@@ -23,8 +23,16 @@ pub(crate) fn plan_has_tabpanel(plan: &Plan) -> bool {
         .get_or_init(|| (0..plan.nodes.len()).any(|site| is_tabpanel(plan, site)))
 }
 
-pub(crate) fn plan_has_inert(plan: &Plan) -> bool {
-    crate::plan::has_prop(plan.bindings.iter(), exact_kernel_style::PropId::Inert)
+/// True when a row with an authored `inert` can also be covered. Only a visit and a container
+/// made of visits are covered.
+pub(crate) fn covered_inert(plan: &Plan) -> bool {
+    use exact_kernel_style::PropId::{Inert, NavigationKey};
+    let has = |site, prop| crate::projection::props::has_prop(plan, site, prop);
+    (0..plan.nodes.len()).any(|site| {
+        has(site, Inert)
+            && (has(site, NavigationKey)
+                || crate::resource::navigation_shell(plan, exact_plan::NodesId(site as u32)))
+    })
 }
 
 // Cancelling an inherited transition can start another one level down.
@@ -44,7 +52,7 @@ pub(crate) fn split_input_js(plan: &Plan) -> String {
 
 pub(crate) fn inert_patch(plan: &Plan, control_end: bool, split: bool) -> (&'static str, String) {
     let has_tabpanel = plan_has_tabpanel(plan);
-    let has_inert = plan_has_inert(plan);
+    let has_inert = covered_inert(plan);
     let tab = pick(has_tabpanel && !split, PANEL_INPUT);
     let snap = choose(split, "routeSettleInput(node);", PANE_INPUT);
     let end = pick(control_end, "if(node.inert)controlInside(node,controlEnd);");

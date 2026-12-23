@@ -3,6 +3,10 @@ import UIKit
 
 @MainActor private func makeTabSlot(_: some UIView) -> UIViewController { UIViewController() }
 
+@inline(__always) private func withTabHints(
+  _ session: some UIView, _ scene: Snapshot, _ update: ((UInt32) -> String?) -> Void
+) {}
+
 private final class TabBarHostAssocKey {
   static let token = TabBarHostAssocKey()
 }
@@ -191,6 +195,24 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       selectTab(tbc: tbc, index: selectedTabIndex)
       tabController = tbc
       ensureTabController(tbc: tbc, outlet: bar.outlet, on: session)
+    }
+    // A description can change while every field of the tab item stays the same.
+    withTabHints(session, snapshot) { hint in
+      let visible = authoredItems(in: tbc)
+      for (index, spec) in items.enumerated() {
+        let next = hint(spec.node)
+        let item: UITabBarItem
+        if #available(iOS 18.0, *) {
+          guard tbc.tabs.indices.contains(index) else { continue }
+          let tab = tbc.tabs[index]
+          if tab.accessibilityHint != next { tab.accessibilityHint = next }
+          guard let visible, index < visible.count else { continue }
+          item = visible[index]
+        } else {
+          item = slotControllers[index].tabBarItem
+        }
+        if item.accessibilityHint != next { item.accessibilityHint = next }
+      }
     }
     #if os(iOS)
       // Apply only authored changes so native overrides survive unrelated updates.

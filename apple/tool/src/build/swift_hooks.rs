@@ -195,7 +195,7 @@ impl SwiftHooks {
             && self.row_recycle
             && (reloadable || selection::native_property(plan, &[PropId::GlassGroup]));
         self.shortcuts = reloadable || selection::shortcuts(plan);
-        self.button_hints = reloadable || selection::button_hints(plan);
+        self.button_hints = reloadable || selection::control_hints(plan);
         self.search_field = self.field && (reloadable || selection::search_field(plan));
         self.keyboard_geometry = self.resident || selection::keyboard_geometry(plan);
         self.in_app_abi = in_app_abi;
@@ -743,10 +743,18 @@ impl SwiftHooks {
             self.document_head, "presentDocumentTitle()";
             self.document_head, "updateDocumentTitle(contextChanged: Bool, revision: Revision)";
             self.accessibility, "presentAccess(_ view: UIView, _ id: UInt32, inert: @autoclosure () -> Bool? = nil)";
-            self.button_hints, "applyButtonHint(_ view: UIView, _ node: ExactSceneNode, _ scene: Snapshot)" => r"
-    guard node.kind == SceneKind.button.rawValue || node.kind == SceneKind.pressable.rawValue else { return }
-    let hint = stringBytes { exact_snapshot_side_text(scene.raw, SceneTable.advisorytitle.rawValue, UInt64(node.node), $0) }
-    view.accessibilityHint = hint.isEmpty ? nil : hint
+            self.accessibility, "retireAccess(_ id: UInt32)";
+            self.button_hints, "controlHint(_ id: UInt32, _ scene: Snapshot) -> String?" => r"
+    let hint = stringBytes { exact_snapshot_side_text(scene.raw, SceneTable.advisorytitle.rawValue, UInt64(id), $0) }
+    return hint.isEmpty ? nil : hint
+  ", "nil";
+            self.button_hints, "applyControlHint(_ view: NSObject, _ node: ExactSceneNode, _ scene: Snapshot)" => r"
+    if node.kind != SceneKind.nativeview.rawValue {
+      view.accessibilityHint = controlHint(node.node, scene)
+    }
+  ";
+            self.accessibility && self.button_hints, "applyViewlessHint(_ node: ExactSceneNode, _ scene: Snapshot)" => r"
+    if let element = accessObjects[node.node]?.1 { applyControlHint(element, node, scene) }
   ";
             self.accessibility, "announceModal()";
         }
@@ -983,6 +991,14 @@ impl SwiftHooks {
             );
         }
         super::motion::emit_effect_hooks(out, self);
+        out.when(
+            self.native_tab_bar && self.button_hints,
+            r"@MainActor @inline(__always)
+func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) -> String?) -> Void) {
+  update { host.controlHint($0, scene) }
+}
+",
+        );
         swift_sources! { out;
             self.native_tab_bar => ["@MainActor @inline(__always) func syncTabBarHostHook(_ view: SessionView) { view.syncTabBarHost() }\n\
                  @MainActor @inline(__always) func layoutTabBarHostHook(_ view: SessionView) { view.layoutTabBarHost() }\n\
@@ -1217,6 +1233,13 @@ impl SwiftHooks {
         if !self.row_recycle {
             return;
         }
+        out.suite_hook(
+            "resetRecycledAccess(_ id: UInt32, _ view: UIView)",
+            super::selected([
+                (self.accessibility, "resetRecycledPresentation(id, view)"),
+                (self.button_hints, "view.accessibilityHint = nil"),
+            ]),
+        );
         let label = swift(self.typography, "PlainTypographyLabel", "PlatformLabel");
         writeln!(out, "  @inline(__always) func isPoolableView(_ vt: UIView.Type) -> Bool {{ vt == {label}.self || vt == PlatformBox.self || vt == PlatformControl.self }}").unwrap();
         methods! { out, "@inline(__always) ";
@@ -1229,7 +1252,6 @@ impl SwiftHooks {
         methods! { out;
             self.hover, "resetRecycledHover(_ view: UIView)";
             self.images, "resetRecycledImage(_ id: UInt32, _ view: UIView)";
-            self.accessibility, "resetRecycledAccess(_ id: UInt32, _ view: UIView)";
             self.test_identifiers, "adoptRecycledTestIdentifier(_ id: UInt32, _ view: UIView)";
             self.colour_scopes, "resetRecycledColourScope(_ id: UInt32, _ view: UIView)";
             self.button, "resetRecycledButton(_ view: UIView)";

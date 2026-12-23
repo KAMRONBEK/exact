@@ -61,7 +61,7 @@ pub use win32::run_desktop;
 #[cfg(all(windows, feature = "picker-result"))]
 pub use win32::run_picker;
 #[cfg(windows)]
-pub use win32::{run, run_preview, run_program, run_with_calls, with_window};
+pub use win32::{draw_frame, run, run_preview, run_program, run_with_calls, with_window};
 
 #[cfg(all(windows, feature = "directwrite"))]
 mod labels;
@@ -255,6 +255,9 @@ pub enum MediaFiles {
 
 /// The packaged application supplies both the provider and its allowed sources.
 pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
+    /// Reserve PrintScreen or Control+Shift+PrintScreen for one presented command.
+    #[cfg(feature = "global-shortcuts")]
+    const GLOBAL_SHORTCUT: Option<&'static str> = None;
     /// Let F11 toggle the window frame and Escape restore it.
     #[cfg(feature = "full-screen")]
     const FULL_SCREEN: bool = false;
@@ -361,9 +364,9 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     #[cfg(feature = "text-drag")]
     const DRAG_TEXT: bool = false;
     /// The packaged application's app.json, supplied by the embedding.
-    #[cfg(feature = "copy-text")]
+    #[cfg(any(feature = "copy-text", feature = "global-shortcuts"))]
     const MANIFEST: Option<&'static str> = None;
-    #[cfg(feature = "copy-text")]
+    #[cfg(any(feature = "copy-text", feature = "global-shortcuts"))]
     fn output_manifest(&self) -> Option<&str> {
         Self::MANIFEST
     }
@@ -417,7 +420,7 @@ impl Sources for LocalForm {
     const SINGLE_INPUT: bool = true;
     #[cfg(feature = "text-export")]
     const TEXT_EXPORT: bool = true;
-    #[cfg(feature = "copy-text")]
+    #[cfg(any(feature = "copy-text", feature = "global-shortcuts"))]
     fn output_manifest(&self) -> Option<&str> {
         Some(&self.read.manifest)
     }
@@ -474,15 +477,17 @@ impl LocalGet {
         if manifest.get("ndjson_posts").is_some() && !cfg!(feature = "local-stream") {
             return Err("enable local-stream for ndjson_posts".into());
         }
-        let grant = format!("net.fetch {origin}");
-        if !manifest["grants"]
-            .as_array()
-            .is_some_and(|grants| grants.iter().any(|g| g == &grant))
-        {
-            return Err(format!("add {grant} to app.json"));
-        }
-        Ok(())
+        require_grant(&manifest, &format!("net.fetch {origin}"))
     }
+}
+
+#[cfg(any(feature = "loopback", feature = "global-shortcuts"))]
+fn require_grant(manifest: &serde_json::Value, grant: &str) -> Result<(), String> {
+    let grants = manifest["grants"].as_array();
+    if !grants.is_some_and(|grants| grants.iter().any(|g| g == grant)) {
+        return Err(format!("add {grant} to app.json"));
+    }
+    Ok(())
 }
 
 /// Only checked plans can reach CreateWindowExW. The loose-plan runner has
@@ -545,8 +550,10 @@ impl Program {
         } else {
             exact_core_link::dynamic(StyleColumn::Neutral)
         };
-        #[cfg(feature = "copy-text")]
+        #[cfg(any(feature = "copy-text", feature = "global-shortcuts"))]
         let output_manifest = _calls.output_manifest();
+        #[cfg(feature = "global-shortcuts")]
+        buttons::check_shortcut::<C>(&plan, output_manifest)?;
         #[cfg(feature = "copy-text")]
         let writer = match output_manifest {
             Some(json) if exact_core_plan::clipboard_writer_required(&plan) => {

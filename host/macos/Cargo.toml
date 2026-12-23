@@ -12,6 +12,7 @@ publish = false
 exact-pkg-webview = { path = "../../modules/packages/webview" }
 contract = { path = "../../contract/cli", default-features = false }
 contract-types = { path = "../../contract/types" }
+exact-apple-stamp = { path = "../../apple/stamp" }
 exact-apple-tool = { path = "../../apple/tool" }
 exact-core-link = { path = "../../engine/core-link" }
 exact-plan = { path = "../../plan" }

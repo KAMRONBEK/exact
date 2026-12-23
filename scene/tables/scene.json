@@ -3836,7 +3836,7 @@
       "name": "AdvisoryTitle",
       "rows": "advisory_titles",
       "standalone": "advisory",
-      "source": "UIKit builds with button hints publish aria-description on buttons and pressables. Other builds publish title.",
+      "source": "UIKit builds with control hints publish aria-description on buttons (including projected tabs), pressables, links, switches, text fields and images. Other native builds publish title.",
       "feature": "native",
       "presented": true,
       "key": [

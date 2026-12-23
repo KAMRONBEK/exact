@@ -28,11 +28,12 @@ use patch::{resolve_flex_child_container, try_patch_prev_flex};
 use record::{flex_prev_keep_serial, record_flex_child_obs};
 use support::{
     all_zero_edges, block_has_only_abs_children, child_layout_space, cold_child_intrinsic,
-    fill_deferred_minimums, fill_minimum, held_max_content_width, item_max_content_width,
-    leaf_widths, own_size, ratio_minimum, ratio_transfer, reads_incoming_percent, reads_main,
-    resolve_border_axis, resolve_line_flex, root_container_is_simple, stands_at_its_size,
-    validate_flex_children, ContainerMetrics, OptU, PrebuiltGuard, SimpleItem, SimpleLine,
-    SmallLines, ALLOW_BLOCK, ALLOW_GRID, ALLOW_LEAF, MAX_INLINE_ITEMS, MAX_VEC_INLINE_ITEMS,
+    content_minimum, fill_deferred_minimums, fill_minimum, held_max_content_width,
+    item_max_content_width, leaf_widths, ratio_minimum, ratio_transfer, reads_incoming_percent,
+    reads_main, resolve_border_axis, resolve_line_flex, root_container_is_simple,
+    stands_at_its_size, validate_flex_children, ContainerMetrics, OptU, PrebuiltGuard, SimpleItem,
+    SimpleLine, SmallLines, ALLOW_BLOCK, ALLOW_GRID, ALLOW_LEAF, MAX_INLINE_ITEMS,
+    MAX_VEC_INLINE_ITEMS,
 };
 
 #[inline(never)]
@@ -117,8 +118,35 @@ fn solve_simple_flex_items(
         let mut max = [None; 2];
         let mut size = [None; 2];
         for axis in 0..2 {
-            let (basis, max) = (item_basis[axis], &mut max[axis]);
-            size[axis] = own_size(cs, axis, basis, calc, &mut min[axis], max)?;
+            if cs.min_size[axis] != LengthValue::Auto && !cs.min_size[axis].is_zero_px() {
+                min[axis] = resolve_border_axis(
+                    cs.min_size[axis],
+                    item_basis[axis].or(Some(ZERO)),
+                    cs.box_sizing,
+                    edges[axis],
+                    calc,
+                )?
+                .unwrap_or(edges[axis]);
+            }
+            if cs.size[axis] != LengthValue::Auto {
+                size[axis] = resolve_border_axis(
+                    cs.size[axis],
+                    item_basis[axis],
+                    cs.box_sizing,
+                    edges[axis],
+                    calc,
+                )?;
+            }
+            if cs.max_size[axis] != LengthValue::Auto {
+                cold_path();
+                max[axis] = resolve_border_axis(
+                    cs.max_size[axis],
+                    item_basis[axis],
+                    cs.box_sizing,
+                    edges[axis],
+                    calc,
+                )?;
+            }
         }
         let cross_auto = if b == 0 {
             (auto_margin & ((1 << 3) | (1 << 1))) != 0
@@ -260,10 +288,7 @@ fn solve_simple_flex_items(
                 (min_content_main, bound) = patch::auto_min_for_opt_base(
                     a,
                     base,
-                    ch,
-                    edges,
-                    size,
-                    max,
+                    it,
                     cross_known,
                     leaf_src.as_deref().map(|v| &**v),
                     m,
@@ -439,10 +464,7 @@ fn solve_simple_flex_items(
                 }
                 guard.set(n, child_id);
                 if a == 1 && automatic_min && pref_ratio.is_none() {
-                    let sugg = sz[1]
-                        .min(size[1].unwrap_or(U::MAX))
-                        .min(max[1].unwrap_or(U::MAX));
-                    min_content_main = (sugg - edges[1]).max(ZERO);
+                    min_content_main = content_minimum(sz[1], size[1], max[1], edges[1]);
                     it.set_needs_auto_min(false);
                 }
                 (sz[a] - edges[a]).max(ZERO)
@@ -470,10 +492,7 @@ fn solve_simple_flex_items(
                 it.baselines.first = bl;
                 it.nat_block_cap = OptU::from_opt(known_b);
                 if automatic_min {
-                    let sugg = (min_w + edges[0])
-                        .min(size[0].unwrap_or(U::MAX))
-                        .min(max[0].unwrap_or(U::MAX));
-                    min_content_main = (sugg - edges[0]).max(ZERO);
+                    min_content_main = content_minimum(min_w + edges[0], size[0], max[0], edges[0]);
                 }
                 it.nat_w
             } else if let Some(known_w_border) = cross_known {
@@ -492,10 +511,8 @@ fn solve_simple_flex_items(
                 it.baselines.first = bl;
                 it.nat_block_cap = OptU::NONE;
                 if automatic_min {
-                    let sugg = (it.nat_h + edges[1])
-                        .min(size[1].unwrap_or(U::MAX))
-                        .min(max[1].unwrap_or(U::MAX));
-                    min_content_main = (sugg - edges[1]).max(ZERO);
+                    min_content_main =
+                        content_minimum(it.nat_h + edges[1], size[1], max[1], edges[1]);
                 }
                 it.nat_h
             } else if col_max_content || c_inner[0].is_some() {
@@ -552,10 +569,8 @@ fn solve_simple_flex_items(
                     }
                 }
                 if automatic_min {
-                    let sugg = (it.nat_h + edges[1])
-                        .min(size[1].unwrap_or(U::MAX))
-                        .min(max[1].unwrap_or(U::MAX));
-                    min_content_main = (sugg - edges[1]).max(ZERO);
+                    min_content_main =
+                        content_minimum(it.nat_h + edges[1], size[1], max[1], edges[1]);
                 }
                 it.nat_h
             } else {
@@ -681,8 +696,8 @@ fn solve_simple_flex_items(
             if items.iter().any(|it| it.base_clamped() && it.shrink > 0.) {
                 return None;
             }
-            fill_deferred_minimums(items, tree, space.env, cold.leaf_memos)?;
             if a == 0 {
+                fill_deferred_minimums(items, tree, space.env, cold.leaf_memos)?;
                 support::fill_container_minimums(items, m, space.env, ctx, cold, budget, depth)?;
                 for it in items.iter_mut().filter(|_| cold.recording_obs()) {
                     it.set_shrinks(it.shrink > 0.);
@@ -1133,6 +1148,11 @@ fn solve_simple_flex_items(
                 );
             }
             proved &= child_proof != HeightProof::Unproved;
+            // A height given to the row later gives such a box its width.
+            if a == 0 && it.has_ratio() && it.stretch() && !it.basis_definite() {
+                cold_path();
+                proved = false;
+            }
             if can_bookmark {
                 cold_path();
                 can_bookmark = patch::flex_item_bookmark_ok(

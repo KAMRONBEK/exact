@@ -16,6 +16,41 @@ fn drive_links((header, swift): &(String, String)) -> (bool, bool) {
 }
 
 #[test]
+fn viewport_updates_follow_the_publisher_that_queued_the_press() {
+    for (companion, prefix) in [
+        (true, "exact_images_clock_shown_"),
+        (false, "exact_clock_shown_"),
+    ] {
+        let (header, swift) = emit(
+            true,
+            LinkSelection {
+                native: true,
+                companion,
+                ..Default::default()
+            },
+        );
+        for entry in [
+            "press",
+            "resize_with_insets",
+            "resize_with_sample",
+            "resize_placed",
+            "resize_placed_chain",
+            "resize_native",
+            "keyboard_settled",
+        ] {
+            assert!(header.contains(&format!(" {prefix}{entry}(")), "{entry}");
+            assert!(
+                swift.contains(&format!("let exact_session_{entry} = {prefix}{entry}\n")),
+                "{entry}"
+            );
+        }
+        assert!(
+            swift.contains("let exact_session_viewport_cover = exact_clock_shown_viewport_cover\n")
+        );
+    }
+}
+
+#[test]
 fn image_take_selects_paired_only_when_reports_selected() {
     for (reports, accessible, expected) in [
         (false, false, "exact_images_clock_shown_take"),

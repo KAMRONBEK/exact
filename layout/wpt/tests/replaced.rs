@@ -184,7 +184,7 @@ impl ReplacedInfo {
 }
 
 pub fn is_replaced_tag(name: &str) -> bool {
-    matches!(name, "img" | "canvas" | "svg" | "video")
+    matches!(name, "img" | "canvas" | "svg" | "video" | "iframe")
 }
 
 /// Parse non-negative integer attribute (HTML unsigned integer rules for canvas width/height).
@@ -437,7 +437,7 @@ pub fn resolve_replaced(
         })
     };
     match name {
-        "video" => Ok(ReplacedInfo {
+        "video" | "iframe" => Ok(ReplacedInfo {
             dimensions: Dimensions::DefaultObject,
             ratio: None,
             presentational_size: [None, None],

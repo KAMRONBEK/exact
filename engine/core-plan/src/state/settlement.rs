@@ -482,8 +482,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     match binding.target {
                         Destination::Resource(_) => unreachable!("settled resource question"),
                         Destination::Property(node, field, _) => {
-                            let value = match state.theme {
-                                Some(t) => value.map(|v| (t.themed)(&self.plan, field, v)),
+                            let value = match &state.theme {
+                                Some(t) => value.map(|v| t.themed(&self.plan, field, v)),
                                 None => value,
                             };
                             if let Err(err) = crate::field::publish::<SELECT>(
