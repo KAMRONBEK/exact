@@ -537,7 +537,7 @@ export const sections: NavSection[] = [
         route: 'contractFunctions',
         path: '/docs/reference/contract-functions',
         source: '@main/contract/reference/docs/contract-grammar.md',
-        description: 'Look up each standard Contract function with its result and an example, and the forms that read and write a collection.',
+        description: 'Look up each standard Contract function with its result and an example, the forms of a collection, and every form of an authored test.',
       },
       {
         route: 'controls',

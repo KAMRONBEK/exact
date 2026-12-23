@@ -29,8 +29,9 @@ after "done" "done writes nothing and focuses the button":
 never refuses "reset"
 ```
 
-Choose the blocks your app means. Names read root states or derives; no fields,
-indices or expressions. A derive must depend only on state and pure functions:
+Choose the blocks your app means. `expect state` names a root state or derive, with no
+fields or indices. `expect <expression>` takes a Contract expression.
+A derive must depend only on state and pure functions:
 resources, mutation status, the clock and geometry are refused with the dependency
 chain. `stays true` means that a true value cannot become false at the next observed
 step. `after` checks an eligible commit and its landed continuations; extra commits
@@ -58,6 +59,7 @@ clock. Reloads, late answers and host inputs are outside that world. A property
 about a mutation result is therefore about the seeded answer, and a successful
 search establishes only what those scripts observed.
 
-`exact test` runs authored tests in fresh hostless sessions and checks `always`
-properties; `exact verify` runs bounded hostless walks over reachable states, controls,
-URLs, and reply orders and prints a verification receipt (`--depth`, `--states`, `--merge`).
+`exact test` runs authored tests in fresh hostless sessions and checks no properties.
+`exact verify` runs bounded hostless walks over reachable states, controls, URLs, and
+reply orders, checks the properties whose lines are all `only writes`, `writes none` or
+`expect <expression>`, and prints a verification receipt (`--depth`, `--states`, `--merge`).

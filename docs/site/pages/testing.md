@@ -80,7 +80,7 @@ Put `prefer` lines first to set preferences before the app opens, or between ste
 
 For each photo, `pick` supplies a file handle, name, media type and byte count. Opening or decoding the photo requires a host.
 
-The [Contract lookup card](../../@main/contract/reference/CARD.md) lists more steps. `exact test` names the step when it cannot run one without a host.
+The [grammar reference](../../@main/contract/reference/docs/contract-grammar.md#authored-tests) gives every form of every step, and the ones that need a host. `exact test` names the step when it cannot run one without a host.
 
 ## Answer a source or module
 

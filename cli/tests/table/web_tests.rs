@@ -227,3 +227,58 @@ tap "id" mediasession "play"
         );
     }
 }
+
+#[test]
+fn the_grammar_reference_separates_the_steps_exact_test_cannot_run() {
+    let guide = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../contract/reference/docs/contract-grammar.md");
+    let guide = std::fs::read_to_string(guide).unwrap();
+    let section = guide.split_once("\n## Authored tests\n").unwrap().1;
+    let (section, _) = section.split_once("\n### Properties\n").unwrap();
+    let (runs, needs_host) = section
+        .split_once("\n### Steps that need a host\n")
+        .unwrap();
+    let app = br#"component App:
+  resource meals = loadMeals() as shape string else empty()
+  view:
+    column:
+      text(meals)
+"#;
+    let messages = |text: &str| -> Vec<(String, String)> {
+        let rows = text.lines().filter(|line| line.starts_with("| `"));
+        let steps: Vec<_> = rows
+            .filter_map(|row| Some(row.strip_suffix("` |")?.rsplit_once("| `")?.1))
+            .collect();
+        let suite: String = steps
+            .iter()
+            .map(|step| format!("test \"example\"\n  {step}\n"))
+            .collect();
+        let files: [(&str, &[u8]); 2] = [
+            ("app.contract", app),
+            ("app.test.contract", suite.as_bytes()),
+        ];
+        let (out, _) = run("exact test", &files);
+        let tests = out.result["tests"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{out:?}"));
+        assert_eq!(tests.len(), steps.len());
+        let said = tests
+            .iter()
+            .map(|test| format!("{} {}", test["unknown"], test["failures"]));
+        steps.iter().map(|s| s.to_string()).zip(said).collect()
+    };
+    let refused =
+        |said: &str| said.contains("requires a host") || said.contains("the hostless test cannot");
+    for (step, said) in messages(runs) {
+        assert!(
+            !refused(&said),
+            "`{step}` is listed as one that runs: {said}"
+        );
+    }
+    for (step, said) in messages(needs_host) {
+        assert!(
+            refused(&said),
+            "`{step}` is listed as one that needs a host: {said}"
+        );
+    }
+}
