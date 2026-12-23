@@ -369,6 +369,13 @@ pub const fn js_binary_operator(op: Opcode) -> Option<&'static str> {
     }
 }
 
+/// `n` as JavaScript source. [`exact_num::js`] prints a number's text, which
+/// drops the sign of `-0`.
+pub fn js_number(n: f64) -> String {
+    let sign = if n.is_sign_negative() { "-" } else { "" };
+    format!("{sign}{}", exact_num::js(n.abs()))
+}
+
 /// Finite `f64` as a parenthesized-when-negative JavaScript number literal,
 /// keeping a leading `-` apart from any preceding unary or binary operator.
 pub fn js_number_literal(n: f64) -> Option<String> {
@@ -376,9 +383,9 @@ pub fn js_number_literal(n: f64) -> Option<String> {
         return None;
     }
     if n.is_sign_negative() {
-        Some(format!("({n})"))
+        Some(format!("({})", js_number(n)))
     } else {
-        Some(format!("{n}"))
+        Some(js_number(n))
     }
 }
 
@@ -409,6 +416,7 @@ mod tests {
         assert_eq!(js_number_literal(-0.0).as_deref(), Some("(-0)"));
         assert_eq!(js_number_literal(-3.5).as_deref(), Some("(-3.5)"));
         assert_eq!(js_number_literal(42.0).as_deref(), Some("42"));
+        assert_eq!(js_number_literal(-1e300).as_deref(), Some("(-1e+300)"));
         assert_eq!(js_number_literal(f64::NAN), None);
         assert_eq!(js_number_expr(f64::NAN), "NaN");
         assert_eq!(js_number_expr(f64::INFINITY), "Infinity");

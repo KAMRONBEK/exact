@@ -54,8 +54,7 @@ fn push_js_value<const PLACEHOLDER: bool>(v: &Value, out: &mut String) -> Checke
         Value::Number(n) if PLACEHOLDER => {
             out.push_str(&serde_json::to_string(n).map_err(|e| e.to_string())?)
         }
-        Value::Number(n) if *n == 0.0 && n.is_sign_negative() => out.push_str("-0"),
-        Value::Number(n) => out.push_str(&exact_core_eval::format_number(*n)),
+        Value::Number(n) => out.push_str(&exact_plan::bytecode::js_number(*n)),
         exact_plan::str_value!()
             if PLACEHOLDER || v.text().contains(['<', '>', '\u{2028}', '\u{2029}']) =>
         {

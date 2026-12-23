@@ -1,7 +1,7 @@
 //! Prove the finite values of a root numeric slot before printing its length.
 use crate::{expr::Scope, plan::Plan};
 use contract_syntax::{Expr, Span, Stmt, UnOp};
-use exact_plan::bytecode::instructions;
+use exact_plan::bytecode::{instructions, js_number};
 use exact_plan::{Code, Opcode, SlotsId, TypeKind, Value};
 use serde::Deserialize;
 use std::{
@@ -202,7 +202,7 @@ pub(super) fn print(
         let condition = if n == 0. {
             format!("Object.is({slot},{n})")
         } else {
-            format!("{slot}==={n}")
+            format!("{slot}==={}", js_number(n))
         };
         result = format!("({condition}?{css}:{result})");
     }

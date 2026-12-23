@@ -370,8 +370,7 @@ fn at<'t>(t: &'t Term, name: &str, held: &mut Vec<(&'t Term, bool)>) -> Option<V
 /// spells it.
 fn js(t: &Term) -> String {
     match t {
-        Term::Literal(Value::Number(n)) if n.is_sign_negative() => format!("({n})"),
-        Term::Literal(Value::Number(n)) => n.to_string(),
+        Term::Literal(Value::Number(n)) => exact_plan::bytecode::js_number_expr(*n),
         Term::Literal(Value::Bool(b)) => b.to_string(),
         Term::Literal(v) => quote(v.as_str().unwrap_or_default()),
         Term::RouteName => "routeTop()[1]".into(),
