@@ -547,7 +547,7 @@ impl Session {
             return false;
         }
         self.system_dark = dark;
-        let dark = match core_engine::COMMANDS.then(|| self.engine.app_scheme()) {
+        let dark = match core_engine::APP_SCHEME.then(|| self.engine.app_scheme()) {
             Some(1) => false,
             Some(2) => true,
             _ => dark,
@@ -562,8 +562,12 @@ impl Session {
         true
     }
 
-    /// Return the scheme the app draws in, once for each change.
+    /// Return the scheme the app draws in, once for each change. A change waits for the
+    /// delta that carries its colours.
     pub fn take_scheme(&mut self) -> Option<bool> {
+        if self.pending_theme_refresh {
+            return None;
+        }
         let changed = self.window_dark.replace(self.dark) != Some(self.dark);
         changed.then_some(self.dark)
     }

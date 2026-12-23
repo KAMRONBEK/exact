@@ -1093,11 +1093,8 @@ class ExactActivity : MotionActivity() {
         if (delta != null && syncViewportFit(h)) owner.scheduleDrain { drainOwner() }
         deadlineWake.syncOnOwner(h)
         val settled = httpCoordinator.tracker.isSettled(hasNewRequests = reqs != null)
-        // Posted before the delta, so the window and its scene change together.
-        takeScheme(h) { dark ->
-            postOwnerResult { if (!activityDestroyed) applyThemeUpdate(dark, paletteChanged = false) }
-        }
         if (delta != null) {
+            val scheme = takeScheme(h)
             val headerBuf = ByteBuffer.wrap(delta).order(ByteOrder.LITTLE_ENDIAN)
             val rev = if (delta.size >= 13) headerBuf.long else 0L
             val gen = if (delta.size >= 13) headerBuf.int else 0
@@ -1106,6 +1103,8 @@ class ExactActivity : MotionActivity() {
             val isPosOnly = frameKind == 2
             postOwnerResult {
                 if (activityDestroyed) return@postOwnerResult
+                // The window and its scene change in one callback, so no frame shows only one.
+                if (APP_SCHEME && scheme >= 0) applyThemeUpdate(scheme == 1, paletteChanged = false)
                 canvasView.syncAccessibilityTrackingBeforeDelta()
                 if (::dialogHost.isInitialized) dialogHost.syncAccessibilityTrackingBeforeDelta()
                 val nvHost = if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost else null

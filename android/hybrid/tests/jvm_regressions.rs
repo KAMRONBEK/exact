@@ -609,6 +609,8 @@ object PlainStubParityTest {
         );
         assert_eq!(activity.contains("OpenUrlKt.drainOpenUrls:"), selected);
         assert!(!activity.contains("OpenUrlStubKt."));
+        assert_eq!(activity.contains("SchemeNative.take:"), selected);
+        assert!(!activity.contains("AppSchemeStubKt."));
         assert_eq!(activity.contains("exact.android.MotionActivity"), selected);
         assert_eq!(activity.contains("Method bindMotion"), selected);
         assert!(!activity.contains("java.lang.Object motion;"));

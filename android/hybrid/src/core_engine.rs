@@ -40,6 +40,8 @@ pub(crate) type CoreEngine = exact_core_engine::CoreEngine;
 pub(crate) const COMMANDS: bool = LINKS.property_mask & exact_core_plan::HOST_COMMANDS != 0;
 #[cfg(not(exact_core_product))]
 pub(crate) const COMMANDS: bool = true;
+/// The app may call `setScheme`, which overrides the system's scheme.
+pub(crate) const APP_SCHEME: bool = cfg!(any(exact_app_scheme, not(exact_core_product)));
 
 /// Fail closed (`P13`) when a non-product build lacks the dynamic-colour or colour-scope
 /// feature flags required by `plan`.

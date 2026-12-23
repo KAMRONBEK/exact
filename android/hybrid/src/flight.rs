@@ -4,7 +4,10 @@
 //! per-publication `flight_seq` so consecutive theme-only refreshes and engine revisions can
 //! never alias settlement identity.
 
-use crate::{core_engine::COMMANDS, Session};
+use crate::{
+    core_engine::{APP_SCHEME, COMMANDS},
+    Session,
+};
 use exact_engine_api::{Acknowledgement, Engine, Verdict};
 
 /// Publication lifecycle held by [`Session`] (`P12`).
@@ -323,7 +326,7 @@ impl Session {
                 }
             }
         }
-        if COMMANDS {
+        if APP_SCHEME {
             // This turn or another window may have called setScheme.
             self.set_dark(self.system_dark);
         }

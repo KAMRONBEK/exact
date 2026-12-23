@@ -59,6 +59,7 @@ pub(super) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &
         ("PageNative", page, &["set"]),
         ("ExactPageStubKt", false, &[]),
         ("SchemeNative", scheme, &["take"]),
+        ("AppSchemeStubKt", false, &[]),
         ("MotionNative", motion, &["set"]),
         ("MotionPreferenceStubKt", false, &[]),
         ("WallClockNative", wall_clock, &["create", "refresh"]),

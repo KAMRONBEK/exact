@@ -7,7 +7,4 @@ internal object SchemeNative {
     @JvmStatic external fun take(handle: Long): Int
 }
 
-internal inline fun takeScheme(handle: Long, show: (dark: Boolean) -> Unit) {
-    val scheme = SchemeNative.take(handle)
-    if (scheme >= 0) show(scheme == 1)
-}
+internal inline fun takeScheme(handle: Long): Int = SchemeNative.take(handle)

@@ -154,6 +154,15 @@ fn a_scheme_chosen_during_a_flight_waits_for_the_next_delta() {
     assert!(session.acknowledge_in_flight());
     colours(&mut session).unwrap();
     assert_eq!(session.take_scheme(), Some(false));
+
+    // The system's scheme waits in the same way.
+    press(&mut session, PICK_SYSTEM);
+    session.take_delta().unwrap();
+    assert!(session.set_dark(true));
+    assert_eq!(session.take_scheme(), None, "the delta in flight is light");
+    assert!(session.acknowledge_in_flight());
+    colours(&mut session).unwrap();
+    assert_eq!(session.take_scheme(), Some(true));
 }
 
 #[test]
