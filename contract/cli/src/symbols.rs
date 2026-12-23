@@ -1251,7 +1251,12 @@ impl<'a> Resolver<'a> {
                     return;
                 }
                 self.expr(base);
-                if let Ty::Record(shape) = self.infer(base) {
+                let held = match self.infer(base) {
+                    // `?.` after a field that is an option reads what it holds.
+                    Ty::Option(held) if base.in_optional_chain() => *held,
+                    held => held,
+                };
+                if let Ty::Record(shape) = held {
                     self.refer("field", field, *span, None, Some(&shape));
                 }
             }

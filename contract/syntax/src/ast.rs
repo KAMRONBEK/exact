@@ -1389,6 +1389,16 @@ impl Expr {
         self.site().token()
     }
 
+    /// Whether `?.` reads this: the value it unwrapped, or a field after it.
+    /// Inlining keeps the start of a binder's name when it renames one.
+    pub fn in_optional_chain(&self) -> bool {
+        let mut e = self;
+        while let Expr::Member(obj, ..) = e {
+            e = obj;
+        }
+        matches!(e, Expr::Ident(name, _) if name.starts_with("__opt_"))
+    }
+
     pub(crate) fn mark_expression(&mut self, id: NonZeroU32) {
         match self {
             Expr::Number(_, s)

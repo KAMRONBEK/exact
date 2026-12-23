@@ -51,6 +51,7 @@ mod match_arms;
 mod media;
 mod mutations;
 pub mod native_view;
+mod optional_chain;
 mod owned;
 mod pages;
 pub use pages::page_status;
@@ -230,6 +231,8 @@ pub struct Shapes {
     pub(crate) lengths: Arc<std::sync::Mutex<lists::LengthReads>>,
     /// Nominal shape resolved for each `base with { ... }` span (`records::RecordUpdateShapes`).
     pub(crate) record_updates: Arc<std::sync::Mutex<records::RecordUpdateShapes>>,
+    /// Which `?.` reads an option (`optional_chain::OptionalReads`).
+    pub(crate) optional_reads: Arc<std::sync::Mutex<optional_chain::OptionalReads>>,
     /// Set while the expanded root is checked: a comparison a substituted
     /// child body makes is flagged here, and judged as written
     /// (`enums::check_authored_root`).
@@ -723,11 +726,7 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
                 Ty::List(Box::new(item))
             }
         }
-        Expr::Some(inner, _) => {
-            let t = infer(inner, scope, shapes)?;
-            held::value(&t, inner, "`some(…)`")?;
-            Ty::Option(Box::new(t))
-        }
+        Expr::Some(inner, _) => optional_chain::some(inner, scope, shapes)?,
         Expr::NamedArg(_, _, span) => {
             return err(
                 "type-named-argument",
@@ -804,6 +803,9 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
                 );
             }
             let t = infer(obj, scope, shapes)?;
+            if obj.in_optional_chain() {
+                return optional_chain::field(&t, field, *span, shapes);
+            }
             match &t {
                 Ty::Record(shape) => match shapes.field(shape, field) {
                     Some((_, ft)) => ft.clone(),

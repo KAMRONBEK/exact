@@ -255,7 +255,7 @@ component App:
       input(input=nick, aria-label="Nickname")
 ```
 
-`x?.f` reads the field `f` of an optional record and gives an option, so `items.find(i => i.done)?.title ?? "None"` reads a title when a done item exists. The field that `?.` reads must not be an option itself: read an optional field of an optional record with `match`.
+`x?.f` reads the field `f` of an optional record and gives an option, so `items.find(i => i.done)?.title ?? "None"` reads a title when a done item exists. If `f` is an option itself, `x?.f` is that option, so `x?.f?.g` reads through both and is `none` if either is.
 
 ### Lists
 

@@ -89,6 +89,22 @@ pub fn method_fix(name: &str) -> String {
     }
 }
 
+/// How a refusal of `x?.name` or `x?.name(…)` ends: the `match` to write when
+/// `name` is a method or `length`, as `?.` reads only a record's fields.
+pub fn optional_call_fix(name: &str) -> String {
+    let read = match name {
+        "length" => "some(v.length)".to_owned(),
+        // These give an option already.
+        "at" | "find" => format!("v.{name}(…)"),
+        "some" | "every" | "prepend" | "append" | "toggle" => format!("some(v.{name}(…))"),
+        _ if is_method(name) => format!("some(v.{name}(…))"),
+        "isSome" | "isNone" => return format!(": `{name}` asks the option, so write `x.{name}()`"),
+        "replace" | "sortBy" => return format!(": {}", method_fix(name)),
+        _ => return refusal(name).map_or(String::new(), |why| format!(": {why}")),
+    };
+    format!(": write `match x {{ case some(v) => {read}, case none => none }}`")
+}
+
 /// The method a misspelling means: one edit away (or a swapped pair), ignoring case.
 fn nearest_method(name: &str) -> Option<&'static str> {
     let a: Vec<char> = name.to_lowercase().chars().collect();

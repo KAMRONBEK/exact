@@ -820,6 +820,8 @@ impl Emitter<'_> {
                     .collect::<Result<Vec<_>, _>>()?;
                 format!("(.list [{}])", items.join(", "))
             }
+            // A field `?.` read that is an option already is not wrapped again.
+            Expr::Some(inner, _) if shapes.reads_option(inner) => self.expr(inner)?,
             Expr::Some(inner, _) => format!("(.some {})", self.expr(inner)?),
             Expr::Template(parts, _) => {
                 let ps = parts
@@ -832,6 +834,15 @@ impl Emitter<'_> {
                 format!("(.template [{}])", ps.join(", "))
             }
             Expr::Ident(name, _) => format!("(.var {})", string(name)),
+            // `?.` after a field that is an option matches it, as lowering does.
+            Expr::Member(obj, field, span) if shapes.reads_option(obj) => {
+                let read = format!("(.member (.var \"__opt_\") {})", string(field));
+                let some = match shapes.optional_field(*span) {
+                    true => read,
+                    false => format!("(.some {read})"),
+                };
+                format!("(.matchOpt {} \"__opt_\" {some} .none)", self.expr(obj)?)
+            }
             Expr::Member(obj, field, _) => {
                 format!("(.member {} {})", self.expr(obj)?, string(field))
             }

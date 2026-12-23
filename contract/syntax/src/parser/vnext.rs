@@ -280,6 +280,7 @@ impl Parser<'_> {
 
     /// Lower `lhs?.field` to `match lhs { case some(__opt_N) => some(__opt_N.field), case none => none }`.
     /// When `lhs` is already a `?.` chain returning `option<T>`, flattens into one `option` layer.
+    /// A field that is itself an option is not wrapped again ([`Expr::in_optional_chain`]).
     pub(super) fn build_optional_member(&mut self, lhs: Expr, field: String, span: Span) -> Expr {
         fn chain_into(p: &mut Parser<'_>, expr: Expr, field: String, span: Span) -> Expr {
             match expr {
@@ -320,6 +321,22 @@ impl Parser<'_> {
             }
         }
         chain_into(self, lhs, field, span)
+    }
+
+    /// `x?.map(…)`: `?.` reads a field, so a call after it is refused at the name.
+    pub(super) fn refuse_optional_call(&self, field: &str, span: Span) -> R<()> {
+        let next = self.peek().span;
+        if self.at_punct("(") && (next.line, next.col) == (span.line, span.end_col) {
+            return Err(SyntaxError {
+                id: "syntax-refused-idiom",
+                message: format!(
+                    "`?.` reads a field, and `{field}(…)` is a call{}",
+                    crate::idioms::optional_call_fix(field)
+                ),
+                span,
+            });
+        }
+        Ok(())
     }
 
     /// Lower `.find(pred)`, `.some(pred)`, `.every(pred)`, `.isSome()`, `.isNone()`,
