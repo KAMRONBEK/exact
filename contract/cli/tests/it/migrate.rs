@@ -55,6 +55,21 @@ component Clock:
     let warnings = contract::CompileSession::new().migration_task_warnings(&path, []);
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(warnings[0].contains("`task refresh`"), "{warnings:?}");
+
+    // The converted `shape` takes a line more than the authored one.
+    let before = format!("shape Note\n  id: string\n{source}");
+    let after = contract::migrate_source(&before).unwrap();
+    let line = 1 + before
+        .lines()
+        .position(|l| l == "  task refresh mount:")
+        .unwrap();
+    let edit = (path.clone(), before, after);
+    let warnings = contract::CompileSession::new().migration_task_warnings(&path, [edit]);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].starts_with(&format!("app.contract:{line}:3: ")),
+        "{warnings:?}"
+    );
 }
 
 #[test]
@@ -658,4 +673,89 @@ fn migration_limits_inset_diagnostics_and_keeps_the_original_file() {
         contract::MAX_DIAGNOSTICS
     );
     assert_eq!(std::fs::read_to_string(path).unwrap(), source);
+}
+
+#[test]
+fn migration_places_a_refusal_on_its_own_occurrence_of_repeated_or_rewritten_text() {
+    // `@` surrounds the reported text, which also stands elsewhere in the converted file.
+    // Turning a call into a method moves its name and leaves its parentheses in place.
+    for body in [
+        r##"
+    column width=`${wide}`
+      column --pad="4px"
+        column width=@`${wide}`@
+      column width=`${wide}`
+"##,
+        r##"
+    text "a" color=(on and wide == "1px" ? "red" : wide)
+    column --pad="4px"
+      text `${on and off}` color=(on and off ? "red" : @wide@)
+"##,
+        r##"
+    text "a" color=(wide + "b")
+    column --pad="4px"
+      text "a" color=@(@wide +
+        "b")
+"##,
+        r##"
+    text "a" color=length(trim(wide))
+    column --pad="4px"
+      text "é" opacity=length@(trim(wide))@
+"##,
+        r##"
+    button press=go -exact-press-color=wide
+      text wide
+    column --pad="4px"
+      button press=go -exact-press-color=@wide@ padding=4
+        text wide
+"##,
+    ] {
+        let marked = format!(
+            "shape Note\n  id: string\n\ncomponent App\n  state wide = \"1px\"\n  view{body}"
+        );
+        let source = marked.replace('@', "");
+        let parts: Vec<_> = marked.split('@').collect();
+        let line = parts[0].matches('\n').count() + 1;
+        let col = parts[0].len() - parts[0].rfind('\n').unwrap();
+        let errors = contract::migrate_source(&source).unwrap_err();
+        let [error] = errors.as_slice() else {
+            panic!("{errors:?}");
+        };
+        assert_eq!(error.id, "migrate-scoped-property");
+        assert!(
+            error.message.starts_with("make the computed style"),
+            "{error:?}"
+        );
+        let span = error.span;
+        assert_eq!(
+            [span.line, span.col, span.end_col],
+            [line, col, col + parts[1].len()].map(|n| n as u32),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn migration_writes_an_inlined_control_character_as_an_escape_contract_reads() {
+    let source = "component App:\n  view:\n    column --pad=\"a\\u{8}b\":\n      text \"a\" font-family=\"var(--pad)\"\n";
+    assert_eq!(
+        contract::migrate_source(source).unwrap(),
+        "component App:\n  view:\n    column:\n      text \"a\" font-family=\"a\\u{8}b\"\n"
+    );
+}
+
+#[test]
+fn migration_gives_no_source_position_to_an_error_in_the_converted_text() {
+    let source = "component App:\n  view:\n    column(--pad=\"4px\", gap=2):\n      text(\"a\", padding=\"var(--pad)\")\n";
+    let errors = contract::migrate_source(source).unwrap_err();
+    let [error] = errors.as_slice() else {
+        panic!("{errors:?}");
+    };
+    assert_eq!(error.span, contract_syntax::Span::default());
+    assert!(
+        error
+            .message
+            .starts_with("At line 3, column 12 after the syntax conversion, "),
+        "{error:?}"
+    );
 }

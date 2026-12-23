@@ -229,6 +229,14 @@ fn compiler_diagnostic(id: Id, err: &contract::CompileError) -> Diagnostic {
     }
 }
 
+/// A finding for an error in `text`, with its range there.
+pub(super) fn located(file: &str, text: &str, err: &contract::CompileError) -> Diagnostic {
+    let mut diag = compiler_diagnostic(ids::CHECK_FINDING, err);
+    diag.range = contract::edits::span_byte_range(text, err.span)
+        .map(|(start, end)| Range::in_text(file, text, start, end));
+    diag
+}
+
 pub(super) fn check_source(
     request: &Request,
     target: &str,

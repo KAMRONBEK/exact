@@ -1,4 +1,5 @@
 //! Exact 2 source migration (LLP 1209.008 D4).
+use super::super::check::located;
 use super::*;
 
 pub fn migrate(request: &Request) -> Outcome {
@@ -8,9 +9,9 @@ pub fn migrate(request: &Request) -> Outcome {
     let refuse = |reason| Outcome::refused(vec![Diagnostic::new(ids::CHECK_FINDING, reason)]);
     let mut checklist = Vec::new();
     if write {
-        checklist = match rewrite(request) {
+        checklist = match rewrite(request, refuse) {
             Ok(lines) => lines,
-            Err(message) => return refuse(message),
+            Err(refused) => return refused,
         };
     } else if !inventory {
         checklist.extend(include_str!("migration.txt").lines().map(String::from));
@@ -38,24 +39,24 @@ pub fn migrate(request: &Request) -> Outcome {
     )
 }
 
-fn rewrite(request: &Request) -> Result<Vec<String>, String> {
-    let usage = "Run `exact migrate <file.contract> --write` on one source file.";
-    let file = request.target.as_deref().ok_or(usage)?;
+fn rewrite(request: &Request, refuse: impl Fn(String) -> Outcome) -> Result<Vec<String>, Outcome> {
+    let usage = || refuse("Run `exact migrate <file.contract> --write` on one source file.".into());
+    let file = request.target.as_deref().ok_or_else(usage)?;
     if !file.ends_with(".contract") || request.flag("stability-inventory") {
-        return Err(usage.into());
+        return Err(usage());
     }
     let path = request.cwd.join(file);
-    let before = std::fs::read_to_string(&path).map_err(|e| format!("{file}: {e}"))?;
+    let io = |e| refuse(format!("{file}: {e}"));
+    let before = std::fs::read_to_string(&path).map_err(io)?;
     let mut session = contract::CompileSession::new();
-    let render = |error| format!("{file}:{error}");
-    let after = session
-        .migrate_path_source(&path, &before)
-        .map_err(|es| es.into_iter().map(render).collect::<Vec<_>>().join("\n"))?;
+    let after = session.migrate_path_source(&path, &before).map_err(|es| {
+        let findings = es.into_iter().map(|e| located(file, &before, &e.into()));
+        Outcome::refused(findings.collect())
+    })?;
     let action = if before == after {
         "unchanged"
     } else {
-        super::super::fmt::write_atomic_source(&path, after.as_bytes())
-            .map_err(|e| format!("{file}: {e}"))?;
+        super::super::fmt::write_atomic_source(&path, after.as_bytes()).map_err(io)?;
         "migrated"
     };
     let mut checklist = vec![format!("{file}: {action}")];

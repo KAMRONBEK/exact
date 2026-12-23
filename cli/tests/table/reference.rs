@@ -204,6 +204,36 @@ fn migrate_reports_nested_files_and_only_rewrites_the_selected_source() {
 }
 
 #[test]
+fn migrate_reports_a_finding_with_a_source_range_for_each_refusal() {
+    let source = r#"shape Note
+  id: string
+component App
+  view
+    text "été" --top="var(--exact-safe-area-inset-top)" --left="var(--exact-safe-area-inset-left)"
+"#;
+    let (out, scratch) = super::run(
+        "exact migrate app.contract --write",
+        &[("app.contract", source.as_bytes())],
+    );
+    assert_ne!(out.exit_code, 0);
+    let found: Vec<_> = out
+        .findings
+        .iter()
+        .map(|finding| {
+            let range = finding.range.as_ref().unwrap();
+            assert_eq!((range.file.as_str(), range.line), ("app.contract", 5));
+            assert!(finding.message.starts_with("[migrate-scoped-property] "));
+            (&source[range.start..range.end], range.column)
+        })
+        .collect();
+    assert_eq!(found, [("--top", 16), ("--left", 57)]);
+    assert_eq!(
+        std::fs::read_to_string(scratch.0.join("app.contract")).unwrap(),
+        source
+    );
+}
+
+#[test]
 fn migration_distinguishes_beta_support_from_syntax_edits() {
     let music = b"shape Clock\n  bpm: number\ncomponent App\n  resource beat = exactTransport() as shape Clock\n  view\n    text beat.bpm\n";
     let (out, dir) = super::run(

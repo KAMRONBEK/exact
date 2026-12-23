@@ -1209,7 +1209,7 @@ fn needed(c: &Component, file: &File) -> Vec<String> {
 }
 
 /// `s` as a Contract string literal.
-fn literal(s: &str) -> String {
+pub(crate) fn literal(s: &str) -> String {
     let mut out = String::from('"');
     for c in s.chars() {
         match c {

@@ -4,6 +4,7 @@
 use crate::{Span, SyntaxError};
 
 mod press;
+pub use press::property as press_property;
 
 pub(crate) struct Edit {
     start: Span,
@@ -25,6 +26,15 @@ impl Edit {
 /// literal list projections and press paints moved into an active part. Other syntax errors refuse the migration
 /// without changing the source.
 pub fn migrate(src: &str) -> Result<String, Vec<SyntaxError>> {
+    migrate_checked(src, |_| Ok(()))
+}
+
+/// Migrate, but first let `check` refuse the repaired source. Its text still has the authored
+/// press rows and layout, so each error it returns is placed on the authored spelling in `src`.
+pub fn migrate_checked(
+    src: &str,
+    check: impl FnOnce(&str) -> Result<(), Vec<SyntaxError>>,
+) -> Result<String, Vec<SyntaxError>> {
     let (mut parsed, mut edits) = crate::parser::parsed_with_edits(src, 0);
     let needs_slate = parsed
         .as_ref()
@@ -59,13 +69,27 @@ pub fn migrate(src: &str) -> Result<String, Vec<SyntaxError>> {
     };
     // A press conflict names its declaration before canonical formatting moves it.
     let file = crate::parse(&corrected).map_err(|e| authored(vec![e]))?;
-    let after = press::rewrite(&corrected, &file).map_err(authored)?;
+    let after = press::rewrite(&corrected, &file)
+        .and_then(|after| check(&corrected).map(|()| after))
+        .map_err(authored)?;
     if needs_slate {
         return crate::fmt::format(&crate::parser::shorten_optional_types(after))
-            .map_err(|e| vec![e]);
+            .map_err(|e| vec![converted(e)]);
     }
-    crate::parse(&after).map_err(|e| vec![e])?;
+    crate::parse(&after).map_err(|e| vec![converted(e)])?;
     Ok(after)
+}
+
+/// An error in converted text. The author has no file with that text, so the message names the
+/// place and the span claims none in the source.
+pub fn converted(mut error: SyntaxError) -> SyntaxError {
+    let Span { line, col, .. } = error.span;
+    error.message = format!(
+        "At line {line}, column {col} after the syntax conversion, {}",
+        error.message
+    );
+    error.span = Span::default();
+    error
 }
 
 pub(crate) fn apply_edits(src: &str, edits: Vec<Edit>) -> String {

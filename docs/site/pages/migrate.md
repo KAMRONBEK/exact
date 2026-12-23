@@ -82,6 +82,8 @@ type Note = {
 }
 ```
 
+If part of the file needs a manual edit, the command leaves the file unchanged and reports the line and column to edit. Make the edit and run the command again.
+
 Then check the app for each platform you ship. A check without a host can pass even when every target refuses the app. For example, check the iOS build with this command.
 
 ```sh
