@@ -548,14 +548,23 @@ impl crate::File {
             .get(&(component.to_string(), prop.to_string()))
     }
 
-    /// What a use that omits `prop` is given: its default, each file `data`
-    /// it reads spelled `name@`. No author can write that, so no binding where
-    /// the use stands hides the `data`.
+    /// Copy the default with free `data` reads spelled `name@`, a name no
+    /// caller can bind. A callback still binds its own parameters.
     pub fn filled_default(&self, component: &str, prop: &str) -> Option<Expr> {
         let default = self.prop_default(component, prop)?;
-        let data = self.data_decls().iter().map(|d| {
-            let kept = Expr::Ident(format!("{}@", d.name), d.span);
-            (d.name.clone(), kept)
+        if self.data_decls().is_empty() {
+            return Some(default.clone());
+        }
+        // Only build replacements for names in this expression. A literal
+        // default needs none even in a file with many data declarations.
+        let data = default.walk().filter_map(|expr| {
+            let Expr::Ident(name, span) = expr else {
+                return None;
+            };
+            self.data_decls()
+                .iter()
+                .any(|d| d.name == *name)
+                .then(|| (name.clone(), Expr::Ident(format!("{name}@"), *span)))
         });
         Some(crate::inline::subst_values(default, &data.collect()))
     }

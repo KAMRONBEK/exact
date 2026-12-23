@@ -3,11 +3,11 @@
 use std::borrow::Cow;
 
 use crate::{checks, enums, infer, Scope, Shapes, Sink, Ty, TypeError, Types};
-use contract_syntax::{data_name, Component, Expr, File};
+use contract_syntax::{data_name, Component, Expr, File, Span};
 
 /// Check every default where it is written, whether or not a use reads it. A
 /// refused one becomes `?`, so the uses it fills do not repeat the refusal.
-pub(crate) fn check(file: &mut Cow<'_, File>, types: &Types, sink: &mut Sink) {
+pub(crate) fn check(file: &mut Cow<'_, File>, types: &mut Types, sink: &mut Sink) {
     if file.vnext().is_none_or(|vn| vn.prop_defaults.is_empty()) {
         return;
     }
@@ -22,6 +22,12 @@ pub(crate) fn check(file: &mut Cow<'_, File>, types: &Types, sink: &mut Sink) {
                 sink.push(e);
                 let unknown = Expr::Ident("?".into(), default.span());
                 refused.push(((c.name.clone(), p.name.clone()), unknown));
+                continue;
+            }
+            for expr in default.walk() {
+                if let Expr::Call(_, _, span) = expr {
+                    types.shapes.default_calls.insert(*span);
+                }
             }
         }
     }
@@ -91,6 +97,19 @@ fn declares(c: &Component, name: &str) -> bool {
     c.props.iter().chain(&c.injects).any(|p| p.name == name)
         || c.states.iter().chain(&c.derives).any(|b| b.name == name)
         || c.resources.iter().any(|r| r.name == name)
+}
+
+impl Scope {
+    /// A call copied from a default cannot name a component action or prop.
+    pub(crate) fn call_binding(
+        &self,
+        name: &str,
+        span: Span,
+        shapes: &Shapes,
+    ) -> Option<(crate::Ref, &Ty)> {
+        self.lookup(name)
+            .filter(|_| !shapes.default_calls.contains(&span))
+    }
 }
 
 impl Shapes {

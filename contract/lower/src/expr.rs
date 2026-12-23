@@ -577,7 +577,7 @@ fn compile_call(
     if name == "path" && !l.fns.contains_key(name) {
         return l.compile_path(asm, args, span, scope, locals);
     }
-    if !l.fns.contains_key(name) && contract_types::strings::is_text_call(name, scope) {
+    if contract_types::strings::is_text_call(name, span, scope, &l.types.shapes) {
         return l.text_call(asm, args, span, scope, locals);
     }
     if let Some(ty) = l.origin_status(asm, name, args, scope) {

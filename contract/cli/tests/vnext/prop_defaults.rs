@@ -101,6 +101,23 @@ fn a_default_has_its_props_type() {
     assert_eq!(compile(&passed).unwrap_err().id, "type-prop");
 }
 
+#[test]
+fn repeated_reads_report_a_bad_default_once() {
+    let src = APP
+        .replace("PROP", "sub: number where 1..5 = missing")
+        .replace("text a", "text `${sub + 1} ${sub}`");
+    let file = contract_syntax::parse(&src).unwrap();
+    let errors = contract_types::check_all(&file, false, contract_lower::tags::style, None)
+        .err()
+        .unwrap();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let e = &errors[0];
+    assert_eq!(
+        (e.id, e.span.line, e.span.col),
+        ("type-unknown-name", 14, 30)
+    );
+}
+
 /// Every use of `Row` stands where `title` also names something else: the
 /// root's state, a loop's item, or the prop of a component holding the use.
 const SHADOWED: &str = "data title: string = \"file\"
@@ -141,34 +158,42 @@ fn a_default_reads_the_files_data_wherever_its_use_stands() {
 }
 
 #[test]
-fn a_scenario_fills_a_default_with_the_files_data() {
+fn a_scenario_fills_defaults_outside_the_components_scope() {
     let src = "data title: string = \"file\"
 component App
   view
     Row()
-component Row(name: string = title)
+component Row(name: string = title, n: number = max(2, 1))
   state title = \"own\"
+  action max
+    title = \"changed\"
   view
-    text `${name} ${title}`
+    button `${name} ${title}` press=max
 assert Row():
   expect name == \"file\"
+  expect n == 2
 ";
     compile(src).unwrap();
 }
 
 const FILE_LEVEL: &str = "enum Size = \"sm\" | \"lg\"
 data names: string[] = [\"ann\", \"bo\"]
+data x: string = \"!\"
 fn twice(n: number) -> number = n * 2
 type Item = { id: string }
 component App
+  state hits = 0
+  action max
+    hits = hits + 1
   view
     column
+      button `${hits}` press=max
       Row(id=\"r\")
       Row(id=\"s\", n=1)
 component Row
   props
     id: string
-    n: number = twice(3)
+    n: number = twice(max(3, 1))
     who: string = names.map(x => x + \"!\").join(\",\")
     size: Size = \"lg\"
     note: string? = none
@@ -186,4 +211,35 @@ fn a_default_reads_file_level_names() {
     assert_eq!(text_of(&r, "s"), "1 ann!,bo! lg - 01 z");
     let shared = compile_at_tier(FILE_LEVEL, ComponentTier::Frames).unwrap();
     assert_eq!(shared.component_defs.len(), 1);
+}
+
+#[test]
+fn a_default_can_translate_beside_an_action_named_t() {
+    let src = APP
+        .replace("hit", "t")
+        .replace("PROP", "sub: string = t(\"label\")")
+        .replace("text a", "text sub");
+    let file = contract_syntax::parse(&src).unwrap();
+    let en = [("label".into(), "Hello".into())].into();
+    let strings = contract::Strings {
+        base: "en".into(),
+        tables: [("en".into(), en)].into(),
+    };
+    let checked = contract_types::check_all(
+        &file,
+        false,
+        contract_lower::tags::style,
+        Some(strings.into()),
+    )
+    .unwrap();
+    let plan = contract_lower::lower(&checked, &Default::default(), None).unwrap();
+    let r = Runner::boot(
+        plan,
+        EmptySource,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    assert_eq!(text_of(&r, "x"), "Hello");
 }
