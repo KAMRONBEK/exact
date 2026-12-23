@@ -199,10 +199,11 @@ pub(super) fn print(
     let mut result = map(&Value::Number(*last))?;
     for &n in rest.iter().rev() {
         let css = map(&Value::Number(n))?;
+        let literal = js_number(n);
         let condition = if n == 0. {
-            format!("Object.is({slot},{n})")
+            format!("Object.is({slot},{literal})")
         } else {
-            format!("{slot}==={}", js_number(n))
+            format!("{slot}==={literal}")
         };
         result = format!("({condition}?{css}:{result})");
     }
