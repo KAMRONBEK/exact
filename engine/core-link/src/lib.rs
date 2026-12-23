@@ -7,8 +7,8 @@ use exact_core::layout_seam::Constraints;
 use exact_core_plan::{
     binding_closed_values, grid_column_count, grid_guard_in_scope, grid_template_id,
     grid_templates, native_tables::NativeTables, paint, parse_scalar_open, style_operand,
-    theme_fixed_literal, Admission, AdmissionHost, AdmissionSite, Declaration, Direction, GridLink,
-    Links, Session, StyleColumn, StyleUnit, StyleValue, COMPONENTS, HIDDEN_TEXT, ROUTES, THEME,
+    Admission, AdmissionHost, AdmissionSite, Declaration, Direction, GridLink, Links, Session,
+    StyleColumn, StyleUnit, StyleValue, COMPONENTS, HIDDEN_TEXT, ROUTES, THEME,
 };
 use exact_plan::{Plan, Value};
 use std::{collections::BTreeSet, fmt::Write};

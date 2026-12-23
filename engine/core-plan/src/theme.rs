@@ -81,19 +81,25 @@ pub(crate) fn fixed_style<'p>(p: &'p Plan, row: &ThemeRow, allow_scale: bool) ->
         .then_some(value)
 }
 
-/// A fixed colour, length, number or box shadow.
-pub fn fixed_literal<'p>(p: &'p Plan, name: &str) -> Option<&'p str> {
+pub(crate) fn token<'p>(p: &'p Plan, name: &str, contextual: bool) -> Option<(u8, &'p str)> {
     let row = entry(p, name)?;
-    if row.kind == 0 {
-        fixed_colour(p, row)
+    let text = if contextual {
+        p.str(row.value)
+    } else if row.kind == 0 {
+        fixed_colour(p, row)?
     } else {
-        fixed_style(p, row, true)
-    }
+        fixed_style(p, row, true)?
+    };
+    Some((row.kind, text))
 }
 
-/// Whether style row `id` takes a number token as a number. Font weight also reads the text,
-/// and line height has its own reader ([`line_height`]). A length row would read a number as
-/// pixels, so it keeps the text and refuses it.
+/// A fixed colour, length, number or box shadow.
+pub fn fixed_literal<'p>(p: &'p Plan, name: &str) -> Option<&'p str> {
+    token(p, name, false).map(|(_, text)| text)
+}
+
+// Font weight accepts text and line height has its own reader. A length row
+// would read a bare number as pixels, so it must still receive the text.
 pub(crate) fn takes_number(id: u16) -> bool {
     use StyleId::{FlexGrow, Opacity, PressOpacity, PressOpacityTo, PressScale};
     [FlexGrow, Opacity, PressOpacity, PressOpacityTo, PressScale]
@@ -101,25 +107,25 @@ pub(crate) fn takes_number(id: u16) -> bool {
         .any(|&row| row as u16 == id)
 }
 
-/// A token's text as the literal written in its place: a number token is a number on a row
-/// that takes one.
-pub(crate) fn literal<'p>(p: &Plan, number: bool, name: &str, text: &'p str) -> Literal<'p> {
-    (number && entry(p, name).is_some_and(|row| row.kind == 2))
-        .then(|| exact_num::parse_f64(text.trim()).ok())
-        .flatten()
-        .map_or(Literal::Str(text), Literal::Number)
+pub(crate) fn literal((kind, text): (u8, &str), number: bool) -> Literal<'_> {
+    if kind == 2 && number {
+        if let Ok(n) = exact_num::parse_f64(text.trim()) {
+            return Literal::Number(n);
+        }
+    }
+    Literal::Str(text)
 }
 
-pub(crate) fn literal_value(p: &Plan, number: bool, name: &str, text: &str) -> Value {
-    match literal(p, number, name, text) {
+fn value(token: (u8, &str), number: bool) -> Value {
+    match literal(token, number) {
         Literal::Number(n) => Value::Number(n),
-        _ => Value::str(text),
+        _ => Value::str(token.1),
     }
 }
 
-/// [`fixed_literal`] as style row `id` reads it.
+/// The fixed token as style row `id` reads it.
 pub fn fixed_value(p: &Plan, id: StyleId, name: &str) -> Option<Value> {
-    fixed_literal(p, name).map(|text| literal_value(p, takes_number(id as u16), name, text))
+    token(p, name, false).map(|t| value(t, takes_number(id as u16)))
 }
 
 // A number token supplies a factor, while a string such as "1.5" is invalid CSS here.
@@ -134,33 +140,23 @@ pub(crate) fn line_height(p: &Plan, value: &Value) -> Option<Value> {
 /// Resolve a mounted field using the product's fixed tokens or the contextual theme.
 pub fn themed<const FULL: bool>(p: &Plan, field: Field, v: Value) -> Value {
     let Some(name) = v.as_str() else { return v };
-    let resolved = match field {
+    let number = match field {
         // Field sizing takes a keyword. Line height matches the authored spelling
         // before its reader can distinguish a number token from numeric text.
-        Field::Style(StylePropId::FIELD_SIZING | StylePropId::LINE_HEIGHT, _) => None,
-        Field::Style(..) | Field::HostStyle(..) if FULL => any_token(p, name),
-        Field::Style(StylePropId::COLOR, _) => colour(p, name),
-        Field::Style(StylePropId::FONT_FAMILY, _) => {
+        Field::Style(StylePropId::FIELD_SIZING | StylePropId::LINE_HEIGHT, _) => return v,
+        Field::Style(StylePropId::COLOR, _) if !FULL => {
+            return colour(p, name).map(Value::str).unwrap_or(v);
+        }
+        Field::Style(StylePropId::FONT_FAMILY, _) if !FULL => {
             return family(p, name)
                 .map(|idx| Value::Number(f64::from(idx)))
                 .unwrap_or(v);
         }
-        Field::Style(..) | Field::HostStyle(..) => fixed_literal(p, name),
-        _ => None,
+        Field::HostStyle(id) => takes_number(id),
+        Field::Style(row, _) => matches!(row, StylePropId::OPACITY | StylePropId::FLEX_GROW),
+        _ => return v,
     };
-    match resolved {
-        Some(text) => {
-            let number = match field {
-                Field::HostStyle(id) => takes_number(id),
-                Field::Style(row, _) => {
-                    matches!(row, StylePropId::OPACITY | StylePropId::FLEX_GROW)
-                }
-                _ => false,
-            };
-            literal_value(p, number, name, text)
-        }
-        None => v,
-    }
+    token(p, name, FULL).map(|t| value(t, number)).unwrap_or(v)
 }
 
 pub fn rows<const FULL: bool>(p: &Plan, rows: &mut [exact_core::keyed::tree::Node<Value>]) {

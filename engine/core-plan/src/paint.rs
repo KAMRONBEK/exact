@@ -1045,7 +1045,7 @@ fn may_read_body(p: &Plan, b: BindingsRow) -> bool {
 }
 
 fn parse_literal_op(rows: &PaintRows, p: &Plan, b: &BindingsRow, v: &Value) -> Option<Op> {
-    // The parser reads a number token by its name: here its text would be a string.
+    // Keep a number token’s name so the parser can distinguish it from numeric text.
     let token = v
         .as_str()
         .and_then(|s| crate::theme::entry(p, s))

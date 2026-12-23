@@ -82,11 +82,11 @@ impl Keys {
                         Ok(at) => words[at].1 = i,
                         Err(at) => words.insert(at, (raw, i)),
                     }
-                    let Some(resolved) = crate::theme::fixed_literal(p, raw) else {
+                    let Some(token @ (_, resolved)) = crate::theme::token(p, raw, false) else {
                         continue;
                     };
                     if let Literal::Number(n) =
-                        crate::theme::literal(p, crate::theme::takes_number(b.id), raw, resolved)
+                        crate::theme::literal(token, crate::theme::takes_number(b.id))
                     {
                         let numbers = &self.numbers[num_start..];
                         if let Err(at) = numbers.binary_search_by_key(&n.to_bits(), |e| e.0) {

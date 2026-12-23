@@ -27,7 +27,7 @@ fn check(mut engine: impl Engine) {
 // Only a native engine publishes opacity and press feedback.
 #[cfg(exact_native)]
 fn check_effects(engine: &mut impl Engine, scene: &Snapshot, on: bool) {
-    use exact_scene::{Effect, PressFeedback};
+    use exact_scene::{motion::press_flag, Effect, PressFeedback};
     let (dim, faint) = (0.6, 0.25);
     let choice = if on { dim } else { faint };
     let mixed = if on { dim } else { 0.5 };
@@ -44,7 +44,13 @@ fn check_effects(engine: &mut impl Engine, scene: &Snapshot, on: bool) {
         let (effect, _) = scene.row::<Effect>(find(engine, id)).unwrap();
         assert_eq!(effect.opacity, expected, "{id}");
     }
+    let (relative, _) = scene.row::<PressFeedback>(find(engine, "flip")).unwrap();
+    assert_eq!(
+        (relative.flags, relative.opacity),
+        (press_flag::HAS_OPACITY, faint)
+    );
     let (press, _) = scene.row::<PressFeedback>(find(engine, "press")).unwrap();
+    assert_ne!(press.flags & press_flag::OPACITY_ABSOLUTE, 0);
     assert_eq!((press.opacity, press.scale), (dim, 0.9));
 }
 

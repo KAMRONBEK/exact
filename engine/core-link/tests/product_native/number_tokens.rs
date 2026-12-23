@@ -8,15 +8,13 @@ use exact_plan::{Plan, Value};
 
 const NUMBER: u8 = 2;
 
-fn compile(name: &str, source: &str, theme: &str) -> Plan {
-    let name = format!("exact-number-{name}-{}", std::process::id());
-    let dir = std::env::temp_dir().join(name);
-    std::fs::create_dir_all(&dir).unwrap();
-    let design = format!("forma sample\n\ntheme\n{theme}");
-    std::fs::write(dir.join("app.forma"), design).unwrap();
-    let plan = contract::compile_path_source(&dir.join("app.contract"), source).unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
-    plan
+fn compile(source: &str, theme: &str) -> Plan {
+    let mut compiler = contract::CompileSession::new();
+    let path = std::path::Path::new("tests/product_native/app.contract");
+    let design = format!("forma sample\n\n{theme}");
+    compiler.set_design_overlay(Some((path.with_extension("forma"), design.into())));
+    compiler.set_contract_overlay(path, source);
+    compiler.compile_path(path).unwrap()
 }
 
 /// Give a compiled plan's only token a value the compiler refuses on its row.
@@ -43,34 +41,35 @@ fn native_hosts_admit_a_number_token_only_where_the_row_takes_a_number() {
 "#
         )
     };
-    for host in [UIKit, AppKit, AndroidCanvas, Gtk] {
-        let missing = |plan: &Plan| links.admit_on(host, plan, |_, _| {}).unwrap().missing;
-        for (at, style) in [
-            r#"opacity="sample.token""#,
-            r#"flex-grow="sample.token""#,
-            r#"opacity=(raised ? "sample.token" : 1)"#,
-            r#"flex-grow=(raised ? "sample.token" : 1)"#,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let name = format!("admit-{at}");
-            let plan = compile(&name, &source(style), "  sample.token = 0.6\n");
-            let gaps = missing(&plan);
+    let hosts = [UIKit, AppKit, AndroidCanvas, Gtk];
+    let missing = |host, plan: &Plan| links.admit_on(host, plan, |_, _| {}).unwrap().missing;
+    for style in [
+        r#"opacity="sample.token""#,
+        r#"flex-grow="sample.token""#,
+        r#"opacity=(raised ? "sample.token" : 1)"#,
+        r#"flex-grow=(raised ? "sample.token" : 1)"#,
+    ] {
+        let plan = compile(&source(style), "theme\n  sample.token = 0.6\n");
+        let length = retype(&plan, "12px", 1, &[]);
+        let varied = retype(&plan, "0.6", NUMBER, &["0.6", "0.9"]);
+        for host in hosts {
+            let gaps = missing(host, &plan);
             assert!(gaps.is_empty(), "{style}: {gaps:?}");
             // A computed flex factor is read when it mounts, so admission takes any text.
             if !style.starts_with("flex-grow=(") {
-                let length = missing(&retype(&plan, "12px", 1, &[]));
-                assert!(!length.is_empty(), "{style}");
+                assert!(!missing(host, &length).is_empty(), "{style}");
             }
-            let varied = missing(&retype(&plan, "0.6", NUMBER, &["0.6", "0.9"]));
-            assert_eq!(varied.get("theme.contextual"), Some(&1), "{style}");
+            let gaps = missing(host, &varied);
+            assert_eq!(gaps.get("theme.contextual"), Some(&1), "{style}");
         }
-        // A bare number on a length row would be read as pixels.
-        let padding = source(r#"padding-left="sample.token""#);
-        let plan = compile("padding", &padding, "  sample.token = 12px\n");
-        assert!(missing(&plan).is_empty());
-        let gaps = missing(&retype(&plan, "16", NUMBER, &[]));
+    }
+    // A bare number on a length row would be read as pixels.
+    let padding = source(r#"padding-left="sample.token""#);
+    let plan = compile(&padding, "theme\n  sample.token = 12px\n");
+    let number = retype(&plan, "16", NUMBER, &[]);
+    for host in hosts {
+        assert!(missing(host, &plan).is_empty());
+        let gaps = missing(host, &number);
         assert_eq!(gaps.get("value.style.padding_left"), Some(&1), "{gaps:?}");
     }
 }
@@ -78,7 +77,7 @@ fn native_hosts_admit_a_number_token_only_where_the_row_takes_a_number() {
 #[test]
 fn number_tokens_resolve_on_the_rows_the_kernel_gives_them() {
     let source = "component App:\n  view:\n    view opacity=\"sample.token\"\n";
-    let plan = compile("rows", source, "  sample.token = 0.6\n");
+    let plan = compile(source, "theme\n  sample.token = 0.6\n");
     let mut rows = 0;
     for id in StyleId::ALL {
         let value = theme_fixed_value(&plan, id, "sample.token").unwrap();
@@ -97,11 +96,22 @@ fn number_tokens_resolve_on_the_rows_the_kernel_gives_them() {
 }
 
 #[test]
-fn a_fixed_flex_factor_needs_no_generated_parser() {
+fn fixed_tokens_add_no_redundant_parser_arms() {
     let source = "component App:\n  view:\n    view flex-grow=\"sample.token\"\n";
-    let plan = compile("grow", source, "  sample.token = 3\n");
+    let plan = compile(source, "theme\n  sample.token = 3\n");
     let links = exact_core_link::emit(&plan).unwrap();
     assert!(!links.contains("sample.token"), "{links}");
+
+    let source = r#"component App:
+  view:
+    column:
+      view opacity="fade.dim"
+      view opacity=0.6
+"#;
+    let plan = compile(source, "theme\n  fade.dim = 0.6\n");
+    let links = exact_core_link::emit(&plan).unwrap();
+    let guard = format!("n.to_bits() == {}", 0.6_f64.to_bits());
+    assert_eq!(links.matches(&guard).count(), 1, "{links}");
 }
 
 #[test]
@@ -124,9 +134,8 @@ fn sessions_draw_number_tokens_as_their_literals() {
         )
     };
     let tokens = compile(
-        "draw",
         &source("\"fade.dim\"", "\"share.wide\""),
-        "  fade.dim = 0.6\n  share.wide = 3\n",
+        "theme\n  fade.dim = 0.6\n  share.wide = 3\n",
     );
     let literals = contract::compile(&source("0.6", "3")).unwrap();
 
@@ -162,4 +171,36 @@ fn sessions_draw_number_tokens_as_their_literals() {
     for development in [false, true] {
         assert_eq!(read(&tokens, development), expected, "{development}");
     }
+}
+
+#[test]
+fn development_draws_the_default_number_in_a_pinned_mode() {
+    let plan = compile(
+        r#"component App:
+  view:
+    row width=200 -exact-mode="tone=dim":
+      view height=5 opacity="fade.level" flex-grow="share.wide"
+      view height=5 flex-grow=1
+"#,
+        "axes
+  tone = plain | dim
+
+theme
+  fade.level = 0.6
+    when tone=dim: 0.2
+  share.wide = 3
+    when tone=dim: 1
+",
+    );
+    assert!(plan.theme.iter().all(|row| row.slices.len == 2));
+    let links = exact_core_link::development(&plan, StyleColumn::Ios, false);
+    let column = exact_kernel_style::style::relative::column_index(StyleColumn::Ios);
+    let inputs = SessionInputs::with_column(3, column).unwrap();
+    let bounds = Constraints::new(200 * 64, 640 * 64);
+    let session = exact_core_plan::boot_selected(&plan, inputs, bounds, "/", 0., links).unwrap();
+    let row = session.reader().node_at(1).unwrap();
+    let [_, _, width, height] = row.frame();
+    assert_eq!(width, 150.);
+    let paint = session.style_reader().paint(1, &row, [width, height]);
+    assert_eq!(paint.and_then(|p| p.opacity), Some(0.6));
 }

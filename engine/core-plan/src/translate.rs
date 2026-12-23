@@ -175,19 +175,16 @@ fn binding_in<const SELECT: u32>(
                     let named = theme.and_then(|t| {
                         if id == StylePropId::FIELD_SIZING {
                             None
-                        } else if t.contextual || id == StylePropId::COLOR {
-                            (t.colour)(plan, raw)
+                        } else if t.contextual {
+                            crate::theme::token(plan, raw, true)
+                        } else if id == StylePropId::COLOR {
+                            (t.colour)(plan, raw).map(|text| (0, text))
                         } else {
-                            crate::theme::fixed_scalar(plan, raw).map(|(_, text)| text)
+                            crate::theme::fixed_scalar(plan, raw)
                         }
                     });
-                    named.map_or(styles::Literal::Str(raw), |text| {
-                        crate::theme::literal(
-                            plan,
-                            crate::theme::takes_number(binding.id),
-                            raw,
-                            text,
-                        )
+                    named.map_or(styles::Literal::Str(raw), |token| {
+                        crate::theme::literal(token, crate::theme::takes_number(binding.id))
                     })
                 }
             };
@@ -500,20 +497,10 @@ fn resolve_theme_literal(
     theme: Option<crate::ThemeLink>,
     value: exact_plan::Value,
 ) -> exact_plan::Value {
-    let resolved = theme.zip(value.as_str()).and_then(|(theme, name)| {
-        let text = if theme.contextual {
-            (theme.colour)(plan, name)
-        } else {
-            crate::theme::fixed_literal(plan, name)
-        }?;
-        Some(crate::theme::literal_value(
-            plan,
-            crate::theme::takes_number(binding.id),
-            name,
-            text,
-        ))
-    });
-    resolved.unwrap_or(value)
+    match theme {
+        Some(t) => (t.themed)(plan, Field::HostStyle(binding.id), value),
+        None => value,
+    }
 }
 
 /// Parents precede children, with siblings in declared order on the validated plan.

@@ -1011,20 +1011,25 @@ pub(super) fn guards(
         s => {
             let raw = s.as_str()?;
             // Display consumes the keyword itself. A token's colour is never a display value.
-            let resolved = super::theme_fixed_literal(p, raw).filter(|_| id != StyleId::Display);
+            let resolved =
+                exact_core_plan::theme_fixed_value(p, id, raw).filter(|_| id != StyleId::Display);
             // Both layout and paint pass the base name to the column reader.
             // Share its arm with direct uses instead of emitting one per alias.
-            let raw = resolved
-                .filter(|name| exact_kernel_style::style::scale::is_base(name))
-                .unwrap_or(raw);
-            alias = resolved.filter(|&s| s != raw).map(|resolved| {
-                let guard = match exact_core_plan::theme_fixed_value(p, id, raw) {
-                    Some(Value::Number(n)) => number(n),
-                    _ => format!("v.as_str() == Some({resolved:?})"),
-                };
-                (true, guard)
-            });
-            format!("v.as_str() == Some({raw:?})")
+            let mut word = raw;
+            alias = match &resolved {
+                // A number always selects the same declaration as its literal.
+                // Give both the same key in the set of generated arms.
+                Some(Value::Number(n)) => Some((false, number(*n))),
+                Some(value) => {
+                    let text = value.as_str()?;
+                    if exact_kernel_style::style::scale::is_base(text) {
+                        word = text;
+                    }
+                    (text != word).then(|| (true, format!("v.as_str() == Some({text:?})")))
+                }
+                None => None,
+            };
+            format!("v.as_str() == Some({word:?})")
         }
     };
     Some(std::iter::once((false, guard)).chain(alias))
