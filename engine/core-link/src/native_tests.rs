@@ -162,17 +162,24 @@ fn android_links_the_reader_for_open_vector_paint_and_colour_scheme() {
         contract::compile(&src).unwrap()
     };
     let closed_fill = r##"fill=(on ? "#dc2626" : "#16a34a")"##;
+    let closed_stroke = r##"stroke=(on ? "#dc2626" : "#16a34a")"##;
     let closed_scheme = r#"(on ? "light" : "dark")"#;
     for (scheme, paint, open) in [
         (r#""dark""#, "fill=tint", Some(true)),
         (r#""dark""#, "stroke=tint", Some(true)),
         ("mode", closed_fill, Some(false)),
         (closed_scheme, closed_fill, None),
+        (closed_scheme, closed_stroke, None),
     ] {
         let plan = app(scheme, paint);
         for target in android_targets() {
             let (links, _) =
                 emit_for(&plan, false, false, false, Some(target), false, false).unwrap();
+            assert_eq!(
+                links.contains("dynamic_bound_with"),
+                open.is_some(),
+                "{scheme} {paint}"
+            );
             for srgb in [false, true] {
                 let reader = format!("parse_scalar_open_with::<{srgb}>");
                 let linked = open == Some(srgb);
@@ -190,7 +197,14 @@ fn android_links_the_reader_for_open_vector_paint_and_colour_scheme() {
     ] {
         let plan = app(r#""dark""#, paint);
         let binding = plan.bindings.iter().find(|b| b.is_style(id)).unwrap();
-        for colour in ["blue", "#abc", "rgb(255 0 0 / 50%)", "none", "currentcolor"] {
+        for colour in [
+            "blue",
+            "#abc",
+            "rgb(255 0 0 / 50%)",
+            "light-dark(blue, #16a34a)",
+            "none",
+            "currentcolor",
+        ] {
             let value = exact_plan::Value::str(colour);
             let expected = crate::parse_style(&plan, &binding, &value);
             assert!(expected.is_some(), "{paint}: {colour}");
