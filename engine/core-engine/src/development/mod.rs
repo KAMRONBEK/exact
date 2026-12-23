@@ -653,7 +653,15 @@ where
         let caret = text.encode_utf16().count();
         let value = Value::str(&text);
         use exact_core_plan::input_record;
-        let record = input_record(&value, false, [caret; 2], "none", input_type, Some(data));
+        let record = input_record(
+            &value,
+            false,
+            [caret; 2],
+            "none",
+            input_type,
+            Some(data),
+            false,
+        );
         self.deliver_action_args(id, kind, &[value, record], writes)
     }
 

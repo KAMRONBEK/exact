@@ -360,6 +360,10 @@ pub struct GridContainerStyle {
     pub auto_tracks: [Vec<GridTrackSize>; 2],
     pub auto_repeat: [Option<GridAutoRepeat>; 2],
     pub justify_items: GridAlignment,
+    /// A `-webkit-` text alignment also places normally aligned blocks.
+    /// Store its `Left`, `Center` or `Right` edge in `TextStyle::text_align`.
+    /// Other values place blocks at inline-start.
+    pub legacy_text_align: bool,
     pub align_items: GridAlignment,
     pub flow_tolerance: GridFlowTolerance,
     /// Both axes share parent tracks. The parent places the projected
