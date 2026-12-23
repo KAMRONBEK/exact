@@ -58,6 +58,25 @@ fn change_bytes(points: u16, calc: FormulaExpr, y: FormulaExpr, from: f64, to: f
 }
 
 #[test]
+fn validation_allocates_only_the_calc_values() {
+    let calcs = [CalcDef {
+        name: "constant".into(),
+        expr: num(1.0),
+    }];
+    let series = [curve(120, FormulaExpr::Calc(0))];
+    let (result, _, bytes, _) =
+        measure(|| WidgetCellGraph::validate_defs(&[], &[], &calcs, &series));
+    result.unwrap();
+    assert!(bytes <= size_of::<ScalarValue>(), "allocated {bytes} bytes");
+}
+
+#[test]
+fn a_change_skips_an_unrelated_text_calc() {
+    let label = FormulaExpr::Format(Box::new(FormulaExpr::Cell(1)), NumFmt::Usd);
+    assert_eq!(change_bytes(8, label, FormulaExpr::Cell(1), 0.0, 1.0), 0);
+}
+
+#[test]
 fn a_change_costs_nothing_for_a_series_it_does_not_reach() {
     let thousands = FormulaExpr::Math(
         MathFn::Floor,
@@ -218,13 +237,14 @@ fn changes_leave_what_a_full_evaluation_would_and_undo_exactly() {
             }
             let mut full = evaluated_in_full(&defs, &values);
             let turn = if let [(i, value)] = &writes[..] {
-                match graph.stage_cell(*i as u16, value.clone()) {
-                    Ok(None) => {
-                        assert_eq!(graph.last_turn_ops, 0);
-                        continue;
-                    }
-                    turn => turn.map(Option::unwrap),
+                let unchanged = graph.cell_values()[*i] == *value;
+                let turn = graph.stage_cell(*i as u16, value.clone());
+                if unchanged {
+                    assert!(matches!(turn, Ok(None)));
+                    assert_eq!(graph.last_turn_ops, 0);
+                    continue;
                 }
+                turn.map(Option::unwrap)
             } else {
                 let ops: Vec<AssignOp> = writes
                     .iter()
@@ -258,7 +278,8 @@ fn changes_leave_what_a_full_evaluation_would_and_undo_exactly() {
                     assert_eq!(state(&graph), before);
                     match full {
                         WireError::OpLimitExceeded => out_of_ops += 1,
-                        _ => too_long += 1,
+                        WireError::BudgetExceeded => too_long += 1,
+                        other => panic!("unexpected refusal {other:?}"),
                     }
                 }
                 (turn, full) => panic!("{turn:?} but {full:?} in full"),

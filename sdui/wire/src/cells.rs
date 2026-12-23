@@ -690,19 +690,21 @@ fn evaluate_graph(
     calcs: &[CalcDef],
     series: &[SeriesDef],
     budget: &mut usize,
-    keep_series: bool,
+    keep_results: bool,
 ) -> Result<Evaluated, WireError> {
     let mut calc_values = Vec::with_capacity(calcs.len());
-    let mut calc_ops = Vec::with_capacity(calcs.len());
+    let mut calc_ops = Vec::with_capacity(if keep_results { calcs.len() } else { 0 });
     for calc in calcs {
         let (value, ops) = evaluate_calc(calc, values, &calc_values, tables, budget)?;
         calc_values.push(value);
-        calc_ops.push(ops);
+        if keep_results {
+            calc_ops.push(ops);
+        }
     }
-    let mut series_values = Vec::with_capacity(if keep_series { series.len() } else { 0 });
+    let mut series_values = Vec::with_capacity(if keep_results { series.len() } else { 0 });
     for s in series {
-        let value = evaluate_series(s, values, &calc_values, tables, budget, keep_series)?;
-        if keep_series {
+        let value = evaluate_series(s, values, &calc_values, tables, budget, keep_results)?;
+        if keep_results {
             series_values.push(value);
         }
     }
