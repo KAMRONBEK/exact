@@ -496,6 +496,10 @@ impl Session {
                     scope_reparent,
                     &mut self.sent_scopes,
                 );
+                #[cfg(exact_caret_color)]
+                for id in inv.caret {
+                    add_mask(id, MASK_META_STR);
+                }
                 for &id in &inv.scheme {
                     add_mask(id, MASK_PAINT | MASK_TEXT_STYLE | MASK_META_STR);
                 }

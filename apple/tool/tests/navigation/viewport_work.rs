@@ -432,14 +432,6 @@ fn check_bars(device: &mut Simulator, app: &str, contract: &str) -> Result<()> {
 #[test]
 #[ignore = "checks the mounted Duo Lab scroll view and controller on a simulator"]
 fn duo_scroll_policies_follow_the_controller_guide() -> Result<()> {
-    let product = build::build_app(
-        Options {
-            simulator: true,
-            development: false,
-            reference: false,
-        },
-        "duo-lab",
-    )?;
     let route = "/safe-areas/scroll-policies";
     // Button, UIKit adjustment raw value, authored margin, automatic indicators.
     let samples = [
@@ -459,14 +451,7 @@ fn duo_scroll_policies_follow_the_controller_guide() -> Result<()> {
         .iter()
         .map(|(label, ..)| json!({"press": label}))
         .collect();
-    let mut device = Simulator::named(&format!(
-        "fs-ios-duo-safe-area-parity-{}",
-        std::process::id()
-    ))?;
-    let record = super::walk(&mut device, &product, route, &steps, "");
-    device.delete()?;
-    let record = record?;
-    let states = record["walk"].as_array().unwrap();
+    let states = duo_presentations("safe-area-parity", route, &steps)?;
     assert_eq!(states.len(), samples.len());
     for (state, (button, mode, extra, automatic)) in states.iter().zip(samples) {
         assert_eq!(state["url"], route);
@@ -546,14 +531,6 @@ fn duo_scroll_rejects_missing_or_repeated_clearance() {
 #[test]
 #[ignore = "checks a selected UIKit list under a large title and the iOS 27 navigation item policy"]
 fn moving_edge_applies_bar_settings_and_moves_the_first_row_once() -> Result<()> {
-    let product = build::build_app(
-        Options {
-            simulator: true,
-            development: false,
-            reference: false,
-        },
-        "duo-lab",
-    )?;
     let route = "/safe-areas/moving-edge";
     let steps = [
         json!({"press":"Minimize the bar on scroll"}),
@@ -565,11 +542,7 @@ fn moving_edge_applies_bar_settings_and_moves_the_first_row_once() -> Result<()>
         json!({"scroll":"50"}),
         json!({"scroll":"100"}),
     ];
-    let mut device = Simulator::named(&format!("fs-ios-moving-edge-{}", std::process::id()))?;
-    let record = super::walk(&mut device, &product, route, &steps, "");
-    device.delete()?;
-    let record = record?;
-    let states = record["walk"].as_array().unwrap();
+    let states = duo_presentations("moving-edge", route, &steps)?;
     assert_eq!(states.len(), steps.len() + 1);
     // UIKit raw values for never/onScrollDown and enabled/disabled.
     let runtime = exact_apple_tool::simulator::pin().runtime;

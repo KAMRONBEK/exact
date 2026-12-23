@@ -1801,8 +1801,10 @@ component NotFoundPage:
       h1("Missing")
 ```
 
-- Refuses impure expressions, invalid segments (`""`, `".."`, `"a/b"`), NFD case-folded duplicates,
-  collisions with literal routes or redirects, and values exceeding 4,096 per route / 16,384 per app.
+- The app can list up to 32,768 pages across all static `pages=` expressions.
+  One route can use the entire limit. Literal routes do not count.
+- Refuses impure expressions, invalid segments (`""`, `".."`, `"a/b"`), NFD case-folded duplicates
+  and collisions with literal routes or redirects.
 - Recorded builds with `--previous` enforce URL continuity (`web.url-continuity`): add a `redirect`
   before removing a previously published slug.
 

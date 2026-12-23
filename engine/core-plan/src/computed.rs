@@ -699,7 +699,7 @@ fn parse_scalar(
                         F::Tint if current => PaintOp::tint(Tint::Current),
                         F::Tint => PaintOp::tint(Tint::Pair(pair(raw)?)),
                         F::CaretColor if auto => PaintOp::caret_color(None),
-                        F::CaretColor => PaintOp::caret_color(Some(pair(raw)?)),
+                        F::CaretColor => PaintOp::caret_color(Some(rgb()?)),
                         F::Fill => PaintOp::fill(vector()?),
                         F::Stroke => PaintOp::stroke(vector()?),
                         _ => unreachable!(),

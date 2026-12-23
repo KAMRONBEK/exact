@@ -147,6 +147,8 @@ pub struct CoreLayoutDriver {
     /// Recheck these boxes even without a solver receipt. A new leaf can move
     /// its first line and a change of controller can move the local origin.
     releafed: Vec<SlotId>,
+    /// The list of roots a flush lays out, empty between flushes.
+    root_specs: Vec<(NodeKey, ConstraintSpace, Solver)>,
     undo: UndoLog,
     text_edit: Option<TextEdit>,
     meta_saved: NodeMarks,
@@ -277,6 +279,7 @@ impl CoreLayoutDriver {
         }
         if self.roots.capacity() > 64 && self.roots.len() * 4 <= self.roots.capacity() {
             self.roots.shrink_to(self.roots.len().max(16));
+            self.root_specs = Vec::new();
         }
         self.observations_before = None;
         self.styled_before = None;
@@ -449,6 +452,7 @@ impl CoreLayoutDriver {
             txn_active: false,
             rollback_count: None,
             releafed: Vec::new(),
+            root_specs: Vec::new(),
             undo: UndoLog::default(),
             text_edit: None,
             meta_saved: NodeMarks::default(),

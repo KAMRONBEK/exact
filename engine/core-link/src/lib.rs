@@ -1164,7 +1164,9 @@ fn style_entries(
                 if id == StyleId::TextColor
                     || matches!(
                         field,
-                        Some(F::Background | F::PressBackgroundColor | F::Border(_))
+                        Some(
+                            F::Background | F::PressBackgroundColor | F::CaretColor | F::Border(_)
+                        )
                     )
                     || host == AdmissionHost::AndroidCanvas
                         && matches!(field, Some(F::Fill | F::Stroke))

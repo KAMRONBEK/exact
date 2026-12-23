@@ -162,16 +162,19 @@ fn macos_check_uses_appkit_for_pointer_handlers_and_text_fields() {
     let files: Files = &[("app.contract", app)];
     let (mac, _) = run("exact check macos", files);
     assert_eq!(mac.verdict, Verdict::Pass, "{:?}", mac.findings);
-    for cmd in ["exact check android", "exact check ios"] {
-        let (other, _) = run(cmd, files);
-        for (key, line) in [("handlers.event.pointerdown", 6), ("style.caret_color", 7)] {
-            assert_eq!(
-                finding_sites(&other, key),
-                [("app.contract", line)],
-                "{cmd}"
-            );
-        }
+    let (ios, _) = run("exact check ios", files);
+    let (android, _) = run("exact check android", files);
+    for other in [&ios, &android] {
+        assert_eq!(
+            finding_sites(other, "handlers.event.pointerdown"),
+            [("app.contract", 6)]
+        );
     }
+    assert_eq!(
+        finding_sites(&ios, "style.caret_color"),
+        [("app.contract", 7)]
+    );
+    assert!(finding(&android, "style.caret_color").is_none());
 }
 
 fn finding<'a>(out: &'a Envelope, key: &str) -> Option<&'a exact_diag::Diagnostic> {

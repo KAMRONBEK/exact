@@ -156,14 +156,17 @@ private fun checkClippedTextButton() {
     expect(82.5f, 27.5f, true)
 }
 
-internal fun SceneState.applyTextMetadata(tag: Int, traits: Int = 0, right: Float = 7f, id: Int = 1) {
+internal fun SceneState.applyTextMetadata(tag: Int, traits: Int = 0, right: Float = 7f, id: Int = 1, caret: Int? = null) {
     val buf = ByteBuffer.allocate(112).order(ByteOrder.LITTLE_ENDIAN)
     buf.putLong(revision + 1).putInt(1).put(0.toByte())
     buf.putInt(1).putInt(1).putInt(0).putInt(0)
     buf.putInt(1).putInt(id).put(MASK_META_STR.toByte())
     repeat(4) { buf.putInt(0) }
     buf.put(tag.toByte())
-    if (tag == 1 || tag == 3 || tag == 5 || tag == 6) buf.putInt(traits).putInt(0)
+    if (tag == 1 || tag == 3 || tag == 5 || tag == 6) {
+        buf.putInt(if (caret == null) traits else traits or (1 shl 20)).putInt(0)
+        if (caret != null) buf.putInt(caret)
+    }
     if (tag == 5 || tag == 6) buf.putFloat(4f).putFloat(20f)
     if (tag == 3 || tag == 4 || tag == 6) buf.putFloat(3f).putFloat(right).putFloat(5f).putFloat(19f)
     repeat(4) { buf.putInt(0) }
@@ -658,10 +661,12 @@ internal fun testFieldReveal() = with(NestedField()) {
     inner.contentHeight = 585f
     inner.height = 280f
     check(reveal() && inner.scrollY == inner.maxScrollY)
-    scene.applyTextMetadata(6, id = field.id)
+    scene.applyTextMetadata(6, id = field.id, caret = 0)
     val padded = checkNotNull(field.fieldHints)
+    check(padded.caretColor == 0 && padded.traits == 0)
     check(padded.scrollMarginBottom == 20f && padded.top == 3f && padded.left == 19f)
     scene.applyTextMetadata(1, id = field.id)
+    check(checkNotNull(field.fieldHints).caretColor == null)
     inner.scrollY = 0f
     check(reveal() && inner.scrollY == 300f)
 

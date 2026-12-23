@@ -4,6 +4,9 @@
 #![cfg(all(exact_native, exact_typography, exact_canvas_images))]
 
 #[cfg(exact_dynamic_colours)]
+mod wire;
+
+#[cfg(exact_dynamic_colours)]
 use exact_android::{FixedMeasure, Session};
 use exact_core_engine::{CoreEngine, HostInputs};
 use exact_core_plan::StyleColumn;
@@ -144,15 +147,7 @@ fn decode_images_from_delta(buf: &[u8]) -> Vec<DecodedImage> {
             let _test_id = read_str(&mut off);
             image_url = read_str(&mut off);
             let _placeholder = read_str(&mut off);
-            let has_hints = read_u8(&mut off);
-            off += match has_hints {
-                0 => 0,
-                1 | 2 => 8,
-                3 | 7 => 24,
-                4 | 5 => 16,
-                6 => 32,
-                _ => panic!("unexpected field_hints tag {has_hints}"),
-            };
+            off += wire::field_hints_len(&buf[off..]);
         }
         if kind == Kind::Image as u8 {
             images.push(DecodedImage {

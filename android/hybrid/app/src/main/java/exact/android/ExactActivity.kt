@@ -52,6 +52,7 @@ class ExactActivity : PageActivity() {
     }
 
     private val owner = OwnerGate("ExactOwner")
+    private val restOwner = Runnable { owner.rest() }
     private val deadlineWake = DeadlineWake(owner, { sessionHandle }, { nowMs() }) { drainOwner() }
     private val fieldResults = FieldResults { activityDestroyed }
     private var ownerSettleWaiters: ArrayList<OwnerSettleWaiter>? = null
@@ -705,6 +706,13 @@ class ExactActivity : PageActivity() {
         writer.println("ExactSession: scrollWakes=$scrollWakeCount revision=${scene.revision}")
     }
 
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        owner.wake()
+        presentations.removeCallbacks(restOwner)
+        presentations.postDelayed(restOwner, AWAKE_MS)
+    }
+
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         return worldHost.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
     }
@@ -1313,6 +1321,7 @@ class ExactActivity : PageActivity() {
 
     override fun onDestroy() {
         splashExit.finish()
+        presentations.removeCallbacks(restOwner)
         if (DATE_PICKERS) scene.dismissPicker()
         scene.layoutMotion.clear()
         deadlineWake.onDestroy()

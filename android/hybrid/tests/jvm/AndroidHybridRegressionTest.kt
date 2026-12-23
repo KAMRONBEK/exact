@@ -120,6 +120,7 @@ object AndroidHybridRegressionTest {
         testNativeViewAndVideoGeometryProjectionParity()
         testDialogSheetDetentsAndGrabber()
         testGrowingFieldSizing()
+        testCaretColour()
         Wave3AccessibilityTest.runAll()
         println("AndroidHybridRegressionTest passed")
     }

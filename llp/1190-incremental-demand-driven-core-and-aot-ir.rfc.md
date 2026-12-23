@@ -115,7 +115,7 @@ The hourly acceptance commands are `cargo test -p exact-core`, `cargo test -p ex
 
 When a conditional returns fixed colours, the product generator includes every reachable colour even if only one branch calls a helper. A jump over an inlined helper skips that helper’s local cleanup. The plan reader strips only cleanup shared by both branches. A branch that returns a runtime value keeps the set open (`a_paint_choice_can_call_a_helper_in_just_its_last_arm`).
 
-An open border, background, pressed background or text colour links the sRGB parser (`only_open_colours_link_the_srgb_parser`). It shares the literal reader’s hex, named, RGB, HSL and HWB rules and reads both colours of a `light-dark()` pair. A malformed colour refuses the whole turn, including any text change from the same press (`live_border_and_label_commit_together_on_press`).
+An open border, background, pressed background, text or caret colour links the sRGB parser (`only_open_colours_link_the_srgb_parser`). It shares the literal reader’s hex, named, RGB, HSL and HWB rules and reads both colours of a `light-dark()` pair. A malformed colour refuses the whole turn, including any text change from the same press (`live_border_and_label_commit_together_on_press`).
 
 For wide-gamut backgrounds, pressed backgrounds and borders, the product generator clips each literal to 8-bit sRGB at build time. It preserves alpha and clips each half of `light-dark()` separately. `wide_gamut_paint_bakes_both_appearances_on_apple_hosts` checks both appearances, the pressed colour and all four border sides in the UIKit and AppKit links.
 
@@ -897,7 +897,7 @@ A stale, cancelled, spent, wrong-class, out-of-order, post-closure or reservatio
 
 A generated product with a computed `z-index` selects the paint reader even when the index is its only open binding. The reader accepts a signed 32-bit integer or `auto`. Zero establishes a stacking context where `auto` would let a descendant escape. A keyed row can supply its own index on insertion. `open_z_index_links_on_its_own_and_matches_literal_paint` checks AppKit selection and agreement with the literal parser at both limits, and rejects fractional and out-of-range values.
 
-AppKit admits `caret-color` as paint. Its linked operations distinguish an explicit `auto` from a colour pair. Publish the choice at the declaring node in `ColourScope` so a change on an ancestor can reach an active editor without restyling every descendant.
+AppKit and Android admit `caret-color` as paint. Their linked operations distinguish an explicit `auto` from a colour pair. Publish the choice at the declaring node in `ColourScope` so a change on an ancestor can reach an active editor without restyling every descendant.
 
 Generate `TableDesc { tag, key_size, row_size, row_align }` from the owning schema, including `scene/tables/scene.json` under LLP 1185.000 D1. Typed accessors validate descriptors at the boundary. One implementation over aligned byte slices performs table lookup, insert, erase, copy and delta encoding. Session-owned instances share the implementation of keyed open addressing. Fixed-width slot addressing covers tables that require no hash. A single descriptor store replaces repeated collection, serializer and formatting instantiations across row shapes.
 

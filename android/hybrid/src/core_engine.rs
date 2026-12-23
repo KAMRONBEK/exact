@@ -104,7 +104,7 @@ pub(crate) fn boot_with_plan(
 #[cfg(not(exact_core_product))]
 fn check_presenters(plan: &Plan) -> Result<(), String> {
     use exact_core_link as link;
-    use exact_core_plan::{needs_date_picker, open_url_required, presentation};
+    use exact_core_plan::{needs_date_picker, open_url_required, presentation, vocab::StyleId};
     let native = cfg!(exact_native);
     let reason = if !cfg!(exact_android_open_url) && open_url_required(plan) {
         "Android openURL requires --cfg exact_android_open_url"
@@ -134,6 +134,11 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android external links require --cfg exact_native --cfg exact_hrefs"
     } else if !(native && cfg!(exact_field_sizing)) && link::plan_uses_growing_textarea(plan) {
         "Android field-sizing=\"content\" requires --cfg exact_native --cfg exact_field_sizing"
+    } else if cfg!(debug_assertions)
+        && !(native && cfg!(all(exact_scene_admission, exact_caret_color)))
+        && link::binds_style(plan, &[StyleId::CaretColor])
+    {
+        "Android caret-color requires --cfg exact_native --cfg exact_scene_admission --cfg exact_caret_color"
     } else {
         check_colour_boot_admission(
             plan,

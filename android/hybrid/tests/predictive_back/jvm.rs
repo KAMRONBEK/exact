@@ -600,7 +600,7 @@ fn a_host_compiler_needs_permission_and_its_own_library() {
     fs::write(&external, []).unwrap();
     assert_eq!(
         find(true, Some(external.clone())),
-        Some((path.clone(), Vec::new(), external))
+        Some((path.clone(), vec!["-J-Xmx1G".into()], external))
     );
     let adjacent = path
         .parent()
@@ -610,7 +610,10 @@ fn a_host_compiler_needs_permission_and_its_own_library() {
         .join("lib/kotlin-stdlib.jar");
     fs::create_dir_all(adjacent.parent().unwrap()).unwrap();
     fs::write(&adjacent, []).unwrap();
-    assert_eq!(find(false, None), Some((path, Vec::new(), adjacent)));
+    assert_eq!(
+        find(false, None),
+        Some((path, vec!["-J-Xmx1G".into()], adjacent))
+    );
 }
 
 #[cfg(unix)]

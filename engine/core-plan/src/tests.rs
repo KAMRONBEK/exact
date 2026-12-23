@@ -711,7 +711,10 @@ component App:
                 Some(Lower::Style(StylePropId::SCROLL_SNAP_STOP))
             ));
         }
-        if !matches!(host, AdmissionHost::AppKit | AdmissionHost::Gtk) {
+        if !matches!(
+            host,
+            AdmissionHost::AppKit | AdmissionHost::Gtk | AdmissionHost::AndroidCanvas
+        ) {
             assert!(expected.remove("style.caret_color"));
         }
         if host != AdmissionHost::AppKit {

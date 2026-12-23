@@ -761,8 +761,18 @@ extension FrameObserver {
   }
 
   #if NAV_POP_ACCEPTANCE
+    private final class RetiredPop: UINavigationController {
+      var original: UINavigationController?
+      weak var destination: UIViewController?
+      override var topViewController: UIViewController? { destination }
+    }
+
+    private var retiredPop: RetiredPop {
+      acceptanceObject(RetiredPop.self) { RetiredPop() }
+    }
+
     private func deliverRetiredPop(_ h: SessionView) throws -> [String: Any] {
-      guard let retired = retiredNavigation, let snapshot = h.snapshot,
+      guard let retired = retiredPop.original, let snapshot = h.snapshot,
         h.navigation.count == 1, let live = h.navigation.values.first, live !== retired,
         let previous = live.viewControllers.dropLast().last, live.topViewController !== previous
       else {
@@ -781,6 +791,11 @@ extension FrameObserver {
         h.navigationController(retired, willShow: previous, animated: true)
       #endif
       h.navigationController(retired, didShow: previous, animated: true)
+      if retired.topViewController !== previous {
+        // Exercise the outlet check with a matching top without reparenting the live page.
+        retiredPop.destination = previous
+        h.navigationController(retiredPop, didShow: previous, animated: true)
+      }
       var sample: [String: Any] = [
         "turnsBefore": turnsBefore, "revisionBefore": revisionBefore,
         "milliseconds": (CACurrentMediaTime() - start) * 1000,
@@ -809,7 +824,7 @@ extension FrameObserver {
         else {
           throw NSError(domain: "retired pop needs one outlet with a previous entry", code: 1)
         }
-        retiredNavigation = nav
+        retiredPop.original = nav
       }
       if step["retired-pop"] != nil {
         walk[walk.count - 1]["retiredPop"] = try deliverRetiredPop(h)
@@ -1479,21 +1494,3 @@ extension FrameObserver {
     }
   #endif
 }
-
-#if NAV_POP_ACCEPTANCE
-  private final class RetiredNavigationBox {
-    var controller: UINavigationController?
-  }
-
-  extension FrameObserver {
-    var retiredNavigation: UINavigationController? {
-      get {
-        acceptanceObject(RetiredNavigationBox.self, create: RetiredNavigationBox.init).controller
-      }
-      set {
-        acceptanceObject(RetiredNavigationBox.self, create: RetiredNavigationBox.init).controller =
-          newValue
-      }
-    }
-  }
-#endif
