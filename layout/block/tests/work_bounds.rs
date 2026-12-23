@@ -888,7 +888,7 @@ fn block_content_alignment_visits_each_record_once() {
 }
 
 #[test]
-fn scroll_geometry_visits_two_rectangles_per_in_flow_box() {
+fn scroll_geometry_visits_only_the_contributing_rectangles() {
     for (display, solver) in [
         (Display::Block, Solver::Block),
         (Display::Flex, Solver::Flex),
@@ -947,9 +947,12 @@ fn scroll_geometry_visits_two_rectangles_per_in_flow_box() {
                     // Placement can contribute a visual and a margin rectangle in a single step.
                     assert!(reading.peak_visits <= 2 * SLICE || seeded);
                     println!("{display:?} scroll {n}, seed {seeded}, edit {edited}: {reading:?}");
-                    // One extra contribution for grid tracks or a pending block end.
-                    let bound =
-                        2 * n + positioned + u32::from(solver == Solver::Grid || pending_end);
+                    // Grid measures flow once for its tracks and reachable overflow per item.
+                    let bound = if solver == Solver::Grid {
+                        n + positioned + 1
+                    } else {
+                        2 * n + positioned + u32::from(pending_end)
+                    };
                     let seed = 2 * (n + positioned);
                     assert_eq!(reading.visits, bound + if seeded { seed } else { 0 });
                     assert_eq!(

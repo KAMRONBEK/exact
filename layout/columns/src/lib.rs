@@ -865,6 +865,7 @@ impl Columns {
                     height: self.size.height - b.top - b.bottom,
                 },
                 writing: style.writing,
+                scrolls: style.scrolls_to_low_edge(),
             };
             let solver = exact_layout_block::solver(child);
             match PositionedBox::new(e, solver, cb, self.space.env, ctx.tree) {
@@ -894,7 +895,7 @@ impl Columns {
         let reverse = style.writing.reversed_physical_axes();
         for (rect, offset) in std::mem::take(&mut self.scrolled) {
             let port = style.scrollport(self.size);
-            self.scroll.include_in_flow(rect, offset, port, reverse);
+            self.scroll.include_reachable(rect, offset, port, reverse);
         }
         let width = self.tracks.as_ref().unwrap().width;
         if width == ZERO && self.column != 0 {

@@ -152,8 +152,11 @@ pub struct ColdContext<'a> {
     pub general_held: bool,
     /// Answers so far that this run's cold solvers did not work out themselves.
     pub answers_taken: u32,
-    /// Whether `prev` may hold such an answer.
+    /// Whether `prev` may hold such an answer. An edit starts from an accepted layout, whose
+    /// boxes were proved to stand at their sizes.
     pub prev_holds_taken: bool,
+    /// Whether `prev` was made in this run, whose observations are not yet applied.
+    pub prev_of_this_run: bool,
 }
 
 impl<'a> ColdContext<'a> {
@@ -272,6 +275,15 @@ impl<'a> ColdContext<'a> {
         self.recording
     }
 
+    /// Asks a question whose answer no observation of this run rests on.
+    #[inline]
+    pub fn unrecorded<R>(&mut self, ask: impl FnOnce(&mut Self) -> R) -> R {
+        let recording = core::mem::replace(&mut self.recording, false);
+        let answer = ask(self);
+        self.recording = recording;
+        answer
+    }
+
     /// Snapshot current `(records, bookmarks)` lengths for rollback on cold decline.
     #[inline]
     pub fn obs_mark(&self) -> (usize, usize) {
@@ -330,14 +342,50 @@ impl<'a> ColdContext<'a> {
         }
     }
 
-    /// Previous accepted `run_serial` for `node` (nonzero if previously laid out under `TX`).
+    /// The serial of the run that made `node`'s `prev`, or `None` when no observation of
+    /// that run is applied, or a later run has replaced them: `prev` can be an older answer
+    /// that a parent found again.
     #[inline]
     pub fn prev_serial(&self, node: NodeKey) -> Option<u64> {
+        if self.prev_of_this_run {
+            return None;
+        }
+        // Every child records anew what a run asks that shares another serial.
+        let joins = self.work.joins.filter(|_| self.work.stack.is_empty());
         self.state
             .caches
             .observation(&node)
+            .filter(|o| o.accepted() == self.prev)
             .map(|o| o.run_serial)
-            .filter(|&s| s != 0)
+            .filter(|&s| s != 0 && (joins.is_none_or(|run| run == s)))
+    }
+
+    /// Whether the child's observation from the container's last run records all that `obs`
+    /// does. Both name the same layout, which the container may now read more of.
+    pub fn observed(&self, obs: &ColdObs) -> bool {
+        if !obs.ineligible && obs.intrinsic_sizes.is_none() && !obs.measure_unconstrained_block {
+            return true;
+        }
+        self.state.caches.observation(&obs.child).is_some_and(|o| {
+            // Another layout may have been asked with other sizes.
+            if o.several_layouts() {
+                return false;
+            }
+            let asked = |found: fn(&ObservedEntry, &ColdObs) -> bool| {
+                o.questions.iter().any(|q| found(q, obs))
+            };
+            o.missed != Missed::Nothing
+                || !obs.ineligible
+                    && (!obs.measure_unconstrained_block
+                        || asked(|q, _| matches!(q, ObservedEntry::Box(CacheKind::Measure, ..))))
+                    && (obs.intrinsic_sizes.is_none()
+                        || asked(|q, obs| match q {
+                            ObservedEntry::Intrinsic(_, a) => {
+                                obs.max_content_only || !a.input().max_content_only
+                            }
+                            ObservedEntry::Box(..) => false,
+                        }))
+        })
     }
 
     /// True iff this cold-inline pass has any cached node entries to probe.
@@ -510,19 +558,34 @@ impl<T: LayoutTree> Asking<'_, T> {
     }
 
     #[inline(never)]
-    pub(crate) fn drain_cold_observations(&mut self, work: &mut Work, kind: CacheKind) -> u64 {
+    pub(crate) fn drain_cold_observations(
+        &mut self,
+        work: &mut Work,
+        kind: CacheKind,
+        joins: Option<u64>,
+    ) -> u64 {
         let serial = work.cold_obs.last_serial;
         if serial == 0 {
-            return if kind == CacheKind::Layout {
+            return if let Some(run) = joins {
+                run
+            } else if kind == CacheKind::Layout {
                 self.state.pass_serial = self.state.pass_serial.wrapping_add(1).max(1);
                 self.state.pass_serial
             } else {
                 0
             };
         }
-        self.state.pass_serial = work.cold_obs.pass_serial;
         work.cold_obs.last_serial = 0;
         let mut records = core::mem::take(&mut work.cold_obs.records);
+        let shared = joins.map(|run| self.shared_runs(&records, serial, run));
+        let shared = |run| {
+            shared
+                .as_ref()?
+                .iter()
+                .find(|&&(r, _)| r == run)
+                .map(|r| r.1)
+        };
+        self.state.pass_serial = work.cold_obs.pass_serial;
         let mut drained_q = 0u32;
         #[cfg(debug_assertions)]
         let mut drained_leaf = 0u32;
@@ -548,7 +611,16 @@ impl<T: LayoutTree> Asking<'_, T> {
                     ep
                 }
             };
-            let caller = Some((rec.parent, rec.parent_solver, parent_epoch, rec.parent_run));
+            let joins = shared(rec.parent_run);
+            let caller = Some(&Caller {
+                node: rec.parent,
+                solver: rec.parent_solver,
+                epoch: parent_epoch,
+                run: joins.unwrap_or(rec.parent_run),
+                joined: joins.is_some(),
+                measuring: false,
+            });
+            let child_run = rec.child_run.map(|run| shared(run).unwrap_or(run));
             let space = (rec.intrinsic_sizes.is_some() || rec.measure_unconstrained_block)
                 .then(|| self.state.arena.space(rec.space));
             let intrinsic_input = rec.intrinsic_sizes.map(|sizes| {
@@ -610,7 +682,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                 rec.child_solver,
                 CacheInput::Box(CacheKind::Layout, rec.space, child_epoch),
                 FrameAnswer::Layout(rec.fragment),
-                rec.child_run,
+                child_run,
                 rec.ineligible,
             );
         }
@@ -627,14 +699,43 @@ impl<T: LayoutTree> Asking<'_, T> {
         }
         let mut bookmarks = core::mem::take(&mut work.cold_obs.bookmarks);
         for (bnode, bfrag, bserial) in bookmarks.drain(..) {
-            self.state
-                .bookmarks
-                .keep(&self.state.arena, bnode, bfrag, bserial);
+            self.state.bookmarks.keep(
+                &self.state.arena,
+                bnode,
+                bfrag,
+                shared(bserial).unwrap_or(bserial),
+            );
         }
         if bookmarks.capacity() <= 64 {
             work.cold_obs.bookmarks = bookmarks;
         }
-        serial
+        shared(serial).unwrap_or(serial)
+    }
+
+    /// The runs of a cold pass that go on with an earlier run of their box, each with the
+    /// serial it shares: the pass's own run `serial`, and those of the boxes below.
+    #[inline(never)]
+    fn shared_runs(&self, records: &[ColdObs], serial: u64, joins: u64) -> Vec<(u64, u64)> {
+        let mut shared = alloc::vec![(serial, joins)];
+        // A box's answer is recorded after what it asked.
+        for rec in records.iter().rev() {
+            let Some(run) = rec.child_run else { continue };
+            let Some(&(_, joins)) = shared.iter().find(|r| r.0 == rec.parent_run) else {
+                continue;
+            };
+            let caller = Caller {
+                node: rec.parent,
+                solver: rec.parent_solver,
+                epoch: self.tree.epoch(rec.parent),
+                run: joins,
+                joined: true,
+                measuring: false,
+            };
+            if let Some(joins) = self.state.joins(rec.child, &caller) {
+                shared.push((run, joins));
+            }
+        }
+        shared
     }
 
     #[inline]
@@ -732,7 +833,8 @@ impl<T: LayoutTree> Asking<'_, T> {
             general: whole.then_some(&general),
             general_held: false,
             answers_taken: 0,
-            prev_holds_taken: true,
+            prev_holds_taken: !(record_tx_cold && allow_cold),
+            prev_of_this_run: false,
         };
         let mut used_cold = false;
         let inline_res = frame.try_answer_inline(&q.kind, &ctx, budget).or_else(|| {
@@ -915,7 +1017,8 @@ impl<T: LayoutTree> Asking<'_, T> {
             general: None,
             general_held: false,
             answers_taken: 0,
-            prev_holds_taken: true,
+            prev_holds_taken: !record_tx_cold,
+            prev_of_this_run: false,
         };
         let res = top
             .solver
@@ -928,7 +1031,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                 w.recycle_frame(top.solver_id, top.solver);
                 self.finish_inline_answer(
                     w,
-                    top.caller,
+                    top.caller.as_ref(),
                     top.node,
                     top.solver_id,
                     top.input,
@@ -972,7 +1075,7 @@ impl<T: LayoutTree> Asking<'_, T> {
     pub(crate) fn finish_inline_answer(
         &mut self,
         work: &mut Work,
-        caller: Option<(NodeKey, Solver, Epoch, u64)>,
+        caller: Option<&Caller>,
         node: NodeKey,
         solver: Solver,
         input: CacheInput,
@@ -981,7 +1084,13 @@ impl<T: LayoutTree> Asking<'_, T> {
         if !self.state.bookmarks.is_empty() {
             self.state.bookmarks.remove(&self.state.arena, &node);
         }
-        if !self.state.txn.isolated.is_empty() {
+        let layout = matches!(input, CacheInput::Box(CacheKind::Layout, ..));
+        let joins = match caller {
+            Some(caller) if layout => self.state.joins(node, caller),
+            Some(_) => None,
+            None => work.joins,
+        };
+        if layout && joins.is_none() && !self.state.txn.isolated.is_empty() {
             self.state.txn.isolated.remove(&node);
         }
         match (answer, input) {
@@ -996,7 +1105,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                     !self.state.txn.active && !work.record_observations,
                 );
                 if work.record_observations {
-                    let serial = self.drain_cold_observations(work, kind);
+                    let serial = self.drain_cold_observations(work, kind, joins);
                     if work.stack.is_empty() {
                         self.state.last_root_run_serial = serial;
                     } else {

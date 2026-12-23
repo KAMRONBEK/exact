@@ -727,3 +727,83 @@ fn duo_more_reads_the_nearest_kind_as_containment_changes() {
         }
     }
 }
+
+#[test]
+fn duo_geometry_reads_the_content_root_and_stops_self_measurement() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/duo-lab/app.contract");
+    let plan = contract::compile_path(&path).unwrap();
+    let mut engine = grouped::uikit(&plan, host(sample_at(951., 669.).viewport()));
+    let mut scene = Snapshot::default();
+    engine.open("/combos").unwrap();
+    sync_snapshot(&mut engine, &mut scene);
+    let press = |e: &mut CoreEngine, s: &mut Snapshot, id: &str| {
+        let node = node_id(e, id);
+        assert_eq!(
+            e.post(exact_engine_api::Event::Press { node }),
+            Verdict::Queued
+        );
+        assert_eq!(e.run(), Verdict::Accepted);
+        sync_snapshot(e, s);
+    };
+    press(&mut engine, &mut scene, "open-geometry");
+    assert_eq!(engine.url(), "/safe-areas/geometry");
+    let page = mounted(&mut engine, &scene, "screen-sa-geometry");
+    let units = mounted(&mut engine, &scene, "sa-geometry-units");
+    // Keep the window fixed. Change only the page, then only its right edge.
+    for (width, right) in [
+        (951., 84.),
+        (300., 0.),
+        (584., 84.),
+        (584., 85.),
+        (951., 84.),
+    ] {
+        let sample = OwnerSample {
+            width,
+            height: 669.,
+            cover: 0,
+            safe_area: SafeAreaInsets {
+                top: 82.,
+                right,
+                bottom: 34.,
+                left: 0.,
+            },
+        };
+        assert_eq!(engine.update_owner(page, Some(sample)), Verdict::Accepted);
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(mounted(&mut engine, &scene, "sa-geometry-units"), units);
+        let (_, _, w, h) = node_frame(&mut engine, &scene, "sa-geometry-units");
+        assert_eq!(w, (width - right) / 2.);
+        assert!((h - 55.3).abs() < 1. / 64., "height {h}");
+        for id in ["sa-geometry-units-verdict", "sa-geometry-spaces-verdict"] {
+            assert_eq!(
+                node_text(&mut engine, &scene, id),
+                "as expected",
+                "{id} at {width} - {right}"
+            );
+        }
+        let wide = width - right >= 500.;
+        let (x, y, ..) = node_frame(&mut engine, &scene, "sa-geometry-chip-Folds");
+        let (u, v, ..) = node_frame(&mut engine, &scene, "sa-geometry-chip-Bands");
+        assert_eq!((u > x, v > y), (wide, !wide));
+        assert_eq!(engine.update_owner(page, Some(sample)), Verdict::Idle);
+        assert!(engine.take_revision().unwrap().is_none());
+    }
+    press(&mut engine, &mut scene, "sa-geometry-measure");
+    let value = node_text(&mut engine, &scene, "sa-geometry-window");
+    let (_, page_top, ..) = node_frame(&mut engine, &scene, "screen-sa-geometry");
+    let (_, port_top, ..) = node_frame(&mut engine, &scene, "sa-geometry-scroll");
+    assert!(
+        value.starts_with(&format!(
+            "Viewport at tap  16, {}\n",
+            page_top + port_top + 16.
+        )),
+        "{value}"
+    );
+    press(&mut engine, &mut scene, "sa-geometry-loop");
+    assert_eq!(node_frame(&mut engine, &scene, "sa-geometry-grower").2, 9.);
+    assert!(engine.take_revision().unwrap().is_none());
+    press(&mut engine, &mut scene, "sa-geometry-next");
+    assert_eq!(node_frame(&mut engine, &scene, "sa-geometry-grower").2, 17.);
+    assert!(engine.take_revision().unwrap().is_none());
+}

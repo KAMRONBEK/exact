@@ -201,6 +201,7 @@ internal class ExactDialogHost(
     fun hasDesiredOpenDialog(): Boolean = openOrder.any(::isDialogOpen)
 
     fun topFields(): ExactFieldHost? = presented[topmostPresentedId()]?.sheetFieldHost
+    fun topWindow(): Window? = presented[topmostPresentedId()]?.dialog?.window
     fun topCanvas(): ExactCanvasView? = presented[topmostPresentedId()]?.sheetCanvas
 
     // Finish the sheets after a reveal has replaced any scroll write in the same scene.

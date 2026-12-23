@@ -594,7 +594,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         } else {
             None
         };
-        let program = (link.lower)(p, lower, links.styles, columns, template)?;
+        let program = (link.lower)(p, lower, links.region_styles::<SELECT>(), columns, template)?;
         let (mut link, program) = if select_lists {
             crate::lists::cells::select(p, &links, link, program)
         } else {
@@ -630,7 +630,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         let positions =
             (keyed.is_some() || !regions.is_empty()) && used.contains_key("opcode.LoadIndex");
         let base = link.kept.map(|links| {
-            rows::Program::new(&state, links, program.as_ref(), positions, &publish_row)
+            rows::Program::new::<SELECT>(&state, links, program.as_ref(), positions, &publish_row)
         });
         let unwritten = LocalWrites::new();
         image.siblings = keyed.is_none().then(Box::default);
@@ -837,8 +837,13 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                         .downcast::<(Windows, list::forest::Landing)>()
                         .expect("pending windows");
                     let kept = region_links.kept.ok_or(CoreFault::InvalidPlan)?;
-                    let row_program =
-                        rows::Program::new(&state, kept, program.as_ref(), positions, &publish_row);
+                    let row_program = rows::Program::new::<SELECT>(
+                        &state,
+                        kept,
+                        program.as_ref(),
+                        positions,
+                        &publish_row,
+                    );
                     let (unchanged, unwritten) = (BTreeSet::new(), LocalWrites::new());
                     let mut sites = windows
                         .sites(row_program, &unchanged, &unwritten, None)
@@ -869,6 +874,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                         &mut live,
                         None,
                         &publish_row,
+                        crate::baked::row_literals::<SELECT>(),
                     )?;
                     program
                 }

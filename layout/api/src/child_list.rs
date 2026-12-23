@@ -753,6 +753,7 @@ impl ChildList {
     /// retaining edges only if the list did not already hold them.
     #[inline]
     pub(crate) fn take_into(&mut self, arena: &FragmentArena) {
+        self.written_in(arena);
         match &mut self.0 {
             Chunks::Empty { .. } => {}
             Chunks::Inline {

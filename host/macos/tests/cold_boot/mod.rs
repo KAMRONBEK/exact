@@ -108,6 +108,104 @@ fn appkit_cold_boot_launch_order_and_initial_appearance() {
 }
 
 #[test]
+fn appkit_draws_before_showing_and_starts_early_without_links_or_documents() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let contents = root.join("LaunchChecks.app/Contents");
+    let macos = contents.join("MacOS");
+    let resources = contents.join("Resources");
+    fs::create_dir_all(&macos).unwrap();
+    fs::create_dir_all(&resources).unwrap();
+    fs::write(resources.join("plan.bin"), b"plan").unwrap();
+    let host = workspace_root().join("host/macos/swift");
+    let app_source = fs::read_to_string(host.join("App.swift")).unwrap();
+    assert!(app_source.contains("app.run()"));
+    let app_copy = root.join("App.swift");
+    fs::write(
+        &app_copy,
+        app_source.replace(
+            "app.run()",
+            "MainActor.assumeIsolated { delegate.runLaunchChecks() }",
+        ),
+    )
+    .unwrap();
+    let harness = root.join("LaunchOrder.swift");
+    fs::write(
+        &harness,
+        format!(
+            "{}\n{}",
+            include_str!("LaunchOrder.swift"),
+            include_str!("../../swift/Launch.swift")
+        ),
+    )
+    .unwrap();
+    let executable = macos.join("LaunchChecks");
+    let compiled = Command::new("xcrun")
+        .args([
+            "--sdk",
+            "macosx",
+            "swiftc",
+            "-parse-as-library",
+            "-swift-version",
+            "5",
+        ])
+        .arg(&app_copy)
+        .arg(host.join("ActualSize.swift"))
+        .arg(host.join("Viewport.swift"))
+        .arg(host.join("WindowInsets.swift"))
+        .arg(host.join("SystemScheme.swift"))
+        .arg(host.join("Text.swift"))
+        .arg(&harness)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(
+        compiled.status.success(),
+        "compile LaunchChecks harness:\n{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    for (declares, args) in [
+        ("", &[][..]),
+        ("CFBundleURLTypes", &["--waits"]),
+        ("CFBundleDocumentTypes", &["--waits"]),
+    ] {
+        let types = if declares.is_empty() {
+            String::new()
+        } else {
+            format!("<key>{declares}</key><array/>")
+        };
+        fs::write(
+            contents.join("Info.plist"),
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>LSBackgroundOnly</key><true/>
+  <key>CFBundleIdentifier</key><string>org.example.launchchecks</string>
+  <key>CFBundleName</key><string>LaunchChecks</string>
+  <key>CFBundleExecutable</key><string>LaunchChecks</string>
+  {types}
+</dict></plist>"#
+            ),
+        )
+        .unwrap();
+        let out = Command::new(&executable)
+            .args(args)
+            .env("HOME", root)
+            .env("CFFIXED_USER_HOME", root)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "LaunchChecks {declares} failed:\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+#[test]
 #[ignore = "builds direct and worker AppKit bundles and verifies commit-0 dark/light parity"]
 fn appkit_commit0_appearance_parity_direct_and_worker() {
     for worker in [false, true] {

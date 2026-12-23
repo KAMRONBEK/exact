@@ -471,7 +471,9 @@ impl Item {
         } else {
             match space.available[0] {
                 Available::Definite(offer) => offer,
-                Available::MaxContent if intrinsic_main => U::MAX,
+                Available::MaxContent if intrinsic_main || self.widens_before_line(c, ctx.tree) => {
+                    U::MAX
+                }
                 _ => return None,
             }
         };
@@ -509,6 +511,16 @@ impl Item {
             }
         }
         self.metrics.size[0].unwrap_or_else(|| self.inline_preference(offer, sizes))
+    }
+    /// Whether a wrapping column that finds its max-content width lays this item out at
+    /// the item's own (CSS Flexbox 1 §9.9.2): its height reads its width through a maximum
+    /// or a percentage.
+    fn widens_before_line(&self, c: &Container, tree: &dyn LayoutTree) -> bool {
+        c.main == 1
+            && !self.single_line
+            && c.inner[0].is_none()
+            && self.metrics.size[0].is_none()
+            && (self.metrics.max[0].is_some() || tree.deps(self.node).reads_basis(0, false))
     }
     fn orthogonal_main_keyword(&self, s: &BoxStyle, c: &Container) -> bool {
         self.axis == 1
@@ -884,6 +896,14 @@ impl Item {
             && self.width_reads_height(tree)
     }
 
+    /// Whether the item's own height, once definite, can break a wrapping column in it that
+    /// resolves a percentage, which changes the width found before.
+    pub fn refits_to_percentages(&self, c: &Container, tree: &dyn LayoutTree) -> bool {
+        self.definite_main(c)
+            && tree.hints(self.node).intrinsic_depends_on_block != 0
+            && may_read_basis(tree, self.node, 1)
+    }
+
     /// The hypothetical cross size of a flex item (Flexbox §9.4).
     pub fn cross_fit(
         &self,
@@ -910,7 +930,14 @@ impl Item {
         } else if leaf_fits_bounds(style, 0) {
             return None;
         } else if style.aspect_ratio.is_none()
-            && (self.needs_inline_fit || !self.stretch && style.size[0] == LengthValue::Auto)
+            && (self.needs_inline_fit
+                || style.size[0].is_intrinsic_keyword()
+                || style.size[0] == LengthValue::Auto
+                    // The widest item sizes its line before that line stretches it.
+                    && (!self.stretch
+                        || !self.single_line
+                            && self.definite_main(c)
+                            && self.width_reads_height(tree)))
         {
             let offer = match self.cross_offer(c) {
                 Some(room) => Available::Definite(room),
@@ -928,11 +955,8 @@ impl Item {
         } else {
             return None;
         };
-        // The hypothetical width reads the distributed height even when
-        // the flex basis does not make descendant percentages definite.
-        if let Some((_, definite)) = &mut space.fixed[1] {
-            *definite = Definite(true);
-        }
+        // Percentages do not resolve against its own height, which the flex basis replaced.
+        space.ignore_own_size[1] |= space.fixed[1].is_some_and(|(_, definite)| !definite.0);
         // Keep the unconstrained fit for placement. The line can relax a
         // maximum that constrained this first measurement.
         space.ignore_own_bounds[0] |= self.stretch_bound;

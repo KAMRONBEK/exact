@@ -2,12 +2,13 @@
 //! and constant-derive folding.
 use crate::control_emission::{optional, pick};
 use crate::projection::nodes::LiveRows;
+use crate::resource::js_value;
 use crate::{
     active, census::Census, chunk_api, native_route::SplitOutcome, plan::Plan, regions, resource,
     routes, tab_keys,
 };
 use exact_core_engine::DevStyleSnapshot;
-use exact_plan::{EventKind, Opcode, Value};
+use exact_plan::{EventKind, Opcode};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const TX_BOOT_MARK: &str = "/*tx.region.boot*/";
@@ -308,42 +309,8 @@ pub(crate) fn constant_derives(
             folded.insert(id, lit);
         }
     }
-    crate::tx_opt::prune_constant_record_fields(plan, runner, &mut folded, js_value);
+    crate::tx_opt::prune_constant_record_fields(plan, runner, &mut folded);
     crate::plan::ConstantDerives::new(folded)
-}
-
-fn js_value(v: &Value) -> Option<String> {
-    let mut out = String::new();
-    push_js_value(v, &mut out).then_some(out)
-}
-
-fn push_js_value(v: &Value, out: &mut String) -> bool {
-    match v {
-        Value::Unit => out.push_str("undefined"),
-        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        Value::Number(n) if !n.is_finite() => return false,
-        Value::Number(n) if *n == 0.0 && n.is_sign_negative() => out.push_str("-0"),
-        Value::Number(n) => out.push_str(&exact_core_eval::format_number(*n)),
-        exact_plan::str_value!() if v.text().contains(['<', '>', '\u{2028}', '\u{2029}']) => {
-            out.push_str(&resource::quote(v.text()));
-        }
-        exact_plan::str_value!() => exact_plan::value::quote_json(v.text(), out),
-        Value::Option(None) => out.push_str("null"),
-        Value::Option(Some(inner)) => return push_js_value(inner, out),
-        Value::List(items) | Value::Record(items) => {
-            out.push('[');
-            for (idx, item) in items.iter().enumerate() {
-                if idx > 0 {
-                    out.push(',');
-                }
-                if !push_js_value(item, out) {
-                    return false;
-                }
-            }
-            out.push(']');
-        }
-    }
-    true
 }
 
 /// Build shared SRI-verified sibling route template ES modules and patch every
@@ -413,7 +380,6 @@ fn split_tx(
             "routeMove",
             "routeHref",
             "routeCommitFn",
-            "routeScrollRestore",
             "regionNavSeq",
         ];
         any_written.extend(NAV_WRITTEN.iter().map(|&s| s.to_owned()));

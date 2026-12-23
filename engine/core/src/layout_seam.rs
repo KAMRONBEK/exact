@@ -324,8 +324,8 @@ pub struct Extended {
     /// The border a host paints, resolved to the widths and colours a paint is built
     /// from, which can differ where the layout units do not.
     pub border: BorderPaint,
-    // Scrollports and text interiors are mutually exclusive. Both keep four
-    // edges in `padding`. A field uses the two vertical edges for its
+    // Scrollports, text interiors and route boxes are mutually exclusive.
+    // Each keeps four edges in `padding`. A field uses the two vertical edges for its
     // reveal margins. Only a scrollport sets the scroll presence bit.
     bounds: ScrollBounds,
     pub typography: crate::style_ir::TypographyRows,
@@ -687,9 +687,6 @@ impl LayoutSeam {
         #[cfg(test)]
         self.output_reads.set(self.output_reads.get() + 1);
         self.rows.get(id).map(LayoutRow::output)
-    }
-    pub fn extended(&self, id: SlotId) -> Option<Extended> {
-        self.extended_with(id, Some(read_border))
     }
     pub(super) fn extended_with(
         &self,

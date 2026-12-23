@@ -20,7 +20,7 @@ pub(super) fn validate_positioned(
     let local_offset = |i: usize| {
         let item = &computed[i].style;
         stable
-            && super::flow::local_absolute(doc, styles, computed, i)
+            && super::flow::local_absolute(doc, computed, i)
             && (item.display != Display::Table || item.margin == [LengthValue::Auto; 4])
     };
     if !crate::compare::only_border_boxes(doc, local_offset) {

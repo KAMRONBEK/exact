@@ -483,25 +483,26 @@ fn vertical_contents_counts_only_text_that_produces_a_box() {
 }
 
 #[test]
-fn moving_a_flex_basis_keyword_between_formatting_contexts_updates_admission() {
+fn two_flex_basis_keywords_on_one_box_are_refused() {
     let mut style = BoxStyle::default();
     style
         .flex_item_keywords
         .set_basis(Some(IntrinsicSizeKeyword::FitContent));
-    check_basis_context(style.clone());
     for keyword in [SizeKeyword::Stretch, SizeKeyword::Content] {
-        let mut style = style.clone();
         style.flex_basis = LengthValue::Keyword(keyword);
         assert_eq!(
             style.layout_refusal("", &TextStyle::default()),
             Some(LayoutRefusal::UnlinkedSolver(keyword.name()))
         );
-        style.flex_item_keywords.set_basis(None);
-        check_basis_context(style);
     }
 }
 
-fn check_basis_context(style: BoxStyle) {
+#[test]
+fn moving_an_intrinsic_width_between_formatting_contexts_updates_admission() {
+    let mut style = BoxStyle::default();
+    style
+        .flex_item_keywords
+        .set_preferred(0, Some(IntrinsicSizeKeyword::FitContent));
     let flex = BoxStyle {
         display: Display::Flex,
         ..Default::default()
@@ -568,7 +569,7 @@ fn an_intrinsic_keyword_edited_in_place_updates_admission_and_undoing_restores_i
     let mut keyword = BoxStyle::default();
     keyword
         .flex_item_keywords
-        .set_basis(Some(IntrinsicSizeKeyword::FitContent));
+        .set_preferred(0, Some(IntrinsicSizeKeyword::FitContent));
     let releases = LayoutReleases::default();
     let mut job = releases.job(
         1,

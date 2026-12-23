@@ -36,7 +36,7 @@ extension ExactWindow {
     width: options["minWidth"] as? Double ?? 320, height: options["minHeight"] as? Double ?? 240)
 
   convenience init(title: String, contentRect: NSRect, style: StyleMask, named: Bool) {
-    self.init(contentRect: contentRect, styleMask: style, backing: .buffered, defer: Self.headless)
+    self.init(contentRect: contentRect, styleMask: style, backing: .buffered, defer: true)
     self.title = title
     backgroundColor = .windowBackgroundColor
     if named { contentMinSize = Self.minimumContentSize }
@@ -79,9 +79,13 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
-  func applicationDidFinishLaunching(_ notification: Notification) {
-    startIfNeeded()
+  /// AppKit delivers an opening document or link before it finishes launching. Only an app that
+  /// declares neither can start sooner.
+  func applicationWillFinishLaunching(_ notification: Notification) {
+    let info = Bundle.main.infoDictionary ?? [:]
+    if info["CFBundleURLTypes"] == nil && info["CFBundleDocumentTypes"] == nil { startIfNeeded() }
   }
+  func applicationDidFinishLaunching(_ notification: Notification) { startIfNeeded() }
 
   @MainActor func startIfNeeded(at incoming: String? = nil) {
     guard !started else { return }
@@ -132,9 +136,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
       style: [.titled, .closable, .miniaturizable, .resizable], named: true)
     let view = earlyView ?? makeView()
     view.autoresizingMask = [.width, .height]
-    if let explicitAppearance = win.appearance {
-      view.appearance = explicitAppearance
-    }
+    if let explicitAppearance = win.appearance { view.appearance = explicitAppearance }
     (win.contentView, win.sessionView, win.initialFirstResponder) = (view, view, view)
     (self.window, self.sessionView) = (win, view)
     registerAppWindow(self, win, sessionId: 1)
@@ -142,12 +144,13 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
 
     view.bootIfNeeded()
     if !macosHasMultiWindow { planData = Data() }
-    if ExactWindow.headless || macAccessory || keptWindow.active {
-      // Ordering even a background window can clamp its size to the screen.
-      win.layoutIfNeeded()
-    } else {
+    // Ordering even a background window can clamp its size to the screen.
+    win.layoutIfNeeded()
+    if !ExactWindow.headless && !macAccessory && !keptWindow.active {
+      win.displayIfNeeded()
       win.makeKeyAndOrderFront(nil)
       NSApp.activate(ignoringOtherApps: true)
+      CATransaction.flush()
     }
   }
 
@@ -187,19 +190,16 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   /// half-closed sessions or sockets (`Exact2 Trap 34`).
   private func installSigtermHandler() {
     signal(SIGTERM, SIG_IGN)
-    let src = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-    src.setEventHandler { NSApp.terminate(nil) }
-    src.resume()
-    sigtermSource = src
+    sigtermSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+    sigtermSource?.setEventHandler { NSApp.terminate(nil) }
+    sigtermSource?.resume()
   }
 
   @MainActor private func installStandardMenuBar() {
     let mainMenu = NSMenu()
     func add(_ menu: NSMenu, _ entries: [(String, Selector, String)]) {
       for (t, a, k) in entries { menu.addItem(withTitle: t, action: a, keyEquivalent: k) }
-      let item = NSMenuItem()
-      item.submenu = menu
-      mainMenu.addItem(item)
+      mainMenu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = menu
     }
     add(
       NSMenu(),

@@ -249,7 +249,7 @@ impl Metrics {
         } else if let [Some(w), None] = self.size {
             self.size[1] = Some(self.clamp(1, raw(w, 1)));
             self.definite[1] = self.definite[0];
-            self.grows[1] = s.automatic_content_minimum(1);
+            self.grows[1] = sp.ratio_block_grows_to_content(s);
         }
         Ok(())
     }
@@ -360,12 +360,6 @@ impl Metrics {
             self.inline_transfer(style)?
                 .map_or(content_border, |fit| fit.apply(content_border))
         };
-        let limits = content_border.inline_limits(
-            style,
-            [self.min[0], self.max[0]],
-            None,
-            space.ignore_own_bounds[0],
-        );
         let preferred = if space.ignore_own_size[0] {
             None
         } else {
@@ -376,7 +370,13 @@ impl Metrics {
         } else {
             space.border_size(style, 0, style.size[0], self.edges[0], calc)?
         };
-        Ok(content_border.constrained(limits, preferred, specified))
+        Ok(content_border.contribution(
+            style,
+            [self.min[0], self.max[0]],
+            space.ignore_own_bounds[0],
+            preferred,
+            specified,
+        ))
     }
     pub(crate) fn resolve_natural_width(
         &self,
@@ -462,6 +462,10 @@ impl Metrics {
     }
     pub fn can_collapse_end(&self) -> bool {
         self.edges[1] == self.start.y && self.size[1].is_none()
+    }
+    /// Whether a box of this height ends where its content does, not at a limit.
+    pub fn ends_at(&self, height: U, cursor: LayoutSum) -> bool {
+        height == cursor.saturate_to_unit().max(self.edges[1])
     }
     /// An intrinsic height limit measures content as for an automatic
     /// height. The actual height still governs which margins pass out.

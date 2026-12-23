@@ -534,7 +534,7 @@ impl FragmentArena {
     }
     /// Interns `space` (normalized against `deps` and `hints`), stamps `f.key = (space_id, epoch)`,
     /// and inserts `f` in a single arena borrow without a separate retain/release pair.
-    #[inline]
+    #[inline(never)]
     pub fn insert_in_space(
         &self,
         space: &ConstraintSpace,
@@ -550,16 +550,20 @@ impl FragmentArena {
         let mut s = self.store.borrow_mut();
         let space_id = s.spaces.intern_for(space, deps, hints);
         if space.exclusions.is_some() || space.incoming_break.is_some() {
+            core::hint::cold_path();
             s.retain_space_edges(space_id);
         }
         f.key = (space_id, epoch);
         if let Some(e) = f.exclusions_out {
+            core::hint::cold_path();
             s.exclusions.retain(e);
         }
         if let Some(l) = f.lines {
+            core::hint::cold_path();
             s.lines.as_mut().unwrap().retain(l.0);
         }
         if let Some(t) = f.break_token {
+            core::hint::cold_path();
             s.breaks.retain(t.0);
         }
         let id = FragmentId(s.next);

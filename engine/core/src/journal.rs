@@ -522,6 +522,8 @@ impl CoreSession {
 
 #[derive(Default)]
 pub(crate) struct TurnScratch {
+    #[cfg(exact_positions)]
+    pub positions: Option<(crate::scene_delta::Positions, crate::scene_delta::Positions)>,
     pub document: Option<SlotId>,
     pub timers: Vec<CapabilityRecord>,
     pub splices: Vec<crate::scene_delta::SpliceBatch>,
@@ -606,6 +608,10 @@ impl TurnScratch {
         true
     }
     pub fn reset(&mut self, w: Watermark) {
+        #[cfg(exact_positions)]
+        {
+            self.positions = None;
+        }
         self.journal.stamp.watermark = w.previous_scope;
         self.document = w.document;
         self.timers.truncate(w.timers);

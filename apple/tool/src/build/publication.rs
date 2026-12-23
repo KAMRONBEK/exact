@@ -593,7 +593,8 @@ pub(super) fn prepare_bundle(bundle: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Strip the linked executable, write `Info.plist`, ad-hoc sign simulator bundles, and record the product.
+/// Strip the linked executable, verify any exported provider hooks survive stripping,
+/// write `Info.plist`, ad-hoc sign simulator bundles, and record the product.
 pub(super) fn finalize_bundle(
     out: &Path,
     bundle: PathBuf,
@@ -601,12 +602,40 @@ pub(super) fn finalize_bundle(
     identifier: String,
     plist: &str,
     device: Option<exact_apple_stamp::plist::Entitlements>,
+    exported_hooks: &[String],
 ) -> Result<Product> {
-    crate::run("xcrun", &["strip".into(), executable.display().to_string()])?;
+    let exe = executable.display().to_string();
+    // Bare `strip` removes global exports from an executable's dyld export trie.
+    let strip = if exported_hooks.is_empty() {
+        strings(&["strip", &exe])
+    } else {
+        strings(&["strip", "-S", "-x", &exe])
+    };
+    crate::run("xcrun", &strip)?;
+    verify_stripped_exports(&executable, exported_hooks)?;
     fs::write(bundle.join("Info.plist"), plist)?;
     if device.is_none() {
         native_views::sign_frameworks(&bundle, "-", false)?;
         sign_simulator(&bundle)?;
     }
     record_product(out, bundle, executable, identifier, device)
+}
+
+/// Confirm every exported provider C hook remains dynamically exported in the stripped
+/// Mach-O executable (`dyld_info -exports`) so `dlsym` can resolve it at runtime.
+pub(super) fn verify_stripped_exports(executable: &Path, expected: &[String]) -> Result<()> {
+    return_if!(expected.is_empty() => Ok(()));
+    let exe = executable.display().to_string();
+    let report = crate::run("xcrun", &strings(&["dyld_info", "-exports", &exe]))?;
+    let missing: Vec<_> = expected
+        .iter()
+        .filter(|sym| {
+            !report
+                .lines()
+                .any(|line| line.split_whitespace().next_back() == Some(sym))
+        })
+        .collect();
+    reject_if!(!missing.is_empty() =>
+        "stripped iOS executable lost exported provider hooks {missing:?}; preserve exports through stripping");
+    Ok(())
 }

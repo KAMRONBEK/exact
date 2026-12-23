@@ -2,7 +2,6 @@
 include!("../../api/src/forward.rs");
 
 use super::*;
-use alloc::collections::{BTreeSet, VecDeque};
 
 /// Select at construction when the host posts foreground and background activity.
 pub struct Lifecycle<E, P = ()> {
@@ -19,6 +18,18 @@ pub struct Lifecycle<E, P = ()> {
 struct PostedViewport {
     viewport: Viewport,
     events_before: usize,
+}
+
+#[inline]
+fn consume_events(viewports: &mut VecDeque<PostedViewport>, mut drained: usize) {
+    for vp in viewports {
+        let take = vp.events_before.min(drained);
+        vp.events_before -= take;
+        drained -= take;
+        if drained == 0 {
+            break;
+        }
+    }
 }
 
 impl<E> Lifecycle<E> {
@@ -249,16 +260,9 @@ impl<E: CoreLifecycle, P: LifecyclePublisher<E>> Lifecycle<E, P> {
         if self.events_before_viewports <= pending {
             return;
         }
-        let mut drained = self.events_before_viewports - pending;
+        let drained = self.events_before_viewports - pending;
         self.events_before_viewports = pending;
-        for vp in &mut self.viewports {
-            let take = vp.events_before.min(drained);
-            vp.events_before -= take;
-            drained -= take;
-            if drained == 0 {
-                break;
-            }
-        }
+        consume_events(&mut self.viewports, drained);
     }
 
     fn run_next(&mut self) -> Verdict {
@@ -281,16 +285,9 @@ impl<E: CoreLifecycle, P: LifecyclePublisher<E>> Lifecycle<E, P> {
         let verdict = self.run_publisher();
         let after = self.engine.lifecycle_posted_len();
         if after < before {
-            let mut consumed = (before - after).min(self.events_before_viewports);
+            let consumed = (before - after).min(self.events_before_viewports);
             self.events_before_viewports -= consumed;
-            for vp in &mut self.viewports {
-                let take = vp.events_before.min(consumed);
-                vp.events_before -= take;
-                consumed -= take;
-                if consumed == 0 {
-                    break;
-                }
-            }
+            consume_events(&mut self.viewports, consumed);
         }
         verdict
     }

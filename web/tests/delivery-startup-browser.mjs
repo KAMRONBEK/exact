@@ -1303,11 +1303,12 @@ describe('cold shell', () => {
     }, 25000);
 
     test(`${mode} claims the request from the first script and applies an early reply once`, async () => {
-      for (const seed of [undefined, 'unclaimed', 'swallowed', 'doubled']) {
-        await journey(mode, {hold:true, path:'/arrivals/7', seed},
+      const pages = [{path:'/arrivals/7', read:'/arrival/7'}, {path:'/', variant:'early', read:'/inventory'}];
+      for (const {read:sent, ...at} of pages) for (const seed of [undefined, 'unclaimed', 'swallowed', 'doubled']) {
+        await journey(mode, {hold:true, ...at, seed},
           async ({page, received, receipt, wait, settle}) => {
             const first = await receipt(0);
-            expect(await page.evaluate('startup.requests')).toEqual([['/arrival/7', true]]);
+            expect(await page.evaluate('startup.requests')).toEqual([[sent, true]]);
             const aborts = await page.evaluate('startup.aborts');
             checkOrSeed(() => expect(aborts, 'first request was claimed').toEqual([]),
               seed === 'unclaimed', 'first request was claimed');

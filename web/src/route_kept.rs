@@ -236,8 +236,18 @@ fn restore_bounds(plan: &Plan, slots: &[OwnSlot<'_>]) -> String {
         .enumerate()
         .filter_map(|(position, slot)| {
             let ty = plan.slot(SlotsId(reached[slot.index])).ty;
-            crate::list_maximum::contains(plan, ty).then_some(())?;
             let value = format!("row[{position}]");
+            let guard = match plan.type_(ty).kind {
+                exact_plan::TypeKind::Number => Some(format!(
+                    "typeof {value}!=='number'||!Number.isFinite({value})"
+                )),
+                exact_plan::TypeKind::Bool => Some(format!("typeof {value}!=='boolean'")),
+                _ => None,
+            };
+            if let Some(bad) = guard {
+                return Some(format!("if({position} in row&&({bad}))delete {value};"));
+            }
+            crate::list_maximum::contains(plan, ty).then_some(())?;
             let check = crate::list_maximum::admit(plan, ty, value.clone(), "kept value");
             Some(format!(
                 "if({position} in row)try{{{check};}}catch{{delete {value};}}"

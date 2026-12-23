@@ -4,6 +4,7 @@ use super::{literal, Document};
 use crate::control_emission::pick;
 use crate::events::Template;
 use crate::routes::codec::{emit_codec, CodecSpec, RouteSpec};
+use crate::routes::{first_root, stack_parent};
 use crate::{active, census::Census, plan::Plan, projection, resource};
 use exact_core_engine::DevStyleSnapshot;
 use exact_plan::Opcode;
@@ -235,17 +236,16 @@ pub(super) fn attach_stack(
 
 fn ancestors(plan: &Plan, index: usize) -> Vec<usize> {
     let row = &plan.routes[index];
+    let parent = stack_parent(plan);
     let mut next = if row.notfound {
-        plan.routes
-            .iter()
-            .position(|r| !r.notfound && r.parent.is_none())
+        first_root(plan)
     } else {
-        row.parent.map(|id| id.0 as usize)
+        parent(row).map(|id| id as usize)
     };
     let mut chain = Vec::new();
     while let Some(i) = next {
         chain.push(i);
-        next = plan.routes[i].parent.map(|id| id.0 as usize);
+        next = parent(&plan.routes[i]).map(|id| id as usize);
     }
     chain
 }
@@ -271,10 +271,11 @@ pub(super) fn capture(plan: &Plan) -> Result<String, String> {
     let mut script = format!("const scopeKey={};", resource::quote(&key));
     let tabs = expanded(plan);
     if tabs {
+        let parent = stack_parent(plan);
         let roots: Vec<_> = plan
             .routes
             .iter()
-            .filter(|r| !r.notfound && r.parent.is_none())
+            .filter(|r| !r.notfound && parent(r).is_none())
             .map(|r| {
                 (
                     plan.str(r.name),

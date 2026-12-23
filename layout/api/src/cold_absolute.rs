@@ -115,6 +115,8 @@ impl AbsoluteParent {
         let containing = PositioningContainer {
             padding_box: cb,
             writing: Writing::default(),
+            // `resolve` declines a box whose alignment could reach past an edge.
+            scrolls: None,
         };
         let at = |axis, low: usize, high: usize, origin: U, extent: U, size: U| match (
             insets[low],

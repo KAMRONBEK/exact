@@ -258,7 +258,12 @@ impl ConstraintSpace {
         {
             self.percent_basis[0] = None;
         }
-        if !deps.reads_basis(1, self.orthogonal_flow) {
+        if !deps.reads_basis(1, self.orthogonal_flow)
+            || (hints.node_no_own_block_basis()
+                && self.fragmentainer.is_none()
+                && !self.orthogonal_flow
+                && self.writing.mode == WritingMode::HorizontalTb)
+        {
             self.percent_basis[1] = None;
         }
         if hints.node_fixed_px_inline()
@@ -434,10 +439,10 @@ impl ConstraintSpace {
         } else {
             self.percent_basis[0]
         };
-        let p1 = if deps.reads_basis(1, false) {
-            self.percent_basis[1]
-        } else {
+        let p1 = if !deps.reads_basis(1, false) || (hints.node_no_own_block_basis() && horiz) {
             None
+        } else {
+            self.percent_basis[1]
         };
         let a0 = if hints.node_fixed_px_inline()
             && matches!(self.available[0], Available::Definite(_))
@@ -742,7 +747,7 @@ impl SpaceInterner {
     pub fn intern(&mut self, value: &ConstraintSpace, deps: &SubtreeDeps) -> SpaceId {
         self.intern_for(value, deps, SubtreeHints::UNPROVEN)
     }
-    #[inline]
+    #[inline(never)]
     pub fn intern_for(
         &mut self,
         value: &ConstraintSpace,
@@ -775,6 +780,16 @@ impl SpaceInterner {
             self.last_compact = compact;
             return id;
         }
+        self.intern_rare(value, deps, hints)
+    }
+    #[cold]
+    #[inline(never)]
+    fn intern_rare(
+        &mut self,
+        value: &ConstraintSpace,
+        deps: &SubtreeDeps,
+        hints: SubtreeHints,
+    ) -> SpaceId {
         let norm = value.normalize_for(deps, hints);
         let hash = fast_hash(&norm);
         self.intern_hashed(norm, hash)

@@ -6,8 +6,8 @@ use crate::no_std_collections::HashMap;
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 use crate::{
-    AlignItems, FragmentArena, FragmentId, GridAlignment, LayoutPoint, LayoutSides, LayoutUnit,
-    NodeKey, SpaceId,
+    AlignItems, Baselines, FragmentArena, FragmentId, GridAlignment, LayoutPoint, LayoutSides,
+    LayoutUnit, NodeKey, SpaceId,
 };
 use alloc::{boxed::Box, rc::Rc, vec::Vec};
 
@@ -110,8 +110,10 @@ impl LaneItemList {
 pub struct LaneCheckpoint {
     pub item_idx: usize,
     pub cursor: u32,
-    pub running_pos: Vec<i64>,
-    pub has_item: u64,
+    /// Each lane's end, past the gap that follows its last item.
+    pub ends: Vec<i64>,
+    /// The first and last lines of the items so far.
+    pub baselines: Baselines,
 }
 
 /// Saved incremental state for a Grid Lanes container's last completed layout.
@@ -125,11 +127,11 @@ pub struct LanesRecord {
     pub grid_axis: u8,
     pub track_starts: Vec<i64>,
     pub track_sizes: Vec<LayoutUnit>,
-    pub equal_tracks: bool,
     pub grid_gap: LayoutUnit,
     pub stack_gap: LayoutUnit,
+    /// The content size the items' percentages resolve against in the stacking axis.
+    pub stack_basis: Option<LayoutUnit>,
     pub tolerance: i64,
-    pub tolerance_infinite: bool,
     pub content_start: LayoutPoint,
     pub padding: LayoutSides,
     pub border: LayoutSides,
@@ -141,9 +143,7 @@ pub struct LanesRecord {
     /// and the container has auto stacking-axis size (so `overflow == border_box(size)` in O(1)).
     pub overflow_contained: bool,
     /// Running state right after `items.len()` items, for O(1) tail append.
-    pub tail_cursor: u32,
-    pub tail_running_pos: Vec<i64>,
-    pub tail_has_item: u64,
+    pub tail: Rc<LaneCheckpoint>,
     /// Per-in-flow-item placement records (1:1 with `fragment.children`).
     pub items: LaneItemList,
 }

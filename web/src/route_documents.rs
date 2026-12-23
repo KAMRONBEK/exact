@@ -471,7 +471,7 @@ pub(crate) fn project(
         } else {
             if page.boot.split.is_some() || page.boot.cold {
                 page.boot.cold &= viewport.is_empty();
-                page.boot.launch = !page.request_head.html.is_empty();
+                page.boot.launch = page.request_head.external;
                 census.boots.insert(file.clone(), page.boot);
             }
             output::open_document(

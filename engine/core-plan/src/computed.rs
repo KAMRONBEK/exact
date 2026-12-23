@@ -181,18 +181,20 @@ impl StyleUnit {
         }))
     }
 }
+
+/// The destination and diagnostics for one bound declaration.
+pub struct StyleWrite<'a, 'turn> {
+    pub plan: &'a Plan,
+    pub paint: Option<&'a PaintRows>,
+    pub turn: &'a mut Turn<'turn>,
+    pub site: SlotId,
+    pub field: Field,
+    pub journal: &'a mut Vec<String>,
+    pub view: u32,
+}
+
 pub trait BoundStyle {
-    fn publish(
-        &self,
-        plan: &Plan,
-        paint: Option<&PaintRows>,
-        turn: &mut Turn<'_>,
-        site: SlotId,
-        field: exact_core::scene_delta::Field,
-        value: &Value,
-        journal: &mut Vec<String>,
-        view: u32,
-    ) -> Result<(), CoreFault>;
+    fn publish(&self, value: &Value, write: StyleWrite<'_, '_>) -> Result<(), CoreFault>;
 }
 // A product selecting both ordinary and physical-edge bindings keeps each link root.
 #[inline(never)]
@@ -742,7 +744,7 @@ fn parse_scalar(
             if css_wide(raw.trim(), &["initial", "revert", "revert-layer"]) {
                 return Some(Clear);
             }
-            crate::theme::font_family_stack(p, crate::theme::family(p, raw).unwrap_or(raw))
+            crate::theme::family(p, raw).or_else(|| crate::theme::font_family_stack(p, raw))
         };
         if let Some(i) = index {
             return Some(Set(StyleValue::Keyword(i)));
@@ -798,26 +800,18 @@ struct DynamicStyle {
 }
 
 impl BoundStyle for DynamicStyle {
-    fn publish(
-        &self,
-        plan: &Plan,
-        _: Option<&PaintRows>,
-        turn: &mut Turn<'_>,
-        site: SlotId,
-        field: Field,
-        value: &Value,
-        journal: &mut Vec<String>,
-        view: u32,
-    ) -> Result<(), CoreFault> {
+    fn publish(&self, value: &Value, mut write: StyleWrite<'_, '_>) -> Result<(), CoreFault> {
         let d = if matches!(value, Value::Option(None)) {
             Declaration::Clear
         } else {
-            (self.parse)(plan, &self.binding, value)
+            (self.parse)(write.plan, &self.binding, value)
                 .or_else(|| {
                     let read = self.open_height?;
-                    read(plan, &self.binding, value).or_else(|| {
+                    read(write.plan, &self.binding, value).or_else(|| {
                         let word = literal::Literal::Str(value.as_str()?);
-                        turn.baked_style(None, P::LINE_HEIGHT, self.binding.written, word)
+                        write
+                            .turn
+                            .baked_style(None, P::LINE_HEIGHT, self.binding.written, word)
                             .map(Declaration::Set)
                     })
                 })
@@ -825,10 +819,10 @@ impl BoundStyle for DynamicStyle {
         };
         if let Some((id, height)) = self.tracked {
             let scalar = choice_scalar(&d, height)?;
-            d.publish(turn, site, field, journal, view)?;
-            return turn.set_style_choice(site, id, scalar);
+            d.publish(&mut write)?;
+            return write.turn.set_style_choice(write.site, id, scalar);
         }
-        d.publish(turn, site, field, journal, view)
+        d.publish(&mut write)
     }
 }
 
@@ -865,37 +859,17 @@ impl Alternatives {
 }
 
 impl BoundStyle for BorderBinding {
-    fn publish(
-        &self,
-        _: &Plan,
-        _: Option<&PaintRows>,
-        turn: &mut Turn<'_>,
-        site: SlotId,
-        field: Field,
-        value: &Value,
-        journal: &mut Vec<String>,
-        view: u32,
-    ) -> Result<(), CoreFault> {
+    fn publish(&self, value: &Value, mut write: StyleWrite<'_, '_>) -> Result<(), CoreFault> {
         let d = self.2.get(value)?;
         let scalar = choice_scalar(d, self.1)?;
-        d.publish(turn, site, field, journal, view)?;
-        turn.set_style_choice(site, self.0, scalar)
+        d.publish(&mut write)?;
+        write.turn.set_style_choice(write.site, self.0, scalar)
     }
 }
 
 impl BoundStyle for Alternatives {
-    fn publish(
-        &self,
-        _: &Plan,
-        _: Option<&PaintRows>,
-        turn: &mut Turn<'_>,
-        site: SlotId,
-        field: Field,
-        value: &Value,
-        journal: &mut Vec<String>,
-        view: u32,
-    ) -> Result<(), CoreFault> {
-        self.get(value)?.publish(turn, site, field, journal, view)
+    fn publish(&self, value: &Value, mut write: StyleWrite<'_, '_>) -> Result<(), CoreFault> {
+        self.get(value)?.publish(&mut write)
     }
 }
 
@@ -928,27 +902,20 @@ impl Declaration {
             )
     }
 
-    fn publish(
-        &self,
-        turn: &mut Turn<'_>,
-        site: SlotId,
-        field: Field,
-        journal: &mut Vec<String>,
-        view: u32,
-    ) -> Result<(), CoreFault> {
-        let Field::Style(property, written) = field else {
+    fn publish(&self, write: &mut StyleWrite<'_, '_>) -> Result<(), CoreFault> {
+        let Field::Style(property, written) = write.field else {
             return Err(CoreFault::InvalidPlan);
         };
         let operand = match self {
             Declaration::Set(v) => Some(StyleOperand::binding(*v, written)),
             Declaration::Clear => None,
             Declaration::Invalid(detail) => {
-                journal.push(format!("view {view}: {detail}"));
+                write.journal.push(format!("view {}: {detail}", write.view));
                 None
             }
             _ => return Err(CoreFault::InvalidPlan),
         };
-        turn.set_style_value(site, property, operand)
+        write.turn.set_style_value(write.site, property, operand)
     }
 }
 

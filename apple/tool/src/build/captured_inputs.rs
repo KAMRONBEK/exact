@@ -17,7 +17,7 @@ pub struct LinkSelection {
     pub accessible: bool,
     pub navigation: bool,
     pub live_routes: bool,
-    pub dialog_sheet: bool,
+    pub dialog_owner: bool,
     pub core_in_app: bool,
     pub styled: bool,
     pub worker: bool,
@@ -95,7 +95,7 @@ impl CapturedInputs {
             session
         };
         let navigation = links.navigation;
-        let controller = navigation || links.dialog_sheet;
+        let controller = navigation || links.dialog_owner;
         let inspect = links.inspect || links.development;
         // Workers accept posted input. Viewport and decision queries are synchronous.
         let posted = links.native && self.shown;

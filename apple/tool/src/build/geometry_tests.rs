@@ -505,6 +505,11 @@ fn controller_minimum_selects_only_the_controller_writer() {
     for (input, enabled) in [
         ("", false),
         (r#"-exact-layout-margins="2""#, false),
+        (r#"-exact-additional-safe-area="20px""#, false),
+        (
+            r#"navigationKey="route" -exact-additional-safe-area="20px""#,
+            true,
+        ),
         (
             r#"-exact-respects-system-minimum-layout-margins="false""#,
             true,
@@ -519,7 +524,7 @@ fn controller_minimum_selects_only_the_controller_writer() {
         ),
     ] {
         let plan = contract::compile(&format!(
-            "component App\n  view\n    column {input}\n      text \"Body\"\n"
+            "component App\n  view\n    main navigationKey=\"root\"\n      column {input}\n        text \"Body\"\n"
         ))
         .unwrap();
         let hooks = crate::build::swift_hooks::SwiftHooks {
@@ -678,6 +683,29 @@ component App
         assert!(policy.view_geometry && policy.regions);
         assert!(!policy.chain && !policy.bar_width && !policy.keyboard_guide);
         assert_eq!(selection::appkit_window_insets(&plan), expected);
+    }
+}
+
+#[test]
+fn only_navigation_hierarchy_readers_observe_stack_insets() {
+    for (window, chain, live, observes) in [
+        (true, true, false, true),
+        (true, false, true, true),
+        (true, false, false, false),
+        (false, true, false, false),
+    ] {
+        let mut hooks = crate::build::swift_hooks::SwiftHooks::default();
+        hooks.window_host = window;
+        hooks.owner.enabled = true;
+        hooks.owner.chain = chain;
+        hooks.owner.reloadable = live;
+        let mut out = String::new();
+        hooks.emit(&mut out);
+        assert_eq!(out.contains("class RouteStack:"), observes);
+        assert_eq!(
+            out.contains("typealias RouteStack = UINavigationController"),
+            !observes
+        );
     }
 }
 

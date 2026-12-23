@@ -99,8 +99,7 @@ impl MeasuredBlockFrame {
         } else if !self.separate
             && !self.cleared_end_margin
             && self.metrics.can_collapse_end()
-            && (self.metrics.min[1] == self.metrics.edges[1]
-                || self.cursor.saturate_to_unit() >= self.metrics.min[1])
+            && self.metrics.ends_at(self.height, self.cursor)
         {
             self.pending
         } else {

@@ -3359,6 +3359,7 @@
     {
       "name": "Transform",
       "rows": "transforms",
+      "exclusive_arena": "positions",
       "feature": "native",
       "presented": false,
       "key": [
@@ -4657,7 +4658,11 @@
           "u32",
           [0, 1],
           "A fitted route takes the container’s bottom edge independently of keyboard clearance (LLP 1123 D4)."
-        ]
+        ],
+        ["additional_top", "f32"],
+        ["additional_right", "f32"],
+        ["additional_bottom", "f32"],
+        ["additional_left", "f32"]
       ],
       "feature": "native",
       "presented": true,
@@ -5202,9 +5207,35 @@
       "swift": "ExactSceneReplace",
       "sparse": true,
       "doc": "List row roots the engine paired (LLP 1078, LLP 1251.000): each created `node` may take the views of the removed `from`, and matching descendants in preorder take those of `from`'s (exact preorder match, or matching non-leaf skeleton with bounded optional leaf differences handled by the consumer's child subsequence walk; neither subtree holds a field). Complete for the revision: read it before the revision's removals and node records. Each `from` is a node the consumer holds and this revision removes, each `node` one it creates. A whole revision carries none; a reader that ignores it reads the revision as without it."
+    },
+    {
+      "name": "positions",
+      "feature": "native",
+      "rust": "Position",
+      "swift": "ExactScenePosition",
+      "sparse": true,
+      "doc": "Plain translations in ascending mounted node order. Zero clears the transform."
     }
   ],
   "records": [
+    {
+      "name": "Position",
+      "feature": "native",
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "tx",
+          "f32"
+        ],
+        [
+          "ty",
+          "f32"
+        ]
+      ]
+    },
     {
       "name": "GradientStop",
       "fields": [

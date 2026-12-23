@@ -16,8 +16,6 @@ fn delivery_publications() {
 #[test]
 fn delivery_startup_publications() {
     let output = "EXACT_DELIVERY_STARTUP_OUTPUT";
-    publish("delivery-turn/startup", output);
-
     let source = include_str!("../../apps/web-fixture/delivery-turn/startup/app.contract");
     let component = "component App:\n";
     let shell = "      text `${range(marks).length}` testId=\"marked\"";
@@ -285,7 +283,25 @@ fn delivery_startup_publications() {
             "          box height=480 flex-shrink=0\n",
         ), count))])
     };
+    // Large built pages start their reads early. These pages test the ordinary request, so
+    // the launch set cannot read their gates. `early` keeps the authored one.
+    let ordinary = |name: &str, source: String| {
+        if name == "early" || name.starts_with("arguments") {
+            return source;
+        }
+        source
+            .replace(
+                "when atCatalogue as shape",
+                "when atCatalogue && marks >= -1 as shape",
+            )
+            .replace(
+                "loaded = inventory() as shape",
+                "loaded = inventory() when marks >= -1 as shape",
+            )
+    };
     for (name, source) in [
+        ("", source.to_owned()),
+        ("early", source.to_owned()),
         ("marker-state", state),
         ("marker-id", test_id),
         ("marker-failure", failure),
@@ -312,7 +328,7 @@ fn delivery_startup_publications() {
         ("restored-control", restored_control),
     ] {
         let app = tempfile::tempdir().unwrap();
-        std::fs::write(app.path().join("app.contract"), source).unwrap();
+        std::fs::write(app.path().join("app.contract"), ordinary(name, source)).unwrap();
         std::fs::write(
             app.path().join("app.json"),
             include_str!("../../apps/web-fixture/delivery-turn/startup/app.json"),

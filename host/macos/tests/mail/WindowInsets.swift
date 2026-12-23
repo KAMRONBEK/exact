@@ -91,7 +91,7 @@ extension ExactMacAppDelegate {
           cover ? top > 0 : top == 0,
           height("content") == Float(top), height("screen") == Float(screen),
           areas == expectedAreas, native == nativeExpected, readout == expectedReadout,
-          height("view") == Float(safe), find("toggle") != nil
+          height("view") == Float(max(0, safe)), find("toggle") != nil
         {
           guard let badge = find("badge").flatMap({ host.views[$0] }),
             let sample = find("sample"), host.performAccessiblePress(sample)
@@ -194,6 +194,11 @@ extension ExactMacAppDelegate {
     host.additionalSafeAreaInsets = extra
     verify(true)
     precondition(height("view") != height("content"))
+    host.additionalSafeAreaInsets.top -= host.safeAreaInsets.top + 17
+    verify(true)
+    precondition(host.safeAreaInsets.top == -17 && height("view") == 0)
+    host.additionalSafeAreaInsets = extra
+    verify(true)
     window.toolbar = NSToolbar(identifier: "InsetTest")
     verify(true)
     window.toolbar = nil

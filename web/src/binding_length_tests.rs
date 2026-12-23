@@ -343,23 +343,26 @@ component App:
     ] {
         let (_temp, mut request) =
             fixture(&format!("{app}        text \"Visible\" width={value}\n"));
-        request.development = false;
-        let site = prepare_untracked_size(&request);
-        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
-        let js = component_dom::extract_scripts(html);
-        component_dom::run(
-            &js,
-            r#"
+        for development in [false, true] {
+            request.development = development;
+            let site = prepare_untracked_size(&request);
+            let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+            let js = component_dom::extract_scripts(html);
+            component_dom::run(
+                &js,
+                r#"
 const errors = [];
+console.error = message => errors.push(message);
 globalThis.reportError = e => errors.push(e.message);
 buttons(root)[0].onclick(ev());
 if (walk(root).includes('Visible')) throw Error('committed an invalid width');
 queueMicrotask(() => {
   if (errors.length !== 1 || !errors[0].includes('Invalid width. Bind a number'))
-    throw Error('missing width diagnostic: ' + errors);
+    throw Error('expected one width diagnostic, got ' + errors);
 });
 "#,
-        );
+            );
+        }
     }
 }
 

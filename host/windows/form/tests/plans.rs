@@ -664,7 +664,7 @@ fn seeded_one_runner_checks_every_plan_before_launch() {
     let profile = compile(include_str!("../app.contract"));
     assert!(AppPlan::decode(&profile, "/").is_err_and(|e| e.contains("plain text")));
     let image = compile("component Cover:\n  view:\n    image \"book.png\" aria-label=\"Book\"\n");
-    assert!(AppPlan::decode(&image, "/").is_err_and(|e| e.contains("Image")));
+    assert!(AppPlan::decode(&image, "/").is_err_and(|e| e.contains("picture")));
     let inactive = compile(
         r#"routes nav:
   home "/":

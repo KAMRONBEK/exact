@@ -1487,6 +1487,8 @@ mod empty_baseline;
 mod fractional_tracks;
 #[path = "grid_solver/incremental_patch.rs"]
 mod incremental_patch;
+#[path = "grid_solver/overflowing_insets.rs"]
+mod overflowing_insets;
 #[path = "grid_solver/repeated_lines.rs"]
 mod repeated_lines;
 #[path = "grid_solver/table.rs"]

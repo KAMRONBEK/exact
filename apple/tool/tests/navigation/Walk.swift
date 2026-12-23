@@ -795,6 +795,7 @@ extension FrameObserver {
   private func drive(
     _ step: [String: String], _ controller: ScreenController, _ h: SessionView, _ window: UIWindow
   ) throws {
+    changeCaptureTop(step, h)
     let outer = controller.presentedViewController
     if let extra = step["outer-insets"].flatMap(Double.init) {
       outer?.additionalSafeAreaInsets = .init(top: extra, left: 0, bottom: 2 * extra, right: 0)

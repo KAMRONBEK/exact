@@ -16,6 +16,8 @@ type Photo = {
   height: number,
 }
 
+type Viewport = { width: number, height: number }
+
 type Directory = {
   location: string,
   up: string,
@@ -118,6 +120,7 @@ component Files:
   state formatted = false
   state matchIndex = 0
   state photoPage = 0
+  resource viewport = exactViewport() as shape Viewport
   resource listing = folder(folderId, page, search, inText, descending, revision, revealName) as shape Directory else empty()
   resource directoryNames = folderNames(folderId, search, descending, revision) when overview as shape string[] else empty()
   derive needle = filtering ? query.toLowerCase() : ""
@@ -145,6 +148,7 @@ component Files:
   derive namesFit = copiedNames.length <= 21845
   derive selected = entryAt(entries, cursor)
   derive nameCursor = nameIndex < 0 ? max(0, names.indexOf(selected.name)) : nameIndex
+  derive currentName = sourceAt(names, nameCursor)
   derive ending = selected.file && !multiple ? extension(selected.name) : ""
   derive sameType = ending == "" ? [] : entries.filter(item => item.file && extension(item.name) == ending).map(item => item.id)
   derive ahead = firstVisit(future)
@@ -161,6 +165,7 @@ component Files:
   derive styled = markdown && formatted
   derive canSearch = !showing && query != "" && (inText || query != listing.term)
   derive canFind = !showing && query.trim() != "" && (!inText || query != listing.term)
+  derive spacing = canSearch || canFind || inText ? 6 : 10
   derive hits = listing.entries.length
   derive hitCount = hits == 1 ? "1 hit" : `${hits} hits`
   derive start = max(0, photoPage - 1) * 4
@@ -186,6 +191,10 @@ component Files:
     change(revealNameInList)
   action revealNameInList:
     scrollIntoView("names", nameCursor, block="nearest")
+  action highlight(index: number):
+    nameIndex = index
+    scrollIntoView("names", index, block="nearest")
+    focus("show-name")
   action showNames:
     nameIndex = rangeSize == 1 ? -1 : 0
     clearRange()
@@ -276,7 +285,7 @@ component Files:
       openFolder(listing.up)
   action searchFolder:
     if overview:
-      locate(sourceAt(names, nameCursor))
+      locate(currentName)
     elif !pending(listing) && !failed(listing) && canSearch:
       filtering = true
       inText = false
@@ -444,10 +453,12 @@ component Files:
         hideNames()
         preventDefault()
       elif names.length > 0 && (key == "Home" || key == "End" || key == "ArrowUp" || key == "ArrowDown"):
-        let index = moveTo(key, nameCursor, names.length)
-        nameIndex = index
-        scrollIntoView("names", index, block="nearest")
-        focus("show-name")
+        highlight(moveTo(key, nameCursor, names.length))
+        preventDefault()
+      elif names.length > 0 && (key == "PageUp" || key == "PageDown") && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey:
+        let listHeight = viewport.height - 2 * 18 - 3 * (36 + spacing)
+        let step = max(1, floor(listHeight / 40) - 1)
+        highlight(key == "PageDown" ? min(names.length - 1, nameCursor + step) : max(0, nameCursor - step))
         preventDefault()
     elif key == "Escape" && multiple:
       clearRange()
@@ -510,7 +521,7 @@ component Files:
               select(entryAt(entries, index))
             preventDefault()
   view:
-    column keydown=navigate(-1) width="100%" height="100%" background-color="light-dark(#f6f8fa, #182027)" padding=18 gap=(canSearch || canFind || inText ? 6 : 10) box-sizing="border-box":
+    column keydown=navigate(-1) width="100%" height="100%" background-color="light-dark(#f6f8fa, #182027)" padding=18 gap=spacing box-sizing="border-box":
       head title=(pending(listing) || failed(listing) ? "Files" : `${listing.location} — Files`)
       row align-items="center" gap=10 height=36 flex-shrink=0 style=[FolderColumn]:
         column width=6 height=24 border-radius=3 background-color="light-dark(#147563, #79d7c0)"
@@ -546,8 +557,8 @@ component Files:
                     text name flex=1 min-width=0 color="light-dark(#19313e, #e5f4fc)" font-size=15 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" testId=`name-${i}`
           row height=36 align-items="center" gap=12 flex-shrink=0 style=[FolderColumn]:
             text `${nameCursor + 1} of ${names.length}` font-size=14 font-weight=600 color="light-dark(#147563, #79d7c0)"
-            text sourceAt(names, nameCursor) testId="current-name" flex=1 min-width=0 font-size=15 color="light-dark(#19313e, #e5f4fc)" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
-            button "Show on page" press=locate(sourceAt(names, nameCursor)) testId="show-name" height=32 width=128 appearance="none" display="flex" align-items="center" justify-content="center" border-radius=6 font-size=14 font-weight=600 background-color="light-dark(#146657, #8cdac6)" color="light-dark(#ffffff, #112b24)"
+            text currentName testId="current-name" flex=1 min-width=0 font-size=15 color="light-dark(#19313e, #e5f4fc)" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+            button "Show on page" id=`reveal-${currentName}` press=locate(currentName) aria-label=`Show on page · ${currentName}` testId="show-name" height=32 width=128 appearance="none" display="flex" align-items="center" justify-content="center" border-radius=6 font-size=14 font-weight=600 background-color="light-dark(#146657, #8cdac6)" color="light-dark(#ffffff, #112b24)"
       elif pending(listing):
         text (inText ? "Searching text on this page…" : "Opening folder…") color="light-dark(#34515d, #c1d2dd)" font-size=16 style=[FolderColumn]
       elif viewing:

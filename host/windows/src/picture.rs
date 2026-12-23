@@ -9,6 +9,25 @@ struct Pending {
     thumbnails: Vec<(String, Picture)>,
 }
 
+/// Bound the longer side, keeping the aspect ratio.
+pub(crate) fn fit(raster: exact_linux_api::Raster, limit: u16) -> Result<Picture, String> {
+    let limit = u32::from(limit);
+    let (w, h) = (raster.width, raster.height);
+    let image = image::RgbaImage::from_raw(w, h, raster.rgba).ok_or("Invalid raster")?;
+    let edge = w.max(h);
+    let image = if edge > limit {
+        let fit = |n: u32| ((n * limit + edge / 2) / edge).max(1);
+        image::imageops::thumbnail(&image, fit(w), fit(h))
+    } else {
+        image
+    };
+    Ok(Picture {
+        width: image.width(),
+        height: image.height(),
+        pixels: image.pixels().map(|p| u32::from_be_bytes(p.0)).collect(),
+    })
+}
+
 /// A window's serial worker publishes one preview and a separate group of
 /// thumbnails. Only a resource reply can mount their keys in the painter.
 #[derive(Clone, Default)]
@@ -86,22 +105,7 @@ impl PicturePreview {
             }
             Err(error) => return Err(error),
         };
-        let limit = u32::from(limit);
-        let (w, h) = (raster.width, raster.height);
-        let image = image::RgbaImage::from_raw(w, h, raster.rgba).ok_or("Invalid raster")?;
-        let edge = w.max(h);
-        let image = if edge > limit {
-            let fit = |n: u32| ((n * limit + edge / 2) / edge).max(1);
-            image::imageops::thumbnail(&image, fit(w), fit(h))
-        } else {
-            image
-        };
-        let picture = Picture {
-            width: image.width(),
-            height: image.height(),
-            pixels: image.pixels().map(|p| u32::from_be_bytes(p.0)).collect(),
-        };
-        Ok((picture, width, height))
+        Ok((fit(raster, limit)?, width, height))
     }
 
     /// Replace the window's pending thumbnails before queueing a call.

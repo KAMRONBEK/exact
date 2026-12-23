@@ -14,7 +14,8 @@ mod style_syntax;
 pub(crate) use prop_syntax::{prop_syntax, PropSyntax};
 use style_syntax::row_syntax;
 pub(crate) use style_syntax::{
-    enum_argument, grid_tokens, style_binding, style_input, style_syntax, StyleSyntax,
+    additional, enum_argument, grid_tokens, safe_area_padding, style_binding, style_input,
+    style_syntax, StyleSyntax,
 };
 
 /// A literal, as an author wrote it, for a message.
@@ -401,6 +402,12 @@ pub(crate) fn check_style_value(
     scope: &Scope,
     shapes: &Shapes,
 ) -> Result<(), LowerError> {
+    if a.name == "-exact-additional-safe-area" {
+        return additional(&a.value, None, false).map(|_| ());
+    }
+    if a.name == "-exact-safe-area-padding" {
+        return safe_area_padding(&a.value).map(|_| ());
+    }
     if a.name == "-exact-safe-area-ignore" {
         return safe_area_ignore(&a.value).map(|_| ());
     }

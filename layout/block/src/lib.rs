@@ -703,11 +703,7 @@ impl MeasuredBlockFrame {
         if let Some(scroll) = self.scroll_content_mut() {
             let port = owner.scrollport(size);
             let axes = owner.writing.reversed_physical_axes();
-            if positioned(style) {
-                scroll.include_positioned(r, offset, child.size, port, axes);
-            } else {
-                scroll.include_in_flow(r, offset, port, axes);
-            }
+            scroll.include_reachable(r, offset, port, axes);
         } else if has_scrollable_area(r) {
             self.include_overflow(r, offset);
         }
@@ -907,12 +903,6 @@ impl MeasuredBlockFrame {
             && !self.adjoins
         {
             end = end.add_unit(sum(self.pending));
-            let writing = ctx.tree.style(ctx.node).writing;
-            let padding_end = logical::physical_axis_sides(writing, self.metrics.padding)[1][1];
-            let has_pending = self.pending != MarginStrut::default();
-            if let Some(scroll) = self.scroll_content_mut().filter(|_| has_pending) {
-                scroll.include_block_flow_end(end.add_unit(padding_end));
-            }
         }
         if self.separate {
             if let Some(ex) = self.extras.as_deref() {
@@ -925,7 +915,7 @@ impl MeasuredBlockFrame {
         let free = LayoutSum::ZERO
             .add_unit(self.height)
             .sub_unit(self.metrics.edges[1])
-            .sub_unit(end.sub_unit(self.metrics.start.y).saturate_to_unit())
+            .sub_unit(end.sub_unit(self.metrics.start.y).saturate_to_unit().max(Z))
             .saturate_to_unit();
         if self
             .extras
@@ -1241,7 +1231,7 @@ impl MeasuredBlockFrame {
             }
             Phase::AlignContent => {
                 let mut alignment = core::mem::take(&mut self.extras().alignment);
-                if alignment.step(self) {
+                if alignment.step(self, ctx) {
                     self.after_flow(ctx);
                 }
                 self.extras().alignment = alignment;

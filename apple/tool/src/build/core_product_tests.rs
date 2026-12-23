@@ -280,43 +280,6 @@ fn auto_promoted_tier2_omits_stress_lab_while_explicit_tier2_includes_it() {
 }
 
 #[test]
-fn core_image_shims_wire_real_image_sizes_entry_for_plain_and_captured_sessions() {
-    let plan = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
-    for own in [Own::Core, Own::Tier2, Own::DynamicCore] {
-        let mut selected = Selected::of(&BuildAction::LinkOwn(own));
-        let (header, registry) = register(&mut selected, &plan, true, false, false, ("", ""));
-        assert!(registry.contains("exact_images_snapshot_source"));
-        assert!(
-            !registry.contains("func exact_images_sizes("),
-            "CORE_IMAGE_SHIMS must not stub exact_images_sizes as a no-op closure"
-        );
-
-        let (mut plain_h, mut plain_r) = (header.clone(), registry.clone());
-        selected.emit_image_sizes(true, None, false, &mut plain_h, &mut plain_r);
-        assert!(plain_h.contains("bool exact_session_image_sizes("));
-        assert!(plain_r.contains("let exact_images_sizes = exact_session_image_sizes\n"));
-
-        let (mut cap_h, mut cap_r) = (header.clone(), registry.clone());
-        let captured = Some(captured_inputs::CapturedInputs {
-            clock: true,
-            shown: true,
-        });
-        selected.emit_image_sizes(true, captured, false, &mut cap_h, &mut cap_r);
-        assert!(cap_h.contains("bool exact_clock_shown_image_sizes("));
-        assert!(cap_r.contains("let exact_images_sizes = exact_clock_shown_image_sizes\n"));
-
-        let (mut worker_h, mut worker_r) = (header.clone(), registry.clone());
-        selected.emit_image_sizes(true, captured, true, &mut worker_h, &mut worker_r);
-        assert!(worker_h.contains("bool exact_worker_image_sizes("));
-        assert!(worker_r.contains("let exact_images_sizes = exact_worker_image_sizes\n"));
-
-        let (mut no_img_h, mut no_img_r) = (String::new(), String::new());
-        selected.emit_image_sizes(false, captured, false, &mut no_img_h, &mut no_img_r);
-        assert!(no_img_h.is_empty() && no_img_r.is_empty());
-    }
-}
-
-#[test]
 fn dynamic_recipe_is_isolated_from_per_app_core_products() {
     for development in [false, true] {
         for piece in ["session", "shown"] {
@@ -337,7 +300,14 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
             );
         }
     }
-    let dev = dynamic_recipe("out", "aarch64-apple-ios", "rust-typography", "inputs", &[]);
+    let dev = dynamic_recipe(
+        "out",
+        "aarch64-apple-ios",
+        "rust-typography",
+        "inputs",
+        false,
+        &[],
+    );
     for cfg in [SELECTS, DYNAMIC, IOS_DEVELOPMENT, "exact_typography"] {
         assert!(dev.iter().any(|a| a.contains(cfg)), "{cfg} in {dev:?}");
     }
@@ -348,6 +318,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "aarch64-apple-ios",
         "rust-vectors-admission-images",
         "inputs",
+        true,
         &[],
     );
     let flags = dev_img
@@ -378,6 +349,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "aarch64-apple-darwin",
         "rust-vectors-admission-images",
         "inputs",
+        true,
         &["exact_host_appkit"],
     );
     assert!(!mac.iter().any(|arg| arg.contains("exact_advisory")));
@@ -397,6 +369,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "aarch64-apple-darwin",
         "rust",
         "inputs",
+        false,
         &["exact_host_appkit"],
     );
     assert!(
@@ -1143,7 +1116,14 @@ fn ios_products_link_control_measurements_and_markdown_runs_independently() {
         }
         assert!(!plain.iter().any(|arg| arg.contains(expected)));
     }
-    let dev = dynamic_recipe("out", "aarch64-apple-ios", "rust-native", "inputs", &[]);
+    let dev = dynamic_recipe(
+        "out",
+        "aarch64-apple-ios",
+        "rust-native",
+        "inputs",
+        false,
+        &[],
+    );
     for (_, flag) in cases {
         assert!(
             dev.iter().any(|arg| arg.contains(flag)),

@@ -301,8 +301,10 @@ pub(crate) struct ActiveFrame {
     pub(crate) poolable: bool,
     pub(crate) solver_id: Solver,
     pub(crate) node: NodeKey,
-    pub(crate) caller: Option<(NodeKey, Solver, Epoch, u64)>,
+    pub(crate) caller: Option<Caller>,
     pub(crate) run_serial: u64,
+    /// The serial it shares with an earlier run (`Caller::joined`).
+    pub(crate) joins: Option<u64>,
     pub(crate) input: CacheInput,
     pub(crate) solver: Box<dyn SolverFrame>,
     pub(crate) shaping: Vec<ShapeResult>,
@@ -352,6 +354,8 @@ pub(crate) struct Work {
     /// What the box of the frame on top saved, while it is read: that frame waits. Only
     /// a solver that resumes knows its type.
     pub(crate) resuming: core::cell::Cell<Option<Box<dyn core::any::Any>>>,
+    /// The serial the root's runs share.
+    pub(crate) joins: Option<u64>,
     /// A question asked inside a cold run is being answered: an empty stack is not the root's.
     pub(crate) nested: bool,
     /// The levels a cold run may descend, less those of the cold runs it is asked inside.
@@ -1009,6 +1013,7 @@ impl JobState {
         work.release = None;
         work.answer_proof = None;
         work.root_cold = None;
+        work.joins = None;
         work.preserve_layout_root = false;
         work.record_observations = false;
         work.warm_same_space = false;

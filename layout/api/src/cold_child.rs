@@ -25,9 +25,7 @@ pub fn border_box(size: LayoutSize) -> LayoutRect {
     }
 }
 
-/// Whether a box without children still has content size in each axis: the explicit
-/// tracks of a grid, which exist without items (CSS Grid 2 §7.1).
-pub fn sized_by_tracks(s: &BoxStyle) -> [bool; 2] {
+fn has_tracks(s: &BoxStyle) -> [bool; 2] {
     let grid = matches!(s.display, Display::Grid | Display::GridLanes);
     let repeats = &s.grid_container.auto_repeat;
     [
@@ -36,11 +34,18 @@ pub fn sized_by_tracks(s: &BoxStyle) -> [bool; 2] {
     ]
 }
 
+/// Whether a box without children still has content size in each axis: the explicit
+/// tracks of a grid, which exist without items (CSS Grid 2 §7.1). The rows of empty grid
+/// lanes give it no height, as in Chromium.
+pub fn sized_by_tracks(s: &BoxStyle) -> [bool; 2] {
+    let [columns, rows] = has_tracks(s);
+    [columns, rows && s.display == Display::Grid]
+}
+
 /// Whether only the grid solver can lay out a box without children: its rows give it a
-/// height, or it scrolls to its columns.
+/// height, or it scrolls to its tracks.
 pub fn childless_needs_tracks(s: &BoxStyle) -> bool {
-    let [columns, rows] = sized_by_tracks(s);
-    rows || columns && s.is_scroll_container()
+    sized_by_tracks(s)[1] || s.is_scroll_container() && has_tracks(s).contains(&true)
 }
 
 impl FragmentArena {
@@ -65,6 +70,24 @@ impl FragmentArena {
             return None;
         }
         Some(child)
+    }
+
+    /// Whether the children of `list` before `end` overflow no further down than `height`,
+    /// the height of a patched box that got shorter: what they overflowed was inside it.
+    pub fn holds_overflow(
+        &self,
+        tree: &dyn LayoutTree,
+        list: &ChildList,
+        end: usize,
+        height: LayoutUnit,
+    ) -> bool {
+        list.iter().take(end).all(|c| {
+            let below = self.with(c.fragment, |f| {
+                let r = f.overflow_for_parent(tree.style(f.node));
+                i64::from(r.y.raw()) + i64::from(r.height.raw())
+            });
+            i64::from(c.offset.y.raw()) + below <= i64::from(height.raw())
+        })
     }
 
     /// Inserts `fragment` under the runner's `key`, or under `space` when the parent asked

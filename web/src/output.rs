@@ -175,9 +175,9 @@ pub(crate) fn open_document(
     let (markup, scripts) = if launch.is_empty() {
         (page.html.as_str(), "")
     } else {
-        // Projection appends these two fields after the rendered markup.
+        // The launch starts before the data and scripts that follow the markup.
         page.html
-            .split_at(page.html.len() - page.shape_data.len() - page.activation.len())
+            .split_at(page.html.len() - page.tail - page.activation.len())
     };
     let css = crate::sanitize::escape_inline_style(css);
     let preconnect = &page.request_head.preconnect;

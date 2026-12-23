@@ -144,8 +144,19 @@ component Player:
     if expanded:
       scrollIntoView("tracks", track.id, block="nearest")
     expanded = !expanded
-  action transport(key: string, event: KeyboardEvent):
-    if seekable && !event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && !event.repeat:
+  action focusTrack(index: number):
+    let target = trackAt(tracks, index).id
+    scrollIntoView("tracks", target, block="nearest")
+    focus(target)
+    preventDefault()
+  action transport(rowIndex: number, key: string, event: KeyboardEvent):
+    let plain = !event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && !event.repeat
+    if plain && !expanded && tracks.length > 0 && (key == "Home" || key == "End" || key == "ArrowUp" || key == "ArrowDown"):
+      let last = tracks.length - 1
+      let from = rowIndex < 0 ? position : rowIndex
+      let adjacent = key == "ArrowUp" ? max(0, from - 1) : min(last, from + 1)
+      focusTrack(key == "Home" ? 0 : key == "End" ? last : adjacent)
+    elif seekable && plain:
       let tenth = key.length == 1 ? "0123456789".indexOf(key) : -1
       if tenth >= 0:
         jump(floor(duration * tenth / 10))
@@ -167,6 +178,8 @@ component Player:
     elif key == "Escape" && expanded:
       togglePicture()
       preventDefault()
+    elif key == "Escape" && plain && rowIndex >= 0:
+      focusTrack(position)
     elif (key == "MediaPlay" && paused) || (key == "MediaPause" && !paused):
       toggle()
   action moveTo(index: number):
@@ -268,7 +281,7 @@ component Player:
       paused = true
       notice = "Cannot play this track"
   view:
-    column keydown=transport width="100%" height="100%" padding=20 gap=7 box-sizing="border-box" background-color=(expanded ? "#101819" : "light-dark(#f6f5f2, #15191e)"):
+    column keydown=transport(-1) width="100%" height="100%" padding=20 gap=7 box-sizing="border-box" background-color=(expanded ? "#101819" : "light-dark(#f6f5f2, #15191e)"):
       head title=(track.title == "" ? "Player" : `${track.title} — Player`)
       if failed(queue):
         text "Could not open your playlist" font-size=20 color="light-dark(#972d20, #ffa897)"
@@ -342,7 +355,7 @@ component Player:
           list id="tracks" virtualized=true reorderdrop=moveTrack flex=1 min-height=0 width="100%" max-width=960 align-self="center" estimated-item-height=48 background-color="light-dark(#ffffff, #22282c)" testId="queue":
             for item, i in tracks key=item.id:
               row height=48 width="100%" align-items="center" padding-right=10 gap=8 box-sizing="border-box" background-color=(position == i ? "light-dark(#d9ede6, #1e423b)" : "light-dark(#ffffff, #22282c)"):
-                button press=choose(i) height=48 flex=1 min-width=0 appearance="none" text-align="start" padding=0 aria-label=`Play ${item.title} · ${item.format}` testId=`play-${i}`:
+                button id=item.id keydown=transport(i) press=choose(i) height=48 flex=1 min-width=0 appearance="none" text-align="start" padding=0 aria-label=`Play ${item.title} · ${item.format}` testId=`play-${i}`:
                   row width="100%" height=48 align-items="center" padding-right=8 gap=14 box-sizing="border-box":
                     column width=4 height=28 border-radius=2 background-color=(position == i ? "light-dark(#066755, #8ce2c7)" : "transparent")
                     text `${i + 1}` width=24 font-size=14 color="light-dark(#4d605f, #b1bebb)"

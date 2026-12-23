@@ -1451,6 +1451,7 @@ grow = [
   [1, "Resolve the default pane arrangement before comparing UIKit updates (LLP 1245.000)."],
   [21, "Select the APNs delegate and dispatch local reminders and push operations independently (LLP 1209.003 D1)."],
   [15, "Keep scroll indicators on the current display while their page resizes during a fold (LLP 1123 D14)."],
+  [7, "Apply signed route insets without replacing other contributions to the controller (LLP 1123 D11)."],
 ]
 
 [[piece]]
@@ -2274,6 +2275,9 @@ grow = [
   [23, "Select public account reads and sends for the Android host without enabling private account partitions (LLP 1172.009 E5)."],
   [1, "Select the shared Markdown label producer independently of the Apple host (LLP 1186.005 D1)."],
   [5, "Include standalone rows when comparing restored scenes and select Markdown labels within the integrated engine budget (LLP 1186.005 D1)."],
+  [38, "Mount new rows in one order and keep the rows under a condition that still holds (LLP 1190)."],
+  [54, "Direct item-0 key evaluation, pre-sized std duplicate numbering, and SizeIndex ReplaceSummary for keyed virtualized list filtering."],
+  [22, "Resolve automatic safe-area padding for Apple and share it with the style inspector (LLP 1123 D11)."],
 ]
 
 [[piece]]
@@ -3260,6 +3264,7 @@ grow = [
   [220, "Take the synchronous flex fast path for bounded and minimum-sized items, static-position and childless positioned boxes, and text that clips its overflow, and refuse up front what it would decline (LLP 1186.001)."],
   [92, "Record no observations below a root's first layout until it settles between turns, and find an unobserved box's accepted fragment through its observed ancestor (LLP 1186.006)."],
   [158, "Take the cold grid fast path for min-content columns, hidden-overflow and min-height items and intrinsic questions, and reuse a grid item's natural height under a fixed min-height (LLP 1186.001)."],  [543, "Answer intrinsic questions on the cold flex and grid paths without frames, widen the natural-height proof, and cut first-layout lookups and growth (LLP 1186.001)."],  [1312, "Take the cold block and flex paths for scroll containers, wrapping rows, flex-basis columns and plain-block intrinsic questions, memoize cold intrinsics, pack interned spaces, and walk first-layout receipts directly (LLP 1186.001)."],  [520, "Route cold flex intrinsic probes through one module that also answers grid and block children, share stateless cold frames, keep small child lists inline, and reuse inflexible column items' measured fragments (LLP 1186.001)."],
+  [186, "Keep in a box's record what every run of its parent asked, so an edit stops at a box whose answers hold (LLP 1186.006)."],
 ]
 
 [[piece]]
@@ -3884,6 +3889,8 @@ seeded = "cargo test -p exact-windows seeded_"
 interface = "host/windows/src/lib.rs"
 ceiling = 500
 grow = [
+  [2, "Allow horizontal root navigation with per-button keys and enable it for Player (LLP 1197 D1)."],
+  [-3, "Share the Markdown command table between the menus and format bar (LLP 1197 D2)."],
   [2, "Expose Markdown link editing in both menus and on Ctrl+K (LLP 1197 D2)."],
   [1, "Let Files use the full-screen shortcut for folder and picture previews (LLP 1197 D1)."],
   [94, "Let an opted-in window fill its monitor and restore its previous placement with F11 or Escape (LLP 1197 D1)."],
@@ -4016,6 +4023,8 @@ grow = [
   [147, "Publish visible slider values and deliver validated adjustments through the window command queue (LLP 1197 D5)."],
   [148, "Expose Windows slider ranges, edits and value changes to UI Automation (LLP 1197 D5)."],
   [57, "Keep optional playback clock updates from expiring queued Windows accessibility commands (LLP 1197 D5)."],
+  [236, "Load declared GET sources and follow one native input through tabs and branches in the plain runner (LLP 1197 D1 and D2)."],
+  [135, "Fetch, decode and keep pictures named by URL in the plain runner (LLP 1197 D1)."],
 ]
 
 [[piece]]
@@ -4293,6 +4302,8 @@ grow = [
   [53, "Share numeric slider values and explicit adjustments with desktop accessibility clients (LLP 1197 D1, LLP 1231.000 D22)."],
   [117, "Keep bounded Undo and Redo history in direct Wayland text fields and restore the selection with each edit (LLP 1231.000 D3)."],
   [6, "Focus enabled sliders by keyboard from desktop accessibility commands (LLP 1197 D5)."],
+  [17, "Share the declared read workers with a display that has no desktop presenter (LLP 1197 D1)."],
+  [22, "Ask a still picture provider once while its source stays mounted (LLP 1197 D1)."],
 ]
 
 [[piece]]

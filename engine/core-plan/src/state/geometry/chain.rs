@@ -52,6 +52,10 @@ impl NativeBand {
     }
 
     pub fn valid_chain(entries: &[Self]) -> bool {
+        Self::validate(entries, false)
+    }
+
+    fn validate(entries: &[Self], appkit: bool) -> bool {
         let mut seen = 0u32;
         for (index, e) in entries.iter().enumerate() {
             if e.relation == 0 {
@@ -102,7 +106,9 @@ impl NativeBand {
                 || !e.frame.iter().all(|n| n.is_finite())
                 || e.frame[2] < 0.
                 || e.frame[3] < 0.
-                || !e.insets.iter().all(|n| n.is_finite() && *n >= 0.)
+                || !e.insets.iter().all(|n| {
+                    n.is_finite() && (*n >= 0. || (appkit && e.available == 1 && e.relation < 5))
+                })
             {
                 return false;
             }
@@ -122,7 +128,7 @@ fn unbounded(plan: &Plan, ty: TypesId) -> Option<TypesId> {
 fn entry(fields: Projection<'_>, ty: TypesId, index: usize, band: &NativeBand) -> Option<Value> {
     let plan = fields.plan;
     let numbered = band.relation == 0;
-    record(plan, ty, |name, field| match name {
+    project_record::<0>(plan, ty, |name, field| match name {
         "number" => fields.optional(field, numbered, |_| Some(Value::Number((index + 1) as f64))),
         "relation" => fields.optional(field, !numbered, |_| {
             Some(Value::str(RELATIONS.get(band.relation as usize)?))
@@ -146,7 +152,7 @@ fn entry(fields: Projection<'_>, ty: TypesId, index: usize, band: &NativeBand) -
             } else {
                 (["top", "right", "bottom", "left"], band.insets)
             };
-            record(plan, inner, |key, _| {
+            project_record::<0>(plan, inner, |key, _| {
                 Some(Value::Number(f64::from(
                     values[names.iter().position(|&s| s == key)?],
                 )))
@@ -159,7 +165,7 @@ fn entry(fields: Projection<'_>, ty: TypesId, index: usize, band: &NativeBand) -
 pub(super) fn project(fields: Projection<'_>, ty: TypesId, reading: &Reading) -> Option<Value> {
     let plan = fields.plan;
     let entries = reading.chain.as_deref();
-    record(plan, ty, |name, field| match name {
+    project_record::<0>(plan, ty, |name, field| match name {
         "available" => Some(Value::Bool(entries.is_some())),
         "generation" => Some(Value::Number(reading.generation as f64)),
         "entries" => fields.optional(field, entries.is_some(), |list| {
@@ -251,7 +257,17 @@ impl<'a> NativeReport<'a> {
     }
 
     pub fn valid(self) -> bool {
-        NativeBand::valid_chain(self.bands)
+        self.validate(false)
+    }
+
+    /// AppKit views can report negative safe area. Screen and content-layout
+    /// obstructions still describe nonnegative distances.
+    pub fn valid_appkit(self) -> bool {
+        self.validate(true)
+    }
+
+    fn validate(self, appkit: bool) -> bool {
+        NativeBand::validate(self.bands, appkit)
             && self.auxiliary.is_none_or(|areas| {
                 areas
                     .iter()
@@ -279,7 +295,7 @@ pub(super) fn reserved(fields: Projection<'_>, ty: TypesId, reading: &Reading) -
     fields.optional(ty, rows.is_some(), |list| {
         let item = unbounded(plan, list)?;
         let read = |r: &ReservedRegion| {
-            record(plan, item, |name, field| match name {
+            project_record::<0>(plan, item, |name, field| match name {
                 "id" => Some(Value::Number(r.id.into())),
                 "kind" => Some(Value::str(if r.kind == 0 {
                     "division"

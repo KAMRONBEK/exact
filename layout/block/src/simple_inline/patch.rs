@@ -245,6 +245,10 @@ pub(super) fn try_patch_prev_block(
     }
     let last = *list.get(kids.len() - 1)?;
     let last_style = tree.style(kids[kids.len() - 1]);
+    // The end of the flow is read from its offset, which a relative inset moves.
+    if !crate::resume::child_style_ok(last_style) {
+        return None;
+    }
     let last_m = block_margins(last_style, basis[0], calc).ok()?;
     let (last_h, last_end, last_sc) = ctx.arena.with(last.fragment, |f| {
         (f.size.height, f.end_margin_strut, f.self_collapsing)
@@ -257,6 +261,11 @@ pub(super) fn try_patch_prev_block(
         .add_unit(last_h)
         .add_unit(sum(margin(last_end, last_m.bottom)));
     let height = metrics.used(1, end_cursor.sub_unit(metrics.start.y).saturate_to_unit());
+    if height < ctx.arena.with(pf, |f| f.size.height)
+        && !ctx.arena.holds_overflow(tree, &list, last_dirty, height)
+    {
+        return None;
+    }
     let baselines = crate::resume::compute_baselines(ctx.arena, tree, kids, &list)?;
     let size = LayoutSize {
         width: target_w,

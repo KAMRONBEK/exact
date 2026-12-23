@@ -29,16 +29,22 @@ pub(super) enum Binding {
     Clear(StylePropId),
 }
 
-pub(super) fn href(s: &str) -> bool {
+/// Empty links, absolute app paths and URLs are valid. Only non-native hosts accept fragments.
+#[inline]
+pub fn href(s: &str) -> bool {
     s.is_empty()
         || (!cfg!(exact_native) && s.starts_with('#'))
         || (s.starts_with('/') && !s.starts_with("//"))
-        || s.split_once(':').is_some_and(|(scheme, _)| {
-            !scheme.is_empty()
-                && scheme.chars().enumerate().all(|(i, c)| {
-                    c.is_ascii_alphabetic() || (i > 0 && (c.is_ascii_digit() || "+-.".contains(c)))
-                })
-        })
+        || valid_href_scheme(s)
+}
+
+pub fn valid_href_scheme(s: &str) -> bool {
+    s.split_once(':').is_some_and(|(scheme, _)| {
+        !scheme.is_empty()
+            && scheme.chars().enumerate().all(|(i, c)| {
+                c.is_ascii_alphabetic() || (i > 0 && (c.is_ascii_digit() || "+-.".contains(c)))
+            })
+    })
 }
 
 /// A named value that cannot produce the first revision in this catalogue.
@@ -192,17 +198,13 @@ fn binding_in<const SELECT: u32>(
                         return Some(Binding::Linked(id, StyleValue::Keyword(n as u16)));
                     }
                     styles::Literal::Str(s) => {
-                        let resolved = links
-                            .theme
-                            .and_then(|t| {
-                                if t.contextual {
-                                    (t.colour)(plan, s)
-                                } else {
-                                    crate::theme::family(plan, s)
-                                }
-                            })
-                            .unwrap_or(s);
-                        if let Some(idx) = crate::theme::font_family_stack(plan, resolved) {
+                        let raw = |s| crate::theme::font_family_stack(plan, s);
+                        let index = match theme {
+                            Some(t) if t.contextual => raw((t.colour)(plan, s).unwrap_or(s)),
+                            Some(_) => crate::theme::family(plan, s).or_else(|| raw(s)),
+                            None => raw(s),
+                        };
+                        if let Some(idx) = index {
                             return Some(Binding::Linked(id, StyleValue::Keyword(idx)));
                         }
                     }

@@ -63,6 +63,7 @@ pub(crate) fn package(
     let key = dir.join("development.p12");
     development_key(sdk, &key, "365")?;
     let opts = HybridVerifyOptions {
+        host_dev: true,
         from_host_jars,
         precompiled_host: stage.is_some(),
         apk: sign_aligned(sdk, dir, &key)?,
@@ -127,7 +128,9 @@ fn assemble(
     run(
         aapt()
             .current_dir(dir)
-            .args(["package", "-u", "-0", "dex", "-0", "so", "-0", "plan"])
+            .args([
+                "package", "-u", "-0", "dex", "-0", "so", "-0", "plan", "-0", "exls",
+            ])
             // Staging already filtered the assets. AAPT defaults also drop _* and CVS directories.
             .args(["--ignore-assets", "!.git"])
             .args(["-F", "unsigned.apk", "payload"])
@@ -248,18 +251,7 @@ fn compile_only_classes(src: &Path) -> impl Iterator<Item = &'static str> {
 }
 
 fn copy_dex(source: &Path, payload: &Path) -> std::io::Result<()> {
-    use std::io::Error;
-    let mut dex = Vec::new();
-    for file in fs::read_dir(source)? {
-        let name = file?.file_name();
-        if let Some(name) = name.to_str().filter(|n| n.ends_with(".dex")) {
-            let index =
-                dex_entry_index(name).ok_or_else(|| Error::other("invalid DEX filename"))?;
-            dex.push((index, name.to_owned()));
-        }
-    }
-    order_dex(&mut dex).map_err(Error::other)?;
-    for (_, name) in dex {
+    for name in dex_files(source)? {
         fs::copy(source.join(&name), payload.join(name))?;
     }
     Ok(())
@@ -298,7 +290,7 @@ fn check_plan(bytes: &[u8], plan: &Plan, installed: bool) -> Result<()> {
         let item = item?;
         match item.name {
             HYBRID_PLAN if stored.is_none() && item.method == 0 => stored = Some(item.data),
-            "AndroidManifest.xml" | "resources.arsc" | HYBRID_ADMISSION => {}
+            "AndroidManifest.xml" | "resources.arsc" | HYBRID_ADMISSION | HYBRID_LAUNCH_EXLS => {}
             name if is_bundled_asset(name, &BUNDLED_IMAGE_EXTS) => {}
             name => return Err(format!("Cannot relink Android host entry {name}")),
         }

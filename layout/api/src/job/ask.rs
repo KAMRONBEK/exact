@@ -46,9 +46,14 @@ impl<T: LayoutTree> Asking<'_, T> {
         let caller = work
             .record_observations
             .then(|| {
-                work.stack
-                    .last()
-                    .map(|f| (f.node, f.solver_id, self.tree.epoch(f.node), f.run_serial))
+                work.stack.last().map(|f| Caller {
+                    node: f.node,
+                    solver: f.solver_id,
+                    epoch: self.tree.epoch(f.node),
+                    run: f.joins.unwrap_or(f.run_serial),
+                    joined: f.joins.is_some(),
+                    measuring: f.run_serial == 0,
+                })
             })
             .flatten();
         let kind = if matches!(q.kind, QuestionKind::Measure(_)) {
@@ -93,16 +98,16 @@ impl<T: LayoutTree> Asking<'_, T> {
                     .flatten()
                 {
                     if let Some(id) = self.state.arena.lookup_normalized_space(space) {
-                        let hit = cache.lookup(q.solver, kind, (id, epoch)).or_else(|| {
-                            flex_measure_hit
-                                .then(|| cache.lookup(q.solver, CacheKind::Layout, (id, epoch)))
-                                .flatten()
+                        let find = |kind| Some((cache.lookup(q.solver, kind, (id, epoch))?, kind));
+                        let hit = find(kind).or_else(|| {
+                            let (hit, _) = find(CacheKind::Layout).filter(|_| flex_measure_hit)?;
+                            Some((hit, CacheKind::MeasuredByLayout))
                         });
-                        if let Some((frag_id, proof)) = hit {
+                        if let Some(((frag_id, proof), kind)) = hit {
                             let answer = FrameAnswer::Layout(frag_id);
                             if work.record_observations && caller.is_some() {
                                 self.record_observation(
-                                    caller,
+                                    caller.as_ref(),
                                     q.node,
                                     q.solver,
                                     CacheInput::Box(kind, id, epoch),
@@ -144,7 +149,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                     let answer = FrameAnswer::Intrinsic(sizes);
                     if work.record_observations && caller.is_some() {
                         self.record_observation(
-                            caller,
+                            caller.as_ref(),
                             q.node,
                             q.solver,
                             CacheInput::Intrinsic(*i),
@@ -200,7 +205,14 @@ impl<T: LayoutTree> Asking<'_, T> {
                 );
                 match res {
                     Ok(answer) => {
-                        self.finish_inline_answer(work, caller, q.node, q.solver, input, answer);
+                        self.finish_inline_answer(
+                            work,
+                            caller.as_ref(),
+                            q.node,
+                            q.solver,
+                            input,
+                            answer,
+                        );
                         return Ok(());
                     }
                     Err(e) => {
@@ -218,6 +230,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                 node: q.node,
                 caller,
                 run_serial: 0,
+                joins: None,
                 input,
                 solver,
                 shaping: Vec::new(),
@@ -243,7 +256,12 @@ impl<T: LayoutTree> Asking<'_, T> {
                     match outcome {
                         Ok(answer) => {
                             self.finish_inline_answer(
-                                work, caller, q.node, q.solver, input, answer,
+                                work,
+                                caller.as_ref(),
+                                q.node,
+                                q.solver,
+                                input,
+                                answer,
                             );
                             return Ok(());
                         }
@@ -276,6 +294,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                     node: q.node,
                     caller,
                     run_serial: 0,
+                    joins: None,
                     input,
                     solver,
                     shaping: Vec::new(),
@@ -342,7 +361,7 @@ impl<T: LayoutTree> Asking<'_, T> {
         }
         if w.record_observations && !w.stack.is_empty() {
             self.record_observation(
-                frame.caller,
+                frame.caller.as_ref(),
                 frame.node,
                 frame.solver_id,
                 frame.input,

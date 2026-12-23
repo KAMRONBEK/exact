@@ -4,8 +4,9 @@ type Cell = {
 }
 type Row = { index: number, cells: Cell[] }
 type FillLimit = { row: number, column: number, lastRow: number, lastColumn: number }
+type ForwardSpan = { first: number, last: number }
 type Sheet = {
-  start: number, firstFormula: number, firstForward: number, columns: string[], rows: Row[],
+  start: number, firstFormula: number, forward: ForwardSpan[], columns: string[], rows: Row[],
   limits: FillLimit[], formulas: number, errors: number[], error: string, tsv: string,
 }
 
@@ -422,15 +423,15 @@ function expands(fill: string): boolean {
   return fill === "expand" || fill === "expandDown" || fill === "expandRight"
 }
 
-// Pastes supply their own text. Stop at the next fill or clear because a
-// fill can copy earlier results beyond the rectangle that gets replaced.
+// A later fill can copy earlier results outside the replaced rectangle.
+// A paste or expansion supplies its own text.
 function replacedFill(fill: Edit, edits: readonly Edit[], index: number): boolean {
   for (let i = index + 1; i < edits.length; i++) {
     const next = edits.at(i)!
     if (!next.fill || expands(next.fill)) continue
     // A covering fill in the same direction reads a leading edge that
     // the earlier fill left untouched.
-    return (next.fill === "clear" || next.fill === fill.fill) &&
+    return (next.fill === "clear" || next.fill === "set" || next.fill === fill.fill) &&
       next.row <= fill.row && next.column <= fill.column &&
       next.row + next.height >= fill.row + fill.height &&
       next.column + next.width >= fill.column + fill.width
@@ -501,7 +502,7 @@ function csvRow(line: string, row: number): string[] {
 
 export function calculate(input: string, edits: readonly Edit[], csv: boolean, boundary: readonly Row[], replay: number): Sheet {
   const empty = (error: string): Sheet => ({
-    start: 0, firstFormula: 0, firstForward: 0, columns: [], rows: [], limits: [], formulas: 0, errors: [], error, tsv: "",
+    start: 0, firstFormula: 0, forward: [], columns: [], rows: [], limits: [], formulas: 0, errors: [], error, tsv: "",
   })
   if (input.length > 65536) return empty("Open a smaller table (64 KiB maximum).")
   if (input.includes("\u0000")) return empty("Remove null characters before opening this table.")
@@ -571,15 +572,23 @@ export function calculate(input: string, edits: readonly Edit[], csv: boolean, b
     }
     if (edit.fill && !expands(edit.fill)) {
       const across = edit.fill === "right"
-      if ((!across && edit.fill !== "down" && edit.fill !== "clear") ||
+      const constant = edit.fill === "clear" || edit.fill === "set"
+      if ((!across && edit.fill !== "down" && !constant) ||
           edit.row < 0 || edit.height < 1 || edit.row + edit.height > data.length ||
           edit.column < 0 || edit.width < 1 || edit.column + edit.width > width) {
         return empty("Choose a range inside the table.")
       }
-      if (edit.fill === "clear") {
+      if (constant) {
+        const value = edit.fill === "clear" ? "" : edit.text
+        if (edit.fill === "set" && (!value.trim() || value.trim().startsWith("=") ||
+            value.length > 256 || /[\t\n\r\0]/.test(value))) {
+          return empty("Choose one value without a formula.")
+        }
         const end = edit.column + edit.width
         for (let r = edit.row; r < edit.row + edit.height; r++) {
-          data.at(r)!.fill("", edit.column, end)
+          const row = data.at(r)!
+          while (value && row.length < end) row.push("")
+          row.fill(value, edit.column, end)
           for (let c = edit.column; c < end; c++) fills.delete(r * stride + c)
         }
         continue
@@ -635,12 +644,12 @@ export function calculate(input: string, edits: readonly Edit[], csv: boolean, b
   const errors: number[] = []
   let formulas = 0
   let reads = 0
-  let firstForward = data.length
-  let evaluating = 0
+  const forward: ForwardSpan[] = []
+  let lastRead = 0
   function read(row: number, col: number, depth: number): number | string {
     if (depth > maxDepth || ++reads > 65536) throw "#LIMIT!"
     // A cache hit or a failing reference can still depend on a later edit.
-    if (row > evaluating && evaluating < firstForward) firstForward = evaluating
+    if (row > lastRead) lastRead = row
     const index = row * width + col
     const cached = results.get(index)
     if (typeof cached === "string") throw cached
@@ -671,7 +680,6 @@ export function calculate(input: string, edits: readonly Edit[], csv: boolean, b
     ? prior.index + 1 : 0
   let firstFormula = data.length
   for (let r = Math.min(start, replay); r < data.length; r++) {
-    evaluating = r
     const previous = start > 0 && r === start ? prior : rows.at(-1)
     const cells: Cell[] = []
     let sources = 0
@@ -719,6 +727,12 @@ export function calculate(input: string, edits: readonly Edit[], csv: boolean, b
         valueBytes: values + (above?.valueBytes || 0),
       })
     }
+    // A cut between rows is safe only when no earlier read crosses it.
+    if (lastRead > r) {
+      const span = forward.at(-1)
+      if (span && span.last >= r) span.last = lastRead
+      else forward.push({ first: r, last: lastRead })
+    }
     if (r >= start) rows.push({ index: r, cells })
   }
   // The reader consumes one leading byte order mark and one final newline.
@@ -727,5 +741,5 @@ export function calculate(input: string, edits: readonly Edit[], csv: boolean, b
   const bytes = rows[rows.length - 1].cells[width - 1].sourceBytes - 1 + byteLength(prefix) + suffix.length
   const tsv = bytes > 65536 ? ""
     : prefix + data.map(row => row.join("\t") + "\t".repeat(width - row.length)).join("\n") + suffix
-  return { start, firstFormula, firstForward, columns, rows, limits, formulas, errors, error: "", tsv }
+  return { start, firstFormula, forward, columns, rows, limits, formulas, errors, error: "", tsv }
 }

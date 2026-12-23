@@ -43,11 +43,25 @@ impl Alignment {
         self.shift != Z
     }
 
-    pub(super) fn step(&mut self, f: &mut MeasuredBlockFrame) -> bool {
+    pub(super) fn step(&mut self, f: &mut MeasuredBlockFrame, ctx: &StepContext<'_>) -> bool {
         let dy = self.shift;
         if self.child < f.children.len() {
-            let offset = &mut f.children[self.child];
-            offset.y = offset.y + dy;
+            let mut placed = *f.children.get(self.child).expect("a child");
+            // A box out of reach until now extends the scroll area, which moves by `dy`
+            // with the last of them.
+            let owner = ctx.tree.style(ctx.node);
+            let size = f.border_box_size(owner.writing);
+            if let Some(scroll) = f.scroll_content_mut() {
+                let mut port = owner.scrollport(size);
+                port.y = port.y - dy;
+                let overflow = ctx.arena.with(placed.fragment, |child| {
+                    child.overflow_for_parent(ctx.tree.style(child.node))
+                });
+                let axes = owner.writing.reversed_physical_axes();
+                scroll.include_reachable(overflow, placed.offset, port, axes);
+            }
+            placed.offset.y = placed.offset.y + dy;
+            f.children[self.child] = placed.offset;
             self.child += 1;
         } else if let Some(entry) = f
             .extras

@@ -184,7 +184,7 @@ pub(super) fn self_position(
     let same = parent_rev == child_rev;
     let side = |start: bool| if start { Start } else { End };
     Some(match alignment {
-        G::Standard(a) | G::Safe(a) => (
+        G::Standard(a) | G::Safe(a) | G::Unsafe(a) => (
             match a {
                 AlignSelf::Start | AlignSelf::FlexStart | AlignSelf::Baseline => Start,
                 AlignSelf::End | AlignSelf::FlexEnd | AlignSelf::LastBaseline => End,
@@ -752,10 +752,12 @@ impl Child {
         f.place(ctx, id, visual);
         let parent_padding = f.metrics.padding;
         if let Some(scroll) = f.scroll_content_mut() {
-            let mut margin = logical::flow_sides(parent_writing, self.m);
+            let mut sides = logical::flow_sides(parent_writing, self.m);
             if self_collapsing && !self.float {
-                margin.top = Z;
-                margin.bottom = Z;
+                sides.top = Z;
+                sides.bottom = Z;
+            } else {
+                sides.bottom = sum(margin(end_margin_strut, sides.bottom));
             }
             scroll.include_flow(
                 p,
@@ -763,7 +765,7 @@ impl Child {
                     width: child_inline,
                     height: child_block,
                 },
-                margin,
+                sides,
                 logical::flow_sides(parent_writing, parent_padding),
                 logical::flow_reverse(parent_writing),
             );
@@ -795,7 +797,7 @@ impl Child {
             f.measured &= proof != HeightProof::Unproved;
             if !style.rendered_legend && parent_writing.mode == style.writing.mode {
                 let last = super::alignment_baseline(style.display, baselines);
-                f.baseline(baselines.first, last, visual.y);
+                f.baseline(baselines.first, last, p.y);
             }
             if self_collapsing && !self.separates {
                 f.pending = margin(join(self.strut, end_margin_strut), lm.block_end);
@@ -823,6 +825,14 @@ impl Child {
                         Z
                     });
                 f.pending = margin(end_margin_strut, lm.block_end);
+            }
+            if self_collapsing {
+                let end = f.cursor.add_unit(sum(f.pending));
+                let padding_end =
+                    logical::physical_axis_sides(parent_writing, parent_padding)[1][1];
+                if let Some(scroll) = f.scroll_content_mut() {
+                    scroll.include_block_flow_end(end.add_unit(padding_end));
+                }
             }
             if !self.bfc && exclusions_out != self.space.exclusions {
                 if let Some(e) = exclusions_out {

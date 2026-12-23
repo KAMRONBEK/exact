@@ -244,6 +244,8 @@ impl Page {
         });
         self.job
             .intern_calc_value(exact_layout::CalcValue::Linear(CalcExpression::default()));
+        self.job
+            .add_px(exact_layout::LengthValue::Percent(0.5), 1. + turn as f32);
     }
 
     /// Removes a box, as the driver does: to its end.

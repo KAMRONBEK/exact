@@ -1,4 +1,4 @@
-//! Observation recording and chunk-shared incremental patching for `simple_inline` flex.
+//! Reuse of earlier layouts and chunk-shared incremental patching for `simple_inline` flex.
 use super::solve_simple_flex;
 use super::support::{
     all_zero_edges, height_sets_width, needs_general_sizing, prebuilt_info, resolve_border_axis,
@@ -41,7 +41,7 @@ fn earlier_layout(
             it.set_obs_reused_prev(true);
             let taken = cold.prev_holds_taken;
             cold.answers_taken += u32::from(taken);
-            it.set_holds_taken_answer(cold.answers_generally() && taken);
+            it.set_holds_taken_answer(taken);
             it.obs_serial = 0;
             return Some(reused);
         }
@@ -60,7 +60,7 @@ fn earlier_layout(
     )?;
     it.obs_serial = 0;
     cold.answers_taken += 1;
-    it.set_holds_taken_answer(cold.answers_generally());
+    it.set_holds_taken_answer(true);
     Some(found)
 }
 
@@ -82,23 +82,38 @@ pub(super) fn resolve_flex_child_container(
     depth: u8,
 ) -> Option<FragmentId> {
     let ch = it.node;
+    // Its lines break at its maximum, which does not resolve while its content is measured.
+    let cs = ctx.tree.style(ch);
+    if cs.max_size[1] != LengthValue::Auto
+        && child_space.fixed[1].is_none()
+        && crate::intrinsic::wraps_as_column(cs)
+        && cs.max_size[1].reads_basis(ctx.tree.calc_table())
+    {
+        return None;
+    }
     it.set_obs_reused_prev(false);
+    if let Some(id) = again.filter(|_| cold.recording_obs()) {
+        core::hint::cold_path();
+        // Kept even when an earlier turn has the answer below: a later resize that leaves
+        // this width as it is asks the item's content height again.
+        cold.keep_layout(ch, it.child_display.child_solver(), id);
+    }
     if prev.is_some() || cold.has_caches() {
         let earlier = earlier_layout(it, idx, child_space, prev, ctx, cold);
         if earlier.is_some() {
             return earlier;
         }
     }
-    // Laid out again in a run that records nothing, the item reuses what its layout
-    // earlier in the run can.
-    let again = again.filter(|_| !cold.recording_obs());
+    // Laid out again, the item reuses what its layout earlier in the run can.
     if let Some(id) = again.filter(|_| cold.answers_generally()) {
+        core::hint::cold_path();
         // Boxes above that are laid out again ask this again: without the answer, each
         // level would double the work.
         cold.keep_layout(ch, it.child_display.child_solver(), id);
     }
-    let outer = cold.prev_holds_taken;
-    cold.prev_holds_taken = again.map_or(outer, |_| it.holds_taken_answer());
+    let outer = (cold.prev_holds_taken, cold.prev_of_this_run);
+    cold.prev_holds_taken = again.map_or(outer.0, |_| it.holds_taken_answer());
+    cold.prev_of_this_run |= again.is_some();
     let child_prev = again.or_else(|| {
         prev.and_then(|pf| ctx.arena.prev_child_at(pf, idx, ch))
             .map(|(id, _)| id)
@@ -116,9 +131,9 @@ pub(super) fn resolve_flex_child_container(
         depth,
         prev.is_none() && !cold.answers_generally(),
     );
-    cold.prev_holds_taken = outer;
+    (cold.prev_holds_taken, cold.prev_of_this_run) = outer;
     let id = id?;
-    it.set_holds_taken_answer(cold.answers_generally() && cold.answers_taken != taken);
+    it.set_holds_taken_answer(cold.answers_taken != taken);
     it.obs_serial = if cold.recording_obs() {
         cold.last_serial()
     } else {
@@ -169,116 +184,11 @@ pub(super) fn flex_item_bookmark_ok(
             <= i64::from(left.raw()) + i64::from(inner_w.raw())
 }
 
-#[inline]
-pub(super) fn flex_prev_keep_serial(
-    node: NodeKey,
-    space: &ConstraintSpace,
-    info: &NodeInfo<'_>,
-    total_children: usize,
-    provisional: Option<EstimateRevision>,
-    ctx: &StepContext<'_>,
-    cold: &ColdContext<'_>,
-) -> Option<u64> {
-    if !cold.recording_obs() {
-        return None;
-    }
-    let pf = cold.prev?;
-    let norm = space.normalize_for(info.deps, info.hints);
-    let ok = ctx.arena.with(pf, |f| {
-        f.node == node
-            && f.children.len() == total_children
-            && f.out_of_flow.is_empty()
-            && f.provisional == provisional
-            && ctx.arena.space(f.key.0) == norm
-    });
-    ok.then(|| cold.prev_serial(node)).flatten()
-}
-
-/// Out of line: a first layout records nothing.
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-pub(super) fn record_flex_child_obs(
-    node: NodeKey,
-    my_serial: u64,
-    prev_keep_serial: Option<u64>,
-    a: usize,
-    b: usize,
-    single_line: bool,
-    c_inner: [Option<U>; 2],
-    c_definite: [bool; 2],
-    it: &SimpleItem,
-    child_id: FragmentId,
-    ctx: &StepContext<'_>,
-    cold: &mut ColdContext<'_>,
-) {
-    if prev_keep_serial.is_some() && it.obs_reused_prev() {
-        return;
-    }
-    let child_space_id = ctx.arena.with(child_id, |f| f.key.0);
-    let final_space = ctx.arena.space(child_space_id);
-    let mut main_ok = final_space.fixed[a].is_none()
-        || (!it.obs_content_main()
-            && !it.has_ratio()
-            && (!it.needs_auto_min()
-                || (it.size[a].is_some()
-                    && (it.target + it.edges[a]) >= it.size[a].unwrap_or(ZERO))));
-    let mut measure_unconstrained_block = false;
-    if a == 1
-        && !c_definite[1]
-        && it.is_leaf()
-        && !main_ok
-        && final_space.fixed[1].is_some()
-        && it.target == it.nat_h
-        && !it.size[1].is_some()
-        && it.min[1] == it.edges[1]
-        && !it.max[1].is_some()
-    {
-        measure_unconstrained_block = true;
-        main_ok = true;
-    }
-    let intrinsic_main = a == 0
-        && it.is_leaf()
-        && !main_ok
-        && final_space.fixed[0].is_some()
-        && it.measured_unconstrained()
-        && !it.has_ratio()
-        && !it.nat_block_cap.is_some()
-        && !it.size[0].is_some();
-    // A column can fix the final width to a fit-content measurement. Replaying
-    // that fixed width alone cannot detect a change in the intrinsic widths.
-    let fitted_cross = a == 1 && it.measured_unconstrained() && it.cross_known.is_some();
-    let intrinsic_sizes = (intrinsic_main || fitted_cross).then(|| MinMaxSizes {
-        min_content: it.clamp(0, it.nat_min_w + it.edges[0]),
-        max_content: it.clamp(0, it.nat_w + it.edges[0]),
-    });
-    main_ok |= intrinsic_main;
-    // A container's fitted width comes from intrinsic widths this record cannot recheck.
-    let fitted_container =
-        a == 1 && it.is_container() && !(it.stretch() && single_line) && !it.size[0].is_some();
-    let cross_ok = final_space.fixed[b].is_none()
-        || (!fitted_container
-            && (it.cross_known.is_some() || (single_line && c_inner[b].is_some())));
-    cold.record_obs(ColdObs {
-        parent: node,
-        parent_solver: Solver::Flex,
-        parent_run: my_serial,
-        child: it.node,
-        child_solver: it.child_display.child_solver(),
-        child_run: (it.obs_serial != 0).then_some(it.obs_serial),
-        fragment: child_id,
-        space: child_space_id,
-        ineligible: !(main_ok && cross_ok),
-        measure_unconstrained_block,
-        intrinsic_sizes,
-        max_content_only: it.min_deferred(),
-    });
-}
-
 /// Compute automatic minimum main size when `flex-basis` is definite (`opt_base`) and
 /// the item has children or a measured leaf, returning `None` when `FlexJob` is needed.
 /// A container's minimum is not measured: it is zero, with an upper bound when the
 /// bound exceeds the base size, which the line then checks its targets against.
-#[inline]
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn auto_min_for_opt_base(
     a: usize,
@@ -420,7 +330,7 @@ fn try_patch_prev_flex_inner(
         if s.min_size[0] != LengthValue::Auto && !s.min_size[0].is_zero_px() {
             c_min0 = resolve_border_axis(
                 s.min_size[0],
-                space.percent_basis[0],
+                space.percent_basis[0].or(Some(ZERO)),
                 s.box_sizing,
                 c_edges[0],
                 calc,
@@ -662,10 +572,7 @@ fn patch_column_flex(
 ) -> Option<FragmentId> {
     let tree = ctx.tree;
     let calc = tree.calc_table();
-    let row_gap = resolve_length(s.gap[1], None, calc)
-        .ok()?
-        .unwrap_or(ZERO)
-        .max(ZERO);
+    let row_gap = used_gap(s.gap[1], None, calc).ok()?;
     let first = dirty[0];
     let last = dirty[dirty.len() - 1];
     let mut cum_dy = ZERO;
@@ -869,6 +776,9 @@ fn patch_column_flex(
         touched += 1;
     }
 
+    if cum_dy < ZERO && !ctx.arena.holds_overflow(tree, list, last, old_h + cum_dy) {
+        return None;
+    }
     if cum_dy != ZERO {
         list.shift_y_from(ctx.arena, last + 1, cum_dy);
         if last + 1 < kids.len() {
@@ -1306,6 +1216,13 @@ fn patch_row_wrap_flex(
         list.shift_y_from(ctx.arena, line_end, dy);
     }
     drop(sib_nat_ids);
+    if dy < ZERO
+        && !ctx
+            .arena
+            .holds_overflow(tree, list, line_end, new_size.height)
+    {
+        return None;
+    }
 
     let first_bl = if line_start == 0 {
         let p0 = list.get(0)?;

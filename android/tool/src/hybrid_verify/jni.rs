@@ -2,6 +2,43 @@ use super::{parse_nm_symbol_line, HashSet, Result};
 use exact_core_plan::{lists, needs_date_picker, open_url_required, wakelock_required};
 use exact_plan::Plan;
 
+pub(super) fn product(
+    plan: &Plan,
+    host_dev: bool,
+    dex: &HashSet<String>,
+    symbols: &str,
+) -> Result<()> {
+    use exact_core_plan::{
+        node_bindings,
+        vocab::{NodeType, PropId},
+        BindingKey,
+    };
+    let name = "Java_exact_android_Native_gestureCreate";
+    let required = host_dev || crate::needs_gestures(plan);
+    let mut exports = symbols.lines().filter_map(parse_nm_symbol_line);
+    let linked = exports.clone().any(super::exports(name));
+    // Both variants declare Native.gestureCreate. Only the controller defines ScaleSlot.
+    if linked != dex.contains("exact.android.GestureController$ScaleSlot") {
+        return Err(format!(
+            "DEX controller and {name} disagree. Rebuild DEX and library together."
+        ));
+    }
+    if linked != required {
+        let fix = if required { "add" } else { "remove" };
+        return Err(format!("{fix} JNI export {name}"));
+    }
+    if !exports.any(|s| s == ('R', "EXACT_MARKDOWN"))
+        && plan.nodes.iter().any(|node| {
+            node.node_type == NodeType::Text as u8
+                && node_bindings(plan, &node)
+                    .any(|b| b.is_prop(PropId::Markup) && b.direct_text(plan) != Some("none"))
+        })
+    {
+        return Err("Rebuild the Android library with Markdown for this plan.".into());
+    }
+    Ok(())
+}
+
 pub(super) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &str) -> Result<()> {
     let placement = lists::places(plan);
     let settings = plan.root_settings_required();

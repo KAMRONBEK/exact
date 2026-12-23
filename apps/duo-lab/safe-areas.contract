@@ -12,7 +12,8 @@ fn entries(chain: Hierarchy) -> Band[] = match chain.entries { case some(rows) =
 fn related(b: Band, name: string) -> bool = match b.relation { case some(r) => r == name, case none => false }
 fn insets(b: Band?) -> Insets? = match b { case some(v) => v.insets, case none => none }
 fn describe(i: Insets) -> string = `${round(i.top * 10) / 10}  ${round(i.right * 10) / 10}  ${round(i.bottom * 10) / 10}  ${round(i.left * 10) / 10}`
-fn compare(a: number, b: number) -> string = max(a - b, b - a) <= 0.5 ? "holds" : "differs"
+fn aligned(a: number, b: number) -> bool = max(a - b, b - a) <= 0.5
+fn compare(a: number, b: number) -> string = aligned(a, b) ? "holds" : "differs"
 
 fn gaps(box: Frame, size: Size) -> Insets = Insets(top=box.y, right=size.width - box.x - box.width, bottom=size.height - box.y - box.height, left=box.x)
 fn distances(box: Reading) -> Insets? = match box.frame { case some(f) => match box.ownerSize { case some(s) => some(gaps(f, s)), case none => none }, case none => none }
@@ -527,7 +528,8 @@ component DetentSheet:
     serial = serial + 1
   derive lower = custom ? "300" : "medium"
   derive selected = request == "" ? lower : request
-  derive name = custom ? "sheet-detents-sheet" : "sheet-detents-medium"
+  derive variant = custom ? "sheet" : "medium"
+  derive name = `sheet-detents-${variant}`
   resource customChain = exactNativeChain("sheet-detents-sheet") as shape Hierarchy
   resource customBox = exactGeometry("sheet-detents-sheet") as shape DetentBox
   resource mediumChain = exactNativeChain("sheet-detents-medium") as shape Hierarchy
@@ -540,7 +542,7 @@ component DetentSheet:
   derive height = match box.frame { case some(f) => f.height, case none => 0 }
   view:
     column navigationKey=routeKey navigationPresentation="modal" navigationBar="none" navigationSelectedDetent=selected navigationDetentRequest=serial navigationGrabber=(hideGrabber ? "hidden" : "auto") navigationScroll=name class=Surface:
-      scroll id=`sheet-detents-${custom ? "sheet" : "medium"}` testId=`${name}-scroll` flex=1 min-height=0:
+      scroll id=`sheet-detents-${variant}` testId=`${name}-scroll` flex=1 min-height=0:
         column padding=16 gap=10:
           row gap=8 align-items="center":
             button (custom ? "300" : "Medium") press=choose(lower) buttonStyle="bordered" testId=(custom ? "sheet-detents-300" : "sheet-detents-medium")
@@ -1006,3 +1008,469 @@ component AncestorSheet:
         column padding=16 gap=16:
           button "Close sheet" press=close buttonStyle="bordered" testId="sa-anc-done"
           AncestorList(name="sa-anc-sheet", chain=chain)
+
+type KeyboardEdges = { top: bool, right: bool, bottom: bool, left: bool }
+type KeyGuide = { guide: Frame?, docked: bool?, near: KeyboardEdges?, away: KeyboardEdges? }
+type EditorGuide = { keyboard: KeyGuide?, ownerSize: Size? }
+
+fn edgeNames(flags: KeyboardEdges?) -> string = match flags {
+  case some(e) => (e.top || e.right || e.bottom || e.left) ? `${e.top ? " top" : ""}${e.right ? " right" : ""}${e.bottom ? " bottom" : ""}${e.left ? " left" : ""}` : " none",
+  case none => " unavailable"
+}
+
+fn keyTop(box: EditorGuide) -> number? = match box.keyboard {
+  case some(k) => match k.docked { case some(d) => match k.guide { case some(g) => d ? some(g.y) : none, case none => none }, case none => none },
+  case none => none
+}
+
+fn restsAbove(box: EditorGuide, chain: Hierarchy, gap: number) -> number? = match keyTop(box) {
+  case some(top) => some(top),
+  case none => match box.ownerSize { case some(s) => match insets(entries(chain).at(0)) { case some(i) => some(s.height - i.bottom - gap), case none => none }, case none => none }
+}
+
+fn probeBottom(box: Probe) -> number? = match box.frame { case some(f) => some(f.y + f.height), case none => none }
+fn positionSaid(y: number?) -> string = match y { case some(n) => `${round(n * 10) / 10}`, case none => "Unavailable" }
+fn positionCheck(actual: number?, expected: number?) -> string = match actual { case some(a) => match expected { case some(e) => compare(a, e), case none => "Waiting" }, case none => "Waiting" }
+
+component KeyboardTracking:
+  props:
+    routeKey: string
+  state note = ""
+  action write(value: string):
+    note = value
+  action done:
+    blur()
+  resource box = exactGeometry("sa-tracking-probe") as shape EditorGuide
+  resource chain = exactNativeChain("sa-tracking-scroll") as shape Hierarchy
+  resource field = exactGeometry("sa-tracking-field") as shape Probe
+  derive guide = match box.keyboard { case some(k) => k.guide, case none => none }
+  derive docked = match box.keyboard { case some(k) => match k.docked { case some(d) => (d ? "Yes" : "No"), case none => "Unavailable" }, case none => "Unavailable" }
+  derive near = match box.keyboard { case some(k) => k.near, case none => none }
+  derive away = match box.keyboard { case some(k) => k.away, case none => none }
+  derive close = match near { case some(e) => e.bottom, case none => false }
+  derive bottom = probeBottom(field)
+  derive expected = restsAbove(box, chain, 8)
+  view:
+    column navigationKey=routeKey navigationScroll="sa-tracking-scroll" class=Surface -exact-safe-area-ignore="keyboard bottom" testId="screen-sa-keyboard-tracking":
+      header:
+        text "Keyboard Tracking" role="heading" aria-level=1
+      column id="sa-tracking-probe" position="absolute" inset=0 -exact-safe-area-ignore="container keyboard" pointer-events="none" aria-hidden=true
+      scroll id="sa-tracking-scroll" flex=1 min-height=0 testId="sa-tracking-scroll":
+        column padding=16 gap=10:
+          text "Tap the field to bring up the keyboard. Hide it to restore the 8-point gap." color="-exact-secondary-label"
+          text `Field bottom  ${positionSaid(bottom)}  ·  expected  ${positionSaid(expected)}` testId="sa-tracking-bottom"
+          text positionCheck(bottom, expected) font-weight=600 testId="sa-tracking-field-verdict"
+          text "Keyboard guide" font-weight=600
+          text (match guide { case some(g) => `${g.x}  ${g.y}  ${g.width}  ${g.height}`, case none => "Unavailable" }) testId="sa-tracking-guide"
+          text `Docked  ${docked}` testId="sa-tracking-docked"
+          text `Near${edgeNames(near)}` testId="sa-tracking-near"
+          text `Away${edgeNames(away)}` testId="sa-tracking-away"
+          column flex-direction=(close ? "row" : "column") gap=6 testId="sa-tracking-tip":
+            text "Layout" font-weight=600 testId="sa-tracking-caption"
+            text (close ? "Near the bottom" : "Stacked") testId="sa-tracking-mode"
+      row padding-top=8 padding-left=16 padding-right=16 gap=8 align-items="stretch" padding-bottom="max(8px, var(--exact-keyboard-inset-bottom, 0px))" testId="sa-tracking-composer":
+        input id="sa-tracking-field" value=note input=write placeholder="Type here" aria-label="Tracking field" flex=1 min-height=36 testId="sa-tracking-field"
+        button "Hide" press=done buttonStyle="bordered" testId="sa-tracking-done"
+
+fn clearOfBars(box: FirstRow) -> string = match box.observations { case some(o) => reading(o.safeArea), case none => "Unavailable" }
+
+fn adjoining(controls: FirstRow, pane: FirstRow, list: Probe, composer: Probe) -> string = match controls.frame {
+  case some(c) => match pane.frame { case some(p) => match list.frame { case some(l) => match composer.frame {
+    case some(b) => (aligned(l.y, c.y + c.height) && aligned(l.x, p.x + p.width) && aligned(l.y + l.height, b.y)) ? "holds" : "differs",
+    case none => "Waiting" }, case none => "Waiting" }, case none => "Waiting" },
+  case none => "Waiting"
+}
+
+component Composer:
+  props:
+    routeKey: string
+  state draft = ""
+  state mine = false
+  action write(value: string):
+    draft = value
+  action choose(value: bool):
+    mine = value
+  action send:
+    draft = ""
+  action finish:
+    blur()
+  resource box = exactGeometry("sa-composer-list") as shape EditorGuide
+  resource chain = exactNativeChain("sa-composer-list") as shape Hierarchy
+  resource controls = exactGeometry("sa-composer-controls") as shape FirstRow
+  resource pane = exactGeometry("sa-composer-pane") as shape FirstRow
+  resource list = exactGeometry("sa-composer-list") as shape Probe
+  resource composer = exactGeometry("sa-composer-composer") as shape Probe
+  derive bottom = probeBottom(composer)
+  derive expected = restsAbove(box, chain, 0)
+  view:
+    column navigationKey=routeKey navigationScroll="sa-composer-list" class=Surface padding-right=0 testId="screen-sa-composer":
+      header:
+        text "Composer" role="heading" aria-level=1
+      column padding-right="var(--exact-safe-area-inset-right)":
+        row id="sa-composer-controls" padding=8 gap=8 testId="sa-composer-controls":
+          button "All" press=choose(false) retainFocus=true buttonStyle=(mine ? "bordered" : "filled") aria-pressed=(!mine) testId="sa-composer-all"
+          button "Mine" press=choose(true) retainFocus=true buttonStyle=(mine ? "filled" : "bordered") aria-pressed=mine testId="sa-composer-mine"
+          column flex=1
+          button "Done" press=finish buttonStyle="bordered" testId="sa-composer-done"
+      row flex=1 min-height=0:
+        column id="sa-composer-pane" width=76 padding=8 box-sizing="border-box" testId="sa-composer-pane":
+          text (mine ? "Mine" : "All") font-weight=600 testId="sa-composer-filter"
+        scroll id="sa-composer-list" flex=1 min-height=0 testId="sa-composer-list":
+          column padding=12 gap=8:
+            text "Controller edges" font-weight=600
+            text reading(insets(entries(chain).at(0))) testId="sa-composer-raw"
+            text "Controls and pane" font-weight=600
+            text clearOfBars(controls) testId="sa-composer-controls-insets"
+            text clearOfBars(pane) testId="sa-composer-pane-insets"
+            text "List fits between controls and composer" font-weight=600
+            text adjoining(controls, pane, list, composer) testId="sa-composer-list-verdict"
+            text `Composer bottom  ${positionSaid(bottom)}  ·  expected  ${positionSaid(expected)}` testId="sa-composer-bottom"
+            text positionCheck(bottom, expected) testId="sa-composer-composer-verdict"
+            for i in range(24) key=i:
+              text `Message ${i + 1}` testId=`sa-composer-message-${i}`
+      column padding-right="var(--exact-safe-area-inset-right)":
+        row id="sa-composer-composer" padding=8 gap=8 align-items="center" testId="sa-composer-composer":
+          input id="sa-composer-field" value=draft input=write placeholder="Message" aria-label="Message" flex=1 min-height=36 testId="sa-composer-field"
+          button "Send" press=send retainFocus=true buttonStyle="filled" testId="sa-composer-send"
+
+type KeyReadings = { safeArea: Insets?, keyboard: Insets?, keyboardUndocked: Insets? }
+type KeyFoot = { observations: KeyReadings? }
+
+fn depthOf(edge: Insets?) -> number? = match edge { case some(i) => some(i.bottom), case none => none }
+fn guideDepth(docked: number?, safe: number?) -> number? = match docked { case some(d) => match safe { case some(s) => some(max(d, s)), case none => none }, case none => none }
+
+component KeyboardList:
+  props:
+    routeKey: string
+  state note = ""
+  action edit(value: string):
+    note = value
+  action show:
+    focus("sa-keyboard-field")
+  action hide:
+    blur()
+  resource box = exactGeometry("sa-keyboard-probe") as shape EditorGuide
+  resource chain = exactNativeChain("sa-keyboard-list") as shape Hierarchy
+  resource foot = exactGeometry("sa-keyboard-foot") as shape KeyFoot
+  resource list = exactGeometry("sa-keyboard-list") as shape Port
+  derive expected = restsAbove(box, chain, 0)
+  derive docked = match foot.observations { case some(o) => depthOf(o.keyboard), case none => none }
+  derive undocked = match foot.observations { case some(o) => depthOf(o.keyboardUndocked), case none => none }
+  derive safe = match foot.observations { case some(o) => depthOf(o.safeArea), case none => none }
+  derive reach = match box.ownerSize { case some(s) => match keyTop(box) { case some(y) => some(s.height - y), case none => some(0) }, case none => none }
+  derive guide = guideDepth(docked, safe)
+  derive bottom = match list.frame { case some(f) => match list.scroll { case some(s) => some(f.y + f.height - s.adjustedContentInset.bottom), case none => none }, case none => none }
+  view:
+    column navigationKey=routeKey navigationScroll="sa-keyboard-list" class=NavigationSurface testId="screen-sa-keyboard":
+      header:
+        text "Keyboard List" role="heading" aria-level=1
+        button "Show Keyboard" press=show retainFocus=true testId="sa-keyboard-show"
+        button "Hide" press=hide testId="sa-keyboard-hide"
+      column id="sa-keyboard-probe" position="absolute" inset=0 -exact-safe-area-ignore="container keyboard" pointer-events="none" aria-hidden=true
+      column id="sa-keyboard-foot" position="absolute" left=0 right=0 bottom=0 height=1 -exact-safe-area-ignore="bottom" pointer-events="none" aria-hidden=true
+      column flex=1 min-height=0 -exact-safe-area-ignore="keyboard bottom":
+        scroll id="sa-keyboard-list" flex=1 min-height=0 testId="sa-keyboard-list":
+          column padding=16 gap=10:
+            text "Tap Show Keyboard to focus the note at the end of the list. Hide returns the bottom edge to the safe area." color="-exact-secondary-label"
+            text "Visible list bottom" font-weight=600
+            text `${positionSaid(bottom)}  ·  expected ${positionSaid(expected)}` testId="sa-keyboard-list-bottom"
+            text positionCheck(bottom, expected) testId="sa-keyboard-list-verdict"
+            text "Docked keyboard" font-weight=600
+            text "Type a note, then open and close the display. The note should stay above the keys as these lines wrap."
+            text "Floating keyboard" font-weight=600
+            text "On iPad, move the keyboard over the insertion point. The note should move clear without shortening the entire page."
+            text "Hardware keyboard" font-weight=600
+            text "With the software keyboard hidden, the shortcuts bar can still take space. The default guide also includes the bottom safe area."
+            text "Overlap at the page edge" font-weight=600
+            text `Docked  ${positionSaid(docked)}` testId="sa-keyboard-docked"
+            text `Including floating  ${positionSaid(undocked)}` testId="sa-keyboard-undocked"
+            text `Default guide  ${positionSaid(guide)}` testId="sa-keyboard-guide"
+            text `Keyboard depth  ${positionSaid(reach)}` testId="sa-keyboard-depth"
+            text "Note" font-weight=600
+            input id="sa-keyboard-field" value=note input=edit placeholder="Type here" aria-label="Note" min-height=36 testId="sa-keyboard-field"
+
+component KeyboardResize:
+  props:
+    routeKey: string
+  state draft = ""
+  action edit(value: string):
+    draft = value
+  action hide:
+    blur()
+  resource viewport = exactViewport() as shape Size
+  resource box = exactGeometry("sa-resize-probe") as shape EditorGuide
+  resource chain = exactNativeChain("sa-resize-scroll") as shape Hierarchy
+  resource neither = exactGeometry("sa-resize-neither") as shape Probe
+  resource container = exactGeometry("sa-resize-container") as shape Probe
+  resource keyboard = exactGeometry("sa-resize-keyboard") as shape Probe
+  resource both = exactGeometry("sa-resize-both") as shape Probe
+  derive expected = restsAbove(box, chain, 0)
+  view:
+    column navigationKey=routeKey navigationScroll="sa-resize-scroll" class=Surface padding-bottom=0 testId="screen-sa-keyboard-resize":
+      header:
+        text "Resizes Content" role="heading" aria-level=1
+        button "Hide" press=hide testId="sa-resize-hide"
+      column id="sa-resize-probe" position="absolute" inset=0 -exact-safe-area-ignore="container keyboard" pointer-events="none" aria-hidden=true
+      scroll id="sa-resize-scroll" flex=1 min-height=0 testId="sa-resize-scroll":
+        column padding=12 gap=8:
+          input id="sa-resize-field" value=draft input=edit placeholder="Tap to show the keyboard" aria-label="Resize field" min-height=36 testId="sa-resize-field"
+          text `Document  ${viewport.width} × ${viewport.height}` testId="sa-resize-viewport"
+          text `Content bottom  ${positionSaid(expected)}` testId="sa-resize-content"
+          text "Column bottoms, left to right" font-weight=600
+          text `${positionSaid(probeBottom(neither))}  ${positionSaid(probeBottom(container))}  ${positionSaid(probeBottom(keyboard))}  ${positionSaid(probeBottom(both))}` testId="sa-resize-bottoms"
+          text "Each column names what it ignores. The document keeps its height as the keyboard moves." color="-exact-secondary-label"
+      row align-items="stretch" gap=4:
+        column flex=1 padding-bottom="var(--exact-safe-area-inset-bottom)":
+          column id="sa-resize-neither" height=84 padding=6 box-sizing="border-box" background-color="-exact-secondary-fill" testId="sa-resize-neither":
+            text "Neither" font-weight=600
+        column flex=1 -exact-safe-area-ignore="container bottom":
+          column id="sa-resize-container" flex=1 padding=6 box-sizing="border-box" background-color="-exact-system-teal" testId="sa-resize-container":
+            text "Safe area" font-weight=600
+        column flex=1 -exact-safe-area-ignore="keyboard bottom" padding-bottom="var(--exact-safe-area-inset-bottom)":
+          column id="sa-resize-keyboard" flex=1 padding=6 box-sizing="border-box" background-color="-exact-system-orange" testId="sa-resize-keyboard":
+            text "Keyboard" font-weight=600
+        column flex=1 -exact-safe-area-ignore="bottom":
+          column id="sa-resize-both" flex=1 padding=6 box-sizing="border-box" background-color="-exact-system-indigo" testId="sa-resize-both":
+            text "Both" font-weight=600 color="white"
+
+component EdgeReading:
+  props:
+    label: string
+    value: string
+    name: string
+  view:
+    row gap=8:
+      text label flex=1 color="-exact-secondary-label"
+      text value font-weight=600 testId=name
+
+fn measuredHeight(box: FirstRow) -> string = positionSaid(match box.frame { case some(f) => some(f.height), case none => none })
+fn measuredTop(box: FirstRow) -> string = positionSaid(match box.frame { case some(f) => some(f.y), case none => none })
+
+component EdgeArt:
+  props:
+    routeKey: string
+  resource chain = exactNativeChain("sa-art-body") as shape Hierarchy
+  resource hero = exactGeometry("sa-art-hero") as shape FirstRow
+  resource body = exactGeometry("sa-art-body") as shape FirstRow
+  resource foot = exactGeometry("sa-art-foot") as shape FirstRow
+  derive band = insets(entries(chain).at(0))
+  view:
+    column navigationKey=routeKey position="absolute" inset=0 background-color="-exact-system-indigo" testId="screen-sa-edge-art":
+      header:
+        text "Edge Art" role="heading" aria-level=1
+      image "assets/alpine-water.png" id="sa-art-hero" aria-label="Alpine water" height=200 object-fit="cover" -exact-safe-area-ignore="container top left right" testId="sa-art-hero"
+      column position="absolute" top=0 left=0 right=0 height=0 -exact-safe-area-ignore="container top left right" background-color="light-dark(#ffffffb3, #000000b3)" pointer-events="none" aria-hidden=true testId="sa-art-title-ground"
+      column id="sa-art-body" flex=1 min-height=0 background-color="Canvas" testId="sa-art-body":
+        scroll flex=1 min-height=0:
+          column padding=16 gap=8:
+            text "Edge measurements" font-weight=600 testId="sa-art-caption"
+            text "The photo extends behind the bar and ends 200 points below it."
+            EdgeReading(label="Controller", value=reading(band), name="sa-art-raw")
+            EdgeReading(label="Photo height", value=measuredHeight(hero), name="sa-art-height")
+            EdgeReading(label="Body top", value=measuredTop(body), name="sa-art-start")
+            EdgeReading(label="Footer insets", value=clearOfBars(foot), name="sa-art-insets")
+      column id="sa-art-foot" height=24 background-color="-exact-system-teal" -exact-safe-area-ignore="container bottom left right" aria-hidden=true testId="sa-art-foot"
+
+component IgnoreEdges:
+  props:
+    routeKey: string
+  resource chain = exactNativeChain("sa-ignore-top") as shape Hierarchy
+  resource whole = exactGeometry("sa-ignore-probe") as shape FirstRow
+  resource strip = exactGeometry("sa-ignore-top") as shape FirstRow
+  resource caption = exactGeometry("sa-ignore-top-text") as shape FirstRow
+  resource sides = exactGeometry("sa-ignore-sides") as shape FirstRow
+  resource fill = exactGeometry("sa-ignore-bottom") as shape FirstRow
+  resource fixed = exactGeometry("sa-ignore-aligned") as shape FirstRow
+  view:
+    column navigationKey=routeKey position="absolute" inset=0 testId="screen-sa-ignore":
+      header:
+        text "Ignore Edges" role="heading" aria-level=1
+      column id="sa-ignore-probe" position="absolute" inset=0 -exact-safe-area-ignore="container keyboard" pointer-events="none" aria-hidden=true
+      column id="sa-ignore-top" -exact-safe-area-ignore="container top" background-color="-exact-secondary-background" padding-top="calc(var(--exact-safe-area-inset-top) + 8px)" padding-bottom=8 padding-left=16 padding-right=16 testId="sa-ignore-top":
+        text "This label starts 8 points below the bar." id="sa-ignore-top-text" testId="sa-ignore-top-text"
+      scroll flex=1 min-height=0 testId="sa-ignore-scroll":
+        column padding=16 gap=10:
+          text "Top, right, bottom, left" font-weight=600
+          EdgeReading(label="Controller", value=reading(insets(entries(chain).at(0))), name="sa-ignore-raw")
+          EdgeReading(label="Full page", value=clearOfBars(whole), name="sa-ignore-band")
+          EdgeReading(label="Top strip", value=clearOfBars(strip), name="sa-ignore-strip")
+          EdgeReading(label="Label top", value=measuredTop(caption), name="sa-ignore-start")
+          EdgeReading(label="Side strip", value=clearOfBars(sides), name="sa-ignore-row")
+          EdgeReading(label="Bottom fill", value=clearOfBars(fill), name="sa-ignore-fill")
+          EdgeReading(label="Aligned height", value=measuredHeight(fixed), name="sa-ignore-height")
+          text "The teal fill grows into the bottom inset. The indigo block moves to the edge and stays 44 points tall." color="-exact-secondary-label"
+      row id="sa-ignore-sides" -exact-safe-area-ignore="container left right" background-color="-exact-secondary-background" padding-left="calc(var(--exact-safe-area-inset-left) + 16px)" padding-right="calc(var(--exact-safe-area-inset-right) + 16px)" padding-top=8 padding-bottom=8 testId="sa-ignore-sides":
+        text "16 points inside each safe edge" flex=1 testId="sa-ignore-sides-text"
+      row:
+        column id="sa-ignore-bottom" flex=1 -exact-safe-area-ignore="container bottom" background-color="-exact-system-teal" padding-top=8 padding-left=16 padding-right=16 padding-bottom="calc(var(--exact-safe-area-inset-bottom) + 8px)" testId="sa-ignore-bottom":
+          text "Extended fill" font-weight=600 color="black" testId="sa-ignore-bottom-text"
+        column id="sa-ignore-aligned" align-self="flex-end" width=88 height=44 -exact-safe-area-ignore="container bottom align bottom" background-color="-exact-system-indigo" aria-hidden=true testId="sa-ignore-aligned"
+
+fn childOffset(parent: FirstRow, child: FirstRow) -> string = match parent.frame {
+  case some(p) => match child.frame { case some(c) => `${round(c.x - p.x)}  ${round(c.y - p.y)}`, case none => "Unavailable" },
+  case none => "Unavailable"
+}
+
+component PaddingScreen:
+  props:
+    routeKey: string
+  state reserve = true
+  action toggle:
+    reserve = !reserve
+  resource chain = exactNativeChain("sa-padding-row") as shape Hierarchy
+  resource box = exactGeometry("sa-padding-padded") as shape FirstRow
+  resource inner = exactGeometry("sa-padding-inner") as shape FirstRow
+  resource outer = exactGeometry("sa-padding-auto") as shape FirstRow
+  resource labelBox = exactGeometry("sa-padding-label") as shape FirstRow
+  resource taker = exactGeometry("sa-padding-taker") as shape FirstRow
+  view:
+    column navigationKey=routeKey position="absolute" inset=0 testId="screen-sa-padding":
+      header:
+        text "Padding" role="heading" aria-level=1
+      row id="sa-padding-row" -exact-safe-area-ignore="container left right" padding-top=8 padding-bottom=8 padding-left="max(16px, var(--exact-safe-area-inset-left))" padding-right="max(16px, var(--exact-safe-area-inset-right))" background-color="-exact-secondary-background" testId="sa-padding-row":
+        text "At least 16 points from either edge, clear of the bar." flex=1 testId="sa-padding-row-text"
+      scroll flex=1 min-height=0 testId="sa-padding-scroll":
+        column padding=16 gap=12:
+          column id="sa-padding-padded" -exact-safe-area-padding=(reserve ? "20px" : "0px") background-color="-exact-secondary-background" testId="sa-padding-padded":
+            column id="sa-padding-inner" padding=8 background-color="-exact-tertiary-background" testId="sa-padding-inner":
+              text "This label stays inside the safe area."
+            column id="sa-padding-taker" height=24 -exact-safe-area-ignore="container" background-color="-exact-system-teal" testId="sa-padding-taker"
+          button (reserve ? "Remove padding" : "Restore padding") press=toggle buttonStyle="bordered" testId="sa-padding-toggle"
+          column id="sa-padding-auto" -exact-safe-area-padding=(reserve ? "auto 0" : "0") background-color="-exact-secondary-background" testId="sa-padding-auto":
+            text "System padding above and below" id="sa-padding-label" background-color="-exact-tertiary-background" testId="sa-padding-label"
+          EdgeReading(label="System offset (left, top)", value=childOffset(outer, labelBox), name="sa-padding-system-offset")
+          EdgeReading(label="Child offset (left, top)", value=childOffset(box, inner), name="sa-padding-offset")
+          text "Insets (top, right, bottom, left)" font-weight=600
+          EdgeReading(label="Controller", value=reading(insets(entries(chain).at(0))), name="sa-padding-raw")
+          EdgeReading(label="Outer box", value=clearOfBars(box), name="sa-padding-own")
+          EdgeReading(label="Label box", value=clearOfBars(inner), name="sa-padding-child")
+          EdgeReading(label="Teal strip", value=clearOfBars(taker), name="sa-padding-band")
+
+style AddTopInset:
+  -exact-additional-safe-area="20px 0 0"
+
+style TakeTopInset:
+  -exact-additional-safe-area="-20px 0 0"
+
+style AddBottom:
+  -exact-additional-safe-area="0 0 20px 0"
+
+style TakeBottom:
+  -exact-additional-safe-area="0 0 -20px 0"
+
+component AdditionalScreen:
+  props:
+    routeKey: string
+  state change = 0
+  state routeChange = 0
+  action raise:
+    routeChange = 20
+  action lower:
+    routeChange = -20
+  action add:
+    change = 20
+  action subtract:
+    change = -20
+  action clear:
+    routeChange = 0
+    change = 0
+  resource chain = exactNativeChain("sa-additional-box") as shape Hierarchy
+  resource box = exactGeometry("sa-additional-box") as shape FirstRow
+  resource child = exactGeometry("sa-additional-child") as shape FirstRow
+  view:
+    column navigationKey=routeKey position="absolute" inset=0 class=(routeChange == 20 ? AddTopInset : routeChange == -20 ? TakeTopInset : none) testId="screen-sa-additional":
+      header:
+        text "Additional Insets" role="heading" aria-level=1
+      column align-self="flex-end" width=32 height=4 margin-right=16 background-color="-exact-system-teal" testId="sa-additional-probe"
+      scroll flex=1 min-height=0:
+        column padding=16 gap=10:
+          text "Controller top" font-weight=600
+          row gap=6:
+            button "Add 20 at top" press=raise buttonStyle="bordered" testId="sa-additional-raise"
+            button "Subtract 20 at top" press=lower buttonStyle="bordered" testId="sa-additional-lower"
+          text "Child bottom" font-weight=600
+          row gap=6:
+            button "Add 20 points" press=add buttonStyle="bordered" testId="sa-additional-add"
+            button "Subtract 20 points" press=subtract buttonStyle="bordered" testId="sa-additional-subtract"
+          button "Remove adjustment" press=clear buttonStyle="bordered" testId="sa-additional-reset"
+          text "Insets (top, right, bottom, left)" font-weight=600
+          EdgeReading(label="Controller", value=reading(insets(entries(chain).at(0))), name="sa-additional-raw")
+          EdgeReading(label="Box", value=clearOfBars(box), name="sa-additional-own")
+          EdgeReading(label="Child", value=clearOfBars(child), name="sa-additional-reading")
+      column id="sa-additional-box" height=112 -exact-safe-area-ignore="container bottom" class=(change == 20 ? AddBottom : change == -20 ? TakeBottom : none) background-color="-exact-secondary-background" testId="sa-additional-box":
+        column id="sa-additional-child" flex=1 -exact-safe-area-ignore="container bottom" padding-left=16 padding-right=16 padding-bottom="calc(var(--exact-safe-area-inset-bottom) + 8px)" background-color="-exact-tertiary-background" testId="sa-additional-child":
+          column flex=1
+          text `Bottom adjustment  ${change} pt` testId="sa-additional-title"
+          column height=4 background-color="-exact-system-teal" testId="sa-additional-mark"
+
+fn geometrySize(r: Frame) -> string = dimensions(round(r.width * 10) / 10, round(r.height * 10) / 10)
+fn originText(x: number, y: number) -> string = `${round(x * 10) / 10}, ${round(y * 10) / 10}`
+fn geometryCheck(ok: bool) -> string = ok ? "as expected" : "differs"
+fn measuredShare(page: Frame, tile: Frame) -> string = geometryCheck(aligned(tile.width, page.width / 2) && aligned(tile.height, page.height / 10))
+fn measuredPosition(port: Frame, tile: Frame, caption: Frame) -> string = geometryCheck(aligned(tile.x - port.x, 16) && aligned(tile.y - port.y, 16) && aligned(caption.x - tile.x, (tile.width - caption.width) / 2) && aligned(caption.y - tile.y, (tile.height - caption.height) / 2))
+
+component GeometryScreen:
+  props:
+    routeKey: string
+  resource route = exactGeometry("sa-geometry-route") as shape RegionBox
+  resource chain = exactNativeChain("sa-geometry-route") as shape Hierarchy
+  resource tile = exactGeometry("sa-geometry-units") as shape Probe
+  resource labelBox = exactGeometry("sa-geometry-caption") as shape Probe
+  derive share = match route.frame { case some(r) => match tile.frame { case some(t) => measuredShare(r, t), case none => "Waiting" }, case none => "Waiting" }
+  resource port = exactGeometry("sa-geometry-scroll") as shape Probe
+  derive position = match port.frame { case some(r) => match tile.frame { case some(t) => match labelBox.frame { case some(c) => measuredPosition(r, t, c), case none => "Waiting" }, case none => "Waiting" }, case none => "Waiting" }
+  derive wide = match route.frame { case some(r) => r.width >= 500, case none => false }
+  state measured = ""
+  state runs = 0
+  action sample:
+    let box = frame("sa-geometry-units")
+    let caption = frame("sa-geometry-caption")
+    measured = `Viewport at tap  ${originText(box.x, box.y)}\nLabel in box  ${originText(caption.x - box.x, caption.y - box.y)}`
+  action grow:
+    runs = runs + 1
+  action reset:
+    runs = 0
+  view:
+    column navigationKey=routeKey id="sa-geometry-route" navigationScroll="sa-geometry-scroll" position="absolute" inset=0 testId="screen-sa-geometry":
+      header:
+        text "Geometry" role="heading" aria-level=1
+      scroll id="sa-geometry-scroll" flex=1 min-height=0 testId="sa-geometry-scroll":
+        column gap=12 padding=16:
+          column id="sa-geometry-units" width="50cqw" height="10cqh" justify-content="center" align-items="center" background-color="-exact-system-teal" testId="sa-geometry-units":
+            text "50cqw × 10cqh" id="sa-geometry-caption" font-weight=600 testId="sa-geometry-caption"
+          text (match route.frame { case some(r) => `Page  ${geometrySize(r)}`, case none => "Waiting for page" }) testId="sa-geometry-page"
+          row gap=6:
+            text (match tile.frame { case some(t) => `Box  ${geometrySize(t)}`, case none => "Waiting for box" }) flex=1 testId="sa-geometry-size"
+            text share color="-exact-secondary-label" testId="sa-geometry-units-verdict"
+          row gap=6:
+            text (match tile.frame { case some(t) => `Origin  ${originText(t.x, t.y)}`, case none => "Waiting for controller" }) flex=1 testId="sa-geometry-controller"
+            text position color="-exact-secondary-label" testId="sa-geometry-spaces-verdict"
+          button "Measure positions" press=sample buttonStyle="bordered" testId="sa-geometry-measure"
+          if measured != "":
+            text measured white-space="pre-wrap" testId="sa-geometry-window"
+          row flex-direction=(wide ? "row" : "column") gap=6 testId="sa-geometry-chips":
+            for name in ["Folds", "Bands", "Margins"] key=name:
+              text name padding=6 background-color="-exact-secondary-background" testId=`sa-geometry-chip-${name}`
+          text (wide ? "Row at 500 points and wider" : "Column below 500 points") color="-exact-secondary-label" testId="sa-geometry-branch"
+          if runs == 0:
+            button "Start growing" press=grow buttonStyle="bordered" testId="sa-geometry-loop"
+          else:
+            row gap=8:
+              button "Continue" press=grow buttonStyle="bordered" testId="sa-geometry-next"
+              button "Reset" press=reset buttonStyle="bordered" testId="sa-geometry-reset"
+            GrowingBox(run=runs)
+          text "Each measurement adds one point. After eight updates the box waits for another input." color="-exact-secondary-label"
+          text "What sets the page size?" font-weight=600
+          text "The teal box follows the page inside the controller’s safe area. Scroll to shrink the title and measure again."
+          RootChecks(name="sa-geometry", box=contentBox(route), chain=chain)
+          ReservedRegions(name="sa-geometry", items=route.regions)
+
+component GrowingBox:
+  props:
+    run: number
+  resource box = exactGeometry("sa-geometry-grower") as shape Probe
+  derive last = match box.frame { case some(f) => f.width, case none => 0 }
+  view:
+    column gap=6:
+      column id="sa-geometry-grower" width=(last + 1) height=8 background-color="-exact-system-orange" testId="sa-geometry-grower"
+      text `Run ${run}  ·  Last reading ${last} pt` testId="sa-geometry-grown"

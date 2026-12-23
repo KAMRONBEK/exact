@@ -48,10 +48,12 @@ type TableSource = {
   csv: bool,
 }
 
+type ForwardSpan = { first: number, last: number }
+
 type Sheet = {
   start: number,
   firstFormula: number,
-  firstForward: number,
+  forward: ForwardSpan[],
   columns: string[],
   rows: SheetRow[],
   limits: FillLimit[],
@@ -239,6 +241,9 @@ component SheetApp:
   derive canExpand = !showReturn && canFill && !multiple && rectangular && pasteLimit == "" && !fits && fitsTable(newRows, newColumns)
   derive canFillDown = canFill && bottom > top && !growsDown && filled != "down"
   derive canFillRight = canFill && right > left && !growsRight && filled != "right"
+  derive literal = width == 1 && height == 1 && replacement.trim() != "" && !replacement.trim().startsWith("=") && !replacement.includes("\u{0}")
+  derive singleValue = multiple && !fits && !showReturn && canFill && !confirming && !sorting && pasteLimit == "" && literal
+  derive canSet = singleValue && tableRows.slice(top, bottom + 1).some(row => row.cells.slice(left, right + 1).some(cell => cell.source != replacement))
   derive canApply = !showReturn && active.address != "" && !interrupted && !pending(sheet) && applied < 128 && fits && !alreadyMatches && pasteLimit == ""
   derive quickApply = canApply && replacement.trim() != ""
   derive applyLabel = !fits ? "Apply" : width * height > 1 ? `Apply ${width * height} cells` : replacement == "" ? `Clear ${active.address}` : `Apply to ${active.address}`
@@ -363,7 +368,10 @@ component SheetApp:
   action prepare(change: Edit):
     visiting = false
     searched = false
-    let limit = min(change.row, sheet.firstForward)
+    let limit = match sheet.forward.find(span => span.first < change.row && change.row <= span.last) {
+      case some(span) => span.first,
+      case none => change.row
+    }
     let first = interrupted || sheet.error != "" || change.fill.startsWith("expand") || limit <= 1 ? 0 : limit
     retained = tableRows.slice(0, max(sheet.start, first))
     replay = min(first, sheet.firstFormula)
@@ -395,6 +403,10 @@ component SheetApp:
   action apply:
     if canApply:
       commit(Edit(row=top, column=left, text=replacement, fill="", height=height, width=width))
+      appliedDraft = true
+  action setRange:
+    if canSet:
+      commit(Edit(row=top, column=left, text=replacement, fill="set", height=bottom - top + 1, width=right - left + 1))
       appliedDraft = true
   action expand:
     if canExpand:
@@ -637,6 +649,12 @@ component SheetApp:
                     text "Select less to copy up to 64 KiB." testId="copy-limit" font-size=14 color="light-dark(#a33025, #ffafa9)"
                   elif applied == 128:
                     text "128 edits. Undo or save a copy to keep your changes." font-size=14 color="light-dark(#a33025, #ffafa9)"
+                  elif canSet:
+                    for destination in [rangeAddress] key=`${destination}:${replacement}`:
+                      button `Set ${destination}` press=setRange testId="set-range" aria-label=`Set every cell in ${destination} to the draft value` appearance="none" display="flex" align-items="center" justify-content="center" height=22 width=156 font-size=14 font-weight=600 border-radius=5 color="light-dark(#ffffff, #18223b)" background-color="light-dark(#2656b5, #bfd1ff)"
+                    text `Apply needs a ${bottom - top + 1} × ${right - left + 1} block.` testId="shape-error" font-size=14 color="light-dark(#445a78, #b7cbe5)"
+                  elif singleValue:
+                    text "Every cell already matches" testId="same-value" font-size=14 color="light-dark(#445a78, #b7cbe5)"
                   elif filled == "sort":
                     text "Sorted whole rows · Ctrl+Z to undo" testId="sorted" font-size=14 color="light-dark(#254d92, #b5ccff)"
                   elif filled == "clear":

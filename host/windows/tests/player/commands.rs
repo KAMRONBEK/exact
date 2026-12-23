@@ -520,3 +520,53 @@ fn seeded_one_track_cannot_skip_away_from_completion_or_error() {
         assert!(buttons.invoke(button).is_none());
     }
 }
+
+#[test]
+fn seeded_queue_keys_reveal_tracks_without_starting_playback() {
+    let root = tempfile::tempdir().unwrap();
+    let mut files = songs(root.path(), 32);
+    files[30] = files[0].clone();
+    let queue = Playlist::open(&files).unwrap();
+    let chosen = queue.rows[30].0.clone();
+    let mut app = Display::with_calls(plan().unwrap(), queue, (800, 600), 120, || {}).unwrap();
+    let show = |frame, _| Ok(frame);
+    app.dispatch(Input::Expose, show).unwrap();
+    let first = app.host.companion().audio.values().next().unwrap().clone();
+    let plain = Held::default();
+    for (key, index) in [
+        ("End", 31),
+        ("ArrowDown", 31),
+        ("Home", 0),
+        ("ArrowUp", 0),
+        ("ArrowDown", 1),
+        ("Escape", 0),
+        ("End", 31),
+        ("ArrowUp", 30),
+    ] {
+        app.dispatch(Input::Stroke(key, plain, false), show)
+            .unwrap();
+        let node = app.host.find(&format!("play-{index}")).expect(key);
+        assert_eq!(app.host.focus(), Some(node), "{key}");
+        assert!(app.host.presented().unwrap().controls.iter().any(|c| {
+            c.node == node && c.rect.y >= c.clip.y && c.rect.y + c.rect.h <= c.clip.y + c.clip.h
+        }));
+        let current = app.host.companion().audio.values().next().unwrap();
+        assert!(current.paused);
+        assert_eq!(current.source, first.source);
+    }
+    app.dispatch(Input::Stroke("Enter", plain, false), show)
+        .unwrap();
+    let playing = app.host.companion().audio.values().next().unwrap();
+    assert_eq!(playing.source, chosen);
+    assert!(!playing.paused);
+    let home = Input::Stroke("Home", plain, false);
+    together(&mut app, [home, Input::Stroke("Enter", plain, false)]);
+    assert_eq!(app.host.focus(), Some(app.host.find("play-0").unwrap()));
+    let live = app.host.companion().audio.values().next().unwrap();
+    assert_eq!(live.source, chosen);
+    assert!(!live.paused);
+    let targets = app.targets();
+    let right = targets.capture(Input::Stroke("ArrowRight", plain, false));
+    app.sample(right, &mut None, || panic!("paired on a row"))
+        .unwrap();
+}

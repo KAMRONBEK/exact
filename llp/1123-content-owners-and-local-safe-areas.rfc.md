@@ -103,7 +103,55 @@ Bound feedback. A box that moves itself out of the band it reads must
 never expose the oscillating intermediate frames. A later independent
 change can start evaluation again.
 
+When development tools report `layout.unstable-insets`, identify the
+readers whose computed layout still changed on the last pass. Report
+only the local edges they read that changed. Give both measurements
+in points. Use the test identifier of the same mounted generation
+after rollback, or the slot and generation if the reader has no name
+or never committed. Clear the evidence when the next turn begins.
+Keep this diagnostic out of mobile release builds.
+
 ### D7 — Presentations and keyboards
+
+Document dialogs and banners keep their logical parent for actions
+and inheritance. Measure them in the document viewport. Stop the
+geometry, native chain and inset walks at the top-layer box. A scroll
+or clip above it cannot consume the document band. If a native sheet
+or anchored popover supplies an allocation there, use that allocation
+instead. Use the same rule for descendants of the box.
+
+In UIKit, a nontransparent background color on the dialog itself at
+mount gives the author its surface. Present it over the document and
+keep modal focus and dismissal. To center a box, set
+`position="absolute" inset=0 margin="auto"` with a width and
+`height="fit-content"`. A manual popover with its own background
+and no light dismissal can draw a banner. Set `top=0 left=0 right=0`
+on the absolute box. Leave controls outside the banner reachable.
+An explicit sheet height or grabber takes precedence over paint.
+A background on a child leaves the presentation alone.
+
+An anchored native popover owns its content. The controller supplies
+the bounds and safe area. Use the controller’s own guide even when
+the arrow changes sides. UIKit can draw the arrow outside those
+bounds. Do not add a second allowance for it. The presenting
+controller’s edges remain available through the native hierarchy.
+
+A named UIKit panel opts into sheet adaptation with explicit
+`navigationDetent` heights. For example, on a `column` with
+`id="details" popover="manual" navigationDetent="medium large"`, use
+`width="100%" height="100%"` to fill the safe rectangle in both
+presentations. UIKit chooses the floating size and when to adapt.
+Give the popover’s `adaptiveSheetPresentationController` the requested
+heights and grabber. Never feed a measured sheet size back as the
+popover’s preferred size. A fold can change the presentation while
+preserving the controller, anchor and content.
+
+An anchored panel without heights stays a popover and uses the authored size.
+The HTML popover mode controls light dismissal independently of this
+choice. The portable document validates the sheet settings and keeps
+its popover. Only UIKit adapts the panel. Keep menu and alert
+presentation separate. Reserve intrinsic
+`fit-content` measurement for a sheet with a content-driven height.
 
 Use the immediate presenter for nested sheets. Follow the presented
 controller through detents, adaptation and dismissal. Determine docking
@@ -151,6 +199,9 @@ leave the map under it. Use `env(safe-area-inset-top)` for a photo
 whose height should follow the window while the title collapses.
 Use the mounted native chain for raw ancestor measurements. A missing
 target takes the fallback. A measured zero wins over the fallback.
+To share a reading with a sheet, read it at the source and pass the
+value as a prop. Keep that source live while the sheet is open. A
+local read inside the sheet still uses the sheet’s own geometry.
 
 ### D10 — Layout regions
 
@@ -169,6 +220,63 @@ that reservation. Remove any contribution made by the layout itself
 before deriving a new contribution. Descendants pay only what reaches
 them. Withdrawing a reservation must restore the original edges.
 
+On a descendant box, `-exact-safe-area-padding="20px"` adds 20 points
+inside the box on each edge. It leaves the box's own reading alone.
+Ordinary padding adds space but contributes no unsafe depth. Project the
+incoming band into the box, add its reservation, then intersect the
+result with each reader. A scroll view consumes the incoming band.
+A reservation inside its document still reaches the children there.
+Keep keyboard and region readings in their original coordinate space.
+
+Accept one to four values in physical CSS order. Each can be a
+nonnegative px length, zero or `auto`. Resolve `auto` on each selected
+edge before layout. For example, `auto 0` reserves the platform default
+above and below, with no space at the sides. Use zero when the host
+has no default. Store each resolved length as an unsigned 16-bit count
+of 1/64 point units. Reject overflow, percentages and expressions that
+read the reservation.
+
+The Apple metric is 16 points per edge, measured with
+`safeAreaPadding` on iOS and macOS. It stays fixed across text sizes.
+Link the metric into the selected style so changing a controller inset
+requires no measurement of default padding. Compare against the
+native modifier in the iOS acceptance test. Do not derive this length
+from a controller margin or the depth of an unsafe region.
+
+Keep safe-area padding separate from an edge waiver on the same box.
+Check `layout_env_1245::reserved::box_padding` for nested boxes,
+changing side bands, ordinary padding and withdrawal.
+
+On a descendant, `-exact-additional-safe-area="0 0 -20px"` subtracts
+20 points from the bottom band passed to children. Project the incoming
+band into the box first, apply each signed change and stop at zero.
+The box keeps its frame and its own reading. A positive value increases
+the band without adding padding. A child that reads the band can use
+it in its own padding. Replacing a value starts from the incoming band
+again. A missing class arm or zero removes the adjustment.
+
+Accept one to four signed px lengths or zero in physical CSS order.
+Round each to the nearest 1/64 point, with ties away from zero, and
+require the result to fit a signed 16-bit integer. The policy carries
+the incoming `-exact-safe-area-ignore` choice separately, so a box
+can reach a controller edge and still pass a modified band to its child.
+Reject combinations with safe-area padding. A navigation root or tab
+panel cannot stand in for a mounted page.
+
+On a keyed page, send the signed edges to the mounted view controller
+or AppKit route pane. Replace only the page’s contribution to
+`additionalSafeAreaInsets`. Record it on that native object before
+setting the property, since the setter can trigger layout. Do not infer
+it from the effective inset, which the system can clip. On removal,
+subtract the previous contribution from the current native value.
+Layout continues to use the measured edges until the host reports a
+change. Never pass the request down as a second reservation.
+Check `route_adjustment_waits_for_the_native_report_without_charging_children_twice`
+and `zoomed_inspector`.
+
+For descendant adjustments, check `signed_box_adjustment_changes_only_the_band_passed_to_children`
+and `duo_additional_insets_leave_the_box_on_the_controller_edge`.
+
 ### D12 — Bars
 
 Projected headers and toolbars occupy their native positions once.
@@ -178,6 +286,13 @@ the top through 106, 98, 90, 82, 47 and 106 points with a 96-point
 padding floor. Require zero text measurements and zero solver work at
 82 and 47, where the used padding stays fixed. Narrowing the available
 width must still allow text to wrap.
+
+A page chooses which bars its view can extend under. On iOS, set
+`edgesForExtendedLayout` and `extendedLayoutIncludesOpaqueBars` on the
+page controller. When either changes, ask the navigation controller
+for layout. Read the resulting bounds and safe area together. A bar
+outside those bounds contributes no inset. Keep the same content
+scroll view and let UIKit adjust it.
 
 For a vertical bar the page supplies a preference. The navigation
 item specifies which controls to compress. Custom containers defer
@@ -203,6 +318,20 @@ edge while keeping its first item clear. A composer or another pane
 between the scroller and the edge breaks that adjacency. Check drawing,
 hit testing and the visible accessibility frame separately.
 
+For a button at the foot of a page, give the background its own
+noninteractive box. Let that box ignore the container’s bottom inset
+where the button meets the guide. A gap breaks the connection. Keep
+the caption above the paint and the button inside the guide. Read
+geometry from the button. In Duo Lab, Reach checks the pixels on
+both sides of the edge, native hits and the frames exposed to XCTest.
+
+For a photo at a safe edge, extend only its paint (LLP 1263.001 D2).
+Keep its frame and the sharp bitmap inside the guide. In Duo Lab,
+`duo_extension_keeps_the_photo_inside_the_safe_guide` checks the top
+and bottom through a navigation round trip. On AppKit,
+`image_extension_follows_the_local_title_bar_with_one_bitmap` moves
+the same photo between owners and changes the local insets.
+
 ### D14 — Scroll insets and edge effects
 
 Give each scroll view one writer. Start with the host’s automatic
@@ -210,6 +339,11 @@ adjustment. Compare it with the obstruction at the final port and
 credit matching padding once. Preserve refresh space, the current
 reader position and the host’s edge effects. Do not copy content
 padding into the indicator tracks.
+
+When a fitting document first gains vertical travel as its frame
+shrinks, the old top and bottom were both visible. Preserve the top
+if automatic adjustment chose the new bottom during that frame
+write. Leave active motion and interior positions alone.
 
 A window can narrow before its content owner during a fold. For each
 overhanging side, limit the automatic indicator contribution from the
@@ -259,6 +393,12 @@ Only the session installed as the window’s content view controls the
 title bar. An embedded session takes its allocation from its parent
 and its safe edges from AppKit (LLP 1252 D3).
 
+A negative additional inset can move the safe rectangle beyond the
+view. Keep each signed AppKit view edge in `exactNativeChain`. Reserve
+only the part inside the view for layout. A negative top edge clears
+the previous top gap immediately. The opposite edge keeps its own
+clearance. Window content and display exclusions remain nonnegative.
+
 ### D17 — Web and other hosts
 
 Use browser environment values at the document and inherited custom
@@ -289,17 +429,18 @@ animation, focus or pixels.
 | C18, C24a, C26 | Changing stops changes local bounds, background interaction and residual keyboard clearance. | `duo_sheet_detents_follow_the_live_presentation` checks the undimmed stop and types into the Medium sheet. Compare each scroll view with its own guide and the keyboard. |
 | C19, C20 | Floating and compact-height sheets follow their own guides. | `duo_form_sheet_follows_the_window_edge` and `duo_sheet_detents_follow_the_live_presentation` check floating placement and edge attachment through rotation. |
 | C21, C22 | Full-screen and nested presentations resolve the immediate owner. | `duo_fullscreen_clears_the_window_and_restores_the_presenter` and `duo_nested_sheets_follow_the_immediate_presenter`. |
-| C24, C24b | Content-sized sheets and adapting popovers settle against native placement. | `fit_sheet_measures_children_while_owner_updates_edges_and_width` checks layout. `duo_sheet_detents_follow_the_live_presentation` checks the mounted sheet after growth and shrinkage. Measure the popover arrow and fitted pane independently. |
+| C24, C24b | Content-sized sheets and adapting popovers settle against native placement. | `fit_sheet_measures_children_while_owner_updates_edges_and_width` checks layout. `duo_sheet_detents_follow_the_live_presentation` checks the mounted sheet after growth and shrinkage. `duo_popover_moves_between_anchors_without_inheriting_the_presenter` checks a compact popover on both sides of its anchors. `duo_adaptive_popover_follows_the_granted_sheet` checks the compact sheet, dismissal and a subsequent fixed panel. `document_dialog_and_banner_observe_only_their_overlap` checks geometry and inset lengths inside a clip. `duo_document_dialog_and_banner_follow_the_session` checks placement, modality and taps outside the banner. |
 | C24c | The lower pane fits its content plus its own safe area. | `duo_fitted_pane_measures_content_independently_of_the_allocation` checks growth and shrinkage. `fitted_panes` compares the mounted frames in a split. |
-| C25, C27, C28, C29, C29a | Docked, floating and hardware keyboards preserve reveal, resize policy and tracking. | D7 and `geometry_keyboard_tracking_is_measured_independently_of_frame_and_depth`. Check caret visibility with each keyboard. |
-| C30, C31, C32 | Artwork can reach an edge while its controls honour an opt-out and minimum padding. | D4, D5 and LLP 1263.001. Compare the image and control frames separately. |
-| C33, C33a, C40 | Adjacent and contained scrollers keep content, tracks and effects independent. | Duo Lab Carousel, D14 and LLP 1245.000 S3–S4. Insert a composer and repeat at both ends. |
+| C25, C27, C28, C29, C29a | Docked, floating and hardware keyboards preserve reveal, resize policy and tracking. | D7 and LLP 1263.002. In Duo Lab, use Keyboard List for reveal across a fold, Resizes Content for the four region choices and Keyboard Tracking for the guide and edge constraints. Check floating and hardware keyboards separately. |
+| C30, C31, C32 | Artwork can reach an edge while its controls honour an opt-out and minimum padding. | D4, D5 and LLP 1263.001. In Duo Lab, `duo_art_and_edge_choices_follow_the_page` checks the picture, captions and both bottom treatments against UIKit. `duo_padding_is_local_and_reversible` checks the larger of the side band and 16 points, plus fixed and automatic reservations through removal and restoration. |
+| C33, C33a, C40 | Adjacent and contained scrollers keep content, tracks and effects independent. | Duo Lab Carousel and Composer, D13–D14 and LLP 1245.000 S3–S4. Only the list reaches under the side strip. Its text and accessibility frame stay clear. |
 | C34 | Each view reports its own margins, corners, readable region and guide. | Duo Lab Margins and `view_margins` compare readings and text edges with UIKit within half a point before and after exchanging directional margins and restoring them. |
 | C35, C36 | Logic and reservations follow the reader’s own column. | LLP 1263.000 D5. Change only the column minimum, then withdraw it. |
-| C37, C38, C39 | Edge bars, controller extension and surface reach have distinct effects. | D11–D13. Check adjoining and separated surfaces with opaque and transparent bars. |
-| C41 | Controller numbers stop at the top of the containment chain. Named relationships can cross a presentation. | Duo Lab Ancestors and `check_ancestors` compare the mounted views and layout lengths with UIKit within half a point. Change the sheet container’s extra insets, restore them and dismiss. |
+| C37, C39 | Edge bars and surface reach have distinct effects. | D11–D13. Duo Lab Reach checks adjoining and separated surfaces under system chrome. Check opaque and transparent edge bars separately. |
+| C38 | Extending the controller under translucent bars preserves the first line’s window position. | D12. `duo_extended_edges_keep_the_first_line_at_the_guide` changes the edges and opaque-bar flag on the same controller and checks the frame, guide, scroll view and line. |
+| C41 | Controller numbers stop at the top of the containment chain. Named relationships can cross a presentation. | Duo Lab Ancestors and `check_ancestors` compare the mounted views and layout lengths with UIKit within half a point. Change the sheet container’s extra insets, restore them and dismiss. In Captures, change the presenting navigation controller’s inset while the sheet stays open. See LLP 1245.000 S3. |
 | C42, C43 | Embedded views and split columns follow native containment. | LLP 1263.000 D6 and LLP 1263.001. Collapse a column and check for stale ancestors. |
-| C44 | Feedback settles or refuses without an intermediate frame. | D6. Retry with an independent input. |
+| C44 | Feedback settles or refuses without an intermediate frame. | D6. Duo Lab Feedback exercises both stable positions. `inset_feedback_names_the_wrapping_reader_after_rollback` checks the unstable spacing, two refusals and a successful retry after an independent input. |
 | C45, C46 | Aspect fit and television overscan leave the document independent. | Measure the standalone guide and focused control on their respective hosts. |
 | C47 | Window chrome and screen exclusions can change independently. | `window_content_and_display_do_not_follow_view_clearance`, `window_content_and_screen_insets` and the D14 AppKit check. |
 | C48 | Mobile browser viewport, local overrides and segments follow the browser. | D17. Compare computed edges on the cover and inner screens with a dialog open. |

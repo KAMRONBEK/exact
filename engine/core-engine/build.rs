@@ -5,6 +5,7 @@ fn enabled(name: &str) -> bool {
 }
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(exact_positions)");
     println!("cargo:rustc-check-cfg=cfg(exact_invokers)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_canvas)");
     println!("cargo:rustc-check-cfg=cfg(exact_popovers)");
@@ -24,6 +25,7 @@ fn main() {
     let development = env::var_os("CARGO_FEATURE_DEVELOPMENT").is_some();
     let general = !no_std && !product;
     println!("cargo:rustc-check-cfg=cfg(exact_markdown_runs)");
+    println!("cargo:rustc-check-cfg=cfg(exact_no_markdown)");
     if enabled("APPLE_MARKDOWN") {
         println!("cargo:rustc-cfg=exact_markdown_labels");
     }

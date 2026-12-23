@@ -764,7 +764,7 @@ fn seeded_desktop_paints_offsets_and_retires_them_on_fractional_motion() {
         let mut surface = host.surface();
         let mut companion = surface.view.companion.clone();
         let root = surface.view.snapshot.roots()[0];
-        let marker = companion.nodes.entry(root).or_default();
+        let marker = std::sync::Arc::make_mut(companion.nodes.entry(root).or_default());
         marker.opacity = 1.;
         marker.id = Some("probe".into());
         surface.view.companion = &companion;

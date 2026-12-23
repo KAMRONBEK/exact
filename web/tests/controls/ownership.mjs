@@ -80,6 +80,7 @@ function modelPlan(q, beside) {
   const controls = Object.values(q.world.controls).map(c => ({
     kind: c.kind,
     bound: c.literal === undefined && !c.unbound,
+    constant: c.literal !== undefined,
     editable: c.editable,
     on: Object.keys(c.on ?? {}),
     // The driver associates reset controls with a form after publication.

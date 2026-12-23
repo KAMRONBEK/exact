@@ -2,6 +2,7 @@
 #[path = "markup-row.rs"]
 pub(crate) mod row;
 use crate::{
+    events::Template,
     plan::Plan,
     projection::{escape, props::html_attribute},
     resource::quote,
@@ -266,9 +267,7 @@ fn structure(blocks: Vec<Paragraph>, pieces: &[Piece], aligned: bool) -> Option<
             if !continues {
                 let indent = marker.indent - levels.last().map_or(0.0, |l| l.1);
                 let mut style = format!("margin:0;padding:0 0 0 {indent}px");
-                if depth > 0 {
-                    style.push_str(";text-indent:0");
-                }
+                style.push_if(depth > 0, ";text-indent:0");
                 parent.push(Node::styled(tag, style));
             }
             levels.push((block.depth, marker.indent));
@@ -372,22 +371,14 @@ fn inlines(nodes: &mut Vec<Node>, pieces: &[Piece], prefix: Option<&str>) {
         if p.weight != 0 {
             style.push_str(&format!("font-weight:{};", p.weight));
         }
-        for (enabled, css) in [
-            (p.italic, "font-style:italic;"),
-            (p.mono, "font-family:ui-monospace,monospace;"),
-            (p.strike, "text-decoration:line-through;"),
-            (
-                matches!(p.role, Role::Marker | Role::Quote),
-                "opacity:0.62;",
-            ),
-        ] {
-            if enabled {
-                style.push_str(css);
-            }
-        }
-        if p.hang {
-            style.push_str("display:inline-flex;justify-content:flex-end;width:40px;white-space:pre;text-indent:0;");
-        }
+        style.push_if(p.italic, "font-style:italic;");
+        style.push_if(p.mono, "font-family:ui-monospace,monospace;");
+        style.push_if(p.strike, "text-decoration:line-through;");
+        style.push_if(
+            matches!(p.role, Role::Marker | Role::Quote),
+            "opacity:0.62;",
+        );
+        style.push_if(p.hang, "display:inline-flex;justify-content:flex-end;width:40px;white-space:pre;text-indent:0;");
         let href = p.href.trim();
         let link = p.role == Role::Link
             && !href.is_empty()
@@ -418,9 +409,7 @@ fn inlines(nodes: &mut Vec<Node>, pieces: &[Piece], prefix: Option<&str>) {
             let newline = raw.ends_with('\n');
             if flat && p.indent > 0.0 && paragraph.is_none() {
                 let mut indent = format!("display:block;padding-left:{}px;", p.indent);
-                if p.hang {
-                    indent.push_str("text-indent:-40px;");
-                }
+                indent.push_if(p.hang, "text-indent:-40px;");
                 paragraph = Some(nodes.len());
                 nodes.push(Node::styled("span", indent));
             }

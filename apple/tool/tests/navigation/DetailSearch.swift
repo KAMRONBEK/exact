@@ -29,7 +29,11 @@ struct ExactSceneChromeItem {
   var flags: UInt32 = 4
   let results: UInt32
 }
-struct ExactSceneControllerMargins { let minimum: UInt32 }
+struct ExactSceneControllerMargins {
+  let minimum: UInt32
+  var additional_top: Float = 0, additional_left: Float = 0
+  var additional_bottom: Float = 0, additional_right: Float = 0
+}
 enum Table { case chrome, chromeitem, controllermargins }
 final class Snapshot {
   var entries = [ExactSceneEntry()]

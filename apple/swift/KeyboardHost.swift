@@ -605,13 +605,13 @@ final class KeyboardHost: NSObject {
     return {
       guard KeyboardHost.inlineEditor(in: owner, search: false) === input else { return }
       for (id, scroll, size, atEdge) in ports {
-        guard owner.views[id] === scroll, input.isDescendant(of: scroll)
+        guard owner.views[id] === scroll, input.isDescendant(of: scroll), scroll.isScrollEnabled
         else { continue }
+        let reflow = size.width != scroll.bounds.width
+        guard reflow || scroll.bounds.height < size.height else { continue }
         // The old animation can still be heading for a row below the
         // new document end. Finish the same reveal at its new position.
-        if atEdge, scroll.isScrollEnabled, size.width != scroll.bounds.width,
-          owner.scrollInsets.applied[id]?.keyboard == true
-        {
+        if atEdge, reflow, owner.scrollInsets.applied[id]?.keyboard == true {
           let inset = scroll.adjustedContentInset
           let opening = scroll.bounds.inset(by: inset).inset(by: reorderCredit(owner, id))
           let field = input.convert(input.bounds, to: scroll)
@@ -623,7 +623,6 @@ final class KeyboardHost: NSObject {
             continue
           }
         }
-        guard scroll.bounds.height < size.height else { continue }
         KeyboardHost.reveal(input, in: scroll, owner: owner)
       }
     }

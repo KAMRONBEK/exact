@@ -797,12 +797,6 @@ impl super::TextNode {
             face: layout.text.face,
         })
     }
-    pub fn paint_position(&self) -> Option<(bool, bool)> {
-        self.paint_position_with_tint(false)
-    }
-    pub fn paint_position_with_tint(&self, tinted_image: bool) -> Option<(bool, bool)> {
-        self.paint_position_for(tinted_image, true)
-    }
     #[inline]
     pub fn paint_position_for(
         &self,

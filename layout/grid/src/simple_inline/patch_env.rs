@@ -91,6 +91,7 @@ pub(super) struct PatchedItem {
     pub(super) offset: LayoutPoint,
     run: u64,
     in_slot: bool,
+    fitted: bool,
 }
 
 pub(super) struct PatchEnv<'a, 'b> {
@@ -221,6 +222,7 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
             ItemGeometry::new((self.geom, self.s), (cs, is_leaf), area, false, self.calc).ok()?;
         let arena = self.ctx.arena;
         let slot = Some((self.pf, idx));
+        let fitted = fgeo.fit_inline;
         let (id, run, in_slot, child) = if has_kids {
             if fgeo.fit_inline {
                 return None;
@@ -256,6 +258,7 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
             offset,
             run,
             in_slot,
+            fitted,
         })
     }
 
@@ -300,6 +303,7 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
                     row_auto,
                 ),
                 (item.id, item.run),
+                (item.fitted, false),
             );
         }
         list.replace(

@@ -4,9 +4,10 @@ use super::*;
 use crate::no_std_prelude::*;
 
 impl BoxStyle {
+    /// `flex-basis` applies only to a flex item (CSS Flexbox 1 §7.2.3), so any
+    /// other box may carry a keyword there unread.
     pub(super) fn has_flex_item_keywords(&self) -> bool {
-        self.flex_item_keywords != FlexItemKeywords::default()
-            || matches!(self.flex_basis, LengthValue::Keyword(_))
+        (0..2).any(|axis| self.flex_item_keywords.preferred(axis).is_some())
     }
 
     /// A refusal contributed by this box to a visible subtree.

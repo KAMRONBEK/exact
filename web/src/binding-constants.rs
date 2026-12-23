@@ -120,39 +120,16 @@ impl Constants<'_> {
 
 fn pure(f: Stdlib) -> bool {
     use Stdlib::*;
-    matches!(
-        f,
-        Length
-            | IsEmpty
-            | ToString
-            | Floor
-            | Ceil
-            | Round
-            | Max
-            | Min
-            | Includes
-            | IndexOf
-            | StartsWith
-            | EndsWith
-            | Trim
-            | ToLowerCase
-            | ToUpperCase
-            | EncodeURIComponent
-            | Join
-            | Concat
-            | Flat
-            | Sum
-            | First
-            | At
-            | ReplaceAll
-            | EscapeHtml
-            | Split
-            | Slice
-            | ParseNumber
-            | ToFixed
-            | Range
-            | SortBy
-            | Sin
-            | Cos
-    )
+    // Routing and locale-sensitive calls still need the web publisher's own checks.
+    exact_core_eval::calls::pure(f)
+        && !matches!(
+            f,
+            EncodeRouteSegment
+                | FormatTime
+                | FormatDate
+                | FormatDay
+                | FormatNumber
+                | FormatDecimal
+                | CalendarDiff
+        )
 }

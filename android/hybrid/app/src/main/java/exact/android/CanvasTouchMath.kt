@@ -293,7 +293,7 @@ internal inline fun isNodeOccludedByOpaqueChild(
     if (parentHasRadius || node.isScrollable || node.children.isEmpty()) return false
     for (cid in node.children) {
         if (pbOutId != 0 && cid == pbOutId) continue
-        val child = scene.nodes[cid] ?: continue
+        val child = scene.nodeById(cid) ?: continue
         if (child.isCovered || child.isDialogRoot || child.opacity < 0.999f || scene.transforms.hasTransform(child.id)) continue
         if (nativeViewsEnabled && child.kind == KIND_NATIVE_VIEW) continue
         if (EXACT_NATIVE_VIEWS_ENABLED) {

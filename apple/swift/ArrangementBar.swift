@@ -10,6 +10,8 @@ struct ArrangementSettings: Decodable {
 
   var vertical: String?
   var compression: String?
+  var extended: String?
+  var underOpaque: String?
 
   enum CodingKeys: String, CodingKey {
     case layout = "pane-layout"
@@ -19,6 +21,8 @@ struct ArrangementSettings: Decodable {
     case scroll = "content-scroll"
     case vertical = "vertical-bar"
     case compression = "vertical-bar-compression"
+    case extended = "extended-layout"
+    case underOpaque = "extend-under-opaque-bars"
   }
 
   static func decode(_ payload: String, prefix: String) -> Self? {

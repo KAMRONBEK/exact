@@ -107,6 +107,18 @@ impl LengthValue {
     pub fn is_percentage(self) -> bool {
         matches!(self, Self::Percent(_) | Self::AuthoredPercent(_))
     }
+    /// This length as a sum. `auto` and the sizing keywords have none.
+    pub fn sum(self, calc: &CalcTable) -> Option<CalcExpression> {
+        let mut sum = CalcExpression::default();
+        match self {
+            Self::Auto | Self::Keyword(_) => return None,
+            Self::Px(px) => sum.px = f64::from(px),
+            Self::Percent(fraction) => sum.fraction = f64::from(fraction),
+            Self::AuthoredPercent(percent) => sum.percent = percent,
+            Self::Calc(id) => sum = *calc.get(id),
+        }
+        Some(sum)
+    }
     /// Whether this value is literally `0px` (positive or negative zero).
     #[inline]
     pub fn is_zero_px(self) -> bool {
@@ -295,10 +307,21 @@ pub enum GridLine {
 pub enum GridAlignment {
     Standard(AlignSelf),
     Safe(AlignSelf),
-    SelfStart { safe: bool },
-    SelfEnd { safe: bool },
-    Left { safe: bool },
-    Right { safe: bool },
+    /// `unsafe`. It differs from [`Self::Standard`] only for an absolute box that overflows
+    /// the space between its insets (CSS Align 3 §4.4).
+    Unsafe(AlignSelf),
+    SelfStart {
+        safe: bool,
+    },
+    SelfEnd {
+        safe: bool,
+    },
+    Left {
+        safe: bool,
+    },
+    Right {
+        safe: bool,
+    },
 }
 impl Default for GridAlignment {
     fn default() -> Self {

@@ -53,6 +53,7 @@ impl MeasureLeaf for FixedTextLeaf {
                 },
             ],
             ratio: None,
+            widest_line: LayoutUnit::ZERO,
             baseline: Some(u(self.line_h - 4)),
         })
     }

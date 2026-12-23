@@ -10,6 +10,8 @@
     "pane-layout",
     "title-display",
     "bar-minimization",
+    "extended-layout",
+    "extend-under-opaque-bars",
     "vertical-bar",
     "vertical-bar-compression",
     "safe-area-adjustment",

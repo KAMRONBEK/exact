@@ -738,19 +738,25 @@ impl Hooks {
         let write_value = self.write_value();
         let readonly_adopt = self.routed && self.text_rows && !self.text && !self.editable;
         let force = match (self.text_rows, self.range) {
-            (true, _) if readonly_adopt => "write||",
+            (true, _) if self.ordinary || readonly_adopt => "write||",
             (true, true) => "write&&n.type==='range'||",
             (true, false) => "",
             _ => "write||",
         };
-        let clear_end = if self.routed && self.activates_early() {
+        let clear_end = if self.ordinary {
+            ""
+        } else if self.routed && hold {
             "n._ending=false;delete n._restored;"
         } else {
             pick(self.text, "n._ending=false;")
         };
-        let paint = if self.ordinary {
-            self.ordinary_paint(values, shown)
-        } else if !self.other_rows {
+        let paint = if self.ordinary && text_only {
+            match (self.text_writer, self.unbound_text) {
+                (true, false) => write_value.to_owned(),
+                (true, true) => format!("if({bound}(write||n.value!==n.model)){{{write_value}}}"),
+                _ => format!("if({bound}(write||n.value!==n.model))n.value=n.model;"),
+            }
+        } else if !mixed {
             if self.text_writer {
                 let unbound = pick(self.unbound_text, "if(n.model===undefined)return;");
                 format!("{unbound}if(n.value!==n.model){{{clear_end}{write_value}}}")

@@ -356,6 +356,9 @@ impl Producer {
             )
             .map(Some);
         };
+        if cfg!(all(exact_android_canvas, exact_text_root)) {
+            return Revision::compared(header, last, tables);
+        }
         Revision::encode_diff(header, last, tables, diff_items_fast(last, tables)?)
     }
 }
@@ -366,15 +369,34 @@ impl Revision {
     #[doc(hidden)]
     pub fn compared(header: Header, last: &Tables, tables: &Tables) -> Refused<Option<Self>> {
         if cfg!(exact_text_root) {
-            // Only the frame can change after publishing a literal leaf.
-            return (last.items != tables.items)
-                .then(|| encode_nodes_only(header, &tables.roots, tables.items.iter(), Vec::new()))
-                .transpose();
+            return Self::compare_label(header, last, tables, cfg!(exact_android_canvas));
         }
         if last == tables {
             return Ok(None);
         }
         Self::encode_diff(header, last, tables, Some(diff_items_placed(last, tables)))
+    }
+
+    pub(crate) fn compare_label(
+        header: Header,
+        last: &Tables,
+        tables: &Tables,
+        canvas: bool,
+    ) -> Refused<Option<Self>> {
+        // A mounted label always has layout, so its Font row can change size but cannot disappear.
+        let font = canvas && last.sides.fonts != tables.sides.fonts;
+        let moved = last.items != tables.items;
+        if !font && !moved {
+            return Ok(None);
+        }
+        let changed = if moved { &tables.items[..] } else { &[] };
+        let mut rev = encode_nodes_only(header, &tables.roots, changed.iter(), Vec::new())?;
+        if font {
+            let mut feed = sides::Feed(&mut rev, &tables.sides, Ok(()));
+            feed.side::<Font>();
+            feed.2?;
+        }
+        Ok(Some(rev))
     }
 
     fn encode_diff(
@@ -825,7 +847,7 @@ impl Producer {
         if self.out.is_some() {
             return Err("acknowledge the revision in flight before publishing its successor".into());
         }
-        let revision = effect_revision(&self.walked, *base)?;
+        let revision = effect_revision(&self.walked, *base, self.revision)?;
         let number = revision.header.revision;
         self.walked.header = revision.header;
         self.revision = number;
@@ -834,8 +856,8 @@ impl Producer {
     }
 }
 
-pub(super) fn effect_revision(shown: &Snapshot, base: u64) -> Refused<Revision> {
-    let revision = base.checked_add(1).ok_or("revision sequence exhausted; restart the session")?;
+pub(super) fn effect_revision(shown: &Snapshot, base: u64, last: u64) -> Refused<Revision> {
+    let revision = last.checked_add(1).ok_or("revision sequence exhausted; restart the session")?;
     let header = Header { revision, base, whole: 0, tables: 0, ..shown.header };
     encode(header, &shown.roots, &[], &Sides::default(), vec![])
 }

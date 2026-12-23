@@ -1368,7 +1368,27 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
     assert!(build_sh.contains("--cfg exact_popovers"));
     assert!(build_sh.contains("--cfg exact_dialogs"));
     assert!(build_sh.contains("Java_exact_android_DialogNative_*;"));
-    assert!(build_sh.contains("jni-dialogs.map"));
+    #[cfg(not(unix))]
+    assert!(build_sh.contains("$has_dialogs:dialogs"));
+    #[cfg(unix)]
+    {
+        let start = build_sh.find("jni_map_file=").unwrap();
+        let (select, _) = build_sh[start..].split_once("\n{\n").unwrap();
+        for (dialogs, name) in [("0", "jni.map"), ("1", "jni-dialogs.map")] {
+            let result = std::process::Command::new("/bin/sh")
+                .args(["-ec", &format!("{select}\necho \"$jni_map_file\"")])
+                .env_clear()
+                .env("storage", "maps")
+                .env("has_dialogs", dialogs)
+                .output()
+                .unwrap();
+            assert!(result.status.success());
+            assert_eq!(
+                String::from_utf8(result.stdout).unwrap(),
+                format!("maps/{name}\n")
+            );
+        }
+    }
     assert!(build_sh.contains("ExactDialogHostStub.kt"));
     assert!(build_sh.contains("dialogs/ExactDialogHost.kt"));
     assert!(build_sh.contains("dialogs/SheetDetentState.kt"));
