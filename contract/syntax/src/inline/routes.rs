@@ -676,6 +676,20 @@ fn decode_typed_route_value(
         return raw;
     };
     match (kind, prop_ty) {
+        // An ID that carries a number is parsed as that number, then named.
+        (
+            RouteParamKindAst::SafeUint | RouteParamKindAst::SafeInt,
+            TypeExpr::Id(entity, IdCarrier::Number, _),
+        ) => {
+            let number = TypeExpr::Named("number".into(), span);
+            let decoded = decode_typed_route_value(raw, kind, default_value, Some(&number), span);
+            Expr::ParseId {
+                entity: entity.clone(),
+                carrier: IdCarrier::Number,
+                expr: Box::new(decoded),
+                span,
+            }
+        }
         (RouteParamKindAst::SafeUint | RouteParamKindAst::SafeInt, TypeExpr::Named(t, _))
             if t == "number" =>
         {
@@ -708,7 +722,10 @@ fn decode_typed_route_value(
                 )
             }
         }
-        (_, TypeExpr::Named(t, _)) if t == "string" => {
+        (_, prop)
+            if matches!(prop, TypeExpr::Named(t, _) if t == "string")
+                || matches!(prop, TypeExpr::Id(_, IdCarrier::String, _)) =>
+        {
             if let Some(def) = default_value {
                 if !def.is_empty() {
                     let is_empty = Expr::Call("isEmpty".into(), vec![raw.clone()], span);
@@ -731,53 +748,38 @@ fn route_component_args(file: &File, row: &RouteDecl, comp_name: &str) -> Vec<At
     let Some(comp) = file.components.iter().find(|c| c.name == comp_name) else {
         return Vec::new();
     };
-    let params: Vec<&str> = row
-        .pattern
-        .split('/')
-        .filter_map(|s| s.strip_prefix(':'))
-        .collect();
     let mut args = Vec::new();
     for prop in &comp.props {
-        if params.contains(&prop.name.as_str()) {
-            let raw = Expr::Member(
-                Box::new(Expr::Member(
-                    Box::new(Expr::Ident(ROUTE_ENTRY_VAR.into(), span)),
-                    "params".into(),
+        if let Some(param) = row.param(&prop.name) {
+            let raw = if param.is_query {
+                Expr::Call(
+                    "searchParam".into(),
+                    vec![
+                        Expr::Ident(ROUTE_ENTRY_VAR.into(), span),
+                        Expr::Str(prop.name.clone(), span),
+                    ],
                     span,
-                )),
-                prop.name.clone(),
-                span,
-            );
-            let val = if let Some(pp) = row.path_params.iter().find(|p| p.name == prop.name) {
-                decode_typed_route_value(raw, &pp.kind, None, prop.ty.as_ref(), span)
+                )
             } else {
-                raw
+                Expr::Member(
+                    Box::new(Expr::Member(
+                        Box::new(Expr::Ident(ROUTE_ENTRY_VAR.into(), span)),
+                        "params".into(),
+                        span,
+                    )),
+                    prop.name.clone(),
+                    span,
+                )
             };
             args.push(Attr {
                 name: prop.name.clone(),
-                value: val,
-                span,
-                written: false,
-            });
-        } else if let Some(qp) = row.query_params.iter().find(|q| q.name == prop.name) {
-            let raw = Expr::Call(
-                "searchParam".into(),
-                vec![
-                    Expr::Ident(ROUTE_ENTRY_VAR.into(), span),
-                    Expr::Str(qp.name.clone(), span),
-                ],
-                span,
-            );
-            let val = decode_typed_route_value(
-                raw,
-                &qp.kind,
-                qp.default_value.as_deref(),
-                prop.ty.as_ref(),
-                span,
-            );
-            args.push(Attr {
-                name: prop.name.clone(),
-                value: val,
+                value: decode_typed_route_value(
+                    raw,
+                    param.kind,
+                    param.default_value,
+                    prop.ty.as_ref(),
+                    span,
+                ),
                 span,
                 written: false,
             });
