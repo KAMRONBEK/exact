@@ -807,7 +807,7 @@ for f in "$host_dir"/*.kt; do
     if [ "$base" = TextDecorationStub.kt ] && [ "$has_text_decoration" = 1 ]; then
         f="$root/android/hybrid/app/src/main/java/exact/android/text/TextDecoration.kt"
     fi
-    if [ "$base" = WheelScrollStub.kt ] && [ "$has_scene_overflow" = 1 ]; then
+    if [ "$base" = WheelScrollStub.kt ] && { [ "$profile" = host-dev ] || [ "$has_scene_overflow" = 1 ]; }; then
         f="$host_dir/scroll/WheelScroll.kt"
     fi
     if [ "$base" = ScrollSnapStub.kt ] && [ "$has_scroll_snap" = 1 ]; then

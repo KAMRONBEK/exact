@@ -91,7 +91,7 @@ class ExactCanvasView(
         handlingNativeHandoff = true
         return try {
             if (event.actionMasked == MotionEvent.ACTION_SCROLL) {
-                CANVAS_SCROLL && scrollByWheel(event)
+                scrollByWheel(event)
             } else {
                 onTouchEvent(event)
             }
@@ -602,6 +602,7 @@ class ExactCanvasView(
     }
 
     private fun scrollByWheel(event: MotionEvent): Boolean {
+        if (!CANVAS_SCROLL) return false
         val blocked = velocityTracker != null || ExactPredictiveBack.ENABLED && predictiveBack?.blocksWheel == true
         val nativeFirst = nativeViewsEnabled && !handlingNativeHandoff
         return scene.dispatchWheel(this, event, density, blocked, nativeFirst) { node, hit, axis, offset ->

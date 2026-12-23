@@ -433,7 +433,9 @@ object PlainStubParityTest {
                 "TRACK_OVERFLOW",
                 "SceneOverflowStubKt",
                 "SceneOverflowIndex",
-                "WheelScrollStubKt",
+                // Kotlin keeps the inline stub file name in its source map.
+                "dispatchWheel",
+                "holdForWheel",
                 "getScaledVerticalScrollFactor",
                 "windowedScroll",
             ] {
