@@ -237,27 +237,17 @@ internal open class FieldScrollLayout(context: Context) : FrameLayout(context) {
         }
     }
 
-    fun watch(edit: EditText, id: Int, scene: SceneState, canvas: ExactCanvasView) {
-        edit.setOnTouchListener { _, event ->
-            if (event.actionMasked == MotionEvent.ACTION_DOWN && event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) &&
-                (LAYOUT_PANS || scene.scrollableIds.isNotEmpty())
-            ) {
-                val field = scene.nodes[id] ?: return@setOnTouchListener false
-                val hit = CanvasHitResult(rootOverride = canvas.renderRootOverride)
-                var node = field
-                val path = ArrayList<HandoffTarget>(4)
-                for (depth in 0 until scene.nodes.size) {
-                    path.add(HandoffTarget(node))
-                    if (!node.inert) hit.include(node)
-                    if (node.id == canvas.renderRootOverride || node.isDialogRoot) break
-                    node = scene.nodes[node.parentId] ?: break
-                }
-                if (hit.scrollId != 0 || (LAYOUT_PANS && hit.hasPan)) {
-                    contact = Contact(edit, scene, canvas, path, hit, event)
-                }
-            }
-            false
+    fun captureDown(edit: EditText, scene: SceneState, canvas: ExactCanvasView, event: MotionEvent, hit: CanvasHitResult) {
+        if (hit.scrollId == 0 && !(LAYOUT_PANS && hit.hasPan)) return
+        if (!event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) return
+        var node = scene.nodes[hit.fieldId] ?: return
+        val path = ArrayList<HandoffTarget>(4)
+        for (depth in 0 until scene.nodes.size) {
+            path.add(HandoffTarget(node))
+            if (node.id == canvas.renderRootOverride || node.isDialogRoot) break
+            node = scene.nodes[node.parentId] ?: break
         }
+        contact = Contact(edit, scene, canvas, path, hit, event)
     }
 
     override fun onDetachedFromWindow() {

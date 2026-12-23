@@ -967,7 +967,9 @@ impl Session {
                     if ts.weight != 0 {
                         font_weight = ts.weight as u16;
                     }
+                    // EditText distinguishes explicit left from the paragraph's leading edge.
                     text_align = match ts.alignment {
+                        1 if !cfg!(exact_text_root) && n.kind == Kind::Field as u32 => 3,
                         2 => 1,
                         3 | 6 => 2,
                         _ => 0,
@@ -1006,9 +1008,8 @@ impl Session {
                     text_color_opt = Some(self.default_on_surface_argb(dark));
                 }
                 let has_text_color = u8::from(text_color_opt.is_some());
-                let text_color = text_color_opt.unwrap_or(0);
 
-                push_u32(&mut buf, text_color);
+                push_u32(&mut buf, text_color_opt.unwrap_or(0));
                 push_f32(&mut buf, font_size);
                 push_u16(&mut buf, font_weight);
                 push_f32(&mut buf, line_height);

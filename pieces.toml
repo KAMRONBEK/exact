@@ -2314,6 +2314,7 @@ grow = [
   [124, "Apps can distinguish provisional text from a confirmed word on UIKit and get a build-time remedy on hosts without a completion signal."],
   [1, "The shipping iOS session builds without warnings: the shared spacing reader is compiled only where something reads it."],
   [44, "Headings in a bundled or generic font are drawn on iOS at the weight they are measured with."],
+  [7, "IOS accepts a grouped list that fills a flex row again: its default bottom padding cannot change its width."],
 ]
 
 [[piece]]
@@ -2872,6 +2873,8 @@ grow = [
     [174, "Share the audio stream controller between Android and Linux (LLP 1227 D3)."],
     [285, "Host Plant Life from pinned Vulkan and artwork bundles with keys, stereo output and tap feedback (LLP 1231.000 D11)."],
     [19, "Distinguish intact incompatible saves from damaged ones in the Linux provider (LLP 1231.000 D14)."],
+    [192, "Freeze a standalone game, verify its baked shaders and package a signed Metal app on macOS (LLP 1183.009 O4)."],
+  [7, "A standalone game can be packaged as a signed Mac app whose shaders and first picture were checked, and its development page shows the picture above its canvas and recovers from a failed start."],
 ]
 
 [[piece]]
@@ -4839,6 +4842,7 @@ grow = [
   [34, "Play scale keyframes on AppKit about the centre of the placed view, and start an exit from the scale on screen (LLP 1252 D3)."],
   [26, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
   [209, "167 lines hand files and pictures pasted into a text field to the app's paste handler, copy them off the main thread, keep one field's pastes in order, and offer the Paste command for them."],
+  [74, "Gives a Mac app that declares Japanese the standard menus in Japanese, and finds a standard menu by a fixed identifier so that a translated title never decides where a command goes."],
 ]
 
 [[piece]]

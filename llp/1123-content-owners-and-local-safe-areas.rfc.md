@@ -147,6 +147,11 @@ popover’s preferred size. A fold can change the presentation while
 preserving the controller, anchor and content.
 
 An anchored panel without heights stays a popover and uses the authored size.
+Apply that size when the panel changes and again before showing it.
+Install the presentation delegate before UIKit chooses an adaptation.
+The two `dialog_popover_anchor` tests check reopening, live resizing,
+a moving control and a partially clipped control. They also check that
+an alert has no anchor and that an action sheet has a fallback anchor.
 The HTML popover mode controls light dismissal independently of this
 choice. The portable document validates the sheet settings and keeps
 its popover. Only UIKit adapts the panel. Keep menu and alert
@@ -154,9 +159,13 @@ presentation separate. Reserve intrinsic
 `fit-content` measurement for a sheet with a content-driven height.
 
 Use the immediate presenter for nested sheets. Follow the presented
-controller through detents, adaptation and dismissal. Determine docking
-at the screen controller. A floating keyboard can span a narrower
-child and touch its bottom. Convert the docked rectangle into the
+controller through detents, adaptation and dismissal. When a dialog
+and a modal route overlap, check both orders of presentation. A new
+panel waits for a live presenter. Check that cancelling dismissal keeps
+the original content attached.
+
+Determine docking at the screen controller. A floating keyboard can
+span a narrower child and touch its bottom. Convert the docked rectangle into the
 child’s coordinates before intersecting it with the child’s bounds. When
 the system has already enlarged or moved the sheet, clear only the
 remaining overlap. A 34-point bottom band inside 200 points of docked

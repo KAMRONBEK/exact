@@ -760,7 +760,14 @@ fn flex_units(p: &Plan, id: NodesId, role: FlexRole) -> Option<i32> {
         if !key.affects_layout()
             || matches!(
                 key,
-                Height | MinHeight | MaxHeight | FlexShrink | BoxSizing | OverflowY
+                Height
+                    | MinHeight
+                    | MaxHeight
+                    | PaddingTop
+                    | PaddingBottom
+                    | FlexShrink
+                    | BoxSizing
+                    | OverflowY
             )
         {
             continue;

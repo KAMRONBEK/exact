@@ -925,7 +925,7 @@ pub(super) fn positioned_gaps<const SELECT: u32>(
                     projected[node].set_position(if mask & 4 != 0 { 2 } else { 1 });
                 }
                 let mut at = layout_parent(node);
-                for _ in 0..=MAX_LAYOUT_DEPTH {
+                for _ in 0..boxes.len() {
                     let Some(id) = at else { break };
                     if let Some(c) = choice(id) {
                         projected[id].set_position(u8::from(c.possible(key) & 1 == 0));
