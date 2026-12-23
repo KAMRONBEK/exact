@@ -3,7 +3,7 @@ use crate::api::{Claim, Evidence, Merge, Outcome, Replayed, Walked};
 use crate::child::Journal;
 use contract_syntax::TestDecl;
 use exact_session::api::{Handler, Input};
-use exact_session::test_driver::{self, CompileMode, TestApp};
+use exact_session::test_driver::{self, messages, CompileMode, TestApp};
 use std::path::Path;
 use std::time::Instant;
 
@@ -36,7 +36,7 @@ pub fn check(
             let checkpoint = result.checkpoint.ok_or("the test has no checkpoint")?;
             let turns = result.turns;
             if !result.failures.is_empty() {
-                return Err(result.failures.join("; "));
+                return Err(messages(&result.failures).join("; "));
             }
             // A tap with no handler can otherwise satisfy a negative request assertion.
             if requests {
@@ -58,7 +58,8 @@ pub fn check(
             };
             let root = url.clone();
             let inputs: Vec<_> = turns.into_iter().map(|turn| turn.input.to_string()).collect();
-            Ok((root, inputs, (result.assertions, result.request_mismatches), checkpoint))
+            let observed = (messages(&result.assertions), result.request_mismatches);
+            Ok((root, inputs, observed, checkpoint))
         };
 
         let start = Instant::now();

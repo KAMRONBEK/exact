@@ -79,7 +79,7 @@ pub(super) fn run(
         for (span, step) in steps {
             match step.execute(&mut browser, inputs) {
                 Ok(()) => continue,
-                Err(Problem::Failed(why)) => result.failures.push(format!("{span}: {why}")),
+                Err(Problem::Failed(why)) => result.failures.push((span, format!("{span}: {why}"))),
                 Err(Problem::Incomplete(why)) => incomplete = Some((span, why)),
             }
             break;
@@ -101,8 +101,8 @@ pub(super) fn run(
         return Err((span, cleanup.join(". ")));
     }
     if !cleanup.is_empty() {
-        result.failures.extend(cleanup);
-        return Err(setup(result.failures.join(". ")));
+        let found = [crate::test_driver::messages(&result.failures), cleanup].concat();
+        return Err(setup(found.join(". ")));
     }
     Ok(result)
 }

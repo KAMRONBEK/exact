@@ -227,14 +227,19 @@ type Request = (String, String, Vec<u8>);
 #[derive(Debug, Default)]
 pub struct TestResult {
     pub unknown: Option<(contract_syntax::Span, String)>,
-    pub assertions: Vec<String>,
-    pub failures: Vec<String>,
+    /// What the test found wrong, each beside the line it is about.
+    pub assertions: Vec<(contract_syntax::Span, String)>,
+    pub failures: Vec<(contract_syntax::Span, String)>,
     pub hits: Vec<Hit>,
     pub carrier_asks: usize,
     /// Preserve exact request bytes for replay, including non-UTF-8 bodies.
     pub request_mismatches: Vec<(u32, Vec<Request>)>,
     pub turns: Vec<Recorded>,
     pub checkpoint: Option<String>,
+}
+
+pub fn messages(found: &[(contract_syntax::Span, String)]) -> Vec<String> {
+    found.iter().map(|(_, why)| why.clone()).collect()
 }
 
 /// A hostless replay cannot substitute a press for a hit test or a transfer.
@@ -439,7 +444,7 @@ pub(crate) fn run_case<T>(
     let (app, _) = roots;
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let mut case = Case {
-        faults: Faults::watching(&test.steps),
+        faults: Faults::watching(test),
         settings: reloads(test).then(Arc::default),
         clock: launch_time(initial)?,
     };
@@ -494,21 +499,20 @@ pub(crate) fn run_case<T>(
         return Err(steps.expect_err("only a failed reload leaves no live session"));
     };
     {
-        let mut table = faults.lock();
-        let step_error = if let Some(command) = &table.unpresented_command {
-            let span = table.active_step.unwrap_or(test.span);
+        let table = &mut *faults.lock();
+        if let Some(command) = &table.unpresented_command {
             let reason = format!(
                 "line {} requested `{command}`. Run this interaction with a native presenter.",
-                span.line
+                table.active_step.line
             );
-            result.unknown = Some((span, reason));
-            None
+            result.unknown = Some((table.active_step, reason));
         } else {
             result.failures = table.unmet();
-            steps.err()
-        };
+            if let Err(why) = steps {
+                table.error(why);
+            }
+        }
         result.failures.append(&mut table.errors);
-        result.failures.extend(step_error);
         result.hits = std::mem::take(&mut table.hits);
         result.carrier_asks = table.carrier_asks;
     }
@@ -597,18 +601,15 @@ fn run_lines(
     result: &mut TestResult,
     mut restart: impl FnMut(f64) -> Result<Client, String>,
 ) -> Result<(), String> {
-    let assertions = &mut result.assertions;
-    let mut location = "/";
+    let (mut location, mut opening) = ("/", faults.lock().active_step);
     let mut environment = std::collections::BTreeMap::new();
     let mut viewport = DEFAULT_VIEWPORT;
     let mut edges = None;
     let mut fold = Fold::default();
     for step in launch {
+        faults.lock().active_step = step.span();
         match step {
-            Step::At { location: at, span } => {
-                location = at;
-                faults.lock().active_step = Some(*span);
-            }
+            Step::At { location: at, span } => (location, opening) = (at.as_str(), *span),
             Step::BeforeData { .. }
             | Step::Stored { .. }
             | Step::Epoch { .. }
@@ -637,7 +638,7 @@ fn run_lines(
             resize(client, viewport, edges, fold)?;
         }
         for step in settings.values() {
-            configure(client, step)?;
+            configure(client, step).inspect_err(|_| faults.lock().active_step = step.span())?;
         }
         let before_data = faults.lock().before_data;
         open(client, location, before_data)
@@ -645,6 +646,7 @@ fn run_lines(
     if viewport.width <= viewport.height {
         fold.orientation = TestOrientation::Portrait;
     }
+    faults.lock().active_step = opening;
     launch(client, viewport, edges, fold, &environment)?;
     let has_request_assertions = checks_requests(steps);
     let known_ids = std::cell::LazyCell::new(|| authored_test_ids(app));
@@ -655,11 +657,12 @@ fn run_lines(
             if table.unpresented_command.is_some() {
                 break;
             }
+            table.active_step = step.span();
             if table.arm(step) {
                 continue;
             }
-            table.active_step = Some(step.span());
         }
+        let mut fail = |why| result.assertions.push((step.span(), why));
         match step {
             Step::Request {
                 method,
@@ -757,16 +760,16 @@ fn run_lines(
                 let node = find(client, target)?;
                 if *present != node.is_some() {
                     let verb = if *present { "have" } else { "omit" };
-                    assertions.push(format!("expected tree to {verb} {target:?}"));
+                    fail(format!("expected tree to {verb} {target:?}"));
                 }
             }
             Step::ExpectName { target, value, .. } => {
                 match call(client, Op::TestName(target.clone()))? {
                     Answer::TestName(Ok(name)) if name == *value => {}
-                    Answer::TestName(Ok(name)) => assertions.push(format!(
+                    Answer::TestName(Ok(name)) => fail(format!(
                         "expected name {target:?} to be {value:?}, got {name:?}"
                     )),
-                    Answer::TestName(Err(why)) => assertions.push(why),
+                    Answer::TestName(Err(why)) => fail(why),
                     _ => return Err(format!("could not read the name of {target:?}")),
                 }
             }
@@ -774,9 +777,9 @@ fn run_lines(
                 match call(client, Op::TestFocus(target.clone()))? {
                     Answer::TestFocus(Ok(true)) => {}
                     Answer::TestFocus(Ok(false)) => {
-                        assertions.push(format!("expected {target:?} to be focused"))
+                        fail(format!("expected {target:?} to be focused"))
                     }
-                    Answer::TestFocus(Err(why)) => assertions.push(why),
+                    Answer::TestFocus(Err(why)) => fail(why),
                     _ => return Err(format!("could not read focus for {target:?}")),
                 }
             }
@@ -784,7 +787,7 @@ fn run_lines(
                 let kind = step.kind().to_ascii_lowercase();
                 let Some(node) = find(client, target)? else {
                     let hint = did_you_mean(target, &known_ids);
-                    assertions.push(format!(
+                    fail(format!(
                         "the Contract test found no {kind} target {target:?}{hint}"
                     ));
                     break;
@@ -814,7 +817,7 @@ fn run_lines(
                     _ => return Err(format!("the Contract test's {kind} was refused")),
                 };
                 if let Some(why) = refusal {
-                    assertions.push(why);
+                    fail(why);
                     break;
                 }
             }
@@ -824,11 +827,9 @@ fn run_lines(
                 }
                 match call(client, Op::TestDismissBrowser)? {
                     Answer::Verdict(Verdict::Accepted) => settle(client)?,
-                    Answer::Verdict(Verdict::Dropped) => {
-                        assertions.push("no open browser to dismiss".into())
-                    }
+                    Answer::Verdict(Verdict::Dropped) => fail("no open browser to dismiss".into()),
                     Answer::Verdict(Verdict::AppRefused) => {
-                        assertions.push("dismissal needs exactly one open browser".into())
+                        fail("dismissal needs exactly one open browser".into())
                     }
                     _ => return Err("the session refused the browser dismissal".into()),
                 }
@@ -862,7 +863,7 @@ fn run_lines(
                         (_, Some(n)) => format!(" named {n:?}"),
                         _ => String::new(),
                     };
-                    assertions.push(format!(
+                    fail(format!(
                         "expected drag source {target:?} to {want} {format}{detail}"
                     ));
                 }
@@ -881,7 +882,7 @@ fn run_lines(
                 let actual = actual.ok_or_else(|| format!("no node has test ID {target:?}"))?;
                 if actual != *disabled {
                     let expected = if *disabled { "disabled" } else { "enabled" };
-                    assertions.push(format!("expected {expected} {target:?}"));
+                    fail(format!("expected {expected} {target:?}"));
                 }
             }
             Step::ExpectState { .. } | Step::ExpectSent { .. } => {
@@ -890,7 +891,7 @@ fn run_lines(
                     return Err("the session did not return a state assertion".into());
                 };
                 if let Err(why) = result {
-                    assertions.push(format!("{label}: {why}"));
+                    fail(format!("{label}: {why}"));
                 }
             }
             Step::ExpectLayout {
@@ -914,7 +915,7 @@ fn run_lines(
                 let observed = match read {
                     Ok(values) => values,
                     Err(reason) => {
-                        assertions.push(reason);
+                        fail(reason);
                         continue;
                     }
                 };
@@ -948,21 +949,21 @@ fn run_lines(
                             ..
                         } => format!("the gap from {other:?} {measure} to {target:?} {dimension}"),
                     };
-                    assertions.push(format!("expected {left} {sign} {expected} within {within} points, measured {actual}"));
+                    fail(format!("expected {left} {sign} {expected} within {within} points, measured {actual}"));
                 }
             }
             Step::ExpectText { target, value, .. } => {
                 let kind = step.kind().to_ascii_lowercase();
                 let Some(node) = find(client, target)? else {
                     let hint = did_you_mean(target, &known_ids);
-                    assertions.push(format!(
+                    fail(format!(
                         "expected text {target:?} to be {value:?}, but no node has testId {target:?}{hint}"
                     ));
                     continue;
                 };
                 let actual = read_text(client, node, target)?;
                 if actual != *value {
-                    assertions.push(format!(
+                    fail(format!(
                         "expected text {target:?} to be {value:?}, got Some({actual:?})"
                     ));
                 }
@@ -979,7 +980,7 @@ fn run_lines(
                         true => ("held", "released"),
                         false => ("released", "held"),
                     };
-                    assertions.push(format!(
+                    fail(format!(
                         "expected wakelock {want}, the session has it {got}"
                     ));
                 }
@@ -987,20 +988,22 @@ fn run_lines(
             Step::ExpectRefusal { target, .. } => {
                 watch.observe(client, faults)?;
                 if !watch.refused.remove(target) {
-                    assertions.push(format!("expected a new refused send for {target:?}"));
+                    fail(format!("expected a new refused send for {target:?}"));
                 }
             }
             Step::ExpectNoFailures { .. } => {
                 watch.observe(client, faults)?;
-                watch.report(assertions);
+                watch.report(fail);
             }
             Step::ExpectFetch { assertion, .. } => {
-                assertions.extend(faults.lock().check_fetch(assertion));
+                if let Some(why) = faults.lock().check_fetch(assertion) {
+                    fail(why);
+                }
             }
             Step::ExpectNoRequests { .. } => {
                 let issued = take_requests(client)?;
                 if !issued.is_empty() {
-                    assertions.push(format!(
+                    fail(format!(
                         "expected no HTTP requests, released {}",
                         format_requests(&issued)
                     ));
@@ -1023,7 +1026,7 @@ fn run_lines(
                         }
                         _ => "",
                     };
-                    assertions.push(format!(
+                    fail(format!(
                         "expected {wanted}, released {}{body_hint}",
                         format_requests(&issued)
                     ));

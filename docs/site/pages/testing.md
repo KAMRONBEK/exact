@@ -265,11 +265,12 @@ exact test failure.test.contract
 2 tests, 0 failed
 ```
 
-A failing step names the test and what it found, and the command exits with status 1:
+A failing step names the test, what it found and the step's place in the file, and the command exits with status 1:
 
 ```text
 error[verify.false] finding: A fact the app does not hold
   Add one raises the count: expected text "count" to be "2", got Some("3")
+  at        app.test.contract:7:3 (bytes 168..174)
 ```
 
 Add `--json` for each test's inputs, failures, injected replies and checkpoint. The [command reference](../../@main/cli/REFERENCE.md#test) has the full result schema.

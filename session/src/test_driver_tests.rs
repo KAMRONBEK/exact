@@ -396,7 +396,7 @@ test "ordinary release"
                 assert!(run.hits.is_empty() && run.assertions.is_empty(), "{run:?}");
                 assert_eq!(run.failures.len(), usize::from(index == 0), "{run:?}");
                 if index == 0 {
-                    assert!(run.failures[0].contains("matched no release"), "{run:?}");
+                    assert!(run.failures[0].1.contains("matched no release"), "{run:?}");
                 }
                 Ok(())
             },
@@ -475,11 +475,11 @@ fn an_aborted_test_reports_its_unused_failure() {
         |client, result| {
             assert_eq!(result.failures.len(), 2, "{result:?}");
             assert!(
-                result.failures[0].contains("matched no release"),
+                result.failures[0].1.contains("matched no release"),
                 "{result:?}"
             );
             assert!(
-                result.failures[1].contains("no control \"missing\""),
+                result.failures[1].1.contains("no control \"missing\""),
                 "{result:?}"
             );
             assert!(
@@ -948,13 +948,12 @@ component App:
                 assert_eq!(observed.assertions.len(), 1, "{condition}: {observed:?}");
                 if condition == "visits == \"1\"" {
                     assert_eq!(
-                        observed.assertions[0],
+                        observed.assertions[0].1,
                         r#"state visits: expected == "1", got 1"#
                     );
                 }
-                assert!(
-                    observed.assertions[0].contains(condition.split_whitespace().next().unwrap())
-                );
+                let path = condition.split_whitespace().next().unwrap();
+                assert!(observed.assertions[0].1.contains(path));
                 Ok(())
             },
         )
@@ -1017,7 +1016,7 @@ component App:
         |_, observed| {
             assert!(observed.failures.is_empty(), "{observed:?}");
             assert_eq!(
-                observed.assertions,
+                messages(&observed.assertions),
                 [
                     "state rows.length: expected == 3, got 2",
                     r#"state rows.length: expected == "2", got 2"#,
@@ -1111,7 +1110,7 @@ test "a container supplies no text baseline":
             assert!(result.failures.is_empty(), "{result:?}");
             if let Some(expected) = expected {
                 assert_eq!(result.assertions.len(), 1, "{result:?}");
-                assert!(result.assertions[0].contains(expected), "{result:?}");
+                assert!(result.assertions[0].1.contains(expected), "{result:?}");
             } else {
                 assert!(result.assertions.is_empty(), "{result:?}");
             }

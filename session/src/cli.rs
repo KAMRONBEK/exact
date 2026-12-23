@@ -99,7 +99,7 @@ pub fn web_test(request: &Request, hosts: crate::Hosts) -> Outcome {
 }
 
 fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Hosts>) -> Outcome {
-    use crate::test_driver;
+    use crate::test_driver::{self, messages};
     let mut file = PathBuf::from(request.target.as_deref().unwrap_or("app.test.contract"));
     if request.cwd.join(&file).is_dir() {
         file.push("app.test.contract");
@@ -176,12 +176,16 @@ fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Ho
     for test in &tests {
         let explain = |id, why: &str| explained(id, format!("{}: {why}", test.name));
         let mut inputs = Vec::new();
-        let run = if let Some(hosts) = &web {
-            web_test::run(hosts, &app, &text, test, &mut inputs)
-                .map(|result| (result, vec![]))
-                .map_err(|(span, why)| (span, format!("{}:{span}: {why}", file.display())))
+        let (mut result, mut said) = (test_driver::TestResult::default(), vec![]);
+        if let Some(hosts) = &web {
+            match web_test::run(hosts, &app, &text, test, &mut inputs) {
+                Ok(ran) => result = ran,
+                Err((span, why)) => {
+                    result.unknown = Some((span, format!("{}:{span}: {why}", file.display())))
+                }
+            }
         } else if let Some(reason) = test_driver::host_requirement_at(test) {
-            Err(reason)
+            result.unknown = Some(reason);
         } else if let Some((carrying, suite)) = &hostless {
             let cases = test_driver::TestApp {
                 path: &app,
@@ -189,21 +193,11 @@ fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Ho
                 carrying,
                 suite: Some(suite),
             };
-            Ok(cases.authored(test).unwrap_or_else(|why| {
-                let mut refused = test_driver::TestResult::default();
-                refused.failures.push(why);
-                (refused, vec![])
-            }))
-        } else {
-            Ok((test_driver::TestResult::default(), vec![]))
-        };
-        let (mut result, said) = run.unwrap_or_else(|reason| {
-            let result = test_driver::TestResult {
-                unknown: Some(reason),
-                ..Default::default()
-            };
-            (result, vec![])
-        });
+            match cases.authored(test) {
+                Ok(ran) => (result, said) = ran,
+                Err(why) => result.failures.push((test.span, why)),
+            }
+        }
         inputs.extend(result.turns.into_iter().map(|turn| turn.input.to_string()));
         let hits: Vec<_> = result
             .hits
@@ -221,8 +215,9 @@ fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Ho
         // A launch preference can fail at the initial checkpoint, before any input.
         let end = result.checkpoint.as_deref().filter(|_| !inputs.is_empty());
         let trace = |checkpoint| format!("{} -> checkpoint {checkpoint}", inputs.join("; "));
-        for (index, why) in result.failures.iter().enumerate() {
+        for (index, (span, why)) in result.failures.iter().enumerate() {
             let mut finding = explain(ids::VERIFY_FALSE, why);
+            finding.range = source_range(&file, &text, *span);
             if let Some(checkpoint) = end {
                 finding = finding.lost("The test failed.");
                 if index == 0 {
@@ -232,7 +227,7 @@ fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Ho
             findings.push(finding);
         }
         let mut row = json!({
-            "name": test.name, "failures": result.failures, "injected": hits,
+            "name": test.name, "failures": messages(&result.failures), "injected": hits,
             "carrier_asks": result.carrier_asks, "inputs": inputs, "checkpoint": result.checkpoint,
         });
         if let Some((span, reason)) = result.unknown {

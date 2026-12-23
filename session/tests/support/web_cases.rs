@@ -337,6 +337,8 @@ fn seeded_web_inputs_need_the_intended_control_and_value() {
     ] {
         let out = run(steps, seed);
         assert_eq!(out["findings"][0]["id"], "verify.false", "{out}");
+        let first_step = APP.lines().count() + 3;
+        assert_eq!(out["findings"][0]["range"]["line"], first_step, "{out}");
         assert!(!out.to_string().contains("private"), "{out}");
         let row = &out["result"]["tests"][0];
         assert_eq!(row["inputs"], json!(["open /"]), "{out}");
