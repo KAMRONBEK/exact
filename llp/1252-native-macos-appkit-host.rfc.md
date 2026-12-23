@@ -314,6 +314,7 @@ release window and a virtualized list on the worker.
    - **Single-line padding.** Keep AppKit’s own plain, secure and token cells. A bordered cell already asks for its drawing rectangle when installing the shared editor. A bare cell takes the editing frame directly. Apply padding once in either case. Check the editor clip against the drawing rectangle before and after layout on keyboard focus and first click. Change the left inset from 26 to 10 points and back during an edit. Preserve the editor and selection. Exercise the recipient handoff in `list_fields_on_appkit` and `list_fields_on_main`.
    - **Field alignment.** Check alignment through a preview, a change in recipient padding and the handoff of a password editor. Keep the draft, selection and marked range on a style change. The next draft can reuse the recipient field with natural alignment.
    - **Field values.** The field exercises check the bytes submitted and restored for canonically equivalent Unicode text in a subject, note, password and recipient list (LLP 1253.000 D3 and D4).
+   - **Paste.** Admit `paste` on a text area or single-line text field. Report a paste before AppKit inserts anything, as the DOM does. Regular files on the pasteboard, or a PNG or TIFF picture, reach the handler as copies under `app:/tmp/picked/`, and AppKit inserts nothing. An office app puts a picture beside the text it copies, so a picture counts only when the pasteboard has no text of its own. A browser's image address is not text of its own. The event carries the plain string AppKit reads from the pasteboard, which it also derives from RTF, even where a Markdown editor inserts Markdown for the same content. Without a plain string, a Markdown editor reports the Markdown it inserts from Markdown or HTML. Enable the Paste command for a picture, which a plain editor would refuse. Copy on a serial queue off the main thread, so a large file cannot hold up typing. One editor's pastes reach the handler in order, so text pasted during a copy reports after the files, when it is already in the field. If any file is missing or a copy fails, beep and report nothing. Delete the copies when the session refuses the event. A worker accepts an event before its handler runs, so a handler that fails there leaves the copies for the system to clear. A single-line field with a handler brings its own field editor, because the window's shared editor also serves fields without one. Refuse the handler on password, search and recipient inputs, which have editors of their own, and in an Origin app, whose server cannot read the copies. A release app with no handler links none of this. `cargo test -p exact-macos --test appkit_hardware paste:: -- --include-ignored` checks admission, both editors, a private pasteboard with each kind of content, the order of quick pastes, a missing file, a failed handler and undo.
    - **AppKit field-editor IME fencing:** Because an active `NSTextField` delegates typing to `window.fieldEditor(true, for: field)` (`field.currentEditor() as? NSTextView`), Slice 1b's `SceneField` checks `editor.hasMarkedText()` on `currentEditor()`, holds programmatic `stringValue` writes in `pendingValue` while composing (and preserves `editor.selectedRange` across echoing revisions), and calls `editor.inputContext?.discardMarkedText()` before `editor.unmarkText()` when committing composition on chords or blur.
    - A press on an eligible app command first finishes marked text in the active scene field. Let the input method release its candidate, then confirm the range only if it is still marked. Let AppKit publish the live input before posting the command. A synchronous edit may remove or disable the target, so validate the original generation again. Consume a shortcut whose target disappeared during the edit. Unhandled chords and editor operations stay with AppKit.
    - **Showing the window first.** A plain app starts in `applicationWillFinishLaunching(_:)`. AppKit delivers an opening document or link before `applicationDidFinishLaunching(_:)`, so an app that declares document types or URL schemes starts there. The session boots, the window lays out and draws, and only then is it ordered in and committed, so it appears with its content. A window that waits for a worker or an origin appears empty. `appkit_draws_before_showing_and_starts_early_without_links_or_documents` checks the order. With `--exact-background`, start once and drive timers, main queue work and control requests with the main run loop. A launch notification may never arrive without an active console login. Ignore a late notification.
@@ -2210,9 +2211,20 @@ For owned bytecode of at least 64 KiB, the decoder tries independent
 16 KiB LZ4 blocks. Pages that do not shrink stay raw. The payload, offsets
 and at least one decoded page must fit in seven eighths of the original
 byte count. The remaining budget holds up to 16 decoded pages, evicting
-the least recently used first. Editing a clone detaches its bytecode into
-one writable buffer. Appending preserves every existing offset. Replacing
-the pool discards the old pages without decoding them.
+the least recently used first. A turn reads the literals of each node it
+renders, and the plan stores a literal where the app first uses it, so one
+screen can read a few bytes from each of many pages. After the first
+eviction the pool therefore also keeps bodies of at most 11 bytes on one
+page by their offset, in a table of up to 64 KiB. The table takes only
+budget that no page can use. While it holds the short bodies a turn reads,
+those reads decode no page again
+(`short_bodies_on_more_pages_than_the_cache_holds_are_read_again_without_decompressing`).
+In total, the reads of one thread decode no more pages in any order than
+the pages alone would
+(`no_order_of_reads_decompresses_more_than_whole_pages_alone_would`).
+Editing a clone detaches its bytecode into one writable buffer. Appending
+preserves every existing offset. Replacing the pool discards the old pages
+without decoding them.
 
 The engine and script workers copy transient plans of at least 1 MiB
 into private anonymous mappings. Dropping the copy after decoding
@@ -2241,8 +2253,8 @@ Recycling, removing a view and closing a session release the old player
 even when another object still holds the view (LLP 1253.000 D1).
 
 The AppKit tests `mail::video::list_video_on_appkit` and
-`mail::video::list_video_on_main` decode a bundled clip, play and pause it,
-scroll to another clip and remove the list. They retain each departed
+`mail::video::list_video_on_main` decode a clip saved in `app:/data/`, play
+and pause it, scroll to a bundled clip and remove the list. They retain each departed
 view to check its player directly, including at shutdown.
 
 An internal link can name a window independently of the route's entity

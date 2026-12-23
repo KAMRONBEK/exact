@@ -52,7 +52,7 @@ unsafe fn label(
     let rect = D2D_RECT_F {
         left,
         top,
-        right: left + label.area.w as f32,
+        right: left + label.width as f32,
         bottom: top + label.area.h as f32,
     };
     // No-wrap still honors explicit line breaks. Keep summaries on one line.
@@ -67,12 +67,13 @@ unsafe fn label(
     target.BindDC(dc, &clip)?;
     target.SetDpi(viewport.dpi as f32, viewport.dpi as f32);
     target.BeginDraw();
+    // `rect` breaks lines at the measured width. The bound area clips them to the snapped box.
     target.DrawText(
         &text,
         &format,
         &rect,
         &brush,
-        D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+        D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
         DWRITE_MEASURING_MODE_NATURAL,
     );
     target.EndDraw(None, None)

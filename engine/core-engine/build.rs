@@ -20,6 +20,9 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_back_fence_active)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
     println!("cargo:rustc-check-cfg=cfg(exact_engine_development)");
+    println!("cargo:rustc-check-cfg=cfg(exact_dialogs)");
+    println!("cargo:rustc-check-cfg=cfg(exact_canvas_pans)");
+    println!("cargo:rustc-check-cfg=cfg(exact_dispatch_receipt)");
     let no_std = enabled("CORE_NO_STD");
     let product = enabled("CORE_PRODUCT");
     let development = env::var_os("CARGO_FEATURE_DEVELOPMENT").is_some();
@@ -46,8 +49,16 @@ fn main() {
     if general && enabled("NATIVE") {
         println!("cargo:rustc-cfg=exact_selection_events");
     }
-    if !no_std && (enabled("BACK_FENCE") || enabled("DIALOGS")) {
+    let dynamic_pans = general && enabled("ANDROID_CANVAS");
+    if dynamic_pans {
+        println!("cargo:rustc-cfg=exact_canvas_pans");
+    }
+    let back = enabled("BACK_FENCE") || enabled("DIALOGS");
+    if !no_std && back {
         println!("cargo:rustc-cfg=exact_back_fence_active");
+    }
+    if !no_std && (back || dynamic_pans || enabled("CANVAS_PANS")) {
+        println!("cargo:rustc-cfg=exact_dispatch_receipt");
     }
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output directory"));
     fs::write(output.join("sides_visit.rs"), sides_visit()).unwrap();

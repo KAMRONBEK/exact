@@ -35,7 +35,6 @@ pub(crate) fn try_answer_simple_flex(
         ctx.node,
         space,
         ctx.key,
-        ctx.provisional,
         ctx,
         cold,
         budget,
@@ -51,7 +50,6 @@ pub(super) fn solve_simple_flex(
     node: NodeKey,
     space: &ConstraintSpace,
     key: Option<(SpaceId, Epoch)>,
-    provisional: Option<EstimateRevision>,
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
@@ -75,19 +73,8 @@ pub(super) fn solve_simple_flex(
     if let Some(pf) = cold.prev {
         if kids.len() >= 16 && s.aspect_ratio.is_none() {
             let mark = cold.obs_mark();
-            let patched = try_patch_prev_flex(
-                node,
-                s,
-                space,
-                key,
-                &info,
-                pf,
-                provisional,
-                ctx,
-                cold,
-                budget,
-                depth,
-            );
+            let patched =
+                try_patch_prev_flex(node, s, space, key, &info, pf, ctx, cold, budget, depth);
             if patched.is_some() {
                 return patched;
             }
@@ -128,17 +115,7 @@ pub(super) fn solve_simple_flex(
     if visible_kids == 0 {
         let obs_mark = cold.obs_mark();
         let res = solve_abs_only_flex(
-            node,
-            s,
-            space,
-            key,
-            provisional,
-            kids,
-            abs_count,
-            ctx,
-            cold,
-            budget,
-            depth,
+            node, s, space, key, kids, abs_count, ctx, cold, budget, depth,
         );
         if res.is_none() {
             cold.truncate_obs(obs_mark);
@@ -286,7 +263,6 @@ pub(super) fn solve_simple_flex(
                 &info,
                 space,
                 key,
-                provisional,
                 ctx,
                 cold,
                 budget,
@@ -327,7 +303,6 @@ fn solve_simple_flex_buf<I: AsMut<[SimpleItem]>, F: AsMut<[Option<FragmentId>]>>
     info: &NodeInfo<'_>,
     space: &ConstraintSpace,
     key: Option<(SpaceId, Epoch)>,
-    provisional: Option<EstimateRevision>,
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
@@ -343,7 +318,6 @@ fn solve_simple_flex_buf<I: AsMut<[SimpleItem]>, F: AsMut<[Option<FragmentId>]>>
         info,
         space,
         key,
-        provisional,
         ctx,
         cold,
         budget,

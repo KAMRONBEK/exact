@@ -78,10 +78,7 @@ fn picked_files(wire: &str, multiple: bool) -> Option<exact_plan::Value> {
         let name = fields.next()?;
         let mime = fields.next()?;
         let size = fields.next()?.parse::<u64>().ok()?;
-        let relative = path.strip_prefix("app:/tmp/picked/")?;
-        if relative
-            .split('/')
-            .any(|part| matches!(part, "" | "." | ".."))
+        if !picked_path(path)
             || name.is_empty()
             || name.contains('/')
             || mime.is_empty()
@@ -101,6 +98,34 @@ fn picked_files(wire: &str, multiple: bool) -> Option<exact_plan::Value> {
         ]));
     }
     Some(Value::list(files))
+}
+
+#[cfg(any(
+    all(
+        not(exact_core_product),
+        any(test, exact_native, feature = "development")
+    ),
+    exact_file_input,
+    feature = "form-controls",
+    all(exact_native, exact_host_appkit)
+))]
+fn picked_path(path: &str) -> bool {
+    path.strip_prefix("app:/tmp/picked/")
+        .is_some_and(|tail| !tail.split('/').any(|part| matches!(part, "" | "." | "..")))
+}
+
+/// A host sends the copied files, one path a line, then a NUL and the pasted text.
+#[cfg(any(test, all(exact_native, exact_host_appkit)))]
+pub(super) fn clipboard_event(wire: &str) -> Option<exact_plan::Value> {
+    use exact_plan::Value;
+    let (paths, text) = wire.split_once('\0')?;
+    let paths: Vec<_> = paths.lines().collect();
+    paths.iter().all(|path| picked_path(path)).then(|| {
+        Value::record(vec![
+            Value::str(text),
+            Value::list(paths.into_iter().map(Value::str).collect()),
+        ])
+    })
 }
 
 #[cfg(any(not(exact_core_product), exact_date_input))]
@@ -610,4 +635,29 @@ fn file_picker_rejects_incomplete_or_unexpected_selections() {
         assert!(picked_files(wire, true).is_none());
     }
     assert!(picked_files(&format!("{file}\0{file}"), false).is_none());
+}
+
+#[test]
+fn a_paste_carries_its_text_and_only_the_files_the_host_copied() {
+    use exact_plan::Value;
+    let event = |text: &str, files: &[&str]| {
+        Some(Value::record(vec![
+            Value::str(text),
+            Value::list(files.iter().copied().map(Value::str).collect()),
+        ]))
+    };
+    let (a, b) = (
+        "app:/tmp/picked/key/0/a b.txt",
+        "app:/tmp/picked/key/1/c.png",
+    );
+    assert_eq!(clipboard_event("\0one\ntwo"), event("one\ntwo", &[]));
+    assert_eq!(clipboard_event(&format!("{a}\n{b}\0")), event("", &[a, b]));
+    for refused in [
+        "text",
+        "app:/tmp/other\0",
+        "app:/tmp/picked/../a\0",
+        "/etc/passwd\0",
+    ] {
+        assert_eq!(clipboard_event(refused), None, "{refused}");
+    }
 }

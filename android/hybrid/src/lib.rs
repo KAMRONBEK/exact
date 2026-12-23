@@ -816,12 +816,63 @@ impl Session {
             {
                 return false;
             }
+            #[cfg(all(
+                exact_dialogs,
+                exact_android_canvas,
+                any(exact_canvas_pans, not(exact_core_product))
+            ))]
+            let (kind, value) = {
+                use exact_scene::NativeEvent::{Pan, PanCancel, PanRelease};
+                // A deferred request can run callbacks. Validate the sample before consuming it.
+                if matches!(kind, Pan | PanRelease)
+                    && (!self.dialogs.deferred_invokers.is_empty()
+                        || self.dialogs.blocks_background_node(&self.snapshot, node))
+                {
+                    let Some(captured) = self.engine.pan_before_dialog(target, kind, &value) else {
+                        return false;
+                    };
+                    if !self.dialogs.blocks_background_node(&self.snapshot, node)
+                        && !self.invoker_changes_stack(now_ms)
+                    {
+                        (kind, value)
+                    } else if captured {
+                        (PanCancel, String::new())
+                    } else {
+                        return false;
+                    }
+                } else {
+                    (kind, value)
+                }
+            };
             let ev = Event::Native {
                 target,
                 kind,
                 request: 0,
                 value,
             };
+            #[cfg(all(exact_android_canvas, any(exact_canvas_pans, not(exact_core_product))))]
+            if matches!(
+                kind,
+                NativeEvent::Pan | NativeEvent::PanRelease | NativeEvent::PanCancel
+            ) {
+                let posted = exact_engine_api::ShownInputs::post_shown(
+                    &mut self.engine,
+                    self.shown_identity,
+                    revision,
+                    generation,
+                    ev,
+                );
+                // Earlier timer work may refuse a turn while the pan itself was accepted.
+                let accepted = posted == Verdict::Queued
+                    && self.drain_engine() != Verdict::Idle
+                    && self.engine.last_dispatch_verdict() == Verdict::Accepted;
+                #[cfg(exact_dialogs)]
+                self.engine.set_pan_shows(&[]);
+                if posted == Verdict::Queued {
+                    self.pump_loader(now_ms);
+                }
+                return accepted;
+            }
             self.run_displayed(revision, generation, ev.into(), now_ms, false)
         }
         #[cfg(not(exact_native))]

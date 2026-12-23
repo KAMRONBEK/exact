@@ -742,3 +742,40 @@ fn configured_questions_bypass_only_their_own_solver_pool() {
         assert_eq!(job.arena().get(root).size.width, raw(value));
     }
 }
+
+/// A length grows by whole layout units and is resolved once, also where single precision
+/// holds no 1/64 px.
+#[test]
+fn a_length_grows_by_whole_layout_units() {
+    let (mut job, _) = session(1, "", 0.);
+    job.begin_txn();
+    let percent = "10".parse().unwrap();
+    for (value, added, least, sum) in [
+        (
+            LengthValue::Px(262_144.),
+            1,
+            LayoutUnit::ZERO,
+            (1 << 24) + 1,
+        ),
+        (LengthValue::Px(10.01), -768, LayoutUnit::MIN, 640 - 768),
+        (LengthValue::Px(-3.), 64, LayoutUnit::ZERO, 64),
+        (LengthValue::Px(7.), 0, LayoutUnit::ZERO, 7 * 64),
+        (LengthValue::Auto, 5, LayoutUnit::ZERO, 5),
+        (
+            LengthValue::AuthoredPercent(percent),
+            3,
+            LayoutUnit::ZERO,
+            643,
+        ),
+    ] {
+        let grown = job.add_length(value, raw(added), least);
+        let calc = job.tree().calc_table();
+        assert_eq!(
+            resolve_length(grown, Some(raw(6400)), calc),
+            Ok(Some(raw(sum))),
+            "{value:?}"
+        );
+    }
+    let keyword = LengthValue::Keyword(SizeKeyword::MinContent);
+    assert_eq!(job.add_length(keyword, raw(64), LayoutUnit::ZERO), keyword);
+}

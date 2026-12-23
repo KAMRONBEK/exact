@@ -237,7 +237,7 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate, MacBorderSurface, 
   init(nodeId: UInt32, frame: NSRect = .zero) {
     self.nodeId = nodeId
     super.init(frame: frame)
-    installLineCell(SceneTextFieldCell(textCell: ""))
+    installLineCell(MacLineCell(textCell: ""))
     lineBreakMode = .byTruncatingTail
     focusRingType = .default
     delegate = self

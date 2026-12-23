@@ -251,7 +251,7 @@ pub struct CoreEngine<
     url: String,
     queue: VecDeque<QueuedInput>,
     #[cfg(exact_back_fence_active)]
-    back_fences: (u64, Vec<(u64, Option<u64>)>, Verdict),
+    back_fences: (u64, Vec<(u64, Option<u64>)>),
     #[cfg(not(exact_core_no_std))]
     receiver: submit::Receiver,
     reply_epoch: Option<reply_authority::ReplyEpoch>,
@@ -482,7 +482,7 @@ where
             url: String::new(),
             queue: VecDeque::new(),
             #[cfg(exact_back_fence_active)]
-            back_fences: (0, Vec::new(), Verdict::Idle),
+            back_fences: (0, Vec::new()),
             #[cfg(not(exact_core_no_std))]
             receiver: submit::Receiver::new(epoch),
             reply_epoch,
@@ -979,6 +979,10 @@ where
         let Some(mut queued) = self.queue.pop_front() else {
             return Verdict::Idle;
         };
+        #[cfg(exact_dispatch_receipt)]
+        {
+            self.receiver.dispatched = Verdict::Idle;
+        }
         #[cfg(exact_back_fence_active)]
         let back_fence = self.advance_back_fence_on_pop();
         #[cfg(not(exact_core_no_std))]
@@ -1053,7 +1057,7 @@ where
             #[cfg(not(exact_native))]
             let blocked = false;
             if blocked || (ROUTES && want.is_some_and(|w| self.back_top_visit() != Some(w))) {
-                self.back_fences.2 = Verdict::Dropped;
+                self.receiver.dispatched = Verdict::Dropped;
                 self.finish_timed_arrival(false);
                 return Verdict::Dropped;
             }
@@ -1085,9 +1089,9 @@ where
         };
         let mut writes = Vec::new();
         let verdict = self.dispatch(input, &mut writes);
-        #[cfg(exact_back_fence_active)]
+        #[cfg(exact_dispatch_receipt)]
         {
-            self.back_fences.2 = verdict;
+            self.receiver.dispatched = verdict;
         }
         #[cfg(not(exact_core_no_std))]
         self.finish_timed_arrival(verdict == Verdict::Accepted);

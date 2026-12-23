@@ -251,6 +251,10 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
             s.webview,
             "modules/packages/webview/swift/ExactWebView.swift",
         ),
+        (
+            s.archive_plan.images || s.video,
+            "apple/image-pipeline/ExactAppFiles.swift",
+        ),
         (s.worlds, "apple/world/swift/WorldAudio.swift"),
         (s.worlds, "apple/world/swift/WorldGamepads.swift"),
         (
@@ -1049,6 +1053,7 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
         "transport/Carrier.h",
         "transport/Carrier.swift",
         "vectors/swift/VectorRecord.swift",
+        "image-pipeline/ExactAppFiles.swift",
     ] {
         let path = apple.join(source);
         let bytes = fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;

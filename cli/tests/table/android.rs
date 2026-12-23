@@ -552,3 +552,87 @@ fn android_paint_diagnostics_point_to_the_literal_and_leave_open_values_to_the_r
         assert_eq!(open.exit_code, 0, "{:?}", open.findings);
     }
 }
+
+#[test]
+fn android_check_and_build_admit_field_caret_colours() {
+    let source = r##"component App:
+  view:
+    column caret-color="light-dark(#123456, #abcdef)":
+      input aria-label="Name"
+      textarea aria-label="Body" caret-color="transparent"
+"##;
+    for command in [
+        "exact check android --strict",
+        "exact build android --profile app-drop --plan",
+    ] {
+        let out = run_app(command, source);
+        assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
+    }
+}
+
+#[test]
+fn android_refuses_system_colours_in_caret_color_and_reads_open_values() {
+    let app = |theme: &str, caret: &str| {
+        format!(
+            r##"{theme}component App:
+  state ink = "#abc"
+  action set(next: string):
+    ink = next
+  view:
+    column accent-color="#a92d21":
+      input aria-label="Name" value=ink change=set caret-color={caret}
+"##
+        )
+    };
+    let role = "theme:\n  brand = \"AccentColor\"\n\n";
+    let fixed = "theme:\n  AccentColor = \"#a92d21\"\n\n";
+    let kept = r#"  let colour = next == "auto" ? "auto" : "AccentColor"
+    ink = colour"#;
+    let choose = "fn choose(s: string, other: string) -> string = s == \"\" ? other : s\n\n";
+    let press = "      button press=set(\"AccentColor\"):\n        text \"Tint\"\n";
+    let canvas = "theme:\n  CanvasText = \"#a92d21\"\n\n";
+    let alias = "theme:\n  brand = \"AccentColor\"\n  AccentColor = \"#a92d21\"\n\n";
+    let settled =
+        app(fixed, "tint").replace("  action", "  derive tint = \"accentcolor\"\n  action");
+    let refused = [
+        settled,
+        app(choose, r#"(choose(ink, "AccentColor"))"#),
+        app(canvas, "ink").replace("#abc", "canvastext"),
+        app("", "ink").replace("      input", &format!("{press}      input")),
+        app("", r#""AccentColor""#),
+        app("", r#"(ink == "" ? "auto" : "CanvasText")"#),
+        app("", r#"(ink == "" ? "AccentColor" : ink)"#),
+        app("", r#"(ink == "" ? none : "AccentColor")"#),
+        app(role, r#""brand""#),
+        app("", "ink").replace("\"#abc\"", "\"AccentColor\""),
+        app("", "ink").replace("= next", r#"= next == "auto" ? "auto" : "AccentColor""#),
+        app("", "ink").replace("  ink = next", kept),
+        app(fixed, "ink").replace("#abc", "accentcolor"),
+    ];
+    for source in refused {
+        let out = run_app("exact check android", &source);
+        let key = "host.android.caret-role";
+        let line = source
+            .lines()
+            .position(|l| l.contains("caret-color"))
+            .unwrap()
+            + 1;
+        assert_eq!(
+            finding_sites(&out, key),
+            [("app.contract", line)],
+            "{source}"
+        );
+        let repair = finding(&out, key).unwrap().expected.as_deref().unwrap();
+        assert!(repair.contains("light-dark"), "{repair}");
+    }
+    let admitted = [
+        app("", "ink"),
+        app(fixed, r#""AccentColor""#),
+        app(alias, "ink").replace("#abc", "brand"),
+        app("", "ink").replace("= next", r##"= next == "AccentColor" ? "#a92d21" : next"##),
+    ];
+    for source in admitted {
+        let out = run_app("exact check android", &source);
+        assert_eq!(out.exit_code, 0, "{source}: {:?}", out.findings);
+    }
+}

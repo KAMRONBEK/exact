@@ -132,7 +132,21 @@ pub(crate) fn document_sheet(css: &str) -> String {
     format!("{css}{DOCUMENT_BASE_CSS}")
 }
 
-/// Hash the final script after CSS expansion. Keep its position and execution order.
+/// Keep the script in place so it can still read its parent through document.currentScript.
+pub(crate) fn session_asset(activation: &str) -> Option<(String, String, &[u8])> {
+    let script = activation
+        .strip_prefix("<script>")?
+        .strip_suffix("</script>")?;
+    if script.contains("</script>") {
+        return None;
+    }
+    let digest = format!("{:x}", Sha256::digest(script.as_bytes()));
+    let file = format!("assets/session.{}.js", &digest[..12]);
+    let tag = format!(r#"<script src="/{file}"></script>"#);
+    Some((file, tag, script.as_bytes()))
+}
+
+/// Hash the final script after CSS expansion.
 pub(crate) fn cache_session(
     files: &mut BTreeMap<String, Vec<u8>>,
     activations: &BTreeMap<String, std::ops::Range<usize>>,
@@ -142,17 +156,10 @@ pub(crate) fn cache_session(
             .get_mut(document)
             .expect("a published document exists");
         let activation = std::str::from_utf8(&html[range.clone()]).expect("generated script");
-        let Some(script) = activation
-            .strip_prefix("<script>")
-            .and_then(|s| s.strip_suffix("</script>"))
-            .filter(|s| !s.contains("</script>"))
-        else {
+        let Some((file, tag, script)) = session_asset(activation) else {
             continue;
         };
-        let digest = format!("{:x}", Sha256::digest(script.as_bytes()));
-        let file = format!("assets/session.{}.js", &digest[..12]);
-        let bytes = script.as_bytes().to_vec();
-        let tag = format!(r#"<script src="/{file}"></script>"#);
+        let bytes = script.to_vec();
         html.splice(range.clone(), tag.bytes());
         files.insert(file, bytes);
     }

@@ -83,6 +83,7 @@ pub(super) fn native_kind(kind: exact_scene::NativeEvent) -> Option<EventKind> {
         NativeEvent::Message => EventKind::Message,
         NativeEvent::IntrinsicSize => return None,
         NativeEvent::Submit => EventKind::Submit,
+        NativeEvent::Paste => EventKind::Paste,
         NativeEvent::Refresh => EventKind::Refresh,
         NativeEvent::ScrollDragStart => EventKind::Scrolldragstart,
         #[cfg(exact_geometry_observers)]
@@ -217,7 +218,7 @@ where
             Event::Shown { input, .. } => return self.secure(input),
             Event::Native {
                 target,
-                kind: E::Key | E::SelectionChange | E::RangeReplacement,
+                kind: E::Key | E::SelectionChange | E::RangeReplacement | E::Paste,
                 ..
             } => target.node,
             Event::Observed { record, .. }
@@ -292,6 +293,16 @@ where
         while self.run() != Verdict::Idle {}
     }
 
+    #[cfg(exact_native)]
+    fn mounted_item<'a>(
+        scene: &'a exact_scene::Snapshot,
+        t: &Target,
+    ) -> Option<&'a exact_scene::Item> {
+        let item = scene.item(t.node)?;
+        let current = (1..=scene.header.revision).contains(&t.revision);
+        (current && item.node.generation == t.generation).then_some(item)
+    }
+
     /// A navigation's target: as a shown input's, but a link need not take input.
     #[cfg(exact_native)]
     pub(super) fn navigable(
@@ -307,14 +318,10 @@ where
             _ => None,
         };
         let id = self.displayed(target, |scene, t| {
-            let Some(item) = scene.item(t.node) else {
+            let Some(item) = Self::mounted_item(scene, t) else {
                 return false;
             };
             let node = &item.node;
-            let current = (1..=scene.header.revision).contains(&t.revision);
-            if !current || node.generation != t.generation {
-                return false;
-            }
             if finish.is_some() {
                 return true;
             }
@@ -811,6 +818,16 @@ where
             }
             #[cfg(exact_host_appkit)]
             NativeEvent::HistorySwipe => self.history_swipe(target, request, value, writes),
+            #[cfg(exact_host_appkit)]
+            NativeEvent::Paste => {
+                let Some(record) = controls::clipboard_event(value).filter(|_| request == 0) else {
+                    return Verdict::AppRefused;
+                };
+                match listener() {
+                    Some(id) => self.deliver_action(id, event_kind, Some(record), writes),
+                    None => Verdict::Dropped,
+                }
+            }
             NativeEvent::Key => {
                 let Some(id) = self.live_native_slot(target, true) else {
                     return Verdict::Dropped;
@@ -834,20 +851,7 @@ where
             }
             NativeEvent::ReorderDrop => self.dispatch_native_reorder_drop(target, value, writes),
             // Only the gesture parser admits the remaining native records.
-            _ => {
-                let Some(args) = gesture_commit::parse_core_gesture_commit(kind, value) else {
-                    return Verdict::AppRefused;
-                };
-                let Some(id) = listener() else {
-                    return Verdict::Dropped;
-                };
-                if kind == NativeEvent::HeightRelease
-                    && !gesture_commit::height_release_allowed(session, id)
-                {
-                    return Verdict::Dropped;
-                }
-                self.deliver_action_args(id, event_kind, &args, writes)
-            }
+            _ => self.dispatch_gesture(target, kind, event_kind, value, writes),
         }
     }
 
@@ -915,6 +919,27 @@ where
         let Some(id) = self.live_native_slot(target, event == EventKind::Press) else {
             return Verdict::Dropped;
         };
+        #[cfg(all(exact_canvas_pans, exact_dialogs, not(exact_core_no_std)))]
+        if event == EventKind::Cancel
+            && self.view.dialogs.live_request == Some(request)
+            && !self.begin_pan_request(false)
+        {
+            return Verdict::Dropped;
+        }
+        #[cfg(all(exact_canvas_pans, exact_dialogs, not(exact_core_no_std)))]
+        if event == EventKind::Cancel && self.view.dialogs.live_request == Some(request) {
+            self.view.dialogs.live_request = None;
+            if !self
+                .with_input_scene(|scene| {
+                    scene
+                        .row::<exact_scene::Dialog>(target.node)
+                        .is_some_and(|(row, _)| row.commanded != 0 && row.closedby != 0)
+                })
+                .unwrap_or(false)
+            {
+                return Verdict::Dropped;
+            }
+        }
         let session = self.session.as_mut().expect("displayed document");
         let has = session.handler(id, event).is_some();
         let (payload, prior_commands, dialog_cmds_before) = match event {

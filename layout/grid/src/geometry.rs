@@ -146,10 +146,12 @@ impl BoxGeometry {
             }
             limits[0] = limits[0].max(floor);
         } else if !input.ignore_preferred_inline_size
-            && !input.ignore_inline_bounds
-            && (style.uses_intrinsic_keyword(0)
-                || style.flex_item_keywords.preferred(0).is_some()
-                || self.ratio_minimum[0])
+            && if style.uses_intrinsic_keyword(0) || style.flex_item_keywords.preferred(0).is_some()
+            {
+                !input.ignore_inline_bounds
+            } else {
+                self.basis[1].is_some()
+            }
         {
             if let Some(fit) = self.inline_transfer(style) {
                 sizes = fit.apply(raw);
@@ -269,6 +271,21 @@ impl BoxGeometry {
             env: space.env,
             align: [style.justify_content.into(), style.align_content.into()],
         };
+        // The width limits that the height limits give through the ratio.
+        let mut transferred = [LayoutUnit::ZERO, LayoutUnit::MAX];
+        if geometry.ratio.is_some() {
+            for (width, height) in transferred.iter_mut().zip(limits[1]) {
+                if height != LayoutUnit::MAX {
+                    *width = geometry.transfer(0, height).unwrap_or(*width);
+                }
+            }
+            // Chromium does not count the columns of a `max-content` width against them.
+            if style.size[0] == LengthValue::Auto {
+                let [min, max] = &mut geometry.repeat_limits[0];
+                *max = transferred[1].min(*max).max(*min);
+                *min = transferred[0].min(*max).max(*min);
+            }
+        }
         let inline_kw = !space.ignore_own_size[0] && style.size[0].is_intrinsic_keyword();
         let inline_bound_kw = !space.ignore_own_bounds[0] && style.has_intrinsic_bounds(0);
         if !space.ignore_own_size[0]
@@ -279,10 +296,7 @@ impl BoxGeometry {
             if geometry.ratio.is_some() {
                 if let Some(width) = geometry.basis[1].and_then(|h| geometry.transfer(0, h)) {
                     geometry.ratio_minimum[0] = style.automatic_content_minimum(0);
-                    let content = matches!(kind, QuestionKind::Intrinsic(_));
-                    if !(content && geometry.ratio_minimum[0]) {
-                        geometry.basis[0] = Some(geometry.clamp(0, width));
-                    }
+                    geometry.basis[0] = Some(geometry.clamp(0, width));
                 }
             }
             if geometry.basis[0].is_none()
@@ -290,16 +304,7 @@ impl BoxGeometry {
             {
                 if let Available::Definite(width) = space.available[0] {
                     let mut width = (width - edges[0]).max(LayoutUnit::ZERO);
-                    if geometry.ratio.is_some() {
-                        if let Some(min) = geometry.transfer(0, limits[1][0]) {
-                            width = width.max(min);
-                        }
-                        if limits[1][1] != LayoutUnit::MAX {
-                            if let Some(max) = geometry.transfer(0, limits[1][1]) {
-                                width = width.min(max);
-                            }
-                        }
-                    }
+                    width = width.max(transferred[0]).min(transferred[1]);
                     geometry.basis[0] = Some(geometry.clamp(0, width));
                     definite[0] = true;
                 }
@@ -381,21 +386,6 @@ impl BoxGeometry {
 
 pub(crate) fn depends_on_area(value: LengthValue, calc: &CalcTable) -> bool {
     value.is_stretch() || value.reads_basis(calc)
-}
-
-// CSS Grid 2 §11.5 excludes a synthesized baseline if
-// the border box depends on the track it would grow.
-pub(crate) fn cyclic_baseline(
-    style: &BoxStyle,
-    axis: usize,
-    lines: Baselines,
-    last: bool,
-    calc: &CalcTable,
-) -> bool {
-    (axis == 0 || lines.for_alignment(last).is_none())
-        && [style.size, style.min_size, style.max_size]
-            .iter()
-            .any(|size| depends_on_area(size[axis], calc))
 }
 
 pub(crate) fn default_item_alignment(parent: &BoxStyle) -> [(AlignSelf, bool); 2] {
@@ -1051,6 +1041,28 @@ impl GridFrame {
             sizing_axis == Some(1),
             ctx.tree.calc_table(),
         )
+    }
+
+    /// CSS Grid 2 §11.5 excludes a synthesized baseline if the border box depends on a track
+    /// it would grow.
+    pub(super) fn excludes_baseline(
+        &self,
+        style: &BoxStyle,
+        [axis, child_axis]: [usize; 2],
+        tracks: &core::ops::Range<usize>,
+        lines: Baselines,
+        last: bool,
+        calc: &CalcTable,
+    ) -> bool {
+        self.lanes.is_none()
+            && (child_axis == 0 || lines.for_alignment(last).is_none())
+            && [style.size, style.min_size, style.max_size]
+                .iter()
+                .any(|size| depends_on_area(size[child_axis], calc))
+            && self.axes[axis]
+                .as_ref()
+                .unwrap()
+                .intrinsic_or_flexible(tracks)
     }
 
     /// Whether an item that sizes no track shares a baseline with one that does, which

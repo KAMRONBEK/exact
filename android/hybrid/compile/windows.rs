@@ -147,7 +147,12 @@ impl Features {
                 sources.push(src.join("images/ImageSizes.kt"));
             }
             sources.push(src.join("symbols/ExactSymbolRenderer.kt"));
-            for name in ["AppFiles.kt", "ImageDiskCache.kt", "ImageStore.kt"] {
+            for name in [
+                "AppFiles.kt",
+                "AppImages.kt",
+                "ImageDiskCache.kt",
+                "ImageStore.kt",
+            ] {
                 sources.push(src.join("images").join(name));
             }
             let hybrid = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hybrid");

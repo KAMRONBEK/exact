@@ -30,6 +30,10 @@ pub(super) struct Receiver {
     pub readings: input::observations::Readings,
     pub(super) epoch: reply_authority::ReplyEpoch,
     pub captured: bool,
+    #[cfg(exact_dispatch_receipt)]
+    pub dispatched: Verdict,
+    #[cfg(all(exact_native, exact_canvas_pans))]
+    pub pan: Option<(Target, exact_core::SlotId)>,
     #[cfg(exact_native)]
     pub refused: Vec<u64>,
     #[cfg(all(test, debug_assertions, exact_native))]
@@ -46,6 +50,10 @@ impl Receiver {
             readings: Default::default(),
             epoch,
             captured: false,
+            #[cfg(exact_dispatch_receipt)]
+            dispatched: Verdict::Idle,
+            #[cfg(all(exact_native, exact_canvas_pans))]
+            pan: None,
             #[cfg(exact_native)]
             refused: Vec::new(),
             #[cfg(all(test, debug_assertions, exact_native))]
@@ -744,6 +752,7 @@ where
             Event::Native {
                 target,
                 ref mut kind,
+                request: _request,
                 ..
             } if captured => {
                 if !self.native_receiver(*kind) {
@@ -758,6 +767,10 @@ where
                     return Ok(*input);
                 }
                 if self.navigable(target, *kind).is_some() {
+                    return Ok(*input);
+                }
+                #[cfg(exact_canvas_pans)]
+                if _request == 0 && self.finishing_pan(target, *kind).is_some() {
                     return Ok(*input);
                 }
                 // A worker may have disabled a previewed target since release.

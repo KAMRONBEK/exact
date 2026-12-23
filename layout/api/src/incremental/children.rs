@@ -64,6 +64,9 @@ impl Marks for Pages<Box<Bookmark>> {
         self.find_mut(node).map(|mark| &mut **mark)
     }
     fn insert(&mut self, node: NodeKey, mark: Bookmark) -> Option<Bookmark> {
+        if let Some(old) = self.find_mut(&node) {
+            return Some(core::mem::replace(old, mark));
+        }
         Pages::insert(self, node, Box::new(mark)).map(|old| *old)
     }
     fn overlay(&mut self, node: &NodeKey, child: usize) {
@@ -111,6 +114,7 @@ impl Bookmarks {
             .0
             .get_or_insert_with(|| Box::<Pages<Box<Bookmark>>>::default())
             .insert(node, mark)
+            .filter(|old| !old.overlays.is_empty())
         {
             arena.retire_values(old.overlays);
         }

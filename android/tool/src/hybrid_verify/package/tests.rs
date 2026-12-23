@@ -965,6 +965,7 @@ fn seeded_source_selects_kotlin_sources_by_plan() {
         for name in [
             "ImageStore.kt",
             "AppFiles.kt",
+            "AppImages.kt",
             "ImageDiskCache.kt",
             "ExactSymbolRenderer.kt",
             "ImageResultsStub.kt",

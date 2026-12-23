@@ -1288,12 +1288,17 @@ fn pan_reports_incremental_window_points_and_one_release() {
 
 #[test]
 fn outgoing_video_pauses_without_losing_its_frame() {
+    // The probe's session view stands in for the scene that `syncVideoFace` reads.
     let (view, _) = include_str!("../../video/VideoView.swift")
-        .split_once("extension SessionView {")
+        .split_once("  func clipVideoCorners(")
         .unwrap();
+    let files = include_str!("../../image-pipeline/ExactAppFiles.swift");
     let clip = include_bytes!("../../../host/macos/tests/mail/clip.mp4");
     let probe = include_str!("VideoRetirement.swift").replace("CLIP_BYTES", &format!("{clip:?}"));
-    check_simulator_probe(&format!("{view}\n{probe}"), "video retirement passed");
+    check_simulator_probe(
+        &format!("{view}}}\n{files}\n{probe}"),
+        "video retirement passed",
+    );
 }
 
 #[path = "wave1_host_fixes/scroll_position.rs"]

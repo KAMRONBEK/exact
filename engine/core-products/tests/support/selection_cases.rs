@@ -205,7 +205,8 @@ component App:
       button "Switch" testId="switch" press=switchPane
       button "Shift" testId="shift" press=shift
       if seen:
-        view testId="notice" position="absolute" top=(pane ? tablet(gap) : phone(gap)) left=`calc(env(safe-area-inset-left) - ${gap}px)` width=48 height=44
+        view testId="notice" position="absolute" top=(pane ? tablet(gap) : phone(gap)) left=`calc(env(safe-area-inset-left) - ${gap}px)` width=`calc(50% - 8px - ${gap}px)` height=`calc(0% - 4px + ${gap}px)`
+        view testId="end" position="absolute" right=(pane ? `calc(50% - ${gap}px)` : `min(${gap}px, 8px)`) bottom=`calc(10.3px + ${gap}px)` width=`calc(-4px + ${gap}px)` height=10
 "#,
         "${gap}",
         "10",

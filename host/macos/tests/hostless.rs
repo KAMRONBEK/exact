@@ -838,7 +838,7 @@ component Detail:
     assert!(world.contains("viewDidChangeBackingProperties"));
     assert!(world.contains("Unmanaged<MacWorldWake>.fromOpaque(wakePtr).release()"));
     assert!(video.contains("scheme == \"https\" || scheme == \"http\""));
-    assert!(video.contains("$0 == \"..\""));
+    assert!(video.contains("ExactAppFiles.bundledMedia("));
     assert!(video.contains("queuePlayer.observe(\\.currentItem"));
     assert!(!video.contains("natural.width / scale"));
     assert!(scroll.contains("wheelState.unsentBegan != nil"));

@@ -843,7 +843,7 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
     var touchClipRect: Rect? = null
     internal var syncedWidthPx: Int = 0
     internal var syncedHeightPx: Int = 0
-    var ancestorScrollAxes: (() -> Int)? = null
+    var handoff: NativeHandoff? = null
     var forwardTouchToCanvas: ((MotionEvent) -> Boolean)? = null
     var onAccessibilityReconcile: (() -> Unit)? = null
     private var clipQuadPx: FloatArray? = null
@@ -939,7 +939,11 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
                 invalidate()
             }
         }
-    private var touchInProgress: Boolean = false
+    private var childDown: MotionEvent? = null
+        set(value) {
+            field?.recycle()
+            field = value
+        }
     private var childDisallowedIntercept: Boolean = false
     private var handedOffToCanvas: Boolean = false
     private var downRawX: Float = 0f
@@ -1044,7 +1048,7 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
         return try {
             child.dispatchTouchEvent(targetEv)
         } catch (t: Throwable) {
-            touchInProgress = false
+            childDown = null
             childDisallowedIntercept = false
             android.util.Log.w(
                 "Exact",
@@ -1057,12 +1061,11 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
     }
 
     fun cancelActiveTouch() {
-        if (!touchInProgress) return
-        touchInProgress = false
+        val cancel = MotionEvent.obtain(childDown ?: return)
+        childDown = null
         childDisallowedIntercept = false
-        val now = SystemClock.uptimeMillis()
-        val cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
         try {
+            cancel.action = MotionEvent.ACTION_CANCEL
             dispatchToMountedChild(cancel, "cancelTouch")
         } finally {
             cancel.recycle()
@@ -1084,6 +1087,7 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
     }
 
     override fun onDetachedFromWindow() {
+        cancelActiveTouch()
         cancelHandedOffTouch()
         super.onDetachedFromWindow()
     }
@@ -1307,11 +1311,15 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (!onFilterTouchEventForSecurity(ev)) return false
+        if (!onFilterTouchEventForSecurity(ev)) {
+            cancelActiveTouch()
+            cancelHandedOffTouch()
+            return false
+        }
         val action = ev.actionMasked
         if (action == MotionEvent.ACTION_CANCEL) {
-            val wasActive = touchInProgress
-            touchInProgress = false
+            val wasActive = childDown != null
+            childDown = null
             childDisallowedIntercept = false
             if (handedOffToCanvas) {
                 handedOffToCanvas = false
@@ -1337,21 +1345,20 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
             return false
         }
         if (action == MotionEvent.ACTION_DOWN) {
+            cancelActiveTouch()
             if (pointOutsideClip(ev.x, ev.y)) return false
-            if (touchInProgress) cancelActiveTouch()
             childDisallowedIntercept = false
             handedOffToCanvas = false
             downRawX = ev.rawX
             downRawY = ev.rawY
             downTimeMs = ev.downTime
-            val handled = dispatchToMountedChild(ev, "touch", requireVisible = true)
-            if (handled) {
-                touchInProgress = true
-                return true
-            }
-            touchInProgress = false
+            handoff?.begin()
+            // A split DOWN can have a nonzero pointer id and start after downTime.
+            childDown = MotionEvent.obtain(ev)
+            if (dispatchToMountedChild(ev, "touch", requireVisible = true)) return true
+            childDown = null
             val forward = forwardTouchToCanvas
-            if (forward != null) {
+            if (forward != null && handoff?.current() != false) {
                 handedOffToCanvas = true
                 val accepted = forward(ev)
                 if (!accepted) handedOffToCanvas = false
@@ -1359,33 +1366,35 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
             }
             return false
         }
-        if (!touchInProgress) return false
+        val down = childDown ?: return false
+        if (action == MotionEvent.ACTION_POINTER_DOWN) handoff?.cancel()
         if (action == MotionEvent.ACTION_MOVE && !childDisallowedIntercept) {
-            val axes = ancestorScrollAxes?.invoke() ?: 0
+            val dx = ev.rawX - down.rawX
+            val dy = ev.rawY - down.rawY
+            if (!ExactCanvasView.exceededTouchSlop(dx, dy, touchSlopPx)) return dispatchToMountedChild(ev, "touch")
+            val axes = handoff?.axes(dx, dy) ?: 0
             val forward = forwardTouchToCanvas
-            if (forward != null && shouldHandoffToAncestorScroll(
-                    axes = axes,
-                    dxPx = ev.rawX - downRawX,
-                    dyPx = ev.rawY - downRawY,
-                    touchSlopPx = touchSlopPx,
-                    childDisallowedIntercept = false,
-                )
-            ) {
-                val down = MotionEvent.obtain(downTimeMs, downTimeMs, MotionEvent.ACTION_DOWN, downRawX, downRawY, 0)
+            val pan = LAYOUT_PANS && axes == HANDOFF_PAN
+            if (forward != null && (pan || shouldHandoffToAncestorScroll(axes, dx, dy, touchSlopPx, false))) {
+                // A native drag can claim the deciding MOVE by disallowing interception.
+                val handled = pan && dispatchToMountedChild(ev, "touch")
+                if (pan && (childDisallowedIntercept || childDown !== down || handoff?.axes(dx, dy) != axes)) return handled
                 val accepted = try {
                     forward(down)
-                } finally {
-                    down.recycle()
+                } catch (error: Throwable) {
+                    cancelActiveTouch()
+                    throw error
                 }
                 if (accepted) {
                     handedOffToCanvas = true
                     cancelActiveTouch()
                     return forward(ev)
                 }
+                if (pan) return handled
             }
         }
         if (action == MotionEvent.ACTION_UP) {
-            touchInProgress = false
+            childDown = null
             childDisallowedIntercept = false
         }
         return dispatchToMountedChild(ev, "touch")

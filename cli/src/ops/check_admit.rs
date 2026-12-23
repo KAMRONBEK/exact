@@ -75,6 +75,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "style.field_sizing" => "Omit `field-sizing`. For a fixed-height textarea set `rows` to the desired line count.",
         "value.style.control_size" => exact_apple_tool::admit::CONTROL_SIZE_HINT,
         "style.control_size" => "Omit `-exact-control-size` to use the default size for this control.",
+        "handlers.event.paste" => "Use `input` or `change` to read the updated field value, including pasted text.",
         "prop.wakelock" => "Omit `wakelock`. This target cannot keep the screen awake on request.",
         "prop.orientationlock" => "Omit `orientationlock`. This target cannot change the orientation policy for a mounted view.",
         _ => return exact_core_plan::lists::repair_for(key),
@@ -233,9 +234,9 @@ pub(super) fn push_admission_missing(
         };
         let uses = occurrences(count);
         let (msg, hint) = if host == "ios" && key == "handlers.event.paste" {
-            let repair = r#"Use `input` or `change` to read the updated field value, including pasted text. For attachments from Files, use a separate image picker (`input type="file" accept="image/*" change=picked`)."#;
+            let repair = format!("{} For attachments from Files, use a separate image picker (`input type=\"file\" accept=\"image/*\" change=picked`).", binding_repair(key).unwrap_or_default());
             let message = format!("iOS does not support `paste=` handlers ({uses}). {repair}");
-            (message, Some(repair.into()))
+            (message, Some(repair))
         } else {
             let hint = if key == "regions.container"
                 && !ranges.is_empty()
