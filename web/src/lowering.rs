@@ -364,6 +364,7 @@ fn callable(f: Stdlib) -> bool {
         f,
         IsEmpty | StartsWith | EndsWith |
         ToString | Trim | EscapeHtml | Length | IndexOf | Slice | Includes
+        | ToLowerCase | ToUpperCase | ReplaceAll | EncodeURIComponent | ToFixed
         // The runner rounds and compares as JavaScript's Math does.
         | Floor | Ceil | Round | Max | Min
     );
@@ -519,7 +520,7 @@ fn operands(stack: &mut Args, count: usize) -> Checked<Args> {
     Ok(stack.split_off(start))
 }
 
-fn call(plan: &Plan, f: Stdlib, args: Args) -> Expr {
+fn call(plan: &Plan, f: Stdlib, args: Args, checked: bool) -> Expr {
     // Keep the existing standalone spelling for scalar string conversion.
     if f != Stdlib::ToString {
         let constant = args
@@ -533,7 +534,12 @@ fn call(plan: &Plan, f: Stdlib, args: Args) -> Expr {
             return value;
         }
     }
-    Expr::Function(f, args)
+    let value = Expr::Function(f, args);
+    // $escapeHtml measures its own result. Joining empty text measures the others.
+    if checked && f != Stdlib::EscapeHtml && expr::call_check(f) == expr::CallCheck::StringExtent {
+        return Expr::CheckedConcat(vec![Rc::new(value), Rc::new(Expr::Text(String::new()))]);
+    }
+    value
 }
 
 fn lower_at(
@@ -647,7 +653,7 @@ fn lower_at(
                 let f = Stdlib::from_wire(id as u8).ok_or("unknown standard function")?;
                 let args = operands(&mut frame.stack, f.arity())?;
                 expr::check_format(f, |i| args[i].text())?;
-                call(plan, f, args)
+                call(plan, f, args, checked)
             }
             Opcode::List => Expr::List(operands(&mut frame.stack, id as usize)?),
             Opcode::StoreSlot => {
@@ -680,12 +686,9 @@ fn lower_at(
                 }
             }
         };
-        let stage = match i.op {
-            Opcode::Call => matches!(value, Expr::Function(Stdlib::EscapeHtml, _)),
-            Opcode::Concat => matches!(value, Expr::CheckedConcat(_)),
-            Opcode::Div | Opcode::Rem => true,
-            _ => false,
-        };
+        let stage = matches!(i.op, Opcode::Div | Opcode::Rem)
+            || matches!(value, Expr::CheckedConcat(_))
+            || matches!(value, Expr::Function(Stdlib::EscapeHtml, _));
         if checked && stage {
             let id = temporary(&mut ctx.used, i.pc);
             frame.staging.push(Stage::Value(id, value.clone()));
