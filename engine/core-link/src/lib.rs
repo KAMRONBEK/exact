@@ -880,6 +880,7 @@ fn style_entries(
     let mut computed = grid_choices;
     let mut open_scalar = false;
     let mut open_srgb = false;
+    let mut open_numbers = false;
     let mut line_height = None;
     let mut open_edge = false;
     let mut paints = false;
@@ -1161,6 +1162,7 @@ fn style_entries(
         let forms = exact_core_plan::guarded_forms::<STYLE_CHOICES>;
         let Some(forms) = forms(p, &b, parse_fn) else {
             if literal.is_none() {
+                open_numbers |= exact_core_plan::theme_takes_number(b.id);
                 if id == StyleId::TextColor
                     || matches!(
                         field,
@@ -1318,7 +1320,12 @@ fn style_entries(
         writeln!(out, "        {arm}").unwrap();
     }
     if open_scalar {
-        let parse = format!("exact_core_plan::parse_scalar_open_with::<{open_srgb}>(p, b, v)");
+        let reader = if open_numbers && p.theme.iter().any(|row| row.kind == 2) {
+            "parse_scalar_open_with_numbers"
+        } else {
+            "parse_scalar_open_with"
+        };
+        let parse = format!("exact_core_plan::{reader}::<{open_srgb}>(p, b, v)");
         if open_values.is_empty() {
             write!(out, "        _ => {parse}, }} }}, bind: ").unwrap();
         } else {

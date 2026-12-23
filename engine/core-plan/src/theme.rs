@@ -100,7 +100,7 @@ pub fn fixed_literal<'p>(p: &'p Plan, name: &str) -> Option<&'p str> {
 
 // Font weight accepts text and line height has its own reader. A length row
 // would read a bare number as pixels, so it must still receive the text.
-pub(crate) fn takes_number(id: u16) -> bool {
+pub fn takes_number(id: u16) -> bool {
     use StyleId::{FlexGrow, Opacity, PressOpacity, PressOpacityTo, PressScale};
     [FlexGrow, Opacity, PressOpacity, PressOpacityTo, PressScale]
         .iter()
@@ -126,6 +126,16 @@ fn value(token: (u8, &str), number: bool) -> Value {
 /// The fixed token as style row `id` reads it.
 pub fn fixed_value(p: &Plan, id: StyleId, name: &str) -> Option<Value> {
     token(p, name, false).map(|t| value(t, takes_number(id as u16)))
+}
+
+// Product admission excludes sliced tokens. Development mounts their default
+// number, so the paint parser and the choice index need that same value.
+pub(crate) fn paint_token<'p>(p: &'p Plan, id: u16, name: &str) -> Option<(u8, &'p str)> {
+    token(p, name, takes_number(id))
+}
+
+pub fn paint_value(p: &Plan, id: StyleId, name: &str) -> Option<Value> {
+    paint_token(p, id as u16, name).map(|t| value(t, takes_number(id as u16)))
 }
 
 // A number token supplies a factor, while a string such as "1.5" is invalid CSS here.

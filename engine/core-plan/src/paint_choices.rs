@@ -82,7 +82,8 @@ impl Keys {
                         Ok(at) => words[at].1 = i,
                         Err(at) => words.insert(at, (raw, i)),
                     }
-                    let Some(token @ (_, resolved)) = crate::theme::token(p, raw, false) else {
+                    let Some(token @ (_, resolved)) = crate::theme::paint_token(p, b.id, raw)
+                    else {
                         continue;
                     };
                     if let Literal::Number(n) =

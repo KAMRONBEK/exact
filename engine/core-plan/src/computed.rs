@@ -464,7 +464,25 @@ fn open_colour(s: &str) -> Option<StyleValue> {
 
 /// Read an open style or paint binding with all supported scalar forms.
 pub fn parse_scalar_open(p: &Plan, b: &BindingsRow, value: &Value) -> Option<Declaration> {
-    parse_scalar_open_with::<true>(p, b, value)
+    parse_scalar_open_with_numbers::<true>(p, b, value)
+}
+
+/// An open binding can receive a token name that has no generated guard.
+pub fn parse_scalar_open_with_numbers<const SRGB: bool>(
+    p: &Plan,
+    b: &BindingsRow,
+    value: &Value,
+) -> Option<Declaration> {
+    let number = value.as_str().and_then(|name| {
+        if !crate::theme::takes_number(b.id) {
+            return None;
+        }
+        match crate::theme::literal(crate::theme::fixed_scalar(p, name)?, true) {
+            literal::Literal::Number(n) => Some(Value::Number(n)),
+            _ => None,
+        }
+    });
+    parse_scalar_open_with::<SRGB>(p, b, number.as_ref().unwrap_or(value))
 }
 
 /// Generated products link the sRGB reader only for an open colour binding.

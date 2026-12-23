@@ -197,10 +197,64 @@ theme
     let column = exact_kernel_style::style::relative::column_index(StyleColumn::Ios);
     let inputs = SessionInputs::with_column(3, column).unwrap();
     let bounds = Constraints::new(200 * 64, 640 * 64);
+    let _scope = exact_kernel_style::style::theme::declarations([("fade.level", "0.9", false)]);
     let session = exact_core_plan::boot_selected(&plan, inputs, bounds, "/", 0., links).unwrap();
     let row = session.reader().node_at(1).unwrap();
     let [_, _, width, height] = row.frame();
     assert_eq!(width, 150.);
     let paint = session.style_reader().paint(1, &row, [width, height]);
     assert_eq!(paint.and_then(|p| p.opacity), Some(0.6));
+}
+
+#[test]
+fn neutral_press_tokens_need_no_presenter() {
+    for (active, factor) in [(false, "1"), (true, "0.8")] {
+        let plan = compile(
+            r#"component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    button press=flip appearance="none" -exact-press-opacity="press.factor":
+      :active:
+        scale="press.factor"
+      text "Go"
+"#,
+            &format!("theme\n  press.factor = {factor}\n"),
+        );
+        assert_eq!(exact_core_link::plan_uses_press_feedback(&plan), active);
+        assert_eq!(
+            exact_core_link::press_feedback_bindings(&plan).count(),
+            if active { 2 } else { 0 }
+        );
+    }
+}
+
+#[test]
+fn development_indexes_default_numbers_in_repeated_choices() {
+    let plan = compile(
+        r#"component App:
+  state on = true
+  action toggle:
+    on = !on
+  view:
+    column:
+      for name in ["a"] key=name:
+        view height=5 opacity=(on ? "fade.level" : 1)
+"#,
+        "axes\n  tone = plain | dim\n\ntheme\n  fade.level = 0.6\n    when tone=dim: 0.2\n",
+    );
+    let links = exact_core_link::development(&plan, StyleColumn::Ios, false);
+    let column = exact_kernel_style::style::relative::column_index(StyleColumn::Ios);
+    let inputs = SessionInputs::with_column(3, column).unwrap();
+    let bounds = Constraints::new(200 * 64, 640 * 64);
+    let mut session =
+        exact_core_plan::boot_selected(&plan, inputs, bounds, "/", 0., links).unwrap();
+    for expected in [0.6, 1., 0.6] {
+        let row = session.reader().node_at(1).unwrap();
+        let site = session.core().declaration(row.id).unwrap();
+        let paint = session.style_reader().paint(site, &row, [200., 5.]);
+        assert_eq!(paint.and_then(|p| p.opacity), Some(expected));
+        session.action(exact_plan::ActionsId(0), &[]).unwrap();
+    }
 }

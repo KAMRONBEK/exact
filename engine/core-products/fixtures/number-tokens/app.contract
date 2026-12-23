@@ -1,10 +1,13 @@
 component App:
   state on = true
-  state level = "fade.dim"
+  state level = "fade.low"
+  state share = "share.large"
   state rows = ["a"]
   action flip:
+    if on:
+      level = "fade.high"
+      share = "share.small"
     on = !on
-    level = "fade.faint"
     rows = ["a", "b"]
   view:
     column width=200:
@@ -20,6 +23,7 @@ component App:
       row width=200:
         view testId="share-choice" height=5 flex-grow=(on ? "share.wide" : 1)
         view height=5 flex-grow=1
+      Split(share=share)
       button testId="press" appearance="none" press=flip:
         :active:
           opacity="fade.dim"
@@ -27,3 +31,9 @@ component App:
         text "Press"
       for row in rows key=row:
         view testId=`row-${row}` height=5 opacity=(on ? "fade.dim" : "fade.faint")
+
+component Split(share: string):
+  view:
+    row width=200:
+      view testId="share-open" height=5 flex-grow=share
+      view height=5 flex-grow=1

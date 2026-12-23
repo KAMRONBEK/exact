@@ -11,6 +11,10 @@ fn check(mut engine: impl Engine) {
             width(&mut engine, "share-choice"),
             if on { 150. } else { 100. }
         );
+        assert_eq!(
+            width(&mut engine, "share-open"),
+            if on { 160. } else { 100. }
+        );
         let weight = find(&mut engine, "weight");
         let (style, _) = scene.row::<exact_scene::TextStyle>(weight).unwrap();
         assert_eq!(style.weight, if on { 700 } else { 500 });
@@ -36,7 +40,7 @@ fn check_effects(engine: &mut impl Engine, scene: &Snapshot, on: bool) {
         ("fixed", dim),
         ("choice", choice),
         ("mixed", mixed),
-        ("open", choice),
+        ("open", if on { 0.2 } else { 0.8 }),
     ]
     .into_iter()
     .chain(rows.map(|id| (id, choice)))
