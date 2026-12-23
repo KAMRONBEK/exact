@@ -5,20 +5,18 @@ import kotlin.math.sin
 
 internal typealias ListLanding = () -> Pair<Float, Float>?
 
-internal data class CanvasHitResult(
-    var pressableId: Int = 0,
-    var pressableGen: Int = 0,
-    var pressableX: Float = 0f,
-    var pressableY: Float = 0f,
-    var pressableTouchX: Float = 0f,
-    var pressableTouchY: Float = 0f,
-    var pressableW: Float = 0f,
-    var pressableH: Float = 0f,
-    var scrollId: Int = 0,
-    val scrollables: ArrayList<Int> = ArrayList(4),
-    val gestures: ArrayList<Int> = ArrayList(4),
-    private val wheel: Boolean = false,
-) {
+internal class CanvasHitResult(private val wheel: Boolean = false) {
+    var pressableId: Int = 0
+    var pressableGen: Int = 0
+    var pressableX: Float = 0f
+    var pressableY: Float = 0f
+    var pressableTouchX: Float = 0f
+    var pressableTouchY: Float = 0f
+    var pressableW: Float = 0f
+    var pressableH: Float = 0f
+    var scrollId: Int = 0
+    val scrollables = ArrayList<Int>(4)
+    val gestures = ArrayList<Int>(4)
     var nativeViewId: Int = 0
     var videoTap: VideoTouch? = null
     var hitAny: Boolean = false
@@ -35,7 +33,7 @@ internal data class CanvasHitResult(
     }
 
     private var axes = 3
-    private data class Candidate(val id: Int, val generation: Int, val axes: Int)
+    private class Candidate(val id: Int, val generation: Int, val axes: Int)
     private val candidates = ArrayList<Candidate>(2)
 
     // The hit unwinds from child to parent. An outer policy cannot revoke an inner pan.
