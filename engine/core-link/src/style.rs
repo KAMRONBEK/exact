@@ -9,7 +9,7 @@
 //! decides; [`metric`], and the parser of a session's links, first write it as a named
 //! column has it ([`in_column`]), and the setter then reads a value no column decides.
 use super::{Declaration, Direction, StyleValue};
-use exact_core_plan::{presentation::UIKIT_GROUPED_ROW_INSET, supports_colour_roles};
+use exact_core_plan::{presentation::UIKIT_GROUPED_ROW_INSET, supports_colour_roles, BindingKey};
 use exact_kernel_style::style::{metrics::Column, roles, theme::typeface};
 use exact_kernel_style::{ColorValue, StyleId, StyleProps};
 use exact_plan::{BindingsRow, Plan, Value};
@@ -38,6 +38,21 @@ pub fn parse(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declar
     parse_with_roles(plan, binding, value, supports_colour_roles(None))
 }
 
+fn safe_area(value: &Value, column: Column) -> Option<Declaration> {
+    use exact_kernel_style::safe_area::Policy;
+    let auto = exact_core_plan::vocab::safe_area_padding(column);
+    Some(Declaration::Set(
+        match Policy::from_plan(value.as_str()?, auto)? {
+            Policy::Ignore(p) => StyleValue::Keyword(p.bits()),
+            Policy::Padding(edges) => StyleValue::SafePadding(edges),
+            Policy::Additional(waiver, edges) => StyleValue::SafeAdjustment(waiver.bits(), edges),
+            Policy::Controller(waiver, edges) => {
+                StyleValue::ControllerAdjustment(waiver.bits(), edges)
+            }
+        },
+    ))
+}
+
 // A class choice can omit the list padding on one arm. The product
 // evaluates that arm through the parser instead of the literal metric link.
 pub(super) fn product_literal(
@@ -47,6 +62,9 @@ pub(super) fn product_literal(
     column: Column,
     literal_colours: bool,
 ) -> Option<Declaration> {
+    if b.is_style(StyleId::SafeArea) {
+        return safe_area(value, column);
+    }
     let allow_roles = !literal_colours && supports_colour_roles(None);
     if !b.written && value.as_str() == Some("-exact-grouped-list-bottom") {
         return metric_with_roles(plan, b, value, column, allow_roles);
@@ -302,8 +320,7 @@ fn set(
         return value_in(prop, Literal::Str(value.as_str()?), None).map(Declaration::Set);
     }
     if id == K::SafeArea {
-        let policy = exact_kernel_style::safe_area::Ignore::from_plan(value.as_str()?)?;
-        return Some(Declaration::Set(StyleValue::Keyword(policy.bits())));
+        return safe_area(value, Column::Web);
     }
     if matches!(id, K::GridColumn | K::GridRow) {
         if matches!(value, Value::Option(None)) || unsets(binding.id, value) {
@@ -664,6 +681,9 @@ pub(super) fn parse_in_column(
     value: &Value,
     column: Column,
 ) -> Option<Declaration> {
+    if b.is_style(StyleId::SafeArea) {
+        return safe_area(value, column);
+    }
     let allow_roles = supports_colour_roles(Some(column));
     match in_column(plan, b, value, column) {
         Some(written) => parse_metric(plan, b, value, &written, column, allow_roles),
@@ -892,17 +912,7 @@ fn font_stack(plan: &Plan, family: &str) -> Option<u16> {
     if let Some((_, id)) = stack_keys(plan).find(|(k, _)| *k == key) {
         return Some(id);
     }
-    match family.to_ascii_lowercase().as_str() {
-        "system-ui" | "-apple-system" => Some(0),
-        "ui-sans-serif" => Some(1),
-        "sans-serif" => Some(2),
-        "ui-serif" => Some(3),
-        "serif" => Some(4),
-        "ui-monospace" => Some(5),
-        "monospace" => Some(6),
-        "ui-rounded" => Some(7),
-        _ => None,
-    }
+    exact_core_plan::generic_font_stack(family).map(|(_, index)| index)
 }
 
 #[cfg(test)]
@@ -1165,6 +1175,97 @@ pub(super) fn open_roles(
         }
     }
     Some(())
+}
+
+/// Whether a caret can name a colour that the device chooses. A theme can fix it for a literal.
+/// The reader of an open value knows no such name.
+pub(super) fn caret_follows_host(plan: &Plan, binding: &BindingsRow) -> bool {
+    let mut found = false;
+    let literal = exact_core_plan::binding_literal_value(plan, binding).is_some();
+    let mut read = |value: &Value| {
+        found |= !literal
+            && value
+                .as_str()
+                .is_some_and(|word| roles::role(word).is_some());
+        let mut patch = StyleProps::default();
+        found |= set_binding_style(&mut patch, binding, value, plan).is_ok()
+            && match patch.caret_color {
+                Some(ColorValue::Role(id)) => {
+                    roles::role_of(id).is_none_or(|r| fixed_role_pair(plan, r.name).is_none())
+                }
+                Some(ColorValue::Platform(_)) => true,
+                _ => false,
+            };
+    };
+    let closed = exact_core_plan::binding_closed_values(plan, binding, |value| {
+        read(&value);
+        Some(())
+    });
+    if closed.is_none() {
+        open_words(plan, binding, |word| read(&Value::str(word)));
+    }
+    found
+}
+
+/// The words an open value can take from its expression, from the state it reads, from the
+/// actions that set that state and from the arguments of their handlers. A word that only a
+/// predicate reads is not one of them. A word that a local keeps may be.
+fn open_words(plan: &Plan, binding: &BindingsRow, mut word: impl FnMut(&str)) {
+    use exact_plan::{Opcode, StrId};
+    let mut bodies = vec![(binding.expr, None)];
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some((body, slot)) = bodies.pop() {
+        if !seen.insert((body.offset, slot)) {
+            continue;
+        }
+        let code = plan.code_at(body);
+        let mut reader = exact_plan::bytes::Reader::new(&code);
+        while let Ok((op, args)) = exact_core_eval::instruction(&mut reader) {
+            if !becomes(&code, reader.position(), slot) {
+                continue;
+            }
+            let id = args[0] as u32;
+            match op {
+                Opcode::Str => word(plan.str(StrId(id))),
+                Opcode::LoadDerive => {
+                    bodies.extend(plan.derives.get(id as usize).map(|row| (row.body, None)));
+                }
+                Opcode::LoadSlot => {
+                    bodies.extend(plan.slots.get(id as usize).map(|row| (row.init, None)));
+                    let sets = |i| plan.write(i).slot.0 == id;
+                    for (at, action) in plan.actions.iter().enumerate() {
+                        if action.writes.iter().any(sets) {
+                            bodies.push((action.body, Some(id)));
+                            let calls = plan.handlers.iter().filter(|h| h.action.0 as usize == at);
+                            let args = calls.flat_map(|h| h.args.iter());
+                            bodies.extend(args.map(|arg| (plan.arg(arg).expr, None)));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Whether the value just loaded is what the code returns, or what it stores in `slot`.
+fn becomes(code: &[u8], mut at: usize, slot: Option<u32>) -> bool {
+    use exact_plan::Opcode;
+    while let Some(rest) = code.get(at..) {
+        let mut reader = exact_plan::bytes::Reader::new(rest);
+        let Ok((op, args)) = exact_core_eval::instruction(&mut reader) else {
+            return false;
+        };
+        match op {
+            Opcode::Return => return slot.is_none(),
+            Opcode::BindLocal => return true,
+            Opcode::StoreSlot => return slot.map(u64::from) == Some(args[0]),
+            Opcode::DropLocal | Opcode::Some | Opcode::JumpIfNone => at += reader.position(),
+            Opcode::Jump if args[0] > at as u64 => at = args[0] as usize,
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// A numeric padding expression can share a class choice with a local

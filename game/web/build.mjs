@@ -162,17 +162,17 @@ export function assertKindCeilings(kinds, allow = {}, wasm, functions = []) {
   }
   if (errors.length) assert.fail(errors.join('\n'));
 }
-export const refusalSources = game => [
+export const refusalSources = (game, development = false) => [
   ['game/data/src/refusal.rs', 8], ['game/session/src/refusal.rs', 77], ['game/2d/src/refusal.rs', 39],
   ['game/render-core/src/refusal.rs', 74], ['game/collide/src/refusal.rs', 18], ['game/kinematic/src/refusal.rs', 8],
   ['game/steer/src/refusal.rs', 18], ['game/camera/src/refusal.rs', 21], ['game/clips/src/refusal.rs', 45], ['game/replay/src/refusal.rs', 119],
   ['game/store/src/lending.rs', 1], ['game/store/src/refusal.rs', 6], ['game/core/src/scratch.rs', 1], ['game/core/src/present/scopes.rs', 5], ['game/core/src/content.rs', 11], ['game/scene/src/refusal.rs', 18], ['game/input/src/refusal.rs', 3], ['game/input/src/errors.rs', 8], ['game/mesh/src/refusal.rs', 1],
-  ['game/core/src/save/migration.rs', 2], ['game/render-core/src/lit.rs', 2],
+  ['game/core/src/save/migration.rs', 2], ...(development ? [['game/core/src/save.rs', 1]] : []), ['game/render-core/src/lit.rs', 2],
   ['game/core/src/development.rs', 2],
   ...(game.store ? [['game/durable/src/refusal.rs', 4]] : []), ...(game.devices ? [['game/session/src/devices.rs', 11]] : []),
   ...(game.refusals ? [[join(game.dir, game.refusals.file), game.refusals.count]] : []), ['game/audio/src/refusal.rs', 34],
 ];
-export const refusalCheckSources = game => refusalSources({ ...game, store: game.store ?? {} });
+export const refusalCheckSources = game => refusalSources({ ...game, store: game.store ?? {} }, true);
 export function refusalTable(source, expected = 14) {
   const rows = [...source.matchAll(/(\w+)\(([^)]*)\) = "(E\d{4})": "((?:[^"\\\n]|\\.)+)";/g)];
   assert.equal(rows.length, expected, `expected ${expected} refusals, found ${rows.length}`);
@@ -686,7 +686,7 @@ async function buildPage(argv, game, place) {
   const frameRate = development || game.frameRate;
   const messages = protocolOf(JSON.parse(await readFile('game/web/messages.json', 'utf8')), [...(heard ? ['sound'] : []), ...(bridge ? ['bridge'] : []), ...(game.away ? ['away'] : []), ...(game.devices ? ['devices'] : []), ...(game.pointerLock || game.wheel ? ['pointerLock'] : []), ...(development && game.looks ? ['looks'] : []), ...(development ? ['development'] : []), ...(frameRate ? ['frames'] : [])]);
   const protocol = rows => `// Generated from messages.json.\nexport const messages = ${JSON.stringify(rows)};\n`;
-  const tables = await Promise.all(refusalSources(game).map(async ([path, n]) => refusalTable(await readFile(path, 'utf8'), n)));
+  const tables = await Promise.all(refusalSources(game, development).map(async ([path, n]) => refusalTable(await readFile(path, 'utf8'), n)));
   const refusals = Object.assign({}, ...tables);
   assert.equal(Object.keys(refusals).length, tables.reduce((n, t) => n + Object.keys(t).length, 0), 'refusal codes are unique across crates');
   if (heard) refusals.names = JSON.parse(await pageExample('sounds'));

@@ -303,7 +303,7 @@ impl<'a> Blocks<'a> {
 fn lower<const ROWS: u32, const WINDOWS: bool>(
     p: &Plan,
     body: crate::BodyLink,
-    styles: Option<&'static crate::StyleUnit>,
+    styles: Option<crate::regions::RegionStyles<'static>>,
     columns: Option<&'static crate::ColumnLink>,
     template: Option<crate::regions::RegionTemplate>,
 ) -> Result<Box<dyn Any>, String> {

@@ -1,7 +1,5 @@
 use super::*;
-use exact_core::{scene_delta::StringProperty, SlotId};
 use exact_core_plan::WINDOWS;
-use exact_plan::{EventKind, SlotsId, Value};
 use exact_scene::Snapshot;
 #[cfg(exact_native)]
 use exact_scene::{NativeDecision, Observed};
@@ -464,8 +462,14 @@ where
             Event::KeyboardHeight { points } => self.posted_keyboard(*points, writes),
             #[cfg(exact_engine_development)]
             Event::Pick { node, wire } => self.authored_pick(*node, wire.as_deref(), writes),
+            #[cfg(exact_engine_development)]
+            Event::Reveal { node } => self.authored_reveal(*node, writes),
+            #[cfg(exact_engine_development)]
+            Event::Touch(touch) => self.authored_touch(*touch, writes),
             #[cfg(all(not(exact_core_no_std), not(exact_engine_development)))]
             Event::Pick { .. } => Verdict::AppRefused,
+            #[cfg(not(any(exact_core_product, exact_core_no_std, exact_engine_development)))]
+            Event::Reveal { .. } | Event::Touch(_) => Verdict::AppRefused,
             Event::Clock { by_ms } => {
                 if by_ms.is_none() && self.timing.clock.is_some() {
                     return Verdict::AppRefused;
@@ -743,7 +747,6 @@ where
                 };
                 // Field Return goes through submit_field. A native view
                 // supplies its own Submit. Only images can signal an image error.
-                use exact_core_plan::vocab::NodeType;
                 let (node, image) = match self.view.sites.site(session.core(), id) {
                     Some((k, n)) => (Some(k), n.node_type == NodeType::Image as u8),
                     None => (None, false),
@@ -1296,21 +1299,36 @@ where
         Some(ScrollPosition { offset, maximum })
     }
 
+    /// A desktop host with no pending input can move a buffered list in place.
+    #[cfg(not(exact_core_no_std))]
+    pub fn move_quiet_window(&mut self, node: u32, offset: f64) -> bool {
+        if const { SELECT & WINDOWS == 0 } {
+            return false;
+        }
+        let Some((session, id)) = self.mounted_node(node) else {
+            return false;
+        };
+        let within = |(_, max)| (0.0..=max).contains(&offset);
+        if self.covers(id, node) || !session.window_position(id).is_some_and(within) {
+            return false;
+        }
+        let moved = self.session.as_mut().unwrap().move_quiet_window(id, offset);
+        if moved {
+            self.view.forget_frames();
+        }
+        moved
+    }
+
     /// Safe scroll-offset interval over which active drag/deceleration frames
     /// need not wake the engine.
     pub fn scroll_quiet_interval(&self, node: u32) -> Option<(f64, f64)> {
         let (session, id) = self.mounted_node(node)?;
-        if !matches!(
-            self.view.sites.site(session.core(), id),
-            Some((Kind::Scroll, _))
-        ) || session.handler(id, EventKind::Scroll).is_some()
-        {
+        let (kind, _) = self.view.sites.site(session.core(), id)?;
+        if kind != Kind::Scroll || session.handler(id, EventKind::Scroll).is_some() {
             return None;
         }
-        if const { SELECT & WINDOWS != 0 } {
-            if session.window_position(id).is_some() {
-                return session.window_quiet_interval(id);
-            }
+        if const { SELECT & WINDOWS != 0 } && session.window_position(id).is_some() {
+            return session.window_quiet_interval(id);
         }
         Some((f64::NEG_INFINITY, f64::INFINITY))
     }
@@ -1427,3 +1445,22 @@ mod back_guard;
 
 #[cfg(exact_selection_events)]
 mod selection;
+
+#[cfg(any(exact_engine_development, all(exact_native, exact_host_appkit)))]
+pub(super) fn pointer_record(
+    pointer: &str,
+    [x, y]: [f64; 2],
+    [client_x, client_y]: [f64; 2],
+    button: f64,
+    buttons: f64,
+    pressure: f64,
+    flags: u8,
+) -> Value {
+    // PointerEvent fields follow the Contract declaration order.
+    let mut fields = Vec::with_capacity(13);
+    fields.extend([x, y, button, buttons, pressure].map(Value::Number));
+    fields.push(Value::str(pointer));
+    fields.extend([1., client_x, client_y].map(Value::Number));
+    fields.extend([1, 2, 4, 8].map(|mask| Value::Bool(flags & mask != 0)));
+    Value::record(fields)
+}

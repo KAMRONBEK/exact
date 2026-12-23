@@ -35,13 +35,11 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
     // will animate past the document edge even after the new frame fits.
     override func scrollRectToVisible(_ rect: CGRect, animated: Bool) {
       let width = contentSize.width
-      var target = rect
-      if !rect.isEmpty, width > 0, horizontalTravel(adjustedContentInset) == 0,
-        rect.minX < 0 || rect.maxX > width
-      {
-        target.origin.x = 0
-        target.size.width = width
-      }
+      let clampWidth =
+        !rect.isEmpty && width > 0 && horizontalTravel(adjustedContentInset) == 0
+        && (rect.minX < 0 || rect.maxX > width)
+      let target =
+        clampWidth ? CGRect(x: 0, y: rect.origin.y, width: width, height: rect.size.height) : rect
       #if FIELD
         animatedReveal = animated ? rect : .null
       #endif
@@ -61,22 +59,28 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
       stripReader = (contentSize, x, position.right, x)
     }
 
-    // When every card fits, UIKit can follow either edge as the frame narrows.
-    // Record its choice during the write so a later swipe still wins.
+    // On the first resize that permits scrolling, UIKit can follow either end.
+    // Keep the top row. Record the horizontal clamp so a later swipe wins.
     override var frame: CGRect {
       get { super.frame }
       set {
+        let previous = super.frame
+        let fitted =
+          newValue.height < previous.height && contentOffset.y == -adjustedContentInset.top
+          && bounds.maxY >= contentSize.height + adjustedContentInset.bottom
         let leavingFit =
           stripReader?.expected == 0 && stripInsets == .zero
           && bounds.width >= contentSize.width && newValue.width < bounds.width
-        #if NAV_CHROME
-          let previousTop = super.frame.minY
-        #endif
         super.frame = newValue
+        if fitted, canRestoreAutomatic, contentOffset.y > -adjustedContentInset.top,
+          abs(bounds.maxY - contentSize.height - adjustedContentInset.bottom) <= 0.5
+        {
+          contentOffset.y = -adjustedContentInset.top
+        }
         #if NAV_CHROME
           // UIKit can host a large title inside its list while it extends under the bar.
           // Let the bar place the title again when the list moves below it.
-          if previousTop != newValue.minY, let host = insetOwner, let id = UInt32(exactly: tag),
+          if previous.minY != newValue.minY, let host = insetOwner, let id = UInt32(exactly: tag),
             let route = host.scrollInsets.routes[id] ?? nil, let entry = host.entryByNode[route],
             let controller = host.controllers[entry.visit],
             let bar = controller.navigationController?.navigationBar,
@@ -85,13 +89,13 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
             bar.setNeedsLayout()
           }
         #endif
-        if leavingFit && canRestoreStrip {
+        if leavingFit && canRestoreAutomatic {
           stripReader?.expected = contentOffset.x + adjustedContentInset.left
         }
       }
     }
 
-    fileprivate var canRestoreStrip: Bool {
+    fileprivate var canRestoreAutomatic: Bool {
       canRestoreReader && contentInsetAdjustmentBehavior == .automatic
     }
 
@@ -99,7 +103,7 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
       _ sides: UIEdgeInsets, _ previous: inout ViewportScrollInsets.Position?
     ) {
       guard sides != stripInsets || stripReader != nil else { return }
-      guard canRestoreStrip else {
+      guard canRestoreAutomatic else {
         // An unchanged report can arrive during a bounce at the last card.
         if sides != stripInsets || contentInsetAdjustmentBehavior != .automatic {
           stripReader = nil
@@ -158,7 +162,7 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
       let next = extendedFrame(rect)
       guard next.width != bounds.width else { return next }
       // Sample before a wider clip hides a swipe or a narrower clip hides the end.
-      if !canRestoreStrip {
+      if !canRestoreAutomatic {
         stripReader = nil
         return next
       }
@@ -479,16 +483,13 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
       _ positions: inout [UInt32: ViewportScrollInsets.Position]
     ) {
       guard positions[id] == nil else { return }
-      if (scrollInsets.applied[id]?.content ?? .zero) == .zero {
-        #if NAV_CHROME
-          guard let route = scrollInsets.routes[id] ?? nil, entryByNode[route]?.column == 3,
-            chrome(route)?.scroll == id
-          else { return }
-        #else
-          return
-        #endif
-      }
-      positions[id] = .init(scroll)
+      var needed = (scrollInsets.applied[id]?.content ?? .zero) != .zero
+      #if NAV_CHROME
+        if !needed, let route = scrollInsets.routes[id] ?? nil, entryByNode[route]?.column == 3 {
+          needed = chrome(route)?.scroll == id
+        }
+      #endif
+      if needed { positions[id] = .init(scroll) }
     }
     private typealias ScrollOwner = (route: UInt32?, results: Bool, page: UIView?)
     private func scrollOwner(_ parent: UIView?, detached: UInt32? = nil) -> ScrollOwner {
@@ -726,7 +727,7 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
           port.stripPosition(sides, &returning)
           // The document grows before the pane. A later sample sees the
           // old end as an interior offset when the same cards get taller.
-          if let prior = positions[id], prior.sameCardsAtEnd, port.canRestoreStrip,
+          if let prior = positions[id], prior.sameCardsAtEnd, port.canRestoreAutomatic,
             port.bounds.height > prior.height,
             sameLayoutLength(port.contentSize.height, port.bounds.height),
             port.contentSize.width > prior.size.width

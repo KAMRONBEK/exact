@@ -347,7 +347,7 @@ fn production_seeded_faults_do_not_grow() {
 fn retired_swift_seeds_have_full_out_of_band_parity() {
     use std::collections::{BTreeMap, BTreeSet};
 
-    const EXPECTED_RETIRED_SEED_COUNT: usize = 241;
+    const EXPECTED_RETIRED_SEED_COUNT: usize = 243;
 
     fn verify_parity(table: &serde_json::Value, swift_dir: &Path) -> Result<usize, String> {
         let retired: Vec<String> = table["retired_seeds"]
@@ -757,12 +757,11 @@ fn apple_off_main_lookup_scroll_priority_backoff_and_transport_invariants_hold_1
             .and_then(|rest| rest.split("    private static func decodeExls(").next())
             .expect("Carrier.swift must define isAllowedExlsURL before decodeExls");
         let exls_src = format!("import Foundation\nfunc isAllowedExlsURL({exls_helper}");
-        // Keep only the platform-agnostic parts of ImageDiskCache (above decodeImage which imports UIKit)
-        // and ImageDecodeScheduler (above extension ImageLoader.Flight) so it compiles cleanly on macOS.
+        // Stop before the UIKit extensions so the cache and scheduler run on macOS.
         let disk_core = disk
             .replace("import UIKit\n", "")
             .replace("private static func encodeExic", "static func encodeExic")
-            .split("  static func decodeImage(")
+            .split("  static func decodeAsset(")
             .next()
             .unwrap()
             .to_owned()
@@ -852,7 +851,7 @@ for blocked in ["//cdn.example/next.jpg", "https://other.example/next.jpg",
   precondition(nearbyImageURL(blocked, from: url) == nil, blocked)
 }
 let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Cache-Control": "max-age=60"])
-cache.storeSync(url, response: resp, data: Data("img-bytes".utf8))
+cache.store(url, response: resp, data: Data("img-bytes".utf8))
 
 let group = DispatchGroup()
 let lock = NSLock()
@@ -911,7 +910,7 @@ cache.withPausedWrites {
 precondition(group.wait(timeout: .now() + 5) == .success, "lookup did not resume after write")
 let small = ImageDiskCache(partition: "small", maxBytes: 1024, baseDirectory: base)
 for i in 0..<2 {
-  small.storeSync(url.appendingPathComponent("\(i)"), response: resp, data: Data(count: 480))
+  small.store(url.appendingPathComponent("\(i)"), response: resp, data: Data(count: 480))
 }
 precondition((480...1024).contains(small.currentDiskUsage()), "second image breached the disk budget")
 try? FileManager.default.removeItem(at: base)
@@ -1287,7 +1286,6 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     assert!(loader.contains("let traits = UITraitCollection.current"));
     assert!(loader.contains("compatibleWith: traits"));
     assert!(img_view.contains("if Thread.isMainThread { cancel() }"));
-    assert!(sched.contains("if flights[url] != nil || prefetching.contains(url)"));
     assert!(!disk.contains("pixels.width / scale"));
     assert!(disk.contains("let safeScale = (scale.isFinite && scale > 0) ? scale : 1.0"));
     assert!(video.contains("hasClipRect: Bool = false"));

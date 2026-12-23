@@ -784,6 +784,7 @@ fn validate(name: &str, value: &str) -> Result<(), String> {
         "column-width" => column_width(value),
         "column-count" => column_count(value),
         "contain" => matches!(value, "none" | "size" | "strict"),
+        "content-visibility" => value == "hidden",
         "contain-intrinsic-width" | "contain-intrinsic-height" => {
             value == "none" || matches!(dimension(value), Some((n, "px")) if n >= 0.)
         }
@@ -1218,6 +1219,7 @@ impl LineHeight {
 pub fn parse_grid_alignment(value: &str) -> Result<exact_layout::GridAlignment, String> {
     use exact_layout::{AlignSelf, GridAlignment};
     let safe = value.starts_with("safe ");
+    let is_unsafe = value.starts_with("unsafe ");
     let value = value
         .strip_prefix("safe ")
         .or_else(|| value.strip_prefix("unsafe "))
@@ -1241,6 +1243,8 @@ pub fn parse_grid_alignment(value: &str) -> Result<exact_layout::GridAlignment, 
     };
     Ok(if safe {
         GridAlignment::Safe(align)
+    } else if is_unsafe {
+        GridAlignment::Unsafe(align)
     } else {
         GridAlignment::Standard(align)
     })

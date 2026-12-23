@@ -2,12 +2,13 @@
 //! and constant-derive folding.
 use crate::control_emission::{optional, pick};
 use crate::projection::nodes::LiveRows;
+use crate::resource::js_value;
 use crate::{
     active, census::Census, chunk_api, native_route::SplitOutcome, plan::Plan, regions, resource,
     routes, tab_keys,
 };
 use exact_core_engine::DevStyleSnapshot;
-use exact_plan::{EventKind, Opcode, Value};
+use exact_plan::{EventKind, Opcode};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const TX_BOOT_MARK: &str = "/*tx.region.boot*/";
@@ -308,42 +309,8 @@ pub(crate) fn constant_derives(
             folded.insert(id, lit);
         }
     }
-    crate::tx_opt::prune_constant_record_fields(plan, runner, &mut folded, js_value);
+    crate::tx_opt::prune_constant_record_fields(plan, runner, &mut folded);
     crate::plan::ConstantDerives::new(folded)
-}
-
-fn js_value(v: &Value) -> Option<String> {
-    let mut out = String::new();
-    push_js_value(v, &mut out).then_some(out)
-}
-
-fn push_js_value(v: &Value, out: &mut String) -> bool {
-    match v {
-        Value::Unit => out.push_str("undefined"),
-        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        Value::Number(n) if !n.is_finite() => return false,
-        Value::Number(n) if *n == 0.0 && n.is_sign_negative() => out.push_str("-0"),
-        Value::Number(n) => out.push_str(&exact_core_eval::format_number(*n)),
-        exact_plan::str_value!() if v.text().contains(['<', '>', '\u{2028}', '\u{2029}']) => {
-            out.push_str(&resource::quote(v.text()));
-        }
-        exact_plan::str_value!() => exact_plan::value::quote_json(v.text(), out),
-        Value::Option(None) => out.push_str("null"),
-        Value::Option(Some(inner)) => return push_js_value(inner, out),
-        Value::List(items) | Value::Record(items) => {
-            out.push('[');
-            for (idx, item) in items.iter().enumerate() {
-                if idx > 0 {
-                    out.push(',');
-                }
-                if !push_js_value(item, out) {
-                    return false;
-                }
-            }
-            out.push(']');
-        }
-    }
-    true
 }
 
 /// Build shared SRI-verified sibling route template ES modules and patch every
@@ -413,7 +380,6 @@ fn split_tx(
             "routeMove",
             "routeHref",
             "routeCommitFn",
-            "routeScrollRestore",
             "regionNavSeq",
         ];
         any_written.extend(NAV_WRITTEN.iter().map(|&s| s.to_owned()));
@@ -491,8 +457,11 @@ fn split_tx(
             let val_install = optional(!reg_vals.is_empty(), || {
                 format!("regionRegisterValidators([{}]);", reg_vals.join(","))
             });
-            let mut_install =
-                crate::tx_opt::emit_sibling_mutation_registration(&selected_plan, &mut local)?;
+            let mut_install = crate::tx_opt::emit_sibling_mutation_registration(
+                &selected_plan,
+                &mut local,
+                &common_bound,
+            )?;
             any_hoisted_mutations |= !mut_install.is_empty();
             let rows = selected_plan.facts.live_rows.take();
             if rows.has_artwork() {
@@ -522,12 +491,13 @@ fn split_tx(
                     serde_json::to_string(&css_pairs).unwrap()
                 )
             });
+            let materials = crate::projection::props::install_materials(&selected_plan);
             let tab_install = tabs
                 .script
                 .and(all_tabs.script)
                 .map(tab_keys::idempotent_inline_install)
                 .unwrap_or_default();
-            Ok(format!("(()=>{{{css_install}{tab_install}{tables}{row_tables}{helpers}{derives}{val_install}{mut_install}{view_code}return ()=>({view_expr});}})()"))
+            Ok(format!("(()=>{{{css_install}{materials}{tab_install}{tables}{row_tables}{helpers}{derives}{val_install}{mut_install}{view_code}return ()=>({view_expr});}})()"))
         })();
         census.css_sheet = std::mem::take(&mut local.css_sheet);
         unshown.retain(|node| !regions::emitted_node(&selected_plan, node));
@@ -542,10 +512,10 @@ fn split_tx(
 
     const NAV_MODULE_KEY: &str = "__tx_nav__";
     if defer_nav {
-        raw_templates.insert(
-            NAV_MODULE_KEY.to_owned(),
-            crate::tx_opt::build_nav_module(plan)?,
-        );
+        let mut router = plan.route_selection(false);
+        router.facts.tx_split = true;
+        let module = crate::tx_opt::build_nav_module(&router)?;
+        raw_templates.insert(NAV_MODULE_KEY.to_owned(), module);
     }
 
     // 4. Close every template (plus optional deferred nav module) over the common session

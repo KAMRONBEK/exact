@@ -633,6 +633,13 @@ fn each_split_route_publishes_what_its_view_uses() {
         "        video src=\"/movie.mp4\" paused=!playing\n        button \"Play\" press=play\n",
     ));
     assert!(video.contains("media:{src:"));
+    let material = template(&two_pages(
+        "",
+        "",
+        "  state on = false\n  action toggle:\n    on = !on\n",
+        "        button \"Toggle\" press=toggle\n        column backgroundMaterial=(on ? \"glass\" : \"none\"):\n          text \"Bar\"\n",
+    ));
+    assert!(material.contains("blur(20px) saturate(150%)"));
     let hover = template(&two_pages(
         "",
         "type Window = { pointer: string }\nstyle Tool:\n  :hover:\n    background-color=\"#ff0000\"\n",
@@ -730,4 +737,57 @@ source fetchItem(id: string) -> Item:
             && reason.contains("handler "),
         "{reason}"
     );
+}
+
+#[test]
+fn split_routes_keep_the_decoders_their_mutations_call() {
+    let source = two_pages(
+        "",
+        r#"source save() -> number[2]:
+  url "https://shop.example/array(1)"
+  method "POST"
+"#,
+        r#"  mutation first as shape number[2]
+  mutation second as shape number[2]
+  action sendFirst:
+    send first = save()
+  action sendSecond:
+    send second = save()
+"#,
+        r#"        button "Save first" press=sendFirst
+        button "Save second" press=sendSecond
+"#,
+    );
+    let manifest =
+        r#"{"app":{"id":"test.shop","name":"Shop"},"grants":["net.fetch https://shop.example"]}"#;
+    for (src, list) in [
+        (source.replace("number[2]", "number"), false),
+        (source, true),
+    ] {
+        let (dir, built) = crate::tests::build_app(manifest, &src, false);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let regions = &built.result["regions"];
+        let read = |file: &str| {
+            std::fs::read_to_string(dir.path().join("out").join(file.trim_start_matches('/')))
+                .unwrap()
+        };
+        let boot = |file: &str| read(regions["entries"][file]["boot"].as_str().unwrap_or(file));
+        let home = boot("index.html");
+        let second = boot("second/index.html");
+        let template = read(regions["templates"]["second"].as_str().unwrap());
+        assert!(!home.contains("function array(") && !home.contains("function scalar("));
+        assert!(second.contains("function scalar("));
+        assert!(template.contains("regionRegisterMutations("));
+        for script in [&second, &template] {
+            assert_eq!(
+                script.contains("function array("),
+                list,
+                "array in the URL is data"
+            );
+        }
+        let missing =
+            crate::chunk_api::missing_session_helpers(&template, &["array", "scalar", "$max"])
+                .unwrap();
+        assert!(missing.is_empty(), "unbound decoders {missing:?}");
+    }
 }

@@ -1231,6 +1231,12 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
             "a shorter port must reveal the caret without a second inset",
         ),
         (
+            "keyboard_narrower_list",
+            "reflow || scroll.bounds.height < size.height",
+            "(atEdge && reflow) || scroll.bounds.height < size.height",
+            "a narrower list left the visible caret behind the keyboard",
+        ),
+        (
             "keyboard_resized_inset_list",
             "guard owner.views[id] === scroll,",
             "guard owner.views[id] === scroll, owner.scrollInsets.applied[id]?.keyboard != true,",

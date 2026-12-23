@@ -239,6 +239,12 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             Cause::Event(Event::ContextMenu { node }) => Input::ContextMenu {
                 target: label(*node),
             },
+            Cause::Event(Event::Touch(t)) => Input::Other {
+                kind: format!("touch {:?} {} {:?}", t.phase, label(t.node), t.offset),
+            },
+            Cause::Event(Event::Reveal { node }) => Input::Reveal {
+                target: label(*node),
+            },
             Cause::Event(Event::Enter { node }) => Input::Enter {
                 target: label(*node),
             },

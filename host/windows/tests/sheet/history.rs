@@ -449,21 +449,63 @@ fn seeded_sum_does_not_redirect_a_pending_paste() {
     assert_eq!(app.host.title(), Some("Sheet"));
 }
 
-#[test]
-fn seeded_sheet_returns_rows_from_the_first_change_or_forward_reference() {
+fn counted_rows(text: &str, csv: bool) -> (Display<Table>, mpsc::Receiver<()>) {
     // Show the actual worker row count without changing the shipping UI.
     let plan = include_str!("../../../../apps/sheet/app.contract").replace(
         "text active.address color=",
         "text `${sheet.rows.length}:${active.address}` color=",
     );
-    let source = "Item,Price,Qty\n\"朝,茶\",4,7\n🦊,6,2\nSum,3,=B2*B3\nEnd,8,9";
-    let (mut app, rx) = start(
+    start(
         contract::compile(&plan).unwrap(),
         Source {
-            text: source.into(),
-            csv: true,
+            text: text.into(),
+            csv,
         },
-    );
+    )
+}
+
+#[test]
+fn seeded_unrelated_forward_references_do_not_rebuild_the_table() {
+    let source = "1\t=A2\n2\t\n3\t=A4\n=A5*2\t=A5\n5\t6\n7\t=B3+B4";
+    let (mut app, rx) = counted_rows(source, false);
+    let check = |app: &Display<Table>, reply: &str, sum: &str| {
+        assert_eq!(app.host.text("address").as_deref(), Some(reply));
+        assert_eq!(app.host.text("value-B1").as_deref(), Some("2"));
+        assert_eq!(app.host.text("value-B6").as_deref(), Some(sum));
+    };
+    click(&mut app, "A6");
+    click(&mut app, "clear-cells");
+    settle(&mut app, &rx);
+    check(&app, "1:A6", "15");
+    click(&mut app, "A5");
+    for (action, sum) in [("clear-cells", "0"), ("undo", "15"), ("redo", "0")] {
+        click(&mut app, action);
+        settle(&mut app, &rx);
+        check(&app, "4:A5", sum);
+    }
+    assert_eq!(export(&mut app), source.replace("5\t6\n7", "\t6\n"));
+}
+
+#[test]
+fn seeded_separate_pairs_keep_the_last_reply_to_two_rows() {
+    let source = (1..=2048)
+        .map(|i| format!("=A{}\n{i}\n", 2 * i))
+        .collect::<String>();
+    let (mut app, rx) = counted_rows(&source, false);
+    app.dispatch(Input::Stroke("End", Held::default(), false), |f, _| Ok(f))
+        .unwrap();
+    assert_eq!(app.host.text("value-A4095").as_deref(), Some("2048"));
+    click(&mut app, "clear-cells");
+    settle(&mut app, &rx);
+    assert_eq!(app.host.text("address").as_deref(), Some("2:A4096"));
+    assert_eq!(app.host.text("value-A4095").as_deref(), Some("0"));
+    assert_eq!(app.host.text("value-A4093").as_deref(), Some("2047"));
+}
+
+#[test]
+fn seeded_sheet_returns_rows_from_the_first_change_or_forward_reference() {
+    let source = "Item,Price,Qty\n\"朝,茶\",4,7\n🦊,6,2\nSum,3,=B2*B3\nEnd,8,9";
+    let (mut app, rx) = counted_rows(source, true);
     let check = |app: &Display<Table>, expected: &str| {
         assert_eq!(app.host.text("address").as_deref(), Some(expected));
     };
@@ -515,12 +557,9 @@ fn seeded_sheet_returns_rows_from_the_first_change_or_forward_reference() {
 
     // The first two formulas never read ahead. The third reads a
     // failing cell in row five through a range in the selected IF branch.
-    let (mut app, rx) = start(
-        contract::compile(&plan).unwrap(),
-        Source {
-            text: "1\t=A1\n2\t=SUM(A1:A2)\n3\t=IF(B2>2,SUM(A1:A5),0)\n4\t\n=1/0\t=B2*2".into(),
-            csv: false,
-        },
+    let (mut app, rx) = counted_rows(
+        "1\t=A1\n2\t=SUM(A1:A2)\n3\t=IF(B2>2,SUM(A1:A5),0)\n4\t\n=1/0\t=B2*2",
+        false,
     );
     assert_eq!(app.host.text("value-B3").as_deref(), Some("#DIV/0!"));
     click(&mut app, "A5");
@@ -758,4 +797,73 @@ fn seeded_grid_respects_the_focused_owner_and_other_shortcuts() {
     click(&mut app, "draft");
     assert!(!pair(&mut app, "End", left()));
     assert_eq!(app.host.text("address").as_deref(), Some("A1"));
+}
+
+#[test]
+fn seeded_set_range_needs_a_fresh_press_and_undo_restores_the_fill() {
+    let (mut app, rx) = open_with_wake("2\t3\t=SUM(A1:B2)\n7");
+    let shift = Held {
+        shift: true,
+        ..Held::default()
+    };
+    click(&mut app, "B2");
+    for key in ["ArrowLeft", "ArrowUp"] {
+        app.dispatch(Input::Stroke(key, shift, false), |f, _| Ok(f))
+            .unwrap();
+    }
+    click(&mut app, "fill-down");
+    settle(&mut app, &rx);
+    let filled = export(&mut app);
+    assert_eq!(app.host.text("value-C1").as_deref(), Some("10"));
+    let (face, frame) = app.input_face().unwrap();
+    let mut draft = exact_windows_editor::Document::new(face.field, frame, "").unwrap();
+    let mut type_value = |app: &mut Display<Table>, text: &str| {
+        let edit = draft.replace(0..draft.units(), text).unwrap().unwrap();
+        app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+    };
+    for invalid in [" =A2", "9\n10", "a\tb", "   "] {
+        type_value(&mut app, invalid);
+        assert!(app.host.find("set-range").is_none());
+    }
+    type_value(&mut app, "8");
+    click(&mut app, "apply");
+    assert_eq!(app.host.unanswered(), 0);
+    let [down, up] = pointer(&app, "set-range");
+    app.dispatch(down, |f, _| Ok(f)).unwrap();
+    type_value(&mut app, "9");
+    app.dispatch(up, |f, _| Ok(f)).unwrap();
+    assert_eq!(app.host.unanswered(), 0);
+    click(&mut app, "set-range");
+    settle(&mut app, &rx);
+    assert_eq!(app.host.text("range").as_deref(), Some("A1:B2"));
+    assert_eq!(app.host.text("value-C1").as_deref(), Some("36"));
+    assert!(app.host.find("set-range").is_none());
+    let saved = export(&mut app);
+    assert_eq!(saved, "9\t9\t=SUM(A1:B2)\n9\t9\t");
+    click(&mut app, "undo");
+    settle(&mut app, &rx);
+    assert_eq!(export(&mut app), filled);
+    assert_eq!(app.host.field_text(face.field.node), "9");
+    click(&mut app, "redo");
+    settle(&mut app, &rx);
+    assert_eq!(export(&mut app), saved);
+}
+
+#[test]
+fn seeded_set_column_stores_one_value_and_pads_short_rows() {
+    let source = format!("=SUM(C1:C2048)\t\t\n{}", "A\n".repeat(2047));
+    let (mut app, rx) = open_with_wake(&source);
+    click(&mut app, "column-C");
+    let (face, shown) = app.input_face().unwrap();
+    let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+    let edit = draft.replace(0..0, "125\n").unwrap().unwrap();
+    app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+    click(&mut app, "set-range");
+    settle(&mut app, &rx);
+    assert_eq!(app.host.text("range").as_deref(), Some("C1:C2048"));
+    assert_eq!(app.host.text("value-A1").as_deref(), Some("256000"));
+    assert!(app.host.find("same-value").is_some());
+    let saved = export(&mut app);
+    assert!(saved.ends_with("A\t\t125"));
+    assert_eq!(saved.lines().count(), 2048);
 }

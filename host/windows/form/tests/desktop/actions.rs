@@ -1,6 +1,24 @@
 use super::*;
 use windows::Win32::UI::Accessibility::*;
 
+#[cfg(feature = "format-bar")]
+#[test]
+fn seeded_format_bar_matches_the_menu() {
+    let commands = Control::markdown_commands().collect::<Vec<_>>();
+    for (button, menu) in [
+        ("Strike", "&Strikethrough"),
+        ("Tasks", "Task &list\tCtrl+Shift+T"),
+        ("Check", "Chec&k or uncheck task\tCtrl+Shift+Enter"),
+        ("Link", "&Add or remove link\tCtrl+K"),
+    ] {
+        let (id, _) = Control::markdown_buttons()
+            .find(|(_, caption)| *caption == button)
+            .expect(button);
+        let (_, label) = commands.iter().find(|(key, _)| *key == id).unwrap();
+        assert_eq!(unsafe { label.to_string() }.unwrap(), menu);
+    }
+}
+
 const CLIENT: &str = "EXACT_TEST_REVIEW_BUTTON";
 
 #[cfg(feature = "documents")]

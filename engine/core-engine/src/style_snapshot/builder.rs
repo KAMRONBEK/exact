@@ -1,7 +1,7 @@
 use super::index::{eval_literal, PlanIndex};
 use super::*;
 use exact_core::keyed::schedule::Site;
-use exact_kernel_style::{PropId, PropValue};
+use exact_kernel_style::{safe_area::Policy, PropId, PropValue};
 
 pub(super) type SharedToken = Rc<(Vec<String>, String)>;
 pub(super) type SharedFrames = Rc<[Rc<DevFrame>]>;
@@ -25,6 +25,9 @@ pub(super) struct Builder<'a> {
     pub(super) tokens: HashMap<(ViewId, StyleId), SharedToken>,
     /// Sparse non-zero mode tuples (`view_tuple_at` defaults to 0).
     pub(super) tuples: HashMap<ViewId, u32>,
+    pub(super) auto_padding: f32,
+    pub(super) safe_padding: HashMap<ViewId, [u16; 4]>,
+    pub(super) additional: HashMap<ViewId, [i16; 4]>,
     pub(super) collections: HashMap<ViewId, SsrCollection>,
     pub(super) active_regions: BTreeSet<(RegionsId, usize, Option<ComponentUsesId>)>,
     pub(super) journal: Vec<String>,
@@ -92,6 +95,9 @@ impl<'a> Builder<'a> {
             row_ordinals: false,
             sites: Vec::with_capacity(est),
             tokens: HashMap::new(),
+            auto_padding: 0.,
+            safe_padding: HashMap::new(),
+            additional: HashMap::new(),
             tuples: HashMap::new(),
             collections: HashMap::new(),
             active_regions: BTreeSet::new(),
@@ -454,6 +460,34 @@ impl<'a> Builder<'a> {
                     let Some(style_id) = StyleId::from_bit(u32::from(b.id)) else {
                         continue;
                     };
+                    // The legacy snapshot byte holds edge waivers only. Preserve
+                    // all four lengths for both literal and computed reservations.
+                    if style_id == StyleId::SafeArea {
+                        match val
+                            .as_str()
+                            .and_then(|s| Policy::from_plan(s, self.auto_padding))
+                        {
+                            Some(Policy::Padding(edges)) => {
+                                self.safe_padding.insert(id, edges);
+                                continue;
+                            }
+                            Some(
+                                Policy::Additional(waiver, edges)
+                                | Policy::Controller(waiver, edges),
+                            ) => {
+                                self.additional.insert(id, edges);
+                                let patch = style_patch.get_or_insert_with(Default::default);
+                                patch.mask.set(style_id);
+                                if b.written {
+                                    patch.written.set(style_id);
+                                }
+                                patch.rare.safe_area = waiver.bits() as u8;
+                                has_style = true;
+                                continue;
+                            }
+                            _ => {}
+                        }
+                    }
                     let patch = style_patch.get_or_insert_with(|| Box::new(StyleProps::default()));
                     match apply_style_binding(self.plan, &b, &val, patch) {
                         Ok(tok) => {

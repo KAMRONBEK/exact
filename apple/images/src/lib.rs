@@ -112,26 +112,36 @@ impl ImageSession {
     fn accepts_shown_target(&mut self, target: Target) -> bool {
         let held = scene::Target::new(target.revision, target.node, target.generation);
         self.images.producer.snapshot().resolve(&held).is_ok()
-            && self.base.engine().is_ok_and(|engine| {
-                engine.engine.node_generation(target.node) == Some(target.generation)
-            })
+            && self.live(target.node, target.generation)
+    }
+
+    fn live(&mut self, node: u32, generation: u32) -> bool {
+        self.base
+            .engine()
+            .is_ok_and(|e| e.engine.node_generation(node) == Some(generation))
     }
 
     fn post_pending(&mut self, event: Event, pending: impl FnOnce(Event) -> Pending) -> bool {
-        let engine = match self.base.engine() {
-            Ok(engine) => engine,
-            Err(error) => return self.base.record(Err(error)),
-        };
+        let result = self.enqueue_pending(event, pending);
+        self.base.record(result)
+    }
+
+    fn enqueue_pending(
+        &mut self,
+        event: Event,
+        pending: impl FnOnce(Event) -> Pending,
+    ) -> Result<(), String> {
+        let engine = self.base.engine()?;
         // Reserve an ordinary queue position before moving any of the earlier records.
         let verdict = reserve_input(engine, self.pending.len(), event);
         if verdict != Verdict::Queued {
-            return self.base.record(Err(post_error(verdict)));
+            return Err(post_error(verdict));
         }
         let mut posted = engine.engine.take_posted_events();
         let event = posted.pop().expect("queued input was appended");
         self.pending.extend(posted.into_iter().map(Pending::Engine));
         self.pending.push_back(pending(event));
-        self.base.record(Ok(()))
+        Ok(())
     }
 
     fn run_next<const SEED: u8>(&mut self) -> Result<(Verdict, bool), String> {
@@ -224,12 +234,39 @@ impl ImageSession {
         }
     }
 
-    #[cfg(any(not(feature = "shown-archive"), feature = "reports", test))]
     fn drain<const SEED: u8>(&mut self, ran: &mut bool) -> Result<(), String> {
         while !self.pending.is_empty() || self.base.engine()?.engine.posted_len() != 0 {
             self.run::<SEED>(ran)?;
         }
         Ok(())
+    }
+
+    fn record(&mut self, result: Result<(), String>) -> bool {
+        self.base.record(result)
+    }
+
+    fn report_layout(
+        &mut self,
+        owner: Option<ContentOwnerId>,
+        report: impl FnOnce(&mut CoreEngine) -> Verdict,
+    ) -> i32 {
+        // A sample can retire the target before the scheduled run of its press.
+        let mut ran = false;
+        if !self.pending.is_empty() {
+            let held = owner.filter(|id| self.live(id.node, id.generation));
+            if let Err(error) = self.drain::<0>(&mut ran) {
+                self.base.record(Err(error));
+                return -1;
+            }
+            // Present a queued dismissal, discarding the retired controller’s last sample.
+            if held.is_some_and(|id| !self.live(id.node, id.generation)) {
+                return i32::from(ran);
+            }
+        }
+        match self.base.report_layout(owner, report) {
+            0 if ran => 1,
+            result => result,
+        }
     }
 
     fn run_shown(&mut self, ran: &mut bool) -> bool {
@@ -448,50 +485,6 @@ pub use entries::selected::*;
 #[cfg(all(test, not(feature = "shown-archive")))]
 #[path = "../tests/scroll/check.rs"]
 mod scroll_tests;
-
-#[cfg(exact_native)]
-impl ImageSession {
-    fn post_native(
-        &mut self,
-        shown: ShownIdentity,
-        target: Target,
-        event: Event,
-        queued: &mut bool,
-    ) -> bool {
-        *queued = false;
-        return_if!(self.shown != Some(shown) => true);
-        let result = (|| {
-            let Event::Native { kind, value, .. } = &event else {
-                return Err("native queue requires a native input".to_string());
-            };
-            let engine = self.base.engine()?;
-            let key = *kind == exact_core_scene::NativeEvent::Key;
-            if let Some(bound) = engine.engine.key_payload_bound() {
-                bound(*kind, value.len())?;
-            }
-            let verdict = reserve_input(
-                engine,
-                self.pending.len(),
-                Event::Press { node: target.node },
-            );
-            return_if!(verdict != Verdict::Queued => Err(post_error(verdict)));
-            let mut queue = engine.engine.take_posted_events();
-            queue.pop().expect("the native reservation was appended");
-            self.pending.extend(queue.into_iter().map(Pending::Engine));
-            let secure = key && self.shown_field_secure(target);
-            self.pending
-                .push_back(Pending::Shown(shown, target, event, secure));
-            Ok(())
-        })();
-        match result {
-            Ok(()) => {
-                *queued = true;
-                true
-            }
-            Err(error) => self.base.record(Err(error)),
-        }
-    }
-}
 
 #[cfg(exact_native)]
 fn reserve_input(engine: &mut SessionLoader<CoreEngine>, held: usize, event: Event) -> Verdict {

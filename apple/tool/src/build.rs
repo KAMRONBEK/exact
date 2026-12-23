@@ -89,7 +89,7 @@ mod world;
 mod world_target;
 pub use canvas::typecheck_caltrain_canvas_inputs;
 pub use world::{check_worlds, link_swift_product, world_surface_selector};
-pub use world_target::{build_target_world_archive, build_target_world_archive_with_options};
+pub use world_target::build_target_world_archive_with_options;
 pub(crate) mod button_metrics;
 mod captured_inputs;
 pub use captured_inputs::{emit_installers, CapturedInputs, LinkSelection};
@@ -112,7 +112,7 @@ pub use origin::{admit_ios_collection, collection_declaration_range, fixed_answe
 mod list_placement;
 mod origin_product;
 pub use origin_product::{
-    build as build_origin_product, build_probe as build_origin_probe, build_target_origin_archive,
+    build as build_origin_product, build_probe as build_origin_probe,
     build_target_origin_archive_with_options, identifiers as origin_identifiers,
     origin_session_links,
 };
@@ -135,7 +135,7 @@ pub use products::{
     compile_app, compile_app_from, product_directory,
 };
 mod paths;
-use paths::{list_fixtures, source_paths};
+use paths::{cargo_home, list_fixtures, source_paths};
 pub mod prebuilt;
 mod publication;
 mod scene_headers;
@@ -422,10 +422,7 @@ fn build_at(
                 }));
             }
         }
-        let vector_data = (!has_canvas
-            && (resident.is_some() || exact_apple_stamp::vectors::needed(&compiled.0)))
-        .then(|| exact_apple_stamp::vectors::bake(&compiled.0))
-        .transpose()?;
+        let vector_data = own.vector_data(&compiled.0, resident.is_some(), has_canvas)?;
         Some((compiled, bytes, vector_data))
     };
     // Account apps dispatch through the door. Their view is never a Session pointer.
@@ -535,7 +532,6 @@ fn build_at(
     let canvas_product = selected_canvas.or(standalone_canvas.as_ref());
     let canvas = canvas_product.is_some();
     let canvas_config = canvas_product.map(|product| product.configuration);
-    let canvas_images = canvas_config.is_some_and(|config| config.images);
     let canvas_field_events = canvas_config.is_some_and(|config| config.field_events);
     if let Some(canvas) = canvas_product {
         fs::write(
@@ -559,7 +555,9 @@ fn build_at(
             sources.push(root().join("apple/vectors/Host.swift"));
             sources.swift(vector_acceptance, "tool/tests/vectors/Checks");
         }
-        let images = canvas_images || !canvas && (is_resident || selection::native(&plan, "Image"));
+        let (images, control_hit, image_events) =
+            own.image_readers(&plan, is_resident, canvas_config);
+        flags.image_control_hit = control_hit;
         let mut hooks = swift_link::select_opt_in_hosts(
             &plan,
             app_dir,
@@ -570,8 +568,10 @@ fn build_at(
             &own,
         )?;
         hooks.appearance_acceptance = (development || simulator) && app == "apple-appearance";
-        let accessibility_fixture =
-            matches!(app, "product-tabs" | "hidden-row-access" | "inline-access");
+        let accessibility_fixture = matches!(
+            app,
+            "product-tabs" | "hidden-row-access" | "inline-access" | "tab-hints"
+        );
         hooks.notes_acceptance = development && app == "notes" && !is_resident;
         hooks.captured_input_acceptance = simulator
             && matches!(
@@ -607,10 +607,8 @@ fn build_at(
             .enumerate()
             .any(|(i, _)| exact_vector::lower::has_bound_path(&plan, i as u32));
         own.config.date_picker = hooks.date_picker.any();
-        flags.image_control_hit = images && (is_resident || selection::image_control_hit(&plan));
         let reloadable = is_resident || dynamic_core;
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
-        let image_events = images::ImageEvents::select(&plan, images, is_resident && !canvas);
         hooks.accessibility = enabled(selection::accessibility);
         hooks.test_identifiers = enabled(selection::test_identifiers);
         hooks.visual_effects = is_resident || selection::visual_effects(&plan);
@@ -641,7 +639,7 @@ fn build_at(
             || search
             || selection::navigation_chrome(&plan)
             || hooks.native_tab_bar
-            || (owner.enabled && owner.routed);
+            || (owner.enabled && owner.insets.routed);
         sources.swift(hooks.hrefs, "controls/LinkFeedbackControl");
         sources.swift(hooks.hrefs, "swift/Href");
         sources.swift(hooks.viewport, "swift/Viewport");
@@ -656,11 +654,15 @@ fn build_at(
         sources.swift(flags.nav_chrome, "swift/Chrome");
         sources.swift(hooks.tabs_acceptance, "tool/tests/navigation/Tabs");
         if hooks.navigation_acceptance {
-            sources.group("tool/tests/navigation", &["Checks", "LateScroll"]);
+            sources.group(
+                "tool/tests/navigation",
+                &["Checks", "LateScroll", "SheetPicker", "ModalRaceSupport"],
+            );
         }
         let account_images = origin.as_ref().is_some_and(|o| o.account_images);
         let account = origin.as_ref().is_some_and(|o| o.account.is_some());
-        let companion = !canvas && !own.is_core() && !account && (images || vectors);
+        let companion =
+            !canvas && !(own.is_core() || dynamic_core || account) && (images || vectors);
         let dialogs =
             captured_inputs::DialogEntries::for_plan(&plan, canvas, is_resident, companion);
         (flags.dialog_commands, flags.back_guards) =
@@ -700,10 +702,8 @@ fn build_at(
         }
         flags.field_input =
             reloadable || flags.field_change || selection::field_handles(&plan, EventKind::Input);
-        hooks.gestures = swift_hooks::needs_gesture_bridge(&plan);
+        hooks.select_gestures(&plan, &own, resident);
         own.config.gestures = hooks.gestures;
-        hooks.layout_pan = swift_hooks::layout_pan(&plan, reloadable);
-        hooks.gesture_commits = swift_hooks::plan_uses_gesture_commits(&plan);
         let separator_keys = resident_submit || selection::separator_keys(&plan);
         sources.swift(separator_keys, "swift/Separator");
         let keys = hooks.field_keys || separator_keys;
@@ -750,7 +750,7 @@ fn build_at(
             || exact_core_link::plan_uses_button_face(&plan)
             || hooks.padded_fields
             || hooks.native_views
-            || hooks.hatches
+            || own.config.hatches
             || hooks.material
             || hooks.transform
             || (dedicated && !own.is_core() && buttons);
@@ -776,7 +776,7 @@ fn build_at(
         let navigation = router || dynamic_core;
         sources.swift(owner.samples_bands(), "swift/SessionChain");
         sources.swift(
-            (owner.reserved || owner.reloadable) && paths::sdk_version(&sdk)? >= (27, 1),
+            (owner.insets.reserved || owner.reloadable) && paths::sdk_version(&sdk)? >= (27, 1),
             "swift/ReservedRegions",
         );
         if owner.reports_owners() && navigation {
@@ -796,7 +796,7 @@ fn build_at(
         }
         multiple_scenes = publication::supports_multiple_scenes(&plan);
         let appearance = canvas
-            || hooks.hatches
+            || own.config.hatches
             || dynamic_core
             || hooks.colour_scopes
             || hooks.hover
@@ -848,7 +848,7 @@ fn build_at(
         );
         piece = if companion && !is_resident && reports {
             "image_reports"
-        } else if vectors && clock && !own.is_core() {
+        } else if vectors && clock && companion {
             "vectors"
         } else if companion {
             swift(clock, "images", "images_shown")
@@ -929,21 +929,19 @@ fn build_at(
             && !selection::requires_label_breaks(&plan)
             && dialogs.is_none()
             && selected_inputs.is_some();
-        let dialog_sheet = hooks.alerts
-            && !canvas
-            && origin.is_none()
-            && !worker_engine
-            && enabled(selection::dialog_sheet);
-        sources.swift(dialog_sheet, "swift/DialogOwner");
+        let measure = hooks.alerts && !canvas && origin.is_none() && !worker_engine;
+        let sheet = measure && enabled(selection::dialog_sheet);
+        let dialog_owner = sheet || measure && enabled(exact_apple_stamp::popovers::has_panel);
+        sources.swift(dialog_owner, "swift/DialogOwner");
         own.config.sheet_return =
-            dialog_sheet && enabled(|p| selection::has_node(p, exact_schema::NodeType::List));
+            sheet && enabled(|p| selection::has_node(p, exact_schema::NodeType::List));
         if own.config.sheet_return {
             header += "void *exact_clock_shown_list_anchor(void *, const ExactSceneTarget *);\n\
                        void exact_clock_shown_release_anchor(void *);\n\
                        bool exact_clock_shown_resolve_anchor(void *, const void *, ExactSceneTarget *, double *);\n";
             registry += include_str!("../../swift/SheetReturn.swift");
         }
-        if dialog_sheet || (owner.reports_owners() && navigation) {
+        if dialog_owner || (owner.reports_owners() && navigation) {
             sources.push(root().join("apple/swift/ControllerSample.swift"));
             let opening = enabled(|p| {
                 selection::style_reads(p, |_, _, value| {
@@ -967,13 +965,7 @@ fn build_at(
             );
         }
         own.emit_wall_clock(session_archive, worker_engine, &mut header, &mut registry);
-        own.emit_image_sizes(
-            images,
-            selected_inputs,
-            worker_engine,
-            &mut header,
-            &mut registry,
-        );
+        own.emit_image_sizes(selected_inputs, worker_engine, &mut header, &mut registry);
         let captured_inputs = selected_inputs.filter(|_| origin.is_none());
         let captured = captured_inputs.is_some();
         let placement = list_placement::select(&plan, captured, is_resident, &mut sources)?;
@@ -993,7 +985,7 @@ fn build_at(
                     accessible: hooks.accessibility,
                     navigation,
                     live_routes: hooks.live_routes(),
-                    dialog_sheet,
+                    dialog_owner,
                     core_in_app: navigation && own.is_core(),
                     styled: text_styles,
                     worker: worker_engine,
@@ -1205,7 +1197,7 @@ fn build_at(
             "tool/tests/images/MixedChecks",
         );
         sources.swift(
-            hooks.gestures || hooks.layout_pan.is_some() || flags.back_guards,
+            hooks.gestures || hooks.layout_pan.is_some() || flags.back_guards || hooks.snap,
             "swift/GestureScroll",
         );
         hooks.attach_optional_bridges(

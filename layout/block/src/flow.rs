@@ -150,7 +150,7 @@ pub(super) fn alignment_offset((position, safe): (SelfPosition, bool), spare: U)
 /// refuses it by name.
 #[inline(never)]
 pub fn requests_alignment(child: &BoxStyle, parent: &BoxStyle) -> bool {
-    !child.rendered_legend
+    child.part != Some(BoxPart::RenderedLegend)
         && (!plain_align(child.grid_item.justify_self)
             || !plain_align(parent.grid_container.justify_items)
             || positioned(child) && !plain_align(child.grid_item.align_self))
@@ -184,7 +184,7 @@ pub(super) fn self_position(
     let same = parent_rev == child_rev;
     let side = |start: bool| if start { Start } else { End };
     Some(match alignment {
-        G::Standard(a) | G::Safe(a) => (
+        G::Standard(a) | G::Safe(a) | G::Unsafe(a) => (
             match a {
                 AlignSelf::Start | AlignSelf::FlexStart | AlignSelf::Baseline => Start,
                 AlignSelf::End | AlignSelf::FlexEnd | AlignSelf::LastBaseline => End,
@@ -245,7 +245,7 @@ impl Child {
         };
         let base = f.cursor();
         let y = if f.adjoins { base } else { base + sum(strut) };
-        let justify = if s.rendered_legend {
+        let justify = if s.part == Some(BoxPart::RenderedLegend) {
             // Chrome uses the legend's text-align, ignoring justify-self
             // and the fieldset's justify-items. Overflow keeps inline-start.
             let rtl = parent_writing.direction == Direction::Rtl;
@@ -342,9 +342,7 @@ impl Child {
                     InlineFit::Child
                 } else if !float
                     && metrics.grows[0]
-                    && s.uses_stretch(1)
-                    && !ctx.tree.has_measured_leaf(node)
-                    && has_children(ctx, node)
+                    && (has_children(ctx, node) || ctx.tree.has_measured_leaf(node))
                 {
                     InlineFit::Measure(metrics.size[1])
                 } else {
@@ -731,7 +729,7 @@ impl Child {
             self.stage = Stage::Layout;
             return FrameStep::Continue;
         }
-        let (block_offset, advance) = if style.rendered_legend {
+        let (block_offset, advance) = if style.part == Some(BoxPart::RenderedLegend) {
             let border = ctx.tree.style(ctx.node).border;
             let start = logical::physical_axis_sides(parent_writing, border)[1][0];
             f.metrics.reserve_legend(start, child_block)
@@ -752,10 +750,12 @@ impl Child {
         f.place(ctx, id, visual);
         let parent_padding = f.metrics.padding;
         if let Some(scroll) = f.scroll_content_mut() {
-            let mut margin = logical::flow_sides(parent_writing, self.m);
+            let mut sides = logical::flow_sides(parent_writing, self.m);
             if self_collapsing && !self.float {
-                margin.top = Z;
-                margin.bottom = Z;
+                sides.top = Z;
+                sides.bottom = Z;
+            } else {
+                sides.bottom = sum(margin(end_margin_strut, sides.bottom));
             }
             scroll.include_flow(
                 p,
@@ -763,7 +763,7 @@ impl Child {
                     width: child_inline,
                     height: child_block,
                 },
-                margin,
+                sides,
                 logical::flow_sides(parent_writing, parent_padding),
                 logical::flow_reverse(parent_writing),
             );
@@ -793,9 +793,11 @@ impl Child {
                 });
             }
             f.measured &= proof != HeightProof::Unproved;
-            if !style.rendered_legend && parent_writing.mode == style.writing.mode {
+            if style.part != Some(BoxPart::RenderedLegend)
+                && parent_writing.mode == style.writing.mode
+            {
                 let last = super::alignment_baseline(style.display, baselines);
-                f.baseline(baselines.first, last, visual.y);
+                f.baseline(baselines.first, last, p.y);
             }
             if self_collapsing && !self.separates {
                 f.pending = margin(join(self.strut, end_margin_strut), lm.block_end);
@@ -823,6 +825,14 @@ impl Child {
                         Z
                     });
                 f.pending = margin(end_margin_strut, lm.block_end);
+            }
+            if self_collapsing {
+                let end = f.cursor.add_unit(sum(f.pending));
+                let padding_end =
+                    logical::physical_axis_sides(parent_writing, parent_padding)[1][1];
+                if let Some(scroll) = f.scroll_content_mut() {
+                    scroll.include_block_flow_end(end.add_unit(padding_end));
+                }
             }
             if !self.bfc && exclusions_out != self.space.exclusions {
                 if let Some(e) = exclusions_out {
@@ -1056,8 +1066,9 @@ impl Child {
 }
 
 #[cfg(all(test, debug_assertions))]
-mod work_seed {
+mod rescan {
     use super::*;
+    use crate::work_seed;
     use alloc::rc::Rc;
 
     /// Restarts a linear scan of every exclusion at each band probe, as a
@@ -1069,8 +1080,6 @@ mod work_seed {
 
     impl SolverFrame for Rescan {
         fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep {
-            let held = budget.remaining.saturating_sub(1);
-            budget.remaining -= held;
             let probing = matches!(self.frame.flow.phase, Phase::Flow)
                 && self
                     .frame
@@ -1086,9 +1095,7 @@ mod work_seed {
                 }
                 self.frame.flow.exclusion_visits += visits;
             }
-            let step = self.frame.step(ctx, budget);
-            budget.remaining += held;
-            step
+            work_seed::step_once(&mut self.frame, ctx, budget)
         }
     }
 
@@ -1132,38 +1139,11 @@ mod work_seed {
             tree.set_measured_leaf(node, tree.epoch(node), Some(Rc::new(leaf())))
                 .unwrap();
         }
-        let mut registry = SolverRegistry::new(block_factory);
-        registry.register_measured_leaves();
-        let registry = registry.with_configured_factory(move |q| {
-            let frame = BlockFrame::new(&q.kind);
-            let rescan = Rescan { frame, seeded };
-            (q.solver == Solver::Block).then(|| Ok(Box::new(rescan) as Box<dyn SolverFrame>))
-        });
-        let releases = LayoutReleases::default();
-        let mut job = releases.job(1, 1, tree, registry);
-        let available = [
-            Available::Definite(U::from_raw(100 * 64)),
-            Available::MaxContent,
-        ];
-        job.start(
-            root,
-            ConstraintSpace::root(available, EnvRevision(1)),
-            Solver::Block,
-        )
-        .unwrap();
         let mut visits = 0;
-        loop {
-            let mut budget = Budget::new(8);
-            let poll = job.step(&mut budget);
-            visits += budget.layout_work.exclusion_visits;
-            match poll {
-                Poll::Done(accepted) => {
-                    return (visits, job.arena().get(accepted.root).size.height);
-                }
-                Poll::Yielded => (),
-                other => panic!("{other:?}"),
-            }
-        }
+        let frame = move |frame| -> Box<dyn SolverFrame> { Box::new(Rescan { frame, seeded }) };
+        let record = |work: &LayoutWork| visits += work.exclusion_visits;
+        let height = work_seed::run((tree, root), (100, 8), frame, record, |_, f| f.size.height);
+        (visits, height)
     }
 
     /// Each float and each measured block probes the index at most twice,

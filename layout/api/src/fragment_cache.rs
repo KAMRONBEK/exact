@@ -7,6 +7,9 @@ use crate::no_std_prelude::*;
 pub enum CacheKind {
     Layout,
     Measure,
+    /// A measure answered by a cached layout. No measuring frame recorded what it asked, so
+    /// the boxes inside answer for it only while that layout is the accepted one.
+    MeasuredByLayout,
 }
 
 type Key = (SpaceId, Epoch);
@@ -97,7 +100,8 @@ impl CompactIntrinsicKey {
             | (u16::from(key.definite_block.is_some()) << 7)
             | (u16::from(key.orthogonal_flow) << 8)
             | (u16::from(key.ignore_preferred_block_size) << 9)
-            | (u16::from(key.max_content_only) << 10);
+            | (u16::from(key.max_content_only) << 10)
+            | (u16::from(key.fits_nested_table) << 11);
         Self::Inline {
             epoch: key.epoch,
             env: key.env,
@@ -150,6 +154,7 @@ impl CompactIntrinsicKey {
                 ignore_preferred_block_size: flags & (1 << 9) != 0,
                 ignore_inline_bounds: flags & (1 << 4) != 0,
                 max_content_only: flags & (1 << 10) != 0,
+                fits_nested_table: flags & (1 << 11) != 0,
             },
         }
     }
@@ -335,7 +340,7 @@ impl NodeCache {
                 self.layouts[0] = Some(entry);
                 old
             }
-            CacheKind::Measure => {
+            CacheKind::Measure | CacheKind::MeasuredByLayout => {
                 if over
                     .measure0
                     .is_some_and(|e| e.matches_packed(packed, key, &self.arena))
@@ -453,6 +458,24 @@ impl NodeCache {
             .flatten()
             .map(|e| e.fragment)
     }
+    /// The layout answered in `norm`, a normalized space. The few spaces here are compared,
+    /// not looked up: an edit or a resize asks each box above it in a space it has not had.
+    pub(crate) fn layout_in(
+        &self,
+        solver: crate::Solver,
+        norm: &ConstraintSpace,
+        epoch: Epoch,
+    ) -> Option<FragmentId> {
+        let more = self.overflow.as_deref().and_then(|o| o.full.as_deref());
+        let more = more.map_or(&[][..], |full| &full.layouts);
+        let answers = self.layouts.iter().chain(more).flatten();
+        let same = |e: &&CacheEntry| {
+            e.epoch == epoch
+                && e.space_and_solver.get() >> 28 == solver as u32 + 1
+                && self.arena.laid_out_in(e.fragment, norm)
+        };
+        answers.into_iter().find(same).map(|e| e.fragment)
+    }
     /// A borrowed cache answer. Retain the id when giving it to another owner.
     #[inline]
     /// The fragment of this epoch the node was last laid out with.
@@ -476,7 +499,7 @@ impl NodeCache {
         let id = match kind {
             CacheKind::Layout => find(&self.layouts)
                 .or_else(|| find(&self.overflow.as_deref()?.full.as_deref()?.layouts))?,
-            CacheKind::Measure => {
+            CacheKind::Measure | CacheKind::MeasuredByLayout => {
                 let over = self.overflow.as_deref()?;
                 find(core::slice::from_ref(&over.measure0))
                     .or_else(|| find(&over.full.as_deref()?.measures))?

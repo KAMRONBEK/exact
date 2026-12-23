@@ -55,7 +55,7 @@ fn a_rendered_legend_reserves_only_its_excess_and_exports_no_baseline() {
             (false, 10., 24, 34),
         ] {
             let style = BoxStyle {
-                rendered_legend: legend,
+                part: legend.then_some(BoxPart::RenderedLegend),
                 ..sized(40., height)
             };
             assert_eq!(
@@ -91,7 +91,7 @@ fn an_empty_legend_keeps_its_border_position_after_a_sibling_edit() {
         fieldset.border.top = px(9);
         let root = tree.insert(None, fieldset);
         let mut legend = sized(30., 4.);
-        legend.rendered_legend = true;
+        legend.part = Some(BoxPart::RenderedLegend);
         tree.insert(Some(root), legend);
         let body = tree.insert(Some(root), sized(30., 10.));
         let mut job = session(tree);

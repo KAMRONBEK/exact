@@ -21,6 +21,27 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 `exact3`'s Windows UI host owns its Win32 window class, `CreateWindowExW`, `WndProc`, and message loop directly over `windows` / `windows-sys`. (`exact3`'s standalone `game/native` harness stays governed by `LLP 1183`.)
 
 - **Admission.** Derive capabilities from the selected links. Inspect the entire validated plan, including inactive routes, conditional bodies, application calls and the declared update envelope. Check at bake and again before creating a window or replacing a revision. Name the unsupported feature. Include the [shared repair advice](../engine/core-plan/src/admission_support.rs) for unsupported list layouts in a display plan. The loose-plan preview checks at load and has no update channel.
+- **Display stills.** The optional `screen-capture` link exposes
+  [the Windows provider](../modules/packages/screen-capture/src/capture.rs)
+  to Rust hosts under LLP 1172.008.000. Before arming a capture action,
+  call `Consent::request` with the session's grants. Require `native.module`
+  for `screen-capture` with `captureScreens` and ask for one capture of all
+  displays. Drop unused consent on session teardown. The action consumes
+  consent and checks the current grants. The worker samples the physical
+  pointer after enumerating displays. Refuse a pointer outside the captured
+  displays or a layout change during capture.
+  Start Windows Graphics Capture on every monitor before reading back
+  any still. The first frames can have different timestamps. Publish the
+  overlay only after the worker returns a complete set on unchanged bounds
+  and DPI. Keep the returned `Capture` in the requesting session and drop
+  it at teardown. The drop takes the lock under which the worker reads the
+  pointer and starts each display, so nothing starts after it returns. A
+  capture already under way returns no picture.
+  Convert local 96-DPI drag endpoints with each display's `desktop_edge`,
+  then clip the ordered physical rectangle with each display's `crop`.
+  [Check](../modules/packages/screen-capture/src/capture/tests.rs) a
+  negative origin at 144 DPI beside a 96-DPI display. Verify native pixels
+  with an owned window. Monitor qualification remains attended.
 - **Build diagnostics.** Name the authored input relative to the workspace.
   Preserve the compiler's location, diagnostic code and message. For a
   [missing binding](../host/windows/tests/loopback.rs), point to the name
@@ -82,14 +103,31 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 - **Application functions.** A packaged display can bind a trusted
   Contract to a window's [source provider](../host/windows/src/lib.rs).
   Reject a reference outside its declared names before opening the
-  window. The loose-plan runner links no provider. Only a packaged
-  window with the local service grant below can use HTTP. Both paths
-  refuse native modules. Use the asynchronous answer and mailbox in
+  window. The loose-plan runner links no provider. Both paths refuse
+  native modules. Use the asynchronous answer and mailbox in
   LLP 1231 D8. The mailbox wakes only its own window. Settle after
   installing the wake to cover an early answer, then on each input
   turn so a full queue cannot strand a reply. A late answer holds
   neither the window nor its input channel open. [Check the idle
   and closed cases](../host/windows/tests/window.rs).
+- **Declared reads.** With `reads`, both paths run a plan's `GET`
+  sources on the [workers](../host/linux/src/reads.rs) of LLP 1231.000
+  D7. The declared URL is the authority. Admit HTTPS and numeric
+  loopback HTTP. Refuse a body, custom headers and the serving origin
+  before opening the window. The feature is optional because it links
+  a TLS client. A plan without a fetch starts no worker. A packaged
+  window with the local service grant below keeps that narrower
+  carrier. [Check](../host/windows/tests/feed.rs) a load at startup,
+  its wake and the refused requests.
+- **Pictures by URL.** With `web-pictures`, show PNG, JPEG and static
+  WebP images whose source is an address that a declared read could
+  use. Decode them with the [static decoder](../host/linux/api/src/images.rs)
+  and bound the longer side to 1,024 pixels. Give pictures workers of
+  their own, since a full queue refuses a data read. Request a source
+  once while it stays mounted. Keep 32 MiB of decoded pictures for
+  sources that return, and wait ten seconds before retrying a failure.
+  A window's own picture provider takes precedence. [Check](../host/windows/tests/web_pictures.rs)
+  the wake, a return, a broken file and a refused address.
 - **Drag and drop.** Inspect the decoded plan with the same
   [transfer check](../engine/core-plan/src/native_tables.rs) as
   LLP 1231.000 D21. Refuse drag sources, drop targets, spring loading
@@ -213,12 +251,18 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Virtualize and filter the result in Contract. For a single
   selection, reveal the exact name at its new position. Start at
   the first name if the entry is missing or the filter changes.
+  In the list, Page Down and Page Up move by the number of whole
+  rows that fit less one, with a minimum step of one. Use the current
+  viewport and spacing. Clamp to the filtered names, reveal the
+  highlight and focus **Show on page** without another directory read.
   Escape keeps the page selection after moving through the names.
-  On selection, find the exact name in a fresh listing
-  before paging. Reveal it by its new key without opening it. Show
+  Include the highlighted name in the accessible label and
+  identity of **Show on page**. Moving the highlight cancels
+  a held press. On selection, find the exact name in a fresh
+  listing before paging. Reveal it by its new key without opening it. Show
   an empty selection if the name disappeared. A name identifies
   the current entry only. [Check cancellation, insertion, removal,
-  filtering and both bounds](../host/windows/tests/files/folder.rs).
+  filtering, paging at four scales and both bounds](../host/windows/tests/files/names.rs).
   Show the current name order in the folder bar. Reverse the sorted
   names before paging, including the candidate names for text search.
   Changing name order returns to the first page with the current filter
@@ -477,9 +521,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     presses and key events. Resolve its key after applying the revision
     that changes the rows. Use the vertical start, center, end, nearest
     or explicit offset. The preview moves immediately and ignores
-    inline alignment. After a seek moves the list, resolve the key
-    once more against the measured window. Correct the offset only
-    for the same list node and generation. A later scroll on that
+    inline alignment. A seek inside the measured quiet interval finishes
+    in place, including a following focus request. Only a seek that posts
+    a scroll report resolves the key again after measurement. Correct
+    the offset only for the same list node and generation. A later scroll on that
     list [cancels the correction](../host/linux/src/host/stage_tests.rs).
     A fixed-height row at its destination needs no further scroll.
     To focus a distant control, give it the same id as its row's
@@ -491,9 +536,17 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     and moving focus elsewhere](../host/linux/src/host/stage_tests.rs).
 - **One picture per preview.** A packaged window can provide a
   [picture preview](../host/windows/src/picture.rs). Files chooses the
-  image resource for PNG, JPEG and WebP extensions. Read up to 8 MiB
-  on the directory worker. Use the [static decoder](../host/linux/api/src/images.rs)
-  with its dimension, pixel and format limits. For local pictures
+  image resource for PNG, JPEG, WebP, HEIC and AVIF extensions. Read up to
+  8 MiB on the directory worker. For local HEIC and AVIF stills, give
+  the authorized bytes to the installed WIC HEIF decoder (LLP 1172.000 E8).
+  Limit the first frame to 8,192 pixels per side and 16,777,216 pixels
+  in total. Scale in WIC before copying straight RGBA, with a long edge
+  of at most 192 pixels for thumbnails or 1,024 for previews. Preserve
+  the source dimensions. A missing codec leaves an empty thumbnail and
+  a preview error. [Check both sizes and formats](../host/windows/tests/files/wic.rs)
+  with `cargo test -p exact-windows --features files,embedded-pictures --lib seeded_wic`.
+  Use the [static decoder](../host/linux/api/src/images.rs) for PNG,
+  JPEG and WebP with its dimension, pixel and format limits. For local pictures
   above 4,194,304 pixels, Files can also request a reduced JPEG
   from the same bytes. Keep the 8,192-pixel side limit and allow
   up to 16,777,216 source pixels. Accept only sequential DCT in
@@ -564,6 +617,24 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   failure and late replies against the displayed pixels.
   Reject unsupported content before displaying the thread. Keep
   selection, full-message search and reply filtering in Contract.
+  **Star** or Ctrl+D in message details toggles a mark for the
+  original message number in this window. A held press cannot follow
+  a change of message. Keep the numbers in conversation order.
+  **Starred** selects these messages before applying search and the
+  other filters. Return from context by message number so changing
+  the marks before a result preserves its passage. When a result
+  disappears, choose its successor, then its predecessor. If neither
+  remains, focus the filter. [Check](../host/windows/tests/chat/app.rs)
+  passage selection, removal and keyboard focus.
+  From **Starred**, offer to save the filtered list as one Markdown
+  note. Keep original bodies in conversation order. Identify the
+  author and message number in each heading. Report omitted images
+  before saving and in the heading. Exclude image data and hidden
+  messages. Count UTF-8 body bytes in TypeScript. For ASCII bodies,
+  use the string length to avoid a byte array per message at launch.
+  Include the ASCII headings and line breaks in the 64 KiB limit. Hide the
+  command in context or on overflow. [Check a queued command across
+  filtering and the last byte](../host/windows/tests/chat/app.rs).
   Intersect these filters with **With images** by counting attachments.
   Include messages with no caption. Decode only on request. Keep the
   search field in place when showing the surrounding messages.
@@ -595,8 +666,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   restores the full text. Focus the top of the reading pane after
   switching. Show the source again on navigation, search and filtering.
   Always show source in the thread and in search results.
-  Allow clipboard writing and text export. Save only the selected
-  body to a new Markdown file. Use the original message number in
+  Allow clipboard writing and text export. **Save note** writes only
+  the selected body to a new Markdown file. Use the original message number in
   the suggested name. Cancel a held Copy text or Save note when
   selection or formatting changes. Label the copy action **Copy
   source** when formatted. [Check](../host/windows/tests/chat/app.rs)
@@ -826,6 +897,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     path, picker default or URL. [Check](../host/windows/tests/player/app.rs)
     replacement during review, unselected siblings, Unicode, extra
     entries and the track limit.
+  - With the queue visible, Home and End focus its first and last
+    titles. Up and Down move one track from the focused title or
+    the current track. Reveal the target by ID. Enter on the title
+    starts playback. Escape on a title returns to the current track.
+    Leaving full screen and closing move controls take priority.
+    [Check](../host/windows/tests/player/commands.rs) both ends,
+    duplicate titles, a stale Enter and uninterrupted playback.
   - **Play next** moves an existing queue entry immediately after the
     current track. Key the list by track ID. Keep the same media load,
     clock and pause state when the current position changes. Restore
@@ -1254,6 +1332,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     after undo](../host/windows/tests/sheet/history.rs). Undo and redo
     move through the applied prefix. After undo, a new edit replaces
     the remaining history. The input owns its editing keys while focused.
+  - **Set** repeats one literal value in a selection of two or more
+    cells. Name the range on the button. Require a new press after
+    a change of range or value. Leave Apply and Ctrl+Enter limited
+    to matching shapes. Exclude formulas, blank drafts and unchanged
+    ranges. Enforce the cell limit on entry and replay. Record the
+    value once and replace earlier fills inside the range. Keep the
+    selection and draft. [Check](../host/windows/tests/sheet/history.rs)
+    a reverse selection, short rows, totals, undo and redo.
   - For a rectangular paste starting at one cell and crossing a table
     edge, offer **Expand and apply** beside the destination. Check
     both axes and the padded cell count in Contract and TypeScript.
@@ -1354,9 +1440,15 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     references, cycles, undo, redo, formula export, a four-cell paste
     with an empty cell and an edit to F512.
     A window cannot overwrite the original file.
-  - On an edit, undo or redo, keep settled rows before both the
-    changed range and the first formula that reads a later row.
-    Stop there even if the read fails or the edit is farther down.
+  - On an edit, undo or redo, retain settled rows above the change
+    only where no earlier formula reads across that boundary. Track
+    the farthest row read so far, including nested reads, cache hits
+    and failures. Group overlapping spans from a formula to a later
+    row it reads. If a span crosses the boundary, return rows from
+    the start of that span. A span entirely above the change leaves
+    those rows intact. [Check](../host/windows/tests/sheet/history.rs)
+    overlapping references through undo and redo, and a two-row
+    reply after changing the last of 2,048 independent pairs.
     Skip evaluation of retained rows before the first formula.
     Recalculate every formula in the original order under the same
     read and depth limits. Keep range summaries, counts and fill
@@ -1429,8 +1521,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   [Check](../host/windows/tests/files/folder.rs) photo order, focus
   transfer, a competing listener, an immediate read failure, a reversal
   and a stale Enter.
-  - With `ROOT_ARROWS`, `BUTTON_KEYS` permits additional bindings
-    of the same action on buttons below that root. A pressable row
+  - With `ROOT_ARROWS` or `ROOT_HORIZONTAL`, `BUTTON_KEYS` permits
+    bindings of the same action on buttons below that root. A pressable row
     can bind its own index. Reject other key actions and keep the
     grid and horizontal policies separate. Before each sampled step,
     walk from the focused node toward the root. A key listener below
@@ -1449,7 +1541,7 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     to D2, scrolling and reversal against separate frames, End then
     Left to K512, remount, focus transfer, requests and stale edits.
   - A permanent root that handles synchronous horizontal steps can
-    opt into `Sources::ROOT_HORIZONTAL` alone. Share the grid limit
+    opt into `Sources::ROOT_HORIZONTAL`. Share the grid limit
     and checks for up to four Left or Right presses in either order.
     Preserve the session, root and focus generations. With no focus,
     require focus to stay absent. Leave both sliders and fields to
@@ -1517,9 +1609,10 @@ can resize a retained field without replacing that draft. Linking the
 control alone cannot admit a text input in a supplied display plan.
 
 A packaged display with its own field presenter can select
-`Sources::SINGLE_INPUT`. Admit one permanent, labeled input or textarea
-outside scroll areas and conditional or repeated rows. Give it a
-constant initial string and a maximum of 1 to 4,096 UTF-16 units.
+`Sources::SINGLE_INPUT`. The loose runner selects it for a plan with an
+input. Admit one labeled input or textarea outside scroll areas and
+lists. Give it a constant initial string and a maximum of 1 to 4,096
+UTF-16 units. Without `maxlength` the maximum is 4,096.
 Use the [form rules](../host/windows/src/field/admit.rs) for properties
 and the assignment. Only its input action may write the slot.
 In a packaged display the assignment can precede literal writes to
@@ -1532,7 +1625,21 @@ in the same action without replacing the editor. When the assignment
 fails admission, name the bound state. Explain that in a display the
 direct assignment must come first.
 
-On a permanent display input, accept a literal boolean for
+That input can belong to a branch or a tab. Check its label and length
+with the plan, since the branch can open later. Create the native
+editor from the bound state when the input is displayed and destroy it
+when the input is removed or hidden with `display`. Keep the editor of
+a field that a small window squeezes out. Return keyboard focus to the
+window before destroying an editor. An edit names the frame its editor displayed, so
+drop one older than the current editor. This also covers a tab hidden
+with `display`, which keeps the same node. The tabs of a router are
+repeated content, so admit a repeated body and refuse a second visible
+copy when it appears. Keep paired inputs and an input with `FIND_KEYS`
+permanent. [Check](../host/windows/tests/feed.rs) the draft across tabs
+and an edit from a retired editor. The [runner check](../host/windows/tests/desktop/feed.rs)
+covers focus, removal and close in a real window.
+
+On a display input, accept a literal boolean for
 `autofocus`. When no other control has focus at startup, request
 the first such input in reading order whose value is true.
 Use the existing field placement to transfer focus only within
@@ -6437,7 +6544,7 @@ Windows text uses DirectWrite beneath the kernel's line breaker (`LLP 1172.004` 
      focus inversion. Draw from a separate thread and
      [resize both buffers](https://learn.microsoft.com/en-us/windows/win32/api/dxgi/nf-dxgi-idxgiswapchain-resizebuffers)
      twice. These are preview checks. The W1a and W1b decisions remain open.
-   - On static frames, reuse the presented control positions for simple scrolling rows under the bounds in LLP 1231 D3. Skip the editor check only when the painter has proved that every input row has no field. Compare the visible row steps and the following press against a full paint across jumps and reversals. After a failed presentation, keep the previous targets for retry (`seeded_clipped_rows_only_reuse_a_successful_static_presentation`).
+   - For static bitmap frames and hardware batches, reuse the presented control positions of nested rows under the bounds in LLP 1231 D3. On a full-window bitmap scroll, repaint only the exposed strip. Check two successive steps against a complete paint, including every offscreen control (`seeded_nested_scroll_matches_a_full_frame_and_preserves_input`). Skip the editor check only when the painter has proved that every input row has no field. Compare the visible row steps and the following press against a full paint across jumps and reversals. After a failed presentation, keep the previous targets for retry (`seeded_clipped_rows_only_reuse_a_successful_static_presentation`).
    - For a Windows target built on Windows, compile the strip vertex and fill pixel programs from the same HLSL during the `quads` build. Embed both bytecode blobs and reuse them on device recovery. A failed compilation stops the build. Check both blobs against the executable and reject a runtime compiler import (`seeded_native_tally_embeds_both_shaders_without_runtime_compilation`). A build from another host retains runtime compilation with the same entry points and profiles. Compare the first two visible steps, frame gaps and resident memory on a 120 Hz display with 1,000 and 5,000 moving fills, six launches per build and count.
    - A nonempty hardware batch supplies the frame dimensions and clears the target on the device. Retain zero CPU pixel capacity for its ground, including on expose. An empty batch requires a complete checked upload. On a failed transition to an upload, keep the displayed commands for replay until presentation succeeds (`seeded_hardware_retries_a_mixed_frame_without_losing_the_old_batch`).
    - Choose the swap chain’s alpha mode once per window and keep it across device replacement. Both painters write opaque pixels. On hardware, declare premultiplied alpha when the window starts without an animation or an armed timer. This limits long gaps during rapid input. Ignore alpha for clocked windows to preserve steady animation, and for WARP. Check that the choice leaves the deadline intact (`seeded_animation_and_timer_keep_clocked_presentation`). Compare row arrival and the longest gap across 96 wheel events in each direction at 120 Hz. Check the same gaps during continuous animation.
@@ -6488,6 +6595,43 @@ as well as [local light overrides and transparent labels](../host/windows/form/t
    - **Tier 2 (post-gate, consumer-driven):** Integrated title bar with Snap Layouts, `NavigationView` adaptive pane, declared menu bar row, and Fluent date/time picker zoom animations.
 3. **Pay for what you use (P9):** Tray icon, global shortcuts, WebView2 hosting, and heavy text-editor services link only when the app's **generated reachability set** (plan, data code, and declared update envelope; `LLP 1172.006` E8, `LLP 1172.014` E7) reaches them.
 4. **Incremental scene-fed UI Automation:** UI Automation updates derive from `exact3`'s scene change receipts, item-keyed identities (`LLP 1172.015` E3, E6, E7), the window-thread live editing store (`D2`), and the displayed scroll offset (`D4`). Conformance is checked semantically against a hand-built Fluent screen and ARIA-AT (internal scene layout nodes and UIA elements are not 1:1). Whether M3 Windows keeps `accesskit-windows` directly (dropping `accesskit_winit`) or writes a direct on-demand UIA provider over `Snapshot` is Open Question 1.
+
+#### Global Print Screen in a packaged window
+
+The Windows carrier trial links `global-shortcuts` for a trusted
+embedding. Set `Sources::COMMAND_BUTTONS`, supply the
+`device.global-shortcuts` grant in the packaged manifest and set
+`Sources::GLOBAL_SHORTCUT` to `PrintScreen` or
+`Control+Shift+PrintScreen`. Put that token in one named button's
+`aria-keyshortcuts`. Before creating a window, refuse a missing grant, an
+unsupported chord, hidden commands and a plan in which no button can ever
+carry the token. A button inside a scroll region or a list counts only with
+`Sources::SCROLL_BUTTONS`. A loose plan or a focused shortcut alone cannot
+reserve a key. The general package import and generated selection remain open under
+LLP 1172.008.000.
+
+Before showing the window, call
+[RegisterHotKey](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerhotkey)
+with `MOD_NOREPEAT`. Return the chord and the Windows error on refusal.
+Allow bare Print Screen only when the current user's
+`PrintScreenKeyForSnippingEnabled` setting explicitly disables screen
+capture. Otherwise suggest Control+Shift+PrintScreen. Never change the
+system binding. Release the registration on the owning thread before
+detaching the window.
+
+Check the window, identifier and chord on `WM_HOTKEY`. Send the one
+presented button that carries the token through the same path as a UI
+Automation command. That path refuses a disabled button or window and an
+open menu, and delivers a buffered edit first. Do nothing when two buttons
+carry the token. The key does not activate the window. As with UI
+Automation, the action can write the clipboard only while the window
+already has focus.
+
+The [admission and selection tests](../host/windows/tests/window/hotkey.rs) run on every
+build host. The [desktop tests](../host/windows/tests/desktop/hotkey.rs)
+check the registration, routing, contention and release on a private
+desktop. One sends Control+Shift+PrintScreen as keyboard input to a hidden
+window and checks that holding the chord runs its command once.
 
 Use [TextScaleFactor](https://learn.microsoft.com/en-us/uwp/api/windows.ui.viewmanagement.uisettings.textscalefactor)
 for form editors. Subscribe to [size changes](https://learn.microsoft.com/en-us/uwp/api/windows.ui.viewmanagement.uisettings.textscalefactorchanged)
@@ -6706,6 +6850,16 @@ UTF-16 caret position against the original notes.
 
 ### D6. Windows delivery, per-user packaging, unified CRT policy, Windows 10 floor, and durable-storage gate
 
+For a development build of [Hello](../apps/hello/app.contract), embed
+the compiled plan and Windows compatibility manifest in one executable.
+Before replacing the previous build, ask the executable to admit its plan
+and compare the returned bytes with a fresh compilation of the input.
+Report the host's admission error when a compiled plan cannot run.
+A failed compilation, refusal, mismatch or locked destination leaves the
+previous executable in place. On a clean machine, open the executable
+alone from an unrelated directory and read "Hello world" in the window.
+This unsigned build has no installer, update store or release qualification.
+
 The private [Notes document](../apps/notes/document/app.contract) uses
 one fixed textarea. Build the [Notes executable](../host/windows/form/src/notes.rs)
 with its editor and search plans. Check both with the same admission
@@ -6906,8 +7060,11 @@ Cancel it if focus, selection or text changes before dispatch. Use
 the existing undo and save paths for the edit.
 
 The optional [format bar](../host/windows/form/src/desktop/toolbar.rs)
-puts Bold, Italic and Code above the Markdown editor. Keep the single
-document writer. These native buttons invoke field commands on the
+puts Bold, Italic, Code, Strike, Tasks, Check and Link above the
+Markdown editor. Take each short caption and its menu command from
+the [same table](../host/windows/src/field/control/menu.rs). [Check
+the command IDs](../host/windows/form/tests/desktop/actions.rs) against
+the menu labels. Keep the single document writer. These native buttons invoke field commands on the
 window thread. Capture the mounted field and its edit target before
 focus leaves for a button. Discard the target on deactivation. Restore
 focus and check the target again before editing. An accessibility

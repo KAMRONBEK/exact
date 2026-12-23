@@ -1,6 +1,6 @@
 # Test and verify an app
 
-Exact checks an app without a device or a browser. `exact test` runs the tests you write, `exact verify` walks the app's screens and requests on its own, and `contract verify` checks the properties you state across many generated runs.
+Exact checks an app without a device or a browser. `exact test` runs the tests you write, `exact verify` walks the app's screens and requests on its own, and `contract verify` checks the properties you state across many generated runs. Assertions and previews, in `app.contract` itself, check one function or component at a time.
 
 ## Write a test
 
@@ -353,6 +353,146 @@ cargo run --locked -p contract -- verify path/to/app.contract
 It runs your tests and 20 random walks of up to 40 events, and prints each property as held or false with the number of steps it checked. It also prints properties it observed, which you can copy into the file if the app means them. `exact verify` proves `only writes` and `writes none` lines from the source without running the app, and checks `expect <expr>` properties (while skipping `expect state` properties). `exact test` does not check properties.
 
 Some walks start from other stored values of each `persist` state, so a property must hold for any value the store could give back. For the counter above, `always "the count is at least one"` is false: one walk starts with a stored count of -1. Without `persist` on `count`, it holds.
+
+## Check values when the app compiles
+
+An `assert` checks a pure function or a component each time the app compiles. A false one is a compile error, so `exact check` fails. Assertions add nothing to the built app.
+
+```contract
+fn clampStep(n: number) -> number = max(0, min(10, n))
+
+component App:
+  view:
+    Stepper()
+
+component Stepper(start: number = 0):
+  state count = 0
+  derive full = count == 10
+  action add(by: number):
+    requires by > 0
+    count = clampStep(count + by)
+  action clear:
+    count = 0
+  view:
+    column(gap=8):
+      text(`${start + count}`)
+      button("Add one", press=add(1))
+      button("Clear", press=clear)
+
+assert clampStep(12) === 10
+
+assert Stepper():
+  expect count === 0
+  do add(4)
+  expect count === 4
+  do add(20)
+  expect full
+  do clear
+  expect count === 0
+```
+
+- `assert clampStep(12) === 10` compares two values. Any `bool` expression works too.
+- `assert Stepper():` starts the component on its own. Pass its props by name, as in `Stepper(start=2)`. `do` runs one of its actions, and `expect` checks its state, derives and props.
+- `requires by > 0` says which arguments the action expects. A `do` that breaks it fails the assertion. The built app does not check it.
+
+To see these errors, change one expected value at a time and run `contract check app.contract`. Use `12` in place of `10` for the first error and `5` in place of `4` for the second. The second error names the action and shows how it changed `count`.
+
+```text
+app.contract:21:1 [assert-failed] compile-time assertion failed: expected `12`, got `10`
+app.contract:26:3 [assert-state-failed] turn 1 (do add): expected `5`, got `4`; slots: count: 0 -> 4
+```
+
+A component assertion runs without a host or data, which limits what it can check:
+
+| Id | When |
+| --- | --- |
+| `assert-component-impure` | The component or a child reads the router or declares a resource, a mutation, an injected value, a task or a sequence. |
+| `assert-action-effectful` | A `do` runs an action that sends a request, runs a host command or calls an action prop. |
+| `assert-budget` | The assertion has more than 64 `do` steps. |
+
+Use `exact test` for those parts of the app.
+
+## Preview a component
+
+A `preview` block sets up one component with fixed props. `contract previews` lists the previews. Add `--verify` to check their layout and accessibility without a host. Previews add nothing to the built app.
+
+```contract
+type Item = {
+  id: string,
+  title: string,
+}
+
+component App:
+  state items: Item[] = []
+  action clear:
+    items = []
+  view:
+    ItemList(items=items, clear=clear)
+
+component ItemList(items: Item[], clear: action()):
+  view:
+    column(gap=8, padding=16):
+      if items.length == 0:
+        text("Nothing here yet")
+      for item in items key=item.id:
+        text(item.title)
+      button("Clear", press=clear, testId="clear")
+
+preview "List · Empty":
+  ItemList(items=[])
+
+preview "List · Dark, large text" (width=320, height=640, scheme="dark", text-scale=1.5):
+  ItemList(items=[Item(id="1", title="Bread"), Item(id="2", title="Milk")])
+```
+
+An action prop you leave out, such as `clear` here, does nothing. The options go in parentheses after the name:
+
+| Option | Default | Value |
+| --- | --- | --- |
+| `width`, `height` | `390`, `844` | The size of the screen in points. |
+| `scheme` | `"light"` | `"light"` or `"dark"`. |
+| `text-scale` | `1` | How much larger to draw text. |
+| `reduced-motion` | `false` | Whether the person asks for less motion. |
+| `now` | `0` | The time in milliseconds since the Unix epoch. |
+
+If the component uses `inject`, start the preview with a `provide:` block that gives the values:
+
+```contract
+component App:
+  provide:
+    accent = "teal"
+  view:
+    Tag()
+
+component Tag():
+  inject:
+    accent: string
+  view:
+    text(accent)
+
+preview "Tag · Plum":
+  provide:
+    accent = "plum"
+  Tag()
+```
+
+From the checkout, list the previews in a file and its imports as JSON, or check them with `--verify`:
+
+```sh
+cargo run --locked -p contract -- previews path/to/app.contract
+cargo run --locked -p contract -- previews path/to/app.contract --verify
+```
+
+```text
+ok: List · Empty (4 nodes)
+ok: List · Dark, large text (5 nodes)
+```
+
+`--verify` exits with status 1 when a preview does not compile, has a control with no name or sets an unknown option. `exact check` does not check the options, so run `--verify` after you change them. `--filter Dark` checks only the previews whose name contains `Dark`, with the same capital letters. If no name matches, the command prints nothing and exits with status 0.
+
+- Add `--json` for each node's role, label and position. Its `overflows` list names what runs past the right edge of the screen. Overflow does not fail the command, so read that list.
+- Previews ask no source for data. Pass the data as props.
+- Text is measured in a monospace font. Run the app on a host to see what it looks like.
 
 ## Before you call it done
 

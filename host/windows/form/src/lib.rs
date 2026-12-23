@@ -414,7 +414,7 @@ impl Form {
                         let color = palette
                             .text_ink(snap, node)
                             .unwrap_or_else(|| palette.pick([0x000000ff, 0xffffffff]));
-                        let meta = self.host.companion().nodes.get(&node);
+                        let meta = self.host.companion().node(node);
                         // Only pre-wrap opts into paragraphs. Live summaries keep one line.
                         let wrap = display::paint::white_space(meta)
                             == exact_scene::text::WhiteSpace::PreWrap;

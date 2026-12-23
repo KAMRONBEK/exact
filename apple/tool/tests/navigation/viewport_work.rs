@@ -432,14 +432,6 @@ fn check_bars(device: &mut Simulator, app: &str, contract: &str) -> Result<()> {
 #[test]
 #[ignore = "checks the mounted Duo Lab scroll view and controller on a simulator"]
 fn duo_scroll_policies_follow_the_controller_guide() -> Result<()> {
-    let product = build::build_app(
-        Options {
-            simulator: true,
-            development: false,
-            reference: false,
-        },
-        "duo-lab",
-    )?;
     let route = "/safe-areas/scroll-policies";
     // Button, UIKit adjustment raw value, authored margin, automatic indicators.
     let samples = [
@@ -459,14 +451,7 @@ fn duo_scroll_policies_follow_the_controller_guide() -> Result<()> {
         .iter()
         .map(|(label, ..)| json!({"press": label}))
         .collect();
-    let mut device = Simulator::named(&format!(
-        "fs-ios-duo-safe-area-parity-{}",
-        std::process::id()
-    ))?;
-    let record = super::walk(&mut device, &product, route, &steps, "");
-    device.delete()?;
-    let record = record?;
-    let states = record["walk"].as_array().unwrap();
+    let states = duo_presentations("safe-area-parity", route, &steps)?;
     assert_eq!(states.len(), samples.len());
     for (state, (button, mode, extra, automatic)) in states.iter().zip(samples) {
         assert_eq!(state["url"], route);
@@ -546,14 +531,6 @@ fn duo_scroll_rejects_missing_or_repeated_clearance() {
 #[test]
 #[ignore = "checks a selected UIKit list under a large title and the iOS 27 navigation item policy"]
 fn moving_edge_applies_bar_settings_and_moves_the_first_row_once() -> Result<()> {
-    let product = build::build_app(
-        Options {
-            simulator: true,
-            development: false,
-            reference: false,
-        },
-        "duo-lab",
-    )?;
     let route = "/safe-areas/moving-edge";
     let steps = [
         json!({"press":"Minimize the bar on scroll"}),
@@ -565,11 +542,7 @@ fn moving_edge_applies_bar_settings_and_moves_the_first_row_once() -> Result<()>
         json!({"scroll":"50"}),
         json!({"scroll":"100"}),
     ];
-    let mut device = Simulator::named(&format!("fs-ios-moving-edge-{}", std::process::id()))?;
-    let record = super::walk(&mut device, &product, route, &steps, "");
-    device.delete()?;
-    let record = record?;
-    let states = record["walk"].as_array().unwrap();
+    let states = duo_presentations("moving-edge", route, &steps)?;
     assert_eq!(states.len(), steps.len() + 1);
     // UIKit raw values for never/onScrollDown and enabled/disabled.
     let runtime = exact_apple_tool::simulator::pin().runtime;
@@ -731,7 +704,7 @@ fn duo_nested_sheets_follow_the_immediate_presenter() -> Result<()> {
         assert_eq!(state["modalDepth"], depth);
         let suffix = ["", "/outer", "/outer/inner"][depth];
         assert_eq!(state["url"], format!("{route}{suffix}"));
-        let labels = state["labels"].as_array().unwrap();
+        let labels = compact_sheet::sheet_readings(state, "sheet-nested-");
         assert_eq!(
             labels.iter().filter(|l| l["text"] == "holds").count(),
             4 + depth * 6,
@@ -821,7 +794,7 @@ fn duo_page_sheet_keeps_the_document_allocation() -> Result<()> {
     assert_eq!(states.len(), 5);
     let document = &states[0]["stack"]["frame"];
     for (index, state) in states.iter().enumerate() {
-        let labels = state["labels"].as_array().unwrap();
+        let labels = compact_sheet::sheet_readings(state, "sheet-page-");
         let check_size = |title: &str, bounds: &super::Value| {
             let (width, height) = labels
                 .iter()
@@ -931,7 +904,7 @@ fn duo_form_sheet_follows_the_window_edge() -> Result<()> {
     let states = duo_presentations("form", route, &steps)?;
     assert_eq!(states.len(), 3);
     for (index, state) in states.iter().enumerate() {
-        let labels = state["labels"].as_array().unwrap();
+        let labels = compact_sheet::sheet_readings(state, "sheet-form-");
         assert!(
             !labels.iter().any(|l| l["text"] == "differs"),
             "step {index}: {state}"
@@ -988,6 +961,9 @@ fn duo_form_sheet_follows_the_window_edge() -> Result<()> {
 #[path = "duo_navigation.rs"]
 mod duo_navigation;
 
+#[path = "native_views.rs"]
+mod native_views;
+
 #[path = "duo_status_bar.rs"]
 mod duo_status_bar;
 
@@ -1024,7 +1000,7 @@ fn duo_sheet_detents_follow_the_live_presentation() -> Result<()> {
     let medium = 4..typing;
     compact_sheet::check_medium(&states[medium.clone()]);
     for (index, state) in states.iter().enumerate() {
-        let labels = state["labels"].as_array().unwrap();
+        let labels = compact_sheet::sheet_readings(state, "sheet-detents-");
         assert!(
             !labels.iter().any(|l| l["text"] == "differs"),
             "step {index}: {labels:?}"
@@ -1243,6 +1219,39 @@ fn duo_presentations(name: &str, route: &str, steps: &[super::Value]) -> Result<
         &[],
         |device, shot, record, i, _| {
             let step = steps.get(i);
+            if let Some(which) = step.and_then(|s| s["check-reach"].as_str()) {
+                return duo_navigation::reach::capture(
+                    device,
+                    &product.identifier,
+                    record,
+                    i,
+                    shot,
+                    which == "access",
+                );
+            }
+            if step.is_some_and(|s| s["check-photo"].is_string()) {
+                let [x, y, w, h]: Frame = serde_json::from_value(
+                    record["walk"][i]["artLayout"]["sa-extend-picture"].clone(),
+                )
+                .unwrap();
+                let source = format!(
+                    r#"import XCTest
+final class Observe: XCTestCase {{
+  @MainActor func testDuoPhoto() {{
+    let app = XCUIApplication(bundleIdentifier: "{}")
+    let image = app.images["Alpine water"]
+    XCTAssertTrue(image.waitForExistence(timeout: 5))
+    XCTAssertEqual(image.frame.minX, {x}, accuracy: 0.5)
+    XCTAssertEqual(image.frame.minY, {y}, accuracy: 0.5)
+    XCTAssertEqual(image.frame.width, {w}, accuracy: 0.5)
+    XCTAssertEqual(image.frame.height, {h}, accuracy: 0.5)
+  }}
+}}"#,
+                    product.identifier
+                );
+                drag_ui::run_xctest(device, "testDuoPhoto", &source)?;
+                return device.screenshot(shot).map(Some);
+            }
             if step.is_some_and(|s| s["sheet-note"].is_string()) {
                 let before = device.screenshot(shot)?;
                 compact_sheet::type_note(device, &product.identifier)?;

@@ -133,3 +133,35 @@ pub(super) fn check_keyboard(before: &Value, typing: &Value, dismissed: &Value) 
         dismissed["contentScroll"]["frame"]
     );
 }
+
+pub(super) fn sheet_readings<'a>(state: &'a Value, prefix: &str) -> Vec<&'a Value> {
+    // Inactive presentations keep their labels. The current sheet can also extend below the fold.
+    state["labels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|label| {
+            label["shown"] == true
+                || label["testId"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with(prefix))
+        })
+        .collect()
+}
+
+#[test]
+fn sheet_readings_keep_offscreen_checks_but_exclude_other_presentations() {
+    use serde_json::json;
+
+    let rows = [
+        json!({"shown":false, "testId":"popover-content-root-left-verdict", "text":"differs"}),
+        json!({"shown":false, "testId":"dialog-banner-top-verdict", "text":"holds"}),
+        json!({"shown":false, "testId":"sheet-detents-300-tall-verdict", "text":"differs"}),
+        json!({"shown":true, "text":"Waiting for measurements"}),
+    ];
+    let state = json!({"labels":rows});
+    assert_eq!(
+        sheet_readings(&state, "sheet-detents-"),
+        [&rows[2], &rows[3]]
+    );
+}

@@ -447,8 +447,8 @@ impl World {
         }
         let bundle = bundle.ok_or(
             "this device runs only baked shaders and the game gave no shader bundle; fix: \
-             build the game's bundle (gpu/census README, \"A game's shader bundle\") and give \
-             it to Start::shaders",
+             open game/tools/gpu-census/README.md at \"A game's shader bundle\" and pass \
+             the bundle to Start::shaders",
         )?;
         let (keys, manifest) = exact_game_render_core::ShaderKeys::decode(bundle)?;
         let prepared = self.session.prepare_shader_keys(keys)?;

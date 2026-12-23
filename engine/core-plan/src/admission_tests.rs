@@ -480,6 +480,50 @@ component App:
 }
 
 #[test]
+fn adaptive_panel_reserves_detents_for_the_uikit_sheet() {
+    let plan = |mode: &str, heights: &str, role: &str| {
+        contract::compile(&format!(
+            r#"component App:
+  view:
+    column:
+      button "Open" popovertarget="panel"
+      column id="panel" popover="{mode}" {role} {heights} navigationGrabber="visible":
+        button "Close" popovertarget="panel" popovertargetaction="hide"
+"#
+        ))
+        .unwrap()
+    };
+    let supports = |p: &Plan, host| {
+        let gaps = DYNAMIC.admit_on(host, p, |_, _| {}).unwrap().missing;
+        !gaps
+            .keys()
+            .any(|k| k.contains("navigationDetent") || k.contains("navigationGrabber"))
+    };
+    use AdmissionHost::*;
+    for mode in ["manual", "auto"] {
+        let p = plan(mode, r#"navigationDetent="medium large""#, "");
+        assert!(supports(&p, UIKit));
+        assert_eq!(supports(&p, Portable), !cfg!(exact_native));
+        for host in [AppKit, Gtk, AndroidCanvas] {
+            assert!(!supports(&p, host));
+        }
+        for invalid in [
+            "",
+            r#"navigationDetent="""#,
+            r#"navigationDetent="fit-content""#,
+        ] {
+            for host in [UIKit, Portable] {
+                assert!(!supports(&plan(mode, invalid, ""), host));
+            }
+        }
+        assert!(!supports(
+            &plan(mode, r#"navigationDetent="large""#, r#"role="menu""#),
+            UIKit
+        ));
+    }
+}
+
+#[test]
 fn native_dialog_sheets_admit_closed_heights_and_grabbers() {
     let compile = |node: &str, attrs: &str| {
         contract::compile(&format!(
@@ -819,5 +863,34 @@ fn seeded_desktop_audio_requires_its_own_presenter() {
         r#"image "plant.png" error=reject"#,
     ] {
         assert!(!admits(links, leaf), "{leaf}");
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn viewport_fit_can_follow_the_top_route_only_with_valid_results() {
+    let missing = |yes: &str, no: &str| {
+        let plan = contract::compile(&format!(
+            r#"routes nav
+  contained "/"
+  covered "/covered"
+component App
+  view
+    main viewport-fit=(top(nav).name == "covered" ? "{yes}" : "{no}")
+      text "Reading"
+"#
+        ))
+        .unwrap();
+        DYNAMIC
+            .admit_on(AdmissionHost::UIKit, &plan, |_, _| {})
+            .unwrap()
+            .missing
+    };
+    for fallback in ["auto", "contain"] {
+        let gaps = missing("cover", fallback);
+        assert!(gaps.is_empty(), "{gaps:?}");
+    }
+    for (yes, no) in [("unknown", "auto"), ("cover", "unknown")] {
+        assert_eq!(missing(yes, no).get("value.prop.viewportFit"), Some(&1));
     }
 }

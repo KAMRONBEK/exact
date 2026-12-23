@@ -16,24 +16,6 @@ impl Hooks {
         self.ordinary && self.text_reader_only() && self.all_read()
     }
 
-    pub(super) fn ordinary_paint(&self, values: bool, shown: &str) -> String {
-        let text_only = self.text_reader_only();
-        let bound = pick(self.unbound_text, "n.model!==undefined&&");
-        let write_value = self.write_value();
-        let range = self.range_paint();
-        if text_only && self.text_writer && !self.unbound_text {
-            write_value.to_owned()
-        } else if text_only && self.text_writer {
-            format!("if({bound}(write||n.value!==n.model)){{{write_value}}}")
-        } else if text_only {
-            format!("if({bound}(write||n.value!==n.model))n.value=n.model;")
-        } else if values {
-            format!("if({bound}(write||n.value!==(n._painted??n.model))){{{write_value}{range}{shown}}}")
-        } else {
-            String::new()
-        }
-    }
-
     pub(super) fn ordinary_adoption(&self) -> String {
         let (focused, queued, fields, guard) = if self.ordinary_inputs_only() {
             ("last=[n,p];", "[n,p]", "[n,p]", "")

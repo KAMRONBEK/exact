@@ -206,14 +206,15 @@ pub struct ThemeLink {
     /// A dynamic parser may prepare one table for the declarations in a pass.
     pub batch: Option<fn(&Plan, &mut dyn FnMut())>,
     pub colour: for<'p> fn(&'p Plan, &str) -> Option<&'p str>,
-    pub rows: fn(&Plan, &mut [Node<Value>]),
-    pub themed: fn(&Plan, Field, Value) -> Value,
+    /// Order the plan's rows by name for a session to search.
+    pub open: fn(&Plan) -> theme::SessionTheme,
+    pub themed: fn(&Plan, &[u32], Field, Value) -> Value,
     pub contextual: bool,
 }
 pub const THEME: ThemeLink = ThemeLink {
     batch: None,
     colour: theme::colour,
-    rows: theme::rows::<false>,
+    open: theme::SessionTheme::open::<false>,
     themed: theme::themed::<false>,
     contextual: false,
 };
@@ -282,7 +283,11 @@ pub type BodyLink = fn(&[u8]) -> Result<Vec<Step>, String>;
 pub type RunLink = fn(&[Step], &Plan, &mut dyn Scope) -> Result<Value, Trap>;
 pub type RegionShape = fn(
     &Plan,
-    Option<&(crate::AdmissionHost, StyleUnit)>,
+    Option<&(
+        crate::AdmissionHost,
+        StyleUnit,
+        exact_core::keyed::tree::StyleOf<Value>,
+    )>,
     Option<&'static crate::ColumnLink>,
 ) -> Result<(), &'static str>;
 
@@ -337,7 +342,7 @@ pub const REGIONS: regions::RegionLinks = regions::RegionLinks {
     hostless_lists: false,
     tree: &regions::RegionTree {
         attach: exact_core::keyed::tree::attach,
-        reconcile: |turn, parent, rows, old, live, siblings, publish| {
+        reconcile: |turn, parent, rows, old, live, siblings, publish, literals| {
             exact_core::keyed::tree::reconcile_siblings(
                 siblings,
                 turn,
@@ -348,6 +353,7 @@ pub const REGIONS: regions::RegionLinks = regions::RegionLinks {
                 Value::text,
                 held,
                 publish,
+                literals,
             )
         },
     },

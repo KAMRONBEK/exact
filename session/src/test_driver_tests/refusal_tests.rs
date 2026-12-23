@@ -4,6 +4,66 @@ const SAMPLE_MANIFEST: &str =
     r#"{"app":{"id":"com.example.sample","name":"Sample"},"host":{"ios":{}}}"#;
 
 #[test]
+fn seeded_app_compile_error_is_located_once_and_leaves_tests_unknown() {
+    let dir = Dir::fresh().unwrap();
+    let app = r#"component App:
+  view:
+    Clock()
+
+component Clock:
+  resource time = exactTime()
+  view:
+    text "Time" testId="clock"
+"#;
+    std::fs::write(dir.0.join("app.contract"), app).unwrap();
+    std::fs::write(
+        dir.0.join("app.test.contract"),
+        r#"test "first":
+  expect tree has "clock"
+test "second":
+  expect tree missing "clock"
+"#,
+    )
+    .unwrap();
+    let out = exact_test(&dir.0, "app.test.contract");
+    assert_eq!(
+        out.text, "2 tests, 0 failed, 2 unknown",
+        "{:?}",
+        out.findings
+    );
+    let [error] = out.findings.as_slice() else {
+        panic!("{:?}", out.findings);
+    };
+    assert_eq!(error.id, "session.refused");
+    assert!(error.message.contains("[type-child-resource]"));
+    let span = error.range.as_ref().unwrap();
+    assert_eq!(span.file, "app.contract");
+    assert_eq!((span.line, span.column), (6, 3));
+    assert_eq!(&app[span.start..span.end], "resource");
+    for (i, name) in ["first", "second"].iter().enumerate() {
+        let row = &out.result["tests"][i];
+        assert_eq!(row["name"], *name);
+        assert!(row["unknown"].as_str().unwrap().contains("compile"));
+        assert_eq!(row["failures"], serde_json::json!([]));
+        assert_eq!(row["inputs"], serde_json::json!([]));
+        assert!(row["checkpoint"].is_null());
+    }
+
+    let (root, clock) = app.split_once("\n\n").unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        format!("use Clock from \"./Clock.contract\"\n{root}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.0.join("Clock.contract"), clock).unwrap();
+    std::fs::create_dir(dir.0.join("src")).unwrap();
+    let imported = exact_test(&dir.0.join("src/.."), "app.test.contract");
+    let span = imported.findings[0].range.as_ref().unwrap();
+    assert_eq!(span.file, "Clock.contract");
+    assert_eq!(&clock[span.start..span.end], "resource");
+}
+
+#[test]
 fn seeded_hostless_tests_stop_at_the_first_command_that_needs_a_presenter() {
     let dir = Dir::fresh().unwrap();
     std::fs::write(

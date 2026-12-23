@@ -172,21 +172,59 @@ fn seeded_account_origin_and_hello_request_only_their_own_groups() {
     }
 }
 
-#[test]
-fn seeded_associated_domains_require_a_simulator_link_even_without_keychain() {
-    let app = TempDir::new().unwrap();
-    let host = HostPackManifest::default_for(SdkTarget::Simulator);
-    let request = ClassifyRequest {
-        app_dir: app.path(),
-        sdk: SdkTarget::Simulator,
+fn development_plan(
+    app: &Path,
+    sdk: SdkTarget,
+    manifest: serde_json::Value,
+) -> exact_apple_stamp::classify::PlanClassification {
+    write_hello_app(app, manifest);
+    classify(&ClassifyRequest {
+        app_dir: app,
+        sdk,
         overrides: Default::default(),
         host_target: Target::MacArm64,
         host_env: HostEnvironment::default(),
         development_host: Some(DevelopmentHost {
-            manifest: &host,
+            manifest: &HostPackManifest::default_for(sdk),
             part_pin: None,
         }),
-    };
+    })
+    .unwrap()
+}
+
+#[test]
+fn seeded_protocol_handler_selects_a_link_without_a_provider_or_clipboard() {
+    let app = TempDir::new().unwrap();
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        for (scheme, distribution_only, link) in [
+            ("diary", false, true),
+            ("diary", true, false),
+            ("https", false, false),
+        ] {
+            let plan = development_plan(
+                app.path(),
+                sdk,
+                serde_json::json!({
+                    "app": {"id": "org.example.diary", "name": "Diary"},
+                    "protocol_handlers": [{
+                        "protocol": scheme,
+                        "url": "/open?source=%s",
+                        "distribution_only": distribution_only
+                    }]
+                }),
+            );
+            assert_eq!(
+                (plan.stampable, plan.module_link),
+                (false, link),
+                "{plan:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn seeded_associated_domains_require_a_simulator_link_even_without_keychain() {
+    let app = TempDir::new().unwrap();
     let domain = "applinks:example.org";
     for (value, link) in [
         (serde_json::json!([domain]), true),
@@ -194,12 +232,12 @@ fn seeded_associated_domains_require_a_simulator_link_even_without_keychain() {
         (serde_json::json!(false), false),
         (serde_json::json!(true), false),
     ] {
-        write_hello_app(
+        let plan = development_plan(
             app.path(),
+            SdkTarget::Simulator,
             serde_json::json!({"app":{"id":"org.example.test","name":"Test"},
                 "host":{"ios":{"associatedDomains":value}}}),
         );
-        let plan = classify(&request).unwrap();
         assert_eq!(plan.entitlements.contains(domain), link);
         assert_eq!(
             (plan.stampable, plan.module_link),
@@ -248,6 +286,23 @@ fn replace_host(req: &StampRequest<'_>, m: &mut HostPackManifest, bytes: &[u8]) 
         serde_json::to_vec(m).unwrap(),
     )
     .unwrap();
+}
+
+#[test]
+fn seeded_device_vector_reader_gets_a_record_count_even_for_hello() {
+    with_template(SdkTarget::Device, |req, mut manifest| {
+        manifest.hosts[0].svg_vectors = true;
+        fs::write(
+            req.host_pack_dir.join(HOST_MANIFEST_REL_PATH),
+            serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+        let hello = stamp(req, |_| {}).unwrap();
+        assert_eq!(
+            fs::read(hello.bundle_path.join("vectors.bin")).unwrap(),
+            0u32.to_le_bytes()
+        );
+    });
 }
 
 #[test]

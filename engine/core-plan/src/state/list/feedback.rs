@@ -173,82 +173,46 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         image: SlotId,
         forward: bool,
     ) -> Option<Vec<&str>> {
-        use crate::vocab::{NodeType, PropId, StyleId};
-        use exact_plan::{BindingKind, Opcode};
+        use crate::sites::{node_bindings, BindingKey};
+        use crate::vocab::{NodeType, PropId};
+        use exact_plan::Opcode::{Field, LoadItem, Return};
         let list = self.list(id)?;
         let p = &self.plan;
         let node = p.nodes.get(self.core().declaration(image)? as usize)?;
-        let arm = node.arm?;
         if node.node_type != NodeType::Image as u8
-            || p.arm(arm).region.0 != list.site.region
+            || p.arm(node.arm?).region.0 != list.site.region
             || !list.mounts.live.contains_key(&image)
-            || !node.handlers.is_empty()
+            || !list
+                .nearby_images
+                .get_or_init(|| crate::lists::allows_nearby_images(p, list.site.region))
         {
             return None;
         }
-        for parent in core::iter::successors(Some(node), |n| n.parent.map(|i| p.node(i))) {
-            if parent.arm != Some(arm)
-                || parent.bindings.iter().any(|b| {
-                    let binding = p.binding(b);
-                    binding.kind == BindingKind::Style
-                        && binding.id == StyleId::Display as u16
-                        && !crate::direct(&p.code_at(binding.expr), Opcode::Str).is_some_and(
-                            |key| matches!(p.str(exact_plan::StrId(key)), "flex" | "block"),
-                        )
-                })
-            {
-                return None;
-            }
-        }
-        let mut field = None;
-        for binding in node
-            .bindings
-            .iter()
-            .map(|i| p.binding(i))
-            .filter(|b| b.kind == BindingKind::Prop)
+        let mut sources = node_bindings(p, &node).filter(|b| b.is_prop(PropId::ImageSource));
+        let [op, 0, 0, get, lo, hi, end] = *p.code_at(sources.next()?.expr) else {
+            return None;
+        };
+        if [op, get, end] != [LoadItem as u8, Field as u8, Return as u8] || sources.next().is_some()
         {
-            if binding.id == PropId::Loading as u16 {
-                return None;
-            }
-            if binding.id == PropId::ImageSource as u16 {
-                let [first, 0, 0, get, lo, hi, end] = *p.code_at(binding.expr) else {
-                    return None;
-                };
-                if first != Opcode::LoadItem as u8
-                    || get != Opcode::Field as u8
-                    || end != Opcode::Return as u8
-                    || field.is_some()
-                {
-                    return None;
-                }
-                field = Some(u16::from_le_bytes([lo, hi]) as usize);
-            }
+            return None;
         }
-        let field = field?;
+        let field = u16::from_le_bytes([lo, hi]) as usize;
         let mut rows = list.mounted_row_indices();
         let edge = if forward {
             rows.next_back()
         } else {
             rows.next()
+        }?;
+        let source = |n: isize| {
+            let i = edge.checked_add_signed(if forward { n } else { -n })?;
+            let Value::Record(record) = &list.get_row(i)?.item else {
+                return None;
+            };
+            let url = record.get(field)?.as_str()?;
+            (url.len() <= 4096 && (url.starts_with("https://") || url.starts_with("http://")))
+                .then_some(url)
         };
-        Some(
-            (1..=4)
-                .filter_map(|n| {
-                    let i = if forward {
-                        edge?.checked_add(n)?
-                    } else {
-                        edge?.checked_sub(n)?
-                    };
-                    let Value::Record(record) = &list.get_row(i)?.item else {
-                        return None;
-                    };
-                    let source = record.get(field)?.as_str()?;
-                    (source.len() <= 4096
-                        && (source.starts_with("https://") || source.starts_with("http://")))
-                    .then_some(source)
-                })
-                .collect(),
-        )
+        Some((1..=4).filter_map(source).collect())
     }
 
     pub fn list_rows(&self, id: SlotId) -> Option<crate::ListRows> {
@@ -569,6 +533,26 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
     }
 
+    /// Record host travel without refilling a measured window. The next
+    /// mutation or restore still anchors at the last displayed position.
+    #[cfg(any(test, not(exact_core_no_std)))]
+    pub fn move_quiet_window(&mut self, id: SlotId, offset: f64) -> bool {
+        let within = |(lo, hi)| (lo..hi).contains(&offset);
+        if self.handler(id, EventKind::Scrollend).is_some()
+            || !self.window_quiet_interval(id).is_some_and(within)
+        {
+            return false;
+        }
+        let (list, _) = self.window_mut(id).expect("quiet window");
+        if list.remeasure || list.options.follow_end {
+            return false;
+        }
+        list.quiet_origin.get_or_insert(list.offset);
+        list.offset = offset - list.index.borrow().leading();
+        list.observed_offset = offset;
+        true
+    }
+
     pub fn observed_window_position(&self, id: SlotId) -> Option<(f64, f64)> {
         let l = self.list(id)?;
         let maximum = physical_max(&l.index.borrow(), &self.core.scroll_port(id)?);
@@ -627,7 +611,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         // extra lead can delay the refill and enlarge the next batch.
         if list.retain_rows && !cfg!(exact_host_appkit) {
             let [above, below] = list.lead_mult.map(|n| n * height);
-            let start = list.offset.max(0.);
+            let start = list.quiet_origin.unwrap_or(list.offset).max(0.);
             let band = index.band((start - above).max(0.), start + height + below);
             first = first.max(band.start);
             last = last.min(band.end.checked_sub(1)?);
@@ -725,7 +709,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
         // Measure movement between row windows. The host can be farther
         // along than the last full window while resting in a trailing inset.
-        let step = offset - (old.offset + before.0);
+        let origin = next.quiet_origin.take().unwrap_or(old.offset);
+        let step = if !report && offset == old.offset + before.0 {
+            0.
+        } else {
+            offset - (origin + before.0)
+        };
         let is_teleport = old.port.is_some() && jumps_window(step, height);
         let same_landing = old.jump_buffer.is_some() && step == 0.;
         let free_edges = !handles_start && !handles_end && !next.options.follow_end;
@@ -905,7 +894,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             region.descriptions,
             &refused_style,
         );
-        let program = rows::Program::new(
+        let program = rows::Program::new::<SELECT>(
             state,
             region
                 .kept_links

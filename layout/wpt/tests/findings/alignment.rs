@@ -148,7 +148,7 @@ fn crossed_insets_distinguish_center_from_unsafe_center() {
              place-self:unsafe center" data-offset-x="22" data-offset-y="21"></div></div>"#;
     let check = "<script>checkLayout('.item')</script>";
     let table = r#"<div style="position:absolute;display:table;inset:0;margin:auto"></div>"#;
-    for (other, reason) in [("<hr>", "font"), (table, "positioned table")] {
+    for other in ["<hr>", table] {
         let page = format!("{item} {item}{other}");
         admit(&page, check);
         let safe = page
@@ -156,8 +156,18 @@ fn crossed_insets_distinguish_center_from_unsafe_center() {
             .replace("22", "28")
             .replace("21", "28");
         admit(&safe, check);
-        for alignment in ["center", "stretch", "start"] {
-            refuse(&page.replace("unsafe center", alignment), check, reason);
+        // Without a keyword, a box that overflows moves back towards its container.
+        for (alignment, x, y) in [
+            ("center", "16", "18"),
+            ("stretch", "16", "18"),
+            ("start", "16", "18"),
+            ("end", "16", "14"),
+        ] {
+            let default = page
+                .replace("unsafe center", alignment)
+                .replace("22", x)
+                .replace("21", y);
+            admit(&default, check);
         }
     }
 }

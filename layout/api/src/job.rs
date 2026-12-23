@@ -1,5 +1,5 @@
 //! A session runs one stack of solver frames between mutation turns.
-use crate::incremental::finished;
+use crate::incremental::{finished, Held};
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
@@ -14,6 +14,7 @@ use alloc::{
     rc::Rc,
 };
 pub(crate) use ask::Asking;
+pub(crate) use cold::Shared;
 pub use cold::{ColdContext, ColdObs};
 use core::cell::RefCell;
 pub(crate) use shaping::ShapeStore;
@@ -105,6 +106,8 @@ pub struct LayoutWork {
     pub grid_ratio_items: u32,
     pub grid_limit_tracks: u32,
     pub flex_items: u32,
+    /// Items read for a container's content width.
+    pub content_width_items: u32,
     pub flex_baseline_items: u32,
     pub child_questions: u32,
     pub cyclic_leaf_maxima: u32,
@@ -297,12 +300,21 @@ pub(crate) enum CacheInput {
     Box(CacheKind, SpaceId, Epoch),
     Intrinsic(IntrinsicInput),
 }
+impl CacheInput {
+    pub(crate) fn release(self, arena: &FragmentArena) {
+        if let Self::Box(_, space, _) = self {
+            arena.release_space(space);
+        }
+    }
+}
 pub(crate) struct ActiveFrame {
     pub(crate) poolable: bool,
     pub(crate) solver_id: Solver,
     pub(crate) node: NodeKey,
-    pub(crate) caller: Option<(NodeKey, Solver, Epoch, u64)>,
+    pub(crate) caller: Option<Caller>,
     pub(crate) run_serial: u64,
+    /// The serial it shares with an earlier run (`Caller::joined`).
+    pub(crate) joins: Option<u64>,
     pub(crate) input: CacheInput,
     pub(crate) solver: Box<dyn SolverFrame>,
     pub(crate) shaping: Vec<ShapeResult>,
@@ -348,10 +360,14 @@ pub(crate) struct Work {
     /// Nodes whose cold-inline path declined dynamically during this layout run.
     pub(crate) cold_declined: NodeMarks,
     pub(crate) intrinsic_memos: crate::pages::Pages<(bool, MinMaxSizes)>,
+    /// The turn and the environment `intrinsic_memos` were read in.
+    pub(crate) memos_of: (Epoch, EnvRevision),
     pub(crate) cold_obs: cold::ColdObsSink,
     /// What the box of the frame on top saved, while it is read: that frame waits. Only
     /// a solver that resumes knows its type.
     pub(crate) resuming: core::cell::Cell<Option<Box<dyn core::any::Any>>>,
+    /// The serial the root's runs share.
+    pub(crate) joins: Option<u64>,
     /// A question asked inside a cold run is being answered: an empty stack is not the root's.
     pub(crate) nested: bool,
     /// The levels a cold run may descend, less those of the cold runs it is asked inside.
@@ -386,6 +402,19 @@ impl Drop for Work {
     }
 }
 impl Work {
+    /// Starts a run whose content widths hold for `of`, with those of the last run if `kept`.
+    pub(crate) fn keep_memos(
+        &mut self,
+        arena: &FragmentArena,
+        kept: bool,
+        of: (Epoch, EnvRevision),
+    ) {
+        if !kept {
+            core::mem::take(&mut self.intrinsic_memos).retire(arena);
+        }
+        self.memos_of = of;
+    }
+
     #[inline]
     pub(crate) fn pool_slot(solver: Solver) -> Option<usize> {
         match solver {
@@ -437,9 +466,7 @@ impl Work {
             return false;
         }
         if let Some(frame) = self.stack.pop() {
-            if let CacheInput::Box(_, space, _) = frame.input {
-                arena.release_space(space)
-            }
+            frame.input.release(arena);
             return false;
         }
         if self.diff.take().is_some() {
@@ -489,9 +516,14 @@ pub(crate) struct JobState {
     pub(crate) leaf_memos: crate::pages::Pages<LeafMemo>,
     pub(crate) accepted_roots: Pages<(SpaceId, Solver, FragmentId)>,
     pub(crate) patched_live: crate::receipt::PatchedLive,
+    /// What [`LayoutJob::accepted_fragment`] found, which each operation that can change the
+    /// accepted layout or free a fragment of it empties.
+    pub(crate) placed: RefCell<HashMap<NodeKey, Option<FragmentId>>>,
     /// For each node above a patched boundary, how many lie below it.
     pub(crate) patched_above: Pages<u32>,
     pub(crate) any_patched_descendant: bool,
+    /// Whether a record may hold what a measuring frame asked.
+    pub(crate) any_standing: bool,
     pub(crate) txn: crate::incremental::TxnState,
     pub(crate) bookmarks: crate::incremental::Bookmarks,
     pub(crate) pass_serial: u64,
@@ -575,6 +607,7 @@ impl<T: LayoutTree> LayoutJob<T> {
             .checked_add(1)
             .expect("job counter exhausted");
         let mut work = self.state.work();
+        work.keep_memos(&self.state.arena, false, Default::default());
         let root = Question {
             solver,
             node,
@@ -589,31 +622,23 @@ impl<T: LayoutTree> LayoutJob<T> {
         self.state.current = Some(work);
         Ok(())
     }
-    /// The epoch `node` is asked at. A boundary that held below `node` left every
-    /// answer cached for it, at any space, holding what the boundary replaced: the first
-    /// question after that retires them all by advancing the node's own epoch.
+    /// Before `node` is laid out again: advances its own epoch, so that what it asks its
+    /// children is recorded afresh and joins no earlier run.
     #[inline(never)]
-    fn retire_patched(&mut self, node: NodeKey) {
-        let patched = self.state.caches.observation(&node);
-        if patched.is_some_and(|o| o.has_patched_descendant) {
-            self.state.save_observed_for_txn(node);
-            self.state
-                .caches
-                .observation_mut(&node)
-                .unwrap()
-                .has_patched_descendant = false;
-            let old_epoch = self.tree.epoch(node);
-            let edits = self.tree.mutations().expect("patched trees accept writes");
-            if old_epoch != edits.turn() {
-                if self.state.txn.active {
-                    let undo = crate::incremental::TxnUndo::Epoch {
-                        key: node,
-                        old_epoch,
-                    };
-                    self.state.txn.undo.push(undo);
-                }
-                edits.touch_local(node);
+    fn retire(&mut self, node: NodeKey) {
+        self.state.save_observed_for_txn(node);
+        self.state.caches.observation_mut(&node).unwrap().held = Held::Nothing;
+        let old_epoch = self.tree.epoch(node);
+        let edits = self.tree.mutations().expect("patched trees accept writes");
+        if old_epoch != edits.turn() {
+            if self.state.txn.active {
+                let undo = crate::incremental::TxnUndo::Epoch {
+                    key: node,
+                    old_epoch,
+                };
+                self.state.txn.undo.push(undo);
             }
+            edits.touch_local(node);
         }
     }
 
@@ -623,8 +648,8 @@ impl<T: LayoutTree> LayoutJob<T> {
         q: Question,
         budget: Option<&mut Budget>,
     ) -> Result<(), LayoutRefusal> {
-        if self.state.any_patched_descendant && self.tree.contains(q.node) {
-            self.retire_patched(q.node);
+        if !self.state.renew(&self.tree, q.node) {
+            self.retire(q.node);
         }
         self.asking().ask(work, q, budget)
     }
@@ -639,6 +664,7 @@ impl<T: LayoutTree> LayoutJob<T> {
     }
     /// Public for tests and the corpus: no product lays out outside a turn.
     pub fn cancel(&mut self) {
+        self.state.deferred.collecting = None;
         if let Some(work) = self.state.abandoned() {
             self.state.retire(work);
             self.state.cancellations = self.state.cancellations.saturating_add(1)
@@ -1009,6 +1035,7 @@ impl JobState {
         work.release = None;
         work.answer_proof = None;
         work.root_cold = None;
+        work.joins = None;
         work.preserve_layout_root = false;
         work.record_observations = false;
         work.warm_same_space = false;
@@ -1029,7 +1056,6 @@ impl JobState {
         }
         work.cold_declined.reclaim(&self.arena);
         work.cold_obs.recycle();
-        core::mem::take(&mut work.intrinsic_memos).retire(&self.arena);
         work.next_run = 0;
         work.requested = 0;
         work.received = 0;

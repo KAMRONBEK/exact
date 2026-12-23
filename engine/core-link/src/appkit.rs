@@ -9,7 +9,7 @@ fn admitted_keyframes(plan: &Plan, binding: &BindingsRow) -> bool {
         Declaration::EmptyAnim(_) => true,
         Declaration::KeyframeAnims(list) => (list.entries().iter())
             .flat_map(|entry| entry.stops.iter())
-            .all(|s| s.scale.is_none() && s.background.is_none()),
+            .all(|s| s.background.is_none()),
         _ => false,
     };
     let parse = crate::parse_style;
@@ -98,8 +98,8 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
             .map(AdmissionSite::Binding)
             .collect(),
         "host.macos.keyframe-animations",
-        "macOS native host supports only opacity, translate and planar rotate tracks in CSS keyframe animations (`Table::KeyframeAnim`)",
-        "use opacity, translate or rotate keyframes with fixed timing choices or target iOS",
+        "macOS native host supports only opacity, scale, translate and planar rotate tracks in CSS keyframe animations (`Table::KeyframeAnim`)",
+        "use opacity, scale, translate or rotate keyframes with fixed timing choices or target iOS",
     );
     (out, presses || animations)
 }

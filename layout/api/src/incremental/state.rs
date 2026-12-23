@@ -36,6 +36,7 @@ impl LayoutJob {
             leaf_memos: _, // Non-owning epoch-keyed host-leaf memo hints.
             accepted_roots,
             patched_live,
+            placed: _, // Read again from the accepted layout.
             patched_above,
             txn,
             bookmarks: _, // Non-owning solver cache hints, stamped by the accepted fragment.
@@ -54,8 +55,9 @@ impl LayoutJob {
             shaper: _, // Session-local host shaper; holds no transactional tree state.
             inline_cache: _, // Non-owning epoch/version-keyed plain-text PreparedCore LRU cache.
             caches_peak: _, // Non-owning high-water mark for post-burst cache eviction.
-            deferred: _, // Marks on caches and roots; holds no fragment.
-            any_patched_descendant: _, // Conservative hint: false implies no observed node has has_patched_descendant.
+            deferred,
+            any_standing: _,           // As conservative: only ever set.
+            any_patched_descendant: _, // Conservative hint: false implies no box has `Held::Below`.
         } = state;
         let mut out = format!("session {session} generation {generation}\n");
         tree.state_text(&mut out);
@@ -71,15 +73,15 @@ impl LayoutJob {
         for (key, o) in &observed {
             let _ = writeln!(
                 out,
-                "observed {key:?} parent {:?} at {:?} run {} serial {} ineligible {} patched below {} standing {} lost {} accepted {:?}",
+                "observed {key:?} parent {:?} at {:?} run {} serial {} missed {:?} held {:?} standing {} mixed {} accepted {:?}",
                 o.parent(),
                 o.parent_epoch,
                 o.parent_run,
                 o.run_serial,
-                o.ineligible,
-                o.has_patched_descendant,
+                o.missed,
+                o.held,
                 o.standing,
-                o.lost,
+                o.mixed,
                 o.accepted(),
             );
             if let Some(id) = o.accepted() {
@@ -103,6 +105,21 @@ impl LayoutJob {
         let mut above: Vec<_> = patched_above.nodes().collect();
         above.sort_by_key(|(key, _)| *key);
         let _ = writeln!(out, "held below {above:?}\naccepted {accepted:?}");
+        let waiting =
+            || (deferred.waiting.iter()).flat_map(|r| r.records.iter().map(move |o| (r, o)));
+        for (resize, o) in waiting() {
+            let _ = writeln!(
+                out,
+                "waits {:?} in turn {}: {:?} of run {} asked {:?} {:?} for {:?}",
+                resize.root,
+                resize.of_turn,
+                o.parent,
+                o.parent_run,
+                o.child,
+                o.child_run,
+                o.fragment,
+            );
+        }
         txn_text(txn, &mut out);
         let tables = shaping.as_ref().map(|store| store.tables());
         let _ = writeln!(
@@ -141,6 +158,7 @@ impl LayoutJob {
         for id in owners
             .chain(asked)
             .chain(tables)
+            .chain(waiting().map(|(_, o)| o.fragment))
             .chain(*accepted)
             .chain(held)
         {
@@ -193,6 +211,7 @@ fn txn_text(txn: &TxnState, out: &mut String) {
         scratch_heap,
         scratch_queued,
         pending_obs: _,
+        run_before: _,
     } = txn;
     let _ = writeln!(
         out,

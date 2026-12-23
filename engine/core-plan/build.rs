@@ -18,6 +18,7 @@ macro_rules! admission {
         constructs { $(($key:literal, $lower:expr),)* }
         unread { $($unread:ident,)* }
         plain_text_none { $($none:ident $(=> uikit($uikit_node:ident))?,)* }
+        property_guards { $(($property:ident, $read:ident),)* }
         guards { $(($guarded:ident, $call:ident),)* }
         lists { $(($list:literal, $list_rule:expr),)* }
         mutation_work { $($mutation:literal,)* }
@@ -132,6 +133,9 @@ macro_rules! admission {
             out.push_str("pub(crate) fn uikit_none(node: u8, style: u16) -> bool { match style {\n");
             $($(writeln!(out, "{} => node == {},", StyleId::$none as u16, NodeType::$uikit_node as u8).unwrap();)?)*
             out.push_str("_ => false, } }\n");
+            out.push_str("pub(crate) const PROPERTY_GUARDS: &[(u16, u64)] = &[\n");
+            $(writeln!(out, "({}, exact_plan::Stdlib::{} as u64),", PropId::$property as u16, stringify!($read)).unwrap();)*
+            out.push_str("];\n");
             out.push_str("pub(crate) const GUARD_CALLS: &[(u16, exact_plan::Stdlib)] = &[\n");
             $(writeln!(out, "({}, exact_plan::Stdlib::{}),", StyleId::$guarded as u16, stringify!($call)).unwrap();)*
             out.push_str("];\n");
@@ -155,6 +159,7 @@ fn binding_index(out: &mut String, keys: &[String], kind: &str, rows: &[(u16, &s
 }
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(exact_positions)");
     println!("cargo:rustc-check-cfg=cfg(exact_invokers)");
     if env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
         || env::var_os("CARGO_CFG_EXACT_CORE_DYNAMIC").is_some()

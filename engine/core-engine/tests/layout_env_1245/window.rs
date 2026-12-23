@@ -685,7 +685,7 @@ component App
     }
 }
 
-const CHAIN: &str = r#"
+pub(super) const CHAIN: &str = r#"
 type Insets = { top: number, right: number, bottom: number, left: number }
 type Rect = { x: number, y: number, width: number, height: number }
 type ChainEntry = { number: number?, relation: string?, kinds: string[], frame: Rect?, insets: Insets? }

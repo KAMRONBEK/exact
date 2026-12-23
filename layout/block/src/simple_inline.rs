@@ -63,7 +63,7 @@ fn simple_child_ok(
             if !info.children.is_empty() {
                 return depth < MAX_BLOCK_INLINE_DEPTH
                     && !info.has_leaf
-                    && plain_align(cs.grid_container.justify_items)
+                    && unaligned(cs.grid_container.justify_items)
                     && !content_alignment::Alignment::new(cs).is_active();
             }
             return !info.has_leaf
@@ -149,7 +149,9 @@ fn try_answer_cold_block_inner(
         || s.block.is_some()
         || s.uses_intrinsic_keyword(0)
         || !zero_gutter_overflow(s)
-        || !plain_align(s.grid_container.justify_items)
+        // A patched port can resume its own rows even when the parent kept an older placement.
+        || (s.is_scroll_container() && cold.has_patched(node))
+        || !unaligned(s.grid_container.justify_items)
         || content_alignment::Alignment::new(s).is_active()
         || info.has_text
         || info.has_leaf
@@ -299,7 +301,8 @@ fn try_answer_cold_block_inner(
     let separate = tree.parent(node).is_none() || sp.new_formatting_context || super::separate(s);
     let rec_obs = cold.recording_obs();
     let (my_serial, keeps_run) = cold.start_run(ctx, (node, &info), sp, total_kids);
-    let mut can_bookmark = abs_kids == 0
+    // A bookmark names children by their index in the box, hidden ones included.
+    let mut can_bookmark = visible_kids == kids.len()
         && rec_obs
         && !shrink_to_fit
         && super::resume::container(&metrics, s, sp, separate);
@@ -350,7 +353,7 @@ fn try_answer_cold_block_inner(
             child_space.stretch_fit[1] = metrics.flow_block_fit(inner_h, m.top, m.bottom);
         }
         let slot = prev.map(|pf| (pf, child_idx));
-        let reused = cold.reuse_child(ctx.arena, slot, (ch, &cinfo), &child_space);
+        let reused = cold.reuse_child(ctx, slot, (ch, &cinfo), &child_space);
         let (child_id, child_run, child) = if let Some((id, _)) = reused {
             (id, 0, ctx.arena.read_child(id, cs)?)
         } else {
@@ -427,11 +430,13 @@ fn try_answer_cold_block_inner(
         };
         place_child(ctx.arena, &mut placed, patching_list, child_idx, item);
         if let (Some(sc), Some(port)) = (&mut scroll_content, scroll_port) {
-            sc.include_in_flow(child.overflow, offset, port, [false, false]);
+            sc.include_reachable(child.overflow, offset, port, [false, false]);
             let mut flow_m = m;
             if child.self_collapsing {
                 flow_m.top = Z;
                 flow_m.bottom = Z;
+            } else {
+                flow_m.bottom = sum(margin(child.end_margin_strut, m.bottom));
             }
             sc.include_flow(
                 flow_offset,
@@ -444,13 +449,20 @@ fn try_answer_cold_block_inner(
             extend_overflow(&mut overflow, child.overflow, offset);
         }
         if baselines.first.is_none() {
-            baselines.first = child.baselines.first.map(|n| offset.y + n);
+            baselines.first = child.baselines.first.map(|n| flow_offset.y + n);
         }
         if let Some(n) = super::alignment_baseline(cs.display, child.baselines) {
-            baselines.last = Some(offset.y + n);
+            baselines.last = Some(flow_offset.y + n);
         }
         if child.self_collapsing {
             pending = margin(join(strut, child.end_margin_strut), m.bottom);
+            if let Some(sc) = &mut scroll_content {
+                sc.include_block_flow_end(
+                    cursor
+                        .add_unit(sum(pending))
+                        .add_unit(metrics.padding.bottom),
+                );
+            }
             if child_adjoins {
                 leading = pending;
                 resolved_leading = sum(leading);
@@ -469,12 +481,6 @@ fn try_answer_cold_block_inner(
     let mut end_cursor = cursor;
     if (separate || metrics.measures_end_margin()) && !adjoins {
         end_cursor = end_cursor.add_unit(sum(pending));
-        if let Some(sc) = scroll_content
-            .as_mut()
-            .filter(|_| pending != MarginStrut::default())
-        {
-            sc.include_block_flow_end(end_cursor.add_unit(metrics.padding.bottom));
-        }
     }
     let height = metrics.used(1, end_cursor.sub_unit(metrics.start.y).saturate_to_unit());
     let size = LayoutSize {
@@ -501,10 +507,7 @@ fn try_answer_cold_block_inner(
     let collapsing = !separate && !has_content && metrics.empty();
     let end_strut = if collapsing {
         join(leading, pending)
-    } else if !separate
-        && metrics.can_collapse_end()
-        && (metrics.min[1] == metrics.edges[1] || cursor.saturate_to_unit() >= metrics.min[1])
-    {
+    } else if !separate && metrics.can_collapse_end() && metrics.ends_at(height, cursor) {
         pending
     } else {
         MarginStrut::default()
@@ -587,6 +590,8 @@ fn in_flow_space(
     if cinfo.children.is_empty()
         && cinfo.has_leaf
         && cs.leaf_sizing == LeafSizing::BlockText
+        && cs.aspect_ratio.is_none()
+        && !cs.size[0].is_intrinsic_keyword()
         && matches!(resolve_length(cs.size[0], Some(inner_w), calc), Ok(None))
     {
         space.fixed[0] = Some((avail_w, Definite(true)));

@@ -4,13 +4,15 @@ use super::{exercise_window, workspace_root};
 #[ignore = "builds a macOS app and checks the live AppKit menu bar offscreen"]
 fn menu_commands_follow_the_key_window() {
     let ws = workspace_root();
+    let out = ws.join("target/macos-menu-window");
     let _home = exercise_window(
         &ws.join("host/macos/tests/menus"),
-        &ws.join("target/macos-menu-window"),
-        "Commands",
+        &out,
+        "MenuCommands",
         include_str!("MenuWindow.swift"),
         false,
     );
+    assert!(links_hide_others(&out, "MenuCommands"));
 }
 
 #[test]
@@ -48,6 +50,12 @@ fn accessory_status_window_on_main() {
     accessory_window(false);
 }
 
+fn links_hide_others(out: &std::path::Path, name: &str) -> bool {
+    let shipped = std::fs::read(out.join(format!("{name}.app/Contents/MacOS/{name}"))).unwrap();
+    let name = b"hideOtherApplications:";
+    shipped.windows(name.len()).any(|bytes| bytes == name)
+}
+
 fn accessory_window(worker: bool) {
     let app = tempfile::tempdir().unwrap();
     let name = if worker { "Agenda" } else { "Notes" };
@@ -71,12 +79,17 @@ fn accessory_window(worker: bool) {
         .to_string(),
     )
     .unwrap();
+    let out = workspace_root().join(format!("target/macos-accessory-{worker}"));
     exercise_window(
         app.path(),
-        &workspace_root().join(format!("target/macos-accessory-{worker}")),
+        &out,
         name,
         &include_str!("AccessoryWindow.swift").replace("expectsWorker", &worker.to_string()),
         false,
+    );
+    assert!(
+        !links_hide_others(&out, name),
+        "an accessory carries the menu bar"
     );
 }
 
@@ -179,6 +192,43 @@ fn dock_callback_follows_the_placement_token() {
             placement == "status",
             "{placement}"
         );
+    }
+}
+
+#[test]
+fn only_a_reusable_host_reads_the_accessory_setting_at_launch() {
+    use exact_macos::{
+        build::{emit_links, select_for_plan},
+        MacosAppConfig,
+    };
+    let plan = contract::compile("component App:\n  view:\n    text \"Panel\"\n").unwrap();
+    for (accessory, release, value) in [
+        (false, true, "false"),
+        (true, true, "true"),
+        (true, false, "Bundle.main.object("),
+    ] {
+        let mut config = MacosAppConfig::defaults_for("Panel");
+        config.accessory = accessory;
+        let (_, links) = emit_links(&select_for_plan(&plan, &config, release));
+        assert!(links.contains(&format!("let macAccessory = {value}")));
+    }
+}
+
+#[test]
+fn only_an_app_with_text_to_select_links_the_services_menu() {
+    use exact_macos::{
+        build::{emit_links, select_for_plan},
+        MacosAppConfig,
+    };
+    for (view, services) in [
+        ("text \"Panel\"", false),
+        ("text \"Panel\" user-select=\"text\"", true),
+        ("input value=\"\" aria-label=\"Search\"", true),
+    ] {
+        let plan = contract::compile(&format!("component App:\n  view:\n    {view}\n")).unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Panel"), true);
+        let (_, links) = emit_links(&selected);
+        assert_eq!(links.contains("NSApp.servicesMenu"), services, "{view}");
     }
 }
 

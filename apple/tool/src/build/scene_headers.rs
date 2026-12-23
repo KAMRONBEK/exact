@@ -12,7 +12,7 @@ impl super::core_product::Selected {
     ) -> (&'static str, &'static str) {
         use exact_scene::OptionalHeaders::{Native, Standalone};
         let tier2 = self.is_tier2();
-        let hatches = self.packages.has_hatches();
+        let hatches = self.config.hatches;
         let audio = self.config.audio;
         let keys = self.config.shortcut_rows;
         let hints = self.config.button_hints;

@@ -1251,12 +1251,13 @@ fn build_window_fixture(
         || selected.multi_window
         || selected.router
         || selected.workspace;
+    let calls = config.store || app.join("app.ts").is_file();
     for (enabled, file) in [
         (
             selected.workspace || selected.field || selected.field_keys || menus || chrome,
             "WorkspaceRules",
         ),
-        (config.store || app.join("app.ts").is_file(), "Calls"),
+        (calls, "Calls"),
         (selected.scroll, "Scroll"),
         (selected.scroll, "ScrollReports"),
         (selected.scroll, "RowRecycle"),
@@ -1287,6 +1288,9 @@ fn build_window_fixture(
     }
     if selected.box_shadow && selected.native_hints {
         compile.args([host.join("BoxShadow.swift"), work.join("ShadowWire.swift")]);
+    }
+    if calls {
+        compile.arg(ws.join("apple/native-views/AppWorker.swift"));
     }
     if selected.tier2 {
         compile.arg(ws.join("apple/selection/GlyphLayout.swift"));
@@ -1320,7 +1324,7 @@ fn build_window_fixture(
         compile.arg(ws.join("modules/packages/webview/swift/ExactWebView.swift"));
         compile.args(["-framework", "WebKit"]);
     }
-    if selected.vectors {
+    if selected.vectors || selected.template_icons {
         compile.arg(ws.join("apple/vectors/swift/VectorRecord.swift"));
     }
     let core = if selected.tier2 {

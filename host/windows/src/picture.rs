@@ -2,11 +2,40 @@ use display::Picture;
 use exact_plan::Value;
 use std::sync::{Arc, Mutex};
 
+#[cfg(all(windows, feature = "local-photos"))]
+mod wic;
+
 #[derive(Default)]
 struct Pending {
     preview: Option<(String, Picture)>,
     owner: Option<u64>,
     thumbnails: Vec<(String, Picture)>,
+}
+
+/// Bound the longer side, keeping the aspect ratio.
+fn scaled(size: (u32, u32), limit: u16) -> (u32, u32) {
+    let (limit, edge) = (u32::from(limit), size.0.max(size.1));
+    if edge <= limit {
+        return size;
+    }
+    let fit = |n: u32| ((n * limit + edge / 2) / edge).max(1);
+    (fit(size.0), fit(size.1))
+}
+
+pub(crate) fn fit(raster: exact_linux_api::Raster, limit: u16) -> Result<Picture, String> {
+    let size = (raster.width, raster.height);
+    let image = image::RgbaImage::from_raw(size.0, size.1, raster.rgba).ok_or("Invalid raster")?;
+    let (w, h) = scaled(size, limit);
+    let image = if (w, h) == size {
+        image
+    } else {
+        image::imageops::thumbnail(&image, w, h)
+    };
+    Ok(Picture {
+        width: image.width(),
+        height: image.height(),
+        pixels: image.pixels().map(|p| u32::from_be_bytes(p.0)).collect(),
+    })
 }
 
 /// A window's serial worker publishes one preview and a separate group of
@@ -15,15 +44,16 @@ struct Pending {
 pub struct PicturePreview {
     pending: Arc<Mutex<Pending>>,
     #[cfg(feature = "local-photos")]
-    reduce_jpeg: bool,
+    granted_file: bool,
 }
 
 impl PicturePreview {
-    /// Allow reduced decoding of large sequential JPEGs from local file grants.
+    /// Allow reduced decoding of large sequential JPEGs and the installed HEIF
+    /// codecs for pictures read through a file grant.
     #[cfg(feature = "local-photos")]
     pub fn local_files() -> Self {
         Self {
-            reduce_jpeg: true,
+            granted_file: true,
             ..Self::default()
         }
     }
@@ -48,10 +78,10 @@ impl PicturePreview {
             .decode(encoded)
             .map_err(|_| "Invalid base64 image")?;
         #[cfg(feature = "local-photos")]
-        if self.reduce_jpeg {
+        if self.granted_file {
             return Self {
                 pending: self.pending.clone(),
-                reduce_jpeg: false,
+                granted_file: false,
             }
             .record(&bytes);
         }
@@ -80,28 +110,16 @@ impl PicturePreview {
                 let (width, height) = (r.width, r.height);
                 (r, width, height)
             }
+            #[cfg(all(windows, feature = "local-photos"))]
+            Err(_) if self.granted_file && wic::heif(bytes) => wic::decode(bytes, limit)
+                .map_err(|e| format!("Windows cannot decode this image: {e}"))?,
             #[cfg(feature = "local-photos")]
-            Err(error) if self.reduce_jpeg => {
+            Err(error) if self.granted_file => {
                 exact_linux_api::Raster::reduced_jpeg(bytes, limit).ok_or(error)?
             }
             Err(error) => return Err(error),
         };
-        let limit = u32::from(limit);
-        let (w, h) = (raster.width, raster.height);
-        let image = image::RgbaImage::from_raw(w, h, raster.rgba).ok_or("Invalid raster")?;
-        let edge = w.max(h);
-        let image = if edge > limit {
-            let fit = |n: u32| ((n * limit + edge / 2) / edge).max(1);
-            image::imageops::thumbnail(&image, fit(w), fit(h))
-        } else {
-            image
-        };
-        let picture = Picture {
-            width: image.width(),
-            height: image.height(),
-            pixels: image.pixels().map(|p| u32::from_be_bytes(p.0)).collect(),
-        };
-        Ok((picture, width, height))
+        Ok((fit(raster, limit)?, width, height))
     }
 
     /// Replace the window's pending thumbnails before queueing a call.

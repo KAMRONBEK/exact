@@ -304,6 +304,8 @@ pub struct Host<
     search: Search,
     /// The app's pictures, and the one it last gave for each image source.
     pictures: Option<Pictures>,
+    #[cfg(feature = "web-reads")]
+    stills: bool,
     pub(crate) sampling: crate::frame::Sampling,
     given: HashMap<String, Picture>,
     /// The system's keyboard, where the system has one.
@@ -330,7 +332,7 @@ pub struct Host<
 }
 
 #[cfg(feature = "loopback")]
-impl<C: Calls> Host<C> {
+impl<C: Calls, H: Http> Host<C, H> {
     pub fn loopback_with(&mut self, plan: &Arc<Plan>) -> Result<(), String> {
         self.loopback = Some(Box::new(crate::Loopback::open(plan)?));
         Ok(())
@@ -410,22 +412,10 @@ where
         links: Links,
         platform: Box<dyn exact_scene::text::StyledPlatform>,
     ) -> Result<Self, String> {
-        let mut host = Self::open_measured(plan, url, calls, http, size, links, platform)?;
+        let mut host =
+            Self::start_measured(plan, (1, url, |_| {}), calls, http, size, links, platform)?;
         host.settle()?;
         Ok(host)
-    }
-
-    /// A world supplies its first public record before taking the initial revision.
-    pub(crate) fn open_measured(
-        plan: Plan,
-        url: &str,
-        calls: C,
-        http: H,
-        size: (u32, u32),
-        links: Links,
-        platform: Box<dyn exact_scene::text::StyledPlatform>,
-    ) -> Result<Self, String> {
-        Self::start_measured(plan, (1, url, |_| {}), calls, http, size, links, platform)
     }
 
     pub fn snapshot(&self) -> &Snapshot {
@@ -1044,7 +1034,7 @@ where
         let read_only = |m: &TerminalNodeMeta| m.preferences.as_ref().is_some_and(|p| p.read_only);
         if !self.enabled(field)
             || self.inert(field)
-            || self.companion.nodes.get(&field).is_some_and(read_only)
+            || self.companion.node(field).is_some_and(read_only)
         {
             return;
         }
@@ -1100,6 +1090,8 @@ where
         self.given
             .retain(|source, _| held.binary_search(&source.as_str()).is_ok());
         self.stale |= self.given.len() != before;
+        #[cfg(feature = "web-reads")]
+        held.retain(|&source| !self.stills || !self.given.contains_key(source));
         for source in held {
             if let Some(picture) = pictures(source) {
                 self.given.insert(source.to_string(), picture);
@@ -1364,16 +1356,29 @@ where
         self.scroll.get(&scroller).copied().unwrap_or(0.0)
     }
 
-    fn scroll_to(&mut self, scroller: u32, wanted: f32, most: f32) {
+    /// Returns whether a scroll report will run on the next turn.
+    fn scroll_to(&mut self, scroller: u32, wanted: f32, most: f32) -> bool {
         #[cfg(feature = "list-seek")]
         self.aimed
             .retain(|aim| !matches!(aim, Aim::Row(_, Some(check)) if check.list.0 == scroller));
         let next = wanted.clamp(0.0, most);
-        if next == self.offset(scroller) {
-            return;
+        let before = self.offset(scroller);
+        if next == before {
+            return false;
         }
         self.scroll.insert(scroller, next);
-        self.stale = true;
+        // Static rows and their input targets share one rounded translation.
+        let same = !self.stale && !self.awaiting_display && before.round() == next.round();
+        match &mut self.presented {
+            Some(p) if same && p.has_only_readonly_rows() => p.scrollers[0].offset = next,
+            _ => self.stale = true,
+        }
+        if !self.posted
+            && self.unshown.is_none()
+            && self.engine.move_quiet_window(scroller, f64::from(next))
+        {
+            return false;
+        }
         self.posted = true;
         self.engine.post(Event::Scroll {
             node: scroller,
@@ -1382,7 +1387,7 @@ where
                 offset: f64::from(next),
                 maximum: f64::from(most),
             }),
-        });
+        }) == Verdict::Queued
     }
 
     fn scroll_step(&self, node: u32, by: impl FnOnce(f32) -> f32) -> Option<(f32, f32)> {

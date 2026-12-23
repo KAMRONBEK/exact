@@ -113,6 +113,7 @@ Lowering and sequencing rules:
    - Verbs remain the closed roster (`open`, `push`, `replace`, `back`, `select`, `go`, `reset`), keeping `LLP 1172.013` E1's Lean semantics minimal.
 3. **Plan IR extension (`plan/tables/format.json`):**
    - Extend `routes` rows with `presentation` (`Push | Sheet | FullScreen | ModalOnCompact`), static `detents`, and optional trailing `redirects`, `route_guards`, and `route_params` tables (omitted when empty; zero bytes for unrouted apps, P9).
+   - A sheet can declare `detents="360,large" android.detents="50%,large"`. Both fields take checked string literals. The platform value requires the plain fallback. An explicit Android build or check selects the override if present. Every other target and a target-neutral compilation use the fallback. Only the selected value enters `routes.detents`. A shared `undimmed` stop must occur exactly once in each list so either plan can resolve it. Test both paths with `cargo test --locked -p contract --test all behavior::route_detents`.
 4. **Migration posture:**
    - The tree contains 180 tracked `.contract` files using manual `routes nav` + `navigationKey`. Declarative and legacy `routes nav` share one lowering output during batch migration of `apps/notes`, `apps/shop`, and fixtures (sequenced after `LLP 1210.001` settles surface spelling per `LLP 1210.002` D3); once the last in-tree consumer migrates, manual `navigationKey`/`navigationBack`/`NavPlace` tree-scraping is deleted.
 

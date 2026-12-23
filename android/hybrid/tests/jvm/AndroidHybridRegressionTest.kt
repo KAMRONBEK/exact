@@ -1,5 +1,7 @@
 package exact.android
 
+import android.text.TextPaint
+
 import exact.android.images.ImageCacheKey
 import exact.android.images.ImageStore
 import java.io.IOException
@@ -55,11 +57,14 @@ object AndroidHybridRegressionTest {
         testUnboxedFieldDispatch()
         testFieldResults()
         testOwnerGateCommands()
+        PressAndPriorityTest.run()
         testOwnerResultsBeforeDraw()
+        testSplashExit()
         testOwnerSettleWaiters()
         testVectorIconReuse()
         testRoundedBoxClips()
         testSiblingPaintOrder()
+        testPackedPositionsAndSimpleLeaf()
         val raw = "demo://open/a?token=+&next=%2F#é"
         val template = "/inbox?received=%s"
         requireHybridEquals(
@@ -80,6 +85,7 @@ object AndroidHybridRegressionTest {
         testPhotoRelease()
         testTranslationHitTargets()
         testTruncatedRun()
+        testGlyphBackgrounds()
         testParagraphRuns()
         testSingleLineStyleChanges()
         testDrawPaintDecorations()
@@ -113,6 +119,7 @@ object AndroidHybridRegressionTest {
         testNativeViewAndVideoGeometryProjectionParity()
         testDialogSheetDetentsAndGrabber()
         testGrowingFieldSizing()
+        testCaretColour()
         Wave3AccessibilityTest.runAll()
         println("AndroidHybridRegressionTest passed")
     }
@@ -297,7 +304,12 @@ object AndroidHybridRegressionTest {
 
     private fun testKeptSnapshotReplacement() {
         val dir = Files.createTempDirectory("exact-kept").toFile()
-        val store = ExactKeptStore(dir)
+        var lookups = 0
+        val store = ExactKeptStore {
+            lookups++
+            dir
+        }
+        requireHybridEquals(0, lookups, "cache directory lookup during activity setup")
         val release = CountDownLatch(1)
         val drained = CountDownLatch(1)
         val first = "EXKP-v1".toByteArray()
@@ -308,6 +320,7 @@ object AndroidHybridRegressionTest {
         }
         try {
             requireHybridTrue(store.writeAtomically(1, first)) { "initial kept snapshot failed" }
+            requireHybridEquals(1, lookups, "resolve the cache directory on first use")
             var synced = false
             var triedRename = false
             val replaced = store.writeAtomically(
@@ -634,7 +647,7 @@ object AndroidHybridRegressionTest {
         scene.nodes[4] = SceneNode(4).apply { kind = KIND_TEXT; text = "ed" }
         scene.nodes[5] = SceneNode(5).apply { kind = KIND_TEXT; text = " 📚"; flags = FLAG_AX_HIDDEN }
         scene.nodes[6] = SceneNode(6).apply { kind = KIND_TEXT; text = "hidden"; flags = FLAG_COVERED }
-        val painted = buildString { scene.textRuns(paragraph, accessible = false) { append(it.text) } }
+        val painted = buildString { scene.textRuns(paragraph, accessible = false) { run, _ -> append(run.text) } }
         requireHybridEquals("Joined 📚", painted, "paint nested runs in order")
         requireHybridEquals("Joined", scene.paragraphText(paragraph), "no synthetic spaces or hidden text")
 
@@ -648,6 +661,30 @@ object AndroidHybridRegressionTest {
         paragraph.textColor = 0
         run.textFlags = 0
         requireHybridEquals(0, run.paragraphInk(paragraph.paragraphInk(blue)), "absent run ink inherits transparent")
+
+        val group = scene.nodes.getValue(3)
+        fun background(): Int {
+            var shown = -1
+            scene.textRuns(paragraph, accessible = false) { leaf, color -> if (leaf === run) shown = color }
+            return shown
+        }
+        paragraph.bgColor = blue
+        requireHybridEquals(0, background(), "the paragraph paints its own background")
+        group.bgColor = 0xffffff00.toInt()
+        run.bgColor = 0x00ffffff
+        requireHybridEquals(group.bgColor, background(), "a run shows its group's background")
+        run.bgColor = blue
+        requireHybridEquals(blue, background(), "the nearest background wins")
+        requireHybridEquals(mapOf(4 to 0, 6 to blue, 11 to group.bgColor, 17 to 0), scene.runBackgrounds(paragraph), "runs by UTF-8 end")
+        group.bgColor = 0
+        run.bgColor = 0
+        requireHybridEquals(null, scene.runBackgrounds(paragraph), "an unpainted paragraph builds nothing")
+        // One paint draws every run of a line, so a run without a background must clear the last one.
+        val pen = TextPaint()
+        InlineStyle(TextPaint(), blue).updateDrawState(pen)
+        requireHybridEquals(blue, pen.bgColor, "paint the run's background")
+        InlineStyle(TextPaint()).updateDrawState(pen)
+        requireHybridEquals(0, pen.bgColor, "clear the background after its run")
     }
 
     private fun testTruncatedRun() {

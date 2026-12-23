@@ -109,13 +109,13 @@ internal class Tier2Host {
         }
     }
 
-    fun draw(canvas: Canvas, node: SceneNode, density: Float, isDarkMode: Boolean): Boolean {
+    fun draw(canvas: Canvas, scene: SceneState, node: SceneNode, density: Float, isDarkMode: Boolean): Boolean {
         val wire = nodeWires[node.id] ?: return false
         if (wire.isEmpty()) return false
         val doc = nodeDocs[node.id] ?: ExglWire.decodeWire(wire)?.also {
             nodeDocs[node.id] = it
         } ?: return false
-        return renderer.draw(canvas, node, doc, glyphFaces, density, isDarkMode)
+        return renderer.draw(canvas, scene, node, doc, glyphFaces, density, isDarkMode)
     }
 
     fun seedConfig(fontScale: Float, localeTags: String) {

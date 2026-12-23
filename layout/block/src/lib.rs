@@ -4,19 +4,7 @@
 extern crate alloc;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
-pub(crate) mod no_std_prelude {
-    pub use alloc::{
-        borrow::ToOwned,
-        boxed::Box,
-        format,
-        string::{String, ToString},
-        vec,
-        vec::Vec,
-    };
-}
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use no_std_prelude::*;
+use exact_layout::no_std_prelude::{self, *};
 mod bands;
 mod button;
 mod button_scope;
@@ -52,6 +40,8 @@ pub mod positioned;
 mod resume;
 mod shaper;
 mod simple_inline;
+#[cfg(all(test, debug_assertions))]
+mod work_seed;
 
 pub use button::{button_fits, configure_button_content, ButtonFrame};
 pub use clamp::{ClampFrame, ClampSizes};
@@ -545,9 +535,16 @@ impl MeasuredBlockFrame {
     fn border_box_size(&self, writing: Writing) -> LayoutSize {
         physical_size(writing, [self.metrics.used(0, self.width), self.height])
     }
+    /// The width that percentages inside resolve against. While the content is measured
+    /// for the minimum of a width from the ratio, that width is not known.
+    fn inline_basis(&self) -> Option<U> {
+        self.metrics
+            .inner(0)
+            .filter(|_| !(self.intrinsic() && self.metrics.grows[0]))
+    }
     fn child_percent_basis(&self) -> [Option<U>; 2] {
         [
-            self.metrics.inner(0),
+            self.inline_basis(),
             if self.column_content() {
                 self.space.percent_basis[1]
             } else {
@@ -703,11 +700,7 @@ impl MeasuredBlockFrame {
         if let Some(scroll) = self.scroll_content_mut() {
             let port = owner.scrollport(size);
             let axes = owner.writing.reversed_physical_axes();
-            if positioned(style) {
-                scroll.include_positioned(r, offset, child.size, port, axes);
-            } else {
-                scroll.include_in_flow(r, offset, port, axes);
-            }
+            scroll.include_reachable(r, offset, port, axes);
         } else if has_scrollable_area(r) {
             self.include_overflow(r, offset);
         }
@@ -907,12 +900,6 @@ impl MeasuredBlockFrame {
             && !self.adjoins
         {
             end = end.add_unit(sum(self.pending));
-            let writing = ctx.tree.style(ctx.node).writing;
-            let padding_end = logical::physical_axis_sides(writing, self.metrics.padding)[1][1];
-            let has_pending = self.pending != MarginStrut::default();
-            if let Some(scroll) = self.scroll_content_mut().filter(|_| has_pending) {
-                scroll.include_block_flow_end(end.add_unit(padding_end));
-            }
         }
         if self.separate {
             if let Some(ex) = self.extras.as_deref() {
@@ -925,7 +912,7 @@ impl MeasuredBlockFrame {
         let free = LayoutSum::ZERO
             .add_unit(self.height)
             .sub_unit(self.metrics.edges[1])
-            .sub_unit(end.sub_unit(self.metrics.start.y).saturate_to_unit())
+            .sub_unit(end.sub_unit(self.metrics.start.y).saturate_to_unit().max(Z))
             .saturate_to_unit();
         if self
             .extras
@@ -1241,7 +1228,7 @@ impl MeasuredBlockFrame {
             }
             Phase::AlignContent => {
                 let mut alignment = core::mem::take(&mut self.extras().alignment);
-                if alignment.step(self) {
+                if alignment.step(self, ctx) {
                     self.after_flow(ctx);
                 }
                 self.extras().alignment = alignment;

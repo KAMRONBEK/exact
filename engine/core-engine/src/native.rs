@@ -1111,7 +1111,7 @@ impl Dialogs {
                 }
                 stack.extend(item.children.iter().copied().rev());
             }
-            let has_detents = root.kind == 1 && !root.detents.is_empty();
+            let has_detents = matches!(root.kind, 1 | 3) && !root.detents.is_empty();
             let text = if has_detents {
                 root.detents.clone()
             } else {

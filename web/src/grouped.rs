@@ -429,7 +429,7 @@ fn specialize(
     Some(Code { offset, len })
 }
 
-fn is_prop(binding: &exact_plan::BindingsRow, id: PropId) -> bool {
+pub(crate) fn is_prop(binding: &exact_plan::BindingsRow, id: PropId) -> bool {
     binding.kind == BindingKind::Prop && binding.id == id as u16
 }
 

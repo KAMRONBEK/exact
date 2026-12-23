@@ -58,25 +58,35 @@ fn a_keyword_basis_stretch_size_or_intrinsic_limit_requires_general_sizing() {
             Some(simple)
         );
         for node in [root, inner] {
-            let validated = validate_flex_children(
-                &tree,
-                &arena,
-                node,
-                tree.style(node),
-                0,
-                tree.children(node),
-                None,
-                32,
-                allowed,
-                true,
-                false,
-            );
+            let arena = FragmentArena::default();
+            let validate = |validated| {
+                validate_flex_children(
+                    &tree,
+                    &arena,
+                    node,
+                    tree.style(node),
+                    0,
+                    tree.children(node),
+                    None,
+                    32,
+                    allowed,
+                    validated,
+                    false,
+                )
+                .is_some()
+            };
             let eligible = if node == root {
                 min == Auto && basis == Auto
             } else {
                 max == Auto
             };
-            assert_eq!(validated.is_some(), eligible);
+            assert_eq!(validate(true), eligible);
+            if width != stretch {
+                let simple = if node == root { simple } else { max == Auto };
+                assert_eq!(validate(false), simple);
+                let kept = arena.natural_flag(node, generation, SIMPLE_FLEX_SLOT);
+                assert_eq!(kept, Some(simple));
+            }
         }
     }
 }

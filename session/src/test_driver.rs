@@ -19,6 +19,7 @@ pub use crate::startup::SuitePlan;
 pub use crate::test_faults::offline_account;
 pub use crate::test_faults::{Failure, Hit};
 
+mod drag;
 mod request;
 mod unarranged;
 
@@ -78,8 +79,8 @@ pub(crate) fn entry(app: &Path) -> std::path::PathBuf {
 
 /// A component `root` tested standalone has no app directory, so no data
 /// module to answer the app's own sources: one that asks any is refused.
-pub(crate) fn standalone(root: &str, engine: &CoreEngine) -> Result<(), String> {
-    let asked = engine.own_app_sources();
+pub(crate) fn standalone(root: &str, plan: &Plan) -> Result<(), String> {
+    let asked = exact_core_plan::app_sources(plan);
     if asked.is_empty() {
         return Ok(());
     }
@@ -170,7 +171,25 @@ pub fn start_replay(
 
 pub fn parse(app: &Path, source: &str, mode: CompileMode) -> Result<Vec<TestDecl>, String> {
     let tests = contract::tests(source).map_err(|error| error.to_string())?;
+    check_calls(&tests, app, mode, None)?;
+    Ok(tests)
+}
+
+pub(super) fn check_calls(
+    tests: &[TestDecl],
+    app: &Path,
+    mode: CompileMode,
+    plan: Option<&Plan>,
+) -> Result<(), String> {
     let sources = std::cell::LazyCell::new(|| {
+        let names = |plan| {
+            let mut names = exact_core_plan::app_sources(plan);
+            names.extend(crate::test_faults::module_calls(plan));
+            Ok::<_, String>(names)
+        };
+        if let Some(plan) = plan {
+            return names(plan);
+        }
         let capture = match mode {
             CompileMode::Verification => contract_lower::CaptureSites::Verification,
             _ => contract_lower::CaptureSites::Mapped,
@@ -181,9 +200,7 @@ pub fn parse(app: &Path, source: &str, mode: CompileMode) -> Result<Vec<TestDecl
             contract::PortCompiled::Ordinary(plan, _) => plan,
             contract::PortCompiled::Collection(app) => app.plan.plan(),
         };
-        let mut names = exact_core_plan::app_sources(plan);
-        names.extend(crate::test_faults::module_calls(plan));
-        Ok::<_, String>(names)
+        names(plan)
     });
     for step in tests.iter().flat_map(|test| &test.steps) {
         let (Step::FailCall { source, span, .. } | Step::AnswerCall { source, span, .. }) = step
@@ -202,7 +219,7 @@ pub fn parse(app: &Path, source: &str, mode: CompileMode) -> Result<Vec<TestDecl
             ));
         }
     }
-    Ok(tests)
+    Ok(())
 }
 
 type Request = (String, String, Vec<u8>);
@@ -241,6 +258,14 @@ pub(crate) fn host_requirement_at(test: &TestDecl) -> Option<(contract_syntax::S
                 form, modifiers, ..
             } => tap_requirement(form, modifiers)?,
             Step::Key { .. } if !is_enter(step) => "keyboard input beyond a single Enter",
+            Step::Drag {
+                to: None,
+                into: None,
+                mouse: false,
+                path,
+                during,
+                ..
+            } if path.is_empty() && during.is_empty() => return None,
             Step::Drag { .. } => "a drag",
             _ => return None,
         };
@@ -349,7 +374,7 @@ impl Case {
 }
 
 fn launch_time(launch: &[Step]) -> Result<Option<(WallTime, String)>, String> {
-    use chrono::{DateTime, NaiveDate, NaiveTime, Offset, Utc};
+    use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
     let (mut epoch, mut zone) = (None, None);
     for step in launch {
         match step {
@@ -373,16 +398,22 @@ fn launch_time(launch: &[Step]) -> Result<Option<(WallTime, String)>, String> {
     }
     .filter(|t| t.timestamp_millis() >= 0)
     .ok_or_else(|| format!("invalid test epoch {value:?}"))?;
-    let name = zone.unwrap_or("UTC");
+    wall_time(instant.timestamp_millis() as f64, zone.unwrap_or("UTC")).map(Some)
+}
+
+fn wall_time(epoch_at_zero: f64, name: &str) -> Result<(WallTime, String), String> {
+    use chrono::{DateTime, Offset};
+    let instant = DateTime::from_timestamp_millis(epoch_at_zero as i64)
+        .ok_or("the test clock is outside the supported date range")?;
     let tz = name
         .parse::<chrono_tz::Tz>()
         .map_err(|_| format!("unknown time zone {name:?}"))?;
     let offset = instant.with_timezone(&tz).offset().fix().local_minus_utc();
     let time = WallTime {
-        epoch_at_zero: instant.timestamp_millis() as f64,
+        epoch_at_zero,
         utc_offset: f64::from(offset) / 60.0,
     };
-    Ok(Some((time, name.into())))
+    Ok((time, name.into()))
 }
 
 pub(super) fn reloads(test: &TestDecl) -> bool {
@@ -407,7 +438,7 @@ pub(crate) fn run_case<T>(
     let lines @ (initial, _) = Step::split_launch(&test.steps);
     let (app, _) = roots;
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let case = Case {
+    let mut case = Case {
         faults: Faults::watching(&test.steps),
         settings: reloads(test).then(Arc::default),
         clock: launch_time(initial)?,
@@ -420,7 +451,14 @@ pub(crate) fn run_case<T>(
         Ok(())
     };
     let mut handle = None;
-    let mut launch = |setup: &[Step]| {
+    let faults = case.faults.clone();
+    let mut launch = |setup: &[Step], elapsed: f64| {
+        if elapsed > 0. {
+            let (epoch, zone) = case.clock.as_ref().map_or((0., "UTC"), |(time, zone)| {
+                (time.epoch_at_zero, zone.as_str())
+            });
+            case.clock = Some(wall_time(epoch + elapsed, zone)?);
+        }
         if let Some(previous) = handle.take() {
             close(previous)?;
         }
@@ -448,11 +486,10 @@ pub(crate) fn run_case<T>(
             }
         }
     };
-    let mut client = launch(initial)?;
-    let faults = &case.faults;
+    let mut client = launch(initial, 0.)?;
     let mut result = TestResult::default();
-    let restart = || launch(&[]);
-    let steps = run_lines(&mut client, lines, faults, roots, &mut result, restart);
+    let restart = |elapsed| launch(&[], elapsed);
+    let steps = run_lines(&mut client, lines, &faults, roots, &mut result, restart);
     let Some(handle) = handle else {
         return Err(steps.expect_err("only a failed reload leaves no live session"));
     };
@@ -558,7 +595,7 @@ fn run_lines(
     faults: &Faults,
     (app, fixtures): (&Path, &Path),
     result: &mut TestResult,
-    mut restart: impl FnMut() -> Result<Client, String>,
+    mut restart: impl FnMut(f64) -> Result<Client, String>,
 ) -> Result<(), String> {
     let assertions = &mut result.assertions;
     let mut location = "/";
@@ -640,7 +677,10 @@ fn run_lines(
                     watch.observe(client, faults)?;
                 }
                 result.turns.extend(recorded(client, Range::Since(None))?);
-                *client = restart()?;
+                let Answer::Progress(progress) = call(client, Op::Progress)? else {
+                    return Err("the session did not return the clock reading".into());
+                };
+                *client = restart(progress.now_ms)?;
                 watch.reload(faults.lock().hits.len());
                 launch(client, viewport, edges, fold, &environment)?;
             }
@@ -740,6 +780,59 @@ fn run_lines(
                     _ => return Err(format!("could not read focus for {target:?}")),
                 }
             }
+            Step::Drag { target, span, .. } | Step::Scroll { target, span } => {
+                let kind = step.kind().to_ascii_lowercase();
+                let Some(node) = find(client, target)? else {
+                    let hint = did_you_mean(target, &known_ids);
+                    assertions.push(format!(
+                        "the Contract test found no {kind} target {target:?}{hint}"
+                    ));
+                    break;
+                };
+                if has_request_assertions {
+                    take_requests(client)?;
+                }
+                let op = match step {
+                    Step::Scroll { .. } => Op::Input(Event::Reveal { node }),
+                    _ => Op::TestPointerMount(node),
+                };
+                let refusal = match call(client, op)? {
+                    Answer::Verdict(Verdict::Accepted) => {
+                        settle(client)?;
+                        continue;
+                    }
+                    Answer::TestPointerMount(Some(mount)) => drag::run(client, step, node, mount)?,
+                    Answer::TestPointerMount(None) => {
+                        let reason =
+                            format!("drag on {target:?} needs a host or explicit pointer handlers");
+                        result.unknown = Some((*span, format!("line {}: {reason}", span.line)));
+                        break;
+                    }
+                    Answer::Verdict(Verdict::Dropped) => {
+                        Some(format!("{kind} target {target:?} is unavailable"))
+                    }
+                    _ => return Err(format!("the Contract test's {kind} was refused")),
+                };
+                if let Some(why) = refusal {
+                    assertions.push(why);
+                    break;
+                }
+            }
+            Step::DismissBrowser { .. } => {
+                if has_request_assertions {
+                    take_requests(client)?;
+                }
+                match call(client, Op::TestDismissBrowser)? {
+                    Answer::Verdict(Verdict::Accepted) => settle(client)?,
+                    Answer::Verdict(Verdict::Dropped) => {
+                        assertions.push("no open browser to dismiss".into())
+                    }
+                    Answer::Verdict(Verdict::AppRefused) => {
+                        assertions.push("dismissal needs exactly one open browser".into())
+                    }
+                    _ => return Err("the session refused the browser dismissal".into()),
+                }
+            }
             Step::ExpectDrag {
                 target,
                 kind,
@@ -791,18 +884,13 @@ fn run_lines(
                     assertions.push(format!("expected {expected} {target:?}"));
                 }
             }
-            Step::ExpectState {
-                name,
-                comparison,
-                value,
-                ..
-            } => {
-                let request = crate::test_value::request(name, *comparison, value)?;
+            Step::ExpectState { .. } | Step::ExpectSent { .. } => {
+                let (label, request) = crate::test_value::request(step)?;
                 let Answer::TestMatches(result) = call(client, request)? else {
                     return Err("the session did not return a state assertion".into());
                 };
                 if let Err(why) = result {
-                    assertions.push(format!("state {name}: {why}"));
+                    assertions.push(format!("{label}: {why}"));
                 }
             }
             Step::ExpectLayout {
@@ -864,6 +952,7 @@ fn run_lines(
                 }
             }
             Step::ExpectText { target, value, .. } => {
+                let kind = step.kind().to_ascii_lowercase();
                 let Some(node) = find(client, target)? else {
                     let hint = did_you_mean(target, &known_ids);
                     assertions.push(format!(

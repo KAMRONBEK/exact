@@ -274,3 +274,212 @@ fn a_fitted_column_item_follows_its_text_after_an_edit() {
         assert_eq!(lay_out(&[80., from, to]), px(to), "from {from} to {to}");
     }
 }
+
+/// A measure answered by an earlier layout at the same size records nothing inside, so an
+/// edit inside asks the boxes above again.
+#[test]
+fn an_edit_below_a_box_measured_by_its_earlier_layout_reaches_the_boxes_above() {
+    let px = LengthValue::Px;
+    let row = BoxStyle {
+        display: Display::Flex,
+        ..Default::default()
+    };
+    let wrapping = BoxStyle {
+        flex_direction: FlexDirection::Column,
+        flex_wrap: FlexWrap::Wrap,
+        ..row.clone()
+    };
+    let build = |[outer, inner]: [&BoxStyle; 2]| {
+        let root = BoxStyle {
+            size: [px(300.), LengthValue::Auto],
+            ..row.clone()
+        };
+        let (mut tree, root) = flat(root, &[]);
+        let row = tree.insert(Some(root), row.clone());
+        let outer = tree.insert(Some(row), outer.clone());
+        let inner = tree.insert(Some(outer), inner.clone());
+        let style = BoxStyle {
+            display: Display::Block,
+            leaf_sizing: LeafSizing::BlockText,
+            ..Default::default()
+        };
+        let text = tree.insert(Some(inner), style);
+        let epoch = tree.epoch(text);
+        tree.set_measured_leaf(text, epoch, Some(std::rc::Rc::new(Line(40.))))
+            .unwrap();
+        (tree, root, [outer, inner])
+    };
+    let column = BoxStyle {
+        flex_direction: FlexDirection::Column,
+        size: [LengthValue::Auto, px(150.)],
+        ..row.clone()
+    };
+    let based = BoxStyle {
+        flex_basis: px(0.),
+        min_size: [LengthValue::Auto, px(0.)],
+        ..wrapping.clone()
+    };
+    let (tree, root, [outer, inner]) = build([&column, &based]);
+    let edited = relaid(
+        tree,
+        root,
+        &[(outer, wrapping.clone()), (inner, row.clone())],
+    );
+    let (tree, root, _) = build([&wrapping, &row]);
+    assert_eq!(edited, relaid(tree, root, &[]));
+}
+
+/// A flex item laid out once at its content height is laid out at that height when a
+/// percentage inside begins to read it, though a hidden percentage was there before.
+#[test]
+fn a_height_that_becomes_a_percentage_of_a_content_height_resolves() {
+    let block = BoxStyle {
+        display: Display::Block,
+        ..Default::default()
+    };
+    let tall = |height| BoxStyle {
+        size: [20., height].map(LengthValue::Px),
+        ..block.clone()
+    };
+    let half = |display| BoxStyle {
+        display,
+        size: [LengthValue::Auto, LengthValue::Percent(0.5)],
+        ..Default::default()
+    };
+    let hidden = BoxStyle {
+        display: Display::None,
+        ..Default::default()
+    };
+    let build = |edited: &BoxStyle| {
+        let (mut tree, root) = flat(container(), &[]);
+        let item = tree.insert(Some(root), block.clone());
+        tree.insert(Some(item), tall(40.));
+        let edited = tree.insert(Some(item), edited.clone());
+        tree.insert(Some(edited), half(Display::None));
+        tree.insert(Some(edited), tall(10.));
+        (tree, root, edited)
+    };
+    let percent = half(Display::Block);
+    for before in [block.clone(), hidden, half(Display::None)] {
+        for solver in [flex_factory as SolverFactory, general_flex_factory] {
+            let (tree, root, edited) = build(&before);
+            let edited = relaid_by(solver, true, tree, root, &[(edited, percent.clone())]);
+            let (tree, root, _) = build(&percent);
+            assert_eq!(edited, relaid_by(solver, true, tree, root, &[]));
+        }
+    }
+}
+
+/// What a row read of an item that keeps its layout reaches the row after an edit.
+#[test]
+fn a_width_a_row_read_and_its_item_does_not_show_reaches_it_after_an_edit() {
+    let px = LengthValue::Px;
+    let block = BoxStyle {
+        display: Display::Block,
+        ..Default::default()
+    };
+    let hidden = BoxStyle {
+        display: Display::None,
+        ..Default::default()
+    };
+    let wide = BoxStyle {
+        size: [px(200.), LengthValue::Auto],
+        ..block.clone()
+    };
+    let flex = |flex_direction, width| BoxStyle {
+        display: Display::Flex,
+        flex_direction,
+        size: [width, LengthValue::Auto],
+        ..Default::default()
+    };
+    let text = |tree: &mut SimpleTree, parent, style: &BoxStyle| {
+        let text = tree.insert(Some(parent), style.clone());
+        let epoch = tree.epoch(text);
+        tree.set_measured_leaf(text, epoch, Some(std::rc::Rc::new(Words)))
+            .unwrap();
+        text
+    };
+    // Both items are 200 px wide. In the shrinking row, `wide` holds the second there: its
+    // minimum, at its natural width.
+    let shrinking = |first: &BoxStyle, wide: &BoxStyle| {
+        let row = BoxStyle {
+            size: [300., 400.].map(px),
+            ..flex(FlexDirection::Row, LengthValue::Auto)
+        };
+        let (mut tree, root) = flat(row, &[]);
+        let first = text(&mut tree, root, first);
+        let column = tree.insert(Some(root), flex(FlexDirection::Column, LengthValue::Auto));
+        text(&mut tree, column, &block);
+        let wide = tree.insert(Some(column), wide.clone());
+        (tree, root, [first, wide])
+    };
+    let (tree, root, [first, inner]) = shrinking(&hidden, &wide);
+    let edits = [(first, block.clone()), (inner, block.clone())];
+    let edited = relaid(tree, root, &edits);
+    let (tree, root, _) = shrinking(&block, &block);
+    assert_eq!(edited, relaid(tree, root, &[]));
+
+    // Stretched by a column to 300 px and then shrunk to them by a row, the item keeps its
+    // layout. Only the row reads its 400 px of content.
+    let turned = |direction, wide: &BoxStyle| {
+        let (mut tree, root) = flat(flex(direction, px(300.)), &[]);
+        let item = tree.insert(Some(root), flex(FlexDirection::Row, LengthValue::Auto));
+        let wide = tree.insert(Some(item), wide.clone());
+        let rigid = BoxStyle {
+            flex_shrink: 0.,
+            ..block.clone()
+        };
+        text(&mut tree, item, &rigid);
+        (tree, root, wide)
+    };
+    let (tree, root, inner) = turned(FlexDirection::Column, &wide);
+    let row = flex(FlexDirection::Row, px(300.));
+    let edits = [
+        (root, flex(FlexDirection::Column, px(310.))),
+        (root, flex(FlexDirection::Column, px(300.))),
+        (root, row),
+        (inner, block.clone()),
+    ];
+    let edited = relaid(tree, root, &edits);
+    let (tree, root, _) = turned(FlexDirection::Row, &block);
+    assert_eq!(edited, relaid(tree, root, &[]));
+}
+
+/// The padding of a border box counts in the base size of a growing item, though the item
+/// keeps its size when the padding changes.
+#[test]
+fn a_padding_edit_that_changes_a_base_size_reaches_the_row() {
+    let row = BoxStyle {
+        display: Display::Flex,
+        size: [300., 50.].map(LengthValue::Px),
+        ..Default::default()
+    };
+    let item = |basis, padding| BoxStyle {
+        display: Display::Flex,
+        box_sizing: BoxSizing::BorderBox,
+        flex_grow: 1.,
+        flex_basis: basis,
+        padding: [0., padding, 0., 0.].map(LengthValue::Px),
+        ..Default::default()
+    };
+    for basis in [LengthValue::Auto, LengthValue::Px(10.)] {
+        for solver in [flex_factory as SolverFactory, general_flex_factory] {
+            let build = |padding| {
+                let (mut tree, root) = flat(row.clone(), &[]);
+                tree.insert(Some(root), item(LengthValue::Px(0.), 0.));
+                let edited = tree.insert(Some(root), item(basis, padding));
+                (tree, root, edited)
+            };
+            let (tree, root, edited) = build(4.);
+            // The first edit's layout records what the row asked.
+            let edits = [(edited, item(basis, 6.)), (edited, item(basis, 40.))];
+            let edited = relaid_by(solver, true, tree, root, &edits);
+            let (tree, root, _) = build(40.);
+            assert_eq!(
+                edited,
+                relaid_by(solver, true, tree, root, &[]),
+                "{basis:?}"
+            );
+        }
+    }
+}

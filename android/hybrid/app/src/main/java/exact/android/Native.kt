@@ -24,9 +24,6 @@ object Native {
         }
     }
 
-    @JvmStatic external fun launchUrls(planBytes: ByteArray, url: String): Array<String>
-    @JvmStatic external fun launchRequests(planBytes: ByteArray, url: String): ByteArray?
-
     @JvmStatic external fun createWithKept(
         planBytes: ByteArray,
         keptBytes: ByteArray?,
@@ -64,6 +61,8 @@ object Native {
         message: String,
         nowMs: Long,
     ): Boolean
+    /** Keep the calling thread on the cores in this bit mask. */
+    @JvmStatic external fun runOnCores(mask: Long)
     @JvmStatic external fun press(handle: Long, revision: Long, node: Int, generation: Int, nowMs: Long): Boolean
     @JvmStatic external fun text(handle: Long, revision: Long, node: Int, generation: Int, value: String, secure: Boolean, nowMs: Long): Boolean
     @JvmStatic external fun submit(handle: Long, revision: Long, node: Int, generation: Int, nowMs: Long): Boolean

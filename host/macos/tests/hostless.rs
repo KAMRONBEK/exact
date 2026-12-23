@@ -405,9 +405,10 @@ fn single_archive_recipe_selector_matches_plan_capabilities_and_no_std_hello() {
         "MacToolbarHost(",
         "MacMaterialView(",
         "MacDragDropHost(",
-        "SceneSecureTextField(",
-        "SceneTextField(",
-        "SceneTextAreaScroll(",
+        "SceneRecipient",
+        "SceneSecureTextField",
+        "SceneTextField",
+        "SceneTextAreaScroll",
         "SceneImageView(",
         "SceneVectorView(",
         "MacGlyphTextView(frame:",
@@ -998,7 +999,6 @@ fn macos_1253_incremental_apply_and_o1_key_dispatch_hold() {
     let read = |rel: &str| fs::read_to_string(manifest_dir.join(rel)).unwrap();
     let applier = read("swift/Applier.swift");
     let input = read("swift/Input.swift");
-    let field = read("swift/Field.swift");
     let session = read("swift/SessionView.swift");
     let links = read("src/links.rs");
 
@@ -1039,7 +1039,7 @@ fn macos_1253_incremental_apply_and_o1_key_dispatch_hold() {
     assert!(input.contains("sessionView?.isWindowKey = false"));
 
     // 4. Both editors take their writing settings from the field row.
-    assert!(field.contains("MacWritingSettings(field.fieldHints).apply(to: view)"));
+    assert!(links.contains("MacWritingSettings(field.fieldHints).apply(to: view)"));
     assert!(links.contains("areaScroll.writingSettings = MacWritingSettings(hints)"));
     assert!(links.contains("substitutionsOff: row.substitutions_off"));
     assert!(links.contains("correctionOff: row.correction_off, spellingOff: row.spelling_off"));

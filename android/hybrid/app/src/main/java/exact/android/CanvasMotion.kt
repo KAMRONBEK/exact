@@ -33,6 +33,21 @@ internal fun ByteBuffer.readTiming(): CanvasTiming {
     return timing
 }
 
+private fun ByteBuffer.skipTiming() {
+    val curve = int
+    check(curve in 0..6 && remaining() >= if (curve == 6) 24 else 20) { "Invalid motion timing" }
+    val duration = float
+    val delay = float
+    val p1 = float
+    val p2 = float
+    val p3 = float
+    val p4 = if (curve == 6) float else 0f
+    check(duration.isFinite() && duration >= 0 && delay.isFinite())
+    check(p1.isFinite() && p2.isFinite() && p3.isFinite() && p4.isFinite())
+    check(curve != 5 || (p1 > 0 && p2 >= 0 && p3 > 0 && delay >= 0))
+    check(curve != 6 || (p1 in 0f..1f && p3 in 0f..1f))
+}
+
 internal val SceneNode.hasGesture get() = gestureSpec.isNotEmpty() || motion?.kind == HEIGHT_HANDLE
 
 // LLP 1215.005.000 D1. A missing key retains its value. An identity record clears it.
@@ -42,8 +57,10 @@ internal fun SceneState.readMotion(buf: ByteBuffer) {
     check(buf.remaining() >= 4) { "Missing motion count" }
     val count = buf.int
     check(count in 1..buf.remaining() / 56) { "Invalid motion count" }
+    var lastDirtyParent = 0
     repeat(count) {
-        val node = checkNotNull(nodes[buf.int]) { "Missing motion node" }
+        val id = buf.int
+        val node = checkNotNull(nodeById(id)) { "Missing motion node" }
         val kind = buf.int
         val depth = buf.int
         val touch = buf.int
@@ -55,17 +72,44 @@ internal fun SceneState.readMotion(buf: ByteBuffer) {
         val scale = buf.float
         val timed = buf.int
         check(tx.isFinite() && ty.isFinite() && scale.isFinite() && timed in 0..3)
-        val timing = buf.readTiming()
-        val m = CanvasMotion(kind, depth, touch, tx, ty, scale, timing.takeIf { timed and 1 != 0 })
+        val timing = if (timed and 1 != 0) buf.readTiming() else {
+            buf.skipTiming()
+            null
+        }
         layoutMotion.read(node, buf, timed and 2 != 0)
-        val next = m.takeUnless { it.empty }
-        if (next != node.motion) {
+        val empty = kind == 0 && touch == 0 && scale == 1f && timing == null && tx == 0f && ty == 0f
+        val prev = node.motion
+        val changed = if (empty) {
+            prev != null
+        } else if (prev != null && prev.kind == kind && prev.depth == depth && prev.touch == touch &&
+            prev.tx == tx && prev.ty == ty && prev.scale == scale && prev.timing == timing
+        ) {
+            false
+        } else {
+            true
+        }
+        if (changed) {
+            val next = if (empty) null else CanvasMotion(kind, depth, touch, tx, ty, scale, timing)
             node.motion = next
-            if (next == null) motionIds.remove(node.id) else motionIds.add(node.id)
+            if (next == null) motionIds.remove(id) else motionIds.add(id)
             gesturesChanged = true
             axTopologyChanged = true
-            node.renderDirty = true
-            markEnclosingRowDirty(node.id)
+            // Pure translation motion update keeps the node's own RenderNode valid and
+            // marks its enclosing parent dirty once across sibling updates.
+            val pureTranslate = prev != null && next != null &&
+                prev.kind == kind && prev.depth == depth && prev.touch == touch &&
+                prev.scale == scale && prev.timing == timing
+            if (pureTranslate) {
+                val pid = node.parentId
+                if (pid != 0 && pid != lastDirtyParent) {
+                    lastDirtyParent = pid
+                    val parent = nodeById(pid)
+                    if (parent != null && !parent.isScrollable) markEnclosingRowDirty(pid)
+                }
+            } else {
+                node.renderDirty = true
+                markEnclosingRowDirty(id)
+            }
         }
     }
 }
@@ -176,5 +220,5 @@ internal fun SceneState.readGestureStyles(buf: ByteBuffer) {
 
 internal fun SceneNode.canCull(scene: SceneState, sample: GestureController.TransformState?) =
     (sample == null || (sample.scale <= 1f && sample.rotateDeg == 0f)) &&
-        id !in scene.gestureAncestors &&
+        (scene.gestureAncestors.isEmpty() || id !in scene.gestureAncestors) &&
         !scene.isOverflowAncestor(id)

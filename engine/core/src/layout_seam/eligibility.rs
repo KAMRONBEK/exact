@@ -164,10 +164,6 @@ impl BoxStyle {
         self.style.apply_box(property, value);
     }
 
-    pub fn sized_image(&self) -> bool {
-        matches!(self.style.width, V::Length(_)) && matches!(self.style.height, V::Length(_))
-    }
-
     // Inlining keeps products without the zero-minimum rule at their existing size.
     #[inline(always)]
     fn fills_viewport(&self) -> bool {

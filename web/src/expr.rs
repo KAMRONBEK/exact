@@ -27,7 +27,9 @@ pub(crate) use analysis::{
     capture_thunk, constant, constant_guards, id_text, indexed, navigation_hints,
 };
 use analysis::{hint_values, reused, Navigation};
-pub(crate) use calls::{can_refuse as call_can_refuse, check as call_check, CallCheck};
+pub(crate) use calls::{
+    can_refuse as call_can_refuse, check as call_check, function, opcode, CallCheck,
+};
 use printer::{call, literal, merge_entries, optional_result};
 pub(crate) use printer::{
     can_refuse, check_format, conditional, event_arguments, fold_function, page_read, primitive,
@@ -47,114 +49,6 @@ pub(crate) enum Disposition {
     Elsewhere(&'static str),
     /// Not lowered; the reason says what lowering it waits on.
     Refused(&'static str),
-}
-
-const ACTION: &str = "an action's parameter or effect, lowered into the page's turn; compared by the press, feed and saves fixtures";
-const GEOMETRY: &str = "an action's layout read; the page carries no layout reader";
-const INTL: &str =
-    "the runner's format tables; the page's Intl output is not yet compared with them";
-const NATIVE: &str = "a native host's command or attributes, with no web carrier";
-
-/// The disposition of operation `op`.
-#[rustfmt::skip]
-pub(crate) const fn opcode(op: Opcode) -> Disposition {
-    use Disposition::*;
-    use Opcode as O;
-    match op {
-        O::Number | O::Bool | O::Str => Lowered("a literal"),
-        O::None => Lowered("null"),
-        O::Some => Lowered("its value; an option inside an option is refused"),
-        O::Unit => Lowered("undefined"),
-        O::LoadSlot => Lowered("the page's state variable"),
-        O::LoadDerive => Lowered("a kept derive slot, pulled from its declared inputs"),
-        O::LoadResource => Lowered("resources[i].value"),
-        O::LoadItem | O::LoadIndex | O::LoadBound => Lowered("the name its enclosing row or arm binds, by depth"),
-        O::Field => Lowered("{0}[i]"),
-        O::Record | O::List => Lowered("[{0},{1}]"),
-        O::Add | O::Concat => Lowered("({0}+{1})"),
-        O::Sub => Lowered("({0}-{1})"),
-        O::Mul => Lowered("({0}*{1})"),
-        O::Div => Lowered("({0}/{1})"),
-        O::Rem => Lowered("({0}%{1})"),
-        O::Neg => Lowered("(-{0})"),
-        O::Eq | O::Ne => Lowered("({0}==={1}) beside a scalar, else equal({0},{1})"),
-        O::Lt => Lowered("({0}<{1})"),
-        O::Le => Lowered("({0}<={1})"),
-        O::Gt => Lowered("({0}>{1})"),
-        O::Ge => Lowered("({0}>={1})"),
-        O::Not => Lowered("(!{0})"),
-        O::Jump | O::JumpIfFalse | O::JumpIfNone => Lowered("a conditional expression or statements, with equal arm stack shapes"),
-        O::Unwrap | O::Pop | O::BindLocal | O::DropLocal | O::Return => Lowered("the stack discipline it states"),
-        O::LoadLocal => Lowered("the local, by its index from the first"),
-        O::Call => Lowered("by the function's own disposition"),
-        O::Map => Lowered("{0}.map((x,i)=>body)"),
-        O::Filter => Lowered("{0}.filter((x,i)=>body)"),
-        O::PendingResource => Lowered("resources[i].pending"),
-        O::FailedResource => Lowered("resources[i].failed"),
-        O::FailureResource => Lowered("resources[i].failure"),
-        O::LoadParam | O::StoreSlot | O::Send | O::Refresh | O::PendingMutation | O::FailedMutation
-        | O::FailureMutation => Elsewhere(ACTION),
-        O::HasMoreResource | O::CappedResource | O::FailedMoreResource | O::PendingMoreResource
-        | O::FailureMoreResource | O::MoreResource | O::RetryResource
-        | O::CurrentResource => Elsewhere("the paginated source schedule and its host differential"),
-        O::Command => Elsewhere("the declared browser command table, released after commit"),
-        O::CallActionProp => Elsewhere("the component factory callback, checked by the framed press fixture"),
-        O::NativeProps => Refused(NATIVE),
-    }
-}
-
-/// The disposition of standard function `f`.
-#[rustfmt::skip]
-pub(crate) const fn function(f: Stdlib) -> Disposition {
-    use Disposition::*;
-    use Stdlib as F;
-    match f {
-        F::Length => Lowered("{0}.length"),
-        F::IsEmpty => Lowered("({0}.length===0)"),
-        F::ToString => Lowered("String({0})"),
-        F::Floor => Lowered("Math.floor({0})"),
-        F::Ceil => Lowered("Math.ceil({0})"),
-        F::Round => Lowered("Math.round({0})"),
-        F::Max => Lowered("Math.max({0},{1})"),
-        F::Min => Lowered("Math.min({0},{1})"),
-        F::Includes => Lowered("{0}.includes({1})"),
-        F::IndexOf => Lowered("{0}.indexOf({1})"),
-        F::StartsWith => Lowered("{0}.startsWith({1})"),
-        F::EndsWith => Lowered("{0}.endsWith({1})"),
-        F::Trim => Lowered("{0}.trim()"),
-        F::ToLowerCase => Lowered("{0}.toLowerCase()"),
-        F::ToUpperCase => Lowered("{0}.toUpperCase()"),
-        F::EncodeURIComponent => Lowered("encodeURIComponent({0})"),
-        F::Join => Lowered("{0}.join({1})"),
-        F::Concat => Lowered("{0}.concat({1})"),
-        F::Flat => Lowered("{0}.flat()"),
-        F::Sum => Lowered("{0}.reduce((s,x)=>s+x,0)"),
-        F::First => Lowered("({0}[0]??null)"),
-        F::At => Lowered("({0}.at({1})??null)"),
-        F::EscapeHtml => Lowered("$escapeHtml({0})"),
-        F::ReplaceAll => Lowered("{0}.replaceAll({1},{2}).toWellFormed()"),
-        F::Split => Lowered("{0}.split({1}).map(p=>p.toWellFormed())"),
-        F::Slice => Lowered("$slice({0},{1},{2})"),
-        F::ParseNumber => Lowered("$num({0})"),
-        F::ToFixed => Lowered("$fixed({0},{1})"),
-        F::Range => Lowered("$range({0})"),
-        F::SortBy => Lowered("$sort({0},{1},{2})"),
-        F::Sin | F::Cos => Refused("Math.sin and Math.cos may differ in the last bits, and Chrome's do from the runner's (sin(2.5)); the page would need the runner's routine"),
-        F::Map | F::Filter => Refused("never a call: the compiler writes the Map and Filter operations"),
-        F::Push | F::Replace | F::Go | F::Open | F::Reset | F::Stack | F::Top | F::Depth | F::SearchParam | F::EncodeRouteSegment
-        | F::Fragment | F::Back | F::Select => Elsewhere("a route function, lowered by routes::call where the page carries a router; compared by the routes check"),
-        F::Params => Refused("the route shell does not collect parameter values across visits"),
-        F::FormatTime => Lowered("$time({0},{1},{2})"),
-        F::FormatDate => Lowered("$date({0},{1},{2})"),
-        F::FormatDay => Lowered("$day({0},{1},{2},{3})"),
-        F::FormatNumber => Lowered("$decimal({0})"),
-        F::FormatDecimal | F::CalendarDiff => Refused(INTL),
-        F::T => Lowered("$t({0},{1},{2})"),
-        F::PerformanceNow => Elsewhere("the elapsed time sampled once for an admitted timer action"),
-        F::Frame | F::Measure | F::RangeFrame | F::ElementFromPoint | F::ElementsFromPoint => Refused(GEOMETRY),
-        F::QuerySelectorAll => Elsewhere("a mounted data selector scoped to the action root"),
-        F::SharedFiles => Refused("a received share's files, which the web host does not receive"),
-    }
 }
 
 #[path = "expr_helpers.rs"]
@@ -328,6 +222,12 @@ struct Entry {
     slot: Option<u32>,
     carried: bool,
     forwards: bool,
+    // Static UTF-8 byte upper bound for strings and scalar number/bool proof for short path segments.
+    text_bound: Option<usize>,
+    number_text: bool,
+    bool_text: bool,
+    scalar_text: bool,
+    bool_val: bool,
     data_key: Option<(usize, usize)>,
     data_words: Vec<dataset::Word>,
     lazy_derive: Option<(u32, Option<exact_plan::ArmsId>)>,
@@ -377,9 +277,15 @@ fn entry(js: String, scalar: bool) -> Entry {
     }
 }
 
+/// Maximum UTF-8 byte length for folding two literal strings at compile time.
+const FOLD_CONCAT_MAX: usize = 256;
+
 /// A value the build knows, printed as its literal.
 fn known(v: Value) -> Option<Entry> {
     let option = matches!(v, Value::Option(_));
+    let bool_val = matches!(v, Value::Bool(_));
+    let scalar_text = bool_val || matches!(v, Value::Number(_));
+    let text_bound = v.as_str().map(str::len);
     Some(Entry {
         js: literal(&v)?,
         scalar: !option,
@@ -388,6 +294,9 @@ fn known(v: Value) -> Option<Entry> {
             Value::Option(payload) => Some(payload.is_some()),
             _ => None,
         },
+        scalar_text,
+        bool_val,
+        text_bound,
         value: Some(v),
         ..Entry::default()
     })
@@ -523,6 +432,18 @@ fn lower_checked(
         printer::page_budget(&ops, &mut statements);
     }
     let defer_writes = action && analysis::defer_writes(plan, &ops, ordered, transactional);
+    let straight_stores = defer_writes
+        && !ops.iter().any(|i| {
+            matches!(
+                i.op,
+                Opcode::Jump
+                    | Opcode::JumpIfFalse
+                    | Opcode::JumpIfNone
+                    | Opcode::Map
+                    | Opcode::Filter
+            )
+        });
+    let mut deferred_stores: Vec<String> = Vec::new();
     let materialize = |name: String, value: &mut Entry, out: &mut String| {
         out.push_str(&format!("var {name}={};", value.js));
         value.js = name;
@@ -828,6 +749,9 @@ fn lower_checked(
                         }
                     }
                     let option = is_option(slot.ty);
+                    let kind = plan.type_(slot.ty).kind;
+                    let bool_val = kind == TypeKind::Bool;
+                    let scalar_text = bool_val || kind == TypeKind::Number;
                     let mut value = scope.slot(plan, id, state()?);
                     if scope.gesture
                         && crate::control::gesture_values::slots(plan)
@@ -838,6 +762,8 @@ fn lower_checked(
                     }
                     Some(Entry {
                         option,
+                        scalar_text,
+                        bool_val,
                         slot: (option || scope.swatch.is_some() || scope.validate_only)
                             .then_some(id),
                         ..entry(value, false)
@@ -1065,6 +991,8 @@ fn lower_checked(
                     }
                     let args = [a, b];
                     Some(Entry {
+                        scalar_text: true,
+                        bool_val: true,
                         condition_key: scope.string_choices.then(|| {
                             let condition_args = args.each_ref().map(Entry::condition_identity);
                             primitive(i.op, &condition_args, scalar)
@@ -1093,6 +1021,24 @@ fn lower_checked(
                         }
                         finite_eval::concat_choices(&args[0], &args[1], scope)?
                             .unwrap_or_else(|| entry(primitive(i.op, &args, true), true))
+                    } else if i.op == Opcode::Concat
+                        && args[0]
+                            .value
+                            .as_ref()
+                            .and_then(Value::as_str)
+                            .zip(args[1].value.as_ref().and_then(Value::as_str))
+                            .is_some_and(|(a, b)| {
+                                a.len()
+                                    .checked_add(b.len())
+                                    .is_some_and(|n| n <= FOLD_CONCAT_MAX)
+                            })
+                    {
+                        let a = args[0].value.as_ref().unwrap().as_str().unwrap();
+                        let b = args[1].value.as_ref().unwrap().as_str().unwrap();
+                        let mut joined = String::with_capacity(a.len() + b.len());
+                        joined.push_str(a);
+                        joined.push_str(b);
+                        known(Value::str(&joined)).unwrap()
                     } else if scope.string_choices && i.op == Opcode::Not {
                         match &args[0].negates {
                             Some(positive) => Entry {
@@ -1113,6 +1059,31 @@ fn lower_checked(
                         }
                         value
                     };
+                    let short_operands = args.iter().all(|a| a.scalar_text);
+                    if matches!(
+                        i.op,
+                        Opcode::Add
+                            | Opcode::Sub
+                            | Opcode::Mul
+                            | Opcode::Div
+                            | Opcode::Rem
+                            | Opcode::Neg
+                    ) && short_operands
+                    {
+                        value.scalar_text = true;
+                    } else if matches!(
+                        i.op,
+                        Opcode::Lt | Opcode::Le | Opcode::Gt | Opcode::Ge | Opcode::Not
+                    ) {
+                        value.scalar_text = true;
+                        value.bool_val = true;
+                    }
+                    if i.op == Opcode::Concat {
+                        value.text_bound = args[0]
+                            .text_bound
+                            .zip(args[1].text_bound)
+                            .and_then(|(a, b)| a.checked_add(b));
+                    }
                     if scope.numeric_style.is_some() && i.op == Opcode::Concat {
                         value.template = finite_eval::Template::join(&args[0], &args[1]);
                     }
@@ -1120,9 +1091,15 @@ fn lower_checked(
                         value =
                             alternatives::attach(value, alternatives::concat(&args[0], &args[1]));
                     }
-                    if ordered && i.op == Opcode::Concat {
+                    if ordered
+                        && i.op == Opcode::Concat
+                        && value
+                            .text_bound
+                            .is_none_or(|b| b > exact_plan::strings::MAX_STRING)
+                    {
                         Helper::CheckedConcat.require(plan);
                         *traps = true;
+                        value.value = None;
                         value.js = checked_concat(&args[0].js, &args[1].js);
                         // An immediate store evaluates its input once, at this point in the turn.
                         if !ops
@@ -1210,6 +1187,8 @@ fn lower_checked(
                         .is_some()
                         .then(|| alternatives::call(plan, id, &stack))
                         .flatten();
+                    let short_encode = id == Stdlib::EncodeRouteSegment as u32
+                        && stack.last().is_some_and(|a| a.number_text || a.bool_text);
                     let mut printed = Entry {
                         forwards,
                         ..call(
@@ -1227,7 +1206,11 @@ fn lower_checked(
                     let mapped = !scope.page
                         && id == Stdlib::Range as u32
                         && ops.get(at + 1).is_some_and(|next| next.op == Opcode::Map);
-                    if ordered && !mapped && printer::can_refuse(plan, i) && printed.value.is_none()
+                    if ordered
+                        && !mapped
+                        && !short_encode
+                        && printer::can_refuse(plan, i)
+                        && printed.value.is_none()
                     {
                         materialize(format!("$v{}", i.pc), &mut printed, &mut statements);
                     }
@@ -1251,7 +1234,7 @@ fn lower_checked(
                     ) {
                         (true, _) => format!("forced.add({id});"),
                         _ if !statements.is_empty() => {
-                            return Err("resource action has several effects".into())
+                            return Err("resource action has several effects".into());
                         }
                         (false, true) => format!("refresh({id},true);"),
                         (false, false) => format!("ask({id},true);"),
@@ -1272,7 +1255,12 @@ fn lower_checked(
                     }
                     if defer_writes {
                         materialize(format!("$s{}", i.pc), &mut value, &mut statements);
-                        statements.push_str(&format!("$stores.push(()=>nav={});", value.js));
+                        let store = format!("nav={};", value.js);
+                        if straight_stores {
+                            deferred_stores.push(store);
+                        } else {
+                            statements.push_str(&format!("$stores.push(()=>nav={});", value.js));
+                        }
                     } else {
                         statements.push_str(&format!("nav={};", value.js));
                     }
@@ -1305,7 +1293,11 @@ fn lower_checked(
                         true => format!("write({},{value});", state()?),
                     };
                     if defer_writes {
-                        statements.push_str(&format!("$stores.push(()=>{{{store}}});"));
+                        if straight_stores {
+                            deferred_stores.push(store);
+                        } else {
+                            statements.push_str(&format!("$stores.push(()=>{{{store}}});"));
+                        }
                     } else {
                         statements.push_str(&store);
                     }
@@ -1470,6 +1462,10 @@ fn lower_checked(
                 Ok(entry(String::new(), false))
             }
             (true, 1) => Ok(stack.pop().unwrap()),
+            (false, 0) if straight_stores => {
+                statements.push_str(&deferred_stores.concat());
+                Ok(entry(statements, false))
+            }
             (false, 0) if defer_writes => Ok(entry(
                 format!("const $stores=[];{statements}for(const $store of $stores)$store();"),
                 false,

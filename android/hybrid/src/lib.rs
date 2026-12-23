@@ -21,7 +21,10 @@ pub mod deadlines;
 mod delta;
 #[cfg(all(exact_native, exact_dialogs))]
 pub mod dialogs;
-#[cfg(exact_dynamic_colours)]
+#[cfg(any(
+    exact_dynamic_colours,
+    all(exact_native, any(exact_material_backdrop, not(target_os = "android")))
+))]
 pub mod dynamic_colours;
 pub mod entries_delta;
 pub mod fields;
@@ -59,7 +62,7 @@ pub mod wall_clock;
 pub mod window;
 mod wire;
 
-pub use delta::wire_role;
+pub use delta::{wire_role, POSN_MAGIC};
 pub(crate) use measure::CachedMeasure;
 pub use measure::{AndroidMeasure, FixedMeasure};
 
@@ -71,7 +74,7 @@ pub use flight::FlightState;
 pub(crate) use http::QueueTransport;
 pub use http::{
     decode_http_headers, encode_http_headers, encode_http_requests, failure_kind_from_wire,
-    launch_requests, launch_urls, preload_stands_in, PendingHttp,
+    launch_urls, preload_stands_in, PendingHttp,
 };
 #[cfg(any(exact_wall_clock, not(exact_core_product)))]
 pub use wall_clock::WallClockSample;
@@ -162,12 +165,17 @@ pub struct Session {
     pub(crate) cover_roots: BTreeSet<u32>,
     pub(crate) prev_quiet: BTreeMap<u32, (f32, f32, bool)>,
     pub(crate) sent_nodes: HashMap<u32, u32>,
+    pub(crate) sent_geom: HashMap<u32, crate::delta::SentGeom>,
+    pub(crate) sent_geom_walks: u64,
     pub(crate) sent_children: HashMap<u32, Vec<u32>>,
     pub(crate) sent_inert: BTreeSet<u32>,
     pub(crate) sent_entry_nodes: BTreeSet<u32>,
     #[cfg(all(exact_native, exact_scene_admission))]
     pub(crate) sent_scopes: HashMap<u32, material::ScopeKey>,
-    #[cfg(exact_dynamic_colours)]
+    #[cfg(any(
+        exact_dynamic_colours,
+        all(exact_native, any(exact_material_backdrop, not(target_os = "android")))
+    ))]
     pub(crate) dynamic_colours: dynamic_colours::DynamicColourState,
     pub(crate) gesture_nodes: BTreeSet<u32>,
     pub(crate) prev_gesture_styles: HashMap<u32, (u8, [u32; 6])>,
@@ -430,12 +438,17 @@ impl Session {
             cover_roots: BTreeSet::new(),
             prev_quiet: BTreeMap::new(),
             sent_nodes: HashMap::with_capacity(512),
+            sent_geom: HashMap::new(),
+            sent_geom_walks: 0,
             sent_children: HashMap::with_capacity(256),
             sent_inert: BTreeSet::new(),
             sent_entry_nodes: BTreeSet::new(),
             #[cfg(all(exact_native, exact_scene_admission))]
             sent_scopes: HashMap::new(),
-            #[cfg(exact_dynamic_colours)]
+            #[cfg(any(
+                exact_dynamic_colours,
+                all(exact_native, any(exact_material_backdrop, not(target_os = "android")))
+            ))]
             dynamic_colours: dynamic_colours::DynamicColourState::default(),
             gesture_nodes: BTreeSet::new(),
             prev_gesture_styles: HashMap::new(),
@@ -924,6 +937,15 @@ impl Session {
         self.engine
             .pop_surface_message()
             .map(|msg| (msg.target, msg.text))
+    }
+
+    /// Drain committed clipboard writes from the engine in action order (hostless test helper).
+    #[doc(hidden)]
+    pub fn take_clipboard_writes_for_test(&mut self) -> Vec<String> {
+        let mut out = Vec::new();
+        self.engine
+            .take_clipboard_writes(|text| out.push(text.to_owned()));
+        out
     }
 }
 

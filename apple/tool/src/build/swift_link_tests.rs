@@ -51,11 +51,11 @@ fn macos_release_passes_options_to_the_right_driver_stage() {
         for flag in [
             "-dead_strip_dylibs",
             "-no_exported_symbols",
-            "-objc_stubs_small",
             "-no_function_starts",
         ] {
             assert!(passes(flag), "{link:?}");
         }
+        assert!(!passes("-objc_stubs_small"), "{link:?}");
         assert_eq!(passes("-no_adhoc_codesign"), !unsigned);
         // Preserve DWARF for dsymutil and the Rust thread-local zero-fill layout.
         assert!(!link

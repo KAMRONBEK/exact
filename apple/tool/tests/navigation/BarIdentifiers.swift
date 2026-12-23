@@ -153,6 +153,9 @@ final class Snapshot {
   func acceptsTarget(_ node: UInt32, generation: UInt32) -> Bool { true }
 }
 
+/// No keyboard opens in this harness.
+@MainActor func openKeyboardMinY(in host: UIView) -> CGFloat? { nil }
+
 @MainActor
 final class SessionView: UIView {
   var snapshot: Snapshot?

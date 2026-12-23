@@ -40,6 +40,7 @@ macro_rules! session_jni {
 mod clipboard;
 #[cfg(exact_dynamic_colours)]
 mod dynamic_colours;
+#[cfg(not(exact_no_gestures))]
 mod gestures;
 #[cfg(exact_layout_motion)]
 mod layout;
@@ -76,6 +77,7 @@ type JString = JObject;
 type JArray = JObject;
 type JByteArray = JArray;
 type JIntArray = JArray;
+#[cfg(any(not(exact_no_gestures), feature = "clipboard-writer", exact_wakelock))]
 type JLongArray = JArray;
 type JFloatArray = JArray;
 type JDoubleArray = JArray;
@@ -109,12 +111,9 @@ const FN_GET_STRING_LENGTH: usize = 164;
 const FN_GET_ARRAY_LENGTH: usize = 171;
 const FN_NEW_OBJECT_ARRAY: usize = 172;
 const FN_SET_OBJECT_ARRAY_ELEMENT: usize = 174;
-const FN_NEW_INT_ARRAY: usize = 179;
 const FN_NEW_FLOAT_ARRAY: usize = 181;
-const FN_NEW_DOUBLE_ARRAY: usize = 182;
-const FN_GET_LONG_ARRAY_REGION: usize = 204;
 const FN_GET_FLOAT_ARRAY_REGION: usize = 205;
-const FN_SET_INT_ARRAY_REGION: usize = 211;
+#[cfg(any(not(exact_no_gestures), feature = "clipboard-writer", exact_wakelock))]
 const FN_SET_LONG_ARRAY_REGION: usize = 212;
 const FN_SET_FLOAT_ARRAY_REGION: usize = 213;
 const FN_SET_DOUBLE_ARRAY_REGION: usize = 214;
@@ -512,45 +511,6 @@ impl Drop for JniMeasure {
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn Java_exact_android_Native_launchUrls(
-    env: JNIEnv,
-    _class: JClass,
-    plan_bytes: JByteArray,
-    url: JString,
-) -> JObjectArray {
-    let Some(bytes) = read_byte_array(env, plan_bytes) else {
-        return ptr::null_mut();
-    };
-    let url = read_jstring(env, url);
-    let urls = crate::launch_urls(&bytes, &url);
-    new_string_array(env, &urls)
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn Java_exact_android_Native_launchRequests(
-    env: JNIEnv,
-    _class: JClass,
-    plan_bytes: JByteArray,
-    url: JString,
-) -> JByteArray {
-    let Some(bytes) = read_byte_array(env, plan_bytes) else {
-        return ptr::null_mut();
-    };
-    let url = read_jstring(env, url);
-    let reqs = crate::launch_requests(&bytes, &url);
-    if reqs.is_empty() {
-        return ptr::null_mut();
-    }
-    match crate::encode_http_requests(&reqs) {
-        Ok(frame) => new_byte_array(env, &frame),
-        Err(refusal) => {
-            throw_refusal(env, &refusal);
-            ptr::null_mut()
-        }
-    }
-}
-
 #[cfg(exact_material_type)]
 unsafe fn window_font(env: JNIEnv, words: JWindowFont) -> Option<exact_core::style_ir::BodyFont> {
     let bits = raw::read_int_array(env, words, "material-sp")?;
@@ -732,7 +692,13 @@ session_jni!(Java_exact_android_Native_takeDelta(
     env, session: &mut Session
 ) -> JByteArray, fallback(ptr::null_mut()) {
     match session.take_delta() {
-        Some(bytes) => new_byte_array(env, bytes),
+        Some(bytes) => {
+            let arr = new_byte_array(env, bytes);
+            if arr.is_null() {
+                session.rollback_failed_take();
+            }
+            arr
+        }
         None => ptr::null_mut(),
     }
 });
@@ -847,6 +813,16 @@ session_jni!(Java_exact_android_Native_failHttp(
         now_ms.max(0) as u64,
     ))
 });
+
+/// The kernel ignores cores the app may not use, and refuses a mask with no others.
+#[no_mangle]
+pub extern "C" fn Java_exact_android_Native_runOnCores(_: JNIEnv, _: JClass, mask: JLong) {
+    extern "C" {
+        fn sched_setaffinity(thread: i32, size: usize, mask: *const JLong) -> i32;
+    }
+    // SAFETY: Thread 0 is the caller, and the kernel reads `size` bytes of `mask`.
+    unsafe { sched_setaffinity(0, size_of::<JLong>(), &mask) };
+}
 
 // Press, submit and native alert activation all address a target in the presented revision.
 macro_rules! target_jni {
@@ -1206,12 +1182,12 @@ session_jni!(Java_exact_android_LocalCalls_sample(
     ticket: JLong,
     sequence: JLong,
     bytes: JByteArray,
+    now: JLong,
 ) -> JBoolean, fallback(0) {
     let Some(bytes) = read_byte_array(env, bytes) else {
         return 0;
     };
-    session.publish_local_sample(ticket as u64, sequence as u64, &bytes)
-        as JBoolean
+    session.publish_local_sample(ticket as u64, sequence as u64, &bytes, now as u64) as JBoolean
 });
 
 #[cfg(exact_android_open_url)]

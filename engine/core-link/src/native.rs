@@ -382,12 +382,12 @@ pub(super) fn supports_open_paint(
 ) -> bool {
     use exact_core_plan::paint::PaintField as F;
     field.is_some_and(F::supports_open_scalar)
-        || host == AdmissionHost::AppKit
-            && (id == StyleId::PlaceholderColor
-                || matches!(
-                    field,
-                    Some(F::Fill | F::Stroke | F::CaretColor | F::ColorScheme)
-                ))
+        || host == AdmissionHost::AppKit && id == StyleId::PlaceholderColor
+        || matches!(host, AdmissionHost::AppKit | AdmissionHost::AndroidCanvas)
+            && matches!(
+                field,
+                Some(F::Fill | F::Stroke | F::CaretColor | F::ColorScheme)
+            )
 }
 
 pub const UIKIT_PAINT_REPAIR: &str = r#"Choose supported literal values in every branch. For example, use color-scheme=(scheme == "dark" ? "dark" : "light")."#;
@@ -607,6 +607,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         Transition(Property),
         OpenTransition,
         BorderPattern,
+        CaretRole,
         Range,
         PullToRefresh,
     }
@@ -641,6 +642,8 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             }
         } else if border_pattern(b) {
             record(Gap::BorderPattern, site);
+        } else if b.is_style(StyleId::CaretColor) && super::style::caret_follows_host(p, &b) {
+            record(Gap::CaretRole, site);
         }
     }
     gaps.into_iter().map(|(gap, sites)| {
@@ -662,6 +665,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "host.android.border-pattern".into(),
                 "Android draws dashed and dotted borders as solid lines.".into(),
                 "Use `solid` for the border style or `none` to hide the border.".into(),
+            ),
+            Gap::CaretRole => (
+                "host.android.caret-role".into(),
+                "Android cannot follow a system colour in `caret-color`.".into(),
+                "Use a fixed colour, such as `light-dark(#0b57d0, #a8c7fa)`, or omit `caret-color` to keep the device's cursor.".into(),
             ),
             Gap::Range => (
                 "input.range".into(),

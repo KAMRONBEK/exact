@@ -188,3 +188,34 @@ fn a_wrapping_column_with_a_negative_margin_breaks_at_its_content_height() {
         assert_eq!(edited, shapes(&reference), "edited to stretch");
     }
 }
+
+#[test]
+fn a_wrapping_column_keeps_its_lines_after_an_edit_gives_it_a_negative_margin() {
+    let page = BoxStyle {
+        flex_direction: FlexDirection::Column,
+        size: [LengthValue::Px(300.), LengthValue::Auto],
+        ..container()
+    };
+    let (mut tree, root) = flat(page, &[]);
+    let level = BoxStyle {
+        display: Display::Flex,
+        flex_direction: FlexDirection::Column,
+        flex_shrink: 0.,
+        ..Default::default()
+    };
+    let level = tree.insert(Some(root), level);
+    let column = tree.insert(Some(level), wrapping());
+    tree.insert(Some(column), sized(30., 16.));
+    tree.insert(Some(column), sized(0., 0.));
+    let last = tree.insert(Some(column), sized(0., 0.));
+    let mut style = tree.style(last).clone();
+    style.margin = [-3., 0., 0., 4.].map(LengthValue::Px);
+
+    let edited = edits::relaid_by(flex_factory, true, tree, root, &[(last, style)]);
+    let (_, size, offsets) = edited.iter().find(|s| s.0 == column).unwrap();
+    // Chromium 159's numbers. The first box is taller than the 13 px of content.
+    assert_eq!(size.height, px(13.));
+    let expected =
+        [(0., 0.), (0., 16.), (4., 13.)].map(|(x, y)| LayoutPoint { x: px(x), y: px(y) });
+    assert_eq!(offsets[..], expected);
+}

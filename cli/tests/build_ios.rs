@@ -16,6 +16,116 @@ fn exact_bin() -> &'static str {
     env!("CARGO_BIN_EXE_exact")
 }
 
+#[cfg(target_os = "macos")]
+fn dev_ios_fixture() -> TempDir {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = TempDir::new().unwrap();
+    let app = dir.path();
+    make_app_with_domains(app, &[]);
+    fs::write(
+        app.join("app.contract"),
+        r#"component App:
+  state got = ""
+  action took(e: DragEvent):
+    got = "dropped"
+  view:
+    view drop=took dropAccept="x-exact/item" aria-label="Slot":
+      text got
+"#,
+    )
+    .unwrap();
+    let xcrun = app.join("xcrun");
+    fs::write(
+        &xcrun,
+        r#"#!/bin/sh
+test "$*" = "simctl list devices available -j" || exit 1
+echo '{"devices":{"SimRuntime.iOS-18-0":[{"udid":"probe","name":"iPhone"}]}}'
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(xcrun, fs::Permissions::from_mode(0o755)).unwrap();
+
+    dir
+}
+
+#[cfg(target_os = "macos")]
+fn dev_ios(app: &Path, sim: &str) -> Command {
+    let mut dev = Command::new(exact_bin());
+    dev.current_dir(app)
+        .env_remove("EXACT_TOOLCHAIN_ROOT")
+        .env("EXACT_APPLE_TOOLS", app)
+        .env("CARGO_NET_OFFLINE", "true")
+        .args(["dev", "ios", "--sim", sim, "--json"]);
+    dev
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn dev_ios_once_reaches_the_resident_build_for_a_native_drop_target() {
+    let dir = dev_ios_fixture();
+    let app = dir.path();
+    fs::create_dir(app.join(".exact")).unwrap();
+    let saved = app.join(".exact/simulator");
+    fs::write(&saved, "previous\n").unwrap();
+
+    // Stop at the resident host build without requiring Xcode or the network.
+    let cache = TempDir::new().unwrap();
+    let output = dev_ios(app, "probe")
+        .env("CARGO_HOME", cache.path())
+        .arg("--once")
+        .output()
+        .unwrap();
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(3), "{result}");
+    let finding = &result["findings"][0];
+    assert_eq!(finding["id"], "dev.refused");
+    assert!(finding["expected"].is_null());
+    let message = finding["message"].as_str().unwrap();
+    assert!(message.contains("cargo fetch --locked"), "{message}");
+    assert_eq!(fs::read_to_string(saved).unwrap(), "previous\n");
+    assert!(!app.join(".exact/dev-web").exists());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn dev_ios_once_preserves_the_simulator_selection_hint() {
+    let dir = dev_ios_fixture();
+    let output = dev_ios(dir.path(), "missing")
+        .arg("--once")
+        .output()
+        .unwrap();
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(3), "{result}");
+    let finding = &result["findings"][0];
+    assert_eq!(finding["id"], "dev.refused");
+    assert_eq!(finding["expected"], "--sim <udid|name>");
+    assert!(!dir.path().join(".exact/simulator").exists());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn dev_ios_identifies_both_web_build_results() {
+    let dir = dev_ios_fixture();
+    let app = dir.path();
+    // A missing simulator ends the foreground command after the first web report.
+    let check = |report: &str| {
+        let output = dev_ios(app, "missing")
+            .args(["--port", "0"])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(3), "{stderr}");
+        assert!(
+            stderr.contains(&format!("exact dev (web): {report} (")),
+            "{stderr}"
+        );
+    };
+    check("build failed");
+    make_app_with_domains(app, &[]);
+    check("built");
+}
+
 fn make_app(dir: &Path) {
     make_app_with_domains(dir, &["applinks:example.org"]);
 }
@@ -279,12 +389,13 @@ fn build_ios_unsigned_emits_pure_stdout_envelope_and_stderr_ndjson_events() {
         .unwrap();
     if cfg!(windows) {
         let env: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(output.status.code(), Some(1));
-        assert_eq!(env["findings"][0]["id"], "build.stamp-refused");
-        assert_eq!(
-            env["findings"][0]["message"],
-            "stamp.publication: iOS stamping requires a Linux or Apple host"
-        );
+        assert_eq!(output.status.code(), Some(3));
+        assert_eq!(env["findings"][0]["id"], "build.host-unavailable");
+        assert!(env["findings"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("macOS with Xcode"));
+        assert!(output.stderr.is_empty());
         assert!(std::fs::read_dir(out.path()).unwrap().next().is_none());
         return;
     }
@@ -500,6 +611,170 @@ fn mobile(app: &Path, args: &str, sdk: bool) -> serde_json::Value {
     assert!(!app.join(".exact").exists());
     assert!(!app.join("output").exists());
     env
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_remote_ios_requires_a_worker() {
+    let app = TempDir::new().unwrap();
+    make_app(app.path());
+    let run = |host: &str, args: &str| {
+        let output = Command::new(exact_bin())
+            .current_dir(app.path())
+            .env("EXACT_REMOTE_IOS_HOST", host)
+            .env_remove("EXACT_TOOLCHAIN_ROOT")
+            .env("PATH", "")
+            .args(args.split_whitespace())
+            .arg("--json")
+            .output()
+            .unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["exit_code"], output.status.code().unwrap());
+        assert_eq!(report["artifacts"], serde_json::json!([]));
+        assert!(!app.path().join(".exact").exists());
+        report
+    };
+    let host = "unprobed.invalid";
+    let setup = run(host, "setup --check");
+    assert_eq!(setup["result"]["targets"]["ios"]["ready"], false, "{setup}");
+    assert!(run("  ", "build ios --plan")["result"]["build_mode"].is_null());
+    let plan = run(host, "build ios --plan");
+    assert_eq!(
+        plan["result"]["blockers"][0],
+        setup["result"]["targets"]["ios"]["remedy"]
+    );
+    assert_eq!(plan["result"]["build_mode"], "remote-prebuilt-ios-host");
+    assert_eq!(plan["result"]["state"], "blocked");
+    let signed = run(host, "build ios");
+    assert_eq!(
+        signed["findings"][0]["message"],
+        plan["result"]["blockers"][0]
+    );
+    let release = run("", "build ios --release --plan");
+    assert!(
+        release["result"]["blockers"]
+            .as_array()
+            .unwrap()
+            .contains(&plan["result"]["blockers"][0]),
+        "{release}"
+    );
+    let refused = run(host, "build ios --unsigned");
+    assert_eq!(refused["findings"][0]["id"], "build.host-unavailable");
+    assert_eq!(
+        refused["findings"][0]["message"],
+        plan["result"]["blockers"][0]
+    );
+    let direct = run(host, "build ios --release --profile direct --plan");
+    assert_eq!(direct["result"]["state"], "blocked");
+    assert!(
+        direct["result"]["blockers"][0]
+            .as_str()
+            .unwrap()
+            .contains("macOS with Xcode"),
+        "{direct}"
+    );
+}
+
+#[test]
+fn seeded_an_approved_ios_archive_is_checked_offline() {
+    let dir = TempDir::new().unwrap();
+    let app = dir.path().join("shop");
+    fs::create_dir(&app).unwrap();
+    fs::write(
+        app.join("app.contract"),
+        "component Shop\n  view\n    text \"Hi\"\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.shop","name":"Shop"}}"#,
+    )
+    .unwrap();
+    let worker = Command::new("python3")
+        .args([
+            "-I",
+            "-B",
+            "-c",
+            r#"
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from mobile_products import Products, release
+fixture = Products()
+fixture.root = Path(sys.argv[2])
+fixture.source = release.source_id(fixture.root / "shop")
+root, meta, _, _ = fixture.unsigned_archive()
+print(release.seal(root, meta))
+"#,
+        ])
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../toolchain/tests"))
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert!(worker.status.success(), "{worker:?}");
+    let digest = String::from_utf8(worker.stdout).unwrap();
+    // The source inventory covers this directory, so the publisher must leave no file in it.
+    let scratch = app.join("tmp");
+    fs::create_dir(&scratch).unwrap();
+    let run = |mode: &[&str], approval: &str| {
+        let output = Command::new(exact_bin())
+            .current_dir(&app)
+            .env_remove("EXACT_TOOLCHAIN_ROOT")
+            .env_remove("EXACT_WORKER_PUBLIC_KEY")
+            .env_remove("EXACT_WORKER_SIGNATURE")
+            .env("EXACT_REMOTE_IOS_HOST", "unprobed.invalid")
+            .envs(["TMPDIR", "TEMP", "TMP"].map(|name| (name, &scratch)))
+            .args(["build", "ios", "--release", "--profile", "app-store"])
+            .args(mode)
+            .args(["--json", "--store-input", "../ios", "--expect", approval])
+            .output()
+            .unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["artifacts"], serde_json::json!([]));
+        report
+    };
+    let plan = |approval: &str| run(&["--plan"], approval);
+    let approved = plan(digest.trim());
+    assert_eq!(approved["result"]["state"], "prepared", "{approved}");
+    assert_eq!(approved["result"]["signed"], false);
+    assert_eq!(approved["result"]["store"]["store_qualified"], false);
+    let refusal = |approval: &str, reason: &str| {
+        let report = plan(approval);
+        assert_eq!(report["findings"][0]["id"], "build.producer-unavailable");
+        assert!(
+            report["findings"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains(reason),
+            "{report}"
+        );
+    };
+    refusal(&"0".repeat(64), "worker approval mismatch");
+    if cfg!(windows) {
+        // An app that no longer compiles shows that the refusal comes first.
+        let source = fs::read(app.join("app.contract")).unwrap();
+        fs::write(app.join("app.contract"), "component").unwrap();
+        let export = run(&["--out", "../export"], digest.trim());
+        fs::write(app.join("app.contract"), source).unwrap();
+        let reason = export["findings"][0]["message"].as_str().unwrap();
+        assert!(reason.contains("macOS with Xcode"), "{export}");
+        // The suggested command is the offline check of this archive.
+        let next = export["findings"][0]["fixes"][0]["action"]["argv"]
+            .as_array()
+            .unwrap();
+        let next: Vec<_> = next.iter().map(|arg| arg.as_str().unwrap()).collect();
+        assert!(next.contains(&"--plan"), "{export}");
+        assert!(next.ends_with(&["--store-input", "../ios", "--expect", digest.trim()]));
+        assert!(!dir.path().join("export").exists());
+    }
+    fs::write(
+        app.join("app.contract"),
+        "component Shop\n  view\n    text \"Changed\"\n",
+    )
+    .unwrap();
+    refusal(digest.trim(), "source mismatch");
+    fs::write(dir.path().join("ios/App.xcarchive/Info.plist"), b"changed").unwrap();
+    refusal(digest.trim(), "worker contents changed");
 }
 
 #[test]
@@ -752,10 +1027,17 @@ fn seeded_device_requires_external_signing_before_publication() {
         assert_eq!(output.status.code(), Some(3), "{envelope}");
         assert_eq!(finding["id"], "build.signing-unavailable");
         let why = finding["message"].as_str().unwrap();
-        assert!(
-            why.contains("--unsigned") && why.contains("externally"),
-            "{why}"
-        );
+        if cfg!(windows) {
+            assert!(
+                why.contains("macOS with Xcode") && !why.contains("--unsigned"),
+                "{why}"
+            );
+        } else {
+            assert!(
+                why.contains("--unsigned") && why.contains("externally"),
+                "{why}"
+            );
+        }
         assert!(fs::read_dir(out.path()).unwrap().next().is_none());
     }
 }

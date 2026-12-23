@@ -517,8 +517,9 @@ fn emit_window_links(selected: &SelectedPlan, header: &mut String, swift: &mut S
         || selected.keep_running
         || selected.status_items
         || selected.accessory;
-    swift_sources!(swift; selected.accessory => ["let macAccessory = Bundle.main.object(forInfoDictionaryKey: \"LSUIElement\") as? Bool == true\n"]
-        else "let macAccessory = false\n");
+    // A constant lets a release drop the menu bar an accessory never installs.
+    swift_sources!(swift; selected.accessory && selected.archive_plan.development => ["let macAccessory = Bundle.main.object(forInfoDictionaryKey: \"LSUIElement\") as? Bool == true\n"]
+        else if selected.accessory { "let macAccessory = true\n" } else { "let macAccessory = false\n" });
     swift_sources!(swift; retains_window => [include_str!("../swift/KeptWindow.swift")]
         else r#"struct MacKeptWindow {
   var active: Bool { false }
@@ -548,8 +549,8 @@ fn emit_window_links(selected: &SelectedPlan, header: &mut String, swift: &mut S
             "(app?.windowRegistryStorage as? MacWindowRegistry)?.liveCount ?? 1", "1";
     }
 
-    // A URL opens Core immediately. Captured windows also open "/" for null links.
-    let opens = !selected.worker_engine && !selected.system_scheme;
+    // A child can save its initial viewport. Defer both the URL and the default route.
+    let opens = !selected.worker_engine && !selected.viewport;
     writeln!(swift, "let macWindowOpensAtCreation = {opens}").unwrap();
     let windows = selected.multi_window && !selected.origin;
     hooks! { swift, windows;

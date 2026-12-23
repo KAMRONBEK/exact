@@ -5,9 +5,13 @@ use super::{
 };
 use crate::mutations::{ElementRef, ScriptAction};
 
+// CSS Text §4.1.1 excludes form feed, which CSS Syntax treats as whitespace.
+pub(super) fn collapsible_space(c: char) -> bool {
+    matches!(c, ' ' | '\n' | '\t' | '\r')
+}
+
 pub(super) fn css_whitespace(text: &str) -> bool {
-    text.bytes()
-        .all(|c| matches!(c, b' ' | b'\n' | b'\t' | b'\r'))
+    text.chars().all(collapsible_space)
 }
 
 pub(super) fn plain_block(s: &Resolved) -> bool {
@@ -125,10 +129,15 @@ impl Build<'_, '_, '_> {
     pub(super) fn check_unverified_row(&mut self, index: usize) -> Result<(), String> {
         let node = &self.doc.elements[index];
         let style = &self.styles[index];
-        // independent_text already limits measurements in the body and
-        // its inline containers to geometry unaffected by line placement.
+        // Body labels can move an inline without changing its measured sizes.
+        // At image load, only the image and its flex rows have size checks.
+        // No assertion reads the height of the line containing the image.
         if (self.doc.quirks && self.independent_text.contains(&index))
             || node.name == "body"
+            || self
+                .doc
+                .loading_image()
+                .is_some_and(|image| self.doc.elements[image].parent == Some(index))
             || (inline(style.display)
                 && node
                     .parent
@@ -453,6 +462,11 @@ impl Build<'_, '_, '_> {
     }
 
     pub(super) fn serif_spaces(&self, index: usize, children: &[Child]) -> bool {
+        if self.doc.loading_image().is_some() {
+            // image_labels admits only a nonbreaking space and collapsible
+            // whitespace in a flex row. The space forms an anonymous item.
+            return self.styles[index].display == Display::Flex && self.serif_line(index);
+        }
         if self.doc.quirks
             || !self.doc.actions.is_empty()
             || self.styles[index].display != Display::Block
@@ -566,7 +580,7 @@ impl Build<'_, '_, '_> {
                     return false;
                 }
                 if item(i) {
-                    super::flow::local_absolute(self.doc, self.styles, self.computed, i)
+                    super::flow::local_absolute(self.doc, self.computed, i)
                 } else {
                     !s.positioned
                 }

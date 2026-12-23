@@ -600,7 +600,7 @@ fn a_host_compiler_needs_permission_and_its_own_library() {
     fs::write(&external, []).unwrap();
     assert_eq!(
         find(true, Some(external.clone())),
-        Some((path.clone(), Vec::new(), external))
+        Some((path.clone(), vec!["-J-Xmx1G".into()], external))
     );
     let adjacent = path
         .parent()
@@ -610,7 +610,10 @@ fn a_host_compiler_needs_permission_and_its_own_library() {
         .join("lib/kotlin-stdlib.jar");
     fs::create_dir_all(adjacent.parent().unwrap()).unwrap();
     fs::write(&adjacent, []).unwrap();
-    assert_eq!(find(false, None), Some((path, Vec::new(), adjacent)));
+    assert_eq!(
+        find(false, None),
+        Some((path, vec!["-J-Xmx1G".into()], adjacent))
+    );
 }
 
 #[cfg(unix)]
@@ -1010,7 +1013,9 @@ full_sources=()
 for f in "$java_dir"/*.kt; do
     base=$(basename "$f")
     case "$base" in
-        ExactSymbolStub.kt|ImageStoreStub.kt|ImageEventsStub.kt|Tier2HostStub.kt|DeadlineWakeStub.kt|ExactVideoHostStub.kt|ExactFontRegistryStub.kt|ExactDialogHostStub.kt|ExactPredictiveBackStub.kt)
+        ChildOrderStub.kt|ExactSymbolStub.kt|ImageStoreStub.kt|ImageEventsStub.kt|ImageSizesStub.kt|\
+        Tier2HostStub.kt|DeadlineWakeStub.kt|ExactVideoHostStub.kt|ExactFontRegistryStub.kt|\
+        ExactDialogHostStub.kt|ExactPredictiveBackStub.kt)
             continue
             ;;
     esac
@@ -1018,6 +1023,7 @@ for f in "$java_dir"/*.kt; do
 done
 full_sources+=(
     "$java_dir/clock/DeadlineWake.kt"
+    "$java_dir/order/ChildOrder.kt"
     "$java_dir/video/VideoGeometry.kt"
     "$java_dir/video/ExactVideoHost.kt"
     "$java_dir/video/ExactVideoControls.kt"

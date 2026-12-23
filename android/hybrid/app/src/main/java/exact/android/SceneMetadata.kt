@@ -42,6 +42,12 @@ data class SceneEntry(
     val isBackIncoming: Boolean = false,
 )
 
+const val FIT_FILL = 0
+const val FIT_CONTAIN = 1
+const val FIT_COVER = 2
+const val FIT_NONE = 3
+const val FIT_SCALE_DOWN = 4
+
 internal fun SceneNode.readTextStyle(buf: ByteBuffer) {
     textColor = buf.int
     fontSize = buf.float
@@ -143,7 +149,7 @@ internal data class FieldHints(
     val left: Float = 0f,
     val scrollMarginTop: Float = 0f,
     val scrollMarginBottom: Float = 0f,
-)
+) : CaretHint()
 
 internal fun ByteBuffer.readFieldHints(tag: Int): FieldHints {
     if (tag == 7) {
@@ -151,15 +157,20 @@ internal fun ByteBuffer.readFieldHints(tag: Int): FieldHints {
         val imagePadding = float
         return FieldHints(traits, 0, float, float, float, float, scrollMarginTop = imagePadding)
     }
-    val traits = int
+    val packed = int
     val color = int
+    val caretBit = 1 shl 20
+    val caret = if (CARET_COLOR && packed and caretBit != 0) int else null
+    val traits = if (caret == null) packed else packed and caretBit.inv()
     val above = if (tag >= 5) float else 0f
     val below = if (tag >= 5) float else 0f
-    return if (tag == 3 || tag == 6) {
+    val hints = if (tag == 3 || tag == 6) {
         FieldHints(traits, color, float, float, float, float, above, below)
     } else {
         FieldHints(traits, color, scrollMarginTop = above, scrollMarginBottom = below)
     }
+    if (CARET_COLOR) hints.caretColor = caret
+    return hints
 }
 
 internal fun SceneState.beginFieldMounts(whole: Boolean): Map<Int, Int>? {

@@ -393,6 +393,23 @@ fn prepare_for(
     }
 }
 
+fn lower_plan(
+    plan: &mut exact_plan::Plan,
+    manifest: &contract::Manifest,
+    production: bool,
+) -> Result<(), Box<Diagnostic>> {
+    if !plan.theme.is_empty() {
+        // A new plan can reuse the buffer addresses that key the bridge's theme tables.
+        exact_plan_kernel_helpers::bridge::role_overrides(plan);
+    }
+    admission::auth::lower(plan, &manifest.json);
+    app_data::delivery(plan, manifest, production)?;
+    admission::authored_data(&manifest.json)?;
+    admission::omit_native_hatch_props(plan);
+    grouped::neutral(plan);
+    Ok(())
+}
+
 fn prepare_inner(
     options: &Build,
     census: &mut census::Census,
@@ -467,11 +484,7 @@ fn prepare_inner(
     }
     let authored = compiled;
     let mut compiled = compiled.clone();
-    admission::auth::lower(&mut compiled, manifest);
-    app_data::delivery(&mut compiled, admitted, !options.development)?;
-    admission::authored_data(manifest)?;
-    admission::omit_native_hatch_props(&mut compiled);
-    grouped::neutral(&mut compiled);
+    lower_plan(&mut compiled, admitted, !options.development)?;
     let reading = timed();
     let compiled_text = map.compiled_sources().collect::<BTreeMap<_, _>>();
     // Reuse the SourceMap's already-loaded sources and design directly instead of

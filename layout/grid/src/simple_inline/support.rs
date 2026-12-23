@@ -4,7 +4,7 @@ use crate::geometry::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
-use crate::{GridFrame, Phase};
+use crate::GridFrame;
 use exact_layout::*;
 
 pub(super) const MAX_MIN_PROBE_DEPTH: u8 = 5;
@@ -22,6 +22,7 @@ pub(super) enum ItemNat {
         padding: LayoutSides,
         baseline: Option<LayoutUnit>,
         fixed_x: Option<(LayoutUnit, Definite)>,
+        fitted: bool,
     },
     Container {
         overflow: LayoutRect,
@@ -111,45 +112,24 @@ pub(crate) fn prepare_grid_frame_for_pool(f: &mut GridFrame) -> bool {
     {
         return false;
     }
-    f.pending = None;
-    f.geometry = None;
-    f.placement = None;
-    f.lanes = None;
-    f.axes = [None, None];
-    f.refs.arena = None;
-    f.children = ChildList::default();
-    f.baselines = Default::default();
     let keep = if f.laid_out.len() <= 16 { 16 } else { 64 };
-    fn trim<T>(v: &mut Vec<T>, keep: usize) {
+    fn emptied<T>(v: &mut Vec<T>, keep: usize) -> Vec<T> {
         v.clear();
         v.shrink_to(keep);
+        core::mem::take(v)
     }
-    trim(&mut f.inline_contributions, keep);
-    trim(&mut f.laid_out, keep);
-    trim(&mut f.row_measured, keep);
-    trim(&mut f.out_of_flow, 16);
-    f.positioned.clear();
-    f.positioned.shrink_to(16);
-    trim(&mut f.refs.retained, keep);
-    true
-}
-
-pub(crate) fn recycle_grid_frame(f: &mut GridFrame, kind: &QuestionKind) -> bool {
-    f.kind = kind.clone();
-    f.phase = Phase::Initialize;
-    f.repeats = Default::default();
-    f.intrinsic_min = None;
-    f.inline_cursor = 0;
-    f.column_review = None;
-    f.reviewed_columns = false;
-    f.repeat_columns = false;
-    f.repeated_for_intrinsic = false;
-    f.index = 0;
-    f.laid_out_held_from = 0;
-    f.overflow = LayoutRect::default();
-    f.scroll_content = None;
-    f.measured_block = true;
-    f.lanes = None;
+    let mut fresh = GridFrame::with_children(&f.kind, f.children_of);
+    fresh.inline_contributions = emptied(&mut f.inline_contributions, keep);
+    fresh.laid_out = emptied(&mut f.laid_out, keep);
+    fresh.row_measured = emptied(&mut f.row_measured, keep);
+    fresh.out_of_flow = emptied(&mut f.out_of_flow, 16);
+    fresh.positioned = core::mem::take(&mut f.positioned);
+    fresh.positioned.clear();
+    fresh.positioned.shrink_to(16);
+    fresh.refs.retained = emptied(&mut f.refs.retained, keep);
+    // Without its arena the old frame drops its maps here instead of retiring them.
+    f.refs.arena = None;
+    *f = fresh;
     true
 }
 
@@ -327,7 +307,7 @@ pub(super) fn auto_col_h_margin(cs: &BoxStyle, calc: &CalcTable) -> Option<Layou
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn check_auto_min_col(
+pub(crate) fn check_auto_min_col(
     tree: &dyn LayoutTree,
     ch: NodeKey,
     c0: usize,
@@ -345,6 +325,9 @@ pub(super) fn check_auto_min_col(
         if col.min == Breadth::Auto && matches!(col.max, Breadth::Flex(_)) {
             k_auto += 1;
             min_auto_w = min_auto_w.min(w);
+        } else if let Breadth::Fixed(minimum) = col.min {
+            // Items size the automatic tracks before the free space grows this one.
+            non_auto_sum += i64::from(minimum.raw());
         } else {
             non_auto_sum += w;
         }
@@ -410,6 +393,8 @@ pub(super) fn positioned_item_offset(
     Some((offset, [ox, oy]))
 }
 
+/// `fitted`: the item's width is fitted to its content. `kept`: the run's observation from an
+/// earlier turn stands if it covers this one.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn record_grid_child_obs(
     arena: &FragmentArena,
@@ -419,6 +404,7 @@ pub(super) fn record_grid_child_obs(
     cols: &[crate::tracks::Track],
     (c0, c1, row_auto): (usize, usize, bool),
     (cid, child_run): (FragmentId, u64),
+    (fitted, kept): (bool, bool),
 ) {
     use crate::tracks::Breadth;
     let child = (ch, display.child_solver(), child_run);
@@ -427,9 +413,14 @@ pub(super) fn record_grid_child_obs(
     let col_auto = cols[c0..c1]
         .iter()
         .any(|c| c.min == Breadth::Auto || c.max == Breadth::Auto);
-    let ineligible =
-        (col_auto && space.fixed[0].is_some()) || (row_auto && space.fixed[1].is_some());
-    cold.record_obs(ColdObs { ineligible, ..obs });
+    // An automatic track took its size from the item's content, which a layout that reads
+    // the track's size does not show.
+    let reads = |axis: usize| space.fixed[axis].is_some() || space.percent_basis[axis].is_some();
+    let ineligible = fitted || (col_auto && reads(0)) || (row_auto && reads(1));
+    let obs = ColdObs { ineligible, ..obs };
+    if !kept || !cold.observed(&obs) {
+        cold.record_obs(obs);
+    }
 }
 
 pub(crate) type ChildlessSolved = (
@@ -494,12 +485,8 @@ pub(super) fn insert_or_reuse_childless(
     space: &ConstraintSpace,
     solved: ChildlessSolved,
 ) -> (FragmentId, u64, bool, ChildSummary) {
-    if let Some((parent, index)) = slot.filter(|_| !cold.has_patched(node)) {
-        if let Some(id) = arena.reuse_child_if_matches(
-            parent, index, node, info.epoch, space, info.deps, info.hints,
-        ) {
-            return (id, 0, true, childless_summary(info, solved).0);
-        }
+    if let Some(id) = cold.reuse_slot(arena, slot, (node, info), space) {
+        return (id, 0, true, childless_summary(info, solved).0);
     }
     let (id, run, child) = publish_childless(arena, cold, (node, info), space, solved);
     (id, run, false, child)
@@ -732,7 +719,7 @@ pub(super) fn intrinsic_inline_bounds(
 ) -> Option<(LayoutUnit, LayoutUnit, LayoutUnit)> {
     let edges = box_edges(style, None, calc).ok()?[0];
     let border = |v| style.specified_border_size(v, 0, edges);
-    let min = resolve_length(style.min_size[0], None, calc)
+    let min = resolve_minimum(style.min_size[0], None, calc)
         .ok()?
         .map_or(edges, border);
     let max = resolve_length(style.max_size[0], None, calc)
@@ -752,7 +739,7 @@ fn specified_minimum(
     let preferred = resolve_length(style.size[0], None, calc).ok()?;
     let border = preferred.map(|v| style.specified_border_size(v, 0, edges));
     if border.is_none()
-        && resolve_length(style.min_size[0], None, calc)
+        && resolve_minimum(style.min_size[0], None, calc)
             .ok()?
             .is_none()
     {
@@ -812,7 +799,24 @@ pub(super) fn upper_min_content_inline(
         || (s.size[1] == LengthValue::Auto
             && s.min_size[1] == LengthValue::Auto
             && s.max_size[1] == LengthValue::Auto);
-    if !matches!(s.display, Display::Block | Display::Flex)
+    let one_column = matches!(s.display, Display::Grid | Display::GridLanes);
+    let solvable = match s.display {
+        Display::Block => true,
+        Display::Flex => s.flex_wrap == FlexWrap::Nowrap || !s.flex_direction.is_column(),
+        // The minimum of a grid without items is its edges unless it has columns. One
+        // flexible or automatic column is no wider than its widest item, as a block's
+        // content is.
+        Display::Grid | Display::GridLanes if info.children.is_empty() => !sized_by_tracks(s)[0],
+        Display::Grid | Display::GridLanes => {
+            matches!(
+                &s.grid.columns[..],
+                [GridTrackSize::Fr(_) | GridTrackSize::Auto]
+            ) && s.grid_container.auto_repeat[0].is_none()
+                && s.grid_container.auto_flow.axis == GridFlowAxis::Row
+        }
+        _ => false,
+    };
+    if !solvable
         || s.writing != Writing::default()
         || !ratio_neutral
         || s.block.is_some()
@@ -827,6 +831,10 @@ pub(super) fn upper_min_content_inline(
     } else {
         let (edges, min_b, max_b) = intrinsic_inline_bounds(s, calc)?;
         if s.size[0] != LengthValue::Auto {
+            // Its smallest content width is its largest.
+            if s.size[0] == LengthValue::Keyword(SizeKeyword::MaxContent) {
+                return None;
+            }
             if let Some(v) = resolve_length(s.size[0], None, calc).ok()? {
                 return Some(s.specified_border_size(v, 0, edges).min(max_b).max(min_b));
             }
@@ -845,7 +853,7 @@ pub(super) fn upper_min_content_inline(
         return None;
     }
     let is_nowrap_row = s.display == Display::Flex
-        && s.flex_direction == FlexDirection::Row
+        && !s.flex_direction.is_column()
         && s.flex_wrap == FlexWrap::Nowrap;
     let gap = flex_row_gap(s, is_nowrap_row, calc)?;
     let mut acc = 0i64;
@@ -855,6 +863,9 @@ pub(super) fn upper_min_content_inline(
         let cs = cinfo.style;
         if cs.display == Display::None || cs.position == Position::Absolute {
             continue;
+        }
+        if one_column && cs.grid_item.placement[0] != [GridLine::Auto; 2] {
+            return None;
         }
         let mut cw = upper_min_content_inline(tree, ch, &cinfo, None, env, leaf_memos, depth - 1)?;
         if is_nowrap_row && cs.flex_basis != LengthValue::Auto {
@@ -936,6 +947,8 @@ pub(super) fn exact_intrinsic_inline(
         && (!matches!(s.flex_direction, FlexDirection::Row | FlexDirection::Column)
             || !matches!(s.flex_wrap, FlexWrap::Nowrap | FlexWrap::Wrap)))
         || s.gap[0].reads_basis(calc)
+        // A height, its own or one around it, can break a column's lines and widen it.
+        || is_wrap && !is_row
     {
         return None;
     }
@@ -960,8 +973,8 @@ pub(super) fn exact_intrinsic_inline(
         }
         let (cmin, cmax) = exact_intrinsic_inline(tree, ch, env, leaf_memos, depth - 1)?;
         let m = i64::from(signed_h_margin(cs, calc)?.raw());
-        let o_min = (i64::from(cmin.raw()) + m).max(0);
-        let o_max = (i64::from(cmax.raw()) + m).max(0);
+        let o_min = i64::from(cmin.raw()) + m;
+        let o_max = i64::from(cmax.raw()) + m;
         let g = if count > 0 { i64::from(gap.raw()) } else { 0 };
         if is_row {
             min_acc = if is_wrap {
@@ -976,10 +989,10 @@ pub(super) fn exact_intrinsic_inline(
         }
         count += 1;
     }
-    let lo = (LayoutSum::from_raw(min_acc).saturate_to_unit() + edges)
+    let lo = (LayoutSum::from_raw(min_acc.max(0)).saturate_to_unit() + edges)
         .min(max_b)
         .max(min_b);
-    let hi = (LayoutSum::from_raw(max_acc).saturate_to_unit() + edges)
+    let hi = (LayoutSum::from_raw(max_acc.max(0)).saturate_to_unit() + edges)
         .min(max_b)
         .max(lo);
     Some((lo, hi))

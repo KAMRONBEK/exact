@@ -362,7 +362,12 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     guard let mainMenu = NSApp?.mainMenu else { return }
     removeProjectedMenusFromMainMenu()
     guard !projectedItems.isEmpty else { return }
-    let edit = mainMenu.items.first { $0.submenu?.title == "Edit" }?.submenu?.items ?? []
+    // Only a command with a shortcut can take one from a standard item.
+    var standard: [NSMenuItem] = []
+    if projectedItems.contains(where: { $0.chord != nil }) {
+      let edit = mainMenu.items.first { $0.submenu?.title == "Edit" }
+      standard = [mainMenu.items.first, edit].flatMap { $0?.submenu?.items ?? [] }
+    }
     let sections = Dictionary(grouping: projectedItems, by: \.menuTitle)
     var seen = Set<String>()
     for entry in projectedItems {
@@ -425,10 +430,10 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     }
     for entry in projectedItems {
       guard let chord = entry.chord, let item = mounted[entry.nodeId] else { continue }
-      if keyItems[chord] == nil, chord.belongsToEditor || chord.formatsMarkdown {
-        editorKeys.append(chord)
+      if keyItems[chord] == nil {
+        if chord.belongsToEditor || chord.formatsMarkdown { editorKeys.append(chord) }
         keyItems[chord] = KeyItems(
-          standard: edit.first {
+          standard: standard.first {
             $0.keyEquivalent == chord.key && $0.keyEquivalentModifierMask == chord.modifiers
           })
       }
@@ -462,10 +467,10 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   // AppKit also tries the menu after the window declines a keystroke.
   // Remove the equivalent while editing, keeping the action clickable.
   @MainActor
-  func syncEditorKeys(restoring: Bool = false, refresh: Bool = false) {
+  func syncEditorKeys(refresh: Bool = false) {
     let editor = host.flatMap(macInputWindow)?.firstResponder as? NSTextView
-    let native = restoring || editor != nil
-    let markdown = restoring || macEditsMarkdown(editor)
+    let native = editor != nil
+    let markdown = macEditsMarkdown(editor)
     guard refresh || native != editorOwnsKeys || markdown != markdownOwnsKeys else { return }
     editorOwnsKeys = native
     markdownOwnsKeys = markdown
@@ -476,7 +481,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   @MainActor
   func removeProjectedMenusFromMainMenu() {
     mountedBeforeChanges = []
-    syncEditorKeys(restoring: true)
+    for (chord, items) in keyItems { items.standard?.keyEquivalent = chord.key }
     editorKeys.removeAll(keepingCapacity: true)
     keyItems.removeAll(keepingCapacity: true)
     mounted.removeAll(keepingCapacity: true)
@@ -650,6 +655,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       if macBarShortcut(snapshot, node) { return true }
     }
     return (node.flags & SceneFlag.disabled) == 0 && !snapshot.inert(id)
+      && snapshotEffectRow(snapshot, id)?.interactive != 0
   }
 
   @objc private func handleContextMenuItem(_ sender: NSMenuItem) {

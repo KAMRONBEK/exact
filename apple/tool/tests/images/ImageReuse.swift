@@ -181,7 +181,7 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
         "orange": pixel[0] > 220 && pixel[2] < 30,
         "blue": pixel[0] < 20 && pixel[2] > 210,
         "ram": loader.cachedRemoteLoaded(url: url, pixels: size, fit: 2, scale: 1) != nil,
-        "disk": loader.diskCache.cachedByteCount(for: url) != nil,
+        "disk": loader.diskCache.lookup(url) != nil,
       ]
     }
     return report
@@ -213,7 +213,7 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
       let response = HTTPURLResponse(
         url: saved, statusCode: 200, httpVersion: nil, headerFields: ["Cache-Control": "max-age=60"]
       )
-      loader.diskCache.storeSync(saved, response: response, data: sample)
+      loader.diskCache.store(saved, response: response, data: sample)
       guard let entry = loader.diskCache.lookup(saved) else { throw URLError(.cannotOpenFile) }
       let waiting = ImageLoader.Flight()
       loader.flights[saved] = waiting
@@ -309,7 +309,7 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
     _ = try await showPage(prefix, page: 1, tiles: 2, pixels: pixels)
     try await Task.sleep(nanoseconds: 1_400_000_000)
     let disk = (0..<2).map { tile in
-      loader.diskCache.cachedByteCount(for: URL(string: "\(prefix)/\(tile)")!) ?? 0
+      loader.diskCache.lookup(URL(string: "\(prefix)/\(tile)")!)?.data.count ?? 0
     }
     #if DEVELOPMENT
       let before = loader.decodes
@@ -367,7 +367,7 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
     for index in 1...count { _ = try await show(prefix, row: index) }
     if expired { try await Task.sleep(nanoseconds: 1_400_000_000) }
     let returnedAt = CACurrentMediaTime()
-    let cachedBytes = loader.diskCache.cachedByteCount(for: URL(string: "\(prefix)/0")!)
+    let cachedBytes = loader.diskCache.lookup(URL(string: "\(prefix)/0")!)?.data.count
     #if DEVELOPMENT
       let before = loader.decodes
     #endif
@@ -511,7 +511,7 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
     var refused = false
     do { try await load(corrupt) } catch { refused = true }
     guard refused else { throw NSError(domain: "a corrupt image was delivered", code: 1) }
-    guard loader.diskCache.cachedByteCount(for: corrupt) == nil else {
+    guard loader.diskCache.lookup(corrupt) == nil else {
       throw NSError(domain: "corrupt bytes were persisted to disk cache", code: 1)
     }
     try await Task.sleep(nanoseconds: 1_400_000_000)
@@ -523,9 +523,9 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
   func checkAbort(_ prefix: String, priority: ImagePriority) async throws {
     let abort = URL(string: prefix + "/abort")!
     let (primed, resp) = try await loader.session.data(for: URLRequest(url: abort))
-    loader.diskCache.storeSync(
+    loader.diskCache.store(
       abort, response: resp as? HTTPURLResponse, data: primed, nowWallMs: 0)
-    guard loader.diskCache.cachedByteCount(for: abort) == primed.count else {
+    guard loader.diskCache.lookup(abort)?.data.count == primed.count else {
       throw NSError(domain: "the abort fixture did not prime the disk cache", code: 1)
     }
     var called = false
@@ -550,8 +550,8 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
       guard data.count == size * 1024 else {
         throw NSError(domain: "cache probe size \(size) KiB was truncated", code: 1)
       }
-      loader.diskCache.storeSync(url, response: resp as? HTTPURLResponse, data: data)
-      stored[String(size)] = loader.diskCache.cachedByteCount(for: url) == data.count
+      loader.diskCache.store(url, response: resp as? HTTPURLResponse, data: data)
+      stored[String(size)] = loader.diskCache.lookup(url)?.data.count == data.count
     }
     return [
       "storedKiB": stored, "memoryCapacity": 0,

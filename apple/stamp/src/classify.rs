@@ -324,10 +324,41 @@ pub(crate) fn classify_and_compile(
             Some("/host/ios/associatedDomains".into()),
         );
     }
+    let custom_scheme = development
+        && manifest.json.get("protocol_handlers").is_some()
+        && !local::protocol_routes(req.app_dir)
+            .map_err(|e| StampError::new("stamp.manifest-invalid", e))?
+            .is_empty();
+    let needs_link = local || writer == Ok(true) || domains || custom_scheme;
+    if let Some(host) = template {
+        let full = map.unpruned().map_or(&plan, |(full, _)| full);
+        let mut unsupported = |kind: &str, feature: &str| {
+            let detail = if needs_link {
+                format!("The iOS module SDK lacks {feature} support. Build the app from source.")
+            } else {
+                format!(
+                    "Host `{}` lacks {feature} support. Update the host pack or build from source.",
+                    host.id
+                )
+            };
+            contract_reason(&mut reasons, kind, detail);
+        };
+        if (needs_link || !host.gesture_bridge) && needs_gesture_readers(full) {
+            unsupported("gesture_bridge_unsupported", "gesture and layout pan");
+        }
+        if (needs_link || !host.has_image_reader()) && exact_core_link::plan_uses_images(full) {
+            unsupported("images_unsupported", "image");
+        }
+        if (needs_link || !host.has_font_reader())
+            && (exact_core_link::plan_uses_custom_fonts(full)
+                || !crate::plist::collect_bundled_fonts(req.app_dir, full).is_empty())
+        {
+            unsupported("custom_fonts_unsupported", "custom font");
+        }
+    }
     let stampable = development && reasons.is_empty();
     let build_mode =
         plan_ios_build_mode(req.host_target, !development, stampable, req.host_env).ok();
-    let needs_link = writer == Ok(true) || domains;
     Ok(ClassifiedCompiled {
         classification: PlanClassification {
             flavor,
@@ -591,6 +622,10 @@ fn scan_dir(
     Ok(())
 }
 
+fn needs_gesture_readers(plan: &Plan) -> bool {
+    crate::gesture::needs_gesture_bridge(plan) || exact_core_plan::presentation::hears_pan(plan)
+}
+
 // A local link can satisfy only the named gaps in the stamp template. In particular
 // the simulator template has a different engine from the module host.
 fn module_link(
@@ -600,17 +635,15 @@ fn module_link(
     local: bool,
     packages: &BTreeMap<&str, &str>,
 ) -> bool {
-    if !(local || needs_link)
+    if !needs_link
         || packages.values().any(|id| {
             !id.starts_with("local/") && *id != exact_core_plan::clipboard_identity::PACKAGE_ID
         })
         || exact_core_link::admit_ios(plan, false).is_err()
-        || exact_core_link::plan_uses_images(plan)
         || exact_core_plan::native_tables::uses_audio(plan)
         || exact_core_link::plan_uses_video(plan)
         || exact_core_link::plan_uses_material(plan)
         || exact_core_link::plan_uses_native_tab_bar(plan)
-        || exact_core_link::plan_uses_custom_fonts(plan)
     {
         return false;
     }
@@ -774,13 +807,6 @@ fn classify_plan(
             "This host lacks UIKit system bar preferences. Update the host pack or build from source.",
         );
     }
-    if crate::gesture::needs_gesture_bridge(plan) {
-        let detail = format!(
-            "host `{}` lacks the native gesture bridge for gesture programs, drag handles and reorder lists",
-            template.id
-        );
-        contract_reason(reasons, "gesture_bridge_unsupported", detail);
-    }
     let app_sources: Vec<&str> = plan
         .sources
         .iter()
@@ -819,7 +845,7 @@ fn classify_plan(
     let linked = |package, symbol| !core || template.supports_surface(package, symbol);
     let link_error = |feature: &str| format!("host `{}` does not yet link {feature}", template.id);
     if crate::vectors::needed(plan) {
-        if !linked("exact/vectors", "svg") {
+        if !template.has_vector_reader() {
             contract_reason(
                 reasons,
                 "svg_vectors_unsupported",
@@ -832,10 +858,6 @@ fn classify_plan(
                 format!("SVG bake refused: {err}"),
             );
         }
-    }
-    let images = linked("exact/images", "image");
-    if !images && exact_core_link::plan_uses_images(plan) {
-        contract_reason(reasons, "images_unsupported", link_error("image loading"));
     }
     if exact_core_link::plan_uses_video(plan) && !linked("exact/video", "video") {
         contract_reason(
@@ -875,16 +897,6 @@ fn classify_plan(
             link_error("native UITabBarController projection"),
         );
     }
-    if (exact_core_link::plan_uses_custom_fonts(plan)
-        || !crate::plist::collect_bundled_fonts(app_dir, plan).is_empty())
-        && !linked("exact/fonts", "fonts")
-    {
-        contract_reason(
-            reasons,
-            "custom_fonts_unsupported",
-            link_error("custom font stack registration"),
-        );
-    }
     for h in &plan.hatches {
         contract_reason(
             reasons,
@@ -914,7 +926,7 @@ fn classify_plan(
         push(reasons, "uikit_style_unsupported", detail, Some(path), None);
     }
     let column = template.parse_style_column()?;
-    let links = if images {
+    let links = if template.has_image_reader() {
         exact_core_link::dynamic_images(column)
     } else {
         exact_core_link::dynamic(column)
@@ -950,7 +962,8 @@ fn classify_plan(
 
 fn check_surfaces(plan: &Plan, template: &HostTemplate, reasons: &mut Vec<NativeReason>) {
     let mut entries = BTreeSet::new();
-    let mut add = |pkg: &str, kind: &str, sym: &str, digest: &str| {
+    let mut add = |package, kind: &str, symbol, digest: &str| {
+        let pkg = plan.str(package);
         if !pkg.is_empty() {
             entries.insert(SurfaceEntry {
                 package_id: pkg.into(),
@@ -958,29 +971,19 @@ fn check_surfaces(plan: &Plan, template: &HostTemplate, reasons: &mut Vec<Native
                 slice: "default".into(),
                 symbol_kind: kind.into(),
                 view_commands: vec![],
-                symbol_name: sym.into(),
+                symbol_name: plan.str(symbol).into(),
                 target_schema_digest: digest.into(),
             });
         }
     };
     for m in &plan.modules {
-        add(
-            plan.str(m.package),
-            "operation",
-            plan.str(m.extension),
-            plan.str(m.declared),
-        );
+        add(m.package, "operation", m.extension, plan.str(m.declared));
     }
     for e in &plan.module_events {
-        add(
-            plan.str(e.package),
-            "event",
-            plan.str(e.extension),
-            plan.str(e.declared),
-        );
+        add(e.package, "event", e.extension, plan.str(e.declared));
     }
     for v in &plan.views {
-        add(plan.str(v.package), "view", plan.str(v.tag), "");
+        add(v.package, "view", v.tag, "");
     }
     if entries.is_empty() {
         return;

@@ -3,7 +3,11 @@
 //! Android translucent + hairline fallback, and dynamic state transitions).
 
 #[cfg(exact_native)]
+mod wire;
+
+#[cfg(exact_native)]
 mod material_tests {
+    use super::wire::{Mirror, MASK_PAINT};
     use exact_android::{FixedMeasure, Session};
     use exact_engine_api::{SafeAreaInsets, Viewport};
     use std::collections::HashMap;
@@ -40,6 +44,8 @@ component App
       row glassGroup="auto" gap=14
         box backgroundMaterial="glass" width=80 height=40
           text "AutoChild"
+      box backgroundMaterial=(showVeil ? "glass" : "none") -exact-glass-tint="rgba(180, 201, 211, 0.8)" background-color=(showVeil ? "transparent" : "rgba(180, 201, 211, 0.8)") width=120 height=48 testId="panel"
+      box backgroundMaterial="glass" -exact-glass-tint="#455667" width=120 height=48 testId="solid"
       button buttonStyle="glass" press=toggleVeil testId="glass-btn"
         text "GlassBtn"
       button buttonStyle="prominent-glass" press=toggleActive testId="prominent-btn"
@@ -61,97 +67,64 @@ component App
         panic!("node containing text `{label}` not found");
     }
 
-    /// Decode `(bg_argb, border_top, border_color_top_argb, radii)` for every node with `MASK_PAINT`.
-    fn decode_paint_with_radii(delta: &[u8]) -> HashMap<u32, (u32, f32, u32, [f32; 4])> {
-        let mut at = 0usize;
-        let u8_at = |b: &[u8], i: &mut usize| -> u8 {
-            let v = b[*i];
-            *i += 1;
-            v
-        };
-        let u32_at = |b: &[u8], i: &mut usize| -> u32 {
-            let v = u32::from_le_bytes(b[*i..*i + 4].try_into().unwrap());
-            *i += 4;
-            v
-        };
-        let f32_at = |b: &[u8], i: &mut usize| -> f32 {
-            let v = f32::from_le_bytes(b[*i..*i + 4].try_into().unwrap());
-            *i += 4;
-            v
-        };
-        let skip_ids = |b: &[u8], i: &mut usize| {
-            let n = u32_at(b, i) as usize;
-            *i += n * 4;
-        };
-        let skip_str = |b: &[u8], i: &mut usize| {
-            let n = u32_at(b, i) as usize;
-            *i += n;
-        };
-
-        at += 8 + 4 + 1; // revision, generation, whole
-        skip_ids(delta, &mut at); // roots
-        skip_ids(delta, &mut at); // removed
-        skip_ids(delta, &mut at); // renewed
-        let count = u32_at(delta, &mut at) as usize;
-        let mut out = HashMap::new();
-        for _ in 0..count {
-            let id = u32_at(delta, &mut at);
-            let mask = u8_at(delta, &mut at);
-            if mask & (1 << 0) != 0 {
-                at += 4 + 1 + 1 + 4 + 4 + 16 + 1;
-            }
-            if mask & (1 << 1) != 0 {
-                let bg = u32_at(delta, &mut at);
-                let bt = f32_at(delta, &mut at);
-                at += 12; // right, bottom, left
-                let bc_top = u32_at(delta, &mut at);
-                at += 12; // other border colors
-                let radii = [
-                    f32_at(delta, &mut at),
-                    f32_at(delta, &mut at),
-                    f32_at(delta, &mut at),
-                    f32_at(delta, &mut at),
-                ];
-                out.insert(id, (bg, bt, bc_top, radii));
-            }
-            if mask & (1 << 2) != 0 {
-                at += 4 + 4 + 2 + 4 + 1 + 1 + 4 + 1 + 2;
-            }
-            if mask & (1 << 3) != 0 {
-                at += 1 + 16;
-            }
-            if mask & (1 << 4) != 0 {
-                at += 16;
-            }
-            if mask & (1 << 5) != 0 {
-                skip_ids(delta, &mut at);
-            }
-            if mask & (1 << 6) != 0 {
-                skip_str(delta, &mut at);
-            }
-            if mask & (1 << 7) != 0 {
-                skip_str(delta, &mut at); // label
-                skip_str(delta, &mut at); // test_id
-                skip_str(delta, &mut at); // image
-                skip_str(delta, &mut at); // placeholder
-                at += match u8_at(delta, &mut at) {
-                    0 => 0,
-                    1 | 2 => 8,
-                    3 | 7 => 24,
-                    4 | 5 => 16,
-                    6 => 32,
-                    tag => panic!("unexpected field_hints tag {tag}"),
-                };
-            }
-        }
-        out
+    fn painted(mirror: &mut Mirror, delta: &[u8]) -> HashMap<u32, (u32, f32, u32)> {
+        mirror
+            .apply(delta)
+            .masks
+            .into_iter()
+            .filter(|(_, mask)| mask & MASK_PAINT != 0)
+            .map(|(id, _)| {
+                let node = &mirror.nodes[&id];
+                (
+                    id,
+                    (
+                        node.background,
+                        node.border_widths[0],
+                        node.border_colors[0],
+                    ),
+                )
+            })
+            .collect()
     }
 
-    fn decode_paint_rows(delta: &[u8]) -> HashMap<u32, (u32, f32, u32)> {
-        decode_paint_with_radii(delta)
-            .into_iter()
-            .map(|(id, (bg, bt, bc, _))| (id, (bg, bt, bc)))
-            .collect()
+    #[test]
+    fn glass_composites_literal_tints_again_when_the_parent_changes() {
+        let plan = compile_plan(
+            r##"
+component App:
+  state flip = false
+  action swap:
+    flip = !flip
+  view:
+    column background-color=(flip ? "#ffffff" : "#000000"):
+      box backgroundMaterial="glass" -exact-glass-tint="#ffffff40" testId="white" width=120 height=44
+      box backgroundMaterial="glass-clear" -exact-glass-tint="#00000040" testId="black" width=120 height=44
+      button press=swap:
+        text "Swap"
+"##,
+        );
+        let mut session = Session::boot(
+            &plan,
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let mut scene = Mirror::default();
+        scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        let white = scene.by_test_id("white").unwrap();
+        let black = scene.by_test_id("black").unwrap();
+        assert_eq!(scene.nodes[&white].solid, 0xff40_4040);
+        assert_eq!(scene.nodes[&black].solid, 0xff00_0000);
+
+        let (id, generation) = find_by_text(&session, "Swap");
+        assert!(session.press(session.snapshot().header.revision, id, generation, 10));
+        let changed = scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert_eq!(changed.masks[&white], MASK_PAINT);
+        assert_eq!(changed.masks[&black], MASK_PAINT);
+        assert_eq!(scene.nodes[&white].solid, 0xffff_ffff);
+        assert_eq!(scene.nodes[&black].solid, 0xffbf_bfbf);
     }
 
     #[test]
@@ -170,7 +143,15 @@ component App
         .unwrap();
 
         let d1 = session.take_and_acknowledge_delta().expect("initial delta");
-        let paint1 = decode_paint_rows(&d1);
+        let mut scene = Mirror::default();
+        let paint1 = painted(&mut scene, &d1);
+
+        let panel = scene.by_test_id("panel").unwrap();
+        let solid = scene.by_test_id("solid").unwrap();
+        assert_eq!(paint1[&panel].0, 0xccb4_c9d3);
+        let glass = exact_core_plan::vocab::material("glass").unwrap();
+        assert_eq!(scene.nodes[&panel].backdrop, glass.blur);
+        assert_eq!(scene.nodes[&solid].backdrop, 0.0);
 
         // 1. Explicit glass group (`glassGroup=12`) and automatic spacing group (`glassGroup="auto" gap=14`).
         let (pill_id, _) = find_by_text(&session, "Quick");
@@ -210,6 +191,7 @@ component App
         let initial_tint = pill_row.tint_light;
         assert_ne!(initial_tint, 0);
         // Verify Android MASK_PAINT fallback encodes translucent fill + 0.5pt hairline border.
+        assert_eq!(scene.nodes[&pill_id].backdrop, glass.blur);
         let (pill_bg1, pill_bt1, pill_bc1) = paint1[&pill_id];
         assert_ne!(
             pill_bg1, 0,
@@ -262,7 +244,7 @@ component App
         let d2 = session
             .take_and_acknowledge_delta()
             .expect("delta after tint toggle");
-        let paint2 = decode_paint_rows(&d2);
+        let paint2 = painted(&mut scene, &d2);
         let (pill_row_after, _) = session
             .snapshot()
             .row::<exact_scene::Material>(pill_id)
@@ -282,7 +264,9 @@ component App
         let d3 = session
             .take_and_acknowledge_delta()
             .expect("delta after veil toggle");
-        let paint3 = decode_paint_rows(&d3);
+        let paint3 = painted(&mut scene, &d3);
+        assert_eq!(paint3[&panel].0, paint1[&panel].0);
+        assert_eq!(scene.nodes[&panel].backdrop, 0.0);
         assert!(
             session
                 .snapshot()
@@ -305,7 +289,7 @@ component App
         let d4 = session
             .take_and_acknowledge_delta()
             .expect("delta after dark mode switch");
-        let paint4 = decode_paint_rows(&d4);
+        let paint4 = painted(&mut scene, &d4);
         let (_, _, pill_bc_dark) = paint4[&pill_id];
         assert_eq!(
             pill_bc_dark, 0x2EFF_FFFF,
@@ -365,7 +349,8 @@ component App
 
         // Host starts in Light mode (`dark == false`).
         let d1 = session.take_and_acknowledge_delta().expect("initial delta");
-        let paint1 = decode_paint_rows(&d1);
+        let mut scene = Mirror::default();
+        let paint1 = painted(&mut scene, &d1);
 
         let (dark_glass_id, _) = find_by_text(&session, "DarkGlass");
         let (nested_light_id, _) = find_by_text(&session, "NestedLightGlass");
@@ -407,7 +392,7 @@ component App
         let d2 = session
             .take_and_acknowledge_delta()
             .expect("host dark delta");
-        let paint2 = decode_paint_rows(&d2);
+        let paint2 = painted(&mut scene, &d2);
         assert_eq!(paint2[&host_glass_id].0, glass_dark_argb);
         assert_eq!(paint2[&host_glass_id].2, 0x2EFF_FFFF);
         assert_eq!(paint2[&dark_glass_id].0, glass_dark_argb);
@@ -422,7 +407,7 @@ component App
             10
         ));
         if let Some(d_accent) = session.take_and_acknowledge_delta() {
-            let paint_accent = decode_paint_rows(&d_accent);
+            let paint_accent = painted(&mut scene, &d_accent);
             assert!(
                 !paint_accent.contains_key(&dark_glass_id),
                 "accent-only ColourScope update must not repaint unchanged descendants"
@@ -441,7 +426,7 @@ component App
         let d3 = session
             .take_and_acknowledge_delta()
             .expect("delta after dynamic color-scheme toggle");
-        let paint3 = decode_paint_rows(&d3);
+        let paint3 = painted(&mut scene, &d3);
         assert_eq!(paint3[&dark_glass_id].0, glass_light_argb);
         assert_eq!(paint3[&dark_glass_id].2, 0x1F00_0000);
         assert_eq!(paint3[&field_id].0, 0xFFF1_F5F9);
@@ -501,13 +486,14 @@ component App
         let d1 = session.take_and_acknowledge_delta().expect("initial delta");
         let (cap_id, cap_gen) = find_by_text(&session, "Capsule");
         let (sharp_id, _) = find_by_text(&session, "Sharp");
-        let r1 = decode_paint_with_radii(&d1);
-        assert_eq!(r1[&cap_id].3, [20.0; 4]);
-        assert_eq!(r1[&sharp_id].3, [0.0; 4]);
+        let mut scene = Mirror::default();
+        scene.apply(&d1);
+        assert_eq!(scene.nodes[&cap_id].radii, [20.0; 4]);
+        assert_eq!(scene.nodes[&sharp_id].radii, [0.0; 4]);
         assert!(session.press(session.snapshot().header.revision, cap_id, cap_gen, 10));
         let d2 = session.take_and_acknowledge_delta().expect("resize delta");
-        let r2 = decode_paint_with_radii(&d2);
-        assert_eq!(r2[&cap_id].3, [40.0; 4]);
+        assert_ne!(scene.apply(&d2).masks[&cap_id] & MASK_PAINT, 0);
+        assert_eq!(scene.nodes[&cap_id].radii, [40.0; 4]);
     }
 }
 

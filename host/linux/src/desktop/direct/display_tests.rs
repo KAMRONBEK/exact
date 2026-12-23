@@ -196,3 +196,77 @@ fn seeded_finger_distance_belongs_to_its_pointer_frame() {
         [Input::Scroll(_, _, 2., false)]
     ));
 }
+
+#[test]
+fn seeded_display_survives_a_cleanup_only_read() {
+    use std::io::Write;
+    use std::os::unix::net::UnixStream;
+    use wayland_client::Proxy;
+
+    let (client, mut server) = UnixStream::pair().unwrap();
+    let conn = Connection::from_socket(client).unwrap();
+    let mut queue = conn.new_event_queue::<Surface>();
+    let h = queue.handle();
+    let registry = conn.display().get_registry(&h, ());
+    let compositor: wl_compositor::WlCompositor = registry.bind(1, 6, &h, ());
+    let window = compositor.create_surface(&h, ());
+    let retired = compositor.create_surface(&h, ());
+    let id = retired.id().protocol_id();
+    retired.destroy();
+    let shell = Shell {
+        compositor,
+        shm: registry.bind(2, 1, &h, ()),
+        base: registry.bind(3, 1, &h, ()),
+        shapes: None,
+    };
+    let mut state = Surface::open("Test", "app.test", shell, window, output(0, false), &h);
+    let (_wake, woken) = UnixStream::pair().unwrap();
+    let wait = Some(Duration::from_secs(1).try_into().unwrap());
+    let mut event = |words: [u32; 3]| {
+        server
+            .write_all(&words.map(u32::to_ne_bytes).concat())
+            .unwrap();
+    };
+
+    // The library consumes wl_display.delete_id without queuing an event.
+    // Treating that empty read as a lost display would close the window.
+    event([1, (12 << 16) | 1, id]);
+    state.wait(&mut queue, &woken, wait).unwrap();
+    assert!(!state.closed && state.input.is_empty());
+    // A subsequent preferred_buffer_scale must reach the presenter.
+    event([state.surface.id().protocol_id(), (12 << 16) | 2, 2]);
+    state.wait(&mut queue, &woken, wait).unwrap();
+    assert!(matches!(state.input.pop(), Some(Input::Scale(n)) if n == 2 * ONE));
+
+    drop(server);
+    assert!(state.wait(&mut queue, &woken, wait).is_err());
+}
+
+#[test]
+fn seeded_finger_distance_is_measured_from_contact() {
+    // Comparing consecutive samples turns a slow drag into a click.
+    let mut touch = Contact::new(80., 100.);
+    for i in 1..=16 {
+        assert_eq!(touch.motion(80., 100. - i as f32 / 2.), None);
+    }
+    assert_eq!(touch.motion(80., 91.5), Some(8.5));
+    assert_eq!(touch.motion(80., 91.), Some(0.5));
+    assert_eq!(touch.motion(80., 100.), Some(-9.));
+    assert_eq!(touch.motion(80., 100.5), Some(-0.5));
+    assert_eq!(touch.down, (80., 100.));
+    assert_eq!(touch.last, (80., 100.5));
+}
+
+#[test]
+fn seeded_finger_distance_cancels_a_sideways_drag() {
+    let mut touch = Contact::new(80., 100.);
+    assert_eq!(touch.motion(85., 106.), None);
+    assert_eq!(touch.last, (85., 106.));
+    assert_eq!(touch.motion(86., 106.), Some(-6.));
+    let mut horizontal = Contact::new(80., 100.);
+    assert_eq!(horizontal.motion(89., 100.), Some(0.));
+    assert_eq!(horizontal.motion(80., 100.), Some(0.));
+    let mut next = Contact::new(80., 100.);
+    assert_eq!(next.motion(80., 100.), None);
+    assert_eq!(next.motion(80., 148.), Some(-48.));
+}

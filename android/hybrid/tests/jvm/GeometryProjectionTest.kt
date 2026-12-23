@@ -156,14 +156,17 @@ private fun checkClippedTextButton() {
     expect(82.5f, 27.5f, true)
 }
 
-internal fun SceneState.applyTextMetadata(tag: Int, traits: Int = 0, right: Float = 7f, id: Int = 1) {
+internal fun SceneState.applyTextMetadata(tag: Int, traits: Int = 0, right: Float = 7f, id: Int = 1, caret: Int? = null) {
     val buf = ByteBuffer.allocate(112).order(ByteOrder.LITTLE_ENDIAN)
     buf.putLong(revision + 1).putInt(1).put(0.toByte())
     buf.putInt(1).putInt(1).putInt(0).putInt(0)
     buf.putInt(1).putInt(id).put(MASK_META_STR.toByte())
     repeat(4) { buf.putInt(0) }
     buf.put(tag.toByte())
-    if (tag == 1 || tag == 3 || tag == 5 || tag == 6) buf.putInt(traits).putInt(0)
+    if (tag == 1 || tag == 3 || tag == 5 || tag == 6) {
+        buf.putInt(if (caret == null) traits else traits or (1 shl 20)).putInt(0)
+        if (caret != null) buf.putInt(caret)
+    }
     if (tag == 5 || tag == 6) buf.putFloat(4f).putFloat(20f)
     if (tag == 3 || tag == 4 || tag == 6) buf.putFloat(3f).putFloat(right).putFloat(5f).putFloat(19f)
     repeat(4) { buf.putInt(0) }
@@ -561,33 +564,34 @@ internal fun testNativeViewAndVideoGeometryProjectionParity() {
     )
 }
 
-internal fun testFieldPlacement() {
+private class NestedField {
     val scene = SceneState()
-    val outer = SceneNode(1).apply {
-        flags = FLAG_SCROLLS
-        y = 56f
-        width = 160f
-        height = 96f
-        scrollY = 32f
+    private fun node(id: Int, parent: Int = 0) = SceneNode(id).also {
+        it.parentId = parent
+        scene.nodes[id] = it
     }
-    val inner = SceneNode(2).apply {
-        parentId = outer.id
-        flags = FLAG_SCROLLS
-        x = 80f
-        y = 16f
-        width = 100f
-        height = 100f
-        scrollX = 20.1f
-    }
-    val field = SceneNode(3).apply {
-        parentId = inner.id
-        kind = KIND_FIELD
-        x = 12f
-        y = 4f
-        width = 120f
-        height = 48f
-    }
-    for (node in listOf(outer, inner, field)) scene.nodes[node.id] = node
+
+    val outer = node(1).apply { flags = FLAG_SCROLLS }
+    val inner = node(2, outer.id).apply { flags = FLAG_SCROLLS }
+    val field = node(3, inner.id).apply { kind = KIND_FIELD }
+}
+
+internal fun testFieldPlacement() = with(NestedField()) {
+    outer.y = 56f
+    outer.width = 160f
+    outer.height = 96f
+    outer.scrollY = 32f
+
+    inner.x = 80f
+    inner.y = 16f
+    inner.width = 100f
+    inner.height = 100f
+    inner.scrollX = 20.1f
+
+    field.x = 12f
+    field.y = 4f
+    field.width = 120f
+    field.height = 48f
     with(FieldPlacement()) {
         check(resolve(scene, field, 0, 2.5f))
         check(port == inner.id && portX == 12f && portY == 4f)
@@ -611,33 +615,25 @@ internal fun testKeyboardInsets() {
     requireHybridEquals(800 / 3f, keyboard(800), "keep the full software keyboard inset")
 }
 
-internal fun testFieldReveal() {
-    val scene = SceneState()
-    fun port(id: Int, height: Float) = SceneNode(id).also {
-        it.flags = FLAG_SCROLLS
-        it.height = height
-        it.contentHeight = 700f
-        scene.nodes[id] = it
-    }
-    val outer = port(1, 700f)
-    val inner = port(2, 600f).apply {
-        parentId = 1
-        y = 100f
-    }
-    val field = SceneNode(3).apply {
-        kind = KIND_FIELD
-        parentId = 2
-        width = 240f
-        y = 540f
-        height = 40f
-    }
-    scene.nodes[3] = field
-    val focus = FieldFocus(3, field.generation)
+internal fun testFieldReveal() = with(NestedField()) {
+    outer.height = 700f
+    outer.contentHeight = 700f
+    inner.height = 560f
+    inner.contentHeight = 700f
+    inner.y = 100f
+    field.width = 240f
+    field.y = 540f
+    field.height = 20f
+
+    val focus = FieldFocus(field.id, field.generation)
     fun reveal(): Boolean {
         scene.revision++
         return focus.reveal(scene, 0) { node, y -> node.moveScroll(node.scrollX, y) }
     }
     check(!reveal())
+    field.height = 40f
+    reveal()
+    requireHybridEquals(20f, inner.scrollY, "a new line stays visible in the same viewport")
     inner.height = 300f
     outer.height = 380f
     check(reveal())
@@ -665,15 +661,24 @@ internal fun testFieldReveal() {
     inner.contentHeight = 585f
     inner.height = 280f
     check(reveal() && inner.scrollY == inner.maxScrollY)
-    scene.applyTextMetadata(6, id = field.id)
+    scene.applyTextMetadata(6, id = field.id, caret = 0)
     val padded = checkNotNull(field.fieldHints)
+    check(padded.caretColor == 0 && padded.traits == 0)
     check(padded.scrollMarginBottom == 20f && padded.top == 3f && padded.left == 19f)
     scene.applyTextMetadata(1, id = field.id)
+    check(checkNotNull(field.fieldHints).caretColor == null)
     inner.scrollY = 0f
     check(reveal() && inner.scrollY == 300f)
-    field.fieldHints = FieldHints(0, 0, scrollMarginBottom = -10f)
+
+    field.height = 20f
+    field.fieldHints = FieldHints(0, 0, scrollMarginBottom = 20f)
     inner.height = 260f
     check(reveal() && inner.scrollY == 320f)
+    inner.scrollY = 300f
+    field.height = 40f
+    field.fieldHints = FieldHints(0, 0, scrollMarginBottom = -10f)
+    reveal()
+    requireHybridEquals(320f, inner.scrollY, "a new line replaces the validation message")
     field.generation++
     inner.height = 240f
     check(!reveal() && inner.scrollY == 320f)

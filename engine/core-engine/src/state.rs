@@ -3,18 +3,15 @@
 //! state at compile time without adding indirection.
 
 use super::*;
-use alloc::collections::BTreeMap;
 use exact_core::{
     layout_seam::{LayoutEnv, MeasurePoints},
     scene_delta::{PendingChange, ReaderProjection},
     scene_names::NodeNumbers,
-    SlotId,
 };
-use exact_core_plan::{paint::Reader, vocab::PropId, CARRIED};
+use exact_core_plan::{paint::Reader, CARRIED};
 use exact_route::ViewportGeometry;
 #[cfg(exact_native)]
 use exact_scene::NativeDecision;
-use exact_scene::{Entry, Presentation};
 
 /// Boxed layout environment and fold state owned by `WindowState` (`LLP 1245.000` S1).
 /// Allocated lazily on non-default regions/fold/keyboard so `apps/hello` pays `+0 B`.
@@ -40,93 +37,8 @@ pub(super) fn take_commands<T>(
         .unwrap_or_default()
 }
 
-/// Ordered host command delivered after revision apply (`LLP 1258.001` D3).
-/// A field name becomes a node only after the turn has projected its scene.
 #[cfg(not(exact_core_no_std))]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ShareRequest<Id> {
-    pub origin: Option<u32>,
-    pub title: String,
-    pub text: String,
-    pub url: Option<String>,
-    pub pictures: Vec<Id>,
-}
-
-#[cfg(not(exact_core_no_std))]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TextReplacement {
-    pub text: String,
-    pub range: Option<[u32; 2]>,
-    pub selection: ReplacementSelection,
-}
-
-#[cfg(not(exact_core_no_std))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum ReplacementSelection {
-    Preserve = 0,
-    Select = 1,
-    Start = 2,
-    End = 3,
-}
-
-#[cfg(not(exact_core_no_std))]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum HostCommand<Id = u32, Target = u32> {
-    SetScheme(u8),
-    Focus(Id),
-    SelectText(Id),
-    ReplaceText(Id, Box<TextReplacement>),
-    TextRange(Id, Box<TextRange>),
-    RemoveAllRanges,
-    Blur,
-    #[cfg(exact_field_commands)]
-    BlurField(Id),
-    FocusWindow,
-    HideWindow,
-    SetWindowOpacity(u32),
-    SetPageZoom(u64),
-    ExitFullscreen,
-    /// Top, right, bottom and left in layout units for the following aligned reveal.
-    RevealInsets(Target, [i32; 4]),
-    Reveal(Target, RevealPosition),
-    /// A refused request still occupies its place in the ordered drain.
-    Share(Option<Box<ShareRequest<Id>>>),
-    /// Named scroll view and signed x/y distances as finite float bits.
-    ScrollBy(Id, [u32; 2]),
-    /// The authored URL. The host checks it, since only the host knows its schemes.
-    OpenUrl(String),
-    #[cfg(exact_mac_text_export)]
-    TextExport(u32, Box<(String, String)>),
-}
-
-#[cfg(not(exact_core_no_std))]
-pub use exact_scene::selection_payload::RangeMode;
-
-#[cfg(not(exact_core_no_std))]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TextRange {
-    pub offsets: [u32; 2],
-    pub mode: RangeMode,
-    pub generation: u32,
-    pub revision: u64,
-}
-
-#[cfg(not(exact_core_no_std))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RevealPosition {
-    Align { block: u8, inline: u8, smooth: bool },
-    Offset(u32),
-}
-
-#[cfg(not(exact_core_no_std))]
-pub(super) enum RevealTarget {
-    Element(String),
-    Row(SlotId),
-}
-
-#[cfg(not(exact_core_no_std))]
-pub(super) type PendingHostCommand = HostCommand<String, RevealTarget>;
+pub(super) use host_commands::PendingHostCommand;
 
 /// Viewport constraints, split geometry, window identity, and outbound window/surface queues.
 #[derive(Default)]
@@ -175,9 +87,12 @@ impl WindowState {
     // An element reveal can cancel a measured end without changing the scene.
     #[cfg(all(exact_native, exact_host_appkit, not(exact_core_no_std)))]
     pub(super) fn reveals_element(&self) -> bool {
-        self.pending_host_commands
-            .iter()
-            .any(|command| matches!(command, HostCommand::Reveal(RevealTarget::Element(_), _)))
+        self.pending_host_commands.iter().any(|command| {
+            matches!(
+                command,
+                HostCommand::Reveal(host_commands::RevealTarget::Element(_), _)
+            )
+        })
     }
 
     pub(super) fn new(viewport: Constraints, body: BodyFont, points: Option<[f32; 2]>) -> Self {
@@ -724,7 +639,7 @@ impl<const SELECT: u32> PublicationState<SELECT> {
 #[derive(Default)]
 pub(super) struct CallMetrics {
     #[cfg(feature = "app-modules")]
-    pub(super) activated: alloc::collections::BTreeSet<Ticket>,
+    pub(super) activated: BTreeMap<Ticket, exact_engine_api::ContentOwnerId>,
     pub(super) refusals: BTreeMap<Ticket, String>,
     pub(super) keep_finished: core::cell::Cell<bool>,
     pub(super) settled: core::cell::Cell<usize>,

@@ -440,7 +440,9 @@ final class SessionView: UIView {
   func baseAccessibility(_ root: UInt32?, forAutomation: Bool) -> [Any] { [] }
   func headingFont(_ id: UInt32) -> UIFont? { nil }
   func clearDepartingLayers() {}
-  func applyButtonHint(_ view: UIView, _ node: ExactSceneNode, _ scene: Snapshot) {}
+  func applyViewlessHint(_: ExactSceneNode, _: Snapshot) {}
+  func applyControlHint(_ view: UIView, _ node: ExactSceneNode, _ scene: Snapshot) {}
+  func retireAccess(_ id: UInt32) {}
   func presentAccess(_ view: UIView, _ id: UInt32, inert: Bool? = nil) {}
   func announceModal() {}
   func frameView(_ view: UIView, _ frame: CGRect) { view.frame = frame }

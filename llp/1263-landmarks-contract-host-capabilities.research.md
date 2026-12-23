@@ -408,6 +408,8 @@ Open a sheet in a visible `WKWebView` and read all four `exactViewport()` edges 
 
 On Duo, UIKit reported 2⅔ points at the top of the web view. CSS supplied 2.6666667461395264 pixels. Reading the laid out box returned 2.65625. Using the box to observe changes and reading the CSS input directly preserved the CSS value (LLP 1263.000 D2).
 
+In Chromium 159, mount Duo Lab’s Native Views web provider in a 951 × 320 viewport. Hold its 375 × 160 frame at (250, 80), entirely inside the safe region. Override the document’s top, right, bottom and left insets with 11, 84, 34 and 0 CSS pixels, then move the 84 pixels from right to left. The embedded page’s computed padding and readout followed all four document edges. Its bounds and time origin stayed fixed. A page’s `env()` reading can therefore be nonzero even when the frame has no local overlap. Measure the containing box separately for local clearance (LLP 1263.000 D2).
+
 ### R60. A local AppKit reader under an obstruction
 
 In a 130-point reader with a 40-point bottom safe area, WebKit reported no obscured content and a fixed footer ended at 130. Passing the reader’s inset to WebKit moved the footer to 90 without changing the frame. Placing the frame ten points above a window edge with 50 points of clearance gave the same result. After a width change, reducing the overlap from 40 to 20 gave a 20-point difference between `100lvh` and `100svh`.

@@ -255,9 +255,10 @@ component App
   over the screen is a sheet (`contract vocab modal`).
 - A fragment names a place on a screen, never another screen: `path("recipe", name) +
   "#steps"`, a `link href="#steps"` on the screen shown, or a deep link's `#steps` is the
-  same visit with `fragment(e) == "steps"`. Once the route's data has arrived each host
-  scrolls the route to its `id="steps"` (`top`, or no such id: its top; `logs` name a missing id); a
-  return by Back or a tab keeps its place. A test opens there with `at "/recipe/Ramen#steps"`.
+  same visit with `fragment(e) == "steps"`. A web session that reads `fragment(e)` looks
+  for `id="steps"` as content arrives. If the target is missing, a jump on the same visit
+  leaves the web page in place. Native hosts fall back to the top and log a missing id.
+  Back restores the reading position. A test opens there with `at "/recipe/Ramen#steps"`.
 - A welcome shown at first launch only is not a second route: the main screen is the root
   route and shows the welcome while a `persist` flag is unset (docs/recipes/first-launch.md).
   A stack's first visit keeps its root route: `replace` to another route is refused there.
@@ -1800,8 +1801,10 @@ component NotFoundPage:
       h1("Missing")
 ```
 
-- Refuses impure expressions, invalid segments (`""`, `".."`, `"a/b"`), NFD case-folded duplicates,
-  collisions with literal routes or redirects, and values exceeding 4,096 per route / 16,384 per app.
+- The app can list up to 32,768 pages across all static `pages=` expressions.
+  One route can use the entire limit. Literal routes do not count.
+- Refuses impure expressions, invalid segments (`""`, `".."`, `"a/b"`), NFD case-folded duplicates
+  and collisions with literal routes or redirects.
 - Recorded builds with `--previous` enforce URL continuity (`web.url-continuity`): add a `redirect`
   before removing a previously published slug.
 

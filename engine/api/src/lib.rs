@@ -228,6 +228,32 @@ pub enum Event {
         y: f32,
         modifiers: u8,
     },
+    /// Reveal a mounted target in an authored test without activating it.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    Reveal {
+        node: Node,
+    },
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    Touch(Touch),
+}
+
+/// A single pointer edge addressed to the mount where the test started the drag.
+#[cfg(not(any(exact_core_no_std, exact_core_product)))]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Touch {
+    pub node: Node,
+    pub mount: u32,
+    pub phase: TouchPhase,
+    pub offset: [f64; 2],
+    pub client: [f64; 2],
+}
+
+#[cfg(not(any(exact_core_no_std, exact_core_product)))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TouchPhase {
+    Down,
+    Move,
+    Up,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -635,26 +661,13 @@ pub struct DurableCompletion {
     pub outcome: Result<Vec<u8>, DurableFailure>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub enum Cause<F = Box<ClockFiring>> {
+pub enum Cause {
     Open(String),
     Event(Event),
     Deliver(Ticket),
     Edit(String),
     /// One step of a native wake, with the arm captured when scheduling it.
-    ClockFired(F),
-}
-
-impl<F> Cause<F> {
-    #[doc(hidden)]
-    pub fn map_firing<G>(self, map: impl FnOnce(F) -> G) -> Cause<G> {
-        match self {
-            Self::Open(url) => Cause::Open(url),
-            Self::Event(event) => Cause::Event(event),
-            Self::Deliver(ticket) => Cause::Deliver(ticket),
-            Self::Edit(edit) => Cause::Edit(edit),
-            Self::ClockFired(firing) => Cause::ClockFired(map(firing)),
-        }
-    }
+    ClockFired(Box<ClockFiring>),
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Write {
@@ -680,13 +693,9 @@ pub struct Read {
     pub scope: String,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(bound(
-    serialize = "F: Serialize, A: Serialize + Default + PartialEq",
-    deserialize = "F: Deserialize<'de>, A: Deserialize<'de> + Default"
-))]
-pub struct Turn<F = Box<ClockFiring>, A = Option<Arrival>> {
+pub struct Turn {
     pub index: u64,
-    pub cause: Cause<F>,
+    pub cause: Cause,
     pub reads: Vec<Read>,
     pub writes: Vec<Write>,
     pub verdict: Verdict,
@@ -694,31 +703,8 @@ pub struct Turn<F = Box<ClockFiring>, A = Option<Arrival>> {
     pub cancelled: Vec<Ticket>,
     pub url: String,
     /// The ingress reading carried by the posted input that ran.
-    #[serde(default, skip_serializing_if = "absent_arrival")]
-    pub arrival: A,
-}
-fn absent_arrival<A: Default + PartialEq>(arrival: &A) -> bool {
-    *arrival == A::default()
-}
-impl<F, A> Turn<F, A> {
-    #[doc(hidden)]
-    pub fn map_record<G, B>(
-        self,
-        firing: impl FnOnce(F) -> G,
-        arrival: impl FnOnce(A) -> B,
-    ) -> Turn<G, B> {
-        Turn {
-            index: self.index,
-            cause: self.cause.map_firing(firing),
-            reads: self.reads,
-            writes: self.writes,
-            verdict: self.verdict,
-            released: self.released,
-            cancelled: self.cancelled,
-            url: self.url,
-            arrival: arrival(self.arrival),
-        }
-    }
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrival: Option<Arrival>,
 }
 pub trait Engine {
     type Capability: Clone + core::fmt::Debug;
@@ -1083,13 +1069,15 @@ pub struct WindowInsets {
 /// first covered layout and together on each change. The browser resolves CSS
 /// `env()` itself and uses the existing viewport path.
 pub trait InsetViewport: Engine {
-    /// Accept a complete viewport sample. Invalid sizes or nonfinite or
-    /// negative insets are refused before any work. An inset-only change
+    /// Refuse invalid sizes and nonfinite insets. Only AppKit accepts signed
+    /// view edges and reserves their positive part. An inset-only change
     /// lays out the styles that read an inset in one pass. With no visible
     /// reader it needs no layout or publication. An equal sample does no
     /// work. `Idle` means the host has no revision to take for this sample.
     fn resize_with_insets(&mut self, viewport: Viewport, insets: SafeAreaInsets) -> Verdict;
     /// Replace the view, window content and display edges in one layout transaction.
+    /// AppKit frames preserve signed view edges. Window content and display
+    /// clearances must remain nonnegative.
     fn resize_with_window_insets(
         &mut self,
         viewport: Viewport,

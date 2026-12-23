@@ -170,6 +170,14 @@ pub struct HostTemplate {
     pub view_margins: bool,
     #[serde(default)]
     pub system_bars: bool,
+    #[serde(default)]
+    pub gesture_bridge: bool,
+    #[serde(default)]
+    pub svg_vectors: bool,
+    #[serde(default)]
+    pub images: bool,
+    #[serde(default)]
+    pub custom_fonts: bool,
     pub surface_set: ArtifactSurfaceSet,
     #[serde(default)]
     pub required_privacy_apis: Vec<RequiredPrivacyApi>,
@@ -196,6 +204,22 @@ impl HostTemplate {
             .entries
             .iter()
             .any(|e| e.package_id == "runtime/ibex3")
+    }
+
+    pub(crate) fn has_image_reader(&self) -> bool {
+        self.images || self.engine == "interim" || self.supports_surface("exact/images", "image")
+    }
+
+    pub(crate) fn has_font_reader(&self) -> bool {
+        self.custom_fonts
+            || self.engine == "interim"
+            || self.supports_surface("exact/fonts", "fonts")
+    }
+
+    pub(crate) fn has_vector_reader(&self) -> bool {
+        self.svg_vectors
+            || self.engine == "interim"
+            || self.supports_surface("exact/vectors", "svg")
     }
 }
 
@@ -450,6 +474,10 @@ impl HostPackManifest {
                 scroll_policy: true,
                 view_margins: true,
                 system_bars: true,
+                gesture_bridge: true,
+                svg_vectors: true,
+                images: true,
+                custom_fonts: true,
                 surface_set: empty_surface_set(id),
                 required_privacy_apis: Vec::new(),
                 ledger_path: None,

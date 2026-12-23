@@ -284,7 +284,7 @@ pub fn verify_directory(
     verify_walk(component, root, root, target, strict_host, &mut checked)?;
     if strict_host && component == AndroidBuilder && target == Target::WindowsX64.tag() {
         let dex = crate::component_entry(component, target);
-        let dirs = [root, &root.join("counter"), &root.join("card")];
+        let dirs = ["", "counter", "card", "editor"].map(|name| root.join(name));
         for host in dirs.into_iter().filter(|p| p.exists()) {
             for name in [dex, "unsigned.apk", "unstripped/libexact_android.so"] {
                 let entry = host.join(name).metadata();

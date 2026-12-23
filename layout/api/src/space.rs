@@ -144,6 +144,7 @@ impl ConstraintSpace {
             ignore_preferred_block_size: self.ignore_own_size[1],
             ignore_inline_bounds: self.ignore_own_bounds[0],
             max_content_only: false,
+            fits_nested_table: false,
         }
     }
 }
@@ -247,18 +248,32 @@ impl ConstraintSpace {
         self.normalize_for(deps, SubtreeHints::UNPROVEN)
     }
 
+    /// Whether the box sets the width that percentages inside it refer to, and reads no
+    /// percentage of its container's to do so.
+    #[inline(always)]
+    fn own_box_reads_no_inline_basis(&self, hints: SubtreeHints) -> bool {
+        if self.fixed[0].is_some() {
+            hints.node_no_inline_basis_at_given_width()
+        } else {
+            hints.node_fixed_px_inline() && !self.ignore_own_size[0]
+        }
+    }
+
     #[inline]
     pub fn normalize_in_place(&mut self, deps: &SubtreeDeps, hints: SubtreeHints) {
         if !deps.reads_basis(0, self.orthogonal_flow)
-            || (hints.node_no_own_inline_basis()
-                && (self.fixed[0].is_some()
-                    || (hints.node_fixed_px_inline() && !self.ignore_own_size[0]))
+            || (self.own_box_reads_no_inline_basis(hints)
                 && self.fragmentainer.is_none()
                 && self.writing.mode == WritingMode::HorizontalTb)
         {
             self.percent_basis[0] = None;
         }
-        if !deps.reads_basis(1, self.orthogonal_flow) {
+        if !deps.reads_basis(1, self.orthogonal_flow)
+            || (hints.node_no_own_block_basis()
+                && self.fragmentainer.is_none()
+                && !self.orthogonal_flow
+                && self.writing.mode == WritingMode::HorizontalTb)
+        {
             self.percent_basis[1] = None;
         }
         if hints.node_fixed_px_inline()
@@ -425,19 +440,16 @@ impl ConstraintSpace {
         }
         let horiz = self.writing.mode == WritingMode::HorizontalTb;
         let p0 = if !deps.reads_basis(0, false)
-            || (hints.node_no_own_inline_basis()
-                && (self.fixed[0].is_some()
-                    || (hints.node_fixed_px_inline() && !self.ignore_own_size[0]))
-                && horiz)
+            || (self.own_box_reads_no_inline_basis(hints) && horiz)
         {
             None
         } else {
             self.percent_basis[0]
         };
-        let p1 = if deps.reads_basis(1, false) {
-            self.percent_basis[1]
-        } else {
+        let p1 = if !deps.reads_basis(1, false) || (hints.node_no_own_block_basis() && horiz) {
             None
+        } else {
+            self.percent_basis[1]
         };
         let a0 = if hints.node_fixed_px_inline()
             && matches!(self.available[0], Available::Definite(_))
@@ -634,7 +646,7 @@ impl Default for SpaceInterner {
         Self {
             next: 0,
             by_value: HashTable::new(),
-            values: Pages::with_first_page_capacity(64),
+            values: Pages::with_first_page_capacity(256),
             recent: [(0, EMPTY_SPACE_SLOT); RECENT_SPACES],
             last_id: EMPTY_SPACE_SLOT,
             last_compact: RARE_COMPACT,
@@ -680,43 +692,47 @@ impl SpaceInterner {
         }
         self.lookup_hashed(value, fast_hash(value))
     }
+    /// Interns the space that `compact` packs, which `value` builds when it is new.
+    #[inline(always)]
+    fn intern_compact(
+        &mut self,
+        compact: [u64; 4],
+        value: impl FnOnce() -> ConstraintSpace,
+    ) -> SpaceId {
+        if self.last_id != EMPTY_SPACE_SLOT && self.last_compact == compact {
+            self.values
+                .get_mut(&self.last_id.0)
+                .expect("unknown space")
+                .refs += 1;
+            return self.last_id;
+        }
+        let hash = hash_compact(compact);
+        let slot = (hash as usize) & RECENT_SPACES_MASK;
+        let (h, id) = self.recent[slot];
+        let recent = (h == hash && id != EMPTY_SPACE_SLOT)
+            .then(|| self.values.get_mut(&id.0))
+            .flatten()
+            .filter(|entry| entry.compact == compact);
+        let id = if let Some(entry) = recent {
+            entry.refs += 1;
+            id
+        } else {
+            let new = || SpaceEntry {
+                hash,
+                compact,
+                refs: 1,
+                value: value(),
+            };
+            self.intern_entry_slow(hash, slot, |entry| entry.compact == compact, new)
+        };
+        self.last_id = id;
+        self.last_compact = compact;
+        id
+    }
     #[inline]
     pub fn intern_normalized(&mut self, value: &ConstraintSpace) -> SpaceId {
         if let Some(compact) = value.pack_compact() {
-            if self.last_id != EMPTY_SPACE_SLOT && self.last_compact == compact {
-                self.values
-                    .get_mut(&self.last_id.0)
-                    .expect("unknown space")
-                    .refs += 1;
-                return self.last_id;
-            }
-            let hash = hash_compact(compact);
-            let slot = (hash as usize) & RECENT_SPACES_MASK;
-            let (h, id) = self.recent[slot];
-            if h == hash && id != EMPTY_SPACE_SLOT {
-                if let Some(entry) = self.values.get_mut(&id.0) {
-                    if entry.compact == compact {
-                        entry.refs += 1;
-                        self.last_id = id;
-                        self.last_compact = compact;
-                        return id;
-                    }
-                }
-            }
-            let id = self.intern_entry_slow(
-                hash,
-                slot,
-                |entry| entry.compact == compact,
-                || SpaceEntry {
-                    hash,
-                    compact,
-                    refs: 1,
-                    value: *value,
-                },
-            );
-            self.last_id = id;
-            self.last_compact = compact;
-            return id;
+            return self.intern_compact(compact, || *value);
         }
         self.intern_hashed(*value, fast_hash(value))
     }
@@ -742,7 +758,7 @@ impl SpaceInterner {
     pub fn intern(&mut self, value: &ConstraintSpace, deps: &SubtreeDeps) -> SpaceId {
         self.intern_for(value, deps, SubtreeHints::UNPROVEN)
     }
-    #[inline]
+    #[inline(never)]
     pub fn intern_for(
         &mut self,
         value: &ConstraintSpace,
@@ -750,31 +766,18 @@ impl SpaceInterner {
         hints: SubtreeHints,
     ) -> SpaceId {
         if let Some(compact) = value.pack_normalized_compact(deps, hints) {
-            if self.last_id != EMPTY_SPACE_SLOT && self.last_compact == compact {
-                self.values
-                    .get_mut(&self.last_id.0)
-                    .expect("unknown space")
-                    .refs += 1;
-                return self.last_id;
-            }
-            let hash = hash_compact(compact);
-            let slot = (hash as usize) & RECENT_SPACES_MASK;
-            let (h, id) = self.recent[slot];
-            if h == hash && id != EMPTY_SPACE_SLOT {
-                if let Some(entry) = self.values.get_mut(&id.0) {
-                    if entry.compact == compact {
-                        entry.refs += 1;
-                        self.last_id = id;
-                        self.last_compact = compact;
-                        return id;
-                    }
-                }
-            }
-            let id = self.intern_compact_slow(value, deps, hints, compact, hash, slot);
-            self.last_id = id;
-            self.last_compact = compact;
-            return id;
+            return self.intern_compact(compact, || value.normalize_for(deps, hints));
         }
+        self.intern_rare(value, deps, hints)
+    }
+    #[cold]
+    #[inline(never)]
+    fn intern_rare(
+        &mut self,
+        value: &ConstraintSpace,
+        deps: &SubtreeDeps,
+        hints: SubtreeHints,
+    ) -> SpaceId {
         let norm = value.normalize_for(deps, hints);
         let hash = fast_hash(&norm);
         self.intern_hashed(norm, hash)
@@ -813,29 +816,6 @@ impl SpaceInterner {
         };
         self.recent[slot] = (hash, sid);
         sid
-    }
-    #[cold]
-    #[inline(never)]
-    fn intern_compact_slow(
-        &mut self,
-        value: &ConstraintSpace,
-        deps: &SubtreeDeps,
-        hints: SubtreeHints,
-        compact: [u64; 4],
-        hash: u64,
-        slot: usize,
-    ) -> SpaceId {
-        self.intern_entry_slow(
-            hash,
-            slot,
-            |entry| entry.compact == compact,
-            || SpaceEntry {
-                hash,
-                compact,
-                refs: 1,
-                value: value.normalize_for(deps, hints),
-            },
-        )
     }
     #[inline]
     pub fn intern_hashed(&mut self, value: ConstraintSpace, hash: u64) -> SpaceId {

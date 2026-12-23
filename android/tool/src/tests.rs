@@ -2,6 +2,22 @@ use super::*;
 use crate::delivery::ASSET;
 use crate::verify::verify;
 
+#[test]
+fn assets_that_fit_fill_the_library_alignment_gap() {
+    let dir = tempfile::tempdir().unwrap();
+    let stage = dir.path();
+    let files = ["classes.dex", "codec.so", "index.bin", "icons.bin"];
+    for name in ["unsigned.apk", "classes.dex", "index.bin", "icons.bin"] {
+        std::fs::write(stage.join(name), [0; 1024]).unwrap();
+    }
+    assert_eq!(
+        build::archive_order(stage, &files).unwrap(),
+        ["classes.dex", "index.bin", "icons.bin", "codec.so"]
+    );
+    std::fs::write(stage.join("icons.bin"), [0; PAGE as usize]).unwrap();
+    assert_eq!(build::archive_order(stage, &files).unwrap(), files);
+}
+
 pub(crate) fn elf(alignment: u64) -> Vec<u8> {
     let mut bytes = vec![0; 177];
     bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");

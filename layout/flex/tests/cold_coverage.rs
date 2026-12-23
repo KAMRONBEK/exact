@@ -2,6 +2,8 @@
 //! Trees the cold fast path solves inside the root's frame lay out as the general path
 //! lays them out, scroll geometry included (LLP 1186, "Cold layout").
 
+#[path = "cold_coverage/browser.rs"]
+mod browser;
 #[path = "cold_coverage/declined.rs"]
 mod declined;
 #[path = "cold_coverage/edits.rs"]
@@ -84,7 +86,8 @@ fn flush(job: &mut LayoutSession, root: NodeKey, whole: bool) {
 
 /// Lays out `tree` from `root` in a transaction, as [`flush`] does.
 fn turn(tree: SimpleTree, root: NodeKey, flex: SolverFactory, whole: bool) -> CanonicalTree {
-    let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+    let block = exact_layout_block::block_factory_with_measured_leaves_and_alignment;
+    let mut registry = SolverRegistry::new(block);
     registry.flex = flex;
     registry.register_measured_leaves();
     let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);

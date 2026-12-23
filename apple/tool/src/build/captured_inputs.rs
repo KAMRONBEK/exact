@@ -17,7 +17,7 @@ pub struct LinkSelection {
     pub accessible: bool,
     pub navigation: bool,
     pub live_routes: bool,
-    pub dialog_sheet: bool,
+    pub dialog_owner: bool,
     pub core_in_app: bool,
     pub styled: bool,
     pub worker: bool,
@@ -95,7 +95,7 @@ impl CapturedInputs {
             session
         };
         let navigation = links.navigation;
-        let controller = navigation || links.dialog_sheet;
+        let controller = navigation || links.dialog_owner;
         let inspect = links.inspect || links.development;
         // Workers accept posted input. Viewport and decision queries are synchronous.
         let posted = links.native && self.shown;
@@ -129,13 +129,13 @@ impl CapturedInputs {
             (navigation && direct, session, "set_search_selection", "int32_t", "void *, uint64_t, ExactContentOwnerId, bool"),
             (navigation, session, "attach_inspector", "int32_t", "void *, uint64_t, ExactContentOwnerId, bool"),
             (navigation, session, "set_sheet_interaction", "int32_t", "void *, uint64_t, ExactContentOwnerId, bool"),
-            (controller, session, "update_owner", "int32_t", owner),
-            (navigation, session, "update_owner_with_keyboard", "int32_t", &format!("{owner}, float")),
-            (controller, session, "update_controller", "int32_t", &controller_args),
+            (controller, publisher, "update_owner", "int32_t", owner),
+            (navigation, publisher, "update_owner_with_keyboard", "int32_t", &format!("{owner}, float")),
+            (controller, publisher, "update_controller", "int32_t", &controller_args),
             (navigation, session, "set_modal_bounds", "int32_t", "void *, uint32_t, float, float"),
-            (controller && links.native, session, "update_controller_native", "int32_t", &format!("{regions}, const ExactNativeBand *, size_t, const ExactReservedRegions *")),
-            (controller && links.native, session, "update_controller_chain", "int32_t", &format!("{regions}, const ExactNativeBand *, size_t")),
-            (controller && links.native, session, "update_controller_regions", "int32_t", &regions),
+            (controller && links.native, publisher, "update_controller_native", "int32_t", &format!("{regions}, const ExactNativeBand *, size_t, const ExactReservedRegions *")),
+            (controller && links.native, publisher, "update_controller_chain", "int32_t", &format!("{regions}, const ExactNativeBand *, size_t")),
+            (controller && links.native, publisher, "update_controller_regions", "int32_t", &regions),
             (navigation, session, "target_id", "const uint8_t *", length_out),
             (navigation, session, "sync_auth_fence", "bool", "void *"),
             (navigation, session, "take_window_intent", "uint32_t", "void *, const uint8_t **, size_t *, const uint8_t **, size_t *, bool *, uint64_t *"),
@@ -159,14 +159,14 @@ impl CapturedInputs {
             (links.reports, session, "take_renewed", "void", "void *, void *, void (*)(void *, uint32_t)"),
             (posted, publisher, "native", "bool", "void *, const ExactSceneTarget *, const ExactShownIdentity *, uint32_t, uint64_t, const uint8_t *, size_t, bool *"),
             (direct, session, "native_decision", "bool", "void *, ExactSceneNativeDecision *"),
-            (direct, session, "resize_with_insets", "int32_t", "void *, float, float, float, ExactSafeAreaInsets"),
-            (direct, session, "resize_with_sample", "int32_t", "void *, const ExactViewportSample *"),
-            (direct, session, "keyboard_settled", "int32_t", "void *, float"),
+            (direct, publisher, "resize_with_insets", "int32_t", "void *, float, float, float, ExactSafeAreaInsets"),
+            (direct, publisher, "resize_with_sample", "int32_t", "void *, const ExactViewportSample *"),
+            (direct, publisher, "keyboard_settled", "int32_t", "void *, float"),
             (direct, session, "update_view_geometry", "int32_t", "void *, uint64_t, ExactContentOwnerId, const ExactLayoutRegions *, const ExactSafeAreaInsets *"),
             (direct, session, "update_scroll_geometry", "int32_t", "void *, uint64_t, ExactContentOwnerId, const ExactScrollMeasurement *"),
-            (direct, session, "resize_placed", "int32_t", "void *, const ExactViewportSample *, float"),
-            (direct, session, "resize_native", "int32_t", "void *, const ExactViewportSample *, float, const ExactNativeBand *, size_t, const ExactReservedRegions *"),
-            (direct, session, "resize_placed_chain", "int32_t", "void *, const ExactViewportSample *, float, const ExactNativeBand *, size_t"),
+            (direct, publisher, "resize_placed", "int32_t", "void *, const ExactViewportSample *, float"),
+            (direct, publisher, "resize_native", "int32_t", "void *, const ExactViewportSample *, float, const ExactNativeBand *, size_t, const ExactReservedRegions *"),
+            (direct, publisher, "resize_placed_chain", "int32_t", "void *, const ExactViewportSample *, float, const ExactNativeBand *, size_t"),
             (direct, session, "column_rects", "size_t", "void *, ExactColumnRect *, size_t"),
             (direct, session, "next_view_geometry", "uint8_t", geometry),
             (direct, session, "next_scroll_sample", "int32_t", "void *, size_t *, ExactContentOwnerId *, uint8_t *, ExactScrollMeasurement *"),
