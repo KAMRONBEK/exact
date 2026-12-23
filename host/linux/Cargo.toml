@@ -33,6 +33,7 @@ exact-plan = { path = "../../plan" }
 exact-vector = { path = "../../vector", optional = true }
 exact-scene = { path = "../../scene" }
 exact-schema = { path = "../../kernel/schema" }
+exact-text = { path = "../../text/engine", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 unicode-segmentation = { version = "1.14", optional = true }
@@ -87,6 +88,7 @@ exact-gpu-manifest = { path = "../../gpu/manifest", optional = true }
 exact-gpu-painter = { path = "../../gpu/painter", optional = true }
 
 [dev-dependencies]
+bitmap-tests = { package = "exact-linux", path = ".", features = ["bitmap-wrap"] }
 exact-trust = { path = "../../trust" }
 ring = "0.17"
 exact-module-door = { path = "../../modules/door" }
@@ -106,6 +108,8 @@ serde_json = "1"
 
 # Only Linux desktop builds link GTK (LLP 1231.000).
 [features]
+bitmap-wrap = ["dep:exact-text"]
+glass = ["smooth-pictures"]
 smooth-pictures = []
 smooth-view-pictures = ["smooth-pictures"]
 paired-arrows = []

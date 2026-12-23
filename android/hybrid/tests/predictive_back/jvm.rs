@@ -1013,7 +1013,7 @@ full_sources=()
 for f in "$java_dir"/*.kt; do
     base=$(basename "$f")
     case "$base" in
-        ChildOrderStub.kt|ExactSymbolStub.kt|ImageStoreStub.kt|ImageEventsStub.kt|ImageSizesStub.kt|\
+        LayoutPanStub.kt|ChildOrderStub.kt|ExactSymbolStub.kt|ImageStoreStub.kt|ImageEventsStub.kt|ImageSizesStub.kt|\
         Tier2HostStub.kt|DeadlineWakeStub.kt|ExactVideoHostStub.kt|ExactFontRegistryStub.kt|\
         ExactDialogHostStub.kt|ExactPredictiveBackStub.kt)
             continue
@@ -1022,6 +1022,7 @@ for f in "$java_dir"/*.kt; do
     full_sources+=("$f")
 done
 full_sources+=(
+    "$java_dir/pan/LayoutPan.kt"
     "$java_dir/clock/DeadlineWake.kt"
     "$java_dir/order/ChildOrder.kt"
     "$java_dir/video/VideoGeometry.kt"

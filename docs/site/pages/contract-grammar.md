@@ -1283,7 +1283,10 @@ These events end a drag that resizes or moves an element:
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `copy`, `cut`, `paste` | The focused element | | `ClipboardEvent` | None yet |
+| `copy`, `cut` | The focused element | | `ClipboardEvent` | None yet |
+| `paste` | A `textarea` or text `input` | | `ClipboardEvent` | macOS |
+
+`paste` is sent before the text goes into the field, unless files from an earlier paste are still being copied. Copied files, or a picture with no text beside it, arrive in `files` instead, and the field stays as it was. Each entry is the path of a copy, such as `app:/tmp/picked/…/report.pdf`. A picture arrives as `image.png`. The system clears these copies, so move the ones the app keeps. A `password`, `search` or `multiple` input refuses `paste`.
 
 To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 

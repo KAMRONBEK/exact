@@ -841,9 +841,11 @@ private fun checkInputInk(context: Context, errors: MutableList<String>) {
         val expected = frame()
         val reference = canvas(expected)
         edit.background.draw(reference)
-        reference.drawText(node.text, hints.left * density, edit.baseline.toFloat(), edit.paint)
+        // The editor reports the text baseline even when it draws the placeholder.
+        val value = node.text.ifEmpty { node.placeholder }
+        reference.drawText(value, hints.left * density, edit.baseline.toFloat(), edit.paint)
         if (edit.scrollY != 0 || !actual.sameAs(expected)) {
-            errors += "Input ink at density=$density hints=$hints frame=${edit.height} line=${edit.layout.height} scroll=${edit.scrollY}"
+            errors += "Input ink '$value' at density=$density hints=$hints frame=${edit.height} line=${edit.layout.height} scroll=${edit.scrollY}"
         }
         actual.recycle()
         expected.recycle()
@@ -865,6 +867,14 @@ private fun checkInputInk(context: Context, errors: MutableList<String>) {
     editor.isCursorVisible = true
 
     node.fontSize = 14f
+    node.placeholder = "Hint"
+    node.text = ""
+    val padded = FieldHints(0, 0, top = 14f, bottom = 14f)
+    val unpadded = checkLine(FieldHints(0, 0), 40f).baseline
+    if (checkLine(padded, 40f).baseline != unpadded) errors += "Short hint changed the baseline at density=$density"
+    checkLine(padded, 48f)
+    node.placeholder = ""
+
     node.radiusTL = 8f
     node.borderTop = 1f
     node.borderColorTop = Color.RED

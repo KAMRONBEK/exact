@@ -1120,18 +1120,20 @@ pub(super) fn validate_flex_children(
     };
     if let Some(g) = nat_gen.filter(|_| cache_root) {
         let mark = |slot| arena.natural_flag(node, g, slot);
-        let whole = mark(SIMPLE_FLEX_SLOT);
+        let children = prev.is_some() && mark(SIMPLE_CHILDREN_SLOT).is_some();
+        let whole = Some(true)
+            .filter(|_| children)
+            .or_else(|| mark(SIMPLE_FLEX_SLOT));
         if whole == Some(false) {
             return None;
         }
-        let marked = whole.is_some() || prev.is_some() && mark(SIMPLE_CHILDREN_SLOT).is_some();
-        validated = marked && depth > MAX_CACHED_FLEX_HEIGHT;
+        validated = whole.is_some() && depth > MAX_CACHED_FLEX_HEIGHT;
         // Looks again, with no mark and no earlier layout to rely on.
         debug_assert!(
             !validated || {
-                let (marks, shallow) = (FragmentArena::default(), whole.is_none());
+                let marks = FragmentArena::default();
                 validate_flex_children(
-                    tree, &marks, node, s, a, kids, None, depth, allowed, false, shallow,
+                    tree, &marks, node, s, a, kids, None, depth, allowed, false, children,
                 )
                 .is_some()
             },
@@ -1361,12 +1363,7 @@ fn reads_percent_inside(
             continue;
         }
         let basis = col_flex && cs.flex_basis.reads_basis(calc);
-        let fills = basis
-            && keeps_height
-            && cs.flex_grow >= 1.
-            && cs.flex_basis.is_percentage()
-            && resolve_length(cs.flex_basis, Some(U::MAX), calc) == Ok(Some(ZERO))
-            && sole_grower();
+        let fills = basis && keeps_height && fills_column(cs, calc) && sole_grower();
         if basis && !fills {
             return true;
         }

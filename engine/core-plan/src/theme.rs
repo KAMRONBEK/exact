@@ -1,8 +1,15 @@
 //! Read theme entries for admission and mounting. A product without a theme omits the link.
-use crate::{code::Scan, vocab::PropId, Links, ThemeLink, IMAGES, PAINT_ORDER};
+use crate::{
+    code::Scan,
+    vocab::{PropId, StyleId},
+    Links, ThemeLink, IMAGES, PAINT_ORDER,
+};
 use alloc::vec::Vec;
 use exact_core::{
-    keyed::tree::Node, layout_seam::LayoutKind, scene_delta::Field, style_ir::StylePropId,
+    keyed::tree::Node,
+    layout_seam::LayoutKind,
+    scene_delta::Field,
+    style_ir::{literal::Literal, StylePropId},
 };
 use exact_plan::{BindingsRow, Plan, StackMemberKind, ThemeRow, Value};
 
@@ -160,17 +167,71 @@ pub(crate) fn fixed_style<'p>(p: &'p Plan, row: &ThemeRow, allow_scale: bool) ->
         .then_some(value)
 }
 
-/// A fixed colour, length, number or box shadow.
-pub fn fixed_literal<'p>(p: &'p Plan, name: &str) -> Option<&'p str> {
-    literal(p, entry(p, name)?)
+pub(crate) fn token<'p>(p: &'p Plan, name: &str, contextual: bool) -> Option<(u8, &'p str)> {
+    read_token(p, entry(p, name)?, contextual)
 }
 
-fn literal<'p>(p: &'p Plan, row: &ThemeRow) -> Option<&'p str> {
-    if row.kind == 0 {
-        fixed_colour(p, row)
+fn read_token<'p>(p: &'p Plan, row: &ThemeRow, contextual: bool) -> Option<(u8, &'p str)> {
+    let text = if contextual {
+        p.str(row.value)
+    } else if row.kind == 0 {
+        fixed_colour(p, row)?
     } else {
-        fixed_style(p, row, true)
+        fixed_style(p, row, true)?
+    };
+    Some((row.kind, text))
+}
+
+/// A fixed colour, length, number or box shadow.
+pub fn fixed_literal<'p>(p: &'p Plan, name: &str) -> Option<&'p str> {
+    token(p, name, false).map(|(_, text)| text)
+}
+
+// Font weight accepts text and line height has its own reader. A length row
+// would read a bare number as pixels, so it must still receive the text.
+pub fn takes_number(id: u16) -> bool {
+    use StyleId::{FlexGrow, Opacity, PressOpacity, PressOpacityTo, PressScale};
+    [FlexGrow, Opacity, PressOpacity, PressOpacityTo, PressScale]
+        .iter()
+        .any(|&row| row as u16 == id)
+}
+
+pub(crate) fn literal((kind, text): (u8, &str), number: bool) -> Literal<'_> {
+    if kind == 2 && number {
+        if let Ok(n) = exact_num::parse_f64(text.trim()) {
+            return Literal::Number(n);
+        }
     }
+    Literal::Str(text)
+}
+
+fn value(token: (u8, &str), number: bool) -> Value {
+    match literal(token, number) {
+        Literal::Number(n) => Value::Number(n),
+        _ => Value::str(token.1),
+    }
+}
+
+/// Read only number entries when a binding has no generated guard.
+pub fn fixed_number(p: &Plan, name: &str) -> Option<f64> {
+    let row = entry_of(p, name, |kind| kind == 2)?;
+    exact_num::parse_f64(fixed_style(p, row, false)?).ok()
+}
+
+/// The fixed token as style row `id` reads it.
+pub fn fixed_value(p: &Plan, id: StyleId, name: &str) -> Option<Value> {
+    token(p, name, false).map(|t| value(t, takes_number(id as u16)))
+}
+
+// Product admission excludes sliced tokens. Development mounts their default
+// number, so the paint parser and the choice index need that same value.
+pub(crate) fn paint_token<'p>(p: &'p Plan, id: u16, name: &str) -> Option<(u8, &'p str)> {
+    let row = entry(p, name)?;
+    read_token(p, row, row.kind == 2 && takes_number(id))
+}
+
+pub fn paint_value(p: &Plan, id: StyleId, name: &str) -> Option<Value> {
+    paint_token(p, id as u16, name).map(|t| value(t, takes_number(id as u16)))
 }
 
 // A number token supplies a factor, while a string such as "1.5" is invalid CSS here.
@@ -184,25 +245,25 @@ pub(crate) fn line_height(p: &Plan, value: &Value) -> Option<Value> {
 
 /// Resolve a mounted field using the product's fixed tokens or the contextual theme.
 pub fn themed<const FULL: bool>(p: &Plan, order: &[u32], field: Field, v: Value) -> Value {
-    let row = match field {
+    let number = match field {
         // Field sizing takes a keyword. Line height matches the authored spelling
         // before its reader can distinguish a number token from numeric text.
-        Field::Style(StylePropId::FIELD_SIZING | StylePropId::LINE_HEIGHT, _) => None,
-        Field::Style(..) | Field::HostStyle(..) => v.as_str().and_then(|s| find(p, order, s)),
-        _ => None,
+        Field::Style(StylePropId::FIELD_SIZING | StylePropId::LINE_HEIGHT, _) => return v,
+        Field::Style(id, _) => matches!(id, StylePropId::OPACITY | StylePropId::FLEX_GROW),
+        Field::HostStyle(id) => takes_number(id),
+        _ => return v,
     };
-    let Some(row) = row else { return v };
-    let resolved = match field {
-        _ if FULL => Some(p.str(row.value)),
-        Field::Style(StylePropId::COLOR, _) => fixed_colour(p, row),
-        Field::Style(StylePropId::FONT_FAMILY, _) => {
-            return fixed_family(p, row)
-                .map(|idx| Value::Number(f64::from(idx)))
-                .unwrap_or(v);
+    let Some(row) = v.as_str().and_then(|s| find(p, order, s)) else {
+        return v;
+    };
+    match field {
+        Field::Style(StylePropId::COLOR, _) if !FULL => fixed_colour(p, row).map(Value::str),
+        Field::Style(StylePropId::FONT_FAMILY, _) if !FULL => {
+            fixed_family(p, row).map(|idx| Value::Number(f64::from(idx)))
         }
-        _ => literal(p, row),
-    };
-    resolved.map(Value::str).unwrap_or(v)
+        _ => read_token(p, row, FULL).map(|t| value(t, number)),
+    }
+    .unwrap_or(v)
 }
 
 fn rows<const FULL: bool>(p: &Plan, order: &[u32], rows: &mut [Node<Value>]) {

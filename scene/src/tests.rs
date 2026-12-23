@@ -79,7 +79,7 @@ fn snapshots_refuse_wrong_order_session_and_generation() {
         Snapshot { header, ..Snapshot::default() }.apply(r).is_ok()
     };
     let change = Revision { header, ..Revision::default() };
-    for schema in [220, 222, 223, 224].into_iter().chain(227..=240).chain(243..=298) {
+    for schema in [220, 222, 223, 224].into_iter().chain(227..=240).chain(243..=302) {
         // Keep the optional audio and hatch tables in the old reader too.
         let schema = schema | (SCHEMA & !0xffff);
         let old = Revision { header: Header { schema, ..header }, ..Revision::default() };

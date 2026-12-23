@@ -1107,6 +1107,7 @@ fn link_and_finalize(
         hooks.date_picker.day, "date inputs", "DatePicker.swift" => ["SceneDatePicker"];
         hooks.date_picker.time, "time inputs", "TimePicker.swift" => ["SceneTimePicker"];
         hooks.video, "video", "VideoView.swift and AVFoundation" => ["SceneVideoView", "AVQueuePlayer", "AVPlayerLooper"];
+        hooks.images || hooks.video || ctx.own.config.audio, "images, video or audio", "ExactAppFiles.swift" => ["ExactAppFiles"];
         hooks.native_views, "native views", "NativeViewHost.swift" => ["NativeViewHost", "SceneNativeViewContainer"];
         hooks.material, "glass/materials", "GlassHost.swift" => ["GlassHost", "UIGlassEffect", "UIGlassContainerEffect"];
         hooks.box_shadow, "box-shadow", "BoxShadowHost.swift" => ["BoxShadowHost"];

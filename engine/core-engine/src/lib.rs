@@ -37,9 +37,9 @@ pub enum HttpOwner<'a> {
 mod canonical;
 #[cfg(exact_engine_development)]
 pub use canonical::{CanonicalCore, CanonicalCoreOptions};
-#[cfg(all(feature = "ssr", not(exact_core_no_std), not(exact_core_product)))]
+#[cfg(all(feature = "ssr", exact_dynamic_host))]
 pub mod style_snapshot;
-#[cfg(all(feature = "ssr", not(exact_core_no_std), not(exact_core_product)))]
+#[cfg(all(feature = "ssr", exact_dynamic_host))]
 pub use style_snapshot::{
     project_static_snapshot, project_static_snapshot_at, project_static_snapshot_indexed,
     DevStyleSnapshot, IndexTables, PlanIndex, SsrCollection, SsrCollectionRow, SsrEvalOutcome,
@@ -251,7 +251,7 @@ pub struct CoreEngine<
     url: String,
     queue: VecDeque<QueuedInput>,
     #[cfg(exact_back_fence_active)]
-    back_fences: (u64, Vec<(u64, Option<u64>)>, Verdict),
+    back_fences: (u64, Vec<(u64, Option<u64>)>),
     #[cfg(not(exact_core_no_std))]
     receiver: submit::Receiver,
     reply_epoch: Option<reply_authority::ReplyEpoch>,
@@ -337,14 +337,14 @@ pub struct HostInputs {
 
 impl CoreEngine {
     /// A delivered plan gets its evaluator and launch roots from the dynamic reader.
-    #[cfg(all(not(exact_core_no_std), not(exact_core_product)))]
+    #[cfg(exact_dynamic_host)]
     pub fn new(plan: impl IntoPlan, id: u64, host: HostInputs) -> Result<Self, String> {
         Self::new_with_mask(plan, id, host, !0)
     }
 
     /// Like [`CoreEngine::new`], masking dynamic link property flags (e.g. stripping
     /// `exact_core_plan::IMAGES` when a host builds without image encoding).
-    #[cfg(all(not(exact_core_no_std), not(exact_core_product)))]
+    #[cfg(exact_dynamic_host)]
     pub fn new_with_mask(
         plan: impl IntoPlan,
         id: u64,
@@ -482,7 +482,7 @@ where
             url: String::new(),
             queue: VecDeque::new(),
             #[cfg(exact_back_fence_active)]
-            back_fences: (0, Vec::new(), Verdict::Idle),
+            back_fences: (0, Vec::new()),
             #[cfg(not(exact_core_no_std))]
             receiver: submit::Receiver::new(epoch),
             reply_epoch,
@@ -979,6 +979,10 @@ where
         let Some(mut queued) = self.queue.pop_front() else {
             return Verdict::Idle;
         };
+        #[cfg(exact_dispatch_receipt)]
+        {
+            self.receiver.dispatched = Verdict::Idle;
+        }
         #[cfg(exact_back_fence_active)]
         let back_fence = self.advance_back_fence_on_pop();
         #[cfg(not(exact_core_no_std))]
@@ -1053,7 +1057,7 @@ where
             #[cfg(not(exact_native))]
             let blocked = false;
             if blocked || (ROUTES && want.is_some_and(|w| self.back_top_visit() != Some(w))) {
-                self.back_fences.2 = Verdict::Dropped;
+                self.receiver.dispatched = Verdict::Dropped;
                 self.finish_timed_arrival(false);
                 return Verdict::Dropped;
             }
@@ -1085,9 +1089,9 @@ where
         };
         let mut writes = Vec::new();
         let verdict = self.dispatch(input, &mut writes);
-        #[cfg(exact_back_fence_active)]
+        #[cfg(exact_dispatch_receipt)]
         {
-            self.back_fences.2 = verdict;
+            self.receiver.dispatched = verdict;
         }
         #[cfg(not(exact_core_no_std))]
         self.finish_timed_arrival(verdict == Verdict::Accepted);

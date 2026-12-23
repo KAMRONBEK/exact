@@ -21,6 +21,7 @@ fn accessibility_value_reaches_the_field_once_with_or_without_an_editor() {
             "private let macBareLight",
             "@MainActor final class MacFieldViews",
         ),
+        "typealias MacLineCell = SceneTextFieldCell",
         part("extension NSTextView {", "final class SceneTextAreaScroll:"),
         part(
             "final class SceneSecureTextField:",

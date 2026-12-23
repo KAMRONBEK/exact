@@ -117,7 +117,10 @@ impl DialogHostState {
     }
 
     /// A popover leaves lower surfaces reachable down to the first modal window.
-    #[cfg(exact_hrefs)]
+    #[cfg(any(
+        exact_hrefs,
+        all(exact_android_canvas, any(exact_canvas_pans, not(exact_core_product)))
+    ))]
     pub(crate) fn blocks_background_node(&self, snapshot: &Snapshot, node: u32) -> bool {
         let mut root = node;
         for _ in 0..crate::MAX_SCENE_DEPTH {
@@ -555,6 +558,62 @@ pub fn decode_dialog_tail_prefix(slice: &[u8]) -> Option<(DialogTail, usize)> {
 }
 
 impl crate::Session {
+    #[cfg(all(exact_android_canvas, any(exact_canvas_pans, not(exact_core_product))))]
+    pub(crate) fn invoker_changes_stack(&mut self, now_ms: u64) -> bool {
+        let projected = matches!(
+            self.flight,
+            crate::FlightState::InFlight {
+                theme_only: false,
+                ..
+            }
+        );
+        let mut shows = Vec::new();
+        let mut index = 0;
+        while let Some(p) = self.dialogs.deferred_invokers.get(index).copied() {
+            let d = &self.dialogs;
+            let id = p.target;
+            match (p.command, d.is_open(id)) {
+                (2 | 5 | 6, true) => return true,
+                (3, true) => {
+                    if projected && !self.engine.begin_pan_request(true) {
+                        return true;
+                    }
+                    self.engine.set_pan_shows(&shows);
+                    let closed = self.request_close(id, None, false, projected, now_ms);
+                    // A waiting or accepted request can consume the sample without
+                    // dispatching a pan. Its show candidates belong to this request.
+                    self.engine.set_pan_shows(&[]);
+                    if !projected && self.engine.take_waiting_request() {
+                        return true;
+                    }
+                    // Earlier commands were inert before this request. Replaying a redundant
+                    // show after an allowed close would reopen the sheet.
+                    self.dialogs.deferred_invokers.drain(..=index);
+                    index = 0;
+                    shows.clear();
+                    if closed {
+                        return true;
+                    }
+                    continue;
+                }
+                (1 | 4 | 6, _) if !d.closed_in_pending_turn.contains(&id) => {
+                    let mounted = self.snapshot.item(id).map(|i| (id, i.node.generation));
+                    if mounted.is_some_and(|m| !d.open.contains(&m)) {
+                        if !projected {
+                            shows.push(id);
+                        } else if self.engine.dialog_can_open(id, true) {
+                            return true;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            index += 1;
+        }
+        self.engine.set_pan_shows(&shows);
+        false
+    }
+
     /// The backdrop has already consumed the system bars and keyboard.
     pub fn resize_sheet(&mut self, node: u32, generation: u32, width: f32, height: f32) -> bool {
         let owner = ContentOwnerId { node, generation };
@@ -568,6 +627,8 @@ impl crate::Session {
     }
 
     pub(crate) fn sync_presented_dialogs_to_engine(&mut self, closed: &[(u32, u32)]) {
+        #[cfg(all(exact_android_canvas, any(exact_canvas_pans, not(exact_core_product))))]
+        self.engine.interrupt_dialog_pan();
         for &(node, generation) in closed {
             #[cfg(any(exact_popovers, not(exact_core_product)))]
             if !self.dialogs.is_open(node) {
@@ -785,23 +846,42 @@ impl crate::Session {
         fence_pending_dialog: bool,
         now_ms: u64,
     ) -> bool {
-        let Some(&(id, gen)) = self.dialogs.open.iter().find(|&&(id, _)| id == dialog_node) else {
+        self.request_close(
+            dialog_node,
+            expected_gen,
+            fence_pending_dialog,
+            true,
+            now_ms,
+        )
+    }
+
+    fn request_close(
+        &mut self,
+        id: u32,
+        expected_gen: Option<u32>,
+        fence_pending_dialog: bool,
+        projected: bool,
+        now_ms: u64,
+    ) -> bool {
+        let Some(&(_, gen)) = self.dialogs.open.iter().find(|&&(node, _)| node == id) else {
             return false;
         };
-        if let Some(want) = expected_gen {
-            if want != gen {
-                return false;
-            }
+        if expected_gen.is_some_and(|want| want != gen) {
+            return false;
         }
         let Some((row, _)) = self.snapshot.row::<Dialog>(id) else {
             return false;
         };
-        if self.dialogs.closedby(row, &self.engine) == 0 {
+        if projected && self.dialogs.closedby(row, &self.engine) == 0 {
             self.dialogs.pending_tail_sync = true;
             return false;
         }
         self.dialogs.next_request += 1;
         let req_id = self.dialogs.next_request;
+        #[cfg(all(exact_android_canvas, any(exact_canvas_pans, not(exact_core_product))))]
+        if !projected {
+            self.engine.check_live_request(req_id);
+        }
         let rev = self.snapshot.header.revision;
         let _ = self.post_native_dialog_event(
             exact_scene::Target::new(rev, id, gen),

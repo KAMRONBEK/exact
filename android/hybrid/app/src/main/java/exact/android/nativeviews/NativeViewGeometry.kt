@@ -129,6 +129,7 @@ internal class NativeViewProjection(
 
 internal const val SCROLL_MASK_X: Int = 1
 internal const val SCROLL_MASK_Y: Int = 2
+internal const val HANDOFF_PAN = 4
 
 internal fun pointInClipQuad(x: Float, y: Float, quad: FloatArray): Boolean {
     val n = quad.size / 2
@@ -475,11 +476,11 @@ internal fun shouldHandoffToAncestorScroll(
     childDisallowedIntercept: Boolean,
 ): Boolean {
     if (axes == 0 || childDisallowedIntercept) return false
-    val adx = abs(dxPx)
-    val ady = abs(dyPx)
-    val vert = (axes and SCROLL_MASK_Y) != 0 && ady > touchSlopPx && ady >= adx
-    val horiz = (axes and SCROLL_MASK_X) != 0 && adx > touchSlopPx && adx >= ady
-    return vert || horiz
+    return if (horizontalDrag(dxPx, dyPx)) {
+        axes and SCROLL_MASK_X != 0 && abs(dxPx) > touchSlopPx
+    } else {
+        axes and SCROLL_MASK_Y != 0 && abs(dyPx) > touchSlopPx
+    }
 }
 
 /** Return whether [id] is a live `KIND_NATIVE_VIEW` inside [rootOverride]'s subtree. */

@@ -661,11 +661,13 @@ component App:
             expected.remove("style.transform");
             assert!(lookup("style.transform").is_none());
         }
-        if !apple {
-            assert!(matches!(lookup("style.transition"), Some(Lower::Metadata)));
-        } else {
+        if apple || host == AdmissionHost::AndroidCanvas {
             expected.extend(pan.map(String::from));
+        }
+        if apple {
             assert!(matches!(lookup("style.transition"), Some(Lower::Paint(_))));
+        } else {
+            assert!(matches!(lookup("style.transition"), Some(Lower::Metadata)));
         }
         if matches!(host, AdmissionHost::Portable | AdmissionHost::Gtk) {
             for key in [

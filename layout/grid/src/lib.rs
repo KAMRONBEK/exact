@@ -541,9 +541,7 @@ impl GridFrame {
             let geometry = self.geometry.as_mut().unwrap();
             if let QuestionKind::Measure(space) | QuestionKind::Layout(space) = &self.kind {
                 let repeats = &style.grid_container.auto_repeat;
-                let columns = repeats[0].is_some()
-                    && geometry.basis[0].is_none()
-                    && style.size[0].is_intrinsic_keyword();
+                let columns = repeats[0].is_some() && geometry.basis[0].is_none();
                 let block = geometry.basis[1];
                 geometry.fit_ratio_block(style, space, sizing.fit.inner, false);
                 let rows = repeats[1].is_some() && geometry.basis[1] != block;
@@ -618,19 +616,15 @@ impl GridFrame {
             };
             let track = self.range(item, axis);
             let style = ctx.tree.style(item.node);
-            let cyclic = self.lanes.is_none()
-                && cyclic_baseline(
-                    style,
-                    axis ^ usize::from(geometry.space.orthogonal_flow),
-                    lines,
-                    geometry.align[axis] == AlignSelf::LastBaseline,
-                    ctx.tree.calc_table(),
-                )
-                && self.axes[axis]
-                    .as_ref()
-                    .unwrap()
-                    .intrinsic_or_flexible(&track);
-            if cyclic || !self.allows_baseline_sharing(axis, style.display) {
+            let excluded = self.excludes_baseline(
+                style,
+                [axis, axis ^ usize::from(geometry.space.orthogonal_flow)],
+                &track,
+                lines,
+                geometry.align[axis] == AlignSelf::LastBaseline,
+                ctx.tree.calc_table(),
+            );
+            if excluded || !self.allows_baseline_sharing(axis, style.display) {
                 geometry.align[axis] = if use_end {
                     AlignSelf::End
                 } else {

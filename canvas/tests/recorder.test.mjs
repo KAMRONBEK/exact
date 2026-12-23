@@ -3,7 +3,7 @@
 import { test, expect } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { runCases, untypedCases } from './cases.mjs';
-import { Recorder, Path2D as RecorderPath2D, parseColor, serializeColor } from '../recorder.js';
+import { Recorder, Path2D as RecorderPath2D, parseColor, parseFont, serializeColor } from '../recorder.js';
 
 test('the shared cases hold for the TypeScript recorder', () => {
   const failed = runCases(() => new Recorder()).filter((r) => r.fail.length);
@@ -32,6 +32,17 @@ test('colours serialise as Chrome serialises them', () => {
   expect(c('lab(none 20 20)')).toBe('lab(none 20 20)');
   expect(c('oklch(0.7 0.1 120 / none)')).toBe('oklch(0.7 0.1 120 / none)');
   expect(c('color(srgb none 0.5 0.5)')).toBe('color(srgb none 0.5 0.5)');
+});
+
+test('math functions nest 32 deep, as in the Rust recorder', () => {
+  const nested = (n, v) => 'calc('.repeat(n) + v + ')'.repeat(n);
+  expect(parseColor(`rgb(${nested(32, 9)} 0 0)`)).toEqual([9, 0, 0, 1]);
+  expect(parseColor(`rgb(max(${Array(33).fill('calc(9)')}) 0 0)`)).toEqual([9, 0, 0, 1]);
+  expect(parseFont(`${nested(32, '9px')} a`).size).toBe(9);
+  for (const n of [33, 100_000]) {
+    expect(parseColor(`rgb(${nested(n, 9)} 0 0)`)).toBe(null);
+    expect(parseFont(`${nested(n, '9px')} a`)).toBe(null);
+  }
 });
 
 // A list's records as [code, operands] (canvas/src/list.rs).
@@ -73,6 +84,9 @@ test('converted arguments record what the numbers record', () => {
     [(c) => c.fill({ toString: () => 'evenodd' }), (c) => c.fill('evenodd')],
     [(c) => c.drawImage('tile', '5', '5'), (c) => c.drawImage('tile', 5, 5)],
     [(c) => c.fillText('a', '20', '30', '4'), (c) => c.fillText('a', 20, 30, 4)],
+    // The getter omits the oblique angle, but the drawing keeps its style.
+    [(c) => { c.font = 'oblique calc(1turn) 18px serif'; c.fillText('A', 0, 20); },
+     (c) => { c.font = 'oblique 90deg 18px serif'; c.fillText('A', 0, 20); }],
     [(c) => { const d = c.createImageData('2', '2'); c.putImageData(d, 3.9, '1'); }, (c) => { const d = c.createImageData(2, 2); c.putImageData(d, 3, 1); }],
     // Nothing is added through a matrix that is not finite.
     [(c, p) => { p.addPath(new Path2D('M0 0 L50 50'), { a: NaN }); c.stroke(p); }, (c, p) => c.stroke(p)],

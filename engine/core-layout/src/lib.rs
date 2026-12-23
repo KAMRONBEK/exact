@@ -746,7 +746,8 @@ impl CoreLayoutDriver {
         if let Some(edges) = padding {
             for (side, edge) in solved.padding.iter_mut().zip(edges) {
                 if edge != 0 {
-                    *side = self.job.add_px(*side, f32::from(edge) / 64.);
+                    let edge = LayoutUnit::from_raw(edge.into());
+                    *side = self.job.add_length(*side, edge, LayoutUnit::ZERO);
                 }
             }
         }

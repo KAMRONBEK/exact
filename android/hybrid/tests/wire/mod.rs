@@ -497,6 +497,7 @@ impl Mirror {
                 let _id = r.u32();
                 let _flags = r.u32();
                 let _fit = r.u8();
+                let _volume_rate_position = [r.f32(), r.f32(), r.f32()];
                 let _src = r.string();
             }
         }

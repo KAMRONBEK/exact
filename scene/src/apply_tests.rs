@@ -336,7 +336,8 @@ pub(super) fn populate_all_sides_for_node(
         );
         sides.gestures.insert(key, (Gesture { node, ..Gesture::default() }, String::new()));
         sides.reorders.insert(key, (Reorder { node, ..Reorder::default() }, String::new()));
-        sides.videos.insert(key, (VideoMedia { node, ..VideoMedia::default() }, String::new()));
+        let video = VideoMedia { node, rate: 1.0, ..VideoMedia::default() };
+        sides.videos.insert(key, (video, String::new()));
         sides
             .native_views
             .insert(key, (NativeViewData { node, ..NativeViewData::default() }, String::new()));

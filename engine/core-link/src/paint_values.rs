@@ -151,10 +151,10 @@ pub fn press_feedback_bindings(p: &Plan) -> impl Iterator<Item = BindingsId> + '
         if id == PressBackgroundColor {
             return val.as_str().is_none_or(active_text);
         }
-        let number = match &val {
-            Value::Number(n) => Some(*n),
-            _ => val.as_str().and_then(|s| s.trim().parse::<f64>().ok()),
-        };
+        let number = val.as_number().or_else(|| {
+            let raw = val.as_str()?;
+            exact_core_plan::theme_fixed_number(p, raw).or_else(|| raw.trim().parse().ok())
+        });
         let Some(n) = number else {
             return val.as_str().is_none_or(active_text);
         };
@@ -389,8 +389,7 @@ pub(super) fn parse(
     let mut patch = StyleProps::default();
     let resolved = v
         .as_str()
-        .and_then(|s| super::super::theme_fixed_literal(p, s))
-        .map(Value::str);
+        .and_then(|s| exact_core_plan::theme_paint_value(p, k, s));
     let v = resolved.as_ref().unwrap_or(v);
     if v.as_str().is_some_and(|s| {
         let s = s.trim().to_ascii_lowercase();

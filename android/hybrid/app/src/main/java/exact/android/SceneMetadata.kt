@@ -263,63 +263,126 @@ internal fun SceneNode.applyScrollBounds(saved: SavedScroll?, request: ScrollReq
     return scrollX != beforeX || scrollY != beforeY
 }
 
+// A document change can reuse both the numeric ID and the generation.
+internal class ScrollOwner(node: SceneNode, val throughFade: Boolean = false, val settled: Boolean = false) {
+    val id = node.id
+    val generation = node.generation
+    val across = node.reportsScrollX
+    private val token = node.inputIdentity()
+
+    fun matches(node: SceneNode) = node.id == id && node.generation == generation &&
+        node.inputToken === token && node.reportsScrollX == across
+}
+
 // A distant write can leave all mounted rows outside the viewport. Queue
 // the owner so a reveal in this publication can still change its offset.
 internal fun SceneState.queueScrollWrites(
-    pending: LinkedHashMap<Int, Pair<Int, Boolean>>?, root: Int,
-): LinkedHashMap<Int, Pair<Int, Boolean>>? {
+    pending: LinkedHashMap<Int, ScrollOwner>?, root: Int,
+): LinkedHashMap<Int, ScrollOwner>? {
     var reports = pending
     for ((id, request) in scrollRequests ?: return reports) {
         if (!request.reportDue) continue
         val node = nodes[id] ?: continue
-        if (!canReplayScroll(node, root)) continue
+        if (node.generation != request.generation || !canReplayScroll(node, root)) continue
         request.reportDue = false
         // Placement reports authored vertical writes when it commits the mount.
         if (LIST_PLACEMENT && !node.reportsScrollX && placements.owns(node)) continue
         if (reports == null) reports = LinkedHashMap()
-        reports[id] = request.generation to node.reportsScrollX
+        reports[id] = ScrollOwner(node, settled = true)
     }
     return reports
 }
 
 // Only the canvas that presents the entire chain can settle a scroll.
-internal inline fun SceneState.walkScrollChain(start: SceneNode, root: Int, visit: (SceneNode) -> Unit): Boolean {
+internal inline fun SceneState.walkScrollChain(
+    start: SceneNode, root: Int, captured: Boolean = false, visit: (SceneNode) -> Unit,
+): Boolean {
     var node = start
     var depth = 0
+    // The captured target already carries effective inertness up to its modal boundary.
+    var aboveModal = false
     while (true) {
-        if (node.isCovered || node.inert || node.opacity <= 0f || ++depth > nodes.size) return false
+        if (node.isCovered || ++depth > nodes.size || (node === start && node.inert)) return false
+        if (!captured && (node.opacity <= 0f || (node.inert && !aboveModal))) return false
         if (node.isDialogRoot && node.id != root) return false
         visit(node)
         if (root != 0 && node.id == root) return true
+        if (!captured && !aboveModal && entryByNode.isNotEmpty()) {
+            val entry = entryByNode[node.id]
+            aboveModal = entry != null && (entry.modalGroup != 0 || entry.presentation == PRESENTATION_SHEET)
+        }
         if (node.parentId == 0) return root == 0 && node.id in roots
         node = nodes[node.parentId] ?: return false
     }
 }
 
 // An immediate send for another owner leaves the quiet drag deferred until it settles.
-internal fun MutableMap<Int, Pair<Int, Boolean>>.nextDeferred(
-    current: Int, generation: Int, across: Boolean, incoming: Int, defer: Boolean,
-): Int {
-    remove(incoming)
-    if (!defer) return if (current == incoming) 0 else current
-    if (current != incoming && current != 0) put(current, generation to across)
+internal fun MutableMap<Int, ScrollOwner>.nextDeferred(
+    current: ScrollOwner?, incoming: ScrollOwner, defer: Boolean,
+): ScrollOwner? {
+    remove(incoming.id)
+    if (!defer) return current?.takeUnless { it.id == incoming.id }
+    if (current != null && current.id != incoming.id) put(current.id, current)
     return incoming
 }
 
-internal fun SceneState.canReplayScroll(node: SceneNode, root: Int): Boolean =
-    node.isScrollable && node.width > 0f && node.height > 0f && walkScrollChain(node, root) {}
+// A captured drag may finish through a fade. Its fling requires a visible owner.
+internal fun SceneState.canReplayScroll(node: SceneNode, root: Int, captured: Boolean = false): Boolean =
+    node.isScrollable && node.width > 0f && node.height > 0f && walkScrollChain(node, root, captured) {}
 
-internal fun SceneState.takePendingScroll(pending: MutableMap<Int, Pair<Int, Boolean>>, root: Int): SceneNode? {
+internal fun SceneState.takePendingScroll(pending: MutableMap<Int, ScrollOwner>, root: Int, captured: Int = 0): SceneNode? {
     val entries = pending.entries.iterator()
     while (entries.hasNext()) {
         val (id, report) = entries.next()
         entries.remove()
         val node = nodes[id] ?: continue
-        val (generation, across) = report
-        if (node.generation == generation && node.reportsScrollX == across &&
-            !ExactCanvasView.isUnboundedQuiet(node.quietLo, node.quietHi) &&
-            canReplayScroll(node, root)
+        if (report.matches(node) &&
+            !isUnboundedQuiet(node.quietLo, node.quietHi) &&
+            canReplayScroll(node, root, report.throughFade || id == captured)
         ) return node
     }
     return null
+}
+
+// Whole snapshots rebuild the node pool. Preserve the identities used by active input.
+internal class ObservedMount(node: SceneNode) {
+    val generation = node.generation
+    val mountedAt = node.mountedAt
+    val token = node.inputToken
+}
+
+internal fun SceneState.survivingMounts(removed: IntArray, renewed: IntArray): Map<Int, ObservedMount>? {
+    var observed: HashMap<Int, ObservedMount>? = null
+    for (node in nodes.values) {
+        if (node.inputToken == null) continue
+        val saved = observed ?: HashMap<Int, ObservedMount>().also { observed = it }
+        saved[node.id] = ObservedMount(node)
+    }
+    for (id in removed) observed?.remove(id)
+    for (id in renewed) observed?.remove(id)
+    return observed
+}
+
+internal fun SceneState.markAncestors(id: Int, into: MutableSet<Int> = gestureAncestors) {
+    var parent = nodes[id]?.parentId ?: 0
+    repeat(MAX_SCENE_DEPTH) {
+        if (parent == 0 || !into.add(parent)) return
+        parent = nodes[parent]?.parentId ?: 0
+    }
+}
+
+internal fun SceneState.rebuildGestureAncestors() {
+    gestureAncestors.clear()
+    for (gid in gestureNodeIds) markAncestors(gid)
+    transforms.forEachNodeId { markAncestors(it) }
+    layoutMotion.forEachNode { markAncestors(it) }
+    for (id in motionIds) {
+        val m = nodes[id]?.motion ?: continue
+        if (m.hasTransform || m.kind != 0) markAncestors(id)
+    }
+    for (list in reorderLists) {
+        markAncestors(list.node)
+        for (slot in list.slots) markAncestors(slot.rowNode)
+    }
+    for (h in reorderHandles) markAncestors(h.handleNode)
 }
