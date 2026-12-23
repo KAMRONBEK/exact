@@ -102,8 +102,15 @@ impl PureScenario {
             .collect();
         let mut slots = vec![Value::Unit; plan.slots.len()];
         let mut cached_derives = vec![None; plan.derives.len()];
+        // An initializer can read a locale slot that lowering allocated after it.
+        let locale_slots = [plan.locale, plan.format];
+        if let Some(base) = plan.locales.first() {
+            for id in locale_slots.into_iter().flatten() {
+                slots[id.0 as usize] = Value::str(plan.str(base.name));
+            }
+        }
         for (i, slot) in plan.slots.iter().enumerate() {
-            if slot.init.len > 0 {
+            if slot.init.len > 0 && !locale_slots.contains(&Some(SlotsId(i as u32))) {
                 let steps = lower(plan.code(slot.init))?;
                 let mut scope = PureScope {
                     read_slots: &slots,
@@ -1329,27 +1336,72 @@ mod tests {
     use super::*;
     use exact_plan::{Opcode, StrId};
 
-    #[test]
-    fn a_scenario_uses_the_apps_strings_for_prop_defaults() {
+    fn assert_label(default: &str, expected: &str, catalogs: &[(&str, &str)]) {
         use contract_lower::Profile;
-        let src = r#"component App
+        let src = format!(
+            r#"component App
   view
     Row()
-component Row(label: string = t("greeting"))
+component Row(label: string = {default})
   view
     text label
 assert Row(label="Custom"):
   expect label == "Custom"
 assert Row():
-  expect label == "Hello"
-"#;
-        let file = contract_syntax::parse(src).unwrap();
-        let en = [("greeting".into(), "Hello".into())].into();
+  expect label == "{expected}"
+"#
+        );
+        let file = contract_syntax::parse(&src).unwrap();
         let strings = crate::Strings {
-            base: "en".into(),
-            tables: [("en".into(), en)].into(),
+            base: catalogs[0].0.into(),
+            tables: catalogs
+                .iter()
+                .map(|&(tag, text)| (tag.into(), [("greeting".into(), text.into())].into()))
+                .collect(),
         };
         crate::compile_file_output(&file, None, Some(strings.into()), false, Profile::Web).unwrap();
+    }
+
+    #[test]
+    fn a_scenario_uses_the_apps_strings_for_prop_defaults() {
+        assert_label(r#"t("greeting")"#, "Hello", &[("en", "Hello")]);
+    }
+
+    #[test]
+    fn a_scenario_translates_prop_defaults_in_the_base_locale() {
+        assert_label(
+            r#"t("greeting")"#,
+            "Bonjour",
+            &[("fr", "Bonjour"), ("en", "Hello")],
+        );
+    }
+
+    #[test]
+    fn a_scenario_fills_placeholders_in_prop_defaults() {
+        assert_label(
+            r#"t("greeting", who="World")"#,
+            "Hello World",
+            &[("en", "Hello {who}")],
+        );
+    }
+
+    #[test]
+    fn a_scenario_initializer_can_read_the_format_locale() {
+        use exact_plan::{asm::Asm, builder::PlanBuilder, TypeKind};
+        let mut b = PlanBuilder::new(0, 0);
+        let string = b.primitive(TypeKind::String);
+        let mut read = Asm::new();
+        read.load_slot(SlotsId(2));
+        let init = b.code(read);
+        b.slot("tag", string, init);
+        let base = b.constant(&Value::str("fr"));
+        let locale = b.slot("#locale", string, base);
+        let format = b.slot("#format", string, base);
+        b.locale("fr", false, "data", &[]);
+        b.set_locale(locale);
+        b.set_format(format);
+        let scenario = PureScenario::boot(b.finish().unwrap()).unwrap();
+        assert_eq!(scenario.slot("tag"), Some(&Value::str("fr")));
     }
 
     #[test]
