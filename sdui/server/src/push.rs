@@ -7,11 +7,10 @@
 //! (`MAX_SUBSCRIBER_QUEUE = 32`), and `Frame::Done`-delimited cold checkpoints guaranteeing
 //! state equivalence after arbitrary rollover or server restart.
 
-use crate::template::{ScreenSession, TemplateError};
+use crate::template::{encode_checkpoint_deltas, ScreenSession, TemplateError};
 use exact_engine_wire::DecodeBudget;
 use exact_sdui_wire::{
-    decode_x3rs, encode_stream_frame, try_encode_frame, Frame, Profile, ScalarValue,
-    KEEPALIVE_PING, MAX_SLOT_DELTA_PATCHES,
+    decode_x3rs, encode_stream_frame, try_encode_frame, Frame, Profile, ScalarValue, KEEPALIVE_PING,
 };
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, VecDeque};
@@ -102,8 +101,7 @@ impl ChannelState {
         self.checkpoint = None;
     }
 
-    /// `None` when the checkpoint cannot be encoded: fail closed rather than emitting a
-    /// `Done`-terminated cold checkpoint that silently omits modified slots (`LLP 1222.001` D2).
+    /// Never send `Done` for a checkpoint that failed to encode (LLP 1222.001 D2).
     fn cold_catchup_frames(&mut self) -> Option<Vec<Arc<[u8]>>> {
         if self.checkpoint.is_none() {
             self.checkpoint = self.encode_checkpoint();
@@ -118,46 +116,23 @@ impl ChannelState {
     }
 
     fn encode_checkpoint(&self) -> Option<Vec<Arc<[u8]>>> {
-        let mut frames = Vec::new();
-        if let Some(session) = &self.session {
-            for d in session.checkpoint_deltas().ok()? {
-                frames.push(encode_stream_frame(&d).into());
-            }
-        } else if !self.unattached_overrides.is_empty() {
-            let diffs: Vec<(u16, ScalarValue)> = self
-                .unattached_overrides
-                .iter()
-                .map(|(&k, v)| (k, v.clone()))
-                .collect();
-            let chunks: Vec<&[(u16, ScalarValue)]> = diffs.chunks(MAX_SLOT_DELTA_PATCHES).collect();
-            let k = chunks.len() as u64;
-            let base_seq = self.latest_seq.saturating_sub(k).saturating_add(1);
-            for (idx, chunk) in chunks.into_iter().enumerate() {
-                let chunk_seq = base_seq.saturating_add(idx as u64).min(self.latest_seq);
-                if let Ok(raw) = try_encode_frame(
-                    Profile::FirstParty,
-                    &Frame::SlotDelta {
-                        skeleton_id: self.skeleton_id,
-                        seq: chunk_seq,
-                        patches: chunk.to_vec(),
-                    },
-                ) {
-                    frames.push(encode_stream_frame(&raw).into());
-                }
-            }
-        } else if self.latest_seq > 0 {
-            if let Ok(raw) = try_encode_frame(
-                Profile::FirstParty,
-                &Frame::SlotDelta {
-                    skeleton_id: self.skeleton_id,
-                    seq: self.latest_seq,
-                    patches: Vec::new(),
-                },
-            ) {
-                frames.push(encode_stream_frame(&raw).into());
-            }
+        let deltas = match &self.session {
+            Some(session) => session.checkpoint_deltas(),
+            None => encode_checkpoint_deltas(
+                self.skeleton_id,
+                self.latest_seq,
+                self.unattached_overrides
+                    .iter()
+                    .map(|(&slot, value)| (slot, value.clone())),
+            ),
         }
-        Some(frames)
+        .ok()?;
+        Some(
+            deltas
+                .into_iter()
+                .map(|d| encode_stream_frame(&d).into())
+                .collect(),
+        )
     }
 }
 
@@ -394,7 +369,7 @@ impl PushHub {
     /// Send a 4-byte `0x0000_0000` keepalive ping to all active subscribers on `channel`.
     pub fn send_keepalive(&self, channel: &str) {
         let mut map = self.channels.lock().unwrap();
-        if let Some(st) = map.get_mut(channel) {
+        if let Some(st) = map.get_mut(channel).filter(|st| !st.subscribers.is_empty()) {
             st.broadcast(&Arc::from(KEEPALIVE_PING));
         }
     }

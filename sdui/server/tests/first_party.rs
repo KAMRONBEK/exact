@@ -377,6 +377,8 @@ fn seeded_push_update_allocates_the_same_for_every_subscriber_count() {
         let screen = push_screen(1);
         let skeleton = screen.skeleton_id;
         hub.attach_session("feed", ScreenSession::new(screen));
+        let (_, idle_allocations, _, _) = measure(|| hub.send_keepalive("feed"));
+        assert_eq!(idle_allocations, 0);
         let subs: Vec<_> = (0..subscribers)
             .map(|_| hub.subscribe("feed", None, None, 0))
             .collect();
@@ -436,67 +438,70 @@ fn seeded_push_catchup_shares_the_screen_and_changed_values() {
 fn seeded_push_checkpoint_follows_every_later_update() {
     use exact_sdui_server::{PushHub, ScreenSession};
 
-    // `early` serves a cold subscriber before each step, `late` only after it.
-    let assert_same = |early: &PushHub, late: &PushHub| {
-        let cold = |hub: &PushHub| hub.subscribe("feed", None, None, 0).catchup_frames;
-        let frames = cold(early);
-        assert!(frames.len() >= 4);
-        assert_eq!(frames, cold(late));
-        frames
-    };
-    let set = |hub: &PushHub, slot: &str, value: &str| {
+    let screen = push_screen(1);
+    let id = screen.skeleton_id;
+    let hub = PushHub::with_epoch(1);
+    hub.attach_session("feed", ScreenSession::new(screen.clone()));
+    let set = |slot: &str, value: &str| {
         hub.update_session("feed", &[(slot, ScalarValue::Str(value.into()))])
             .map(|(_, sent)| sent.is_some())
             .map_err(|e| e.code)
     };
-    type Step<'a> = (&'a str, &'a str, Result<bool, &'static str>);
-    let steps: [Step; 5] = [
-        ("s0", "one", Ok(true)),
-        ("s79", "two", Ok(true)),
-        ("s79", "two", Ok(false)),
-        ("missing", "three", Err("UNKNOWN_SLOT")),
-        ("s0", "-", Ok(true)),
-    ];
-    let early = PushHub::with_epoch(1);
-    early.attach_session("feed", ScreenSession::new(push_screen(1)));
-    for end in 1..=steps.len() {
-        early.subscribe("feed", None, None, 0);
-        let (slot, value, sent) = steps[end - 1];
-        assert_eq!(set(&early, slot, value), sent);
-        let late = PushHub::with_epoch(1);
-        late.attach_session("feed", ScreenSession::new(push_screen(1)));
-        for (slot, value, sent) in steps[..end].iter().copied() {
-            assert_eq!(set(&late, slot, value), sent);
-        }
-        let frames = assert_same(&early, &late);
-        let stream = early.snapshot_stream_for_channel("feed", None, None, None, None);
-        assert_eq!(stream.unwrap().1, frames.concat());
-    }
+    let delta = |seq, slots: &[(&str, &str)]| {
+        let patches = slots
+            .iter()
+            .map(|&(slot, value)| (screen.slots[slot], ScalarValue::Str(value.into())))
+            .collect();
+        ScreenBuilder::encode_slot_delta(id, seq, patches)
+    };
+    let cold = |channel| hub.subscribe(channel, None, None, 0).catchup_frames;
+    let check = |seq, slots: &[(&str, &str)]| {
+        let expected = screen.encode_stream_with_deltas(&[delta(seq, slots)]);
+        let frames = cold("feed");
+        assert_eq!(frames.concat(), expected);
+        let stream = hub.snapshot_stream_for_channel("feed", None, None, None, None);
+        assert_eq!(stream.unwrap().1, expected);
+        frames
+    };
 
-    // A channel without a session folds published deltas into the same checkpoint.
-    let screen = push_screen(1);
-    let unattached = || {
-        let hub = PushHub::with_epoch(1);
-        hub.publish_skeleton(
-            "feed",
-            screen.skeleton_id,
-            0,
-            &screen.init_bytes,
-            &screen.skeleton_bytes,
-        );
-        hub
-    };
-    let publish = |hub: &PushHub, seq: u64, value: &str| {
-        let patch = vec![(1, ScalarValue::Str(value.into()))];
-        let delta = ScreenBuilder::encode_slot_delta(screen.skeleton_id, seq, patch);
-        hub.publish_delta("feed", screen.skeleton_id, seq, &delta)
-    };
-    let (early, late) = (unattached(), unattached());
-    assert!(publish(&early, 1, "one") && publish(&late, 1, "one"));
-    early.subscribe("feed", None, None, 0);
-    assert!(publish(&early, 2, "two") && publish(&late, 2, "two"));
-    assert!(!publish(&early, 2, "again"));
-    assert_same(&early, &late);
+    assert_eq!(cold("feed").concat(), screen.stream_bytes);
+    assert_eq!(set("s0", "one"), Ok(true));
+    check(1, &[("s0", "one")]);
+    assert_eq!(set("s79", "two"), Ok(true));
+    let both = [("s0", "one"), ("s79", "two")];
+    let cached = check(2, &both);
+    assert_eq!(set("s79", "two"), Ok(false));
+    assert_eq!(check(2, &both)[2].as_ptr(), cached[2].as_ptr());
+    assert_eq!(set("missing", "three"), Err("UNKNOWN_SLOT"));
+    assert_eq!(check(2, &both)[2].as_ptr(), cached[2].as_ptr());
+    assert_eq!(set("s0", "-"), Ok(true));
+    check(3, &[("s79", "two")]);
+    assert_eq!(set("s79", "-"), Ok(true));
+    check(4, &[]);
+
+    hub.publish_skeleton("legacy", id, 0, &screen.init_bytes, &screen.skeleton_bytes);
+    let patches = (0..64)
+        .map(|i| {
+            (
+                screen.slots[&format!("s{i}")],
+                ScalarValue::Str("one".into()),
+            )
+        })
+        .collect();
+    let first = ScreenBuilder::encode_slot_delta(id, u64::MAX - 1, patches);
+    let last = delta(u64::MAX, &[("s79", "two")]);
+    assert!(hub.publish_delta("legacy", id, u64::MAX - 1, &first));
+    assert_eq!(cold("legacy").len(), 4);
+    assert!(hub.publish_delta("legacy", id, u64::MAX, &last));
+    let cached = cold("legacy");
+    let refused = delta(u64::MAX, &[("s79", "again")]);
+    assert!(!hub.publish_delta("legacy", id, u64::MAX, &refused));
+    let current = cold("legacy");
+    assert_eq!(
+        current.concat(),
+        screen.encode_stream_with_deltas(&[first, last])
+    );
+    assert_eq!(current[3].as_ptr(), cached[3].as_ptr());
 }
 
 #[test]
