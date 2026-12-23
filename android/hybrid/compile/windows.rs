@@ -50,28 +50,17 @@ impl Features {
         let colours = link::plan_uses_colour_roles(plan);
         let material = link::material_sp(plan);
         let decoration = link::plan_uses_text_decoration(plan);
+        let typography =
+            tier2 || images || material.is_some() || link::plan_uses_android_typography(plan);
+        let admission = link::plan_uses_color_scheme(plan) || link::plan_uses_accent_color(plan);
         let mut flags = vec!["--cfg=exact_android_canvas", "--cfg=exact_native"];
-        if !colours {
-            flags.push("--cfg=exact_no_scene_colours");
-        }
-        if tier2 || images || material.is_some() || link::plan_uses_android_typography(plan) {
-            flags.push("--cfg=exact_typography");
-        }
-        if decoration {
-            flags.push("--cfg=exact_text_decoration");
-        }
-        if tier2 {
-            flags.push("--cfg=exact_tier2_text");
-        }
-        if images {
-            flags.push("--cfg=exact_canvas_images");
-        }
-        if image_sizes {
-            flags.push("--cfg=exact_android_image_sizes");
-        }
-        if link::plan_uses_color_scheme(plan) || link::plan_uses_accent_color(plan) {
-            flags.push("--cfg=exact_scene_admission");
-        }
+        flags.extend((!colours).then_some("--cfg=exact_no_scene_colours"));
+        flags.extend(typography.then_some("--cfg=exact_typography"));
+        flags.extend(decoration.then_some("--cfg=exact_text_decoration"));
+        flags.extend(tier2.then_some("--cfg=exact_tier2_text"));
+        flags.extend(images.then_some("--cfg=exact_canvas_images"));
+        flags.extend(image_sizes.then_some("--cfg=exact_android_image_sizes"));
+        flags.extend(admission.then_some("--cfg=exact_scene_admission"));
         Self {
             stub_inputs: !crate::uses_single_line_inputs(plan),
             images,
