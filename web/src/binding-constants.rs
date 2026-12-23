@@ -25,7 +25,7 @@ struct Constants<'a> {
 /// that set traps, so the caller keeps the live expression.
 #[derive(Default)]
 pub(crate) struct ConstantScope<'a> {
-    /// Set once the bodies of the derives computed at each read are proved.
+    /// Only the proof that checks every derive body may execute it at a read.
     pub plan: Option<&'a exact_plan::Plan>,
     pub slots: &'a [Value],
     pub derives: &'a [Option<Value>],
@@ -67,8 +67,9 @@ impl Scope for ConstantScope<'_> {
     }
 
     fn executable(&self, id: u32) -> Option<std::rc::Rc<[Step]>> {
-        let body = self.plan?.derives[id as usize].body;
-        Some(lower(self.plan?.code(body)).ok()?.into())
+        let plan = self.plan?;
+        let body = plan.derives.get(id as usize)?.body;
+        Some(lower(plan.code(body)).ok()?.into())
     }
 
     fn cut(&self, _region: Option<u32>) -> Option<u16> {
@@ -101,8 +102,7 @@ impl Constants<'_> {
                 | Sub | Mul | Div | Rem | Neg | Eq | Ne | Lt | Le | Gt | Ge | Not | Jump
                 | JumpIfFalse | JumpIfNone | Unwrap | Pop | BindLocal | DropLocal | LoadLocal
                 | Return | Map | Filter => {}
-                // A localized call runs only in `en-US` here and traps in any other locale.
-                Call if Stdlib::from_wire(id as u8).is_some_and(|f| pure(f) || f.localized()) => {}
+                Call if Stdlib::from_wire(id as u8).is_some_and(pure) => {}
                 _ => return Option::None,
             }
         }
@@ -120,16 +120,7 @@ impl Constants<'_> {
 
 fn pure(f: Stdlib) -> bool {
     use Stdlib::*;
-    // Routing and locale-sensitive calls still need the web publisher's own checks.
+    // The evaluator traps localized calls outside the default locale.
     exact_core_eval::calls::pure(f)
-        && !matches!(
-            f,
-            EncodeRouteSegment
-                | FormatTime
-                | FormatDate
-                | FormatDay
-                | FormatNumber
-                | FormatDecimal
-                | CalendarDiff
-        )
+        && !matches!(f, EncodeRouteSegment | FormatDecimal | CalendarDiff)
 }

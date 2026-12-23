@@ -505,8 +505,11 @@ assert.match(width(), /width:80px;/);
 "#,
     );
 
-    let (_temp, request) = fixture(&boxed("-5", count));
-    refused(&request, "nonnegative length");
+    let (_temp, mut request) = fixture(&boxed("-5", count));
+    for development in [false, true] {
+        request.development = development;
+        refused(&request, "nonnegative length");
+    }
 }
 
 #[test]

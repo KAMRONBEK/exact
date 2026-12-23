@@ -169,7 +169,7 @@ impl Expr {
         }
     }
 
-    pub fn known_value(&self) -> Option<Value> {
+    fn known_value(&self) -> Option<Value> {
         match self {
             Self::Number(value) => Some(Value::Number(*value)),
             Self::Text(value) => Some(Value::str(value)),
@@ -178,12 +178,24 @@ impl Expr {
         }
     }
 
-    pub fn from_value(value: Value) -> Option<Self> {
+    fn from_value(value: Value) -> Option<Self> {
         match value {
             Value::Number(value) if value.is_finite() => Some(Self::Number(value)),
             Value::Bool(value) => Some(Self::Bool(value)),
             value => value.as_str().map(|text| Self::Text(text.into())),
         }
+    }
+
+    pub fn initializer(plan: &Plan, code: Code) -> Checked<Self> {
+        crate::plan::scalar_literal(plan, code)
+            .or_else(|| crate::bindings::evaluate(plan, code))
+            .and_then(Self::from_value)
+            .ok_or_else(|| {
+                // Preserve the specific diagnostic for an unsupported call.
+                lower(plan, code)
+                    .err()
+                    .unwrap_or_else(|| "active state needs a constant scalar initializer".into())
+            })
     }
 
     pub fn js(&self) -> String {

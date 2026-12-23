@@ -96,13 +96,29 @@ fn live_state_starts_from_a_constant_expression() {
 #[test]
 fn a_localized_constant_call_starts_live_state() {
     let source = r#"component App:
-  state label = `${formatNumber(1234, "decimal")} ${formatNumber(-1234, "decimal")}`
+  state stamp = 0
+  state label = `${formatNumber(1234, "decimal")} ${formatNumber(-1234, "decimal")} ${formatDay(stamp, 0, 0, "section")} ${formatDate(stamp, 0, "iso")} ${formatTime(stamp, 0, "short")}`
   action pick:
     label = "x"
   view:
-    button label press=pick
+    button press=pick:
+      text label testId="label"
 "#;
-    assert!(build(source).unwrap().contains(">1,234 -1,234<"));
+    let html = build(source).unwrap();
+    let label = &engine(source, &["label".into()])["label"];
+    assert!(label.starts_with("1,234 -1,234 "));
+    assert!(html.contains(&format!(">{label}<")));
+    use crate::expr::Helper;
+    for helper in [Helper::Decimal, Helper::Day, Helper::Date, Helper::Time] {
+        assert!(!html.contains(helper.source()));
+    }
+    let refused = source.replace(
+        r#"formatNumber(-1234, "decimal")"#,
+        "formatDecimal(-1234, 2)",
+    );
+    assert!(build(&refused)
+        .unwrap_err()
+        .contains("Call lowering (FormatDecimal)"));
 }
 
 #[test]
@@ -209,4 +225,30 @@ component App:
     )
     .unwrap_err();
     assert!(error.contains("Field lowering"), "{error}");
+}
+
+#[test]
+fn fixed_child_props_supply_markdown_and_opacity() {
+    let source = format!(
+        r#"{BUILD_ROUTE}component App:
+  view:
+    Card(label="**Row" + " A**", alpha=1 / 2)
+
+component Card(label: string, alpha: number):
+  state body = label
+  state fade = alpha
+  state count = 0
+  action next:
+    count = count + 1
+  view:
+    column opacity=fade:
+      text body markup="markdown"
+      button `Next ${{count}}` press=next
+"#
+    );
+    let html = build(&source).unwrap();
+    assert!(
+        html.contains(">Row A<") && html.contains("opacity:0.5;"),
+        "{html}"
+    );
 }
