@@ -520,7 +520,7 @@ impl Table {
         let fetches = filters.filter_map(|filter| filter.rule.as_ref());
         let rules = fetches.chain(self.calls.values());
         let mut out: Vec<_> = rules.filter_map(Armed::unmet).collect();
-        out.sort_by_key(|(span, _)| (span.line, span.col));
+        out.sort_by(|a, b| a.1.cmp(&b.1));
         out
     }
 }

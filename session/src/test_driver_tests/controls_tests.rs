@@ -235,7 +235,7 @@ fn seeded_expect_name_reads_only_the_target_controls_current_name() {
         |client, result| {
             assert!(result.failures.is_empty(), "{result:?}");
             assert_eq!(
-                messages(&result.assertions),
+                messages(result.assertions),
                 [
                     r#"expected name "photo" to be "View", got "Open photo""#,
                     r#"no node has test ID "Open photo""#,
@@ -330,7 +330,7 @@ fn authored_field_taps_follow_focus_without_typing_or_repeating() {
         |_, observed| {
             assert!(observed.failures.is_empty(), "{observed:?}");
             assert_eq!(
-                messages(&observed.assertions),
+                messages(observed.assertions),
                 [
                     "expected \"search\" to be focused",
                     "expected \"title\" to be focused",

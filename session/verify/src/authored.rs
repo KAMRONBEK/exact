@@ -29,14 +29,14 @@ pub fn check(
         }
         let requests = test_driver::checks_requests(&test.steps);
         let run = || {
-            let (result, _) = app.authored(test)?;
+            let (result, _) = app.authored(test).map_err(|(_, why)| why)?;
             if let Some((_, reason)) = result.unknown {
                 return Err(reason);
             }
             let checkpoint = result.checkpoint.ok_or("the test has no checkpoint")?;
             let turns = result.turns;
             if !result.failures.is_empty() {
-                return Err(messages(&result.failures).join("; "));
+                return Err(messages(result.failures).join("; "));
             }
             // A tap with no handler can otherwise satisfy a negative request assertion.
             if requests {
@@ -58,7 +58,7 @@ pub fn check(
             };
             let root = url.clone();
             let inputs: Vec<_> = turns.into_iter().map(|turn| turn.input.to_string()).collect();
-            let observed = (messages(&result.assertions), result.request_mismatches);
+            let observed = (messages(result.assertions), result.request_mismatches);
             Ok((root, inputs, observed, checkpoint))
         };
 

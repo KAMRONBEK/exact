@@ -124,8 +124,8 @@ test "stops":
     let wanted = [
         (5, format!("reads: {}", reads[0])),
         (6, format!("reads: {}", reads[1])),
-        unmet(8, "unmet", 1),
         unmet(11, "replaced", 2),
+        unmet(8, "unmet", 1),
         unmet(9, "replaced", 1),
         (
             12,

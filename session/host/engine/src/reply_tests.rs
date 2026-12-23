@@ -312,7 +312,7 @@ fn a_race_reports_the_unanswered_local_call() {
         .unwrap();
     assert!(result.assertions.is_empty(), "{:?}", result.assertions);
     assert_eq!(
-        messages(&result.failures),
+        messages(result.failures),
         [r#"No double for "other". Add an answer call or fail call step."#]
     );
 }

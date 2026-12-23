@@ -170,6 +170,7 @@ fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Ho
             }
         }
     };
+    let mut range = contract::edits::diagnostic_ranges(file.display().to_string(), &text);
     let mut rows = Vec::with_capacity(tests.len());
     let mut failed = 0;
     let mut unknown = 0;
@@ -178,11 +179,10 @@ fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Ho
         let mut inputs = Vec::new();
         let (mut result, mut said) = (test_driver::TestResult::default(), vec![]);
         if let Some(hosts) = &web {
-            match web_test::run(hosts, &app, &text, test, &mut inputs) {
-                Ok(ran) => result = ran,
-                Err((span, why)) => {
-                    result.unknown = Some((span, format!("{}:{span}: {why}", file.display())))
-                }
+            if let Err((span, why)) =
+                web_test::run(hosts, &app, &text, test, &mut inputs, &mut result)
+            {
+                result.unknown = Some((span, format!("{}:{span}: {why}", file.display())));
             }
         } else if let Some(reason) = test_driver::host_requirement_at(test) {
             result.unknown = Some(reason);
@@ -195,7 +195,7 @@ fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Ho
             };
             match cases.authored(test) {
                 Ok(ran) => (result, said) = ran,
-                Err(why) => result.failures.push((test.span, why)),
+                Err(failure) => result.failures.push(failure),
             }
         }
         inputs.extend(result.turns.into_iter().map(|turn| turn.input.to_string()));
@@ -217,7 +217,7 @@ fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Ho
         let trace = |checkpoint| format!("{} -> checkpoint {checkpoint}", inputs.join("; "));
         for (index, (span, why)) in result.failures.iter().enumerate() {
             let mut finding = explain(ids::VERIFY_FALSE, why);
-            finding.range = source_range(&file, &text, *span);
+            finding.range = range(*span);
             if let Some(checkpoint) = end {
                 finding = finding.lost("The test failed.");
                 if index == 0 {
@@ -226,8 +226,9 @@ fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Ho
             }
             findings.push(finding);
         }
+        let failures = messages(result.failures);
         let mut row = json!({
-            "name": test.name, "failures": messages(&result.failures), "injected": hits,
+            "name": test.name, "failures": failures, "injected": hits,
             "carrier_asks": result.carrier_asks, "inputs": inputs, "checkpoint": result.checkpoint,
         });
         if let Some((span, reason)) = result.unknown {
@@ -235,19 +236,19 @@ fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Ho
             let mut finding = explain(ids::VERIFY_INCOMPLETE, &reason);
             if let Some(checkpoint) = end {
                 finding = finding.lost("The test did not finish.");
-                if result.failures.is_empty() {
+                if failures.is_empty() {
                     finding = finding.actual(trace(checkpoint));
                 }
             } else if !inputs.is_empty() {
                 finding = finding.lost("The browser test did not finish.");
             }
-            finding.range = source_range(&file, &text, span);
+            finding.range = range(span);
             findings.push(finding);
             row["unknown"] = json!(reason);
         } else if web.is_none() && hostless.is_none() {
             unknown += 1;
             row["unknown"] = json!("The app did not compile.");
-        } else if !result.failures.is_empty() {
+        } else if !failures.is_empty() {
             failed += 1;
         }
         if !said.is_empty() {
@@ -264,12 +265,6 @@ fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Ho
     result
 }
 
-fn source_range(file: &Path, text: &str, span: contract_syntax::Span) -> Option<exact_diag::Range> {
-    let (start, end) = contract::edits::span_byte_range(text, span)?;
-    let file = file.to_string_lossy();
-    Some(exact_diag::Range::in_text(file, text, start, end))
-}
-
 fn compile_finding(cwd: &Path, app: &Path, error: contract::CompileError) -> Diagnostic {
     let entry = crate::test_driver::entry(app);
     let file = error.file.as_deref().unwrap_or(&entry);
@@ -282,7 +277,8 @@ fn compile_finding(cwd: &Path, app: &Path, error: contract::CompileError) -> Dia
     let message = format!("[{}] {}", error.id, error.message);
     let mut finding = record(ids::SESSION_REFUSED, message, fix);
     if let Ok(text) = std::fs::read_to_string(file) {
-        finding.range = source_range(relative, &text, error.span);
+        finding.range =
+            contract::edits::diagnostic_ranges(relative.display().to_string(), &text)(error.span);
     }
     finding
 }

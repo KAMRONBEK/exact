@@ -265,7 +265,7 @@ exact test failure.test.contract
 2 tests, 0 failed
 ```
 
-A failing step names the test, what it found and the step's place in the file, and the command exits with status 1:
+When a step fails, `exact test` reports the test name, what it found and the step's file, line and column. The command exits with status 1.
 
 ```text
 error[verify.false] finding: A fact the app does not hold
