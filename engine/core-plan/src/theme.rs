@@ -212,6 +212,12 @@ fn value(token: (u8, &str), number: bool) -> Value {
     }
 }
 
+/// Read only number entries when a binding has no generated guard.
+pub fn fixed_number(p: &Plan, name: &str) -> Option<f64> {
+    let row = entry_of(p, name, |kind| kind == 2)?;
+    exact_num::parse_f64(fixed_style(p, row, false)?).ok()
+}
+
 /// The fixed token as style row `id` reads it.
 pub fn fixed_value(p: &Plan, id: StyleId, name: &str) -> Option<Value> {
     token(p, name, false).map(|t| value(t, takes_number(id as u16)))
@@ -239,30 +245,25 @@ pub(crate) fn line_height(p: &Plan, value: &Value) -> Option<Value> {
 
 /// Resolve a mounted field using the product's fixed tokens or the contextual theme.
 pub fn themed<const FULL: bool>(p: &Plan, order: &[u32], field: Field, v: Value) -> Value {
-    let row = match field {
+    let number = match field {
         // Field sizing takes a keyword. Line height matches the authored spelling
         // before its reader can distinguish a number token from numeric text.
-        Field::Style(StylePropId::FIELD_SIZING | StylePropId::LINE_HEIGHT, _) => None,
-        Field::Style(..) | Field::HostStyle(..) => v.as_str().and_then(|s| find(p, order, s)),
-        _ => None,
-    };
-    let Some(row) = row else { return v };
-    let number = match field {
-        Field::Style(StylePropId::COLOR, _) if !FULL => {
-            return fixed_colour(p, row).map(Value::str).unwrap_or(v);
-        }
-        Field::Style(StylePropId::FONT_FAMILY, _) if !FULL => {
-            return fixed_family(p, row)
-                .map(|idx| Value::Number(f64::from(idx)))
-                .unwrap_or(v);
-        }
+        Field::Style(StylePropId::FIELD_SIZING | StylePropId::LINE_HEIGHT, _) => return v,
+        Field::Style(id, _) => matches!(id, StylePropId::OPACITY | StylePropId::FLEX_GROW),
         Field::HostStyle(id) => takes_number(id),
-        Field::Style(row, _) => matches!(row, StylePropId::OPACITY | StylePropId::FLEX_GROW),
         _ => return v,
     };
-    read_token(p, row, FULL)
-        .map(|t| value(t, number))
-        .unwrap_or(v)
+    let Some(row) = v.as_str().and_then(|s| find(p, order, s)) else {
+        return v;
+    };
+    match field {
+        Field::Style(StylePropId::COLOR, _) if !FULL => fixed_colour(p, row).map(Value::str),
+        Field::Style(StylePropId::FONT_FAMILY, _) if !FULL => {
+            fixed_family(p, row).map(|idx| Value::Number(f64::from(idx)))
+        }
+        _ => read_token(p, row, FULL).map(|t| value(t, number)),
+    }
+    .unwrap_or(v)
 }
 
 fn rows<const FULL: bool>(p: &Plan, order: &[u32], rows: &mut [Node<Value>]) {

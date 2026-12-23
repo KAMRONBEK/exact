@@ -473,15 +473,11 @@ pub fn parse_scalar_open_with_numbers<const SRGB: bool>(
     b: &BindingsRow,
     value: &Value,
 ) -> Option<Declaration> {
-    let number = value.as_str().and_then(|name| {
-        if !crate::theme::takes_number(b.id) {
-            return None;
-        }
-        match crate::theme::literal(crate::theme::fixed_scalar(p, name)?, true) {
-            literal::Literal::Number(n) => Some(Value::Number(n)),
-            _ => None,
-        }
-    });
+    let number = value
+        .as_str()
+        .filter(|_| crate::theme::takes_number(b.id))
+        .and_then(|s| crate::theme::fixed_number(p, s))
+        .map(Value::Number);
     parse_scalar_open_with::<SRGB>(p, b, number.as_ref().unwrap_or(value))
 }
 

@@ -174,6 +174,33 @@ fn sessions_draw_number_tokens_as_their_literals() {
 }
 
 #[test]
+fn only_open_numeric_rows_with_number_tokens_link_the_reader() {
+    let source = r#"component App:
+  state level = 0.6
+  action change(next: number):
+    level = next
+  view:
+    column:
+      button "Change" press=change(0.8)
+      view opacity=level
+"#;
+    let numbers = "theme\n  fade.level = 0.6\n  fade.other = 0.8\n";
+    let reader = "parse_scalar_open_with_numbers";
+    let links = |source, theme| exact_core_link::emit(&compile(source, theme)).unwrap();
+    assert!(links(source, numbers).contains(reader));
+    assert!(!links(source, "theme\n  ink = #112233\n").contains(reader));
+    assert!(!links(&source.replace("opacity", "width"), numbers).contains(reader));
+}
+
+fn development_session(plan: &Plan) -> exact_core_plan::Session {
+    let links = exact_core_link::development(plan, StyleColumn::Ios, false);
+    let column = exact_kernel_style::style::relative::column_index(StyleColumn::Ios);
+    let inputs = SessionInputs::with_column(3, column).unwrap();
+    let bounds = Constraints::new(200 * 64, 640 * 64);
+    exact_core_plan::boot_selected(plan, inputs, bounds, "/", 0., links).unwrap()
+}
+
+#[test]
 fn development_draws_the_default_number_in_a_pinned_mode() {
     let plan = compile(
         r#"component App:
@@ -193,12 +220,8 @@ theme
 ",
     );
     assert!(plan.theme.iter().all(|row| row.slices.len == 2));
-    let links = exact_core_link::development(&plan, StyleColumn::Ios, false);
-    let column = exact_kernel_style::style::relative::column_index(StyleColumn::Ios);
-    let inputs = SessionInputs::with_column(3, column).unwrap();
-    let bounds = Constraints::new(200 * 64, 640 * 64);
     let _scope = exact_kernel_style::style::theme::declarations([("fade.level", "0.9", false)]);
-    let session = exact_core_plan::boot_selected(&plan, inputs, bounds, "/", 0., links).unwrap();
+    let session = development_session(&plan);
     let row = session.reader().node_at(1).unwrap();
     let [_, _, width, height] = row.frame();
     assert_eq!(width, 150.);
@@ -244,12 +267,7 @@ fn development_indexes_default_numbers_in_repeated_choices() {
 "#,
         "axes\n  tone = plain | dim\n\ntheme\n  fade.level = 0.6\n    when tone=dim: 0.2\n",
     );
-    let links = exact_core_link::development(&plan, StyleColumn::Ios, false);
-    let column = exact_kernel_style::style::relative::column_index(StyleColumn::Ios);
-    let inputs = SessionInputs::with_column(3, column).unwrap();
-    let bounds = Constraints::new(200 * 64, 640 * 64);
-    let mut session =
-        exact_core_plan::boot_selected(&plan, inputs, bounds, "/", 0., links).unwrap();
+    let mut session = development_session(&plan);
     for expected in [0.6, 1., 0.6] {
         let row = session.reader().node_at(1).unwrap();
         let site = session.core().declaration(row.id).unwrap();

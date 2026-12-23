@@ -212,9 +212,9 @@ pub use links::{
 pub(crate) use links::{forest, held};
 pub use regions::{DescriptionMargins, RegionLinks, RegionTree};
 pub use theme::{
-    fixed_literal as theme_fixed_literal, fixed_scalar as theme_fixed_scalar,
-    fixed_value as theme_fixed_value, generic_font_stack, paint_value as theme_paint_value,
-    takes_number as theme_takes_number, FULL_THEME,
+    fixed_literal as theme_fixed_literal, fixed_number as theme_fixed_number,
+    fixed_scalar as theme_fixed_scalar, fixed_value as theme_fixed_value, generic_font_stack,
+    paint_value as theme_paint_value, takes_number as theme_takes_number, FULL_THEME,
 };
 mod theme;
 use columns::rule_of;

@@ -153,9 +153,7 @@ pub fn press_feedback_bindings(p: &Plan) -> impl Iterator<Item = BindingsId> + '
         }
         let number = val.as_number().or_else(|| {
             let raw = val.as_str()?;
-            exact_core_plan::theme_fixed_value(p, id, raw)
-                .and_then(|v| v.as_number())
-                .or_else(|| raw.trim().parse().ok())
+            exact_core_plan::theme_fixed_number(p, raw).or_else(|| raw.trim().parse().ok())
         });
         let Some(n) = number else {
             return val.as_str().is_none_or(active_text);
