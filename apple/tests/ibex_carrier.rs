@@ -614,6 +614,8 @@ mod native {
         _: u64,
         _: u64,
         _: bool,
+        _: u32,
+        _: u32,
         target: *const u8,
         len: usize,
         _: *const u8,

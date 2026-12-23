@@ -256,6 +256,9 @@ fn emit(
             Ty::List(Box::new(item))
         }
         Expr::Some(inner, _) => {
+            if let Some(chain) = l.types.shapes.expand_optional_chain(inner) {
+                return compile(l, asm, &chain, scope, locals);
+            }
             let t = compile(l, asm, inner, scope, locals)?;
             asm.simple(Opcode::Some);
             Ty::Option(Box::new(t))
@@ -321,7 +324,7 @@ fn emit(
                 )
             }
             None => {
-                if l.types.shapes.static_data.contains_key(name) {
+                if l.types.shapes.data(name).is_some() {
                     l.emit_static_data_ref(asm, name, *span)?
                 } else {
                     return err(
@@ -577,7 +580,7 @@ fn compile_call(
     if name == "path" && !l.fns.contains_key(name) {
         return l.compile_path(asm, args, span, scope, locals);
     }
-    if !l.fns.contains_key(name) && contract_types::strings::is_text_call(name, scope) {
+    if contract_types::strings::is_text_call(name, span, scope, &l.types.shapes) {
         return l.text_call(asm, args, span, scope, locals);
     }
     if let Some(ty) = l.origin_status(asm, name, args, scope) {

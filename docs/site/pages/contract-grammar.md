@@ -518,9 +518,12 @@ component Choice(label: string, chosen: action(string)):
     button(label, press=chosen(label))
 ```
 
-- Give a prop a default to make it optional. A use that leaves out a required prop is refused (`syntax-missing-prop`).
+- Give a prop a default of its declared type to make it optional. A default can use file-level `data`, functions and enum cases. Pass values that depend on other props or state at the use site. An `action` prop takes no default. A use that leaves out a required prop is refused (`syntax-missing-prop`).
 - `in label: string` and `event chosen(name: string)` declare one prop each, on their own lines. An `event` is a prop that takes an action.
-- `slot` accepts the nodes indented under a use, and `children` draws them. `@footer: view` declares a named slot, and `@footer` draws it.
+- `slot` accepts the unnamed nodes indented under a use, and `children` draws them.
+- `@footer: view` requires a fill at every use (`type-missing-slot`). Write `@footer?: view` or put `slot footer` on its own line to allow omission. A route cannot fill a named slot.
+- Draw each declared slot in the component’s view with a placeholder such as `@footer` (`type-undrawn-slot`).
+- Put `@footer:` directly under the use. For a conditional fill, write `@footer when shown:`. Indent content under either form, even for an optional slot. A bare `@footer` under the use goes to `children`. To forward a slot, put its placeholder inside the fill. The compiler refuses unknown names (`type-unknown-slot`) and misplaced fills (`type-misplaced-slot`).
 - `provide:` gives a value to every component below, and `inject:` reads it.
 - Data goes down as props and comes back through actions. Two-way bindings (`in-out`) are refused (`syntax-no-two-way-binding`).
 
@@ -712,7 +715,7 @@ element   = TAG [ "#" NAME ]
             [ block( attr-line | style-state | part | media | node ) ] ;
 attr-line = attr { attr } NL ;
 content   = expr ;
-use-node  = NAME "(" [ args ] ")" [ block( node | "@" NAME block(node) ) ] ;
+use-node  = NAME "(" [ args ] ")" [ block( node | "@" NAME [ "when" expr ] block(node) ) ] ;
 attr      = NAME [ "." NAME ] "=" value | NAME ;
 if-node   = "if" expr block(node) { "elif" expr block(node) } [ "else" block(node) ] ;
 for-node  = "for" NAME [ "," NAME ] "in" expr [ "key" "=" expr ] block(node)
@@ -879,7 +882,8 @@ Use the form in braces anywhere an expression goes. For an option, put `case som
 `T?` is a value that can be missing. Contract does not convert between `T` and `T?`:
 
 - Write `some(3)` to store a value in an option (`type-assign`).
-- Read it with `match`, with `x ?? fallback`, or with `x?.field`, which is itself an option.
+- Read it with `match`, `x ?? fallback` or `x?.field`. A chain such as `x?.a?.b` gives one option. It gives `none` if `x`, `a` or `b` is `none`.
+- `?.` reads fields only. Use `match` to call a method or read the length of a string or list. For example, `match x { case some(v) => some(v.length), case none => none }` gives the length when `x` is present.
 - `x.isSome()` and `x.isNone()` test it.
 - `xs.at(i)`, `xs.find(…)` and other lookups return an option. `xs[i]` is refused (`syntax-refused-idiom`).
 

@@ -944,9 +944,9 @@ fn a_clear_navigation_bar_tracks_the_scroll_even_without_inset_reads() {
         let plan = contract::compile(&text).unwrap();
         let fixed = owner_policy(&plan);
         let loaded = exact_apple_session::inset_readers::inset_readers(&plan);
-        assert!(!fixed.inset_padding && !loaded.padding && !loaded.regions && !fixed.chain);
+        assert!(!fixed.insets.padding && !loaded.padding && !loaded.regions && !fixed.chain);
         assert_eq!(fixed.enabled, expected, "{text}");
-        assert_eq!(fixed.scroll_credit, expected, "{text}");
+        assert_eq!(fixed.insets.scroll_credit, expected, "{text}");
         assert_eq!(loaded.controller, expected, "{text}");
         assert_eq!(loaded.scroll_credit, expected, "{text}");
     }
@@ -983,7 +983,7 @@ component App:
             .replace("padding=0", property);
         let plan = contract::compile(&source).unwrap();
         let owner = owner_policy(&plan);
-        assert!(!owner.inset_padding);
+        assert!(!owner.insets.padding);
         for (gestures, snap, reveal) in [
             (true, false, false),
             (false, true, false),
@@ -1085,7 +1085,10 @@ fn a_strip_shares_the_padding_reader_selection() {
         let mut out = String::new();
         SwiftHooks {
             owner: OwnerPolicy {
-                inset_padding: padding,
+                insets: selection::inset_readers::InsetReaders {
+                    padding,
+                    ..owner.insets
+                },
                 ..owner
             },
             scroll,
@@ -1096,6 +1099,38 @@ fn a_strip_shares_the_padding_reader_selection() {
         for name in ["stripBacking", "stripClipWidth"] {
             assert_eq!(out.contains(name), scroll && viewport && padding, "{name}");
         }
+    }
+}
+
+#[test]
+fn editor_padding_queries_its_own_edge_without_a_page_scroll() {
+    use super::super::SwiftHooks;
+
+    for (padding, reads) in [
+        ("12px", false),
+        ("calc(12px + var(--exact-safe-area-inset-bottom))", true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  view:
+    textarea aria-label="Note" padding-bottom="{padding}"
+"#
+        ))
+        .unwrap();
+        let mut links = String::new();
+        SwiftHooks {
+            owner: owner_policy(&plan),
+            field: true,
+            textarea: true,
+            padded_fields: true,
+            native_hints: true,
+            window_host: true,
+            ..Default::default()
+        }
+        .emit(&mut links);
+        assert_eq!(links.contains("func creditTextPadding("), reads);
+        assert_eq!(links.contains("exact_session_scroll_clearance("), reads);
+        assert!(!links.contains("func stripBacking("));
     }
 }
 
@@ -1399,14 +1434,14 @@ fn loaded_insets_follow_style_bindings_without_a_native_chain() {
                 .unwrap();
         let readers = exact_apple_session::inset_readers::inset_readers(&plan);
         let fixed = owner_policy(&plan);
-        assert!(!fixed.chain && readers.routed && fixed.routed);
+        assert!(!fixed.chain && readers.routed && fixed.insets.routed);
         assert_eq!(
             (readers.controller, readers.regions, readers.padding),
             (local, regions, padding),
             "{value}"
         );
         assert_eq!(
-            (fixed.enabled, fixed.regions, fixed.inset_padding),
+            (fixed.enabled, fixed.insets.regions, fixed.insets.padding),
             (local, regions, padding),
             "{value}"
         );

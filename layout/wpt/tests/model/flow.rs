@@ -101,6 +101,10 @@ pub(super) fn labels(
     computed: &[parity::Computed],
     has_generated_boxes: bool,
 ) -> Result<BTreeSet<usize>, String> {
+    if let Some(image) = doc.loading_image() {
+        return image_labels(doc, styles, computed, has_generated_boxes, image)
+            .ok_or_else(|| "image load context".into());
+    }
     if let Some(ScriptAction::SetMeasuredSizes { probe, targets, .. }) = doc.actions.first() {
         return measured_flex_sizes(doc, styles, computed, has_generated_boxes, *probe, targets)
             .ok_or_else(|| "script".into());
@@ -905,4 +909,83 @@ fn local_floats(doc: &Document<'_>, computed: &[parity::Computed], group: usize)
                             ))
                 }
             })
+}
+
+// Paragraphs and harness progress can move the image. Check only sizes
+// that do not depend on their text or the position of the image line.
+fn image_labels(
+    doc: &Document<'_>,
+    styles: &[Resolved],
+    computed: &[parity::Computed],
+    generated: bool,
+    image: usize,
+) -> Option<BTreeSet<usize>> {
+    let body = ElementRef::Body.resolve(doc)?;
+    if generated
+        || !styles[0].unstyled
+        || !styles[body].unstyled
+        || doc
+            .harness_log()
+            .is_some_and(|i| !empty_log(doc, styles, body, i))
+        || !crate::compare::box_size_attributes(doc, |i, _| {
+            i == image || computed[i].style.display == Display::Flex
+        })
+    {
+        return None;
+    }
+    let mut labels = BTreeSet::new();
+    for (i, css) in doc.cascades().enumerate().skip(body) {
+        let node = &doc.elements[i];
+        if super::metadata(&node.name) {
+            continue;
+        }
+        if node.attrs.get("id").is_some_and(|id| id == "log")
+            || node.name == "p"
+                && node.parent == Some(body)
+                && styles[i].unstyled
+                && text_only(&node.children)
+        {
+            labels.insert(i);
+            continue;
+        }
+        let s = &computed[i].style;
+        let row = s.display == Display::Flex;
+        let in_row = node
+            .parent
+            .is_some_and(|p| computed[p].style.display == Display::Flex);
+        if s.writing != Writing::default()
+            || s.flex_item_keywords != exact_layout::FlexItemKeywords::default()
+            || !s
+                .size
+                .iter()
+                .all(|&v| v == LengthValue::Auto || v.is_nonneg_finite_px() || v.is_percentage())
+            || node.children.iter().any(|c| {
+                matches!(c, Child::Text(t) if !css_whitespace(t)
+                    && !(row && t.trim_matches(inline_spacing::collapsible_space) == "\u{a0}"))
+            })
+            || !css.ok()?.physical(s.writing).keys().all(|k| {
+                matches!(k.as_str(), "display" | "width" | "height")
+                    || row && in_row && k == "flex-grow"
+            })
+        {
+            return None;
+        }
+        if i == image {
+            let display = if in_row {
+                Display::Block
+            } else {
+                Display::Inline
+            };
+            if s.display != display || node.parent == Some(body) {
+                return None;
+            }
+        } else if i != body
+            && (node.name != "div"
+                || !(row || !in_row && s.display == Display::Block)
+                || !doc.ancestors(image).any(|p| p == i))
+        {
+            return None;
+        }
+    }
+    Some(labels)
 }

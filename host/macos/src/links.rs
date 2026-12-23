@@ -251,7 +251,7 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
                 selected.viewport, "int32_t", "resize_with_insets",
                     "void *, float, float, float, ExactSafeAreaInsets" => "let exact_session_resize_with_insets";
                 selected.viewport, "bool", "viewport_cover", "void *" => "let exact_session_viewport_cover";
-                selected.navigation_scroll, "bool", "navigation_clearance",
+                selected.navigation_scroll || selected.editor_padding, "bool", "navigation_clearance",
                     "void *, uint64_t, uint32_t, ExactNavigationClearance *" => "let exact_session_navigation_clearance";
             }
         } else {
@@ -613,7 +613,70 @@ fn emit_dialog_and_origin_links(selected: &SelectedPlan, swift: &mut String) {
     }
 }
 
+// Each cell needs its native superclass. Share the overrides so editing,
+// selection and display agree on where the text starts.
+fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
+    const GEOMETRY: &str = r#"
+  var edges = NSEdgeInsets()
+  var pendingAlignment: NSTextAlignment?
+  var placeholderCache: MacPlaceholderCache?
+
+  override func endEditing(_ textObj: NSText) {
+    super.endEditing(textObj)
+    finishAlignment()
+  }
+
+  override func drawingRect(forBounds rect: NSRect) -> NSRect {
+    let box = contentRect(rect)
+    return isBezeled || isBordered ? super.drawingRect(forBounds: box) : box
+  }
+
+  override func edit(
+    withFrame rect: NSRect, in view: NSView, editor: NSText, delegate: Any?, event: NSEvent?
+  ) {
+    super.edit(
+      withFrame: editorFrame(rect), in: view, editor: editor, delegate: delegate, event: event)
+  }
+
+  override func select(
+    withFrame rect: NSRect, in view: NSView, editor: NSText, delegate: Any?, start: Int, length: Int
+  ) {
+    super.select(
+      withFrame: editorFrame(rect), in: view, editor: editor, delegate: delegate, start: start,
+      length: length)
+  }
+}
+"#;
+    const ACCESSIBILITY: &str = r#"
+  override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+    if selector == #selector(setAccessibilityValue(_:)) { return isEnabled && isEditable }
+    return super.isAccessibilitySelectorAllowed(selector)
+  }
+
+  override func setAccessibilityValue(_ value: Any?) {
+    setAccessibleText(value, using: super.setAccessibilityValue)
+  }
+"#;
+    swift_sources! { swift;
+        selected.field => [
+            r#"final class SceneTextFieldCell: NSTextFieldCell, MacInsetCell {
+  // The first keystroke can precede controlTextDidBeginEditing.
+  override func setUpFieldEditorAttributes(_ textObj: NSText) -> NSText {
+    let editor = super.setUpFieldEditorAttributes(textObj)
+    if let field = controlView as? SceneTextField, let view = editor as? NSTextView {
+      MacWritingSettings(field.fieldHints).apply(to: view)
+    }
+    return editor
+  }
+"#, ACCESSIBILITY, GEOMETRY,
+            "final class SceneSecureTextFieldCell: NSSecureTextFieldCell, MacInsetCell {", ACCESSIBILITY, GEOMETRY
+        ];
+        selected.recipient_fields => ["final class SceneRecipientCell: NSTokenFieldCell, MacInsetCell {", GEOMETRY];
+    }
+}
+
 fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
+    emit_field_cells(selected, swift);
     swift.push_str(
         r#"struct MacFieldHints {
   let placeholder: String
@@ -629,6 +692,16 @@ fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
   return NSEdgeInsets(top: CGFloat(row.top), left: CGFloat(row.left), bottom: CGFloat(row.bottom), right: CGFloat(row.right))
 }"#], "NSEdgeInsets()";
     }
+    swift_sources!(swift; selected.editor_padding && !selected.origin => [r#"@MainActor func creditEditorPadding(_ area: SceneTextAreaView, _ clip: NSEdgeInsets, _ edges: inout NSEdgeInsets) {
+  guard let host = area.host, let session = host.session, let snapshot = host.snapshot else { return }
+  var value = ExactNavigationClearance()
+  guard exact_session_navigation_clearance(session, snapshot.header.revision, area.nodeId, &value) else { return }
+  edges.top -= min(max(0, clip.top), CGFloat(value.credit.top))
+  edges.left -= min(max(0, clip.left), CGFloat(value.credit.left))
+  edges.bottom -= min(max(0, clip.bottom), CGFloat(value.credit.bottom))
+  edges.right -= min(max(0, clip.right), CGFloat(value.credit.right))
+}
+"#]);
     hooks! { swift, selected.field && selected.native_hints;
         "snapshotFieldHints(_ snapshot: Snapshot, _ id: UInt32) -> MacFieldHints?" => [r#"{
   guard let row: ExactSceneFieldHints = snapshot.row(id, .fieldhints) else { return nil }

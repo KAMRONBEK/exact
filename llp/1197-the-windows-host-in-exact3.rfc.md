@@ -515,9 +515,17 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     and moving focus elsewhere](../host/linux/src/host/stage_tests.rs).
 - **One picture per preview.** A packaged window can provide a
   [picture preview](../host/windows/src/picture.rs). Files chooses the
-  image resource for PNG, JPEG and WebP extensions. Read up to 8 MiB
-  on the directory worker. Use the [static decoder](../host/linux/api/src/images.rs)
-  with its dimension, pixel and format limits. For local pictures
+  image resource for PNG, JPEG, WebP, HEIC and AVIF extensions. Read up to
+  8 MiB on the directory worker. For local HEIC and AVIF stills, give
+  the authorized bytes to the installed WIC HEIF decoder (LLP 1172.000 E8).
+  Limit the first frame to 8,192 pixels per side and 16,777,216 pixels
+  in total. Scale in WIC before copying straight RGBA, with a long edge
+  of at most 192 pixels for thumbnails or 1,024 for previews. Preserve
+  the source dimensions. A missing codec leaves an empty thumbnail and
+  a preview error. [Check both sizes and formats](../host/windows/tests/files/wic.rs)
+  with `cargo test -p exact-windows --features files,embedded-pictures --lib seeded_wic`.
+  Use the [static decoder](../host/linux/api/src/images.rs) for PNG,
+  JPEG and WebP with its dimension, pixel and format limits. For local pictures
   above 4,194,304 pixels, Files can also request a reduced JPEG
   from the same bytes. Keep the 8,192-pixel side limit and allow
   up to 16,777,216 source pixels. Accept only sequential DCT in

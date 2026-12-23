@@ -242,6 +242,31 @@ fn boxes_inside_each_other_laid_out_again_do_not_multiply_the_work() {
     );
 }
 
+/// A positioned box reads its container's final height, so a percentage height of one does
+/// not have the boxes around it laid out again. Deeper than the search for a reader goes,
+/// each box around it is laid out again once.
+#[test]
+fn a_positioned_box_far_inside_does_not_lay_out_the_boxes_around_it_again() {
+    let cost = |depth, height| {
+        let mut outer = vec![rigid(FlexDirection::Column); depth];
+        outer[0].size[1] = LengthValue::Px(300.);
+        outer[depth - 1].position = Position::Relative;
+        let positioned = BoxStyle {
+            position: Position::Absolute,
+            ..sized([LengthValue::Px(20.), height])
+        };
+        let boxes = [sized([40., 16.].map(LengthValue::Px)), positioned];
+        check(|| boxes_in(AlignItems::Stretch, &outer, &boxes)).0
+    };
+    let percent = |depth| cost(depth, LengthValue::Percent(1.));
+    assert_eq!(percent(14), cost(14, LengthValue::Px(16.)));
+    let (shallow, deep) = (percent(24), percent(48));
+    assert!(
+        deep <= 3 * shallow,
+        "{shallow} charges at 24 levels, {deep} at 48"
+    );
+}
+
 /// A box is measured at its content height and then laid out at the height it is given. A
 /// resize reuses the first layout in the second, as a first layout does.
 #[test]
@@ -391,4 +416,128 @@ fn a_content_height_is_found_once_for_every_height_around_the_box() {
     };
     let outer = [by_content.clone(), from_zero];
     assert_eq!(for_ten_boxes(&outer), for_ten_boxes(&[]));
+}
+
+/// A shrinking column needs the content heights of its items, which it has laid out, and a
+/// row the content width of an item it holds to a maximum. An item can also be at least as
+/// tall as the column. A resize reads all three on the fast path.
+#[test]
+fn a_resize_of_items_sized_by_their_content_stays_on_the_fast_path() {
+    let block = BoxStyle {
+        display: Display::Block,
+        ..Default::default()
+    };
+    let bounded = BoxStyle {
+        max_size: [LengthValue::Px(250.), LengthValue::Auto],
+        ..rigid(FlexDirection::Row)
+    };
+    let filling = BoxStyle {
+        min_size: [LengthValue::Auto, LengthValue::Percent(1.)],
+        ..rigid(FlexDirection::Column)
+    };
+    for (direction, item) in [
+        (FlexDirection::Column, block.clone()),
+        (FlexDirection::Row, bounded),
+        (FlexDirection::Column, filling),
+    ] {
+        let build = || {
+            let root_style = BoxStyle {
+                size: [300., 200.].map(LengthValue::Px),
+                ..plain(direction)
+            };
+            let (mut tree, root) = flat(root_style, &[]);
+            for _ in 0..2 {
+                let item = tree.insert(Some(root), item.clone());
+                let inside = tree.insert(Some(item), block.clone());
+                tree.insert(Some(inside), sized([110., 110.].map(LengthValue::Px)));
+            }
+            (tree, root)
+        };
+        check(build);
+        let (tree, root) = build();
+        let works = works(tree, root, &[310., 290.]);
+        assert!(works[1..].iter().all(|&(_, steps)| steps == 0), "{works:?}");
+    }
+}
+
+/// Growing items inside each other, whose flex base sizes are their content heights, are laid
+/// out once each while that content fits, and no more than twice where it does not.
+#[test]
+fn growing_boxes_inside_each_other_are_laid_out_at_the_height_left_to_them() {
+    let growing = |basis| BoxStyle {
+        flex_grow: 1.,
+        flex_basis: basis,
+        flex_shrink: 0.,
+        ..plain(FlexDirection::Column)
+    };
+    let cost = |basis, height| {
+        let build = || {
+            let root_style = BoxStyle {
+                size: [300., 400.].map(LengthValue::Px),
+                ..plain(FlexDirection::Column)
+            };
+            let (mut tree, root) = flat(root_style, &[]);
+            let mut at = root;
+            for _ in 0..12 {
+                at = tree.insert(Some(at), growing(basis));
+                tree.insert(Some(at), sized([20., 10.].map(LengthValue::Px)));
+            }
+            tree.insert(Some(at), sized([20., height].map(LengthValue::Px)));
+            (tree, root)
+        };
+        check(build);
+        let (tree, root) = build();
+        works(tree, root, &[310., 290.])
+    };
+    let zero = cost(LengthValue::Px(0.), 16.);
+    assert_eq!(cost(LengthValue::Auto, 16.), zero);
+    let tall = cost(LengthValue::Auto, 500.);
+    assert!(
+        tall.iter()
+            .zip(&zero)
+            .all(|(tall, zero)| tall.0 <= 2 * zero.0),
+        "{tall:?} against {zero:?}"
+    );
+}
+
+/// Whether a box reads its height takes a search of the boxes in it. A resize asks that of
+/// the same boxes as the one before, and keeps what it found.
+#[test]
+fn a_resize_keeps_which_boxes_read_their_height() {
+    let mut inner = sized([LengthValue::Px(20.), LengthValue::Percent(1.)]);
+    inner.position = Position::Absolute;
+    let root_style = BoxStyle {
+        size: [300., 400.].map(LengthValue::Px),
+        ..plain(FlexDirection::Column)
+    };
+    let (mut tree, root) = flat(root_style, &[]);
+    let holder = BoxStyle {
+        position: Position::Relative,
+        ..rigid(FlexDirection::Column)
+    };
+    let outer = tree.insert(Some(root), rigid(FlexDirection::Column));
+    let holder = tree.insert(Some(outer), holder);
+    tree.insert(Some(holder), sized([40., 16.].map(LengthValue::Px)));
+    tree.insert(Some(holder), inner);
+    let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+    registry.flex = flex_factory;
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+    let mut known = vec![];
+    for width in [300., 310.] {
+        job.begin_txn();
+        let mut style = job.tree().style(root).clone();
+        style.size[0] = LengthValue::Px(width);
+        job.txn_set_style(root, style);
+        let slices = LayoutCheckpoints::default();
+        let roots = [(root, ConstraintSpace::default(), Solver::Flex)];
+        let mut task = job.txn_revalidate_roots(&roots, &slices);
+        slices
+            .run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+            .unwrap();
+        drop(task);
+        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        let gen = job.tree().natural_gen().unwrap();
+        known.push([4, 5].map(|slot| job.arena().natural_flag(outer, gen, slot)));
+    }
+    assert_eq!(known, [[None, None], [None, Some(false)]]);
 }

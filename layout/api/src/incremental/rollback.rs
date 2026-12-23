@@ -55,6 +55,8 @@ impl LayoutJob {
                 } else if let Some(item) = self.state.txn.undo.pop() {
                     self.evict_stale(item.edited_nodes(), Ordering::Less, &mut last_evicted);
                     item.release(&self.state.arena);
+                } else if self.state.keep_resize_of_turn() {
+                    // The records of a resize wait for the next edit.
                 } else if self.state.txn.dirty.pop().is_some() {
                     // A box of an edit no layout was asked for.
                 } else if !self
@@ -96,6 +98,10 @@ impl LayoutJob {
                 state.caches_peak = state.caches_peak.max(state.caches.len());
                 self.cancel();
                 self.state.txn.retired.clear();
+                self.state.deferred.drop_turn(&self.state.arena);
+                if let Some(work) = &mut self.state.spare_work {
+                    work.memos_of = Default::default();
+                }
                 // What an abandoned revalidation kept goes with the turn's releases.
                 self.retire_isolated();
                 let count = self.state.txn.undo.len();
@@ -230,6 +236,11 @@ impl LayoutJob {
         };
         if let Some(mut obs) = current {
             obs.release_all(&self.state.arena);
+        }
+        // An edit held below the box leaves its epoch, so a later layout of the turn may have
+        // cached answers at the epoch it has again.
+        if let Some(cache) = self.state.caches.get_mut(&key) {
+            cache.evict_older_epochs(Epoch(u64::MAX));
         }
     }
 

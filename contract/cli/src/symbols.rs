@@ -1251,7 +1251,12 @@ impl<'a> Resolver<'a> {
                     return;
                 }
                 self.expr(base);
-                if let Ty::Record(shape) = self.infer(base) {
+                let held = match self.infer(base) {
+                    // `?.` after a field that is an option reads what it holds.
+                    Ty::Option(held) if base.in_optional_chain() => *held,
+                    held => held,
+                };
+                if let Ty::Record(shape) = held {
                     self.refer("field", field, *span, None, Some(&shape));
                 }
             }
@@ -1322,9 +1327,17 @@ impl<'a> Resolver<'a> {
                     Ty::Option(t) => *t,
                     _ => Ty::Unknown,
                 };
-                self.local("local", var, self.file.names.name(*span), ty);
-                self.expr(some);
-                self.pop_local();
+                if var.starts_with(Expr::OPT_BINDER) {
+                    // A generated binder shares a field's span. Only the field
+                    // is a navigation target in the source.
+                    self.scope.push(vec![(var.clone(), Ref::Local(0), ty)]);
+                    self.expr(some);
+                    self.scope.pop();
+                } else {
+                    self.local("local", var, self.file.names.name(*span), ty);
+                    self.expr(some);
+                    self.pop_local();
+                }
                 self.expr(none);
             }
             // Only expansion writes a `let`, and an arrow outside

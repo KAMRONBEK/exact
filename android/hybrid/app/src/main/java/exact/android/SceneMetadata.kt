@@ -42,6 +42,12 @@ data class SceneEntry(
     val isBackIncoming: Boolean = false,
 )
 
+const val FIT_FILL = 0
+const val FIT_CONTAIN = 1
+const val FIT_COVER = 2
+const val FIT_NONE = 3
+const val FIT_SCALE_DOWN = 4
+
 internal fun SceneNode.readTextStyle(buf: ByteBuffer) {
     textColor = buf.int
     fontSize = buf.float

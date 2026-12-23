@@ -94,3 +94,59 @@ for field in [plain, secure] as [NSTextField & MacTextDraft] {
   field.removeFromSuperview()
   host.changes.removeAll()
 }
+
+// AppKit positions a bordered editor through drawingRect. A bare editor
+// needs the same rectangle immediately, before the first layout pass.
+let token = NSTokenField(frame: frame)
+token.cell = SceneRecipientCell(textCell: "")
+token.isEditable = true
+token.isSelectable = true
+token.usesSingleLineMode = true
+for field in [plain, secure, token] as [NSTextField] {
+  window.contentView!.addSubview(field)
+  let cell = field.cell as! MacInsetCell
+  for bezel in [true, false] {
+    field.isBezeled = bezel
+    if !bezel { field.isBordered = false }
+    cell.edges = NSEdgeInsets(top: 2, left: 26, bottom: 4, right: 9)
+    field.stringValue = "abcdefghijklmnopqrst"
+    window.layoutIfNeeded()
+    let expected = cell.drawingRect(forBounds: field.bounds)
+    for click in [false, true] {
+      if click {
+        func mouse(_ type: NSEvent.EventType) -> NSEvent {
+          NSEvent.mouseEvent(
+            with: type, location: NSPoint(x: 64, y: 14), modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        }
+        NSApp.postEvent(mouse(.leftMouseUp), atStart: true)
+        cell.edit(
+          withFrame: field.bounds, in: field, editor: window.fieldEditor(true, for: field)!,
+          delegate: field, event: mouse(.leftMouseDown))
+      } else {
+        precondition(window.makeFirstResponder(field))
+      }
+      let editor = field.currentEditor() as! NSTextView
+      let clip = editor.superview as! NSClipView
+      precondition(
+        clip.frame == expected, "\(type(of: field)) expected \(expected), got \(clip.frame)")
+      if click && field !== token { precondition(editor.selectedRange().length == 0) }
+      window.layoutIfNeeded()
+      precondition(clip.frame == expected)
+      if field !== token {
+        let selection = editor.selectedRange()
+        for left: CGFloat in [10, 26] {
+          cell.edges.left = left
+          field.needsLayout = true
+          window.layoutIfNeeded()
+          let next = cell.drawingRect(forBounds: field.bounds)
+          precondition(clip.frame == next, "live padding expected \(next), got \(clip.frame)")
+          precondition(field.currentEditor() === editor && editor.selectedRange() == selection)
+        }
+      }
+      precondition(window.makeFirstResponder(nil))
+    }
+  }
+  field.removeFromSuperview()
+}

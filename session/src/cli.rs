@@ -137,30 +137,42 @@ fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Ho
         Ok(text) => text,
         Err(why) => return refused(why),
     };
-    let parse = || {
-        if web.is_some() {
-            return contract::tests(&text).map_err(|e| e.to_string());
-        }
-        if let Some(root) = root {
-            test_driver::standalone(&root, &mode.engine(&app)?)?;
-        }
-        test_driver::parse(&app, &text, mode)
-    };
-    let tests = match parse() {
+    let tests = match contract::tests(&text) {
         Ok(tests) if tests.is_empty() => return refused("declare at least one test".into()),
         Ok(tests) => tests,
-        Err(why) => return refused(why),
+        Err(why) => return refused(why.to_string()),
     };
-    let hostless = std::cell::LazyCell::new(|| {
-        let shared = tests.len() > 1 || tests.iter().any(test_driver::reloads);
-        let suite =
-            crate::startup::SuitePlan::new(shared, build).with_offline_images(offline_images());
-        (crate::built_carrier(), suite)
-    });
+    let mut findings = Vec::new();
+    let needs_host = |test| test_driver::host_requirement_at(test).is_some();
+    let hostless = if web.is_some() || tests.iter().all(needs_host) {
+        None
+    } else {
+        match crate::startup::ordinary(&app, mode) {
+            Err(error) if root.is_some() => return refused(error.to_string()),
+            Err(error) => {
+                findings.push(compile_finding(&request.cwd, &app, error));
+                None
+            }
+            Ok(compiled) => {
+                let plan = compiled.as_ref().map(|(plan, _)| plan);
+                if let (Some(name), Some(plan)) = (&root, plan) {
+                    if let Err(why) = test_driver::standalone(name, plan) {
+                        return refused(why);
+                    }
+                }
+                if let Err(why) = test_driver::check_calls(&tests, &app, mode, plan) {
+                    return refused(why);
+                }
+                let shared = tests.len() > 1 || tests.iter().any(test_driver::reloads);
+                let suite = test_driver::SuitePlan::new(compiled, shared, build)
+                    .with_offline_images(offline_images());
+                Some((crate::built_carrier(), suite))
+            }
+        }
+    };
     let mut rows = Vec::with_capacity(tests.len());
     let mut failed = 0;
     let mut unknown = 0;
-    let mut findings = Vec::new();
     for test in &tests {
         let explain = |id, why: &str| explained(id, format!("{}: {why}", test.name));
         let mut inputs = Vec::new();
@@ -170,18 +182,20 @@ fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Ho
                 .map_err(|(span, why)| (span, format!("{}:{span}: {why}", file.display())))
         } else if let Some(reason) = test_driver::host_requirement_at(test) {
             Err(reason)
-        } else {
+        } else if let Some((carrying, suite)) = &hostless {
             let cases = test_driver::TestApp {
                 path: &app,
                 fixtures,
-                carrying: &hostless.0,
-                suite: Some(&hostless.1),
+                carrying,
+                suite: Some(suite),
             };
             Ok(cases.authored(test).unwrap_or_else(|why| {
                 let mut refused = test_driver::TestResult::default();
                 refused.failures.push(why);
                 (refused, vec![])
             }))
+        } else {
+            Ok((test_driver::TestResult::default(), vec![]))
         };
         let (mut result, said) = run.unwrap_or_else(|reason| {
             let result = test_driver::TestResult {
@@ -232,16 +246,12 @@ fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Ho
             } else if !inputs.is_empty() {
                 finding = finding.lost("The browser test did not finish.");
             }
-            if let Some((start, end)) = contract::edits::span_byte_range(&text, span) {
-                finding = finding.range(exact_diag::Range::in_text(
-                    file.display().to_string(),
-                    &text,
-                    start,
-                    end,
-                ));
-            }
+            finding.range = source_range(&file, &text, span);
             findings.push(finding);
             row["unknown"] = json!(reason);
+        } else if web.is_none() && hostless.is_none() {
+            unknown += 1;
+            row["unknown"] = json!("The app did not compile.");
         } else if !result.failures.is_empty() {
             failed += 1;
         }
@@ -257,6 +267,29 @@ fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Ho
     let mut result = Outcome::new(json!({ "tests": rows }), summary);
     result.findings = findings;
     result
+}
+
+fn source_range(file: &Path, text: &str, span: contract_syntax::Span) -> Option<exact_diag::Range> {
+    let (start, end) = contract::edits::span_byte_range(text, span)?;
+    let file = file.to_string_lossy();
+    Some(exact_diag::Range::in_text(file, text, start, end))
+}
+
+fn compile_finding(cwd: &Path, app: &Path, error: contract::CompileError) -> Diagnostic {
+    let entry = crate::test_driver::entry(app);
+    let file = error.file.as_deref().unwrap_or(&entry);
+    let relative = file
+        .strip_prefix(cwd)
+        .ok()
+        .or_else(|| file.strip_prefix(cwd.canonicalize().ok()?).ok())
+        .unwrap_or(file);
+    let fix = Fix::command("Check the app", Applicability::None, ["exact", "check"]);
+    let message = format!("[{}] {}", error.id, error.message);
+    let mut finding = record(ids::SESSION_REFUSED, message, fix);
+    if let Ok(text) = std::fs::read_to_string(file) {
+        finding.range = source_range(relative, &text, error.span);
+    }
+    finding
 }
 
 fn attach(app: &Path) -> Result<Client, Diagnostic> {

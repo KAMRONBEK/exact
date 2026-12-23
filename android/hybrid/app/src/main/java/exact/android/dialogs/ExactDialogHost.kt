@@ -325,11 +325,23 @@ internal class ExactDialogHost(
         }
     }
 
-    private fun dispatchActivateAlertAction(rev: Long, node: Int, gen: Int) {
+    private fun chooseAlertAction(record: PresentedDialog, act: AlertActionSpec?) {
+        if (presented[record.spec.node] !== record) return
+        // Neither a press nor Return blurs the editor, and only a blur commits a `change` draft.
+        // The draft can enable the action, so the engine decides after it runs `change`.
+        record.sheetFieldHost?.run {
+            for ((id, field) in bindings) {
+                field.view.clearFocus()
+                // A service can set text without focusing the editor.
+                if (field.changeDraftDirty) flushChangeDraft(id, field)
+            }
+        }
+        if (act == null) return
+        val rev = scene.revision
         owner.execute {
             val h = handleProvider()
             if (h != 0L) {
-                DialogNative.activateDialogAction(h, rev, node, gen, nowMsProvider())
+                DialogNative.activateDialogAction(h, rev, act.node, act.generation, nowMsProvider())
                 onDrainOwner()
             }
         }
@@ -600,14 +612,8 @@ internal class ExactDialogHost(
         return false
     }
 
-    private fun alertUsesList(spec: DialogSpec): Boolean {
-        var cancelCount = 0
-        var regularCount = 0
-        for (act in spec.actions) {
-            if (act.style == 1 && cancelCount == 0) cancelCount++ else regularCount++
-        }
-        return regularCount > 2 || (spec.kind == 2 && spec.actions.size > 3)
-    }
+    private fun alertUsesList(spec: DialogSpec): Boolean =
+        spec.actions.size > 3 || (spec.actions.size == 3 && spec.actions.none { it.style == 1 })
 
     private fun sameAlertShape(a: DialogSpec, b: DialogSpec): Boolean {
         if (a.kind != b.kind || a.closedby != b.closedby) return false
@@ -879,9 +885,7 @@ internal class ExactDialogHost(
             }
             if (useList) {
                 adapter = AlertActionAdapter(activity, activity.packageName) { act ->
-                    if (presented[spec.node] === recordRef) {
-                        dispatchActivateAlertAction(scene.revision, act.node, act.generation)
-                    }
+                    recordRef?.let { chooseAlertAction(it, act) }
                 }
                 adapter.replaceAll(spec.actions)
                 val listView = ListView(activity).apply {
@@ -901,11 +905,7 @@ internal class ExactDialogHost(
         }
 
         if (!useList) {
-            var cancelAction: AlertActionSpec? = null
-            val regular = ArrayList<AlertActionSpec>(spec.actions.size)
-            for (act in spec.actions) {
-                if (act.style == 1 && cancelAction == null) cancelAction = act else regular.add(act)
-            }
+            val (cancelAction, regular) = spec.buttons()
             // Pass null listeners to AlertDialog.Builder and bind non-dismissing click listeners
             // on `dialog.getButton(which)` after `show()` so Rust controls alert dismissal and a
             // stale/refused activation never closes the dialog or wipes prompt input.
@@ -937,11 +937,17 @@ internal class ExactDialogHost(
             restoreAxFocus = restore.axFocus,
         )
         recordRef = record
+        // Return presses the first action that is not destructive (LLP 1115 D6).
+        promptFields?.onPromptReturn = {
+            chooseAlertAction(record, record.spec.actions.firstOrNull { it.style == 0 })
+        }
         installAlertListeners(dialog, record)
         presented[spec.node] = record
+        // AlertDialog checks for text editors once, when show installs the content.
+        promptFields?.syncPromptDialogFields(spec.node, darkMode)
         dialog.show()
         installOutsideTouchInterceptor(dialog, record)
-        updateAlert(record, spec, darkMode)
+        if (!useList) bindAlertButtons(dialog, record)
         if (preserved != null && preserved.generation == spec.generation) {
             preserved.ownFieldFocus?.let { promptFields?.restoreFocusIfLive(it) }
         }
@@ -995,11 +1001,16 @@ internal class ExactDialogHost(
             record.alertAdapter.replaceAll(spec.actions)
             return
         }
-        var cancelAction: AlertActionSpec? = null
-        val regular = ArrayList<AlertActionSpec>(spec.actions.size)
-        for (act in spec.actions) {
-            if (act.style == 1 && cancelAction == null) cancelAction = act else regular.add(act)
-        }
+        bindAlertButtons(dialog, record)
+    }
+
+    private fun DialogSpec.buttons(): Pair<AlertActionSpec?, List<AlertActionSpec>> {
+        val cancel = actions.firstOrNull { it.style == 1 }
+        return cancel to if (cancel == null) actions else actions - cancel
+    }
+
+    private fun bindAlertButtons(dialog: AlertDialog, record: PresentedDialog) {
+        val (cancelAction, regular) = record.spec.buttons()
         bindAlertButton(dialog, record, DialogInterface.BUTTON_NEGATIVE, cancelAction)
         bindAlertButton(dialog, record, DialogInterface.BUTTON_POSITIVE, regular.getOrNull(0))
         bindAlertButton(dialog, record, DialogInterface.BUTTON_NEUTRAL, regular.getOrNull(1))
@@ -1019,9 +1030,7 @@ internal class ExactDialogHost(
             btn.setTextColor(destructiveButtonColorStateList())
         }
         btn.setOnClickListener {
-            if (spec.enabled && presented[record.spec.node] === record) {
-                dispatchActivateAlertAction(scene.revision, spec.node, spec.generation)
-            }
+            chooseAlertAction(record, spec)
         }
         if (spec.testId.isNotEmpty()) {
             val tid = spec.testId
@@ -1364,12 +1373,7 @@ internal class ExactDialogHost(
                 card.syncGrabber(visible = false, pillArgb = 0, canCycle = false)
             }
 
-            val bgAlpha = node.bgColor ushr 24
-            val surfaceBg = when {
-                bgAlpha == 0xFF -> node.bgColor
-                bgAlpha != 0 -> Color.TRANSPARENT
-                else -> themeState.sheetSurfaceArgb(darkMode)
-            }
+            val surfaceBg = node.sheetCardColor(themeState.sheetSurfaceArgb(darkMode))
             val topRadiusPx = if (node.radiusTL > 0f || node.radiusTR > 0f) {
                 maxOf(node.radiusTL, node.radiusTR) * density
             } else {

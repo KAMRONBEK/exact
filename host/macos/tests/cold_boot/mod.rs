@@ -258,3 +258,42 @@ fn appkit_commit0_appearance_parity_direct_and_worker() {
         }
     }
 }
+
+#[test]
+#[ignore = "opens primary and secondary AppKit windows with a child that remembers its first inset"]
+fn shared_windows_open_with_their_own_safe_area() {
+    let source = r#"type Viewport = { safeAreaTop: number }
+routes nav:
+  home "/"
+  note "/note" window=reuse
+component App:
+  resource vp = exactViewport() as shape Viewport
+  state shown = true
+  action openNote:
+    openWindow(path("note"))
+  view:
+    column viewport-fit="cover" width="100%" height="100%":
+      if shown:
+        Reading(edge=vp.safeAreaTop, route=top(nav).name)
+      button "Open" testId="open-note" press=openNote
+      list virtualized=true width=240 height=120 estimated-item-height=30:
+        for i in range(60) key=i:
+          row height=30:
+            text i
+component Reading:
+  props:
+    edge: number
+    route: string
+  state initial = edge
+  view:
+    text `${route}:${round(initial)}/${round(edge)}` testId="reading"
+"#;
+    for worker in [false, true] {
+        super::mail::exercise_list_fixture(
+            worker,
+            "OpeningInsets",
+            source,
+            include_str!("OpeningInsets.swift"),
+        );
+    }
+}

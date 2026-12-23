@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 const MASK_GEOM: u8 = 1 << 0;
-const MASK_PAINT: u8 = 1 << 1;
+pub const MASK_PAINT: u8 = 1 << 1;
 const MASK_TEXT_STYLE: u8 = 1 << 2;
 const MASK_CLIP: u8 = 1 << 3;
 const MASK_SCROLL: u8 = 1 << 4;
@@ -52,6 +52,9 @@ pub struct Node {
     pub content_width: f32,
     pub content_height: f32,
     pub background: u32,
+    pub backdrop: f32,
+    pub solid: u32,
+    pub radii: [f32; 4],
     pub border_widths: [f32; 4],
     pub border_colors: [u32; 4],
     pub text_color: u32,
@@ -267,7 +270,9 @@ impl Mirror {
                 node.background = r.u32();
                 node.border_widths = std::array::from_fn(|_| r.f32());
                 node.border_colors = [r.u32(), r.u32(), r.u32(), r.u32()];
-                r.take(16);
+                node.radii = std::array::from_fn(|_| r.f32());
+                node.backdrop = 0.0;
+                node.solid = 0;
             }
             if mask & MASK_TEXT_STYLE != 0 {
                 // Colour, size, weight, line height, alignment, text flags, opacity, fit, font_family.
@@ -422,6 +427,17 @@ impl Mirror {
             expected_valued.len(),
             "missing AXVL tail for valued nodes"
         );
+        if bytes[r.at..].starts_with(b"BLUR") {
+            r.take(4);
+            for _ in 0..r.u32() {
+                let id = r.u32();
+                assert_ne!(masks[&id] & MASK_PAINT, 0);
+                let node = self.nodes.get_mut(&id).unwrap();
+                node.backdrop = r.f32();
+                node.solid = r.u32();
+                assert_eq!(node.solid >> 24, 255);
+            }
+        }
         if r.at + 4 <= bytes.len()
             && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == GLYPH_TAIL_MAGIC
         {

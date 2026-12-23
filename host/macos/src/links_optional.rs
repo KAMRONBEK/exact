@@ -766,6 +766,7 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
         if selected.menu_shortcuts { "(!snapshot.inert(id) || macBarShortcut(snapshot, node))" } else { "!snapshot.inert(id)" },
         r#"
       && ((menu?.flags ?? 0) & 1) == 0 && host.hasCommandLayout(node, in: snapshot)
+      && snapshotEffectRow(snapshot, id)?.interactive != 0
     let spec = menu.map { _ in decodeLenPrefixed3(snapshot.sideText(id, .menucommand)) }
     let keys = shortcut.map { _ in snapshot.sideText(id, .shortcut) } ?? spec?.1 ?? ""
     let chords = keys.split(whereSeparator: \.isWhitespace).compactMap { MacKeyChord.parse(String($0)) }
@@ -1088,6 +1089,7 @@ return MacButtonFaceSpec(style: row.style, controlSize: row.control_size, imageP
     } else {
         swift.push_str(
             "@inline(__always) func isAppBackdropSubview(_ view: NSView) -> Bool { false }\n\
+             @inline(__always) func macBackdropRadius(_ box: SceneBoxView) -> CGFloat? { nil }\n\
              @inline(__always) func macGlassContent(_ view: NSView) -> NSView? { nil }\n\
              @inline(__always) func macGlassOwner(_ view: NSView) -> UInt32? { nil }\n\
              struct MacMaterialCapture { mutating func prepare(_ view: NSView) {}\n func restore() {} }\n\

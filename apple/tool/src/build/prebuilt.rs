@@ -316,20 +316,10 @@ pub(super) fn input_key(
     read: impl Fn(&Path) -> std::io::Result<Vec<u8>>,
 ) -> Result<Identity> {
     let manifest = workspace.join("Cargo.toml");
-    let metadata: serde_json::Value = serde_json::from_str(&run(
-        "cargo",
-        &strings(&[
-            "metadata",
-            "--locked",
-            "--offline",
-            "--format-version",
-            "1",
-            "--manifest-path",
-            manifest
-                .to_str()
-                .ok_or("Cargo manifest path is not UTF-8")?,
-        ]),
-    )?)?;
+    let path = manifest.to_str().ok_or("Cargo.toml path is not UTF-8")?;
+    let args = catalogue::metadata_args(Some(path));
+    let output = run("cargo", &args).map_err(catalogue::metadata_failure)?;
+    let metadata: serde_json::Value = serde_json::from_str(&output)?;
     let packages = metadata["packages"]
         .as_array()
         .ok_or("cargo metadata lacks packages")?;
@@ -340,11 +330,9 @@ pub(super) fn input_key(
         .as_array()
         .ok_or("cargo metadata lacks workspace members")?
         .iter()
-        .map(|id| {
-            id.as_str()
-                .ok_or("cargo metadata has an invalid workspace member")
-        })
-        .collect::<std::result::Result<BTreeSet<_>, _>>()?;
+        .map(serde_json::Value::as_str)
+        .collect::<Option<BTreeSet<_>>>()
+        .ok_or("cargo metadata has an invalid workspace member")?;
     let mut pending = names
         .iter()
         .map(|name| {
@@ -367,12 +355,10 @@ pub(super) fn input_key(
             .find(|p| p["id"] == id)
             .ok_or("resolved package is missing")?;
         let identity = if package["source"].is_null() {
-            let manifest = Path::new(
-                package["manifest_path"]
-                    .as_str()
-                    .ok_or("package lacks manifest")?,
-            );
-            let relative = manifest
+            let manifest = package["manifest_path"]
+                .as_str()
+                .ok_or("package lacks manifest")?;
+            let relative = Path::new(manifest)
                 .strip_prefix(workspace)
                 .map_err(|e| e.to_string())?;
             roots.insert(relative.parent().ok_or("manifest lacks directory")?);
@@ -404,9 +390,6 @@ pub(super) fn input_key(
             }
         }
     }
-    workspace
-        .to_str()
-        .ok_or("Cargo workspace path is not UTF-8")?;
     let mut args = catalogue::source_args(workspace, roots);
     args.extend(strings(&[
         "Cargo.toml",
@@ -425,7 +408,7 @@ pub(super) fn input_key(
     let files = run("git", &args)?;
     hash_files(&mut hash, workspace, &files, &read)?;
     let env: BTreeMap<std::ffi::OsString, std::ffi::OsString> = std::env::vars_os().collect();
-    let cargo_home = cargo_home(workspace, &env);
+    let cargo_home = catalogue::inputs::cargo_home(workspace, &env);
     hash_build_inputs(&mut hash, workspace, &env, cargo_home.as_deref(), &read)?;
     let sdk = sdk_tool("xcrun", &strings(&["--sdk", sdk_name, "--show-sdk-path"]))?;
     for identity in [
@@ -450,19 +433,6 @@ pub(super) fn input_key(
             .to_string_lossy()
             .into_owned(),
     })
-}
-
-fn cargo_home(
-    workspace: &Path,
-    env: &BTreeMap<std::ffi::OsString, std::ffi::OsString>,
-) -> Option<PathBuf> {
-    env.get(std::ffi::OsStr::new("CARGO_HOME"))
-        .map(PathBuf::from)
-        .or_else(|| {
-            env.get(std::ffi::OsStr::new("HOME"))
-                .map(|path| PathBuf::from(path).join(".cargo"))
-        })
-        .map(|path| workspace.join(path))
 }
 
 fn hash_build_inputs(

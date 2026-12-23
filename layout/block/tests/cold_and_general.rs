@@ -9,6 +9,8 @@ mod keyword_heights;
 mod lanes;
 #[path = "cold_and_general/positioned.rs"]
 mod positioned;
+#[path = "cold_and_general/ratios.rs"]
+mod ratios;
 #[path = "cold_and_general/scroll.rs"]
 mod scroll;
 #[path = "cold_and_general/tracks.rs"]
@@ -55,6 +57,7 @@ impl MeasureLeaf for Words {
         let natural = units(16 * ((5 + fit - 1) / fit));
         let mut metrics = LeafMetrics::fixed([width, known[1].unwrap_or(natural)]);
         metrics.contributions[1] = MinMaxSizes::fixed(natural);
+        metrics.baseline = Some(units(16));
         if known[0].is_none() {
             metrics.contributions[0].min_content = units(40);
         }
@@ -63,6 +66,15 @@ impl MeasureLeaf for Words {
 }
 
 struct Node(BoxStyle, bool, Vec<Node>);
+
+/// An image of 40 by 20.
+fn image(mut s: BoxStyle) -> Node {
+    s.aspect_ratio = Some(AspectRatio::new(2., 1.));
+    s.leaf_sizing = LeafSizing::Replaced {
+        ratio_from_host: true,
+    };
+    Node(s, true, vec![])
+}
 
 fn text(mut s: BoxStyle) -> Node {
     s.display = Display::Block;
@@ -78,8 +90,15 @@ fn insert(tree: &mut SimpleTree, parent: Option<NodeKey>, node: &Node) -> NodeKe
     let key = tree.insert(parent, node.0.clone());
     if node.1 {
         let epoch = tree.epoch(key);
-        tree.set_measured_leaf(key, epoch, Some(Rc::new(Words)))
-            .unwrap();
+        let source: Rc<dyn MeasureLeaf> = if node.0.leaf_sizing.is_replaced() {
+            let mut image = LeafMetrics::fixed([40, 20].map(units));
+            image.has_natural_size = true;
+            image.ratio = Some(2.);
+            Rc::new(image)
+        } else {
+            Rc::new(Words)
+        };
+        tree.set_measured_leaf(key, epoch, Some(source)).unwrap();
     }
     for child in &node.2 {
         insert(tree, Some(key), child);
@@ -1391,5 +1410,13 @@ fn a_negative_margin_takes_the_gap_after_a_grid_lanes_item() {
             [0., 8., 100., 1.],
             [0., 12., 100., 0.],
         ],
+    );
+}
+
+#[test]
+fn a_text_fills_a_flow_root() {
+    assert_boxes(
+        node(style(Display::FlowRoot), vec![text(BoxStyle::default())]),
+        &[[0., 0., 320., 16.], [0., 0., 320., 16.]],
     );
 }

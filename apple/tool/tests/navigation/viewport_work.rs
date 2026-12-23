@@ -988,6 +988,9 @@ fn duo_form_sheet_follows_the_window_edge() -> Result<()> {
 #[path = "duo_navigation.rs"]
 mod duo_navigation;
 
+#[path = "native_views.rs"]
+mod native_views;
+
 #[path = "duo_status_bar.rs"]
 mod duo_status_bar;
 
@@ -1243,6 +1246,16 @@ fn duo_presentations(name: &str, route: &str, steps: &[super::Value]) -> Result<
         &[],
         |device, shot, record, i, _| {
             let step = steps.get(i);
+            if let Some(which) = step.and_then(|s| s["check-reach"].as_str()) {
+                return duo_navigation::reach::capture(
+                    device,
+                    &product.identifier,
+                    record,
+                    i,
+                    shot,
+                    which == "access",
+                );
+            }
             if step.is_some_and(|s| s["check-photo"].is_string()) {
                 let [x, y, w, h]: Frame = serde_json::from_value(
                     record["walk"][i]["artLayout"]["sa-extend-picture"].clone(),

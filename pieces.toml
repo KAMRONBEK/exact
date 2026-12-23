@@ -1452,6 +1452,11 @@ grow = [
   [21, "Select the APNs delegate and dispatch local reminders and push operations independently (LLP 1209.003 D1)."],
   [15, "Keep scroll indicators on the current display while their page resizes during a fold (LLP 1123 D14)."],
   [7, "Apply signed route insets without replacing other contributions to the controller (LLP 1123 D11)."],
+  [69, "Bind overlay controls to the page’s content scroll view for native scroll edge effects (LLP 1123 D12)."],
+  [10, "Let a list inside a coasting pager follow the same touch through one gesture-delegate method (LLP 1172.002)."],
+  [9, "Let focus() reach an editor inside a pointer-events=\"none\" wrapper, while hidden, inert and disabled ancestors still refuse."],
+  [7, "Refresh the pop guard when leading bar items change, through a stub that links nothing in apps without Back guards."],
+  [131, "An iOS app can present a picker from the sheet that received the press and discard the reply when its draft goes away."],
 ]
 
 [[piece]]
@@ -3264,6 +3269,12 @@ grow = [
   [220, "Take the synchronous flex fast path for bounded and minimum-sized items, static-position and childless positioned boxes, and text that clips its overflow, and refuse up front what it would decline (LLP 1186.001)."],
   [92, "Record no observations below a root's first layout until it settles between turns, and find an unobserved box's accepted fragment through its observed ancestor (LLP 1186.006)."],
   [158, "Take the cold grid fast path for min-content columns, hidden-overflow and min-height items and intrinsic questions, and reuse a grid item's natural height under a fixed min-height (LLP 1186.001)."],  [543, "Answer intrinsic questions on the cold flex and grid paths without frames, widen the natural-height proof, and cut first-layout lookups and growth (LLP 1186.001)."],  [1312, "Take the cold block and flex paths for scroll containers, wrapping rows, flex-basis columns and plain-block intrinsic questions, memoize cold intrinsics, pack interned spaces, and walk first-layout receipts directly (LLP 1186.001)."],  [520, "Route cold flex intrinsic probes through one module that also answers grid and block children, share stateless cold frames, keep small child lists inline, and reuse inflexible column items' measured fragments (LLP 1186.001)."],
+  [186, "Keep in a box's record what every run of its parent asked, so an edit stops at a box whose answers hold (LLP 1186.006)."],
+  [10, "Keep a resize's records until an edit needs them, so that a drag records only its last frame (LLP 1186.006 D6)."],
+  [6, "Lay out reversed and scrolling flex containers on the fast path, which a resize then keeps to (LLP 1186.000)."],
+  [120, "Lay the only growing item of a column out once, at its final height, so that a resize does not repeat the chain of such items (LLP 1186.007 E10)."],
+  [154, "Put an edited box's new layout in the answers of the boxes above it, and keep from one resize to the next what a search below a box found (LLP 1186.006, 1186.007 E11)."],
+  [25, "Size a contained image from the sizes its style gives, once its host has measured it, without passing the image's own ratio to the boxes around it (LLP 1186.000)."],
 ]
 
 [[piece]]
@@ -4024,6 +4035,7 @@ grow = [
   [57, "Keep optional playback clock updates from expiring queued Windows accessibility commands (LLP 1197 D5)."],
   [236, "Load declared GET sources and follow one native input through tabs and branches in the plain runner (LLP 1197 D1 and D2)."],
   [135, "Fetch, decode and keep pictures named by URL in the plain runner (LLP 1197 D1)."],
+  [66, "Files opens HEIC and AVIF photos through the decoder installed in Windows, with a size limit before any pixel is copied."],
 ]
 
 [[piece]]
@@ -4303,6 +4315,7 @@ grow = [
   [6, "Focus enabled sliders by keyboard from desktop accessibility commands (LLP 1197 D5)."],
   [17, "Share the declared read workers with a display that has no desktop presenter (LLP 1197 D1)."],
   [22, "Ask a still picture provider once while its source stays mounted (LLP 1197 D1)."],
+  [35, "Follow one touch contact from its start in the direct window (LLP 1231.000 D3)."],
 ]
 
 [[piece]]
@@ -4768,6 +4781,9 @@ grow = [
   [53, "Apply AppKit list placements from the scene and send gesture notices and answers before scroll reports (LLP 1172.002.001 D2, D3)."],
   [348, "Apply AppKit range edits, report field and document selections, and measure visible glyphs (LLP 1252 D3 and LLP 1258.001 D3.1)."],
   [-110, "Share Swift source selection with UIKit and reserve 250 recovered lines for AppKit changes (LLP 1252 D1)."],
+  [5, "Five lines let a click in an empty toolbar strip under a transparent title bar reach the content that draws there."],
+  [10, "Gives a Mac app the standard Hide, Hide Others and Show All commands and returns their shortcuts when an app's own command for the same keys cannot act."],
+  [17, "18 lines draw the focus ring in the shape a button shows, read a glass button's radius, and ask AppKit for a new ring when a focused button changes shape."],
 ]
 
 [[piece]]

@@ -87,6 +87,9 @@ pub struct IntrinsicInput {
     /// for `min_content` instead of measuring it, and a text leaf asks its host for
     /// no minimum.
     pub max_content_only: bool,
+    /// The caller fits a nested table to these sizes, and does not add them to its own:
+    /// the percentages of the table's columns count.
+    pub fits_nested_table: bool,
 }
 impl IntrinsicInput {
     /// Strip fields that `node` and its subtree cannot read when computing intrinsic sizes.
@@ -295,7 +298,7 @@ pub(crate) struct Storage {
     /// Saved incremental records for Grid Lanes containers; none unless used.
     pub(crate) lanes: Option<Box<dyn crate::lanes::LanesTable>>,
     /// Cached subtree natural-size predicates, keyed by tree `natural_gen`.
-    natural_flags: crate::pages::Pages<(u64, u8)>,
+    natural_flags: crate::pages::Pages<(u64, u16)>,
 }
 
 /// The column records of an arena.
@@ -379,6 +382,15 @@ impl Storage {
     fn retain(&mut self, id: FragmentId) {
         self.fragments.get_mut(&id).expect("unknown fragment").1 += 1
     }
+    #[inline]
+    fn release(&mut self, id: FragmentId) {
+        let refs = &mut self.fragments.get_mut(&id).expect("unknown fragment").1;
+        if *refs > 1 {
+            *refs -= 1
+        } else {
+            self.pending.push_back(Release::Fragment(id))
+        }
+    }
     fn release_space(&mut self, id: SpaceId) {
         let (exclusions, token) = self.spaces.release_edges(id);
         if let Some(e) = exclusions {
@@ -391,6 +403,15 @@ impl Storage {
     fn retain_space_inner(&mut self, id: SpaceId) {
         let space = self.spaces.retain(id);
         let (exclusions, token) = (space.exclusions, space.incoming_break);
+        self.retain_edges(exclusions, token);
+    }
+    fn retain_space_edges(&mut self, id: SpaceId) {
+        let space = self.spaces.get(id).expect("unknown space");
+        let (exclusions, token) = (space.exclusions, space.incoming_break);
+        self.retain_edges(exclusions, token);
+    }
+    #[inline(always)]
+    fn retain_edges(&mut self, exclusions: Option<ExclusionSpaceId>, token: Option<BreakTokenId>) {
         if let Some(e) = exclusions {
             self.exclusions.retain(e);
         }
@@ -398,15 +419,24 @@ impl Storage {
             self.breaks.retain(t.0);
         }
     }
-    fn retain_space_edges(&mut self, id: SpaceId) {
-        let space = self.spaces.get(id).expect("unknown space");
-        let (exclusions, token) = (space.exclusions, space.incoming_break);
-        if let Some(e) = exclusions {
+    /// The name of the next fragment, `f`, with what it names besides its space retained.
+    #[inline(always)]
+    fn name_next(&mut self, f: &Fragment) -> FragmentId {
+        if let Some(e) = f.exclusions_out {
+            core::hint::cold_path();
             self.exclusions.retain(e);
         }
-        if let Some(t) = token {
+        if let Some(l) = f.lines {
+            core::hint::cold_path();
+            self.lines.as_mut().unwrap().retain(l.0);
+        }
+        if let Some(t) = f.break_token {
+            core::hint::cold_path();
             self.breaks.retain(t.0);
         }
+        let id = FragmentId(self.next);
+        self.next = self.next.checked_add(1).expect("fragment arena exhausted");
+        id
     }
     /// The last reference frees the list a line a step: the table, which only an arena
     /// that held lines has, hands back the steps.
@@ -518,17 +548,7 @@ impl FragmentArena {
             f.clamp_baselines(s.spaces.get(f.key.0).expect("unknown space").writing);
         }
         s.retain_space_inner(f.key.0);
-        if let Some(e) = f.exclusions_out {
-            s.exclusions.retain(e)
-        }
-        if let Some(l) = f.lines {
-            s.lines.as_mut().unwrap().retain(l.0)
-        }
-        if let Some(t) = f.break_token {
-            s.breaks.retain(t.0);
-        }
-        let id = FragmentId(s.next);
-        s.next = s.next.checked_add(1).expect("fragment arena exhausted");
+        let id = s.name_next(&f);
         s.fragments.insert_fresh_with(id, || (f, 1));
         id
     }
@@ -554,20 +574,7 @@ impl FragmentArena {
             s.retain_space_edges(space_id);
         }
         f.key = (space_id, epoch);
-        if let Some(e) = f.exclusions_out {
-            core::hint::cold_path();
-            s.exclusions.retain(e);
-        }
-        if let Some(l) = f.lines {
-            core::hint::cold_path();
-            s.lines.as_mut().unwrap().retain(l.0);
-        }
-        if let Some(t) = f.break_token {
-            core::hint::cold_path();
-            s.breaks.retain(t.0);
-        }
-        let id = FragmentId(s.next);
-        s.next = s.next.checked_add(1).expect("fragment arena exhausted");
+        let id = s.name_next(&f);
         s.fragments.insert_fresh_with(id, || (f, 1));
         id
     }
@@ -735,13 +742,15 @@ impl FragmentArena {
     }
     #[inline]
     pub fn release(&self, id: FragmentId) {
+        self.store.borrow_mut().release(id)
+    }
+    pub(crate) fn retain_all(&self, ids: impl Iterator<Item = FragmentId>) {
         let mut s = self.store.borrow_mut();
-        let refs = &mut s.fragments.get_mut(&id).expect("unknown fragment").1;
-        if *refs > 1 {
-            *refs -= 1
-        } else {
-            s.pending.push_back(Release::Fragment(id))
-        }
+        ids.for_each(|id| s.retain(id));
+    }
+    pub(crate) fn release_all(&self, ids: impl Iterator<Item = FragmentId>) {
+        let mut s = self.store.borrow_mut();
+        ids.for_each(|id| s.release(id));
     }
     /// Release records containing owned allocations alongside the fragment edges: a
     /// step takes one from the iterator and drops it. An iterator that yields at most
@@ -1009,14 +1018,14 @@ impl FragmentArena {
         if entry_gen != gen {
             return None;
         }
-        let known = 1u8 << (slot * 2);
+        let known = 1u16 << (slot * 2);
         ((bits & known) != 0).then_some((bits & (known << 1)) != 0)
     }
     /// Stores a cached natural-size predicate bit for `node` at tree generation `gen`.
     #[inline]
     pub fn set_natural_flag(&self, node: NodeKey, gen: u64, slot: u8, value: bool) {
         let mut store = self.store.borrow_mut();
-        let known = 1u8 << (slot * 2);
+        let known = 1u16 << (slot * 2);
         let val = if value { known << 1 } else { 0 };
         let entry = store.natural_flags.get_or_insert_with(node, || (gen, 0));
         if entry.0 != gen {
@@ -1024,6 +1033,25 @@ impl FragmentArena {
         } else {
             entry.1 = (entry.1 & !(known << 1)) | known | val;
         }
+    }
+    /// What `find` answers of `node`, kept until the tree's generation changes. It must read
+    /// only what that generation covers (`LayoutTree::natural_gen`).
+    #[inline]
+    pub fn known(
+        &self,
+        tree: &dyn crate::LayoutTree,
+        node: NodeKey,
+        slot: u8,
+        find: impl FnOnce() -> bool,
+    ) -> bool {
+        let Some(gen) = tree.natural_gen() else {
+            return find();
+        };
+        self.natural_flag(node, gen, slot).unwrap_or_else(|| {
+            let found = find();
+            self.set_natural_flag(node, gen, slot, found);
+            found
+        })
     }
     #[inline]
     pub(crate) fn clear_natural(&self, node: &NodeKey) {

@@ -737,7 +737,7 @@ book! {
             if let Some(b) = b {
                 out.extend_from_slice(&b.to_le_bytes());
             }
-            push_bytes(out, &failure.report().to_bytes());
+            push_bytes(out, &failure.report().unwrap_or(&Value::NONE).to_bytes());
         }
         let due = self.due();
         out.push(u8::from(due.is_some()));

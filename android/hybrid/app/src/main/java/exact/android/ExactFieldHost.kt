@@ -75,6 +75,7 @@ internal class ExactFieldHost(
     )
 
     @JvmField internal val bindings = HashMap<Int, FieldBinding>(4)
+    @JvmField internal var onPromptReturn: (() -> Unit)? = null
     @JvmField internal val savedFocusByScope = HashMap<Long, SavedFieldFocus>(4)
     private var predictiveBackFrame: ExactPredictiveBack.StackFrame? = null
     private var predictiveBackOutgoingRootId: Int = 0
@@ -699,7 +700,8 @@ internal class ExactFieldHost(
                 }
                 maybeReleaseHeldEngineText(binding)
             } else {
-                binding.changeDraftOriginal = edit.text?.toString() ?: ""
+                // A service can edit the field before it is focused.
+                if (!binding.changeDraftDirty) binding.changeDraftOriginal = edit.text?.toString() ?: ""
                 if (canvasView != null) {
                     val current = FieldFocus(id, binding.generation)
                     focus = current
@@ -737,7 +739,8 @@ internal class ExactFieldHost(
         })
         edit.setOnEditorActionListener { v, actionId, event ->
             val target = scene.nodes[id] ?: return@setOnEditorActionListener false
-            if (!binding.acceptsSubmit || target.isDisabled || target.isReadonlyField) {
+            val prompt = if (ExactDialogHost.ENABLED && !binding.acceptsSubmit) onPromptReturn else null
+            if ((prompt == null && !binding.acceptsSubmit) || target.isDisabled || target.isReadonlyField) {
                 return@setOnEditorActionListener false
             }
             if (event != null) {
@@ -766,6 +769,11 @@ internal class ExactFieldHost(
                     return@setOnEditorActionListener false
                 }
             }
+            if (prompt != null) {
+                prompt()
+                // Unconsumed, the soft keyboard's action hides it as in any other field.
+                return@setOnEditorActionListener event != null
+            }
             commitAndSubmit(id, binding, target)
             true
         }
@@ -785,7 +793,8 @@ internal class ExactFieldHost(
         onDispatchText(id, rev, gen, value, secureAtCapture, binding)
     }
 
-    private fun flushChangeDraft(id: Int, binding: FieldBinding) {
+    @JvmName("flushChangeDraft")
+    internal fun flushChangeDraft(id: Int, binding: FieldBinding) {
         val target = scene.nodes[id] ?: return
         val value = binding.view.text?.toString() ?: ""
         binding.changeDraftDirty = false

@@ -520,9 +520,9 @@ struct PrePushAndInsetProbeMain {
       let status = UILabel()
       session.views[28] = status
       scene.nodes[22] = ExactSceneNode(node: 22, flags: SceneFlag.disabled)
+      let edge = nav.interactivePopGestureRecognizer!
+      let stock = edge.delegate
       func canSwipe() -> Bool {
-        nav.updatePopGuard()
-        guard let edge = nav.interactivePopGestureRecognizer else { return true }
         return edge.delegate?.gestureRecognizerShouldBegin?(edge) != false
       }
       session.applyNavigationChrome(changed: true, coverage: [])
@@ -552,6 +552,14 @@ struct PrePushAndInsetProbeMain {
       scene.nodes[22]?.flags = SceneFlag.disabled
       session.applyNavigationChrome(changed: false, coverage: [], gates: [22])
       check(item.routeBackAction === action, "a button rebuild discarded the Back guard")
+      item.routeBackAction = nil
+      check(edge.delegate !== stock, "disabled Back did not own its swipe")
+      nav.updatePopGuard()
+      scene.chromes[20] = ExactSceneChrome(node: 20, title_weight: 500)
+      session.applyNavigationChrome(changed: false, coverage: [], itemRoutes: [20])
+      check(
+        !item.hidesBackButton && edge.delegate === stock,
+        "removing disabled Back kept UIKit's swipe blocked")
     }
 
     func nextMainTurn() async {

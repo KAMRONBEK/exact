@@ -7,7 +7,7 @@
 //! - Single-row patch (Sparse): when a single row's height changes by `dy`,
 //!   re-solves only the `<= ncols` cells on that row and shifts subsequent rows
 //!   via `ChildList::shift_y_from`.
-use super::patch_env::{recover_extent, rect_fits_in_box, ItemCell, PatchEnv, Prebuilt};
+use super::patch_env::{recover_extent, ItemCell, PatchEnv, Prebuilt};
 use crate::geometry::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
@@ -54,7 +54,11 @@ fn place_items_into(
     for (i, &ch) in kids.iter().enumerate() {
         let cs = tree.style(ch);
         // A clean wrapper affects baseline export even when only its siblings need layout.
-        if cs.display == Display::None || cs.order != 0 || cs.grid_container.projected_subgrid {
+        if cs.display == Display::None
+            || cs.order != 0
+            || cs.grid_container.projected_subgrid
+            || !matches!(cs.position, Position::Static | Position::Relative)
+        {
             return None;
         }
         let (r0, r1, c0, c1) = if !is_dense {
@@ -225,6 +229,18 @@ fn verify_columns(
             off += i64::from(settled_w[c].raw());
         }
     }
+    // An automatic column short of its content's width took what the others left: what a
+    // flexible column's items need, or the minimum of another automatic column's.
+    let shares = was_auto_mask.count_ones() > 1
+        || any_auto_min_col
+            && dirty.iter().any(|&di| {
+                let cell = cells[di];
+                (usize::from(cell.col_start)..usize::from(cell.col_end))
+                    .any(|c| matches!(cols[c].max, Breadth::Flex(_)))
+            });
+    if shares {
+        auto_cols_hold_content(tree, kids, cells, cols, env, memos)?;
+    }
     for &di in dirty {
         let cell = cells[di];
         let (c0, c1) = (usize::from(cell.col_start), usize::from(cell.col_end));
@@ -281,6 +297,31 @@ fn verify_columns(
                 memos,
                 i64::from(!exact_match),
             )?;
+        }
+    }
+    Some(())
+}
+
+/// `None` unless each automatic column is as wide as the content of its items.
+fn auto_cols_hold_content(
+    tree: &dyn LayoutTree,
+    kids: &[NodeKey],
+    cells: &[ItemCell],
+    cols: &[Track],
+    env: EnvRevision,
+    memos: &mut Pages<LeafMemo>,
+) -> Option<()> {
+    for (&ch, cell) in kids.iter().zip(cells) {
+        let span = &cols[usize::from(cell.col_start)..usize::from(cell.col_end)];
+        let auto = |t: &Track| t.max == Breadth::Auto;
+        // The content of an item that spans a flexible column only adds to that one.
+        if !span.iter().any(auto) || span.iter().any(|t| matches!(t.max, Breadth::Flex(_))) {
+            continue;
+        }
+        let [track] = span else { return None };
+        let (_, max) = exact_intrinsic_inline(tree, ch, env, memos, MAX_MIN_PROBE_DEPTH)?;
+        if max + auto_col_h_margin(tree.style(ch), tree.calc_table())? > track.base {
+            return None;
         }
     }
     Some(())
@@ -372,11 +413,7 @@ pub(super) fn try_patch_prev_grid(
     let mut dirty_len = 0usize;
     for (i, &ch) in kids.iter().enumerate() {
         let p = list.get(i)?;
-        let clean = !cold.has_patched(ch)
-            && ctx
-                .arena
-                .with(p.fragment, |f| f.node == ch && f.key.1 == tree.epoch(ch));
-        if !clean {
+        if !cold.stands(ctx, ch, p.fragment) {
             if dirty_len == MAX_DIRTY {
                 return None;
             }
@@ -457,7 +494,7 @@ pub(super) fn try_patch_prev_grid(
     };
 
     if relaxed_block_fixed {
-        // Prove `pf`'s fixed[1] equaled the grid's natural content height (not clamped/stretched).
+        // Prove `pf`'s fixed[1] equaled the grid's natural content height (not clamped).
         let bottom_edge = i64::from(geom.edges[1].raw()) - i64::from(geom.start[1].raw());
         let mut natural_verified = false;
         for j in (0..kids.len()).rev() {
@@ -472,7 +509,7 @@ pub(super) fn try_patch_prev_grid(
                 j_ry + i64::from(j_rh.raw()) + bottom_edge == i64::from(old_size.height.raw());
             break;
         }
-        if !natural_verified {
+        if !natural_verified || !rows_fit_content(&env, &list, cold, budget)? {
             return None;
         }
     }
@@ -541,6 +578,38 @@ pub(super) fn try_patch_prev_grid(
     }
 
     patch_in_place_multi(&env, row_track_for, list, cold, budget)
+}
+
+/// Whether a row is as tall as the content of an unchanged item. Automatic rows stretch by
+/// one amount, so then none did. The last few items are tried.
+fn rows_fit_content(
+    env: &PatchEnv<'_, '_>,
+    list: &ChildList,
+    cold: &mut ColdContext<'_>,
+    budget: &mut Budget,
+) -> Option<bool> {
+    if env.geom.align[1] != ContentAlign::Stretch {
+        return Some(true);
+    }
+    let single =
+        |&j: &usize| !env.dirty.contains(&j) && env.cells[j].row_end == env.cells[j].row_start + 1;
+    for j in (0..env.kids.len()).rev().filter(single).take(4) {
+        let placed = *list.get(j)?;
+        let Some((height, _)) = env.recover_cell_row(placed, env.kids[j], env.cells[j]) else {
+            continue;
+        };
+        let info = env.ctx.tree.node_info(env.kids[j]);
+        let flags = env.item_eligible(env.kids[j], &info)?;
+        let (content, prebuilt) =
+            env.measure_natural_height(j, &info, flags, placed.fragment, cold, budget)?;
+        if let Some((id, _, _)) = prebuilt {
+            env.ctx.arena.release(id);
+        }
+        if content == height {
+            return Some(true);
+        }
+    }
+    Some(false)
 }
 
 struct PrebuiltsGuard<'a, const N: usize> {
@@ -800,10 +869,13 @@ fn patch_in_place_multi<F: Fn(usize) -> Option<Track>>(
         let cinfo = tree.node_info(ch);
         let (_, cw) = env.col_area_x(cell);
         let old_p = *list.get(di)?;
-        let (old_sp_id, old_sz, old_bl_c) =
-            arena.with(old_p.fragment, |f| (f.key.0, f.size, f.baselines));
-        let old_sp = arena.space(old_sp_id);
-        let mut old_row_h_opt = env.recover_row_h(ch, &old_sp, cw);
+        let (old_key, old_sz, old_bl_c) =
+            arena.with(old_p.fragment, |f| (f.key, f.size, f.baselines));
+        let old_sp = arena.space(old_key.0);
+        // The old space gives the row's height less the margins, which an edit may have changed.
+        let same_style = cinfo.style_epoch <= old_key.1;
+        let from_style = || env.recover_row_h(ch, &old_sp, cw).filter(|_| same_style);
+        let mut old_row_h_opt = old_sp.percent_basis[1].or_else(from_style);
         let mut area_y_opt = None;
         for (j, cj) in cells.iter().enumerate() {
             if j == di || dirty.contains(&j) || cj.row_start != cell.row_start {
@@ -816,8 +888,8 @@ fn patch_in_place_multi<F: Fn(usize) -> Option<Track>>(
             if old_row_h_opt.is_none() && cj.row_end == cell.row_end {
                 old_row_h_opt = Some(j_rh);
             }
-            area_y_opt = j_ry;
-            if area_y_opt.is_some() {
+            area_y_opt = area_y_opt.or(j_ry);
+            if area_y_opt.is_some() && old_row_h_opt.is_some() {
                 break;
             }
         }

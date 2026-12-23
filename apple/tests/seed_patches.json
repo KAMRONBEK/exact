@@ -31,6 +31,7 @@
     "chrome-scroll",
     "clears-departing-image",
     "closed-dialog-reachable",
+    "coasting-pager-keeps-touch",
     "container-swallows",
     "css-alpha",
     "css-alpha-hit",
@@ -538,8 +539,8 @@
         "skip-refused-cold-frame"
       ],
       "infrastructure": false,
-      "find": "      if let error = prepareOpeningViewport() { return refuse(refusal ?? error) }\n    #endif\n",
-      "replace": "      if let error = prepareOpeningViewport() { return refuse(refusal ?? error) }\n      if let refusal, seeded(\"skip-refused-cold-frame\") { return refuse(refusal) }\n    #endif\n"
+      "find": "      if !covered, let error = prepareOpeningViewport() { return refuse(refusal ?? error) }\n    #endif\n",
+      "replace": "      if !covered, let error = prepareOpeningViewport() { return refuse(refusal ?? error) }\n      if let refusal, seeded(\"skip-refused-cold-frame\") { return refuse(refusal) }\n    #endif\n"
     },
     {
       "file": "ApplierApply.swift",
@@ -2173,6 +2174,15 @@
       "infrastructure": false,
       "find": "    #if RESIDENT\n      return exact_host_scrolled(\n        session, identity, publicationGeneration, &target, offset, maximum, completed)\n    #elseif IMAGE_REPORTS\n      return exact_images_scrolled(session, identity, &target, offset, maximum, completed)\n    #else\n      return exact_session_scrolled(\n        session, identity, publicationGeneration, &target, offset, maximum, completed)\n    #endif\n  }\n",
       "replace": "    #if RESIDENT\n      if argument(\"--host-seed\") != \"uses-core-scroll-target\" {\n        return exact_host_scrolled(\n        session, identity, publicationGeneration, &target, offset, maximum, completed)\n      }\n    #elseif IMAGE_REPORTS\n      if !seeded(\"uses-core-scroll-target\") {\n        #if DEVELOPMENT && FIELD\n          worked(\"image-scroll-post\", target.node)\n        #endif\n        return exact_images_scrolled(session, identity, &target, offset, maximum, completed)\n      }\n    #endif\n    #if DEVELOPMENT && FIELD\n      worked(\"core-scroll-post\", target.node)\n    #endif\n    return exact_session_scrolled(\n        session, identity, publicationGeneration, &target, offset, maximum, completed)\n  }\n"
+    },
+    {
+      "file": "Snap.swift",
+      "seeds": [
+        "coasting-pager-keeps-touch"
+      ],
+      "infrastructure": false,
+      "find": "    return gestureScrollAxes(self) == 2 && gestureScrollAxes(outer) == 1\n",
+      "replace": "    return argument(\"--applier-seed\") != \"coasting-pager-keeps-touch\" && gestureScrollAxes(self) == 2 && gestureScrollAxes(outer) == 1\n"
     },
     {
       "file": "Snap.swift",

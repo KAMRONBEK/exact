@@ -1294,6 +1294,21 @@ warning.
 On Apple, use `self.context.present(call)` to receive the presenter and
 a single-use reply. Use `withSDKResult` for a dedicated callback channel.
 Return cleanup code that unregisters the callback or dismisses the view.
+
+On iOS, an Attach button inside a Contract sheet can use the same
+`try await self.context.present(context) { presenter, reply in … }` as a
+button on the main page. Present the picker from `presenter` and dismiss
+only the picker before sending the reply. The pending state can disable
+the button or replace its row with a progress indicator. The picker
+stays with the nearest container from the press that is still mounted.
+Give each draft its own mounted container so replacing the draft
+dismisses the picker and discards its reply.
+
+If the sheet closes before presentation, the page is covered or the
+sheet is in transition, `failure(result)` reports the code `busy` for
+a send named `result`. Start the call from a regular button. Native
+alert actions do not grant user activation.
+
 For browser authentication, declare `requires auth.redirect` and register
 a dedicated callback scheme in `host.ios.urlSchemes` or
 `host.macos.urlSchemes`. Use

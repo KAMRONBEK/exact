@@ -47,10 +47,14 @@ impl Layout {
         // If the line already fits the measured item, its content must
         // keep the percentage basis that produced that measurement.
         let measured_auto = parent.flex_wrap != FlexWrap::Nowrap || self.c.inner[b].is_none();
-        let unchanged_fit = (ratio_content_floor || item.cross.is_some())
-            && item.axis == 0
-            && measured_auto
-            && item.stretched(&self.c, line_cross) == item.natural;
+        let unchanged = item.axis == 0 && item.stretched(&self.c, line_cross) == item.natural;
+        let unchanged_fit =
+            unchanged && measured_auto && (ratio_content_floor || item.cross.is_some());
+        let adjusted = b == 1 && self.c.content_limits.any();
+        let line_cross = match self.c.inner[1] {
+            Some(given) if unchanged && !measured_auto && adjusted => given,
+            _ => line_cross,
+        };
         let stretch = (item.stretch && !unchanged_fit)
             .then_some((line_cross, measured_auto || self.c.stretches_definitely(b)));
         self.phase = Phase::PlaceAnswer;
@@ -65,6 +69,11 @@ impl Layout {
         );
         if let QuestionKind::Layout(space) = &mut question.kind {
             space.stretch_fit[1 - item.axis] = fit;
+            space.ignore_own_size[1] |= b == 0
+                && item.axis == 1
+                && parent.flex_wrap != FlexWrap::Nowrap
+                && crate::intrinsic::wraps_as_column(style)
+                && item.stretched(&self.c, line_cross) != item.natural;
             if item.quirks_bound {
                 // A preferred percentage keeps its original basis.
                 space.percent_basis[1] = Some(line_cross);
@@ -343,10 +352,7 @@ impl Layout {
                         };
                         let width = if let Some(inline) = self.c.inner[0] {
                             let width = inline + metrics.edges[0];
-                            if parent.aspect_ratio.is_some()
-                                && metrics.size[0].is_none()
-                                && parent.ratio_can_grow_to_content(0)
-                            {
+                            if self.c.ratio_axis == Some(0) && parent.ratio_can_grow_to_content(0) {
                                 width.max(sizes.min_content)
                             } else {
                                 width
@@ -383,12 +389,9 @@ impl Layout {
                             Available::Definite(width + self.c.metrics.edges[0]);
                     }
                     if self.c.definite[0] {
-                        self.c.gap[0] = match resolve_length(
-                            parent.gap[0],
-                            self.c.inner[0],
-                            ctx.tree.calc_table(),
-                        ) {
-                            Ok(gap) => gap.unwrap_or(ZERO).max(ZERO),
+                        let calc = ctx.tree.calc_table();
+                        self.c.gap[0] = match used_gap(parent.gap[0], self.c.inner[0], calc) {
+                            Ok(gap) => gap,
                             Err(error) => return Some(error.into()),
                         };
                     }
@@ -573,47 +576,22 @@ impl Layout {
             }
             *steps += 1;
             let resume = self.resume.as_mut().unwrap();
-            if !self.independent {
+            let placed = match self.independent {
+                true => resume.place(ctx, &self.c, &self.placed),
+                false => None,
+            };
+            if placed == Some(false) {
+                continue;
+            }
+            let finished = placed.and_then(|_| self.resume.take()?.finish(ctx, &self.c));
+            let Some((joined, height, baselines)) = finished else {
                 #[cfg(debug_assertions)]
                 {
                     budget.layout_work.scroll_rectangles +=
                         self.scroll_visits().saturating_sub(*before_scroll);
                     *before_scroll = 0;
                 }
-                return match self.restart(ctx, parent) {
-                    Ok(()) => None,
-                    Err(e) => Some(e.into()),
-                };
-            }
-            match resume.place(ctx, &self.c, &self.placed) {
-                None => {
-                    #[cfg(debug_assertions)]
-                    {
-                        budget.layout_work.scroll_rectangles +=
-                            self.scroll_visits().saturating_sub(*before_scroll);
-                        *before_scroll = 0;
-                    }
-                    return match self.restart(ctx, parent) {
-                        Ok(()) => None,
-                        Err(e) => Some(e.into()),
-                    };
-                }
-                Some(false) => continue,
-                Some(true) => (),
-            }
-            let Some((joined, height, baselines)) =
-                self.resume.take().unwrap().finish(ctx, &self.c)
-            else {
-                #[cfg(debug_assertions)]
-                {
-                    budget.layout_work.scroll_rectangles +=
-                        self.scroll_visits().saturating_sub(*before_scroll);
-                    *before_scroll = 0;
-                }
-                return match self.restart(ctx, parent) {
-                    Ok(()) => None,
-                    Err(e) => Some(e.into()),
-                };
+                return self.restart(ctx, parent).err().map(FrameStep::from);
             };
             self.main = height;
             self.cross = self.c.inner[0].unwrap();

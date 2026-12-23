@@ -190,7 +190,7 @@ impl Selectors {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct RawDeclaration {
     expanded: Vec<(String, String)>,
     important: bool,
@@ -304,6 +304,7 @@ fn declarations(input: &mut Parser<'_>) -> Result<Vec<RawDeclaration>, String> {
         .collect()
 }
 
+#[derive(Clone)]
 pub struct Rule(Selectors, Result<Vec<RawDeclaration>, String>);
 
 impl Rule {
@@ -317,6 +318,17 @@ impl Rule {
             && self.0.parts.iter().all(|(subject, selector, _)| {
                 *subject == Subject::Element && selector.to_css_string().starts_with('.')
             })
+    }
+
+    // A class change on one template must leave every other template alone.
+    pub fn template_classes(&self) -> bool {
+        use scraper::selector::ToCss;
+        static LOCAL: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(&format!(r"^\.{IDENT}(?: \.{IDENT})?$")).unwrap());
+        self.0.parts.iter().all(|(subject, selector, _)| {
+            matches!(subject, Subject::Element | Subject::Before)
+                && LOCAL.is_match(&selector.to_css_string())
+        })
     }
 
     pub fn styles_first_line(&self) -> bool {

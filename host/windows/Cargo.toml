@@ -7,7 +7,6 @@ description = "Win32 carrier trial over the shared CPU painter"
 publish = false
 
 [lib]
-test = false
 bench = false
 
 [[bin]]
@@ -156,7 +155,12 @@ shortcut-menu = ["display/shortcut-menu"]
 chat = ["button-access", "file-picker", "fields", "script-file", "list-seek", "text-export", "embedded-pictures"]
 embedded-pictures = ["picture-preview", "dep:base64"]
 picture-preview = ["dep:exact-linux-api", "dep:getrandom", "dep:image", "display/smooth-pictures"]
-local-photos = ["picture-preview", "exact-linux-api/local-photos"]
+local-photos = [
+    "picture-preview",
+    "exact-linux-api/local-photos",
+    "windows/Win32_Graphics_Imaging",
+    "windows/Win32_System_Com",
+]
 script-file = [
     "system-theme",
     "copy-text",

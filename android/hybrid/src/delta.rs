@@ -10,7 +10,10 @@ use exact_scene::{ButtonFace, Effect, FieldHints, Gesture, ScrollPosition, SnapA
 use exact_scene::{ImageSource, ImageStyle};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-#[cfg(exact_dynamic_colours)]
+#[cfg(any(
+    exact_dynamic_colours,
+    all(exact_native, any(exact_material_backdrop, not(target_os = "android")))
+))]
 use crate::dynamic_colours;
 #[cfg(exact_native)]
 use crate::{fields::uses_insets, material};
@@ -118,7 +121,10 @@ impl Session {
         self.prev_quiet.clear();
         #[cfg(all(exact_native, exact_scene_admission))]
         self.sent_scopes.clear();
-        #[cfg(exact_dynamic_colours)]
+        #[cfg(any(
+            exact_dynamic_colours,
+            all(exact_native, any(exact_material_backdrop, not(target_os = "android")))
+        ))]
         self.dynamic_colours.clear_accent_text();
         self.rebuild_sent_inert();
         let snapshot = &self.snapshot;
@@ -134,8 +140,11 @@ impl Session {
             }
             #[cfg(all(exact_native, exact_scene_admission))]
             material::record_whole_scope(snapshot, id, &mut self.sent_scopes);
-            #[cfg(exact_dynamic_colours)]
-            dynamic_colours::record_whole_accent_text(snapshot, id, &mut self.dynamic_colours);
+            #[cfg(any(
+                exact_dynamic_colours,
+                all(exact_native, any(exact_material_backdrop, not(target_os = "android")))
+            ))]
+            dynamic_colours::update_surface_chain(snapshot, id, &mut self.dynamic_colours);
         }
         node_ids
     }
@@ -423,20 +432,23 @@ impl Session {
                 add_mask(row.node, MASK_PAINT | MASK_META_STR);
             }
             #[cfg(all(exact_native, exact_scene_admission))]
-            let need_scope_reparent =
+            let track_scopes =
                 had_sent_scopes || !self.sent_scopes.is_empty() || !rev.scopes.is_empty();
-            #[cfg(any(exact_dynamic_colours, all(exact_native, exact_scene_admission)))]
-            let reparented_roots = {
+            #[cfg(not(all(exact_native, exact_scene_admission)))]
+            let track_scopes = false;
+            #[cfg(any(
+                exact_dynamic_colours,
+                all(exact_native, any(exact_material_backdrop, not(target_os = "android")))
+            ))]
+            let has_surface = !self.dynamic_colours.accent_text_nodes.is_empty();
+            #[cfg(not(any(
+                exact_dynamic_colours,
+                all(exact_native, any(exact_material_backdrop, not(target_os = "android")))
+            )))]
+            let has_surface = false;
+            let _reparented_roots = {
                 let mut moved: Vec<u32> = Vec::new();
-                #[cfg(exact_dynamic_colours)]
-                let has_accent_text = !self.dynamic_colours.accent_text_nodes.is_empty();
-                #[cfg(not(exact_dynamic_colours))]
-                let has_accent_text = false;
-                #[cfg(all(exact_native, exact_scene_admission))]
-                let track_scopes = need_scope_reparent;
-                #[cfg(not(all(exact_native, exact_scene_admission)))]
-                let track_scopes = false;
-                if !self.sent_nodes.is_empty() && (track_scopes || has_accent_text) {
+                if !self.sent_nodes.is_empty() && (track_scopes || has_surface) {
                     // Treat the root list as the children of a virtual parent.
                     let mut collect_moved = |prev: &[u32], next: &[u32]| {
                         if prev == next {
@@ -469,14 +481,12 @@ impl Session {
                 }
                 moved
             };
-            #[cfg(all(exact_dynamic_colours, exact_native, exact_scene_admission))]
-            let mut scope_changed: Vec<u32> = Vec::new();
-            #[cfg(all(exact_dynamic_colours, not(all(exact_native, exact_scene_admission))))]
-            let scope_changed: [u32; 0] = [];
+            #[cfg(not(all(exact_native, exact_scene_admission)))]
+            let _scope_changed: [u32; 0] = [];
             #[cfg(all(exact_native, exact_scene_admission))]
-            {
-                let scope_reparent = if need_scope_reparent {
-                    reparented_roots.as_slice()
+            let _scope_changed = {
+                let scope_reparent = if track_scopes {
+                    _reparented_roots.as_slice()
                 } else {
                     &[]
                 };
@@ -486,32 +496,30 @@ impl Session {
                     scope_reparent,
                     &mut self.sent_scopes,
                 );
-                #[cfg(exact_dynamic_colours)]
-                let track_scope = !self.dynamic_colours.accent_text_nodes.is_empty();
-                for id in inv.scheme {
+                for &id in &inv.scheme {
                     add_mask(id, MASK_PAINT | MASK_TEXT_STYLE | MASK_META_STR);
-                    #[cfg(exact_dynamic_colours)]
-                    if track_scope {
-                        scope_changed.push(id);
-                    }
                 }
                 #[cfg(exact_dynamic_colours)]
-                for id in inv.accent {
+                for &id in &inv.accent {
                     add_mask(id, MASK_PAINT | MASK_TEXT_STYLE);
-                    if track_scope {
-                        scope_changed.push(id);
-                    }
                 }
-            }
-            #[cfg(exact_dynamic_colours)]
-            for id in dynamic_colours::collect_role_invalidations(
+                let scheme = inv.scheme;
+                #[cfg(exact_dynamic_colours)]
+                let scheme = scheme.into_iter().chain(inv.accent);
+                scheme
+            };
+            #[cfg(any(
+                exact_dynamic_colours,
+                all(exact_native, any(exact_material_backdrop, not(target_os = "android")))
+            ))]
+            for (id, mask) in dynamic_colours::collect_role_invalidations(
                 snapshot,
                 rev,
-                &scope_changed,
-                &reparented_roots,
+                _scope_changed,
+                &_reparented_roots,
                 &mut self.dynamic_colours,
             ) {
-                add_mask(id, MASK_PAINT | MASK_TEXT_STYLE);
+                add_mask(id, mask);
             }
             #[cfg(exact_canvas_images)]
             for row in &rev.images {
@@ -738,7 +746,9 @@ impl Session {
         push_ids(&mut buf, renewed);
 
         push_u32(&mut buf, node_entries.len() as u32);
-        let mut valued_entries: Vec<(u32, u32)> = Vec::new();
+        #[cfg(all(exact_native, any(exact_material_backdrop, not(target_os = "android"))))]
+        let mut backdrops = Vec::new();
+        let mut valued_entries = Vec::new();
         for &(id, mask) in node_entries {
             let Some(item) = self.snapshot.item(id) else {
                 continue;
@@ -822,7 +832,7 @@ impl Session {
                     }
                 }
                 if valued {
-                    valued_entries.push((id, ax_value.min(AX_VALUE_MAX)));
+                    valued_entries.push([id, ax_value.min(AX_VALUE_MAX)]);
                 }
             }
 
@@ -864,7 +874,7 @@ impl Session {
                     borders = channels.borders;
                 }
                 #[cfg(exact_native)]
-                material::apply_paint_fallbacks(
+                let _blur = material::apply_paint_fallbacks(
                     &self.snapshot,
                     id,
                     n,
@@ -895,6 +905,11 @@ impl Session {
                         &mut widths[2],
                         &mut borders[2],
                     );
+                }
+                #[cfg(all(exact_native, any(exact_material_backdrop, not(target_os = "android"))))]
+                if _blur > 0.0 && (1..255).contains(&(bg & 0xff)) {
+                    let solid = self.glass_surface(id, dark, host_dark);
+                    backdrops.push([id, _blur.to_bits(), solid]);
                 }
                 push_u32(&mut buf, rgba_to_argb(bg));
                 push_floats(&mut buf, widths);
@@ -1158,14 +1173,9 @@ impl Session {
             }
             crate::entries_delta::encode_entries_tail(&mut buf, &entry_rows);
         }
-        if !valued_entries.is_empty() {
-            push_u32(&mut buf, AX_VALUE_TAIL_MAGIC);
-            push_u32(&mut buf, valued_entries.len() as u32);
-            for (id, val) in valued_entries {
-                push_u32(&mut buf, id);
-                push_u32(&mut buf, val);
-            }
-        }
+        push_records(&mut buf, AX_VALUE_TAIL_MAGIC, &valued_entries);
+        #[cfg(all(exact_native, any(exact_material_backdrop, not(target_os = "android"))))]
+        push_records(&mut buf, u32::from_le_bytes(*b"BLUR"), &backdrops);
         #[cfg(all(feature = "tier2-text", exact_tier2_text))]
         crate::tier2_text::encode_glyph_lines_tail(
             &mut buf,
@@ -1308,6 +1318,16 @@ fn push_u16(buf: &mut Vec<u8>, v: u16) {
 #[inline]
 fn push_u32(buf: &mut Vec<u8>, v: u32) {
     buf.extend_from_slice(&v.to_le_bytes());
+}
+
+fn push_records<const N: usize>(buf: &mut Vec<u8>, magic: u32, entries: &[[u32; N]]) {
+    if !entries.is_empty() {
+        push_u32(buf, magic);
+        push_u32(buf, entries.len() as u32);
+        for &value in entries.iter().flatten() {
+            push_u32(buf, value);
+        }
+    }
 }
 
 fn push_ids(buf: &mut Vec<u8>, ids: &[u32]) {

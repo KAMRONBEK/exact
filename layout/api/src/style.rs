@@ -53,6 +53,16 @@ keywords! {
     TextOrientation { Mixed, Sideways };
     UnicodeBidi { Normal, Embed, Isolate, BidiOverride, IsolateOverride, Plaintext }
 }
+impl FlexDirection {
+    #[inline]
+    pub fn is_column(self) -> bool {
+        matches!(self, Self::Column | Self::ColumnReverse)
+    }
+    #[inline]
+    pub fn is_reverse(self) -> bool {
+        matches!(self, Self::RowReverse | Self::ColumnReverse)
+    }
+}
 impl Display {
     /// Route a child after its parent has checked eligibility for the layout path.
     #[inline]
@@ -416,7 +426,7 @@ pub struct FlexOutset {
     pub fixed: LayoutUnit,
 }
 
-/// Intrinsic inner sizes of a size-contained block in logical axes.
+/// Intrinsic inner sizes of a size-contained box in logical axes.
 /// An absent override sizes the axis as if empty, which can still
 /// leave room for the block's own columns (CSS Sizing 4 §5.2).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -433,6 +443,24 @@ pub struct BlockStyle {
     pub size_containment: Option<SizeContainment>,
 }
 
+/// What a box is to the parent that lays it out by rules of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoxPart {
+    /// The first in-flow block of a fieldset, placed over its block-start
+    /// border. The caller supplies a blockified legend with zero block margins.
+    RenderedLegend,
+    TableCaption,
+    TableRow,
+    TableHead,
+    TableBody,
+    TableFoot,
+    /// A cell of a table. It fills its slot, and its inline sizes count only towards the
+    /// widths of the columns (CSS Tables 3 §3.8).
+    TableCell,
+    /// A table in a flex container, a grid or a cell. Its content sizes leave out the
+    /// percentages of its columns.
+    NestedTable,
+}
 #[derive(Clone, Debug, PartialEq)]
 pub struct BoxStyle {
     pub display: Display,
@@ -446,9 +474,7 @@ pub struct BoxStyle {
     /// inline content, placed in a line (CSS 2.2 §10.3.7). False for every
     /// other box.
     pub hypothetical_inline: bool,
-    /// The first in-flow block of a fieldset, placed over its block-start
-    /// border. The caller supplies a blockified legend with zero block margins.
-    pub rendered_legend: bool,
+    pub part: Option<BoxPart>,
     pub size: [LengthValue; 2],
     pub min_size: [LengthValue; 2],
     pub max_size: [LengthValue; 2],
@@ -504,7 +530,7 @@ impl Default for BoxStyle {
             leaf_sizing: Default::default(),
             position: Position::default(),
             hypothetical_inline: false,
-            rendered_legend: false,
+            part: None,
             size: [LengthValue::Auto; 2],
             min_size: [LengthValue::Auto; 2],
             max_size: [LengthValue::Auto; 2],
@@ -653,10 +679,7 @@ impl BoxStyle {
         read_maybe_dep(
             &mut deps,
             calc,
-            usize::from(matches!(
-                self.flex_direction,
-                FlexDirection::Column | FlexDirection::ColumnReverse
-            )),
+            usize::from(self.flex_direction.is_column()),
             self.flex_basis,
         );
         if let GridFlowTolerance::Length(l) = self.grid_container.flow_tolerance {
@@ -862,7 +885,8 @@ pub trait LayoutTree {
     fn style_epoch(&self, node: NodeKey) -> Epoch {
         self.epoch(node)
     }
-    /// Generation bumped on any style, structure, text, or leaf-contract change.
+    /// Generation bumped on any style, structure, text, or leaf-contract change, but for one
+    /// of a size from some pixels to others: an answer cached for it must not read how many.
     /// Returns `None` when the tree does not track a subtree-validity generation.
     fn natural_gen(&self) -> Option<u64> {
         None

@@ -244,18 +244,21 @@ fn route_detent_refusal_gives_a_working_android_repair() {
 #[test]
 fn route_detents_warn_only_on_android_and_keep_the_build_admitted() {
     let source = ROUTED.replace("modal", r#"modal detents="medium large""#);
-    let checked = run_app("exact check android", &source);
-    assert_eq!(checked.exit_code, 0, "{:?}", checked.findings);
-    assert_eq!(checked.result["errors"], 0);
-    let [warning] = checked.findings.as_slice() else {
-        panic!("expected one warning, got {:?}", checked.findings);
-    };
-    assert_eq!(warning.severity, exact_diag::Severity::Warning);
-    assert!(warning
-        .message
-        .contains("Android does not yet apply the sheet heights"));
-    let range = warning.range.as_ref().unwrap();
-    assert_eq!(&source[range.start..range.end], "detents");
+    let shared = source.replace("modal", r#"modal android.detents="50%,large""#);
+    for (source, field) in [(&source, "detents"), (&shared, "android.detents")] {
+        let checked = run_app("exact check android", source);
+        assert_eq!(checked.exit_code, 0, "{:?}", checked.findings);
+        assert_eq!(checked.result["errors"], 0);
+        let [warning] = checked.findings.as_slice() else {
+            panic!("expected one warning, got {:?}", checked.findings);
+        };
+        assert_eq!(warning.severity, exact_diag::Severity::Warning);
+        assert!(warning
+            .message
+            .contains("Android does not yet apply the sheet heights"));
+        let range = warning.range.as_ref().unwrap();
+        assert_eq!(&source[range.start..range.end], field);
+    }
 
     let build = run_app(
         "exact build android --profile app-drop --plan --strict",

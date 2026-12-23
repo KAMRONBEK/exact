@@ -325,10 +325,7 @@ pub(crate) fn is_allowed_url(url: &str, allow_cleartext_http: bool) -> bool {
         }
         h
     };
-    if is_https {
-        return true;
-    }
-    if allow_cleartext_http {
+    if is_https || allow_cleartext_http {
         return true;
     }
     let trimmed = host.trim_end_matches('.');
@@ -387,9 +384,8 @@ fn read_str(bytes: &[u8], pos: &mut usize) -> Result<String, String> {
 
 /// First 8 bytes of FIPS 180-4 SHA-256 (`#![no_std]` pure Rust, zero extra crate deps).
 pub fn sha256_prefix_8(data: &[u8]) -> [u8; 8] {
-    let digest = sha256_bytes(data);
     let mut out = [0u8; 8];
-    out.copy_from_slice(&digest[..8]);
+    out.copy_from_slice(&sha256_bytes(data)[..8]);
     out
 }
 
@@ -413,13 +409,8 @@ pub fn sha256_bytes(data: &[u8]) -> [u8; 32] {
     ];
     let compress = |h: &mut [u32; 8], block: &[u8; 64]| {
         let mut w = [0u32; 64];
-        for i in 0..16 {
-            w[i] = u32::from_be_bytes([
-                block[i * 4],
-                block[i * 4 + 1],
-                block[i * 4 + 2],
-                block[i * 4 + 3],
-            ]);
+        for (i, word) in block.chunks_exact(4).enumerate() {
+            w[i] = u32::from_be_bytes(word.try_into().unwrap());
         }
         for i in 16..64 {
             let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
@@ -450,14 +441,9 @@ pub fn sha256_bytes(data: &[u8]) -> [u8; 32] {
             b = a;
             a = t1.wrapping_add(t2);
         }
-        h[0] = h[0].wrapping_add(a);
-        h[1] = h[1].wrapping_add(b);
-        h[2] = h[2].wrapping_add(c);
-        h[3] = h[3].wrapping_add(d);
-        h[4] = h[4].wrapping_add(e);
-        h[5] = h[5].wrapping_add(f);
-        h[6] = h[6].wrapping_add(g);
-        h[7] = h[7].wrapping_add(hh);
+        for (dst, add) in h.iter_mut().zip([a, b, c, d, e, f, g, hh]) {
+            *dst = dst.wrapping_add(add);
+        }
     };
 
     let mut chunks = data.chunks_exact(64);

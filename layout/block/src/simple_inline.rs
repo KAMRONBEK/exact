@@ -63,7 +63,7 @@ fn simple_child_ok(
             if !info.children.is_empty() {
                 return depth < MAX_BLOCK_INLINE_DEPTH
                     && !info.has_leaf
-                    && plain_align(cs.grid_container.justify_items)
+                    && unaligned(cs.grid_container.justify_items)
                     && !content_alignment::Alignment::new(cs).is_active();
             }
             return !info.has_leaf
@@ -151,7 +151,7 @@ fn try_answer_cold_block_inner(
         || !zero_gutter_overflow(s)
         // A patched port can resume its own rows even when the parent kept an older placement.
         || (s.is_scroll_container() && cold.has_patched(node))
-        || !plain_align(s.grid_container.justify_items)
+        || !unaligned(s.grid_container.justify_items)
         || content_alignment::Alignment::new(s).is_active()
         || info.has_text
         || info.has_leaf
@@ -353,7 +353,7 @@ fn try_answer_cold_block_inner(
             child_space.stretch_fit[1] = metrics.flow_block_fit(inner_h, m.top, m.bottom);
         }
         let slot = prev.map(|pf| (pf, child_idx));
-        let reused = cold.reuse_child(ctx.arena, slot, (ch, &cinfo), &child_space);
+        let reused = cold.reuse_child(ctx, slot, (ch, &cinfo), &child_space);
         let (child_id, child_run, child) = if let Some((id, _)) = reused {
             (id, 0, ctx.arena.read_child(id, cs)?)
         } else {
@@ -456,6 +456,13 @@ fn try_answer_cold_block_inner(
         }
         if child.self_collapsing {
             pending = margin(join(strut, child.end_margin_strut), m.bottom);
+            if let Some(sc) = &mut scroll_content {
+                sc.include_block_flow_end(
+                    cursor
+                        .add_unit(sum(pending))
+                        .add_unit(metrics.padding.bottom),
+                );
+            }
             if child_adjoins {
                 leading = pending;
                 resolved_leading = sum(leading);
@@ -474,12 +481,6 @@ fn try_answer_cold_block_inner(
     let mut end_cursor = cursor;
     if (separate || metrics.measures_end_margin()) && !adjoins {
         end_cursor = end_cursor.add_unit(sum(pending));
-        if let Some(sc) = scroll_content
-            .as_mut()
-            .filter(|_| pending != MarginStrut::default())
-        {
-            sc.include_block_flow_end(end_cursor.add_unit(metrics.padding.bottom));
-        }
     }
     let height = metrics.used(1, end_cursor.sub_unit(metrics.start.y).saturate_to_unit());
     let size = LayoutSize {

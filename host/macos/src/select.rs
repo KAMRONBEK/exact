@@ -256,6 +256,7 @@ selection_flags! {
         recipient_fields: true from node_has(plan, NodeType::TextInput, PropId::Multiple),
         markdown_editor: true [hint, standard_library] from selection::markdown_editor(plan),
         textarea: true from selection::textarea(plan),
+        editor_padding: true [hint] derived(base.textarea && selection::inset_readers::inset_readers(plan).scroll_credit),
         growing_textarea: true [hint] from selection::growing_textarea(plan),
         form_controls: true [shown] from plan_uses_form_controls(plan),
         tab_strips: true from plan_uses_segments(plan, "tablist", "tab", AccessibilitySelected),

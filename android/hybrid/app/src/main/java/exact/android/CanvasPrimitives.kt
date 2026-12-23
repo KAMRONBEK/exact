@@ -55,7 +55,7 @@ internal class CanvasPrimitives(
     val measurer: TextMeasurer,
     private val vectors: ExactVectorRenderer,
     val themeState: ExactThemeState,
-) {
+) : BackdropCanvas() {
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val rectFillPaint = Paint().apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -211,9 +211,14 @@ internal class CanvasPrimitives(
 
     fun drawBackground(canvas: Canvas, scene: SceneState, node: SceneNode, wPx: Float, hPx: Float, hasRadius: Boolean) {
         if (!EXACT_GRADIENTS_ENABLED || (node.bgColor != 0 && !scene.gradients.isOpaque(node.id))) {
-            val paint = if (hasRadius) fillPaint else rectFillPaint
-            paint.color = node.bgColor
-            drawFill(canvas, paint, node, wPx, hPx, hasRadius)
+            val blurred = MATERIAL_BACKDROPS && node.backdrop != null && drawBackdrop(
+                canvas, node, density, wPx, hPx, if (hasRadius) roundPath(node, wPx, hPx) else null,
+            )
+            if (!blurred) {
+                val paint = if (hasRadius) fillPaint else rectFillPaint
+                paint.color = if (MATERIAL_BACKDROPS) node.paintedBackground else node.bgColor
+                drawFill(canvas, paint, node, wPx, hPx, hasRadius)
+            }
         }
         if (EXACT_GRADIENTS_ENABLED) {
             val gradient = scene.gradients.paintFor(node.id, wPx, hPx) ?: return
@@ -245,7 +250,8 @@ internal class CanvasPrimitives(
         hPx: Float,
     ): Boolean {
         if (node.kind != KIND_BOX || node.children.isNotEmpty() || node.opacity < 0.999f ||
-            hasBorder(node) || (EXACT_GRADIENTS_ENABLED && scene.gradients.hasGradient(node.id))
+            hasBorder(node) || (MATERIAL_BACKDROPS && node.backdrop != null) ||
+            (EXACT_GRADIENTS_ENABLED && scene.gradients.hasGradient(node.id))
         ) {
             return false
         }

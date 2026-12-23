@@ -1214,7 +1214,8 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         callee.turn = core::mem::take(&mut self.turn);
         callee.call_depth = self.call_depth + 1;
         let (action, args) = resolve_action_prop(plan, &mut callee, prop, args).map_err(trap)?;
-        callee.evaluate(plan, action, &args).map_err(trap)?;
+        let call = actions::Call::new(plan, action, &args).map_err(trap)?;
+        callee.evaluate(plan, call).map_err(trap)?;
         self.turn = callee.turn;
         Ok(())
     }

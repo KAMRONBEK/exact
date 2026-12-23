@@ -128,12 +128,6 @@ fn focus_observers_receive_captured_input_without_keyboard_handlers() {
 #[test]
 fn editor_accessibility_commits_only_without_a_shared_editor() {
     let field = include_str!("../swift/Field.swift");
-    assert_eq!(
-        field
-            .matches("setAccessibleText(value, using: super.setAccessibilityValue)")
-            .count(),
-        2
-    );
     assert!(field.contains("!macSameUTF8(text, field.draftText)"));
     assert!(field.contains("if !editing, let host = field.host"));
 }

@@ -35,7 +35,7 @@ impl LayoutJob {
             return Ok(0);
         };
         if obs.parent().is_none()
-            || obs.ineligible
+            || obs.missed != crate::incremental::Missed::Nothing
             || !self.asked_by_accepted_layout(node, obs, false)
         {
             return Ok(0);
@@ -61,6 +61,7 @@ impl LayoutJob {
                     other,
                     solver,
                     question,
+                    None,
                     &slices,
                     &mut counts
                 ));

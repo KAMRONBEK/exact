@@ -103,6 +103,14 @@ Bound feedback. A box that moves itself out of the band it reads must
 never expose the oscillating intermediate frames. A later independent
 change can start evaluation again.
 
+When development tools report `layout.unstable-insets`, identify the
+readers whose computed layout still changed on the last pass. Report
+only the local edges they read that changed. Give both measurements
+in points. Use the test identifier of the same mounted generation
+after rollback, or the slot and generation if the reader has no name
+or never committed. Clear the evidence when the next turn begins.
+Keep this diagnostic out of mobile release builds.
+
 ### D7 — Presentations and keyboards
 
 Document dialogs and banners keep their logical parent for actions
@@ -191,6 +199,9 @@ leave the map under it. Use `env(safe-area-inset-top)` for a photo
 whose height should follow the window while the title collapses.
 Use the mounted native chain for raw ancestor measurements. A missing
 target takes the fallback. A measured zero wins over the fallback.
+To share a reading with a sheet, read it at the source and pass the
+value as a prop. Keep that source live while the sheet is open. A
+local read inside the sheet still uses the sheet’s own geometry.
 
 ### D10 — Layout regions
 
@@ -276,6 +287,13 @@ padding floor. Require zero text measurements and zero solver work at
 82 and 47, where the used padding stays fixed. Narrowing the available
 width must still allow text to wrap.
 
+A page chooses which bars its view can extend under. On iOS, set
+`edgesForExtendedLayout` and `extendedLayoutIncludesOpaqueBars` on the
+page controller. When either changes, ask the navigation controller
+for layout. Read the resulting bounds and safe area together. A bar
+outside those bounds contributes no inset. Keep the same content
+scroll view and let UIKit adjust it.
+
 For a vertical bar the page supplies a preference. The navigation
 item specifies which controls to compress. Custom containers defer
 to the selected child. Read the resolved edge from the local trait
@@ -292,6 +310,22 @@ and a spacer cannot dispatch. The navigation controller shows the
 destination’s toolbar and restores the source’s on cancellation.
 The scroller uses its automatic inset once.
 
+For an authored overlay, reserve the band once with local safe-area
+padding. Extend the list’s wrapper back into the band. Keep the list’s
+own clearance active so its document, indicator and visible accessibility
+frame all clear the overlay. Size the overlay from the same local inset.
+A second bar in flow takes its own height and margin once.
+
+In a standalone iOS app, use `hatch="scroll-edge-bar"` on the overlay
+box and set `data-edge` to `top`, `bottom`, `left` or `right`. Declare
+the hatch for iOS and the data key `edge` in the manifest. The hatch
+keeps a transparent container mounted. On iOS 26 and later, attach one
+`UIScrollEdgeElementContainerInteraction` to that container. Use the
+route’s nominated content scroll view in the same page. Reuse the
+interaction through resizing. Remove it for `none` or a missing target.
+The interaction controls the system effect. The reservation determines
+clearance even when the interaction is absent.
+
 ### D13 — Reach and extension
 
 A background can extend into a band without moving its label or changing
@@ -299,6 +333,13 @@ its hit target. A scroller can extend its native frame to an adjoining
 edge while keeping its first item clear. A composer or another pane
 between the scroller and the edge breaks that adjacency. Check drawing,
 hit testing and the visible accessibility frame separately.
+
+For a button at the foot of a page, give the background its own
+noninteractive box. Let that box ignore the container’s bottom inset
+where the button meets the guide. A gap breaks the connection. Keep
+the caption above the paint and the button inside the guide. Read
+geometry from the button. In Duo Lab, Reach checks the pixels on
+both sides of the edge, native hits and the frames exposed to XCTest.
 
 For a photo at a safe edge, extend only its paint (LLP 1263.001 D2).
 Keep its frame and the sharp bitmap inside the guide. In Duo Lab,
@@ -411,10 +452,11 @@ animation, focus or pixels.
 | C33, C33a, C40 | Adjacent and contained scrollers keep content, tracks and effects independent. | Duo Lab Carousel and Composer, D13–D14 and LLP 1245.000 S3–S4. Only the list reaches under the side strip. Its text and accessibility frame stay clear. |
 | C34 | Each view reports its own margins, corners, readable region and guide. | Duo Lab Margins and `view_margins` compare readings and text edges with UIKit within half a point before and after exchanging directional margins and restoring them. |
 | C35, C36 | Logic and reservations follow the reader’s own column. | LLP 1263.000 D5. Change only the column minimum, then withdraw it. |
-| C37, C38, C39 | Edge bars, controller extension and surface reach have distinct effects. | D11–D13. Check adjoining and separated surfaces with opaque and transparent bars. |
-| C41 | Controller numbers stop at the top of the containment chain. Named relationships can cross a presentation. | Duo Lab Ancestors and `check_ancestors` compare the mounted views and layout lengths with UIKit within half a point. Change the sheet container’s extra insets, restore them and dismiss. |
+| C37, C39 | Edge bars and surface reach have distinct effects. | D11–D13. Duo Lab Bars switches from a transparent filter to an opaque one and back. Reach checks adjoining and separated surfaces under system chrome. |
+| C38 | Extending the controller under translucent bars preserves the first line’s window position. | D12. `duo_extended_edges_keep_the_first_line_at_the_guide` changes the edges and opaque-bar flag on the same controller and checks the frame, guide, scroll view and line. |
+| C41 | Controller numbers stop at the top of the containment chain. Named relationships can cross a presentation. | Duo Lab Ancestors and `check_ancestors` compare the mounted views and layout lengths with UIKit within half a point. Change the sheet container’s extra insets, restore them and dismiss. In Captures, change the presenting navigation controller’s inset while the sheet stays open. See LLP 1245.000 S3. |
 | C42, C43 | Embedded views and split columns follow native containment. | LLP 1263.000 D6 and LLP 1263.001. Collapse a column and check for stale ancestors. |
-| C44 | Feedback settles or refuses without an intermediate frame. | D6. Retry with an independent input. |
+| C44 | Feedback settles or refuses without an intermediate frame. | D6. Duo Lab Feedback exercises both stable positions. `inset_feedback_names_the_wrapping_reader_after_rollback` checks the unstable spacing, two refusals and a successful retry after an independent input. |
 | C45, C46 | Aspect fit and television overscan leave the document independent. | Measure the standalone guide and focused control on their respective hosts. |
 | C47 | Window chrome and screen exclusions can change independently. | `window_content_and_display_do_not_follow_view_clearance`, `window_content_and_screen_insets` and the D14 AppKit check. |
 | C48 | Mobile browser viewport, local overrides and segments follow the browser. | D17. Compare computed edges on the cover and inner screens with a dialog open. |

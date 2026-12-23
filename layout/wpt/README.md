@@ -71,7 +71,8 @@ refuse lost matches by name, and the ordinary replay names new matches.
 - **Documents.** Standards-mode HTML must parse without errors unless the
   reader can verify parser recovery by parsing a second copy.
   It can remove one redundant `<body>` start tag or one stray final `</div>`
-  (keeping trailing whitespace), make implied rows explicit
+  (keeping trailing whitespace), move a body start tag with an `onload`
+  handler before the paragraph that implied the body, make rows explicit
   before the first `td` in a table or row group, or move the three verified
   harness scripts from between `</head>` and `<body>` into the head.
   The second parse must be error-free and reproduce the same ordered node
@@ -135,53 +136,15 @@ refuse lost matches by name, and the ordinary replay names new matches.
   equal growth and automatic bases of 40 and 20 px take 70 and 50 px.
   [CSS Display §2.7](https://drafts.csswg.org/css-display/#transformations) ·
   [CSS Flexbox §4](https://www.w3.org/TR/css-flexbox-1/#flex-items)
-- **Replaced elements.** [The dimension reader](tests/replaced.rs) supplies
-  natural sizes and ratios for supported `img`, `canvas` and `svg` elements.
-  An `img` with an empty `src` and no `alt`, `width` or `height` attributes
-  can take both sizes from CSS. Require pixel lengths or percentages in
-  a horizontal block or flow root with pixel dimensions. Keep the image
-  in flow with static positioning, no ratio and no intrinsic limits.
-  A percentage in the image's preferred, minimum or maximum size needs
-  a basis on that axis. Refuse it when the parent has intrinsic limits
-  or participates as a flex item in main-axis sizing. The solver can ask
-  for the image's size before the parent establishes that basis.
-  The measurement fails if the solver asks for either natural dimension.
-
-  An inline `img` can also omit `src` when it has no alternate text,
-  dimension attributes or authored ratio. Keep the attribute absent in
-  the reading. Require static in-flow images whose sizes and any limits
-  resolve to pixels. Their horizontal block or flow root must have a
-  pixel width with no intrinsic width limits. Its height may be automatic.
-  On a 40 px line, a 50 px image and a 10 px image with a −20 px start
-  margin fit together. At −19 px the second image wraps.
-  [CSS 2 §10.3.2](https://www.w3.org/TR/CSS22/visudet.html#inline-replaced-width)
-
-  Check these lines in standards mode without scripted edits. Use
-  normal wrapping and spacing, uniform Ahem at a multiple of 5 px up to
-  10,000 px and whole-pixel line heights. Allow ASCII letters, digits
-  and collapsible spaces, tabs and line breaks. A text inline must
-  immediately follow an image and contain one run without leading or
-  trailing whitespace. Exclude generated boxes, decorated end edges
-  and a space before an image with a negative horizontal margin. Each
-  can change the first available break.
-
-  A `video` without a source, poster, controls, dimension attributes or
-  child elements uses a 300 × 150 px fallback. Only CSS can supply a ratio,
-  so a 72 px height limit alone leaves the width at 300 px.
-  [CSS Sizing 3 §5.1](https://www.w3.org/TR/css-sizing-3/#intrinsic-sizes)
-  Two positive absolute SVG dimensions supply the ratio ahead of `viewBox`.
-  A `viewBox` alone supplies a ratio with no natural dimensions. The layout
-  solver resolves the used size from the available space and CSS constraints.
-  Static SVG shapes with geometry and paint attributes remain in the
-  browser reading. The outer SVG is one measured leaf. Refuse nested SVGs,
-  style declarations, scripted edits and expectations on the shapes.
-  Allow only text inside `title` and `desc` because the HTML parser can
-  create HTML elements there.
-  [SVG 2 §8.12](https://www.w3.org/TR/SVG2/coords.html#IntrinsicSizing)
+- **Replaced elements.** The [dimension reader](replaced.md) resolves
+  natural sizes, ratios and dimension hints for images, canvases, video
+  and SVG. It also revalidates layout when a script loads a PNG.
 - **Attributes.** `id class style title data-*`, `dir=ltr|rtl`, and empty or English
   `lang` are admitted globally. `dir` supplies direction and bidi isolation.
-  `html` allows the HTML namespace declaration, `a` allows `href`, and `body` allows
-  `onload`. A `div` keeps `width` and `height` for selectors. Neither attribute
+  `html` allows the HTML namespace declaration and `a` allows `href`.
+  A body can handle `onload`. An image can handle it only for a
+  [verified source assignment](replaced.md#images-that-acquire-a-source).
+  A `div` keeps `width` and `height` for selectors. Neither attribute
   supplies a presentational hint on a `div`.
   `script` allows `src type`, `style` allows `media type`, `link` allows
   `rel href media type`, and `meta` allows UTF-8 and test metadata. Links may be a
@@ -253,61 +216,10 @@ refuse lost matches by name, and the ordinary replay names new matches.
   `auto` would use a preferred size. With `stretch`, fit the margin box
   to the container's inner main size.
 - **Size containment.** A horizontal inline block directly under an
-  unstyled body can use `contain: size`. An empty `div`, `span` or
-  `button` may have a generated block. Keep the button's native font
-  and default border box. Its generated block can use root-relative
-  lengths. Lengths in `em` depend on the unmeasured native font and
-  can change overflow even when the button's size stays fixed.
-  Each axis of `contain-intrinsic-size` takes
-  `none` or a nonnegative pixel length. One value sets both axes.
-  Physical and logical longhands take part in the same cascade.
-  With a 37 px inner width, 5 px of padding and a 2 px border on each
-  side, the box measures 51 px even if its generated child is 83 px wide.
-  [CSS Containment 2 §3.1](https://drafts.csswg.org/css-contain-2/#containment-size)
-  · [CSS Sizing 4 §5.2](https://drafts.csswg.org/css-sizing-4/#intrinsic-size-override)
-
-  Empty `select` controls directly under an unstyled body keep their
-  native font and appearance. The converter uses a 16 by 17 px client
-  box for a menu with zero padding. The native arrow width can vary by
-  host. The scripted checks copy the reference menu's width in each
-  document, so both menus use the same native width. An empty
-  [list box](https://html.spec.whatwg.org/multipage/rendering.html#list-box)
-  has zero inner width and 16 px per row. A multiple select defaults
-  to four rows. Exclude a one-row multiple menu because its width
-  depends on a localized label.
-
-  With `contain: size`, each explicit inner size replaces the native
-  contribution on its own axis. A zero width removes the menu's 16 px
-  contribution but leaves the 17 px height. Use horizontal controls,
-  pixel padding and margins, and only border-box or client sizes.
-  Keep the controls and intervening spaces in both browser documents.
-
-  An inline flex container in the same position can have one text-only
-  item with `contain: strict`. Its label cannot contribute to the item's
-  size or align a sibling. Keep all labels in both browser documents.
-  Check only local border-box and client sizes. Unstyled sibling paragraphs
-  and spaces between boxes can move a line. Exclude scripted changes and
-  selectors that depend on later siblings. An existing harness log must
-  be an empty, unstyled `div` directly under the body.
-
-  A size-contained inline block with `auto`, `scroll` or `hidden`
-  overflow on both axes can also report its scrolling area. Require
-  pixel padding and a single generated block with positive pixel sizes,
-  no size limits, margins or padding, and normal content alignment.
-  A 37 by 65 px scrollport containing an 83 by 42 px block has an
-  83 by 65 px scrolling area. Adding 5 px of inline padding on each
-  side increases the client width to 47 px and the scroll width to 93 px.
-  [CSSOM View §6](https://drafts.csswg.org/cssom-view/#extension-to-the-element-interface)
-
-  An empty size-contained inline block can have columns. Require a
-  positive count, a column width of at least 1 px and a pixel or
-  `normal` gap. With a 16.5 px font, the pinned browser uses 17 px
-  for a normal gap and keeps an explicit 16.5 px gap.
-  The column solver measures three 32 px columns with
-  two 5 px gaps at 106 px for `max-content` and 0 px for `min-content`.
-  With `contain-intrinsic-width: 42px`, the entire column set contributes
-  42 px at both limits. An explicit zero sets both limits to zero.
-  [CSS Multi-column Layout 1 §3](https://drafts.csswg.org/css-multicol-1/#the-number-and-width-of-columns)
+  unstyled body can use `contain: size`. Its generated contents can still
+  overflow. With `content-visibility: hidden` the box skips those contents.
+  See [intrinsic sizing](containment.md) for blocks, controls, columns,
+  flex items and replaced elements.
 - **Empty controls.** A default text `input`, `textarea` or `button` can be
   measured alone in a fixed-size, top-aligned inline block directly inside
   an unstyled body. Both sizes and their limits must use pixels or `stretch`,

@@ -200,7 +200,7 @@ struct Parser<'src> {
     hidden: Vec<Hidden>,
     /// Whether a component was refused before any component parsed.
     first_refused: bool,
-    /// Deterministic sequential counter for `??` / `?.` synthetic binders (`__opt_0`, ...).
+    /// Deterministic sequential counter for synthetic option binders.
     opt_seq: u32,
     /// Optional parser-driven lossless CST event sink (`None` during normal compile).
     cst: Option<blocks::CstSink>,

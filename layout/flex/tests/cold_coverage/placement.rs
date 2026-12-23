@@ -1,56 +1,61 @@
-//! Reversed rows and positioned boxes placed by alignment, on the cold path.
+//! Reversed containers and positioned boxes placed by alignment, on the cold path.
 
 use super::*;
 
 #[test]
-fn a_reversed_row_takes_the_fast_path() {
-    // Three boxes from the right edge, wrapped or not, one with an automatic margin or
-    // not, and a positioned box at its static position. A scroll container's origin
-    // follows its direction, so a reversed one declines.
+fn a_reversed_container_takes_the_fast_path() {
+    // Three boxes from the far edge, wrapped or not, one with an automatic margin or
+    // not, and a positioned box at its static position. The container and that box scroll
+    // or not: a scroll container's origin follows its direction.
     use JustifyContent as J;
-    for justify in [J::FlexStart, J::Center, J::FlexEnd, J::SpaceBetween] {
-        for wrap in [FlexWrap::Nowrap, FlexWrap::Wrap] {
-            for auto_margin in [None, Some(1), Some(3)] {
-                for overflow in [Overflow::Visible, Overflow::Hidden] {
-                    let row = BoxStyle {
-                        flex_direction: FlexDirection::RowReverse,
-                        flex_wrap: wrap,
-                        justify_content: justify,
-                        align_items: AlignItems::FlexStart,
-                        position: Position::Relative,
-                        overflow: [overflow; 2],
-                        size: [LengthValue::Px(100.), LengthValue::Px(90.)],
-                        padding: [
-                            LengthValue::Px(1.),
-                            LengthValue::Px(2.),
-                            LengthValue::Px(3.),
-                            LengthValue::Px(4.),
-                        ],
-                        gap: [LengthValue::Px(5.); 2],
-                        ..container()
-                    };
-                    let build = || {
-                        let mut last = item(20.);
-                        last.margin = [LengthValue::Px(6.); 4];
-                        if let Some(side) = auto_margin {
-                            last.margin[side] = LengthValue::Auto;
-                        }
-                        let mut tall = item(30.);
-                        tall.size[1] = LengthValue::Px(25.);
-                        let (mut tree, root) = flat(row.clone(), &[item(10.), tall, last]);
-                        let placed = BoxStyle {
-                            display: Display::Flex,
-                            position: Position::Absolute,
-                            ..Default::default()
+    for direction in [FlexDirection::RowReverse, FlexDirection::ColumnReverse] {
+        for justify in [J::FlexStart, J::Center, J::FlexEnd, J::SpaceBetween] {
+            for wrap in [FlexWrap::Nowrap, FlexWrap::Wrap] {
+                for auto_margin in [None, Some(0), Some(1), Some(2), Some(3)] {
+                    for overflow in [Overflow::Visible, Overflow::Hidden, Overflow::Auto] {
+                        let style = BoxStyle {
+                            flex_direction: direction,
+                            flex_wrap: wrap,
+                            justify_content: justify,
+                            align_items: AlignItems::FlexStart,
+                            position: Position::Relative,
+                            overflow: [overflow; 2],
+                            size: [LengthValue::Px(100.), LengthValue::Px(90.)],
+                            padding: [
+                                LengthValue::Px(1.),
+                                LengthValue::Px(2.),
+                                LengthValue::Px(3.),
+                                LengthValue::Px(4.),
+                            ],
+                            gap: [LengthValue::Px(5.); 2],
+                            ..container()
                         };
-                        let placed = tree.insert(Some(root), placed);
-                        tree.insert(Some(placed), item(15.));
-                        (tree, root)
-                    };
-                    let (fast, reference, took_fast) = solve(build);
-                    let case = format!("{justify:?} {wrap:?} {auto_margin:?} {overflow:?}");
-                    assert_eq!(fast, reference, "{case}");
-                    assert_eq!(took_fast, overflow == Overflow::Visible, "{case}");
+                        let build = || {
+                            let mut last = item(20.);
+                            last.margin = [LengthValue::Px(6.); 4];
+                            if let Some(side) = auto_margin {
+                                last.margin[side] = LengthValue::Auto;
+                            }
+                            let mut tall = item(30.);
+                            tall.size[1] = LengthValue::Px(25.);
+                            let (mut tree, root) = flat(style.clone(), &[item(10.), tall, last]);
+                            let placed = BoxStyle {
+                                display: Display::Flex,
+                                position: Position::Absolute,
+                                overflow: [overflow; 2],
+                                ..Default::default()
+                            };
+                            let placed = tree.insert(Some(root), placed);
+                            tree.insert(Some(placed), item(15.));
+                            (tree, root)
+                        };
+                        let (fast, reference, took_fast) = solve(build);
+                        let case = format!(
+                            "{direction:?} {justify:?} {wrap:?} {auto_margin:?} {overflow:?}"
+                        );
+                        assert_eq!(fast, reference, "{case}");
+                        assert!(took_fast, "{case}");
+                    }
                 }
             }
         }

@@ -89,7 +89,7 @@ mod world;
 mod world_target;
 pub use canvas::typecheck_caltrain_canvas_inputs;
 pub use world::{check_worlds, link_swift_product, world_surface_selector};
-pub use world_target::{build_target_world_archive, build_target_world_archive_with_options};
+pub use world_target::build_target_world_archive_with_options;
 pub(crate) mod button_metrics;
 mod captured_inputs;
 pub use captured_inputs::{emit_installers, CapturedInputs, LinkSelection};
@@ -112,7 +112,7 @@ pub use origin::{admit_ios_collection, collection_declaration_range, fixed_answe
 mod list_placement;
 mod origin_product;
 pub use origin_product::{
-    build as build_origin_product, build_probe as build_origin_probe, build_target_origin_archive,
+    build as build_origin_product, build_probe as build_origin_probe,
     build_target_origin_archive_with_options, identifiers as origin_identifiers,
     origin_session_links,
 };
@@ -641,7 +641,7 @@ fn build_at(
             || search
             || selection::navigation_chrome(&plan)
             || hooks.native_tab_bar
-            || (owner.enabled && owner.routed);
+            || (owner.enabled && owner.insets.routed);
         sources.swift(hooks.hrefs, "controls/LinkFeedbackControl");
         sources.swift(hooks.hrefs, "swift/Href");
         sources.swift(hooks.viewport, "swift/Viewport");
@@ -656,7 +656,10 @@ fn build_at(
         sources.swift(flags.nav_chrome, "swift/Chrome");
         sources.swift(hooks.tabs_acceptance, "tool/tests/navigation/Tabs");
         if hooks.navigation_acceptance {
-            sources.group("tool/tests/navigation", &["Checks", "LateScroll"]);
+            sources.group(
+                "tool/tests/navigation",
+                &["Checks", "LateScroll", "SheetPicker", "ModalRaceSupport"],
+            );
         }
         let account_images = origin.as_ref().is_some_and(|o| o.account_images);
         let account = origin.as_ref().is_some_and(|o| o.account.is_some());
@@ -751,7 +754,7 @@ fn build_at(
             || exact_core_link::plan_uses_button_face(&plan)
             || hooks.padded_fields
             || hooks.native_views
-            || hooks.hatches
+            || own.config.hatches
             || hooks.material
             || hooks.transform
             || (dedicated && !own.is_core() && buttons);
@@ -777,7 +780,7 @@ fn build_at(
         let navigation = router || dynamic_core;
         sources.swift(owner.samples_bands(), "swift/SessionChain");
         sources.swift(
-            (owner.reserved || owner.reloadable) && paths::sdk_version(&sdk)? >= (27, 1),
+            (owner.insets.reserved || owner.reloadable) && paths::sdk_version(&sdk)? >= (27, 1),
             "swift/ReservedRegions",
         );
         if owner.reports_owners() && navigation {
@@ -797,7 +800,7 @@ fn build_at(
         }
         multiple_scenes = publication::supports_multiple_scenes(&plan);
         let appearance = canvas
-            || hooks.hatches
+            || own.config.hatches
             || dynamic_core
             || hooks.colour_scopes
             || hooks.hover
@@ -1198,7 +1201,7 @@ fn build_at(
             "tool/tests/images/MixedChecks",
         );
         sources.swift(
-            hooks.gestures || hooks.layout_pan.is_some() || flags.back_guards,
+            hooks.gestures || hooks.layout_pan.is_some() || flags.back_guards || hooks.snap,
             "swift/GestureScroll",
         );
         hooks.attach_optional_bridges(

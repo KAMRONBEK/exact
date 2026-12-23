@@ -401,16 +401,13 @@ struct ArchiveInputs {
 }
 
 fn cargo_metadata(recipe: &[String], loader: &[PathBuf]) -> Result<Metadata> {
-    let mut args = strings(&["metadata", "--locked", "--offline", "--format-version", "1"]);
-    if let Some(manifest) = flag(recipe, "--manifest-path") {
-        args.extend(strings(&["--manifest-path", manifest]));
-    }
+    let mut args = metadata_args(flag(recipe, "--manifest-path"));
     // The release config is checked to contain only compiler and profile settings.
     for config in resolution_configs(recipe).filter(|config| *config != RELEASE_CONFIG) {
         args.extend(strings(&["--config", config]));
     }
-    let mut metadata: Metadata =
-        serde_json::from_str(&run_catalogue_tool("cargo", &args, loader)?)?;
+    let output = run_catalogue_tool("cargo", &args, loader).map_err(metadata_failure)?;
+    let mut metadata: Metadata = serde_json::from_str(&output)?;
     for package in &mut metadata.packages {
         for target in &mut package.targets {
             let path = &target.src_path;
@@ -483,7 +480,7 @@ impl Inputs {
             watch(path)?;
             read(path)
         };
-        let cargo_home = cargo_home(workspace);
+        let cargo_home = cargo_home_env(workspace);
         let loader = compiler_loader();
         let representative = recipes.first().ok_or("Apple catalogue has no recipes")?;
         let lockfile = workspace.join("Cargo.lock");
@@ -1310,11 +1307,18 @@ fn config_bypass(
     None
 }
 
-fn cargo_home(workspace: &Path) -> Option<PathBuf> {
-    std::env::var_os("CARGO_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|path| PathBuf::from(path).join(".cargo")))
+pub(in crate::build) fn cargo_home(
+    workspace: &Path,
+    env: &BTreeMap<std::ffi::OsString, std::ffi::OsString>,
+) -> Option<PathBuf> {
+    let home = |key: &str| env.get(OsStr::new(key)).map(PathBuf::from);
+    home("CARGO_HOME")
+        .or_else(|| home("HOME").map(|p| p.join(".cargo")))
         .map(|path| workspace.join(path))
+}
+
+fn cargo_home_env(workspace: &Path) -> Option<PathBuf> {
+    cargo_home(workspace, &std::env::vars_os().collect())
 }
 
 pub(super) const LOADER: &str = "DYLD_FALLBACK_LIBRARY_PATH";

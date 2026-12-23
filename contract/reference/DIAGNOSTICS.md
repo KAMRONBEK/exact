@@ -477,6 +477,19 @@ component A:
 6:5 [syntax-expected-statement] write `play()` to call the action or command `play`; a name alone is not a statement (`play = expr` assigns a state)
 ```
 
+### `syntax-refused-idiom`
+
+```contract
+component A:
+  state name: string? = none
+  view:
+    text (name?.toUpperCase() ?? "anonymous")
+```
+
+```text
+4:17 [syntax-refused-idiom] `?.` reads a field, and `toUpperCase(…)` is a call: write `match x { case some(v) => some(v.toUpperCase(…)), case none => none }`
+```
+
 ### `syntax-resource-for-with`
 
 ```contract
@@ -705,6 +718,19 @@ component A:
 4:11 [type-match-subject] `match` needs an option, given `number`
 ```
 
+### `type-not-a-record`
+
+```contract
+component A:
+  state name: string? = none
+  view:
+    text `${name?.length ?? 0}`
+```
+
+```text
+4:19 [type-not-a-record] `?.` reads a record's field, and `string` has none: write `match x { case some(v) => some(v.length), case none => none }`
+```
+
 ### `type-prop`
 
 ```contract
@@ -917,6 +943,84 @@ component A:
 
 ```text
 3:18 [type-class-name] Write a style name, `none`, or a choice such as `class=(cond ? A : other ? B : none)`
+```
+
+### `type-unknown-slot`
+
+```contract
+component App:
+  view:
+    Row():
+      @fotter:
+        text "under"
+component Row:
+  slot footer
+  view:
+    column:
+      text "row"
+      @footer
+```
+
+```text
+4:7 [type-unknown-slot] `Row` has no slot `@fotter`; available slots: `@footer`; did you mean `@footer`?
+```
+
+### `type-missing-slot`
+
+```contract
+component App:
+  view:
+    Row()
+component Row(@footer: view):
+  view:
+    column:
+      text "row"
+      @footer
+```
+
+```text
+3:5 [type-missing-slot] `Row` needs `@footer`
+```
+
+### `type-misplaced-slot`
+
+```contract
+component App:
+  state long = true
+  view:
+    Row():
+      if long:
+        @footer:
+          text "under"
+component Row:
+  slot footer
+  view:
+    column:
+      text "row"
+      @footer
+```
+
+```text
+6:9 [type-misplaced-slot] `@footer` must stand directly under the component's use or `list` it fills; its condition goes on it there, as in `@footer when shown:`
+```
+
+### `type-undrawn-slot`
+
+```contract
+component App:
+  view:
+    Row():
+      @footer:
+        text "under"
+component Row:
+  slot footer
+  view:
+    column:
+      text "row"
+```
+
+```text
+6:1 [type-undrawn-slot] `Row` declares `@footer` but never draws it in its view
 ```
 
 ### `type-fn-return`

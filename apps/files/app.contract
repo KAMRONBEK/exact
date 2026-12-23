@@ -75,7 +75,7 @@ fn entryLabel(item: Entry) -> string:
   `${item.name}, ${item.folder ? "folder" : item.file ? byteCount(item.size) : "unavailable"}`
 
 fn isPicture(name: string) -> bool =
-  name.endsWith(".jpg") || name.endsWith(".jpeg") || name.endsWith(".png") || name.endsWith(".webp")
+  name.endsWith(".jpg") || name.endsWith(".jpeg") || name.endsWith(".png") || name.endsWith(".webp") || name.endsWith(".heic") || name.endsWith(".avif")
 
 fn isDocument(name: string) -> bool =
   name.endsWith(".md") || name.endsWith(".txt")
@@ -570,7 +570,7 @@ component Files:
           if pending(photo):
             text "Opening image…" color="#cedee6"
           elif failed(photo):
-            text "Cannot show this image. Try a smaller still PNG, JPEG or WebP up to 8 MiB." color="#ffb7a0" testId="preview-error"
+            text "Cannot show this image. Try a smaller still image up to 8 MiB. HEIC and AVIF need a Windows codec." color="#ffb7a0" testId="preview-error"
           else:
             image photo.source width="100%" flex=1 min-height=0 object-fit="contain" aria-label=selected.name testId="photo"
         row height=34 flex-shrink=0 gap=8 align-items="center" style=[FolderColumn]:
@@ -669,7 +669,7 @@ component Files:
                   text "Opening image…" color="light-dark(#49616b, #adc7d3)"
                 else:
                   if failed(photo):
-                    text "Try a smaller still PNG, JPEG or WebP up to 8 MiB." color="light-dark(#88391c, #ffb7a0)" testId="preview-error"
+                    text "Try a smaller still image up to 8 MiB. HEIC and AVIF need a Windows codec." color="light-dark(#88391c, #ffb7a0)" testId="preview-error"
                   else:
                     image photo.source width="100%" flex=1 min-height=0 object-fit="contain" aria-label=selected.name testId="photo"
             if reading == selected.id && !picture:

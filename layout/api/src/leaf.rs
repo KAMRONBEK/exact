@@ -37,6 +37,15 @@ impl LeafSizing {
     pub fn is_replaced(self) -> bool {
         matches!(self, Self::Replaced { .. })
     }
+
+    pub(crate) fn ratio_from_host(self) -> bool {
+        matches!(
+            self,
+            Self::Replaced {
+                ratio_from_host: true
+            }
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -398,9 +407,12 @@ pub(crate) fn apply_block_offer(
 /// Whether a leaf's automatic inline size fills its offer, as a block's does in block flow.
 fn fills_block(tree: &dyn LayoutTree, node: NodeKey, style: &BoxStyle) -> bool {
     (style.leaf_sizing != LeafSizing::BlockText || style.float == FloatSide::None)
-        && tree
-            .parent(node)
-            .is_none_or(|p| matches!(tree.style(p).display, Display::Block | Display::InlineBlock))
+        && tree.parent(node).is_none_or(|p| {
+            matches!(
+                tree.style(p).display,
+                Display::Block | Display::FlowRoot | Display::InlineBlock
+            )
+        })
 }
 
 pub(crate) fn frame(kind: &QuestionKind, source: Option<Source>) -> Box<dyn SolverFrame> {
@@ -719,10 +731,11 @@ fn read_memoized(
     allow_definite_reuse: bool,
     memos: Option<&mut Pages<LeafMemo>>,
 ) -> Result<LeafMetrics, LayoutRefusal> {
-    let can_memo = !matches!(
-        ctx.tree.style(ctx.node).leaf_sizing,
-        LeafSizing::Block { .. }
-    ) && source.is_some_and(|s| s.natural_block_is_final());
+    let style = ctx.tree.style(ctx.node);
+    // A memo holds what the host said, which is not the size of a contained object.
+    let can_memo = !matches!(style.leaf_sizing, LeafSizing::Block { .. })
+        && source.is_some_and(|s| s.natural_block_is_final())
+        && contained_object(style).is_none();
     let Some(memos) = memos.filter(|_| can_memo) else {
         return read(source, ctx, known);
     };
@@ -752,15 +765,36 @@ fn read_em_block(
     Ok(answer)
 }
 
+/// The size overrides of a replaced object under size containment.
+#[inline]
+fn contained_object(style: &BoxStyle) -> Option<&SizeContainment> {
+    if !style.leaf_sizing.is_replaced() {
+        return None;
+    }
+    style.size_containment()
+}
+
 #[inline(never)]
 fn read(
     source: Option<&dyn MeasureLeaf>,
     ctx: &StepContext<'_>,
     known: [Option<U>; 2],
 ) -> Result<LeafMetrics, LayoutRefusal> {
-    if let LeafSizing::Block { em } = ctx.tree.style(ctx.node).leaf_sizing {
+    let style = ctx.tree.style(ctx.node);
+    if let LeafSizing::Block { em } = style.leaf_sizing {
         return read_em_block(em, ctx, known);
     }
+    // CSS Containment 2 §3.1 removes the object's natural ratio as well as
+    // its dimensions. The host is still asked, at the size this leaves, for
+    // the object's baseline.
+    let contained = contained_object(style)
+        .map(|size| {
+            let inner = [size.inline, size.block].map(|size| size.unwrap_or(ZERO));
+            LeafMetrics::fixed(inner).measure(known)
+        })
+        .transpose()
+        .map_err(LayoutRefusal::Leaf)?;
+    let known = contained.map_or(known, |object| object.size.map(Some));
     let answer = source
         .ok_or(LeafFailure::Unavailable)
         .and_then(|source| source.measure(known))
@@ -768,7 +802,10 @@ fn read(
     if !answer.valid(known) {
         return Err(LayoutRefusal::Leaf(LeafFailure::InvalidReply));
     }
-    Ok(answer)
+    Ok(contained.map_or(answer, |object| LeafMetrics {
+        baseline: answer.baseline,
+        ..object
+    }))
 }
 
 #[cold]
@@ -832,14 +869,8 @@ fn answer(
     let allow_definite_reuse = style.aspect_ratio.is_none()
         && !style.leaf_sizing.is_replaced()
         && !source.is_some_and(|source| source.text_can_overflow());
-    let authored = AspectRatio::preferred(style.aspect_ratio)?.filter(|_| {
-        !matches!(
-            style.leaf_sizing,
-            LeafSizing::Replaced {
-                ratio_from_host: true
-            }
-        )
-    });
+    let authored = AspectRatio::preferred(style.aspect_ratio)?
+        .filter(|_| !style.leaf_sizing.ratio_from_host());
     let replaced = style.leaf_sizing.is_replaced();
     let intrinsic_bounds = !space.ignore_own_bounds[0] && style.has_intrinsic_bounds(0);
     let probe = if replaced
@@ -1054,6 +1085,24 @@ fn answer_complex(
         };
         Ok((to - ratio_edges[1 - axis]).max(ZERO))
     };
+    if intrinsic_query && !replaced && !has_ratio && style.uses_intrinsic_keyword(0) {
+        let (preferred, specified) = if space.ignore_own_size[0] {
+            (None, None)
+        } else {
+            (style.size[0].intrinsic_keyword(), known[0])
+        };
+        let sizes = answer.contributions[0].contribution(
+            style,
+            [min[0], max[0]],
+            space.ignore_own_bounds[0],
+            preferred,
+            specified,
+        );
+        return Ok(FrameAnswer::Intrinsic(MinMaxSizes {
+            min_content: sizes.min_content + edges[0],
+            max_content: sizes.max_content + edges[0],
+        }));
+    }
     if replaced || style.uses_intrinsic_keyword(0) {
         // Fit the definite inline size before it supplies block limits.
         // Otherwise a constrained block size can determine the inline size.
@@ -1091,6 +1140,18 @@ fn answer_complex(
                 _ => None,
             };
             let sizes = match (axis, known[1 - axis]) {
+                (_, block) if has_ratio && !replaced => {
+                    let upper = match max[1] {
+                        U::MAX => U::MAX,
+                        max => transfer(1, max)?,
+                    };
+                    InlineTransfer {
+                        size: block.map(|v| transfer(1, v)).transpose()?,
+                        limits: [transfer(1, min[1])?, upper],
+                        content_minimum: style.ratio_can_grow_to_content(0),
+                    }
+                    .apply(answer.contributions[0])
+                }
                 (0, Some(block))
                     if has_ratio
                         && answer.has_natural_size
@@ -1145,7 +1206,7 @@ fn answer_complex(
             known[axis] = known[axis].map(|v| clamp_bounds(axis, min, max, v));
         }
     }
-    if has_ratio && style.leaf_sizing == LeafSizing::BlockText && !style.has_intrinsic_bounds(1) {
+    if has_ratio && style.leaf_sizing == LeafSizing::BlockText {
         // The block solver's steps for a preferred ratio (CSS Sizing 4 §§5.1–5.2).
         let mut size = known;
         let mut grows = [false; 2];
@@ -1189,10 +1250,12 @@ fn answer_complex(
             _ => least,
         };
         let mut measured = read(source, ctx, [Some(width), None])?;
-        let height = match size[1] {
+        let transferred = transfer(0, width)?;
+        let limited = space.fit_ratio_block(style, size[1], [min[1], max[1]], || Some(transferred));
+        let height = match limited.or(size[1]) {
             Some(height) => height,
             None => {
-                let height = clamp(1, transfer(0, width)?);
+                let height = clamp(1, transferred);
                 if space.ratio_block_grows_to_content(style) {
                     height.max(clamp(1, measured.size[1]))
                 } else {

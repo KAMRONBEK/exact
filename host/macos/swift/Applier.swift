@@ -1226,6 +1226,8 @@ extension SessionView {
         enabled: !disabled && !inert, hidden: axHidden)
 
       if let control = box as? SceneControlView {
+        // AppKit keeps the focus ring's shape until the view moves or resizes.
+        if control.window?.firstResponder === control { control.noteFocusRingMaskChanged() }
         bindDragLink(control, node, snapshot)
         bindSpringLink(control, node, snapshot)
         syncMacChoice(control, snapshot)

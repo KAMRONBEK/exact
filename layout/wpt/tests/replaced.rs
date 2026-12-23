@@ -1,7 +1,8 @@
 use crate::input::{related, Files};
 use exact_layout::{
-    AspectRatio, BoxStyle, Display, FlexDirection, FloatSide, LayoutUnit, LeafFailure, LeafMetrics,
-    LeafSizing, LengthValue, MeasureLeaf, Position, Writing,
+    AspectRatio, BoxStyle, Display, FlexDirection, FloatSide, LayoutSession, LayoutTree,
+    LayoutUnit, LeafFailure, LeafMetrics, LeafSizing, LengthValue, MeasureLeaf, NodeKey, Position,
+    Rounding, Writing,
 };
 use std::rc::Rc;
 
@@ -9,6 +10,7 @@ use std::rc::Rc;
 enum Dimensions {
     Natural([f32; 2]),
     DefaultObject,
+    Pending,
     CssOnly { missing_src: bool },
 }
 
@@ -96,6 +98,32 @@ pub struct ReplacedInfo {
     presentational_ratio: Option<(f64, f64)>,
 }
 
+// The load check excludes authored ratios and dimension hints. The leaf and
+// its containing flex row must see the same natural ratio in this transaction.
+pub fn load_png(
+    job: &mut LayoutSession,
+    key: NodeKey,
+    src: &str,
+    path: &str,
+    files: &Files,
+) -> Result<(), String> {
+    let (dimensions, ratio) = related(files, path, src)
+        .and_then(parse_png_size)
+        .map(raster)
+        .ok_or("img png")??;
+    let image = ReplacedInfo {
+        dimensions,
+        ratio,
+        presentational_size: [None, None],
+        presentational_ratio: None,
+    };
+    let mut style = job.tree().style(key).clone();
+    let leaf = image.measurement(&mut style, std::iter::empty(), None)?;
+    job.txn_set_style(key, style);
+    job.txn_set_leaf(key, Some(leaf));
+    Ok(())
+}
+
 impl ReplacedInfo {
     pub fn css_sized_without_src(&self) -> bool {
         matches!(self.dimensions, Dimensions::CssOnly { missing_src: true })
@@ -110,6 +138,7 @@ impl ReplacedInfo {
         let mut size = match self.dimensions {
             Dimensions::Natural(size) => size,
             Dimensions::DefaultObject => [300., 150.],
+            Dimensions::Pending => [0., 0.],
             Dimensions::CssOnly { missing_src } => {
                 if missing_src && authored_aspect_ratio.is_some()
                     || !definite_image(style, ancestors, missing_src)
@@ -126,7 +155,9 @@ impl ReplacedInfo {
         if vertical {
             size.swap(0, 1);
         }
-        let mut leaf = LeafMetrics::fixed(size.map(crate::parity::unit));
+        let [inline, block] = size
+            .map(|v| LayoutUnit::from_f32(v, Rounding::Trunc).map_err(|_| "length out of range"));
+        let mut leaf = LeafMetrics::fixed([inline?, block?]);
         leaf.has_natural_size = matches!(self.dimensions, Dimensions::Natural(_));
         let natural = self.ratio.filter(|&(w, h)| w > 0. && h > 0.);
         // `LeafMetrics.ratio` is logical inline / logical block.
@@ -153,7 +184,7 @@ impl ReplacedInfo {
 }
 
 pub fn is_replaced_tag(name: &str) -> bool {
-    matches!(name, "img" | "canvas" | "svg" | "video")
+    matches!(name, "img" | "canvas" | "svg" | "video" | "iframe")
 }
 
 /// Parse non-negative integer attribute (HTML unsigned integer rules for canvas width/height).
@@ -301,7 +332,7 @@ fn svg_ratio(size: Option<[f32; 2]>, view_box: Option<(f64, f64)>) -> Option<(f6
 }
 
 /// Extract natural size/ratio from an SVG document (root `<svg ...>` tag).
-fn parse_svg_image(bytes: &[u8]) -> Result<(Option<[f32; 2]>, Option<(f64, f64)>), String> {
+fn parse_svg_image(bytes: &[u8]) -> Result<(Dimensions, Option<(f64, f64)>), String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "svg encoding".to_owned())?;
     let start = text.find("<svg").ok_or_else(|| "svg image".to_owned())?;
     let rest = &text[start..];
@@ -336,20 +367,27 @@ fn parse_svg_image(bytes: &[u8]) -> Result<(Option<[f32; 2]>, Option<(f64, f64)>
         (Some((w, false)), Some((h, false))) => Some([w, h]),
         _ => None,
     };
-    Ok((size, svg_ratio(size, vb)))
+    Ok((
+        size.map_or(Dimensions::DefaultObject, Dimensions::Natural),
+        svg_ratio(size, vb),
+    ))
+}
+
+/// Refuse a side that `f32` rounds: the leaf and its ratio would disagree.
+fn raster(sides: (u32, u32)) -> Result<(Dimensions, Option<(f64, f64)>), String> {
+    let ratio = (f64::from(sides.0), f64::from(sides.1));
+    let size = [sides.0 as f32, sides.1 as f32];
+    if size.map(f64::from) != [ratio.0, ratio.1] {
+        return Err("length out of range".into());
+    }
+    Ok((Dimensions::Natural(size), Some(ratio)))
 }
 
 fn resolve_img_data(
     src: &str,
     doc_path: &str,
     files: &Files,
-) -> Result<(Option<[f32; 2]>, Option<(f64, f64)>), String> {
-    let raster = |(w, h): (u32, u32)| {
-        (
-            Some([w as f32, h as f32]),
-            Some((f64::from(w), f64::from(h))),
-        )
-    };
+) -> Result<(Dimensions, Option<(f64, f64)>), String> {
     if let Some(rest) = src.strip_prefix("data:") {
         let (meta, payload) = rest.split_once(',').ok_or_else(|| "img src".to_owned())?;
         let is_b64 = meta.ends_with(";base64");
@@ -360,19 +398,15 @@ fn resolve_img_data(
             decode_percent(payload).ok_or_else(|| "img data".to_owned())?
         };
         return match mime.as_str() {
-            "image/png" => parse_png_size(&bytes)
-                .map(raster)
-                .ok_or_else(|| "img png".into()),
-            "image/gif" => parse_gif_size(&bytes)
-                .map(raster)
-                .ok_or_else(|| "img gif".into()),
+            "image/png" => parse_png_size(&bytes).ok_or("img png").map(raster)?,
+            "image/gif" => parse_gif_size(&bytes).ok_or("img gif").map(raster)?,
             "image/svg+xml" => parse_svg_image(&bytes),
             _ => Err("img data mime".into()),
         };
     }
     let bytes = related(files, doc_path, src).ok_or_else(|| "img src".to_owned())?;
     if let Some(size) = parse_png_size(bytes).or_else(|| parse_gif_size(bytes)) {
-        return Ok(raster(size));
+        return raster(size);
     }
     if src.ends_with(".svg") {
         return parse_svg_image(bytes);
@@ -381,11 +415,13 @@ fn resolve_img_data(
 }
 
 pub fn resolve_replaced(
-    name: &str,
-    attrs: &std::collections::BTreeMap<String, String>,
+    doc: &crate::Document<'_>,
+    index: usize,
     doc_path: &str,
     files: &Files,
 ) -> Result<ReplacedInfo, String> {
+    let name = doc.elements[index].name.as_str();
+    let attrs = &doc.elements[index].attrs;
     let dimension = |name: &str| {
         attrs
             .get(name)
@@ -401,7 +437,7 @@ pub fn resolve_replaced(
         })
     };
     match name {
-        "video" => Ok(ReplacedInfo {
+        "video" | "iframe" => Ok(ReplacedInfo {
             dimensions: Dimensions::DefaultObject,
             ratio: None,
             presentational_size: [None, None],
@@ -439,11 +475,9 @@ pub fn resolve_replaced(
                 _ => None,
             };
             let (dimensions, ratio) = if let Some(src) = src {
-                let (size, ratio) = resolve_img_data(src, doc_path, files)?;
-                (
-                    size.map_or(Dimensions::DefaultObject, Dimensions::Natural),
-                    ratio,
-                )
+                resolve_img_data(src, doc_path, files)?
+            } else if doc.loading_image() == Some(index) {
+                (Dimensions::Pending, None)
             } else if let (Some((w, false)), Some((h, false))) = (attr_w, attr_h) {
                 (Dimensions::Natural([w, h]), presentational_ratio)
             } else if !["alt", "width", "height"]

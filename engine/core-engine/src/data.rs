@@ -133,7 +133,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
                 session.set_change_key(Some(now));
             }
         }
-        let verdict = self.record_reply(cap, reply, now, arrival, false);
+        let verdict = self.record_reply(cap, Some(reply), now, arrival, false);
         #[cfg(not(exact_core_no_std))]
         if let Some(now) = now.filter(|_| verdict == Verdict::Accepted) {
             self.fire_around_reply(now, arrival);
@@ -143,7 +143,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
 
     #[cfg(feature = "ssr")]
     fn deliver_reply_unlanded(&mut self, cap: &Capability, reply: Reply) -> Verdict {
-        let (verdict, writes) = self.land_reply(cap, reply, None, false);
+        let (verdict, writes) = self.land_reply(cap, Some(reply), None, false);
         self.record(Cause::Deliver(cap.record.ticket()), verdict, writes)
     }
     fn check_reply_admitted(&self, cap: &Capability) -> Result<(), Verdict> {
@@ -198,7 +198,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
             }
             session.set_change_key(arrival.map(|a| a.ms()));
         }
-        self.record_reply(cap, reply, target, arrival, true)
+        self.record_reply(cap, Some(reply), target, arrival, true)
     }
 
     fn released_http(&mut self) -> Vec<Work<Capability>> {
@@ -833,7 +833,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     fn record_reply(
         &mut self,
         cap: &Capability,
-        reply: Reply,
+        reply: Option<Reply>,
         now: Option<f64>,
         arrival: Option<Arrival>,
         _replay: bool,
@@ -912,7 +912,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     fn land_reply(
         &mut self,
         cap: &Capability,
-        reply: Reply,
+        reply: Option<Reply>,
         sampled_now: Option<f64>,
         auto_land: bool,
     ) -> (Verdict, Vec<Write>) {
@@ -944,7 +944,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let (source, resource) = session.work_source(target);
         let mut invalid_cause: Option<String> = None;
         let resp_headers: Vec<(String, String)> = match &reply {
-            Reply::Response { headers, .. } if http => headers.clone(),
+            Some(Reply::Response { headers, .. }) if http => headers.clone(),
             _ => Vec::new(),
         };
         let forbids_keep = http && kept::forbids_keep(&resp_headers);
@@ -958,10 +958,10 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .and_then(|i| session.resource_asked(i).map(|a| (i, a.to_vec())));
         let mut resolved_from_304 = None;
         let answer = match (http, reply) {
-            (true, Reply::Response { status, body, .. }) if (200..300).contains(&status) => {
+            (true, Some(Reply::Response { status, body, .. })) if (200..300).contains(&status) => {
                 session.http_answer(cap.record, &body)
             }
-            (true, Reply::Response { status, body, .. }) => {
+            (true, Some(Reply::Response { status, body, .. })) => {
                 let matched = cond_kept.filter(|_| status == 304).and_then(|(i, key)| {
                     let (_, args) = asked_for_kept.as_ref().filter(|(asked, _)| *asked == i)?;
                     let entry = self.kept.as_ref()?.image.match_entry(&self.plan, i, args)?;
@@ -984,7 +984,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     Err(WorkFailure::new("error", &message, &reason))
                 }
             }
-            (true, Reply::Failed { kind, message }) => {
+            (true, Some(Reply::Failed { kind, message })) => {
                 let code = match kind {
                     FailureKind::Network => "offline",
                     FailureKind::Timeout => "timeout",
@@ -993,10 +993,15 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 };
                 Err(WorkFailure::new(code, &message, ""))
             }
-            (false, Reply::Called(Err(error))) => {
+            #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+            (false, None) if matches!(target, WorkTarget::Mutation { .. }) => {
+                Err(WorkFailure::retired())
+            }
+            (_, None) => return empty(Verdict::ReplyRefused),
+            (false, Some(Reply::Called(Err(error)))) => {
                 Err(WorkFailure::new(error.failure_code(), &error.message, ""))
             }
-            (false, Reply::Called(Ok(bytes))) => {
+            (false, Some(Reply::Called(Ok(bytes)))) => {
                 let ty = session
                     .call_type(cap.record)
                     .expect("live source signature");
@@ -1024,7 +1029,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     }
                 }
             }
-            (_, other) => {
+            (_, Some(other)) => {
                 let why: String = if !http {
                     format!("{source} is an app call; {other:?} is not its answer")
                 } else {

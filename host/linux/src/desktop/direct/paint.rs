@@ -392,10 +392,10 @@ impl Ground {
             },
             Background::Fills(fills) => {
                 let mut dest = crate::Frame::new(w, h, 0xffffffff);
-                for q in fills {
+                for q in fills.iter() {
                     q.rasterize(&mut dest);
                 }
-                dest.pixels.iter().flat_map(|p| p.to_ne_bytes()).collect()
+                bytemuck::cast_slice(&dest.pixels).to_vec()
             }
         };
         if data.len() != (w as usize) * (h as usize) * 4 {

@@ -215,6 +215,36 @@ const VISUALS: &str = r##"column padding=24 background-color="#ffffff" gap=16:
       text "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" width=180 font-size=18 overflow-wrap="anywhere""##;
 
 #[test]
+fn only_translucent_glass_selects_the_backdrop_renderer() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (body, expected) in [
+        (r#"text "Hello""#, false),
+        (r#"box backgroundMaterial="glass""#, false),
+        (
+            r##"box backgroundMaterial="glass" -exact-glass-tint="#345678""##,
+            false,
+        ),
+        (
+            r##"box backgroundMaterial="glass" -exact-glass-tint="#34567880""##,
+            true,
+        ),
+        (
+            r##"box backgroundMaterial="glass-clear" -exact-glass-tint="light-dark(#345678, #34567880)""##,
+            true,
+        ),
+    ] {
+        let plan = hello_plan(dir.path(), body);
+        let sources = Features::for_plan(&plan)
+            .kotlin_sources(&root, dir.path())
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("MaterialBackdrop.kt"), expected, "{body}");
+        assert_eq!(has("MaterialBackdropStub.kt"), !expected, "{body}");
+    }
+}
+
+#[test]
 fn seeded_source_selects_visuals_independently() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);

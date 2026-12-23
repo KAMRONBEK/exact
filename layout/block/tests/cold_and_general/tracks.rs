@@ -44,3 +44,279 @@ fn an_authored_minimum_width_holds_while_a_grid_is_measured() {
         );
     }
 }
+
+/// An item in a fixed track moves one that shares its baseline and spans on (CSS Grid 2
+/// §12.5): an empty item starts 39px down, so its rows hold 39px.
+#[test]
+fn a_baseline_in_a_fixed_track_moves_a_spanning_item() {
+    let mut rows = columns(Display::Grid, &[70., 70.]);
+    rows.grid.rows = vec![GridTrackSize::Length(px(19.))];
+    rows.align_items = AlignItems::Baseline;
+    let mut spanning = style(Display::Block);
+    spanning.grid_item.placement[1][0] = GridLine::Span(3);
+    let mut tall = style(Display::Block);
+    tall.size[1] = px(39.);
+    assert_boxes(
+        node(rows, vec![node(spanning, vec![]), node(tall, vec![])]),
+        &[[0., 0., 320., 39.], [0., 39., 70., 0.], [70., 0., 70., 39.]],
+    );
+
+    let mut fitted = columns(Display::Grid, &[30.]);
+    fitted.grid.columns.push(GridTrackSize::MaxContent);
+    fitted.grid_container.justify_items = GridAlignment::Standard(AlignSelf::Baseline);
+    let mut spanning = style(Display::Block);
+    spanning.grid_item.placement[0] = [GridLine::Line(1), GridLine::Line(3)];
+    let mut moved = style(Display::Block);
+    moved.margin[3] = px(10.);
+    let mut last = style(Display::Block);
+    last.grid_item.placement[0][0] = GridLine::Line(2);
+    last.grid_item.justify_self = GridAlignment::Standard(AlignSelf::Stretch);
+    let children = vec![text(spanning), node(moved, vec![]), node(last, vec![])];
+    assert_boxes(
+        node(fitted, children),
+        &[
+            [0., 0., 320., 16.],
+            [10., 0., 200., 16.],
+            [10., 16., 0., 0.],
+            [30., 16., 180., 0.],
+        ],
+    );
+}
+
+/// A nested grid counts no wider than its maximum width, also when its minimum is a keyword.
+#[test]
+fn a_nested_grid_contributes_its_clamped_width() {
+    for kind in [Display::Grid, Display::Flex, Display::Block] {
+        let mut grid = style(Display::Grid);
+        grid.size[0] = px(320.);
+        grid.grid.columns = vec![GridTrackSize::Auto, GridTrackSize::Fr(1.)];
+        let mut nested = style(kind);
+        nested.size[0] = px(92.);
+        nested.min_size[0] = LengthValue::Keyword(SizeKeyword::MinContent);
+        nested.max_size[0] = px(6.);
+        let next = node(style(Display::Block), vec![]);
+        assert_boxes(
+            node(grid, vec![node(nested, vec![]), next]),
+            &[[0., 0., 320., 0.], [0., 0., 6., 0.], [6., 0., 314., 0.]],
+        );
+    }
+}
+
+/// An item in one `minmax(min-content, 1fr)` row sizes it together with an item over both
+/// rows, not before it (CSS Grid 2 §12.5, step 4): 22px and half of 32px make both rows 22px.
+#[test]
+fn flexible_min_content_rows_grow_for_all_their_items_at_once() {
+    let rows = |tall, heights: [f32; 2]| {
+        let mut grid = columns(Display::Grid, &[160., 160.]);
+        let row = |factor| {
+            GridTrackSize::MinMax(Box::new((
+                GridTrackSize::MinContent,
+                GridTrackSize::Fr(factor),
+            )))
+        };
+        grid.grid.rows = vec![row(1.), row(heights[1] / heights[0])];
+        let item = |column, row, height| {
+            let mut item = style(Display::Block);
+            item.grid_item.placement = [[GridLine::Line(column), GridLine::Auto], row];
+            let mut content = style(Display::Block);
+            content.size[1] = px(height);
+            node(item, vec![node(content, vec![])])
+        };
+        let both = heights[0] + heights[1];
+        let children = vec![
+            item(1, [GridLine::Line(1), GridLine::Auto], 22.),
+            item(2, [GridLine::Line(1), GridLine::Line(3)], tall),
+        ];
+        assert_boxes(
+            node(grid, children),
+            &[
+                [0., 0., 320., both],
+                [0., 0., 160., heights[0]],
+                [0., 0., 160., 22.],
+                [160., 0., 160., both],
+                [0., 0., 160., tall],
+            ],
+        );
+    };
+    rows(32., [22., 22.]);
+    rows(62., [31., 31.]);
+    rows(62., [22., 44.]);
+}
+
+/// A spanning item's minimum goes to the `0.5fr` column beside the least width of the other,
+/// 20%, not the width free space gives that one (CSS Grid 2 §12.5).
+#[test]
+fn a_spanning_minimum_meets_the_least_width_of_flexible_columns() {
+    for display in [Display::Grid, Display::GridLanes] {
+        let mut grid = style(display);
+        grid.size[0] = px(50.);
+        let share = GridTrackSize::Length(LengthValue::Percent(0.2));
+        let second = GridTrackSize::MinMax(Box::new((share, GridTrackSize::Fr(1.))));
+        grid.grid.columns = vec![GridTrackSize::Fr(0.5), second];
+        let mut spanning = style(Display::Block);
+        spanning.grid_item.placement[0] = [GridLine::Line(1), GridLine::Line(3)];
+        spanning.size[0] = px(50.);
+        spanning.size[1] = px(9.);
+        let mut last = style(Display::Block);
+        last.grid_item.placement[0][0] = GridLine::Line(2);
+        assert_boxes(
+            node(grid, vec![node(spanning, vec![]), node(last, vec![])]),
+            &[[0., 0., 50., 9.], [0., 0., 50., 9.], [40., 9., 10., 0.]],
+        );
+    }
+}
+
+/// A negative margin in a flex row takes its width from the row's contribution, also when
+/// its own item is empty: 43px less 1px.
+#[test]
+fn a_flex_row_contributes_its_items_and_their_negative_margins() {
+    for margins in [[-5., 4.], [-50., 0.]] {
+        let mut grid = style(Display::Grid);
+        grid.size[0] = px(119.);
+        grid.grid.columns = vec![GridTrackSize::Auto, GridTrackSize::Fr(1.)];
+        let mut empty = style(Display::Block);
+        [empty.margin[1], empty.margin[3]] = margins.map(px);
+        let mut wide = style(Display::Block);
+        wide.size[0] = px(43.);
+        let row = node(
+            style(Display::Flex),
+            vec![node(empty, vec![]), node(wide, vec![])],
+        );
+        let width = (43. + margins[0] + margins[1]).max(0.);
+        assert_root(
+            node(grid, vec![row, node(style(Display::Block), vec![])]),
+            |f| f.children[1].x,
+            units(width as i32),
+        );
+    }
+}
+
+/// A flex column of automatic height gives its items no definite height (CSS Flexbox 1 §9.8),
+/// so the rows of a grid in it size to their items even past its `max-height`. A definite
+/// column height caps them.
+#[test]
+fn rows_do_not_shrink_to_a_height_from_an_automatic_flex_column() {
+    for (height, row) in [(LengthValue::Auto, 80.), (px(200.), 50.)] {
+        let mut item = style(Display::Block);
+        item.min_size[1] = px(50.);
+        let mut grid = style(Display::Grid);
+        grid.max_size[1] = px(50.);
+        grid.grid.columns = vec![GridTrackSize::Length(px(50.))];
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        column.size[1] = height;
+        assert_boxes(
+            node(column, vec![node(grid, vec![text(item)])]),
+            &[
+                [0., 0., 320., if row == 80. { 50. } else { 200. }],
+                [0., 0., 320., 50.],
+                [0., 0., 50., row],
+            ],
+        );
+    }
+}
+
+/// The given height of a wrapping column breaks its lines, whose widths add up.
+#[test]
+fn a_track_holds_every_line_of_a_wrapping_column() {
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = vec![GridTrackSize::Auto, GridTrackSize::Fr(1.)];
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    column.flex_wrap = FlexWrap::Wrap;
+    column.size[1] = px(88.);
+    let item = |width, height| {
+        let mut item = style(Display::Block);
+        item.size = [px(width), px(height)];
+        node(item, vec![])
+    };
+    let column = node(column, vec![item(35., 80.), item(100., 16.)]);
+    assert_root(
+        node(grid, vec![column, node(style(Display::Block), vec![])]),
+        |f| f.children[1].x,
+        units(135),
+    );
+}
+
+/// The rows of a grid shrink to its `max-height` in a column of definite height, also when
+/// the column wraps and stretches the grid to another width than its content's.
+#[test]
+fn rows_shrink_to_a_height_in_a_column_that_stretches_the_grid() {
+    let mut item = style(Display::Block);
+    item.min_size[1] = px(28.);
+    item.max_size[0] = px(100.);
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = vec![GridTrackSize::Auto];
+    grid.max_size[1] = px(6.);
+    let mut wide = style(Display::Block);
+    wide.size = [px(150.), px(10.)];
+    wide.padding[1] = LengthValue::Percent(0.1);
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    column.flex_wrap = FlexWrap::Wrap;
+    let column = node(
+        column,
+        vec![node(wide, vec![]), node(grid, vec![text(item)])],
+    );
+    assert_boxes(
+        node(style(Display::Flex), vec![column]),
+        &[
+            [0., 0., 320., 16.],
+            [0., 0., 150., 16.],
+            [0., 0., 165., 10.],
+            [0., 10., 165., 6.],
+            [0., 0., 100., 28.],
+        ],
+    );
+}
+
+/// The least width of a row is the sum of its items' in either direction.
+#[test]
+fn a_reversed_row_widens_a_flexible_track() {
+    let mut grid = style(Display::Grid);
+    grid.size[0] = px(30.);
+    grid.grid.columns = vec![GridTrackSize::Fr(1.)];
+    let mut row = style(Display::Flex);
+    row.flex_direction = FlexDirection::RowReverse;
+    let item = || {
+        let mut item = style(Display::Block);
+        item.size = [px(20.), px(10.)];
+        item.flex_shrink = 0.;
+        node(item, vec![])
+    };
+    assert_boxes(
+        node(grid, vec![node(row, vec![item(), item()])]),
+        &[
+            [0., 0., 30., 10.],
+            [0., 0., 40., 10.],
+            [20., 0., 20., 10.],
+            [0., 0., 20., 10.],
+        ],
+    );
+}
+
+/// An item's percentage height is a part of its row, which only a fixed row gives while
+/// the columns are sized. The height of the grid gives none.
+#[test]
+fn a_columns_item_reads_its_height_from_a_fixed_row() {
+    for (rows, [width, height]) in [
+        (vec![], [40., 20.]),
+        (vec![GridTrackSize::Length(px(10.))], [20., 10.]),
+    ] {
+        let mut grid = style(Display::Grid);
+        grid.size[1] = px(10.);
+        grid.justify_content = JustifyContent::Start;
+        grid.grid.rows = rows;
+        let mut full = style(Display::Block);
+        full.size[1] = LengthValue::Percent(1.);
+        let item = node(full.clone(), vec![image(full)]);
+        assert_boxes(
+            node(grid, vec![item]),
+            &[
+                [0., 0., 320., 10.],
+                [0., 0., width, height],
+                [0., 0., width, height],
+            ],
+        );
+    }
+}

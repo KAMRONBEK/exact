@@ -74,22 +74,24 @@ pub(super) fn solve_simple_flex(
     }
     if let Some(pf) = cold.prev {
         if kids.len() >= 16 && s.aspect_ratio.is_none() {
-            if let Some(id) = try_patch_prev_flex(
+            let mark = cold.obs_mark();
+            let patched = try_patch_prev_flex(
                 node,
                 s,
                 space,
                 key,
                 &info,
-                kids,
                 pf,
                 provisional,
                 ctx,
                 cold,
                 budget,
                 depth,
-            ) {
-                return Some(id);
+            );
+            if patched.is_some() {
+                return patched;
             }
+            cold.truncate_obs(mark);
         }
     }
     let needed = (kids.len() as u32).saturating_mul(3).saturating_add(4);
@@ -97,7 +99,7 @@ pub(super) fn solve_simple_flex(
         cold.mark_transient_decline();
         return None;
     }
-    let a = usize::from(s.flex_direction == FlexDirection::Column);
+    let a = usize::from(s.flex_direction.is_column());
     let b = 1 - a;
 
     let allowed = if validated {
@@ -166,7 +168,7 @@ pub(super) fn solve_simple_flex(
             if s.min_size[axis] != LengthValue::Auto && !s.min_size[axis].is_zero_px() {
                 c_min[axis] = resolve_border_axis(
                     s.min_size[axis],
-                    space.percent_basis[axis],
+                    space.percent_basis[axis].or(Some(ZERO)),
                     s.box_sizing,
                     c_edges[axis],
                     calc,
@@ -248,13 +250,8 @@ pub(super) fn solve_simple_flex(
     let c_gap = if s.gap[0].is_zero_px() && s.gap[1].is_zero_px() {
         [ZERO; 2]
     } else {
-        resolve_lengths(
-            s.gap,
-            [0, 1].map(|i| c_inner[i].filter(|_| c_definite[i])),
-            calc,
-        )
-        .ok()?
-        .map(|v| v.unwrap_or(ZERO).max(ZERO))
+        let gap = |i: usize| used_gap(s.gap[i], c_inner[i].filter(|_| c_definite[i]), calc).ok();
+        [gap(0)?, gap(1)?]
     };
     let item_basis = [c_inner[0], c_inner[1].filter(|_| c_definite[1])];
     if !(c_inner[a].is_some() && c_definite[a] && s.flex_wrap == FlexWrap::Nowrap) {
@@ -389,7 +386,11 @@ fn height_sets_lines(
         // At its content's height it keeps the lines it had, though a negative margin can
         // make them overflow it on the way.
         Some(_) => !crate::intrinsic::has_negative_margin(tree, info.children),
-        // Without a maximum there is a single line.
-        None => own.is_none() && info.style.max_size[1] == LengthValue::Auto,
+        // Without a maximum there is a single line, but the height it finds can break it.
+        None => {
+            own.is_none()
+                && info.style.max_size[1] == LengthValue::Auto
+                && !crate::intrinsic::has_percentage_minimum(tree, info.children)
+        }
     }
 }

@@ -673,6 +673,7 @@ extension SessionView {
     {
       bar.installLeadingItems(
         replacingProjectedButtons(bar.leftBarButtonItems, with: leftItems) ?? [])
+      refreshPopGuard(controller)
     }
     if projecting || bar.rightBarButtonItems?.contains(where: { $0 is ProjectedBarButton }) == true
     {
@@ -886,6 +887,7 @@ extension SessionView {
 }
 private func projectNativeNavigationItem<T: UIView>(_: T, _: UIViewController) {}
 private func restoreBarEdge(_: some UIViewController) {}
+private func refreshPopGuard(_: some UIViewController) {}
 private func tabBarContentRectHook(_: some UIView) -> CGRect? { nil }
 private func scheduleModalBoundsSyncHook(_: some UIView) {}
 private func inspectorChrome(_: some UIView) -> (UINavigationController, ExactSceneEntry)? { nil }

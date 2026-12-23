@@ -309,15 +309,16 @@ fn the_slot_parent_decides_whether_a_link_needs_inline_controls() {
 }
 
 #[test]
-fn only_macos_release_archives_merge_functions_and_tails() {
+fn shipping_apple_release_archives_merge_functions_without_outlining() {
     let own = Selected::of(&BuildAction::LinkOwn(Own::Core));
-    for (target, development, debug_info, merge, outline) in [
-        ("aarch64-apple-darwin", false, true, true, true),
-        ("aarch64-apple-darwin", false, false, true, true),
-        ("x86_64-apple-darwin", false, true, true, false),
-        ("aarch64-apple-darwin", true, false, false, false),
-        ("aarch64-apple-ios", false, false, false, false),
-        ("aarch64-apple-ios-sim", false, false, false, false),
+    for (target, development, debug_info, merge) in [
+        ("aarch64-apple-darwin", false, true, true),
+        ("aarch64-apple-darwin", false, false, true),
+        ("x86_64-apple-darwin", false, true, true),
+        ("aarch64-apple-darwin", true, false, false),
+        ("aarch64-apple-ios", false, false, true),
+        ("aarch64-apple-ios", true, false, false),
+        ("aarch64-apple-ios-sim", false, false, false),
     ] {
         let mut plan = own.ios_plan(development, ("rust-native", target, "inputs"), true);
         plan.appkit_host = target.ends_with("-darwin");
@@ -326,9 +327,9 @@ fn only_macos_release_archives_merge_functions_and_tails() {
         for (flag, expected) in [
             ("-Cpasses=mergefunc", merge),
             ("-Cllvm-args=-mergefunc-use-aliases", merge),
-            ("-Cllvm-args=-tail-merge-size=2", merge),
-            ("-Cllvm-args=-enable-machine-outliner=always", outline),
-            ("-Cllvm-args=-machine-outliner-reruns=2", outline),
+            ("-Cllvm-args=-tail-merge-size=2", false),
+            ("-Cllvm-args=-enable-machine-outliner=always", false),
+            ("-Cllvm-args=-machine-outliner-reruns=2", false),
         ] {
             let count = args
                 .iter()
@@ -448,4 +449,53 @@ fn core_image_shims_wire_real_image_sizes_entry_for_plain_and_captured_sessions(
         selected.emit_image_sizes(captured, false, &mut no_img_h, &mut no_img_r);
         assert!(no_img_h.is_empty() && no_img_r.is_empty());
     }
+}
+
+#[test]
+fn launch_requests_with_routed_false_omits_route_resolution() {
+    let plain = contract::compile(
+        "type Item = { id: string }\nsource load() -> Item[]:\n  url \"http://127.0.0.1:1/plain\"\ncomponent App:\n  resource items = load() as shape Item[] else empty()\n  view:\n    text \"Plain\"\n",
+    )
+    .unwrap()
+    .encode();
+    let shop = root().join("apps/shop/app.contract");
+    let routed = contract::compile_path(&shop).unwrap().encode();
+    assert_eq!(
+        exact_loader::launch::requests_with::<false>(&plain, "exact3:///").len(),
+        1
+    );
+    assert_eq!(
+        exact_loader::launch::requests_with::<true>(&plain, "exact3:///").len(),
+        1
+    );
+    assert!(
+        exact_loader::launch::requests_with::<false>(&routed, "exact3:///").is_empty(),
+        "ROUTED=false must not resolve routed plans"
+    );
+    assert_eq!(
+        exact_loader::launch::requests_with::<true>(&routed, "exact3:///").len(),
+        1
+    );
+}
+
+#[test]
+fn only_a_fixed_release_without_markdown_omits_the_parser() {
+    let omits = |change: &dyn Fn(&mut CoreArchivePlan)| {
+        let selected = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        let mut plan = selected.ios_plan(
+            false,
+            ("rust-native", "aarch64-apple-ios", "session"),
+            false,
+        );
+        change(&mut plan);
+        core_archive_recipe("rust-core", &plan, Some("links.rs"))
+            .unwrap()
+            .iter()
+            .any(|arg| arg.contains("exact_no_markdown"))
+    };
+    assert!(omits(&|_| {}));
+    assert!(!omits(&|plan| plan.markdown_runs = true));
+    assert!(!omits(&|plan| plan.delivery_check = true));
+    assert!(!omits(&|plan| plan.development = true));
+    assert!(!omits(&|plan| plan.appkit_host = true));
 }
