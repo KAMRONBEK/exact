@@ -425,7 +425,7 @@ fn tokens<'a>(mut s: &'a str, values: &mut Vec<(usize, Quantity)>) -> Option<Tok
                     }
                     b'(' if quote.is_none() => {
                         // An oblique angle, weight and size can all inspect the same token.
-                        let (value, len) = calc::math(s, literal)?;
+                        let (value, len) = font_math(s)?;
                         values.push((out.as_slice().len(), value));
                         end = len;
                         break;
@@ -456,22 +456,29 @@ pub fn length_px(t: &str, allow_percent: bool) -> Option<f64> {
     Some(value * scale)
 }
 
-/// A font size percentage is relative to [`BASE_SIZE`].
 fn literal(t: &str) -> Option<Quantity> {
+    if let Some(n) = t.strip_suffix('%') {
+        return Some((num(n)?, Kind::PERCENT));
+    }
     if let Some(n) = num(t) {
         return Some((n, Kind::NUMBER));
     }
     if let Some((value, scale)) = exact_color::angle_unit(t) {
         return Some((num(value)? * scale, Kind::ANGLE));
     }
-    length_px(t, true).map(|px| (px, Kind::LENGTH))
+    length_px(t, false).map(|px| (px, Kind::LENGTH))
 }
 
-/// In a unitless weight, percentages in a ratio keep their numeric value.
-fn weight_literal(t: &str) -> Option<Quantity> {
-    match t.strip_suffix('%') {
-        Some(n) => Some((num(n)?, Kind::LENGTH)),
-        None => literal(t),
+/// Resolve a percentage against the initial size only when the result
+/// is a percentage or a sum or comparison needs a common length unit.
+fn font_math(text: &str) -> Option<(Quantity, usize)> {
+    match calc::math(text, literal) {
+        Some(((v, Kind::PERCENT), len)) => Some(((v * BASE_SIZE / 100.0, Kind::LENGTH), len)),
+        None if text.contains('%') => calc::math(text, |t| match t.strip_suffix('%') {
+            Some(n) => Some((num(n)? * BASE_SIZE / 100.0, Kind::LENGTH)),
+            None => literal(t),
+        }),
+        result => result,
     }
 }
 
@@ -640,13 +647,7 @@ pub fn parse(input: &str) -> Option<Font> {
             } else if t.eq_ignore_ascii_case("lighter") {
                 Some(100.0)
             } else if let Some((v, Kind::NUMBER)) = math(i) {
-                let weight = if t.contains('%') {
-                    let ((value, _), _) = calc::math(t, weight_literal)?;
-                    value
-                } else {
-                    v
-                };
-                Some(weight.clamp(1.0, 1000.0))
+                Some(v.clamp(1.0, 1000.0))
             } else {
                 num(t).filter(|v| (1.0..=1000.0).contains(v))
             };

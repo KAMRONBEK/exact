@@ -17,6 +17,19 @@ impl Kind {
     pub const ANGLE: Self = Self([0, 1, 0]);
     /// A length in px.
     pub const LENGTH: Self = Self([0, 0, 1]);
+
+    // A percentage can cancel the other unit in a ratio. Keep its own
+    // exponent until the product is used, including inside parentheses.
+    fn resolved(self) -> Self {
+        let [pct, angle, length] = self.0;
+        if (length == 0 && angle + pct == 0) || (angle == 0 && length + pct == 0) {
+            Self::NUMBER
+        } else if angle == 0 && length != 0 && length + pct == 1 {
+            Self::LENGTH
+        } else {
+            self
+        }
+    }
 }
 
 /// A value and what it measures.
@@ -67,24 +80,39 @@ const MAX_DEPTH: u32 = 32;
 /// The value of the math function `text` starts with, and the function's
 /// length in bytes. `literal` reads one number, percentage or dimension.
 pub fn math(text: &str, literal: fn(&str) -> Option<Quantity>) -> Option<(Quantity, usize)> {
-    let mut r = Reader {
-        text,
-        at: 0,
-        depth: 0,
-        literal,
+    let read = |percent| {
+        let mut r = Reader {
+            text,
+            at: 0,
+            depth: 0,
+            literal,
+            percent,
+        };
+        let name = r.word();
+        if name.is_empty() || !r.eat(b'(') {
+            return None;
+        }
+        let value = r.function(name)?;
+        Some((value, r.at))
     };
-    let name = r.word();
-    if name.is_empty() || !r.eat(b'(') {
-        return None;
-    }
-    let (value, kind) = r.function(name)?;
+    let ((value, kind), end) = read(Kind::PERCENT).or_else(|| {
+        // Sums and comparisons inside a ratio need a common unit.
+        // A percentage can stand for that unit only if it cancels.
+        if !text.contains('%') {
+            return None;
+        }
+        [Kind::LENGTH, Kind::ANGLE]
+            .into_iter()
+            .filter_map(read)
+            .find(|((_, kind), _)| *kind == Kind::NUMBER)
+    })?;
     // A NaN that leaves the outermost function is zero.
     let value = if value.is_nan() {
         0.0
     } else {
         value.clamp(f32::MIN.into(), f32::MAX.into())
     };
-    Some(((value, kind), r.at))
+    Some(((value, kind.resolved()), end))
 }
 
 struct Reader<'a> {
@@ -92,6 +120,7 @@ struct Reader<'a> {
     at: usize,
     depth: u32,
     literal: fn(&str) -> Option<Quantity>,
+    percent: Kind,
 }
 
 impl<'a> Reader<'a> {
@@ -203,7 +232,10 @@ impl<'a> Reader<'a> {
             .find(|(name, _)| word.eq_ignore_ascii_case(name))
         {
             Some(&(_, value)) => Some((value, Kind::NUMBER)),
-            None => (self.literal)(word),
+            None => match (self.literal)(word)? {
+                (n, Kind::PERCENT) => Some((n, self.percent)),
+                other => Some(other),
+            },
         }
     }
 

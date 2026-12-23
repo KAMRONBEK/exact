@@ -6,6 +6,14 @@
 export const NUMBER = 0, PERCENT = 1, ANGLE = 2, LENGTH = 3;
 const powers = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]];
 const same = (a, b) => a === b || a.every((power, i) => power === b[i]);
+// A percentage can cancel either an angle or a length in a ratio.
+function resolved([pct, angle, length]) {
+  if ((length === 0 && angle + pct === 0) || (angle === 0 && length + pct === 0)) return NUMBER;
+  if (angle === 0 && length !== 0 && length + pct === 1) return LENGTH;
+  if (angle === 1 && !length && !pct) return ANGLE;
+  if (pct === 1 && !length && !angle) return PERCENT;
+  return null;
+}
 const MAX_DEPTH = 32;
 const CONSTANTS = new Map([["e", Math.E], ["pi", Math.PI], ["infinity", Infinity], ["-infinity", -Infinity], ["nan", NaN]]);
 
@@ -38,12 +46,11 @@ function absoluteLength(t) {
   return null;
 }
 
-function literal(t, font, weight = false) {
+function literal(t, font, basis) {
   if (t.endsWith("%")) {
     const v = fnum(t.slice(0, -1));
     if (v === null) return null;
-    if (!font) return [v, PERCENT];
-    return [weight ? v : v * BASE_SIZE / 100, LENGTH];
+    return basis === undefined ? [v, PERCENT] : [v * basis / 100, LENGTH];
   }
   const n = fnum(t);
   if (n !== null) return [n, NUMBER];
@@ -54,13 +61,14 @@ function literal(t, font, weight = false) {
 }
 const colorLiteral = t => literal(t, false);
 const fontLiteral = t => literal(t, true);
-const weightLiteral = t => literal(t, true, true);
+const sizeLiteral = t => literal(t, true, BASE_SIZE);
 
 export function fontMath(text) {
   const result = math(text, fontLiteral);
-  // Only a weight uses the numeric percentage in a ratio.
-  if (result?.kind === NUMBER && text.slice(0, result.end).includes("%")) return math(text, weightLiteral);
-  return result;
+  if (result?.kind === PERCENT) return { value: result.value * BASE_SIZE / 100, kind: LENGTH, end: result.end };
+  if (result || !text.includes("%")) return result;
+  // A mixed sum or comparison needs a common unit.
+  return math(text, sizeLiteral);
 }
 
 /**
@@ -68,7 +76,7 @@ export function fontMath(text) {
  * `literal` reads one lowercase number, percentage or dimension as `[value, kind]`.
  */
 function math(text, literal) {
-  let at = 0, depth = 0;
+  let at, depth, percent;
   const eat = (char) => { const found = text[at] === char; if (found) at++; return found; };
   // A comment alone does not separate `+` or `-` from its operands.
   function space() {
@@ -114,7 +122,7 @@ function math(text, literal) {
     const name = word();
     if (eat("(")) return call(name);
     const v = CONSTANTS.has(name) ? [CONSTANTS.get(name), NUMBER] : literal(name);
-    return v && [v[0], powers[v[1]]];
+    return v && [v[0], powers[v[1] === PERCENT ? percent : v[1]]];
   }
   // What follows `name(`, up to its `)`. Bare parentheses have no name.
   function call(name) {
@@ -147,12 +155,26 @@ function math(text, literal) {
     return sum();
   }
 
-  const name = word(), result = name && eat("(") ? call(name) : null;
+  function read(hint) {
+    at = depth = 0;
+    percent = hint;
+    const name = word();
+    return name && eat("(") ? call(name) : null;
+  }
+  let result = read(PERCENT);
+  if (!result && text.includes("%")) {
+    // Percentages in a mixed comparison can take the other unit
+    // when the ratio cancels it.
+    for (const hint of [LENGTH, ANGLE]) {
+      const v = read(hint);
+      if (v && same(v[1], powers[NUMBER])) { result = v; break; }
+    }
+  }
   if (!result) return null;
   // A NaN that leaves the outermost function is zero.
   const number = Number.isNaN(result[0]) ? 0 : Math.max(-F32_MAX, Math.min(F32_MAX, result[0]));
-  const kind = powers.findIndex(k => same(k, result[1]));
-  return kind < 0 ? null : { value: number, kind, end: at };
+  const kind = resolved(result[1]);
+  return kind === null ? null : { value: number, kind, end: at };
 }
 
 /**
