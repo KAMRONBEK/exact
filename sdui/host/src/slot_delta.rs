@@ -1,5 +1,4 @@
-//! Applies a live `SlotDelta` in proportion to the slots it patches (`P1`): the region writes and
-//! the C ABI records only the patched nodes, not the screen around them.
+//! Commit live `SlotDelta` edits and record their effect on the native projection (`P1`).
 
 use crate::remote_runtime::{reconcile_islands_pure, validate_patchable_slot, RemoteRegion};
 use crate::scene_project::{slot_field, write_changed_fields, ProjectedScene, SlotField};
@@ -138,12 +137,19 @@ impl RemoteRegion {
     }
 }
 
-/// The scene last recorded for one arena, and the one before it as the base of a `PRJ1` delta.
+/// A live patch preserves topology. Once we know which nodes differ, only their
+/// positions and the revision a reader can advance from are needed for `PRJ1`.
+enum Previous {
+    Scene(ProjectedScene),
+    Patch {
+        revision: u32,
+        positions: Vec<usize>,
+    },
+}
+
 pub(crate) struct RecordedScene {
     cur: ProjectedScene,
-    prev: Option<ProjectedScene>,
-    /// Positions where `cur` may differ from `prev`; `None` when any node may.
-    changed: Option<BTreeSet<usize>>,
+    prev: Option<Previous>,
 }
 
 impl RecordedScene {
@@ -151,7 +157,6 @@ impl RecordedScene {
         Self {
             cur: scene,
             prev: None,
-            changed: None,
         }
     }
 
@@ -160,29 +165,34 @@ impl RecordedScene {
     }
 
     pub(crate) fn replace(&mut self, scene: ProjectedScene) {
-        self.prev = Some(std::mem::replace(&mut self.cur, scene));
-        self.changed = None;
+        self.prev = Some(Previous::Scene(std::mem::replace(&mut self.cur, scene)));
     }
 
-    /// Record `scene`, which differs from the recorded one only at `changed`.
-    pub(crate) fn patch(&mut self, scene: &ProjectedScene, changed: &BTreeSet<usize>) {
-        match (&mut self.prev, &self.changed) {
-            (Some(prev), Some(behind)) => copy_nodes(prev, &self.cur, behind),
-            _ => self.prev = Some(self.cur.clone()),
+    pub(crate) fn patch(&mut self, scene: &ProjectedScene, changed: BTreeSet<usize>) {
+        let revision = self.cur.revision;
+        let mut positions = Vec::with_capacity(changed.len());
+        for pos in changed {
+            // Several deltas in one push can restore a node to its original value.
+            if self.cur.nodes[pos] != scene.nodes[pos] {
+                self.cur.nodes[pos] = scene.nodes[pos].clone();
+                positions.push(pos);
+            }
         }
-        copy_nodes(&mut self.cur, scene, changed);
-        self.changed = Some(changed.clone());
+        self.cur.revision = scene.revision;
+        self.prev = Some(Previous::Patch {
+            revision,
+            positions,
+        });
     }
 
-    pub(crate) fn to_prj1_bytes(&self, since_revision: u32) -> Result<Vec<u8>, WireError> {
-        self.cur
-            .encode_prj1(self.prev.as_ref(), since_revision, self.changed.as_ref())
+    pub(crate) fn to_prj1_bytes(&self, since: u32) -> Result<Vec<u8>, WireError> {
+        match &self.prev {
+            Some(Previous::Scene(prev)) => self.cur.to_prj1_bytes(Some(prev), since),
+            Some(Previous::Patch {
+                revision,
+                positions,
+            }) if since != 0 && since == *revision => self.cur.patched_prj1_bytes(positions),
+            _ => self.cur.to_prj1_bytes(None, since),
+        }
     }
-}
-
-fn copy_nodes(to: &mut ProjectedScene, from: &ProjectedScene, positions: &BTreeSet<usize>) {
-    for &pos in positions {
-        to.nodes[pos] = from.nodes[pos].clone();
-    }
-    to.revision = from.revision;
 }

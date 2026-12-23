@@ -220,14 +220,16 @@ impl Pushed {
         read_sized(|out| self.copy_scene(since, out))
     }
 
+    fn copy_texts(&self, out: &mut [u8]) -> (i32, usize) {
+        let mut len = 0;
+        let rc = unsafe {
+            exact_sdui_copy_last_texts_json(self.abi, out.as_mut_ptr(), out.len(), &mut len)
+        };
+        (rc, len)
+    }
+
     fn texts(&self) -> Vec<String> {
-        let json = read_sized(|out| {
-            let mut len = 0;
-            let rc = unsafe {
-                exact_sdui_copy_last_texts_json(self.abi, out.as_mut_ptr(), out.len(), &mut len)
-            };
-            (rc, len)
-        });
+        let json = read_sized(|out| self.copy_texts(out));
         serde_json::from_slice(&json).unwrap()
     }
 
@@ -319,6 +321,7 @@ fn a_live_delta_matches_a_full_rebuild() {
             .set_island_local_state("Mounted", "main", "clicks", ScalarValue::Number(3.0))
             .unwrap();
         let mut seq = 0;
+        let mut previous = None;
         for step in 0..60 {
             let before = pushed.region.projected.clone();
             let mut patches = || {
@@ -351,10 +354,14 @@ fn a_live_delta_matches_a_full_rebuild() {
             }
 
             let after = &pushed.region.projected;
-            for since in [0, before.revision, after.revision] {
+            if before.revision != after.revision {
+                previous = Some(before);
+            }
+            let base = previous.as_ref().map_or(0, |scene| scene.revision);
+            for since in [0, base, after.revision, base.saturating_sub(1)] {
                 assert_eq!(
                     pushed.scene_bytes(since),
-                    after.to_prj1_bytes(Some(&before), since).unwrap(),
+                    after.to_prj1_bytes(previous.as_ref(), since).unwrap(),
                     "seed {seed} step {step} since {since}"
                 );
             }
@@ -373,6 +380,26 @@ fn a_live_delta_matches_a_full_rebuild() {
             scope.spawn(move || check(seed));
         }
     });
+}
+
+#[test]
+fn a_sized_text_read_encodes_once_and_unmount_preserves_unread_texts() {
+    let pushed = Pushed::mount(list(2));
+    let (rc, len) = pushed.copy_texts(&mut []);
+    assert_eq!(rc, SDUI_ERR_BUFFER_TOO_SMALL);
+    let mut out = vec![0; len];
+    let (copied, allocations, _, _) = measure(|| pushed.copy_texts(&mut out));
+    assert_eq!(copied, (SDUI_OK, len));
+    assert_eq!(out, br#"["Row label"]"#);
+    assert_eq!(allocations, 0);
+
+    let change = delta(1, vec![(1, ScalarValue::Str("new".into()))]);
+    assert_eq!(pushed.push_abi(&change), (SDUI_OK, 1));
+    assert_eq!(
+        unsafe { exact_sdui_unmount_arena(pushed.abi, ARENA) },
+        SDUI_OK
+    );
+    assert_eq!(pushed.texts(), ["new"]);
 }
 
 #[test]
@@ -473,29 +500,9 @@ fn a_live_delta_allocates_for_the_slots_it_patches() {
                 pushed.deliver_abi(bytes)
             }
         };
-        // Neither a component registered earlier nor the nodes that earlier deltas patched may
-        // add to what a later delta costs.
-        pushed.register_abi("Late");
         let slot = count / 2;
-        let all: Vec<u16> = (1..count).collect();
-        let one = [slot];
-        let mut earlier = vec![&one[..]];
-        earlier.extend(all.chunks(MAX_SLOT_DELTA_PATCHES));
-        earlier.push(&one);
-        let mut seq = 0;
-        for slots in earlier {
-            seq += 1;
-            let patches = slots.iter().map(|&slot| (slot, value(seq))).collect();
-            assert_eq!(send(&encode(seq, patches)), SDUI_OK);
-        }
         let mut out = vec![0; 1 << 12];
-        // The skeleton is revision 1, so the delta before each of these left revision `since`.
-        [
-            (seq + 1, value(seq + 1), seq + 1),
-            (seq + 2, value(seq + 1), seq + 2),
-            (1, value(0), seq + 2),
-        ]
-        .map(|(seq, value, since)| {
+        let mut one = |seq, value, since| {
             let bytes = encode(seq, vec![(slot, value)]);
             let (rc, sends, send_bytes, _) = measure(|| send(&bytes));
             assert_eq!(rc, SDUI_OK);
@@ -503,7 +510,38 @@ fn a_live_delta_allocates_for_the_slots_it_patches() {
                 measure(|| pushed.copy_scene(since as u32, &mut out));
             assert_eq!(got.0, SDUI_OK);
             [sends, send_bytes, copies, copy_bytes]
-        })
+        };
+        // The first edit can grow the core text pool's page directory. Compare allocation
+        // counts there and both counts and bytes once the pool has space for an edit.
+        let [first_sends, _, first_copies, first_copy_bytes] = one(1, value(1), 1);
+        pushed.register_abi("Late");
+        assert_eq!(send(&encode(2, vec![(slot, value(2))])), SDUI_OK);
+
+        // Deliver all earlier edits in one push so the next call follows a large change.
+        let mut seq = 2;
+        let mut chunk = Vec::new();
+        let slots: Vec<_> = (1..count).collect();
+        for slots in slots.chunks(MAX_SLOT_DELTA_PATCHES) {
+            seq += 1;
+            let patches = slots.iter().map(|&slot| (slot, value(seq))).collect();
+            let frame = encode(seq, patches);
+            if pushes {
+                chunk.extend(frame);
+            } else {
+                assert_eq!(send(&frame), SDUI_OK);
+            }
+        }
+        if pushes {
+            assert_eq!(send(&chunk), SDUI_OK);
+        }
+        // The skeleton is revision 1. Each changed frame advances it once.
+        let later = [
+            one(seq + 1, value(seq + 1), seq + 1),
+            one(seq + 2, value(seq + 2), seq + 2),
+            one(seq + 3, value(seq + 2), seq + 3),
+            one(1, value(0), seq + 3),
+        ];
+        (first_sends, first_copies, first_copy_bytes, later)
     };
     for pushes in [true, false] {
         assert_eq!(cost(1_024, pushes), cost(64, pushes), "pushes: {pushes}");
@@ -524,8 +562,14 @@ fn time_one_patched_slot() {
             for seq in 1..=101 {
                 let value = ScalarValue::Str(format!("value {seq:06}"));
                 let chunk = delta(seq, vec![(count as u16 / 2, value)]);
-                times[0].push(measure(|| pushed.push_abi(&chunk)).3);
-                times[1].push(measure(|| pushed.copy_scene(seq as u32, &mut out)).3);
+                let (sent, _, _, push_ns) = measure(|| pushed.push_abi(&chunk));
+                assert_eq!(sent, (SDUI_OK, 1));
+                let ((rc, len), _, _, copy_ns) =
+                    measure(|| pushed.copy_scene(seq as u32, &mut out));
+                assert_eq!(rc, SDUI_OK);
+                assert!(len > 25);
+                times[0].push(push_ns);
+                times[1].push(copy_ns);
             }
             for (times, best) in times.iter_mut().zip(best) {
                 times.sort_unstable();

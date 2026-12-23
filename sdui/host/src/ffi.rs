@@ -16,7 +16,7 @@ use crate::slot_delta::RecordedScene;
 use exact_core::sub_arena::{SubArenaId, SubArenaProfile, SubArenaQuota};
 use exact_pkg_webview::artifact_jail::{ArtifactSessionController, SheetDetent};
 use exact_sdui_wire::{encode_length_prefixed_event, ScalarValue, WireError, MAX_STRING_BYTES};
-use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::slice;
@@ -39,21 +39,15 @@ pub struct ExactSduiHost {
     remotes: BTreeMap<u32, RemoteRegion>,
     pending_widget_events: BTreeMap<u32, Vec<u8>>,
     artifact_ctl: ArtifactSessionController,
-    last_texts: LastTexts,
+    last_texts: OnceCell<Vec<u8>>,
     projected_scenes: BTreeMap<u32, RecordedScene>,
     last_arena_id: Option<u32>,
 }
 
-/// The visible texts of the last recorded projection.
-enum LastTexts {
-    Json(Vec<u8>),
-    /// Every text of this arena's recorded scene, written out when read.
-    Arena(u32),
-}
-
-fn texts_json(texts: &[String]) -> Vec<u8> {
-    let mut out = vec![b'['];
-    for (i, text) in texts.iter().enumerate() {
+fn texts_json<'a>(mut out: Vec<u8>, texts: impl Iterator<Item = &'a str>) -> Vec<u8> {
+    out.clear();
+    out.push(b'[');
+    for (i, text) in texts.enumerate() {
         if i > 0 {
             out.push(b',');
         }
@@ -82,7 +76,7 @@ impl ExactSduiHost {
             remotes: BTreeMap::new(),
             pending_widget_events: BTreeMap::new(),
             artifact_ctl: ArtifactSessionController::new(viewport_height_px, []),
-            last_texts: LastTexts::Json(b"[]".to_vec()),
+            last_texts: OnceCell::from(b"[]".to_vec()),
             projected_scenes: BTreeMap::new(),
             last_arena_id: None,
         }
@@ -97,7 +91,8 @@ impl ExactSduiHost {
     }
 
     fn record_projection_owned(&mut self, arena_id: u32, texts: &[String], scene: ProjectedScene) {
-        self.last_texts = LastTexts::Json(texts_json(texts));
+        let buf = self.last_texts.take().unwrap_or_default();
+        self.last_texts = OnceCell::from(texts_json(buf, texts.iter().map(String::as_str)));
         self.record_scene(arena_id, scene);
     }
 
@@ -114,13 +109,13 @@ impl ExactSduiHost {
     /// Record what a remote region committed since `prev_revision`, copying only the nodes it
     /// changed when it kept the scene.
     fn record_remote(&mut self, arena_id: u32, prev_revision: u32) {
-        let remote = &self.remotes[&arena_id];
+        let remote = self.remotes.get_mut(&arena_id).unwrap();
         if remote.revision == prev_revision {
             return;
         }
         match (
             self.projected_scenes.get_mut(&arena_id),
-            &remote.changed_nodes,
+            remote.changed_nodes.take(),
         ) {
             (Some(recorded), Some(changed)) => {
                 recorded.patch(&remote.projected, changed);
@@ -131,17 +126,16 @@ impl ExactSduiHost {
                 self.record_scene(arena_id, scene);
             }
         }
-        self.last_texts = LastTexts::Arena(arena_id);
+        self.last_texts.take();
         let _ = self.host.acknowledge_committed_revision();
     }
 
-    fn last_texts_json(&self) -> Cow<'_, [u8]> {
-        match &self.last_texts {
-            LastTexts::Json(json) => Cow::Borrowed(json),
-            LastTexts::Arena(id) => Cow::Owned(texts_json(
-                &self.projected_scenes[id].scene().visible_texts(),
-            )),
-        }
+    // The length query and the subsequent copy read the same encoded bytes.
+    fn last_texts_json(&self) -> &[u8] {
+        self.last_texts.get_or_init(|| {
+            let id = self.last_arena_id.expect("remote projection recorded");
+            texts_json(Vec::new(), self.projected_scenes[&id].scene().text_iter())
+        })
     }
 
     fn set_widget_cell(&mut self, arena_id: u32, cell_idx: u16, value: ScalarValue) -> i32 {
@@ -427,13 +421,12 @@ pub unsafe extern "C" fn exact_sdui_unmount_arena(host: *mut ExactSduiHost, aren
         h.widgets.remove(&arena_id);
         h.remotes.remove(&arena_id);
         h.pending_widget_events.remove(&arena_id);
-        if matches!(h.last_texts, LastTexts::Arena(id) if id == arena_id) {
-            h.last_texts = LastTexts::Json(h.last_texts_json().into_owned());
-        }
-        h.projected_scenes.remove(&arena_id);
         if h.last_arena_id == Some(arena_id) {
+            // The last texts remain readable after their arena is gone.
+            h.last_texts_json();
             h.last_arena_id = None;
         }
+        h.projected_scenes.remove(&arena_id);
         SDUI_OK
     })
 }

@@ -133,32 +133,27 @@ pub struct ProjectedScene {
     pub nodes: Vec<ProjectedNode>,
 }
 
-impl ProjectedNode {
-    pub(crate) fn append_visible_texts(&self, out: &mut Vec<String>) {
-        if !self.text.is_empty() {
-            out.push(self.text.clone());
-        }
-        if let Some(l) = &self.label {
-            if !l.is_empty() && l != &self.text {
-                out.push(l.clone());
-            }
-        }
-        if let Some(v) = &self.value {
-            if !v.is_empty() && v != &self.text && self.label.as_deref() != Some(v.as_str()) {
-                out.push(v.clone());
-            }
-        }
-    }
-}
-
 impl ProjectedScene {
     /// Collect all non-empty visible display strings in tree order.
     pub fn visible_texts(&self) -> Vec<String> {
         let mut out = Vec::with_capacity(self.nodes.len());
-        for n in &self.nodes {
-            n.append_visible_texts(&mut out);
-        }
+        out.extend(self.text_iter().map(str::to_owned));
         out
+    }
+
+    pub(crate) fn text_iter(&self) -> impl Iterator<Item = &str> {
+        self.nodes.iter().flat_map(|node| {
+            let text = node.text.as_str();
+            let label = node.label.as_deref().filter(|&l| l != text);
+            let value = node
+                .value
+                .as_deref()
+                .filter(|&v| v != text && Some(v) != label);
+            [Some(text), label, value]
+                .into_iter()
+                .flatten()
+                .filter(|s| !s.is_empty())
+        })
     }
 
     /// Serialize the full typed projected node tree to UTF-8 JSON for C-ABI / Swift / Kotlin / Web.
@@ -193,54 +188,58 @@ impl ProjectedScene {
         prev: Option<&ProjectedScene>,
         since_revision: u32,
     ) -> Result<Vec<u8>, WireError> {
-        self.encode_prj1(prev, since_revision, None)
+        if since_revision != 0 && since_revision == self.revision {
+            return self.patched_prj1_bytes(&[]);
+        }
+        if let Some(prev) = prev.filter(|p| {
+            since_revision != 0
+                && p.revision == since_revision
+                && p.arena_id == self.arena_id
+                && p.profile == self.profile
+                && p.skeleton_id == self.skeleton_id
+                && p.nodes.len() == self.nodes.len()
+                && p.nodes.iter().zip(&self.nodes).all(|(a, b)| {
+                    a.node_idx == b.node_idx && a.parent_idx == b.parent_idx && a.kind == b.kind
+                })
+        }) {
+            let changes = self
+                .nodes
+                .iter()
+                .zip(&prev.nodes)
+                .filter_map(|(cur, old)| (cur != old).then_some(cur));
+            return self.encode_prj1(PRJ1_KIND_DELTA, changes);
+        }
+        self.encode_prj1(PRJ1_KIND_FULL, self.nodes.iter())
     }
 
-    /// `changed` holds the positions of every node that may differ from `prev`; the caller
-    /// answers for the two scenes having the same nodes in the same places.
-    pub(crate) fn encode_prj1(
-        &self,
-        prev: Option<&ProjectedScene>,
-        since_revision: u32,
-        changed: Option<&BTreeSet<usize>>,
+    /// A recorded patch has already compared the nodes in projection order.
+    pub(crate) fn patched_prj1_bytes(&self, positions: &[usize]) -> Result<Vec<u8>, WireError> {
+        self.encode_prj1(
+            PRJ1_KIND_DELTA,
+            positions.iter().map(|&pos| &self.nodes[pos]),
+        )
+    }
+
+    fn encode_prj1<'a>(
+        &'a self,
+        frame_kind: u8,
+        nodes: impl Iterator<Item = &'a ProjectedNode>,
     ) -> Result<Vec<u8>, WireError> {
-        let max_nodes = prj1_max_nodes_for_profile(self.profile);
-        if self.nodes.len() > max_nodes {
+        if self.nodes.len() > prj1_max_nodes_for_profile(self.profile) {
             return Err(WireError::BudgetExceeded);
         }
-        let same_rev = since_revision != 0 && since_revision == self.revision;
-        let can_delta = same_rev
-            || prev.is_some_and(|p| {
-                since_revision != 0
-                    && p.revision == since_revision
-                    && p.arena_id == self.arena_id
-                    && p.profile == self.profile
-                    && p.skeleton_id == self.skeleton_id
-                    && p.nodes.len() == self.nodes.len()
-                    && (changed.is_some()
-                        || p.nodes.iter().zip(self.nodes.iter()).all(|(a, b)| {
-                            a.node_idx == b.node_idx
-                                && a.parent_idx == b.parent_idx
-                                && a.kind == b.kind
-                        }))
-            });
-
-        let frame_kind = if can_delta {
-            PRJ1_KIND_DELTA
-        } else {
-            PRJ1_KIND_FULL
-        };
         let profile_byte = match self.profile {
             "first_party" => PRJ1_PROFILE_FIRST_PARTY,
             _ => PRJ1_PROFILE_SANDBOXED,
         };
-        let mut out = if same_rev {
-            Vec::with_capacity(25)
-        } else if can_delta {
-            Vec::with_capacity(25 + 256)
+        let capacity = if frame_kind == PRJ1_KIND_FULL {
+            self.nodes.len() * 64
+        } else if nodes.size_hint().1 == Some(0) {
+            0
         } else {
-            Vec::with_capacity(25 + self.nodes.len() * 64)
+            256
         };
+        let mut out = Vec::with_capacity(25 + capacity);
         out.extend_from_slice(&PRJ1_MAGIC);
         out.push(PRJ1_VERSION);
         out.push(frame_kind);
@@ -248,33 +247,13 @@ impl ProjectedScene {
         out.extend_from_slice(&self.arena_id.0.to_le_bytes());
         out.extend_from_slice(&self.skeleton_id.to_le_bytes());
         out.extend_from_slice(&self.revision.to_le_bytes());
-        let initial_count = if same_rev || can_delta {
-            0u16
-        } else {
-            self.nodes.len() as u16
-        };
-        out.extend_from_slice(&initial_count.to_le_bytes());
-        if !same_rev {
-            if can_delta {
-                let p = prev.expect("prev checked above");
-                let mut count = 0u16;
-                let mut encode_changed = |pos: usize| {
-                    if self.nodes[pos] != p.nodes[pos] {
-                        count += 1;
-                        encode_prj1_node(&self.nodes[pos], &mut out);
-                    }
-                };
-                match changed {
-                    Some(positions) => positions.iter().copied().for_each(&mut encode_changed),
-                    None => (0..self.nodes.len()).for_each(&mut encode_changed),
-                }
-                out[23..25].copy_from_slice(&count.to_le_bytes());
-            } else {
-                for node in &self.nodes {
-                    encode_prj1_node(node, &mut out);
-                }
-            }
+        out.extend_from_slice(&[0, 0]);
+        let mut count = 0u16;
+        for node in nodes {
+            encode_prj1_node(node, &mut out);
+            count += 1;
         }
+        out[23..25].copy_from_slice(&count.to_le_bytes());
         Ok(out)
     }
 
