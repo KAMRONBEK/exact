@@ -175,6 +175,17 @@ fn every_mistyped_parameter_of_a_path_is_named() {
 }
 
 #[test]
+fn a_query_reports_both_an_incompatible_prop_and_an_invalid_default() {
+    let message = refused(&app(
+        "  item \"/item\" ?page: uint = \"zz\" Item",
+        "page: bool",
+        "text(page ? \"yes\" : \"no\")",
+    ));
+    assert!(message.contains("declare `page: number`"), "{message}");
+    assert!(message.contains("cannot default to \"zz\""), "{message}");
+}
+
+#[test]
 fn a_query_default_is_a_value_of_its_parameters_type() {
     let source = |query: &str, prop: &str| {
         app(
@@ -213,6 +224,36 @@ fn a_query_default_is_a_value_of_its_parameters_type() {
     // A route without a component declares the default for its URLs alone.
     let bare = app("  item \"/item\" ?q: uint = \"zz\"", "q: string", "text(q)");
     assert!(refusals(&bare).iter().any(|(id, _)| id == ID), "{bare}");
+}
+
+#[test]
+fn a_routed_id_can_be_compared_and_formatted() {
+    for (row, prop) in [
+        ("  item \"/item/:id\" Item", "id"),
+        ("  item \"/item\" ?id: string = \"007\" Item", "id"),
+        ("  item \"/item\" Item", "url"),
+        ("  item \"/item\" Item", "visitId"),
+    ] {
+        let view = format!("text({prop} == parseId<Note>(\"007\") ? \"found\" : formatId({prop}))");
+        let source = app(row, &format!("{prop}: Id<Note>"), &view);
+        assert_eq!(refusals(&source), [], "{source}");
+    }
+}
+
+#[test]
+fn displaying_a_routed_id_requires_format_id() {
+    let row = "  item \"/item/:id: uint\" Item";
+    for prop in ["id: Id<Note>", "id: Id<Note, number>"] {
+        for view in ["text(id)", "text(\"item\", testId=id)"] {
+            let errors = refusals(&app(row, prop, view));
+            assert!(
+                matches!(errors.as_slice(), [(id, message)]
+                if id == "lower-attr-type" && message.contains("formatId")),
+                "{errors:?}"
+            );
+        }
+        assert_eq!(refusals(&app(row, prop, "text(formatId(id))")), []);
+    }
 }
 
 /// An ID gets the value and the default that its carrier gets.

@@ -1,48 +1,57 @@
-//! The values a route passes to its component, checked against the props that
-//! take them and against the declared defaults (LLP 1212 D2).
+//! Check the props and query defaults of a route (LLP 1212 D2).
 
-use super::super::*;
 use super::validate_typed_param;
-use contract_syntax::{IdCarrier, Param, RouteDecl, RouteParam, RouteParamKindAst};
+use crate::{Sink, Ty, TypeError, Types};
+use contract_syntax::{File, IdCarrier, RouteDecl, RouteParam, RouteParamKindAst, Span};
+use std::collections::HashMap;
 
-/// The refusal of a route parameter its component or its own default contradicts.
 pub(crate) const MISTYPED: &str = "route-param-type";
 
-/// Refuse a prop that cannot hold what the route passes it, and a query default
-/// that is not a value of its parameter's type.
-pub(crate) fn check_params(file: &File, types: &Types, sink: &mut Sink) {
+pub(crate) fn check_params(
+    file: &File,
+    types: &Types,
+    index: &HashMap<&str, usize>,
+    sink: &mut Sink,
+) {
     for row in file.routes.iter().flat_map(|r| &r.rows) {
-        let target = (row.component.as_ref())
-            .and_then(|name| file.components.iter().position(|c| c.name == *name));
-        let props: Vec<(&Param, &Ty)> = target
-            .and_then(|i| Some((&file.components[i], types.components.get(i)?)))
-            .map(|(c, ct)| c.props.iter().zip(&ct.props).collect())
-            .unwrap_or_default();
-        // The parameters of one path share a span, and a sink keeps one refusal for each.
+        let target = row.component.as_deref().and_then(|name| index.get(name));
+        let props = || {
+            target.into_iter().flat_map(|&i| {
+                file.components[i]
+                    .props
+                    .iter()
+                    .zip(&types.components[i].props)
+            })
+        };
+        // The sink keeps one diagnostic per span. Path parameters share a
+        // span, as do a query parameter and its default.
         let mut refused: Vec<(Span, String)> = Vec::new();
-        for (prop, ty) in &props {
-            let (span, message) = match row.param(&prop.name) {
-                Some(param) if receives(param.kind, ty) => continue,
-                Some(param) => (param.span, mismatch(row, param, &prop.name, ty)),
-                None => match supplied(row, &prop.name, ty) {
-                    Some(message) => (row.span, message),
-                    None => continue,
-                },
-            };
-            match refused.iter_mut().find(|(at, _)| *at == span) {
-                Some((_, said)) => said.push_str(&format!("; {message}")),
+        let mut refuse =
+            |span, message: String| match refused.iter_mut().find(|(at, _)| *at == span) {
+                Some((_, said)) => {
+                    said.push_str(". ");
+                    said.push_str(&message);
+                }
                 None => refused.push((span, message)),
+            };
+        for (prop, ty) in props() {
+            if let Some(param) = row.param(&prop.name) {
+                if !receives(param.kind, ty) {
+                    refuse(param.span, mismatch(row, param, &prop.name, ty));
+                }
+            } else if let Some(message) = supplied(row, &prop.name, ty) {
+                refuse(row.span, message);
             }
         }
         for query in &row.query_params {
             let Some(default) = &query.default_value else {
                 continue;
             };
-            // An empty default marks an absent value, which a number or a bool cannot.
-            let decoded = |(p, ty): &(&Param, &Ty)| {
-                p.name == query.name && (is_number(ty) || **ty == Ty::Bool)
-            };
-            if default.is_empty() && !props.iter().any(decoded) {
+            // Only text can represent an absent parameter as an empty string.
+            if default.is_empty()
+                && !props()
+                    .any(|(p, ty)| p.name == query.name && (is_number(ty) || *ty == Ty::Bool))
+            {
                 continue;
             }
             if let Err(why) = validate_typed_param(default, &query.kind, file) {
@@ -50,7 +59,7 @@ pub(crate) fn check_params(file: &File, types: &Types, sink: &mut Sink) {
                     "`{}` on route `{}` cannot default to {default:?}: {why}",
                     query.name, row.name
                 );
-                refused.push((query.span, message));
+                refuse(query.span, message);
             }
         }
         for (span, message) in refused {
@@ -59,8 +68,8 @@ pub(crate) fn check_params(file: &File, types: &Types, sink: &mut Sink) {
     }
 }
 
-/// The rows whose parameters `errors` refuse. The outlet decodes each parameter at
-/// its row's span, so the refusals that follow from a mistyped one are there.
+/// The outlet decodes even a query parameter at the row's span. A type
+/// error there can follow from a mismatch reported at the query's span.
 pub(crate) fn mistyped_rows(file: &File, errors: &[TypeError]) -> Vec<Span> {
     let refused = |at: Span| errors.iter().any(|e| e.id == MISTYPED && e.span == at);
     (file.routes.iter().flat_map(|r| &r.rows))
@@ -69,8 +78,6 @@ pub(crate) fn mistyped_rows(file: &File, errors: &[TypeError]) -> Vec<Span> {
         .collect()
 }
 
-/// Whether a prop of type `ty` can hold what the outlet decodes from `kind`: a
-/// number, a bool, or for every other pair the text of the URL.
 fn receives(kind: &RouteParamKindAst, ty: &Ty) -> bool {
     match ty {
         _ if holds_text(ty) => true,
@@ -88,8 +95,7 @@ fn is_number(ty: &Ty) -> bool {
     matches!(ty, Ty::Number | Ty::Id(_, IdCarrier::Number))
 }
 
-/// The refusal of a prop that takes the visit's URL, id or entry by its name but
-/// not by its type.
+/// The outlet supplies these props when no parameter claims their name.
 fn supplied(row: &RouteDecl, prop: &str, ty: &Ty) -> Option<String> {
     let (passed, fits) = match prop {
         "url" | "visitId" => ("string", holds_text(ty)),
@@ -128,13 +134,11 @@ fn mismatch(row: &RouteDecl, param: RouteParam, prop: &str, ty: &Ty) -> String {
         Ty::Option(held) => &**held,
         _ => ty,
     };
-    // The parameter type whose value the prop's own type is made of.
     let wanted = match held {
         _ if is_number(held) && !numeric(param.kind) => Some("uint"),
         Ty::Bool if *param.kind != RouteParamKindAst::Bool => Some("bool"),
         _ => None,
     };
-    let keeps = wanted.is_some() || receives(param.kind, held);
     let fix = match (wanted, ty) {
         (Some(wanted), Ty::Option(_)) => {
             format!("write `{name}: {wanted}`, and declare `{prop}: {held}`")
@@ -143,7 +147,7 @@ fn mismatch(row: &RouteDecl, param: RouteParam, prop: &str, ty: &Ty) -> String {
             format!("write `{name}: {wanted}`, or declare `{prop}: Id<{entity}>`")
         }
         (Some(wanted), _) => format!("write `{name}: {wanted}`, or declare `{prop}: {value}`"),
-        (None, _) if keeps => format!("declare `{prop}: {held}`"),
+        (None, _) if receives(param.kind, held) => format!("declare `{prop}: {held}`"),
         (None, _) => format!("declare `{prop}: {value}`"),
     };
     let why = match (ty, param.kind) {

@@ -397,9 +397,10 @@ component Edit(id: number):
 ```
 
 - `:id` in a path is a parameter, and the route's component takes it as a prop of the same name. It is a `string` unless you type it as `uint`, `int`, `bool` or an enum: `/item/:id: uint`.
-- The type of the prop must match the parameter (`route-param-type`). A `uint` or `int` fits a `number` or an `Id<Book, number>`, a `bool` fits a `bool`, and every type fits a `string` or `Id<Book>` prop, which gets the text of the URL. An enum value arrives as text too. A route always passes a value, so the prop cannot be optional.
+- A `number` or `Id<Book, number>` prop requires a `uint` or `int` parameter. A `bool` prop requires a `bool` parameter. A `string` or `Id<Book>` prop takes the decoded text of any parameter, including an enum. Use `formatId(id)` to display either kind of ID. A route always passes a value, so the prop cannot be optional. A mismatch gives `route-param-type`.
 - An indented route opens on top of the one above it. Repeat the parent's parameters with their types, as `edit` does.
-- `search "/search" ?q: string = "" Search` declares a query parameter, which is also a prop. Separate two with `&`. The default is a value of the parameter's type. A parameter that reaches a `string` prop can also default to `""`.
+- `search "/search" ?q: string = "" Search` declares a query parameter, which is also a prop. Separate two with `&`. The default must match the parameter's type. A prop that takes the text can also use `""` for a missing value.
+- If no parameter has the same name, the outlet supplies `url` and `visitId` as text and `entry` as an `Entry`.
 - `when signedIn else redirect login`, indented under a route, is its guard. A route has at most one. Query, field and guard lines come before the indented routes (`syntax-route-clause-order`).
 - The status of a redirect is 301, 302, 307 or 308, and 302 unless you set it.
 
