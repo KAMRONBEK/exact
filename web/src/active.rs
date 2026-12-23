@@ -13,7 +13,7 @@ use exact_plan::{
     Stdlib, TypeKind, TypesId,
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{btree_map::Entry, BTreeMap, BTreeSet},
     rc::Rc,
 };
 
@@ -489,16 +489,10 @@ impl Active {
     }
 
     fn keep(&mut self, plan: &Plan, ids: &BTreeSet<u32>) -> Result<(), String> {
-        for id in ids {
-            let slot = &plan.slots[*id as usize];
-            let body = lower(plan, slot.init)?;
-            if slot.persist
-                || !matches!(body.value, Expr::Number(_) | Expr::Text(_) | Expr::Bool(_))
-                || !body.writes.is_empty()
-            {
-                return Err("active state needs a scalar literal initializer".into());
+        for &id in ids {
+            if let Entry::Vacant(slot) = self.slots.entry(id) {
+                slot.insert(Expr::initializer(plan, plan.slots[id as usize].init)?);
             }
-            self.slots.insert(*id, body.value);
         }
         Ok(())
     }

@@ -748,8 +748,9 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         let end = "})();</script>";
         if split::has_route_modal(&selected) {
             if let Some(body) = script.strip_suffix(end) {
-                page.boot.extend_tail(split::MODAL_ESCAPE_JS.len());
-                script = format!("{body}{}{end}", split::MODAL_ESCAPE_JS);
+                let escape = split::modal_escape_js(plan);
+                page.boot.extend_tail(escape.len());
+                script = format!("{body}{escape}{end}");
             }
         }
         if input(plan) && plan.facts.cold_region.is_none() {

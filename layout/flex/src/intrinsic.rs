@@ -660,10 +660,7 @@ fn simple_flex_intrinsic(
     let tree = ctx.tree;
     let info = tree.node_info(node);
     let s = info.style;
-    let is_row = matches!(
-        s.flex_direction,
-        FlexDirection::Row | FlexDirection::RowReverse
-    );
+    let is_row = !s.flex_direction.is_column();
     if s.display != Display::Flex
         || s.writing != Writing::default()
         || (s.flex_wrap != FlexWrap::Nowrap && !is_row && !wraps_to_one_column(s))

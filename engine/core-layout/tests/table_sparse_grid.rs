@@ -470,3 +470,164 @@ fn a_caption_covers_the_borders_of_its_table() {
     assert_eq!(in_px(1), [0, 0, 50, 12]);
     assert_eq!(in_px(3), [11, 21, 28, 12]);
 }
+
+/// Extra height goes to a table's bodies, and in a group to the rows without a height once
+/// percentages have their share (CSS Tables 3 §3.10). A cell over several rows widens those
+/// where another one starts, or else all. The numbers are Chromium's, in 1/64 px.
+#[test]
+fn rows_share_the_height_of_a_table_and_of_wide_cells() {
+    use LayoutKind::{TableBody as Body, TableFoot as Foot, TableHead as Head};
+    type Row<'a> = (Option<StyleValue>, &'a [(i32, u32)]);
+    type Group<'a> = (LayoutKind, Option<StyleValue>, &'a [Row<'a>]);
+    let px = |v: i32| Some(StyleValue::Length(v * 64));
+    let share = |v: i32| Some(StyleValue::Percent(v * 100));
+    const ONE: Row = (None, &[(10, 1)]);
+    const TWO: Row = (None, &[(20, 1)]);
+    let cases: &[(Option<StyleValue>, &[Group], &[i32])] = &[
+        (
+            px(200),
+            &[
+                (Head, None, &[ONE]),
+                (Body, None, &[ONE, TWO]),
+                (Foot, None, &[ONE]),
+            ],
+            &[768, 3749, 6875, 768],
+        ),
+        (
+            px(200),
+            &[(
+                Body,
+                None,
+                &[(share(30), &[(10, 1)]), TWO, (px(40), &[(10, 1)])],
+            )],
+            &[3763, 5965, 2560],
+        ),
+        (
+            px(200),
+            &[
+                (Body, px(60), &[ONE, TWO]),
+                (Body, share(20), &[ONE]),
+                (Body, None, &[ONE]),
+            ],
+            &[1310, 2402, 2457, 5991],
+        ),
+        (
+            None,
+            &[(
+                Body,
+                None,
+                &[
+                    (None, &[(10, 1), (60, 3)]),
+                    (None, &[(10, 1), (40, 2)]),
+                    TWO,
+                ],
+            )],
+            &[768, 1287, 1657],
+        ),
+        (
+            None,
+            &[(Body, None, &[(px(20), &[(10, 1), (60, 2)]), ONE])],
+            &[1280, 2560],
+        ),
+        (
+            None,
+            &[(
+                Body,
+                None,
+                &[
+                    (None, &[(10, 2)]),
+                    (None, &[]),
+                    (None, &[(50, 2)]),
+                    (None, &[]),
+                ],
+            )],
+            &[0, 640, 0, 3200],
+        ),
+    ];
+    for (height, groups, expected) in cases {
+        let sized = |size: Option<StyleValue>| {
+            let size = size.map(|size| rule(StylePropId::HEIGHT, size));
+            size.into_iter().collect::<Vec<_>>()
+        };
+        let mut parts = vec![(None, LayoutKind::Table, sized(*height), 1)];
+        let mut rows = vec![];
+        for (kind, height, group) in *groups {
+            let of = parts.len();
+            parts.push((Some(0), *kind, sized(*height), 1));
+            for (height, cells) in *group {
+                let row = parts.len();
+                rows.push(row);
+                parts.push((Some(of), LayoutKind::TableRow, sized(*height), 1));
+                for &(content, span) in *cells {
+                    let cell = parts.len();
+                    parts.push((Some(row), LayoutKind::TableCell, vec![], span));
+                    parts.push((Some(cell), LayoutKind::Container, sized(px(content)), 1));
+                }
+            }
+        }
+        let borrowed = parts
+            .iter()
+            .map(|(parent, kind, rules, rows)| (*parent, *kind, &rules[..], *rows));
+        let boxes = boxes(&borrowed.collect::<Vec<_>>());
+        let heights: Vec<_> = rows.iter().map(|&row| boxes[row].height).collect();
+        assert_eq!(heights, *expected, "{height:?} {groups:?}");
+    }
+}
+
+/// In a flex container, a grid or a cell, a table's content size leaves out its column
+/// percentages, but the table fits itself with them. One table goes through the parents
+/// below, and has Chromium's width under each. Its cells hold 16 px and 32 + 24 px.
+#[test]
+fn column_percentages_widen_a_nested_table_only_when_it_fits_itself() {
+    let display = |display| rule(StylePropId::DISPLAY, StyleValue::Display(display));
+    let flex = || display(Display::Flex);
+    let column = StyleValue::FlexDirection(FlexDirection::Column);
+    let column = rule(StylePropId::FLEX_DIRECTION, column);
+    let start = rule(StylePropId::ALIGN, StyleValue::Align(Align::Start));
+    let absolute = rule(StylePropId::POSITION, StyleValue::Keyword(2));
+    let states: [(&[StyleRule], &[StyleRule], i32); 6] = [
+        (&[], &[], 6144),
+        (&[flex()], &[], 5248),
+        (&[flex()], &[absolute], 6144),
+        (&[], &[flex()], 5248),
+        (&[], &[flex(), column.clone(), start.clone()], 6144),
+        (&[flex(), column, start], &[], 5248),
+    ];
+    let mut session = CoreSession::new(1);
+    session.set_layout_factory(Some(driver_all_without_inline));
+    let (outer, inner, table) = session
+        .turn(|t| {
+            let space = Constraints::new(400 * 64, 400 * 64);
+            let mut mount = |parent: Option<_>, kind, rules: &[StyleRule]| {
+                let space = parent.map_or(space, |_| Constraints::default());
+                t.layout_node("", parent, kind, space, site(rules))
+            };
+            let root = mount(None, LayoutKind::Container, &[])?;
+            let outer = mount(Some(root), LayoutKind::Container, &[])?;
+            let inner = mount(Some(outer), LayoutKind::Container, &[])?;
+            let table = mount(Some(inner), LayoutKind::Table, &[])?;
+            let row = mount(Some(table), LayoutKind::TableRow, &[])?;
+            let share = rule(StylePropId::WIDTH, StyleValue::Percent(2000));
+            for (style, widths) in [(&[share][..], &[16][..]), (&[], &[32, 24])] {
+                let cell = mount(Some(row), LayoutKind::TableCell, style)?;
+                let wrap = [flex(), rule(StylePropId::WRAP, StyleValue::Keyword(1))];
+                let content = mount(Some(cell), LayoutKind::Container, &wrap)?;
+                for &width in widths {
+                    let style = [px(StylePropId::WIDTH, width), px(StylePropId::HEIGHT, 10)];
+                    mount(Some(content), LayoutKind::Container, &style)?;
+                }
+            }
+            Ok((outer, inner, table))
+        })
+        .unwrap();
+    for (at, (outside, inside, width)) in states.into_iter().enumerate() {
+        session
+            .turn(|t| {
+                t.set_layout_style(outer, site(outside))?;
+                t.set_layout_style(inner, site(inside))
+            })
+            .unwrap();
+        let rect = session.reader().get(table).unwrap().layout.unwrap().rect;
+        assert_eq!(rect.width, width, "state {at}");
+    }
+}

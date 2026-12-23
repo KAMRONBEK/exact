@@ -272,7 +272,9 @@ impl GridFrame {
             && geometry.basis[1] == Some(self.axes[1].as_ref().unwrap().fit.inner)
         {
             HeightProof::Definite
-        } else if self.measured_block {
+        } else if self.measured_block
+            && self.axes[1].as_ref().unwrap().fit.inner < geometry.limits[1][1]
+        {
             HeightProof::Measured
         } else {
             HeightProof::Unproved

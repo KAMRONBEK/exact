@@ -178,6 +178,53 @@ fn a_button_box_follows_its_parents_display() {
     assert_eq!(rect(&kept, button), rect(&fresh, fresh_button));
 }
 
+/// A block-level button fits its contents between their narrowest and widest sizes (HTML
+/// §15.5.3), a column's too. The contents wrap at 50 to 100 px. The widths are the pinned
+/// browser's.
+#[test]
+fn a_button_laid_out_as_a_column_fits_the_width_it_is_offered() {
+    let column = [
+        FLEX,
+        (
+            StylePropId::FLEX_DIRECTION,
+            StyleValue::FlexDirection(FlexDirection::Column),
+        ),
+    ];
+    let limited = [
+        &column[..],
+        &[
+            (StylePropId::MAX_WIDTH, px(80)),
+            (StylePropId::MARGIN_RIGHT, px(10)),
+        ],
+    ]
+    .concat();
+    for (style, widths) in [
+        (&column[..], [50, 60, 80, 100]),
+        (&limited[..], [50, 50, 70, 80]),
+    ] {
+        for (offer, width) in [40, 60, 80, 130].into_iter().zip(widths) {
+            let mut s = session();
+            let button = s
+                .turn(|t| {
+                    let space = Constraints::new(offer * 64, 400 * 64);
+                    let parent =
+                        t.layout_node("", None, LayoutKind::Container, space, site(&[]))?;
+                    let kind = LayoutKind::ButtonBox;
+                    let button = t.layout_node("", Some(parent), kind, NONE, site(style))?;
+                    let wrap = site(&[FLEX, (StylePropId::WRAP, StyleValue::Keyword(1))]);
+                    let row = t.layout_node("", Some(button), LayoutKind::Container, NONE, wrap)?;
+                    for _ in 0..2 {
+                        let part = [(StylePropId::WIDTH, px(50)), (StylePropId::HEIGHT, px(10))];
+                        t.layout_node("", Some(row), LayoutKind::Container, NONE, site(&part))?;
+                    }
+                    Ok(button)
+                })
+                .unwrap();
+            assert_eq!(rect(&s, button).width, width * 64, "offered {offer} px");
+        }
+    }
+}
+
 #[test]
 fn a_sized_button_caption_reflows_its_glyphs_in_a_flex_row() {
     let mut s = CoreSession::new(1);

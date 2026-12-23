@@ -61,6 +61,10 @@ extension ExactMacAppDelegate {
       let clip = scroll.documentVisibleRect
       return local.height > 0 && local.minY >= clip.minY && local.maxY <= clip.maxY
     }
+    until("fixed editor can scroll") {
+      fixed.textArea.bounds.height > fixed.contentView.bounds.height
+    }
+    checkFixedEditor(fixed, in: window)
     press("open")
     until("open") { find("message") != nil }
     guard let message = host.views[find("message")!] as? SceneTextAreaScroll,
@@ -77,6 +81,17 @@ extension ExactMacAppDelegate {
     else { fatalError("placeholder rectangle") }
     replace("One")
     check(30)
+    scroll.additionalSafeAreaInsets.top = 6
+    window.layoutIfNeeded()
+    let clip = scroll.contentView
+    let top = -clip.contentInsets.top
+    precondition(top == -6 && area.minSize.height == clip.bounds.height + top)
+    clip.scroll(to: NSPoint(x: 0, y: top))
+    area.applyGrowingEditor(host.snapshot?.row(id, .textstyle))
+    window.layoutIfNeeded()
+    precondition(clip.bounds.minY == top, "restyling hid the start of the draft")
+    scroll.additionalSafeAreaInsets.top = 0
+    window.layoutIfNeeded()
     replace("One\n")
     check(50)
     replace("One\nTwo\nThree\nFour")
@@ -197,5 +212,37 @@ extension ExactMacAppDelegate {
     probe.setSelectedRange(NSRange(location: 2, length: 5))
     probe.keyDown(with: shortcut)
     precondition(probe.pastes == 2 && probe.string == "a plain 🌊")
+  }
+}
+
+@MainActor private func checkFixedEditor(_ scroll: SceneTextAreaScroll, in window: NSWindow) {
+  let editor = scroll.textArea
+  let end = NSRange(location: editor.string.utf16.count, length: 0)
+  let frame = scroll.frame
+  let selection = editor.selectedRange()
+  editor.scrollToEndOfDocument(nil)
+  for extra: CGFloat in [0, 10.5, 14, 0] {
+    scroll.additionalSafeAreaInsets.bottom = extra
+    window.layoutIfNeeded()
+    let clip = scroll.contentView
+    let rect = editor.firstRect(forCharacterRange: end, actualRange: nil)
+    let local = editor.convert(window.convertFromScreen(rect), from: nil)
+    let last = clip.bounds.maxY - clip.contentInsets.bottom
+    guard local.height > 0, local.minY >= clip.bounds.minY,
+      abs(last - local.maxY - editor.textContainerInset.height) <= 1,
+      clip.bounds.minY > 0, clip.contentInsets.bottom >= extra - 1,
+      scroll.frame == frame, editor.selectedRange() == selection
+    else {
+      fatalError("Fixed editor at \(extra) cannot reach its last line \(local) in \(clip.bounds)")
+    }
+  }
+  let clip = scroll.contentView
+  editor.scroll(NSPoint(x: 0, y: clip.bounds.minY / 2))
+  let middle = clip.bounds.minY
+  precondition(middle > 0 && clip.bounds.maxY < editor.bounds.maxY)
+  for extra: CGFloat in [10, 0] {
+    scroll.additionalSafeAreaInsets.bottom = extra
+    window.layoutIfNeeded()
+    precondition(clip.bounds.minY == middle && editor.selectedRange() == selection)
   }
 }

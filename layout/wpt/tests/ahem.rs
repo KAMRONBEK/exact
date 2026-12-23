@@ -139,9 +139,9 @@ impl Shaper for Ahem {
                 };
                 Glyph {
                     id: glyph.id,
-                    // In the pinned browser, measureText(" ") on the default
-                    // 16 px serif face gives 4 px at the checker call.
-                    advance: if ch == ' ' && request.font == DEFAULT_SERIF {
+                    // The pinned 16 px serif face advances by 4 px for
+                    // both a space and a nonbreaking space.
+                    advance: if matches!(ch, ' ' | '\u{a0}') && request.font == DEFAULT_SERIF {
                         4.
                     } else {
                         glyph.advance * size

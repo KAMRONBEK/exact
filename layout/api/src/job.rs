@@ -648,6 +648,7 @@ impl<T: LayoutTree> LayoutJob<T> {
     }
     /// Public for tests and the corpus: no product lays out outside a turn.
     pub fn cancel(&mut self) {
+        self.state.deferred.collecting = None;
         if let Some(work) = self.state.abandoned() {
             self.state.retire(work);
             self.state.cancellations = self.state.cancellations.saturating_add(1)

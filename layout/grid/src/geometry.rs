@@ -951,7 +951,10 @@ impl GridFrame {
                 || (style.display == Display::Table
                     && style.size[0] == LengthValue::Auto
                     && space.inline_offer().is_some())))
-        .then(|| inline_content(space, ctx.tree.epoch(ctx.node)))
+        .then(|| IntrinsicInput {
+            fits_nested_table: style.part == Some(BoxPart::NestedTable),
+            ..inline_content(space, ctx.tree.epoch(ctx.node))
+        })
     }
 
     /// Fit the grid itself before expanding auto-repeat or sizing tracks.

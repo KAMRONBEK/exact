@@ -229,6 +229,12 @@ struct NativeRootScrollProbeMain {
       sm != nil && modalVC.contentScrollView(for: .top) === sm,
       "modal chrome missed lone native root scroll")
 
+    // A flattened text field can be a sibling even when authored in a layout slot.
+    let editor = UITextView()
+    routeRoot.addSubview(editor)
+    host.applyNavigationChrome(changed: true, coverage: [])
+    check(routeVC.topSetCalls.last ?? nil === s1, "text editing displaced the page scroller")
+
     // 3. Explicit chrome.scroll wins over nativeRootScrollView.
     let explicit = BarScroll()
     explicit.contentSize = CGSize(width: 800, height: 1200)

@@ -55,6 +55,8 @@ impl LayoutJob {
                 } else if let Some(item) = self.state.txn.undo.pop() {
                     self.evict_stale(item.edited_nodes(), Ordering::Less, &mut last_evicted);
                     item.release(&self.state.arena);
+                } else if self.state.keep_resize_of_turn() {
+                    // The records of a resize wait for the next edit.
                 } else if self.state.txn.dirty.pop().is_some() {
                     // A box of an edit no layout was asked for.
                 } else if !self
@@ -96,6 +98,7 @@ impl LayoutJob {
                 state.caches_peak = state.caches_peak.max(state.caches.len());
                 self.cancel();
                 self.state.txn.retired.clear();
+                self.state.deferred.drop_turn(&self.state.arena);
                 // What an abandoned revalidation kept goes with the turn's releases.
                 self.retire_isolated();
                 let count = self.state.txn.undo.len();

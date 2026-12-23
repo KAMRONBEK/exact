@@ -3,6 +3,9 @@ private final class CommandTarget: NSObject {
   var calls = 0
   @objc func performClose(_ sender: Any?) { calls += 1 }
   @objc func pasteAsPlainText(_ sender: Any?) { calls += 1 }
+  @objc func hide(_ sender: Any?) { calls += 1 }
+  @objc func hideOtherApplications(_ sender: Any?) { calls += 1 }
+  @objc func terminate(_ sender: Any?) { calls += 1 }
 }
 
 extension ExactMacAppDelegate {
@@ -24,6 +27,23 @@ extension ExactMacAppDelegate {
       }), plainPaste.target == nil, plainPaste.keyEquivalent == "V",
       plainPaste.keyEquivalentModifierMask == [.command, .option]
     else { fatalError("missing native Paste and Match Style shortcut") }
+    let command: NSEvent.ModifierFlags = .command
+    let expected: [(String, Selector?, String, NSEvent.ModifierFlags)] = [
+      ("Hide Menu Commands", #selector(NSApplication.hide(_:)), "h", command),
+      (
+        "Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]
+      ),
+      ("Show All", #selector(NSApplication.unhideAllApplications(_:)), "", command),
+      ("", nil, "", []),
+      ("Quit Menu Commands", #selector(NSApplication.terminate(_:)), "q", command),
+    ]
+    guard app.items.count == expected.count,
+      zip(app.items, expected).allSatisfy({ item, entry in
+        item.title == entry.0 && item.action == entry.1 && item.target == nil
+          && item.keyEquivalent == entry.2
+          && (item.isSeparatorItem || item.keyEquivalentModifierMask == entry.3)
+      })
+    else { fatalError("wrong standard application menu \(app.items)") }
     let windows = NSApp.windowsMenu!
     let zoom = windows.addItem(
       withTitle: "Agrandir", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
@@ -116,6 +136,8 @@ extension ExactMacAppDelegate {
       fatalError(
         "commands missed their standard menus: \(bar.items.map { $0.submenu?.title ?? "" })")
     }
+    precondition(
+      app.items.map(\.title) == ["Mailboxes", "", "Settings…", ""] + builtIns[0].map(\.title))
     let menus = bar.items.compactMap(\.submenu)
     precondition(
       menus.dropFirst().map(\.title) == [
@@ -355,7 +377,52 @@ extension ExactMacAppDelegate {
     guard archive.keyEquivalent == "e", archive.keyEquivalentModifierMask.isEmpty else {
       fatalError("archive failed to reclaim its key after field editing")
     }
-    precondition(NSApp.sendAction(mark.action!, to: mark.target, from: mark))
+
+    // An authored command takes a shortcut from the application menu only while it can act.
+    let bound = [
+      (app.items.first { $0.title == "Hide Menu Commands" }!, "Hold", "h", UInt16(4)),
+      (app.items.first { $0.title == "Hide Others" }!, "Solo", "h", 4),
+      (app.items.last!, "Leave", "q", 12),
+    ]
+    var sent = recorded()
+    for (native, title, letter, code) in bound {
+      let authored = bar.items.compactMap { $0.submenu?.item(withTitle: title) }.first!
+      let event = key(letter, native.keyEquivalentModifierMask, code)
+      let receiver = CommandTarget()
+      native.target = receiver
+      sent += title.prefix(1)
+      guard native.keyEquivalent.isEmpty, authored.keyEquivalent == letter,
+        window.performKeyEquivalent(with: event), recorded() == sent
+      else { fatalError("\(title) lost its shortcut: \(recorded())") }
+      sent += title.prefix(1)
+      guard bar.performKeyEquivalent(with: event), recorded() == sent, receiver.calls == 0
+      else { fatalError("\(native.title) took the shortcut from \(title): \(recorded())") }
+      choose(mute)
+      guard native.keyEquivalent == letter, authored.keyEquivalent.isEmpty,
+        !window.performKeyEquivalent(with: event), bar.performKeyEquivalent(with: event),
+        receiver.calls == 1, recorded() == sent
+      else { fatalError("\(native.title) did not take its shortcut back") }
+      choose(mute)
+      native.target = nil
+    }
+    // A command that refuses presses cannot hold the key, and AppKit's validation keeps it disabled.
+    let quit = app.items.last!
+    let quitKey = key("q", .command, 12)
+    let quitter = CommandTarget()
+    quit.target = quitter
+    // Each press replaces the Settings command and remounts every item.
+    func leaves(afterMark enabled: Bool) -> Bool {
+      choose(edit.item(withTitle: "Mark read")!)
+      edit.update()
+      return edit.item(withTitle: "Leave")!.isEnabled == enabled
+        && quit.keyEquivalent == (enabled ? "" : "q")
+    }
+    guard leaves(afterMark: false), !window.performKeyEquivalent(with: quitKey),
+      bar.performKeyEquivalent(with: quitKey), quitter.calls == 1, recorded() == sent
+    else { fatalError("a command without pointer events kept ⌘Q from Quit") }
+    precondition(leaves(afterMark: true))
+    quit.target = nil
+    choose(edit.item(withTitle: "Mark read")!)
     precondition(host.snapshot!.order.contains { host.snapshot!.text($0) == "Flagged" })
     let view = bar.items.first { $0.submenu?.title == "View" }!.submenu!
     precondition(view.items.first { $0.title == "Show unread" }?.state == .on)
@@ -474,6 +541,7 @@ extension ExactMacAppDelegate {
     precondition(selectAll.keyEquivalent == "a" && plainPaste.keyEquivalent == "V")
     precondition(settings().isEmpty && redo.keyEquivalent == "Z")
     precondition(bar.items.elementsEqual(standard, by: ===))
+    precondition(bound.allSatisfy { $0.0.keyEquivalent == $0.2 })
     for (menu, original) in zip([app, edit, windows], builtIns) {
       precondition(menu.items.elementsEqual(original, by: ===))
     }

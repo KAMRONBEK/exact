@@ -121,7 +121,8 @@ fn chrome_nominates_lone_native_root_scroll_and_refuses_drop_seed() -> Result<()
 
         let host_path = r.join("apple/native-views/NativeViewHost.swift");
         let host_src = fs::read_to_string(&host_path).map_err(|e| e.to_string())?;
-        let old = "view is SceneNativeViewContainer || view is UIScrollView";
+        let old =
+            "view is SceneNativeViewContainer || (view is UIScrollView && !(view is UITextView))";
         assert_eq!(
             host_src.matches(old).count(),
             1,

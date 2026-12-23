@@ -383,7 +383,7 @@ impl CoreLayoutDriver {
         if kind == LayoutKind::TableCell {
             crate::table::apply_cell_padding(style, self.terminal_tables, &mut out);
         }
-        if out.is_scroll_container() && self.math.is_some() {
+        if self.math.is_some() && (out.is_scroll_container() || kind == LayoutKind::TextArea) {
             if let Some((slot, _)) = self.math_slot {
                 self.record_padding(slot, limits);
             }
@@ -407,7 +407,7 @@ const OVERFLOW: [Overflow; 5] = [
     Overflow::Clip,
 ];
 
-const POSITION: [Position; 4] = [
+pub(crate) const POSITION: [Position; 4] = [
     Position::Static,
     Position::Relative,
     Position::Absolute,

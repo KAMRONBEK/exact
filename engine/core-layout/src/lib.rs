@@ -1123,8 +1123,9 @@ impl LayoutDriver for CoreLayoutDriver {
         let (shared, box_style) = self.restyle_reader(id, kind, style)?;
         self.nodes.find_mut(&slot_key(id)).unwrap().style = shared.clone();
         self.update_button_registration(key, kind, &box_style);
-        let display = self.job.tree().style(key).display;
-        let redisplayed = display != box_style.display;
+        let old = self.job.tree().style(key);
+        let redisplayed = old.display != box_style.display;
+        let renested = redisplayed || old.position != box_style.position;
         self.job.txn_set_shared_style(key, box_style);
         if !was_baseline && style.align == exact_core::style_ir::Align::Baseline {
             self.releaf_stale_children(key);
@@ -1154,6 +1155,9 @@ impl LayoutDriver for CoreLayoutDriver {
             self.mark_button_dirty(id);
         }
         self.table_on_style(id, kind);
+        if renested {
+            self.mark_nested_tables();
+        }
         Ok(Some(shared))
     }
 

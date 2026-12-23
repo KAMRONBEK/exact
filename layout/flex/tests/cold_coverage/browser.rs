@@ -948,3 +948,30 @@ fn a_wrapping_column_stretched_to_another_width_breaks_its_lines_at_its_height()
         ],
     );
 }
+
+#[test]
+fn a_wrapping_column_with_a_baseline_reads_the_min_content_width_of_an_item() {
+    let rigid = |s: &mut BoxStyle| {
+        s.flex_basis = px(120.);
+        s.flex_shrink = 0.;
+    };
+    let narrow = |s: &mut BoxStyle| {
+        s.size[0] = LengthValue::Keyword(SizeKeyword::MinContent);
+        s.flex_wrap = FlexWrap::Wrap;
+    };
+    let items = vec![
+        flex(narrow, vec![flex(rigid, vec![])]),
+        flex(|s| s.align_self = AlignSelf::Baseline, vec![]),
+    ];
+    check(
+        "",
+        flex(|s| s.size[0] = px(300.), vec![wrapping(|_| {}, items)]),
+        &[
+            [300., 0., 0., 0.],
+            [0., 0., 0., 0.],
+            [0., 0., 0., 0.],
+            [120., 0., 0., 0.],
+            [0., 0., 0., 0.],
+        ],
+    );
+}

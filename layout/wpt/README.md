@@ -71,7 +71,8 @@ refuse lost matches by name, and the ordinary replay names new matches.
 - **Documents.** Standards-mode HTML must parse without errors unless the
   reader can verify parser recovery by parsing a second copy.
   It can remove one redundant `<body>` start tag or one stray final `</div>`
-  (keeping trailing whitespace), make implied rows explicit
+  (keeping trailing whitespace), move a body start tag with an `onload`
+  handler before the paragraph that implied the body, make rows explicit
   before the first `td` in a table or row group, or move the three verified
   harness scripts from between `</head>` and `<body>` into the head.
   The second parse must be error-free and reproduce the same ordered node
@@ -135,53 +136,15 @@ refuse lost matches by name, and the ordinary replay names new matches.
   equal growth and automatic bases of 40 and 20 px take 70 and 50 px.
   [CSS Display §2.7](https://drafts.csswg.org/css-display/#transformations) ·
   [CSS Flexbox §4](https://www.w3.org/TR/css-flexbox-1/#flex-items)
-- **Replaced elements.** [The dimension reader](tests/replaced.rs) supplies
-  natural sizes and ratios for supported `img`, `canvas` and `svg` elements.
-  An `img` with an empty `src` and no `alt`, `width` or `height` attributes
-  can take both sizes from CSS. Require pixel lengths or percentages in
-  a horizontal block or flow root with pixel dimensions. Keep the image
-  in flow with static positioning, no ratio and no intrinsic limits.
-  A percentage in the image's preferred, minimum or maximum size needs
-  a basis on that axis. Refuse it when the parent has intrinsic limits
-  or participates as a flex item in main-axis sizing. The solver can ask
-  for the image's size before the parent establishes that basis.
-  The measurement fails if the solver asks for either natural dimension.
-
-  An inline `img` can also omit `src` when it has no alternate text,
-  dimension attributes or authored ratio. Keep the attribute absent in
-  the reading. Require static in-flow images whose sizes and any limits
-  resolve to pixels. Their horizontal block or flow root must have a
-  pixel width with no intrinsic width limits. Its height may be automatic.
-  On a 40 px line, a 50 px image and a 10 px image with a −20 px start
-  margin fit together. At −19 px the second image wraps.
-  [CSS 2 §10.3.2](https://www.w3.org/TR/CSS22/visudet.html#inline-replaced-width)
-
-  Check these lines in standards mode without scripted edits. Use
-  normal wrapping and spacing, uniform Ahem at a multiple of 5 px up to
-  10,000 px and whole-pixel line heights. Allow ASCII letters, digits
-  and collapsible spaces, tabs and line breaks. A text inline must
-  immediately follow an image and contain one run without leading or
-  trailing whitespace. Exclude generated boxes, decorated end edges
-  and a space before an image with a negative horizontal margin. Each
-  can change the first available break.
-
-  A `video` without a source, poster, controls, dimension attributes or
-  child elements uses a 300 × 150 px fallback. Only CSS can supply a ratio,
-  so a 72 px height limit alone leaves the width at 300 px.
-  [CSS Sizing 3 §5.1](https://www.w3.org/TR/css-sizing-3/#intrinsic-sizes)
-  Two positive absolute SVG dimensions supply the ratio ahead of `viewBox`.
-  A `viewBox` alone supplies a ratio with no natural dimensions. The layout
-  solver resolves the used size from the available space and CSS constraints.
-  Static SVG shapes with geometry and paint attributes remain in the
-  browser reading. The outer SVG is one measured leaf. Refuse nested SVGs,
-  style declarations, scripted edits and expectations on the shapes.
-  Allow only text inside `title` and `desc` because the HTML parser can
-  create HTML elements there.
-  [SVG 2 §8.12](https://www.w3.org/TR/SVG2/coords.html#IntrinsicSizing)
+- **Replaced elements.** The [dimension reader](replaced.md) resolves
+  natural sizes, ratios and dimension hints for images, canvases, video
+  and SVG. It also revalidates layout when a script loads a PNG.
 - **Attributes.** `id class style title data-*`, `dir=ltr|rtl`, and empty or English
   `lang` are admitted globally. `dir` supplies direction and bidi isolation.
-  `html` allows the HTML namespace declaration, `a` allows `href`, and `body` allows
-  `onload`. A `div` keeps `width` and `height` for selectors. Neither attribute
+  `html` allows the HTML namespace declaration and `a` allows `href`.
+  A body can handle `onload`. An image can handle it only for a
+  [verified source assignment](replaced.md#images-that-acquire-a-source).
+  A `div` keeps `width` and `height` for selectors. Neither attribute
   supplies a presentational hint on a `div`.
   `script` allows `src type`, `style` allows `media type`, `link` allows
   `rel href media type`, and `meta` allows UTF-8 and test metadata. Links may be a

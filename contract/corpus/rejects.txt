@@ -737,6 +737,66 @@ component App:
     column:
       children
 ---
+== syntax-children-without-slot
+component App:
+  view:
+    Row()
+component Row(@footer?: view):
+  view:
+    column:
+      text "row"
+      @fotto
+---
+== type-unknown-slot
+component App:
+  view:
+    Row():
+      @fotter:
+        text "under"
+component Row:
+  slot footer
+  view:
+    column:
+      text "row"
+      @footer
+---
+== type-missing-slot
+component App:
+  view:
+    Row()
+component Row(@footer: view):
+  view:
+    column:
+      text "row"
+      @footer
+---
+== type-misplaced-slot
+component App:
+  state long = true
+  view:
+    Row():
+      if long:
+        @footer:
+          text "under"
+component Row:
+  slot footer
+  view:
+    column:
+      text "row"
+      @footer
+---
+== type-undrawn-slot
+component App:
+  view:
+    Row():
+      @footer:
+        text "under"
+component Row:
+  slot footer
+  view:
+    column:
+      text "row"
+---
 == type-fn-return
 fn f(n: number) -> string = n + 1
 component A:

@@ -1,7 +1,7 @@
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
-use crate::{repeat::RepeatPlan, style::ContentAlign, table_columns::TableColumns, tracks::*};
+use crate::{repeat::RepeatPlan, style::ContentAlign, table::TableTracks, tracks::*};
 use alloc::collections::BTreeMap;
 use core::ops::Range;
 use exact_layout::*;
@@ -233,8 +233,7 @@ pub(crate) struct AxisSizing {
     covered: i64,
     pub cyclic_percentages: bool,
     pub used_by_columns: bool,
-    /// The columns of a table that take their widths from its cells.
-    pub table: Option<TableColumns>,
+    pub table: Option<Box<TableTracks>>,
     pub fit: TrackFit,
 }
 
@@ -251,9 +250,6 @@ pub(crate) struct TrackFit {
     fr_remainder: FrRemainder,
     index: usize,
     base_sum: LayoutSum,
-    pub table_max: Option<LayoutSum>,
-    pub table_rows: bool,
-    table_remainder_index: usize,
     growth_count: usize,
     next_growth_count: usize,
     auto_count: usize,
@@ -262,11 +258,11 @@ pub(crate) struct TrackFit {
     prefix: i128,
     grown: i64,
     offset: i64,
-    gap: LayoutUnit,
-    basis: Option<LayoutUnit>,
-    min: LayoutUnit,
+    pub gap: LayoutUnit,
+    pub basis: Option<LayoutUnit>,
+    pub min: LayoutUnit,
     max: LayoutUnit,
-    min_content: bool,
+    pub min_content: bool,
     align: ContentAlign,
     pub ratio_minimum: bool,
     pub intrinsic_bounds: [bool; 2],
@@ -402,6 +398,10 @@ impl AxisSizing {
             if self.contribution_need(&span) != ContributionNeed::None {
                 self.baselines.push((span, contribution));
             }
+            return;
+        }
+        if let Some(TableTracks::Rows(rows)) = self.table.as_deref_mut() {
+            rows.add(span, contribution.min_content);
             return;
         }
         let start = self.counts[span.start];
@@ -653,9 +653,12 @@ impl AxisSizing {
                 }
             }
             Phase::BeginGroup if self.table.is_some() => {
-                let fit = &self.fit;
-                let table = self.table.as_mut().unwrap();
-                if table.step(fit.gap, fit.basis, fit.min_content, &mut self.tracks) {
+                if self
+                    .table
+                    .as_mut()
+                    .unwrap()
+                    .step(&self.fit, &mut self.tracks)
+                {
                     self.index = 0;
                     self.phase = Phase::Fit;
                 }
@@ -858,15 +861,6 @@ impl TrackFit {
             self.active_count += usize::from(!t.collapsed);
             self.leading_collapsed += usize::from(self.active_count == 0);
             self.base_sum = self.base_sum.add_unit(t.base);
-            if let Some(total) = self.table_max {
-                // The last column takes the remainder. Rows with zero height
-                // participate only when every row has zero height.
-                if !self.table_rows || total == LayoutSum::ZERO || t.limit() > LayoutUnit::ZERO {
-                    self.table_remainder_index = self.index;
-                }
-                self.table_max = (t.min == Breadth::Auto && t.max == Breadth::Auto)
-                    .then(|| total.add_unit(t.limit()));
-            }
             self.growth_count += usize::from(t.limit() > t.base);
             self.auto_count += usize::from(t.max == Breadth::Auto);
             if t.weight() > 0 {
@@ -878,12 +872,6 @@ impl TrackFit {
                 ));
             }
             self.index += 1;
-            return;
-        }
-        if self.table_max.is_some() {
-            // Automatic table tracks interpolate once during positioning.
-            self.align = ContentAlign::Stretch;
-            self.phase = FitPhase::Expand;
             return;
         }
         self.free = self
@@ -1048,33 +1036,14 @@ impl TrackFit {
         track.start = self.offset + start;
         let positive = self.free.max(0);
         if self.align == ContentAlign::Stretch && track.max == Breadth::Auto && positive > 0 {
-            let count = self.active_count as i64;
             let remaining = (self.auto_count as i128 - self.prefix) as i64;
-            let increase = match self.table_max {
-                Some(_) if self.index == self.table_remainder_index => positive - self.distributed,
-                Some(max) => table_growth(track, positive, self.base_sum, max, count),
-                None => (positive - self.distributed) / remaining,
-            };
+            let increase = (positive - self.distributed) / remaining;
             track.base = track.base + unit(increase);
             self.distributed += increase;
             self.prefix += 1;
         }
         self.offset += i64::from(track.base.raw());
         self.index += 1;
-    }
-}
-
-// Up to max-content, weight by how much each column can grow. Distribute
-// excess width or height by the resulting track sizes (CSS Tables 3 §3.9–10).
-fn table_growth(track: &Track, free: i64, min: LayoutSum, max: LayoutSum, count: i64) -> i64 {
-    let room = max.raw() - min.raw();
-    let growth = i64::from((track.limit() - track.base).raw());
-    if free < room {
-        share(free, growth.into(), room.into())
-    } else if max == LayoutSum::ZERO {
-        free / count
-    } else {
-        growth + share(free - room, track.limit().raw().into(), max.raw().into())
     }
 }
 

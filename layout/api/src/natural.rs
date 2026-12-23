@@ -175,10 +175,7 @@ pub(crate) fn style_natural_ok(s: &BoxStyle, calc: &CalcTable, deps: &SubtreeDep
         && !s.uses_intrinsic_keyword(1)
         && (s.display != Display::Flex
             || s.flex_wrap == FlexWrap::Nowrap
-            || matches!(
-                s.flex_direction,
-                FlexDirection::Row | FlexDirection::RowReverse
-            ))
+            || !s.flex_direction.is_column())
         // Sticky displacement is projected from the accepted flow geometry.
         // Absolute descendants contained inside the subtree see the same containing
         // block when the measured height holds; escaping ones are refused via out_of_flow.
@@ -316,11 +313,7 @@ fn natural_box(
                 .all(|track| row_track_independent(track, calc));
     }
     let is_flex = s.display == Display::Flex
-        && (s.flex_wrap == FlexWrap::Nowrap
-            || matches!(
-                s.flex_direction,
-                FlexDirection::Row | FlexDirection::RowReverse
-            ));
+        && (s.flex_wrap == FlexWrap::Nowrap || !s.flex_direction.is_column());
     if depth == 0 || (s.display != Display::Block && !is_flex) {
         return false;
     }
@@ -348,11 +341,7 @@ fn natural_box(
         return false;
     }
     *budget -= children.len() as u16;
-    let col_flex = is_flex
-        && matches!(
-            s.flex_direction,
-            FlexDirection::Column | FlexDirection::ColumnReverse
-        );
+    let col_flex = is_flex && s.flex_direction.is_column();
     for &c in children {
         let cs = tree.style(c);
         if cs.display == Display::None {

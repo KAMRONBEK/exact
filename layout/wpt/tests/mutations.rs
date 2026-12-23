@@ -15,6 +15,7 @@ mod columns;
 pub(crate) mod construct;
 pub(crate) mod flex;
 mod grid;
+pub(crate) mod image;
 mod scroll;
 pub(crate) mod select;
 pub(crate) use grid::resize::grid_load;
@@ -29,6 +30,11 @@ pub const STYLE_CHANGE_HELPER_SUFFIX: &str = "support/style-change.js";
 pub enum ScriptAction {
     Flex(flex::Edit),
     SetInputValue(usize),
+    /// Supply natural dimensions to an image that began without a source.
+    LoadImage {
+        index: usize,
+        src: String,
+    },
     /// Append and remove one new grid item with no intervening layout read.
     TemporaryGridItem {
         grid: usize,

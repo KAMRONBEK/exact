@@ -896,3 +896,79 @@ component App
         previous = top;
     }
 }
+
+#[cfg(exact_native)]
+#[test]
+fn textarea_reaches_the_owner_edge_without_spending_the_inset_twice() {
+    let source = r#"
+routes nav:
+  home "/"
+component App:
+  view:
+    main width="100%" height="100%":
+      for page in stack(nav) key=page.id:
+        column navigationKey=`${page.id}` position="absolute" inset=0 testId="page":
+          column flex=1 testId="body"
+          column testId="slot" height=88 flex-shrink=0 position="relative":
+            textarea aria-label="Note" testId="note" position="absolute" inset=0 box-sizing="border-box" appearance="none"
+              -exact-safe-area-ignore="POLICY"
+              padding=12 padding-bottom="PADDING"
+"#;
+
+    // A field that reaches without compensating has the same frame but exposes
+    // the last line. A field that stops short has the right text box alone.
+    for (policy, padding, reaches, clears) in [
+        (
+            "container bottom",
+            "calc(12px + var(--exact-safe-area-inset-bottom))",
+            true,
+            true,
+        ),
+        ("container bottom", "12px", true, false),
+        ("none", "12px", false, true),
+    ] {
+        let plan = compile(&source.replace("POLICY", policy).replace("PADDING", padding));
+        let mut engine = grouped::uikit(&plan, host(sample_at(466., 900.).viewport()));
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        sync_snapshot(&mut engine, &mut scene);
+        let page = mounted(&mut engine, &scene, "page");
+        let field = mounted(&mut engine, &scene, "note");
+        for bottom in [34., 12.5, 0., 34.] {
+            let owner = OwnerSample {
+                width: 402.,
+                height: 678.,
+                cover: 0,
+                safe_area: SafeAreaInsets {
+                    bottom,
+                    ..Default::default()
+                },
+            };
+            assert_eq!(engine.update_owner(page, Some(owner)), Verdict::Accepted);
+            sync_snapshot(&mut engine, &mut scene);
+            assert_eq!(mounted(&mut engine, &scene, "note"), field);
+            let safe_bottom = owner.height - bottom;
+            let slot = node_frame(&mut engine, &scene, "slot");
+            assert_eq!(slot, (0., safe_bottom - 88., owner.width, 88.));
+            assert_eq!(node_frame(&mut engine, &scene, "body").3, slot.1);
+            let (x, y, width, height) = node_frame(&mut engine, &scene, "note");
+            assert_eq!((x, y, width), (0., 0., owner.width));
+            let (insets, _) = scene.row::<exact_scene::FieldInsets>(field.node).unwrap();
+            assert_eq!([insets.top, insets.right, insets.left], [12.; 3]);
+            let revision = scene.header.revision;
+            let paid = engine
+                .scroll_clearance(revision, field.node)
+                .unwrap()
+                .credit;
+            assert_eq!(paid.bottom, if reaches && clears { bottom } else { 0. });
+            assert_eq!([paid.top, paid.right, paid.left], [0.; 3]);
+            assert!(engine.scroll_terms(revision, field.node).is_none());
+            let edge = slot.1 + height;
+            assert_eq!(edge, if reaches { owner.height } else { safe_bottom });
+            let text_bottom = edge - insets.bottom;
+            let expected = if clears { safe_bottom } else { edge };
+            assert_eq!(text_bottom, expected - 12.);
+            assert_eq!(engine.update_owner(page, Some(owner)), Verdict::Idle);
+        }
+    }
+}

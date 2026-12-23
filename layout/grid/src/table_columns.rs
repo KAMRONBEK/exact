@@ -9,8 +9,8 @@ use exact_layout::*;
 
 /// A share of the table's width, in parts of `WHOLE`. Parts of a sum of percentages add up
 /// exactly, which tells whether they leave any width.
-type Share = i64;
-const WHOLE: Share = 100_000_000;
+pub(crate) type Share = i64;
+pub(crate) const WHOLE: Share = 100_000_000;
 
 /// The width of a table whose percentages leave no room for its other columns, in raw units.
 const UNBOUNDED: i64 = 1_000_000 * 64;
@@ -37,19 +37,21 @@ impl CellWidths {
         let cap = resolve_length(style.max_size[0], None, calc)?.map_or(LayoutUnit::MAX, border);
         let min = content.min_content.min(cap).max(least);
         let max = size.unwrap_or(content.max_content).min(cap).max(min);
-        let share = |v: LengthValue| {
-            let percent = v.is_percentage().then(|| v.sum(calc)).flatten()?;
-            let fraction = percent.percent.fraction() + percent.fraction;
-            Some((fraction.clamp(0., 1.) * WHOLE as f64 + 0.5) as Share)
-        };
-        let most = share(style.max_size[0]).unwrap_or(WHOLE);
+        let most = share(style.max_size[0], calc).unwrap_or(WHOLE);
         Ok(Self {
             min: min.raw().into(),
             max: max.raw().into(),
-            share: share(style.size[0]).map(|s| s.min(most)),
+            share: share(style.size[0], calc).map(|s| s.min(most)),
             sized: size.is_some(),
         })
     }
+}
+
+/// The share a percentage stands for.
+pub(crate) fn share(size: LengthValue, calc: &CalcTable) -> Option<Share> {
+    let percent = size.is_percentage().then(|| size.sum(calc)).flatten()?;
+    let fraction = percent.percent.fraction() + percent.fraction;
+    Some((fraction.clamp(0., 1.) * WHOLE as f64 + 0.5) as Share)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -88,12 +90,15 @@ pub(crate) struct TableColumns {
     next: Option<usize>,
     /// The least width of all columns, from the captions.
     floor: LayoutUnit,
+    /// Whether the percentages can widen the table.
+    shares: bool,
 }
 
 impl TableColumns {
-    pub fn new(count: usize) -> Self {
+    pub fn new(count: usize, shares: bool) -> Self {
         Self {
             columns: vec![Column::default(); count],
+            shares,
             ..Self::default()
         }
     }
@@ -151,13 +156,14 @@ impl TableColumns {
         let width = match basis {
             Some(basis) => i64::from(basis.raw()) - gaps,
             None if min_content => 0,
-            None => preferred(&self.columns),
+            None if self.shares => preferred(&self.columns),
+            None => self.columns.iter().map(|c| c.max).sum(),
         };
         let width = width.max(least).max(i64::from(self.floor.raw()) - gaps);
         let widths = fit(&self.columns, width, true);
         for ((track, column), width) in tracks.iter_mut().zip(&self.columns).zip(widths) {
             let width = LayoutSum::from_raw(width).saturate_to_unit();
-            track.set_width(width);
+            track.set_size(width);
             track.collapsed = !column.starts;
         }
         true
@@ -204,7 +210,7 @@ fn spread(columns: &mut [Column], cell: &CellWidths, gap: i64) {
     }
 }
 
-fn part(amount: i64, weight: i64, total: i64) -> i64 {
+pub(crate) fn part(amount: i64, weight: i64, total: i64) -> i64 {
     (i128::from(amount) * i128::from(weight) / i128::from(total)) as i64
 }
 
@@ -238,57 +244,60 @@ fn preferred(columns: &[Column]) -> i64 {
 fn fit(columns: &[Column], width: i64, widen_sized: bool) -> Vec<i64> {
     let mut widths: Vec<_> = columns.iter().map(|c| c.min).collect();
     let mut left = width - widths.iter().sum::<i64>();
-    if left <= 0 {
-        return widths;
-    }
+    let is = |class, i: usize| columns[i].starts && columns[i].class() == class;
     for class in [Class::Percentage, Class::Sized, Class::Automatic] {
-        let room = |c: &Column| match c.share {
-            Some(share) => (part(width, share, WHOLE) - c.min).max(0),
-            None => c.max - c.min,
-        };
-        let members = columns.iter().filter(|c| c.starts && c.class() == class);
-        let total: i64 = members.map(room).sum();
-        grow(columns, &mut widths, class, left.min(total), room);
-        left -= total;
         if left <= 0 {
             return widths;
         }
+        let room = |i: usize| {
+            let column = &columns[i];
+            let most = column.share.map_or(column.max, |s| part(width, s, WHOLE));
+            is(class, i).then(|| (most - column.min).max(0))
+        };
+        left = fill(&mut widths, left, room);
     }
-    let has = |class| columns.iter().any(|c| c.starts && c.class() == class);
-    if has(Class::Automatic) {
-        grow(columns, &mut widths, Class::Automatic, left, |c| c.max);
-    } else if has(Class::Sized) && (widen_sized || !has(Class::Percentage)) {
-        grow(columns, &mut widths, Class::Sized, left, |c| c.max);
-    } else {
-        let share = |c: &Column| c.share.unwrap_or_default();
-        grow(columns, &mut widths, Class::Percentage, left, share);
+    if left > 0 {
+        let has = |class| (0..columns.len()).any(|i| is(class, i));
+        let class = if has(Class::Automatic) {
+            Class::Automatic
+        } else if has(Class::Sized) && (widen_sized || !has(Class::Percentage)) {
+            Class::Sized
+        } else {
+            Class::Percentage
+        };
+        let weight = |i: usize| columns[i].share.unwrap_or(columns[i].max);
+        grow(&mut widths, left, |i| is(class, i).then(|| weight(i)));
     }
     widths
 }
 
-/// Share `amount` among the columns of `class` by `weight`, or equally if all weights are
-/// zero. The last one takes the rounding remainder.
-fn grow(
-    columns: &[Column],
-    widths: &mut [i64],
-    class: Class,
-    amount: i64,
-    weight: impl Fn(&Column) -> i64,
-) {
-    let member = |c: &&Column| c.starts && c.class() == class;
-    let count = columns.iter().filter(member).count();
-    let total: i64 = columns.iter().filter(member).map(&weight).sum();
-    let mut left = amount;
-    let members = columns.iter().zip(widths).filter(|(c, _)| member(c));
-    for (index, (column, width)) in members.enumerate() {
-        let increase = if index + 1 == count {
+/// Let the sizes that have room grow by up to that much, in proportion to it. Returns what
+/// is left of `amount`, negative if there was not enough.
+pub(crate) fn fill(sizes: &mut [i64], amount: i64, room: impl Fn(usize) -> Option<i64>) -> i64 {
+    let total = (0..sizes.len()).filter_map(&room).sum();
+    grow(sizes, amount.min(total), room);
+    amount - total
+}
+
+/// Share `amount` among the sizes that have a weight, in proportion to it, or equally if all
+/// weights are zero. The last one takes the rounding remainder.
+pub(crate) fn grow(sizes: &mut [i64], amount: i64, weight: impl Fn(usize) -> Option<i64>) {
+    let weights = || (0..sizes.len()).filter_map(&weight);
+    let (count, total) = (weights().count(), weights().sum());
+    let (mut left, mut seen) = (amount, 0);
+    for (index, size) in sizes.iter_mut().enumerate() {
+        let Some(weight) = weight(index) else {
+            continue;
+        };
+        seen += 1;
+        let increase = if seen == count {
             left
         } else if total != 0 {
-            part(amount, weight(column), total)
+            part(amount, weight, total)
         } else {
             amount / count as i64
         };
-        *width += increase;
+        *size += increase;
         left -= increase;
     }
 }
