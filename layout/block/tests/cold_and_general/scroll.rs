@@ -118,3 +118,40 @@ fn a_negative_end_margin_stops_at_the_start_edge_in_both_directions() {
     bounds(Direction::Rtl, [5., -15.], -5, 325);
     bounds(Direction::Rtl, [5., -5.], -10, 330);
 }
+
+/// Lines below the box of a flex item are in reach, however its height came to be less than
+/// theirs. The text is 48px high in 100px and 80px in 50px, and its first line fits the box.
+#[test]
+fn lines_below_a_flex_item_scroll() {
+    let extent = |mut flex: BoxStyle, item: BoxStyle, scrolled| {
+        let mut scroller = style(Display::Block);
+        scroller.overflow = [Overflow::Hidden; 2];
+        scroller.position = Position::Relative;
+        flex.display = Display::Flex;
+        assert_root(
+            node(scroller, vec![node(flex, vec![text(item)])]),
+            |f| f.scroll.as_ref().unwrap().overflow.height,
+            units(scrolled),
+        );
+    };
+    let mut row = BoxStyle::default();
+    row.size[0] = px(100.);
+    let mut limited = BoxStyle::default();
+    limited.max_size[1] = px(20.);
+    extent(row.clone(), limited.clone(), 48);
+    limited.overflow = [Overflow::Hidden; 2];
+    extent(row.clone(), limited, 20);
+    row.max_size[1] = px(20.);
+    let mut stretched = BoxStyle::default();
+    extent(row.clone(), stretched.clone(), 48);
+    stretched.padding[0] = px(3.);
+    extent(row, stretched, 51);
+    let mut column = BoxStyle::default();
+    column.flex_direction = FlexDirection::Column;
+    column.position = Position::Absolute;
+    let mut sized = BoxStyle::default();
+    [sized.max_size[0], sized.size[1]] = [px(50.), px(20.)];
+    extent(column.clone(), sized.clone(), 80);
+    column.size[0] = px(100.);
+    extent(column, sized, 80);
+}

@@ -22,6 +22,7 @@ import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.WindowInsetsController
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
@@ -143,6 +144,7 @@ class CanvasProbe : Instrumentation() {
         val run = runCatching {
             onMain {
                 checkBoxClips(targetContext)
+                checkSheetBars(targetContext)
                 checkDefaultSheetDrag(targetContext)
                 val inkErrors = mutableListOf<String>()
                 for (dpi in listOf(160, 240, 320, 420, 560)) {
@@ -983,6 +985,38 @@ private fun checkBoxClips(context: Context) {
     expectPixel(32, 56, Color.TRANSPARENT)
 }
 
+@Suppress("DEPRECATION")
+private fun checkSheetBars(context: Context) {
+    val window = checkNotNull(android.app.Dialog(context).window)
+    window.applyEdgeToEdge(Color.TRANSPARENT)
+    val backdrop = FrameLayout(context)
+    val modern = Build.VERSION.SDK_INT >= 30
+    val status = if (modern) WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+    val navigation = if (modern) WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS else View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+    fun checkIcons(dark: Boolean, ground: Int, expected: Int) {
+        val luminance = if (ground == Color.TRANSPARENT) null else Color.luminance(ground)
+        val bars = sheetBars(SheetBarInsets(2, 2), 2, luminance, narrow = true, darkMode = dark, attached = false)
+        backdrop.applySheetBars(window, bars)
+        val appearance = if (modern) {
+            checkNotNull(window.insetsController).systemBarsAppearance
+        } else {
+            val flags = window.decorView.systemUiVisibility
+            check(flags and View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION != 0)
+            flags
+        }
+        check(appearance and (status or navigation) == expected)
+    }
+    checkIcons(true, Color.WHITE, navigation)
+    val pixels = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+    backdrop.layout(0, 0, 4, 4)
+    backdrop.draw(Canvas(pixels))
+    check(pixels.getPixel(0, 1) == Color.TRANSPARENT && Color.red(pixels.getPixel(0, 2)) == 255)
+    checkIcons(false, Color.BLACK, status)
+    check(backdrop.background == null)
+    checkIcons(false, Color.TRANSPARENT, status or navigation)
+    checkIcons(true, Color.TRANSPARENT, 0)
+}
+
 internal fun checkDefaultSheetDrag(context: Context) {
     val density = context.resources.displayMetrics.density
     fun px(dp: Int) = (dp * density).roundToInt()
@@ -1004,8 +1038,13 @@ internal fun checkDefaultSheetDrag(context: Context) {
         state.handleInsetPx(106f, available, density),
     )
     fun exact(size: Int) = View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY)
-    card.measure(exact(px(390)), exact(height))
-    card.layout(0, 0, px(390), height)
+    val navigation = px(24)
+    card.setPadding(0, 0, 0, navigation)
+    card.measure(exact(px(390)), exact(height + navigation))
+    card.layout(0, 0, px(390), height + navigation)
+    check(card.detentHeightPx() == stops.single())
+    card.animateToSelectedDetent()
+    check(!card.isAnimatingToHeight(height)) { "The navigation background changed the selected height" }
     check(!card.isImportantForAccessibility) { "The card exposes an unnamed action around the sheet" }
     check(card.content.top == px(28) && card.content.height == ceil(106f * density).toInt())
     val start = SystemClock.uptimeMillis()
@@ -1296,11 +1335,14 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
     check(abs(port.scrollY) < 1f)
     port.height = 200f
     row.y = port.height
-    scene.revision++
-    fields.sync(false)
-    layout()
-    check(edit.parent === content && edit.isFocused && abs(edit.bottom - px(180)) <= 1) {
-        "Expected 20 dp below the editor at offset ${port.scrollY}"
+    for (height in listOf(32f, 48f)) {
+        scene.nodes.getValue(2).height = height
+        scene.revision++
+        fields.sync(false)
+        layout()
+        check(edit.parent === content && edit.isFocused && abs(edit.bottom - px(180)) <= 1) {
+            "Expected 20 dp below the ${height} dp editor at offset ${port.scrollY}"
+        }
     }
     drag(32)
     check(abs(port.scrollY - 76f) < 1f) { "Focus overrode a later drag" }

@@ -1050,23 +1050,20 @@ fn solve_simple_flex_items(
                 let cid = guard.take(idx).unwrap();
                 (cid, it.prebuilt_overflow, it.baselines, it.prebuilt_proof)
             } else {
-                let child_baseline =
-                    if it.is_leaf() && a == 0 && it.stretch() && final_cross != it.cross_used {
-                        let content_h = (h - it.edges[1]).max(ZERO);
+                let mut child_baseline = it.baselines.first;
+                let content_h = (h - it.edges[1]).max(ZERO);
+                if it.is_leaf() && content_h < it.nat_h {
+                    cold_path();
+                    let src = tree.leaf_source(it.node).flatten()?;
+                    // Only the general solver reports the lines that show below a box.
+                    if shows_overflow(src.as_ref(), tree, it.node) {
+                        return None;
+                    }
+                    if src.baseline_stays_in_box() {
                         let bottom = content_h + it.padding.top + it.border.top;
-                        let held = it.baselines.first > Some(bottom)
-                            && tree
-                                .leaf_source(it.node)
-                                .flatten()
-                                .is_none_or(|src| src.baseline_stays_in_box());
-                        if held {
-                            Some(bottom)
-                        } else {
-                            it.baselines.first
-                        }
-                    } else {
-                        it.baselines.first
-                    };
+                        child_baseline = child_baseline.min(Some(bottom));
+                    }
+                }
                 let cinfo = tree.node_info(it.node);
                 let child_space = support::leaf_layout_space(
                     ctx,

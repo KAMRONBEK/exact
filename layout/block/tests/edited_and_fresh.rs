@@ -44,12 +44,16 @@ impl MeasureLeaf for Words {
     fn natural_block_is_final(&self) -> bool {
         true
     }
+    fn text_can_overflow(&self) -> bool {
+        true
+    }
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
         let width = known[0].unwrap_or(units(40 * self.0));
         let fit = (width.raw() / 64 / 40).max(1);
         let natural = units(16 * ((self.0 + fit - 1) / fit));
         let mut metrics = LeafMetrics::fixed([width, known[1].unwrap_or(natural)]);
         metrics.contributions[1] = MinMaxSizes::fixed(natural);
+        metrics.widest_line = width.max(units(40));
         if known[0].is_none() {
             metrics.contributions[0].min_content = units(40);
         }
@@ -1407,4 +1411,42 @@ fn a_ratio_box_keeps_its_width_when_a_limit_beside_its_row_changes() {
         node(style(Display::Flex), vec![item]),
         &[Edit::Style(2, limited)],
     );
+}
+
+/// A text that gets a height still wraps at its maximum width: its lines reach 80px down, as
+/// in Chromium.
+#[test]
+fn a_text_that_gets_a_height_shows_all_its_lines() {
+    let mut limited = BoxStyle::default();
+    limited.max_size[0] = px(50.);
+    let mut edited = limited.clone();
+    edited.size[1] = px(20.);
+    let inner = node(column(), vec![text(limited, 5)]);
+    let inner = node(flex(FlexDirection::Row), vec![inner]);
+    assert_fresh(
+        node(flex(FlexDirection::Row), vec![inner]),
+        &[Edit::Style(3, edited)],
+    );
+}
+
+/// A text keeps no width from the row it grew in once the row is a block: in Chromium its
+/// ratio makes it 22.5px wide under a height of 15px, and `max-content` as wide as its word.
+#[test]
+fn a_text_that_grew_in_a_row_gets_its_own_width_in_a_block() {
+    let mut row = flex(FlexDirection::Row);
+    row.size[1] = px(60.);
+    let block = sized(LengthValue::Auto, px(60.));
+    let mut item = style(Display::Block);
+    item.flex_grow = 1.;
+    item.align_self = AlignSelf::FlexStart;
+    item.max_size[1] = px(15.);
+    let mut ratio = item.clone();
+    ratio.aspect_ratio = Some(AspectRatio::new(3., 2.));
+    item.size[0] = LengthValue::Keyword(SizeKeyword::MaxContent);
+    for item in [ratio, item] {
+        assert_fresh(
+            node(row.clone(), vec![text(item, 1)]),
+            &[Edit::Style(0, block.clone())],
+        );
+    }
 }

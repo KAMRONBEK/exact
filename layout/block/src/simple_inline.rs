@@ -590,6 +590,8 @@ fn in_flow_space(
     if cinfo.children.is_empty()
         && cinfo.has_leaf
         && cs.leaf_sizing == LeafSizing::BlockText
+        && cs.aspect_ratio.is_none()
+        && !cs.size[0].is_intrinsic_keyword()
         && matches!(resolve_length(cs.size[0], Some(inner_w), calc), Ok(None))
     {
         space.fixed[0] = Some((avail_w, Definite(true)));

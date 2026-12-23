@@ -71,6 +71,7 @@ internal class FieldPlacement {
 // same geometry must leave the user's offset alone.
 internal class FieldFocus(private val id: Int, private val generation: Int) {
     private var revision = -1L
+    private var fieldHeight = 0f
     private var marginTop = 0f
     private var marginBottom = 0f
     private val heights = HashMap<Int, Pair<Int, Float>>(2)
@@ -84,8 +85,9 @@ internal class FieldFocus(private val id: Int, private val generation: Int) {
         ) return false
         val above = (field.fieldHints?.scrollMarginTop ?: 0f).coerceAtLeast(0f)
         val below = (field.fieldHints?.scrollMarginBottom ?: 0f).coerceAtLeast(0f)
-        if (above != marginTop || below != marginBottom) {
+        if (field.height != fieldHeight || above != marginTop || below != marginBottom) {
             heights.clear()
+            fieldHeight = field.height
             marginTop = above
             marginBottom = below
         }
