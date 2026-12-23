@@ -387,7 +387,7 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
     // Replay the clock and its loaded catalog in one transaction, including on retry.
     let mut gates = String::from("function gates(){platformReplay();");
     if let Some(slot) = crate::texts::clock_slot(plan) {
-        gates.push_str(&format!("s{slot}=$textsReady;"));
+        gates.push_str(&crate::texts::replay(plan, slot));
     }
     runtime.patch("function gates(){", &gates)?;
     if keyed(plan) {

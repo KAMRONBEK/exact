@@ -82,6 +82,8 @@ pub(crate) struct Census {
     pub fragment_mode: Option<String>,
     pub title: String,
     pub app_id: Option<String>,
+    /// The document language app.json names.
+    pub(crate) lang: Option<String>,
     pub(crate) mounted_refs: bool,
     pub(crate) settings: Option<crate::web_persist::Settings>,
     /// The manifest's `auth.web`, with its issuer, for a page with web sign-in (`auth.rs`).
@@ -183,6 +185,7 @@ impl Census {
             length_stops: self.length_stops.clone(),
             row_markup: self.row_markup.clone(),
             scheme_cookie: self.scheme_cookie.clone(),
+            lang: self.lang.clone(),
             control_paint: self.control_paint.clone(),
             frame_sizing: self.frame_sizing.clone(),
             pointer: self.pointer.clone(),

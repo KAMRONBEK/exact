@@ -58,7 +58,8 @@ with `--fragment`, `--embed` or `--agent-manifest`.
   replacement value or promise, or return `run()` to call the app. Use the
   browser's request controls for HTTP sources.
 
-The manifest supplies `name` and optional `lang` (English when absent).
+The manifest supplies `name` and optional `lang` (the base `strings` table's
+locale when absent, or English without tables).
 The compiler also requires its normal `app.id` and `app.name`. The document
 leaves colour scheme to the browser and uses system typography. The empty
 data favicon prevents a second network request without shipping an icon.

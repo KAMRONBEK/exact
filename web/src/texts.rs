@@ -1,6 +1,6 @@
 //! Localized texts on the web (LLP 1060). The locale slot changes only once
-//! the selected table is available.
-use crate::{plan::Plan, resource::quote};
+//! the selected table is available, and the document's language follows it.
+use crate::{census::Census, plan::Plan, resource::quote};
 use exact_plan::LocalesRow;
 use std::collections::BTreeMap;
 
@@ -10,6 +10,15 @@ const DIR: &str = "exact-texts";
 // select locale names without contributing any messages.
 pub(crate) fn enabled(plan: &Plan) -> bool {
     !plan.texts.is_empty()
+}
+
+/// The attributes of a document that opens on the base table. `lang` in app.json can name its
+/// language more closely.
+pub(crate) fn document(plan: &exact_plan::Plan, declared: Option<&str>) -> String {
+    let base = plan.locales.first();
+    let tag = declared.unwrap_or_else(|| base.map_or("en", |row| plan.str(row.name)));
+    let dir = crate::control_emission::pick(base.is_some_and(|r| r.rtl), r#" dir="rtl""#);
+    format!(r#"lang="{}"{dir}"#, crate::sanitize::escape(tag))
 }
 
 /// Whether the page can need the table of a language other than its base.
@@ -28,10 +37,43 @@ pub(crate) fn clock_slot(plan: &Plan) -> Option<usize> {
     slot(plan).filter(|_| crate::wall_time::reads(plan).contains("resolvedLocale"))
 }
 
+/// The clock's turns take the loaded table with the sample that names it.
+pub(crate) fn replay(plan: &Plan, slot: usize) -> String {
+    if !loads(plan) {
+        return format!("s{slot}=$textsReady;");
+    }
+    format!("if(s{slot}!==$textsReady){{s{slot}=$textsReady;queueMicrotask($textsShown);}}")
+}
+
 /// The longest matching subtag prefix, as in Plan::resolve_locale.
 pub(crate) fn lookup(plan: &Plan) -> String {
     let tags = crate::resource::comma(plan.locales.iter().map(|row| quote(plan.str(row.name))));
     format!("const tags=[{tags}];let requested=navigator.language.toLowerCase(),resolved;while(requested){{resolved=tags.find(tag=>tag.toLowerCase()===requested);if(resolved)break;const end=requested.lastIndexOf('-');if(end<0)break;requested=requested.slice(0,end);}}")
+}
+
+/// `$textsShown` states the committed table's language on the document, or on the root of a
+/// page inside another document. It runs once the turn settles, so a refused or
+/// deferred turn leaves the language of the text on screen.
+fn shown(plan: &Plan, census: &Census, slot: usize) -> String {
+    let base = plan.str(plan.locales[0].name);
+    let tag = match census.lang.as_deref().filter(|lang| *lang != base) {
+        Some(lang) => format!("l==={}?{}:l", quote(base), quote(lang)),
+        None => "l".into(),
+    };
+    let inside = census.fragment.is_some() || census.embed.is_some();
+    let node = crate::control_emission::choose(inside, "(r.host??r)", "document.documentElement");
+    let mut js = format!("function $textsShown(){{const l=s{slot},n={node};n.lang={tag};");
+    let mut rtl = plan.locales.iter().filter(|row| row.rtl).peekable();
+    if rtl.peek().is_some() {
+        let tags = crate::resource::comma(rtl.map(|row| quote(plan.str(row.name))));
+        js.push_str(&format!("n.dir=[{tags}].includes(l)?'rtl':'ltr';"));
+    }
+    js.push('}');
+    if inside {
+        // The host document states its own language, so the base table's is not in the HTML.
+        js.push_str("queueMicrotask($textsShown);");
+    }
+    js
 }
 
 fn table(plan: &Plan, row: &LocalesRow) -> String {
@@ -53,7 +95,7 @@ pub(crate) fn assets(plan: &Plan, assets: &mut BTreeMap<String, Vec<u8>>) {
     }
 }
 
-pub(crate) fn runtime(plan: &Plan) -> String {
+pub(crate) fn runtime(plan: &Plan, census: &Census) -> String {
     let Some(slot) = slot(plan) else {
         return String::new();
     };
@@ -91,13 +133,17 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     if plan.locales.len() == 1 {
         return js;
     }
+    js.push_str(&shown(plan, census, slot));
     let (current, apply) = if clock {
         (
             "$textsReady".to_owned(),
             "$textsReady=l;platformSample(true);".to_owned(),
         )
     } else {
-        (format!("s{slot}"), format!("turn(()=>write({slot},l));"))
+        (
+            format!("s{slot}"),
+            format!("turn(()=>{{write({slot},l);queueMicrotask($textsShown);}});"),
+        )
     };
     js.push_str(&format!(
         concat!(
