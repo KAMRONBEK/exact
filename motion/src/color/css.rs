@@ -3,7 +3,8 @@
 //! named colours, `transparent` and `currentColor` — and the canvas
 //! serialisation (`#rrggbb` when opaque, `rgba(r, g, b, a)` otherwise).
 //! The kernel's colour rows, a keyframe's colours and a canvas's styles all
-//! read with this parser, so every host admits the same colour forms. The
+//! read with this parser, so every host admits the same colour forms; only
+//! canvas styles also compute `calc()`, `min()`, `max()` and `clamp()`. The
 //! wide forms (`lab()`, `lch()`, `oklab()`, `oklch()` and `color()` in
 //! `srgb`, `srgb-linear`, `display-p3`, `xyz`, `xyz-d50` and `xyz-d65`) are
 //! converted to sRGB and clipped, as an sRGB canvas draws them, and keep

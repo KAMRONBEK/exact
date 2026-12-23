@@ -2,7 +2,7 @@
 // getters and throws Chrome gave, as the Rust recorder is held to them.
 import { test, expect } from 'bun:test';
 import { runCases, untypedCases } from './cases.mjs';
-import { Recorder, Path2D as RecorderPath2D, parseColor, serializeColor } from '../recorder.js';
+import { Recorder, Path2D as RecorderPath2D, parseColor, parseFont, serializeColor } from '../recorder.js';
 
 test('the shared cases hold for the TypeScript recorder', () => {
   const failed = runCases(() => new Recorder()).filter((r) => r.fail.length);
@@ -31,6 +31,17 @@ test('colours serialise as Chrome serialises them', () => {
   expect(c('lab(none 20 20)')).toBe('lab(none 20 20)');
   expect(c('oklch(0.7 0.1 120 / none)')).toBe('oklch(0.7 0.1 120 / none)');
   expect(c('color(srgb none 0.5 0.5)')).toBe('color(srgb none 0.5 0.5)');
+});
+
+test('math functions nest 32 deep, as in the Rust recorder', () => {
+  const nested = (n, v) => 'calc('.repeat(n) + v + ')'.repeat(n);
+  expect(parseColor(`rgb(${nested(32, 9)} 0 0)`)).toEqual([9, 0, 0, 1]);
+  expect(parseColor(`rgb(max(${Array(33).fill('calc(9)')}) 0 0)`)).toEqual([9, 0, 0, 1]);
+  expect(parseFont(`${nested(32, '9px')} a`).size).toBe(9);
+  for (const n of [33, 100_000]) {
+    expect(parseColor(`rgb(${nested(n, 9)} 0 0)`)).toBe(null);
+    expect(parseFont(`${nested(n, '9px')} a`)).toBe(null);
+  }
 });
 
 // A list's records as [code, operands] (canvas/src/list.rs).

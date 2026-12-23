@@ -6,9 +6,11 @@
 //! colour arithmetic, so host libm rounding cannot change Forma's IR or digests.
 //! Cubes use explicit multiplication rather than `powi`'s unspecified precision.
 
+pub mod calc;
 mod legacy;
 mod mix;
 mod srgb_lut;
+use calc::Kind;
 use exact_num::css_f64 as number;
 use legacy::{
     alpha_arg, alpha_value, args, component, hsl, hwb, trim, trim_start, words, Arg, SPACE,
@@ -150,9 +152,45 @@ pub fn parse(input: &str) -> Option<Parsed> {
     parse_inner(input, component)
 }
 
-/// Parse for Canvas 2D, which bounds and wraps polar hues before storing them.
+/// Parse for Canvas 2D, which computes math functions, then bounds and wraps
+/// polar hues before storing them.
 pub fn parse_canvas(input: &str) -> Option<Parsed> {
-    parse_inner(input, canvas_hue)
+    parse_inner(input, canvas_hue).or_else(|| parse_inner(&computed(input)?, canvas_hue))
+}
+
+/// `input` with the value of each math function among a colour function's
+/// arguments in the function's place, or `None` when one does not read.
+fn computed(input: &str) -> Option<String> {
+    let (name, mut rest) = input.split_once('(')?;
+    let mut out = format!("{name}(");
+    while let Some(open) = rest.find('(') {
+        let ident = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
+        let start = rest.as_bytes()[..open]
+            .iter()
+            .rposition(|&b| !ident(b))
+            .map_or(0, |i| i + 1);
+        let ((value, kind), len) = calc::math(&rest[start..], |t| {
+            Some(match component(t)? {
+                Arg::Num(n) => (n, Kind::Number),
+                Arg::Pct(p) => (p, Kind::Percent),
+                Arg::Angle(d) => (d, Kind::Angle),
+                Arg::None => return None,
+            })
+        })?;
+        // A function ends the word before it and starts a new one after it.
+        out.push_str(&rest[..start]);
+        out.push(' ');
+        exact_num::push_js(value, &mut out);
+        out.push_str(match kind {
+            Kind::Number => " ",
+            Kind::Percent => "% ",
+            Kind::Angle => "deg ",
+            Kind::Length => return None,
+        });
+        rest = &rest[start + len..];
+    }
+    out.push_str(rest);
+    Some(out)
 }
 
 fn parse_inner(input: &str, polar_hue: fn(&str) -> Option<Arg>) -> Option<Parsed> {

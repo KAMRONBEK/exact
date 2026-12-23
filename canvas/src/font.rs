@@ -14,6 +14,7 @@
 //! the web; the replayer draws with the same engine, so what was measured is
 //! what is drawn.
 
+use exact_color::calc::{self, Kind, Quantity};
 use std::fmt::Write as _;
 use std::str::Chars;
 
@@ -422,6 +423,11 @@ fn tokens(mut s: &str) -> Option<Tokens<'_>> {
                         end += 1;
                         break;
                     }
+                    // A math function is one token; no other function belongs in a font.
+                    b'(' if quote.is_none() => {
+                        end = calc::math(s, literal)?.1;
+                        break;
+                    }
                     b' ' | b'\n' | b'\t' | b'/' | b',' | b'"' | b'\'' if quote.is_none() => break,
                     _ => end += 1,
                 }
@@ -455,6 +461,25 @@ pub fn length_px(t: &str, allow_percent: bool) -> Option<f64> {
         Unit::Em(scale) => BASE_SIZE * scale,
     };
     Some(value * scale)
+}
+
+/// A number, angle or length inside a math function; a percentage is of [`BASE_SIZE`].
+fn literal(t: &str) -> Option<Quantity> {
+    if let Some(n) = num(t) {
+        return Some((n, Kind::Number));
+    }
+    if let Some((value, scale)) = exact_color::angle_unit(t) {
+        return Some((num(value)? * scale, Kind::Angle));
+    }
+    length_px(t, true).map(|px| (px, Kind::Length))
+}
+
+/// The value of a token that is a math function.
+fn math(t: &str) -> Option<Quantity> {
+    if !t.ends_with(')') {
+        return None;
+    }
+    calc::math(t, literal).map(|(value, _)| value)
 }
 
 pub(crate) enum Unit {
@@ -499,6 +524,9 @@ fn font_size(t: &str) -> Option<f64> {
         ("larger", BASE_SIZE * 1.2),
         ("smaller", BASE_SIZE / 1.2),
     ];
+    if let Some((v, kind)) = math(t) {
+        return (kind == Kind::Length).then_some(v.max(0.0));
+    }
     // A zero needs no unit.
     if t.as_bytes().last().is_some_and(u8::is_ascii_digit) && num(t) == Some(0.0) {
         return Some(0.0);
@@ -586,14 +614,21 @@ pub fn parse(input: &str) -> Option<Font> {
             font.style = 1;
             i += 1;
             if t.eq_ignore_ascii_case("oblique") {
-                if let Some((value, scale)) = exact_color::angle_unit(toks.get(i)?) {
+                let &t = toks.get(i)?;
+                let slant = if let Some((value, scale)) = exact_color::angle_unit(t) {
                     // Chrome checks the range before converting the unit.
                     let value = num(value)?;
                     if !(-90.0..=90.0).contains(&value) {
                         return None;
                     }
+                    Some(value * scale)
+                } else {
+                    // A computed angle is held to the range instead.
+                    math(t).and_then(|(v, kind)| (kind == Kind::Angle).then_some(v))
+                };
+                if let Some(degrees) = slant {
                     // Chrome stores the default 14deg as italic at quarter-degree precision.
-                    if !(14.0..14.25).contains(&(value * scale)) {
+                    if !(14.0..14.25).contains(&degrees) {
                         font.style = 2;
                     }
                     i += 1;
@@ -612,6 +647,8 @@ pub fn parse(input: &str) -> Option<Font> {
                 Some(700.0)
             } else if t.eq_ignore_ascii_case("lighter") {
                 Some(100.0)
+            } else if let Some((v, kind)) = math(t) {
+                (kind == Kind::Number).then_some(v.clamp(1.0, 1000.0))
             } else {
                 num(t).filter(|v| (1.0..=1000.0).contains(v))
             };
@@ -637,7 +674,12 @@ pub fn parse(input: &str) -> Option<Font> {
     i += 1;
     if toks.get(i).copied() == Some("/") {
         let &lh = toks.get(i + 1)?;
-        if !lh.eq_ignore_ascii_case("normal") && num(lh).or_else(|| length_px(lh, true))? < 0.0 {
+        let reads = if let Some((_, kind)) = math(lh) {
+            matches!(kind, Kind::Number | Kind::Length)
+        } else {
+            lh.eq_ignore_ascii_case("normal") || num(lh).or_else(|| length_px(lh, true))? >= 0.0
+        };
+        if !reads {
             return None;
         }
         i += 2;

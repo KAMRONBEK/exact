@@ -6,6 +6,8 @@
 // `draw`. Plain ES2020: it runs under Hermes natively and in the page's
 // module realm on the web.
 
+import { ANGLE, LENGTH, NUMBER, PERCENT, computed, math } from "./calc.js";
+
 const MAGIC = 0x44324345, VERSION = 1, SEAL = 1 << 20;
 const OP = {
   Save: 1, Restore: 2, Reset: 3, SetTransform: 4,
@@ -148,6 +150,11 @@ function number(t) {
   if (!CSS_NUMBER.test(t)) return null;
   const v = Number(t);
   return Number.isFinite(v) ? v : null;
+}
+function colorLiteral(t) {
+  if (t.endsWith("%")) { const v = number(t.slice(0, -1)); return v === null ? null : [v, PERCENT]; }
+  const a = angle(t, number), v = a ? a.degrees : number(t);
+  return v === null ? null : [v, a ? ANGLE : NUMBER];
 }
 const channel = (v) => Math.round(Math.min(255, Math.max(0, v)));
 function alphaOf(t) {
@@ -305,7 +312,8 @@ export function parseColor(input) {
   const open = s.indexOf("(");
   if (open >= 0) {
     if (!s.endsWith(")")) return null;
-    const name = s.slice(0, open), body = s.slice(open + 1, -1);
+    const name = s.slice(0, open), body = computed(s.slice(open + 1, -1), colorLiteral);
+    if (body === null) return null;
     const w = wide(name, body);
     return w === null ? functional(name, body) : w ?? null;
   }
@@ -356,6 +364,12 @@ function lengthPx(t, pct) {
   }
   return null;
 }
+// A percentage is of the size a canvas font starts from.
+function fontLiteral(t) {
+  const n = fnum(t), a = angle(t, fnum), v = n ?? a?.degrees ?? lengthPx(t, true);
+  return v === null ? null : [v, n !== null ? NUMBER : a ? ANGLE : LENGTH];
+}
+const fontMath = (t) => t.endsWith(")") ? math(t, fontLiteral) : null;
 const RESERVED = ["inherit", "initial", "unset", "revert", "revert-layer", "revert-rule", "default"];
 const cssEscape = () => /\\(?:([0-9a-f]{1,6})[ \t\n]?|([^]?))/gi;
 function fontTokens(s) {
@@ -373,6 +387,13 @@ function fontTokens(s) {
       if (c === "\n") return null;
       cur += c;
       if (c === quote) { out.push(cur); cur = quote = ""; }
+    } else if (c === "(") {
+      // A math function is one token; no other function belongs in a font.
+      const start = i - cur.length, fn = math(s.slice(start), fontLiteral);
+      if (!fn) return null;
+      i = start + fn.end;
+      out.push(s.slice(start, i--));
+      cur = "";
     } else if (c === '"' || c === "'") {
       if (cur) out.push(cur);
       cur = quote = c;
@@ -443,18 +464,21 @@ export function parseFont(input) {
     if (!f.style && (t === "italic" || t === "oblique")) {
       f.style = 1;
       i++;
-      const slant = t === "oblique" && toks[i] ? angle(toks[i].toLowerCase(), fnum) : null;
-      if (slant) {
-        // Chrome checks the range before converting units, then keeps quarter degrees.
-        if (Math.abs(slant.value) > 90) return null;
-        if (slant.degrees < 14 || slant.degrees >= 14.25) f.style = 2;
+      const next = t === "oblique" && toks[i] ? toks[i].toLowerCase() : "", slant = angle(next, fnum), calc = fontMath(next);
+      if (slant || calc?.kind === ANGLE) {
+        // Chrome checks the range before converting units, holds a computed angle to it, then keeps quarter degrees.
+        if (slant && Math.abs(slant.value) > 90) return null;
+        const degrees = slant ? slant.degrees : calc.value;
+        if (degrees < 14 || degrees >= 14.25) f.style = 2;
         i++;
       }
       continue;
     }
     if (!variant && t === "small-caps") { variant = true; f.caps = 1; i++; continue; }
     if (!weight) {
-      const w = t === "bold" || t === "bolder" ? 700 : t === "lighter" ? 100 : fnum(t);
+      const calc = fontMath(t);
+      const w = t === "bold" || t === "bolder" ? 700 : t === "lighter" ? 100
+        : calc?.kind === NUMBER ? Math.min(1000, Math.max(1, calc.value)) : fnum(t);
       if (w !== null && w >= 1 && w <= 1000) {
         weight = true;
         f.weight = Math.trunc(w);
@@ -468,14 +492,16 @@ export function parseFont(input) {
   }
   const st = toks[i]; if (st === undefined) return null;
   const KW = { "xx-small": 9, "x-small": 10, small: 13, medium: 16, large: 18, "x-large": 24, "xx-large": 32, "xxx-large": 48, larger: BASE_SIZE * 1.2, smaller: BASE_SIZE / 1.2 };
-  const size = KW[st.toLowerCase()] ?? (fnum(st) === 0 ? 0 : lengthPx(st, true));
+  const calc = fontMath(st);
+  const size = calc ? calc.kind === LENGTH ? Math.max(0, calc.value) : null
+    : KW[st.toLowerCase()] ?? (fnum(st) === 0 ? 0 : lengthPx(st, true));
   if (!Number.isFinite(size) || size < 0) return null;
   f.size = Math.min(size, 10000); i++; // canvas/src/font.rs `MAX_SIZE`
   if (toks[i] === "/") {
     const lh = toks[i + 1]; if (lh === undefined) return null;
     const l = lh.toLowerCase();
     if (l !== "normal") {
-      const height = fnum(l) ?? lengthPx(l, true);
+      const calc = fontMath(l), height = calc ? calc.kind === ANGLE ? null : 0 : fnum(l) ?? lengthPx(l, true);
       if (height === null || height < 0) return null;
     }
     i += 2;
