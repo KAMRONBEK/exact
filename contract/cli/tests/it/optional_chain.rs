@@ -325,3 +325,47 @@ fn an_authored_name_cannot_turn_some_or_dot_into_an_optional_read() {
         assert_eq!(error.id, id, "{read} gave {error}");
     }
 }
+
+#[test]
+fn a_fragment_cannot_mix_required_and_optional_reads_at_one_site() {
+    for (ty, read) in [("string", "x?.a"), ("Mid", "x?.a?.t")] {
+        for (first, second) in [("opt", "req"), ("req", "opt")] {
+            let source = format!(
+                r#"type Mid = {{ t: string }}
+type Optional = {{ a: {ty}? }}
+type Required = {{ a: {ty} }}
+component App:
+  state opt: Optional? = none
+  state req: Required? = none
+  fragment show(x):
+    text ({read} ?? "n")
+  view:
+    column:
+      show(x={first})
+      show(x={second})
+"#
+            );
+            let error = contract::compile(&source)
+                .err()
+                .unwrap_or_else(|| panic!("compiled {source}"));
+            assert_eq!(error.id, "type-argument", "{source}\n{error}");
+            assert!(error.message.contains("`?.a`"), "{error}");
+        }
+    }
+}
+
+#[test]
+fn only_a_standalone_math_receiver_can_be_removed() {
+    for read in [
+        "myMath.floor(3)",
+        "my-Math.round(3)",
+        "obj.Math.ceil(3)",
+        "obj. Math.floor(3)",
+    ] {
+        let source = format!("component App:\n  derive r = {read}\n  view:\n    text \"a\"\n");
+        let error = contract::compile(&source).unwrap_err();
+        assert_eq!(error.id, "syntax-method-call", "{read}: {error}");
+        let fixes = contract::edits::fixes_for_error(&error, "app.contract", &source);
+        assert!(fixes.is_empty(), "{read}: {fixes:?}");
+    }
+}

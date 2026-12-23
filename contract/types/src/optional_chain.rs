@@ -1,13 +1,13 @@
 //! The parser wraps each chain in `some` before it knows the field types.
 //! Keep an optional field as it is and unwrap it for the next step (LLP 1218.000 D2).
 
-use super::{err_for_type, held, infer, Scope, Shapes, Ty, TypeError};
+use super::{err, err_for_type, held, infer, Scope, Shapes, Ty, TypeError};
 use contract_syntax::{Expr, Span};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
-/// The optional fields in checked chains, shared by Plan and Lean emission.
-#[derive(Debug, Default)]
-pub(crate) struct OptionalReads(BTreeSet<Span>);
+/// Whether each field is optional. Copies of a fragment share the field's
+/// span, so Plan and Lean need one answer across all its uses.
+pub(crate) type OptionalReads = BTreeMap<Span, bool>;
 
 impl Shapes {
     /// Replace the parser's `some(v.a.b…)` when a field is optional. Each
@@ -21,7 +21,7 @@ impl Shapes {
         let mut fields = Vec::new();
         let mut base = value;
         while let Expr::Member(obj, name, span) = base {
-            fields.push((name, *span, reads.0.contains(span)));
+            fields.push((name, *span, *reads.get(span)?));
             base = obj;
         }
         if !fields.iter().any(|(_, _, optional)| *optional) {
@@ -89,9 +89,13 @@ pub(crate) fn field(of: &Ty, field: &str, span: Span, shapes: &Shapes) -> Result
         return Err(shapes.unknown_field(shape, field, span));
     };
     let declared = matches!(ty, Ty::Option(_));
-    if declared {
-        if let Ok(mut reads) = shapes.optional_reads.lock() {
-            reads.0.insert(span);
+    if let Ok(mut reads) = shapes.optional_reads.lock() {
+        if *reads.entry(span).or_insert(declared) != declared {
+            return err(
+                "type-argument",
+                format!("`?.{field}` reads an optional field in one use and a required field in another. Pass the field to the fragment as an option."),
+                span,
+            );
         }
     }
     Ok(match optional && !declared {

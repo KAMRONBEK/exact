@@ -1184,9 +1184,15 @@ fn rewrite_exact_idiom(
         return None;
     }
     let name = &text[start..end];
-    if matches!(name, "floor" | "ceil" | "round") && receiver.ends_with("Math") {
+    if matches!(name, "floor" | "ceil" | "round") {
+        let prefix = receiver.strip_suffix("Math")?;
+        if prefix.ends_with(|c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+            || prefix.trim_end().ends_with('.')
+        {
+            return None;
+        }
         return Some((
-            start - "Math.".len(),
+            prefix.len(),
             end,
             name.into(),
             format!("Replace `Math.{name}` with `{name}`"),
