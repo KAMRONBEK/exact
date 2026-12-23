@@ -914,7 +914,7 @@ for f in "$host_dir"/*.kt; do
         continue
     fi
     if [ "$has_gradients" = "1" ] && [ "$base" = "ExactGradientsStub.kt" ]; then
-        continue
+        f="$host_dir/gradients/ExactGradients.kt"
     fi
     if [ "$has_hrefs" = "1" ] && [ "$base" = "ExactExternalLinkStub.kt" ]; then
         continue
@@ -970,9 +970,6 @@ if [ "$has_ibc" = "1" ]; then
 fi
 if [ "$has_transforms" = "1" ]; then
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/transforms/ExactTransforms.kt"
-fi
-if [ "$has_gradients" = "1" ]; then
-    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/gradients/ExactGradients.kt"
 fi
 if [ "$has_clipboard" = "1" ]; then
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/clipboard/ExactClipboardWriter.kt" \
@@ -1219,7 +1216,10 @@ compile_host() {
             "$stage/classes/exact/android/PlacementStub.class" \
             "$stage/classes/exact/android/PlacementNative.class"
     fi
-    # D8 keeps unused classes. Remove the facades for inlined stubs.
+    # D8 keeps unreferenced classes and the facades for inlined stubs.
+    if [ -f "$stage/classes/exact/android/WheelScrollStubKt.class" ]; then
+        rm -f "$stage/classes/exact/android/ScrollReports.class"
+    fi
     rm -f "$stage/classes/exact/android/WheelScrollStubKt.class" \
         "$stage/classes/exact/android/ExactNativeViewHostStubKt.class" \
         "$stage/classes/exact/android/ExactPickerHostStubKt.class" \

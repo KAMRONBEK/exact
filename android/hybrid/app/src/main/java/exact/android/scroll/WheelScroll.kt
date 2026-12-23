@@ -1,13 +1,21 @@
 package exact.android
 
+import android.content.Context
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+// A scrollable plan needs the same offset reports for touch, accessibility and the wheel.
 internal const val CANVAS_SCROLL = true
+
+abstract class ScrollCanvas(context: Context) : ViewGroup(context) {
+    internal var reports: ScrollReports? = null
+    internal var wheelEnd: Runnable? = null
+}
 
 /** One wheel event in pixels, positive toward the end of the content. */
 internal data class WheelStep(val across: Boolean, val px: Int) {

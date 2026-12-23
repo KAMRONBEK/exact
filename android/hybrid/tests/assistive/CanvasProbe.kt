@@ -250,6 +250,32 @@ class CanvasProbe : Instrumentation() {
             }
             waitForIdleSync()
             onMain {
+                // A reveal moves the inner rail before its page. Keep the quiet page offset
+                // deferred until both moves have replaced the wheel's destinations.
+                page.quietHi = 1f
+                list.y = 3 * notch
+                list.contentWidth = 500f
+                list.children = intArrayOf(5)
+                scene.nodes[5] = SceneNode(5).apply {
+                    parentId = list.id
+                    width = 100f
+                    height = 20f
+                    x = 150f
+                }
+                check(wheel(-1f) && wheel(-1f))
+                check(turnWheel(view, -1f, notch + 10f, KeyEvent.META_SHIFT_ON) && list.scrollX == notch)
+                view.onScrollReportComplete(page.id, false, 0f, page.contentHeight)
+                view.revealRows(ByteBuffer.allocate(24).apply {
+                    putInt(5).putInt(1).putInt(0).putInt(0).putInt(0).putInt(0).flip()
+                }, true)
+                view.onSceneUpdated()
+                check(list.scrollX == 150f && page.scrollY == 3 * notch)
+                check(reports == listOf(1 to notch, 1 to page.scrollY)) { "Reported during reveal: $reports" }
+                view.onScrollReportComplete(page.id, true, 0f, 0f)
+                reports.clear()
+                page.scrollY = 0f
+                list.y = 0f
+                list.scrollX = 0f
                 check(!wheel(1f)) { "Took a wheel turned up at the top" }
                 check(wheel(-1f) && list.scrollY == notch) { "Expected $notch, got ${list.scrollY}" }
                 check(reports.isEmpty()) { "Reported before the wheel stopped: $reports" }
@@ -308,9 +334,41 @@ class CanvasProbe : Instrumentation() {
                 check(!view.isScrolling && page.scrollX == notch) { "Wheel still owns the offset after an app write" }
             }
             checkNativeWheel(activity, scene, view, page, notch)
+            onMain {
+                page.children = intArrayOf()
+                page.scrollY = 0f
+                checkSheetWheel(activity, view, page, notch, null)
+                checkSheetWheel(activity, view, page, notch, SheetDetentState())
+            }
         } finally {
             onMain(activity::finish)
         }
+    }
+
+    private fun checkSheetWheel(
+        activity: Activity, view: ExactCanvasView, page: SceneNode, notch: Float, detents: SheetDetentState?,
+    ) {
+        val back = SheetPredictiveBackState()
+        val card = SheetCardLayout(
+            activity, detents, canDrag = { false }, canDismiss = { true },
+            isBlockedByPredictiveBack = { back.blocksInteraction },
+            resolveStopsPx = { intArrayOf() }, availableHeightPx = { 800 },
+            onApplyHeightPx = {}, onDragDismiss = {},
+        )
+        card.mountCanvas(view, restoring = true)
+        activity.setContentView(card)
+        val size = View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY)
+        card.measure(size, size)
+        card.layout(0, 0, 800, 800)
+        for (reduced in listOf(false, true)) {
+            check(turnWheel(card, -1f, 50f) && view.isScrolling && page.scrollY == notch)
+            back.startOnCanvas(view, 0, reduced, dismissable = true)
+            check(!view.isScrolling) { "Sheet Back left a wheel step pending with reduced motion $reduced" }
+            check(turnWheel(card, -1f, 50f) && page.scrollY == notch) { "The sheet moved during Back" }
+            back.onCancelled(SystemClock.uptimeMillis())
+            check(turnWheel(card, 1f, 50f) && page.scrollY == 0f)
+        }
+        card.content.removeView(view)
     }
 
     private fun checkNativeWheel(activity: Activity, scene: SceneState, canvas: ExactCanvasView, page: SceneNode, notch: Float) {

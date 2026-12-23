@@ -226,30 +226,7 @@ object PlainStubParityTest {
         check(!EXACT_WALL_CLOCK) { "stub build must compile with EXACT_WALL_CLOCK=false" }
         check(!SCROLL_SNAP)
         check(!LIST_REVEALS && !FIELD_COMMANDS)
-        // The last inner offset must survive a wheel handoff while the first report is in flight.
-        val nested = SceneState().apply { roots = intArrayOf(1) }
-        val offsets = mutableListOf<Pair<Int, Float>>()
-        val reports = ScrollReports(nested) { id, offset -> offsets.add(id to offset) }
-        fun step(id: Int, offset: Float) {
-            val node = nested.nodes.getOrPut(id) {
-                SceneNode(id).apply {
-                    parentId = id - 1
-                    flags = FLAG_SCROLLS
-                    width = 100f
-                    height = 100f
-                    contentHeight = 300f
-                }
-            }
-            node.scrollY = offset
-            reports.offer(node, force = false)
-        }
-        step(2, 100f)
-        step(2, 200f)
-        reports.flush(0)
-        step(1, 100f)
-        reports.complete(2, true, 0f, 0f, 0, settled = false)
-        reports.complete(2, true, 0f, 0f, 0, settled = true)
-        check(offsets == listOf(2 to 100f, 2 to 200f, 1 to 100f)) { "Wheel handoff lost a report: $offsets" }
+        check(!CANVAS_SCROLL)
         val measurer = TextMeasurer(1f)
         val price = SceneNode(1).apply { kind = KIND_TEXT }
         val plain = measurer.drawPaintFor(price, -1)
@@ -400,6 +377,7 @@ object PlainStubParityTest {
     }
     fs::remove_file(stub_classes.join("exact/android/FieldCommandsStubKt.class")).unwrap();
     let android = stub_classes.join("exact/android");
+    fs::remove_file(android.join("ScrollReports.class")).unwrap();
     fs::remove_file(android.join("RoundedClipsStubKt.class")).unwrap();
     fs::remove_file(android.join("SceneCommandsKt.class")).unwrap();
     fs::remove_file(android.join("SettingsStubKt.class")).unwrap();
@@ -434,6 +412,7 @@ object PlainStubParityTest {
                 "SceneOverflowStubKt",
                 "SceneOverflowIndex",
                 // Kotlin keeps the inline stub file name in its source map.
+                "exact/android/ScrollReports",
                 "dispatchWheel",
                 "holdForWheel",
                 "getScaledVerticalScrollFactor",
@@ -461,6 +440,7 @@ object PlainStubParityTest {
             "ChildOrder.class",
             "MaterialBackdrop.class",
             "GrowingEditText.class",
+            "ScrollReports.class",
             "WheelStep.class",
             "OpenUrlNative.class",
             "PageNative.class",

@@ -12,7 +12,6 @@ import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
-import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeProvider
 import android.widget.OverScroller
 import kotlin.math.abs
@@ -36,7 +35,7 @@ class ExactCanvasView(
     private val onGestureCommit: (Long, Int, Int, Int, String) -> Unit,
     // Sync native overlays after local scrolling or a change in glass coverage.
     private val onLocalScroll: () -> Unit,
-) : ViewGroup(context) {
+) : ScrollCanvas(context) {
     private val density = resources.displayMetrics.density
     private val symbols = ExactSymbolRenderer()
     internal fun releaseSettlement(id: Int, wireKind: Int) = gestures.releaseSettlement(id, wireKind)
@@ -142,8 +141,6 @@ class ExactCanvasView(
     private var flinging: Boolean = false
     private var flingGeneration = 0
     private var lastGesturesVersion: Int = -1
-    private val reports = if (CANVAS_SCROLL) ScrollReports(scene, onScrollReport) else null
-    private var wheelEnd: Runnable? = null
     private inline val wheeling get() = CANVAS_SCROLL && wheelEnd != null
 
     // Give the ripple its own display list so its frames can reuse the recorded scene.
@@ -155,6 +152,7 @@ class ExactCanvasView(
     private var rippleNodeGen = 0
 
     init {
+        if (CANVAS_SCROLL) reports = ScrollReports(scene, onScrollReport)
         if (MATERIAL_BACKDROPS) primitives.observeMaterialBackdrop(this, scene)
         if (CANVAS_SCROLL || EXACT_NATIVE_VIEWS_ENABLED) setOnGenericMotionListener { _, event -> handleGenericMotion(event) }
         setWillNotDraw(false)
@@ -200,7 +198,11 @@ class ExactCanvasView(
         }
         invalidate()
         ax.onSceneUpdated()
-        reports?.sendPending(renderRootOverride)
+        // A reveal can replace several offsets. Flush the rest after all moves in this publication.
+        reports?.let {
+            it.sendPending(renderRootOverride)
+            if (!isScrolling) it.flush(renderRootOverride)
+        }
     }
 
     internal fun scrolledLocally(node: SceneNode, syncOverlays: Boolean = true) {
@@ -490,7 +492,7 @@ class ExactCanvasView(
         }
         if (flinging) return stopFling(report)
         if (LIST_PLACEMENT) scene.placements.rest(scene, activeScrollId, downHit)
-        reports?.flush(renderRootOverride)
+        if (report) reports?.flush(renderRootOverride)
     }
 
     private fun stopFling(report: Boolean = true) {
@@ -526,9 +528,9 @@ class ExactCanvasView(
             scene.revealRows(
                 buf, velocityTracker != null || busy, drag, { reports?.offer(it, force = true) }, glide, { stopFling() }, renderRootOverride,
             ) { node, x, y, landing ->
-                // Stopping a swipe flushes its last offset. A reveal has already replaced it.
                 reports?.dropDeferred(node.id)
-                if (wheeling || flinging) stopScroll(activeScrollId != node.id)
+                if (wheeling) stopScroll(report = false)
+                else if (flinging) stopFling(activeScrollId != node.id)
                 if (landing == null || !finalBatch || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
                     applyScrollStep(node, ScrollStepResult(x, y))
                 } else {

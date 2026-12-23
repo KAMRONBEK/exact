@@ -188,11 +188,12 @@ fn write_contract(app: &Path, source: &str) {
 
 fn hello_plan(app: &Path, body: &str) -> Plan {
     write_app(app, body);
-    let contract::PortCompiled::Ordinary(plan, _) =
+    let contract::PortCompiled::Ordinary(mut plan, map) =
         contract::compile_path_ported_for_target(&app.join("app.contract"), "android").unwrap()
     else {
         panic!("expected an ordinary plan");
     };
+    map.select_native_scroll_views(&mut plan, "android", |_, _| ());
     plan
 }
 
@@ -688,7 +689,11 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     }
     let staged = Features::default().kotlin_sources(src, src).unwrap();
     assert!(staged.iter().all(|path| path.is_file()));
-    let omitted = || compile_only_classes(src).collect::<HashSet<_>>();
+    let wheel_stub = src.join("WheelScrollStubKt.class");
+    let omitted = || compile_only_classes(src, src).collect::<HashSet<_>>();
+    assert!(!omitted().contains("ScrollReports"));
+    fs::write(wheel_stub, []).unwrap();
+    assert!(omitted().contains("ScrollReports"));
     assert_eq!(omitted(), expected);
 
     fs::remove_file(placement).unwrap();
@@ -931,6 +936,11 @@ fn seeded_source_selects_kotlin_sources_by_plan() {
     let root = crate::workspace().unwrap().join(android::KOTLIN);
     let scroll = r#"scroll height=72:
       text "Row" height=144"#;
+    let list = r#"list listStyle="none":
+      for label in ["One", "Two"] key=label:
+        text label"#;
+    let overflow = r#"column height=72 overflow-y="auto":
+      text "Row" height=144"#;
     let snap = r#"scroll height=72 scroll-snap-type="y mandatory":
       text "Row" height=144 scroll-snap-align="start""#;
     let rounded = r#"column border-radius=12 overflow="hidden":
@@ -947,6 +957,8 @@ fn seeded_source_selects_kotlin_sources_by_plan() {
         PARAGRAPH,
         rounded,
         scroll,
+        list,
+        overflow,
         snap,
         &mixed,
     ] {
@@ -962,10 +974,11 @@ fn seeded_source_selects_kotlin_sources_by_plan() {
         let input = body.starts_with("input ");
         assert_eq!(has("InputEditText.kt"), input);
         assert_eq!(has("InputEditTextStub.kt"), !input);
+        let scrollable = [scroll, list, overflow, snap].contains(&body);
         for (name, selected) in [
             ("ScrollSnap", body == snap),
-            ("WheelScroll", body == scroll || body == snap),
-            ("SceneOverflow", body == scroll || body == snap),
+            ("WheelScroll", scrollable),
+            ("SceneOverflow", scrollable),
             ("RoundedClips", body == rounded),
             ("VirtualHitTest", body == rounded),
         ] {

@@ -1046,6 +1046,7 @@ component NotFound:
             &stub_kt,
             r#"package exact.android
 class TextMeasurer
+class ScrollReports
 class CanvasPrimitives
 class Tier2Host {
     fun clear() {}
