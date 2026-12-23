@@ -7,10 +7,6 @@ import android.view.ViewGroup
 internal const val CANVAS_SCROLL = false
 typealias ScrollCanvas = ViewGroup
 
-internal inline var ExactCanvasView.reports: ScrollReports?
-    get() = null
-    set(value) {}
-
 internal inline var ExactCanvasView.wheelEnd: Runnable?
     get() = null
     set(value) {}

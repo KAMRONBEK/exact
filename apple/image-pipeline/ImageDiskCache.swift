@@ -519,7 +519,7 @@ final class ImageDiskCache: @unchecked Sendable {
       return LoadedImage(cg, natural: natural, mode: .automatic)
     }
     if appFile {
-      let files = ImagePixels.AppFiles(home: NSHomeDirectory(), mac: nil)
+      let files = ExactAppFiles(home: NSHomeDirectory(), mac: nil)
       return try decode(files.source(name))
     }
     if let source = try imageDataURL(name, limit: encodedLimit) { return try decode(source) }

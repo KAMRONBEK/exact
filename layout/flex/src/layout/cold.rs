@@ -432,8 +432,11 @@ impl Layout {
                         let item = &self.items[self.i];
                         if item.minimum.is_none() && self.targets[self.i].css.shrink > 0. {
                             let style = ctx.tree.style(item.node);
+                            let env = self.space.env;
                             if let Some((offer, question, _)) =
-                                item.fit_inline_question(style, &self.c, ctx, self.space.env, true)
+                                item.refit_question(style, &self.c, ctx, env).or_else(|| {
+                                    item.fit_inline_question(style, &self.c, ctx, env, true)
+                                })
                             {
                                 self.phase = Phase::MinimumFitAnswer(offer);
                                 return Some(FrameStep::Ask(question));

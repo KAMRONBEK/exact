@@ -205,6 +205,7 @@ impl ColdContext<'_> {
         if !self.recording_obs() {
             return (0, false);
         }
+        core::hint::cold_path();
         match self.kept_run(ctx, node, space, children) {
             Some(serial) => (serial, true),
             None => (self.alloc_serial(), false),

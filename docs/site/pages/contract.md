@@ -19,9 +19,19 @@ The archived Exact 2 guide uses an older syntax, which the compiler refuses. For
 
 ## Your first component
 
-A component describes what to display and how to react to input. In the [counter example](https://github.com/expo/exact/tree/main/apps/web-fixture/counter), each press adds one to the value on screen.
+A component describes what to display and how to react to input. In the [counter example](https://github.com/expo/exact/tree/main/apps/web-fixture/counter), each press adds one to the number on screen.
 
-Open `apps/web-fixture/counter/counter.contract`.
+After you [install Exact](start.md#install-exact), open the `exact` folder you cloned. You'll find `apps`, `web` and `Cargo.toml` at its top level. The counter example has four files.
+
+```text
+apps/web-fixture/counter/
+  app.json          App name and ID
+  app.contract      Entry file with the two pages
+  counter.contract  The Counter component
+  slice.toml        Test steps for this example
+```
+
+Open `apps/web-fixture/counter/counter.contract`. The first line names the component. A colon at the end of a line starts a block. Indent each block two spaces more than the line that opens it.
 
 ```contract
 component Counter:
@@ -35,42 +45,71 @@ component Counter:
         text "Add one fold"
 ```
 
-- `state` stores a number for this instance of the component.
-- `action` describes the change. The button calls `increment` on each press.
-- `view` displays the current number above the button. The two test IDs give the controls stable names for a driver.
+Three parts line up under `component Counter:`.
+
+- `state count = 0` gives each counter its own number, starting at zero.
+- `action increment:` defines an action that adds one to `count`.
+- `view:` describes what you see. The `column` puts the number above the button. The text indented under `button` is its label.
+
+`press=increment` connects the button to the action. Each press changes `count`, so the text containing `${count}` updates. The two `testId` values let tests find the number and the button.
+
+Now open [app.contract](https://github.com/expo/exact/blob/main/apps/web-fixture/counter/app.contract). The first line, `use Counter from "./counter.contract"`, imports the component from the same folder. The app's root component, `App`, puts `Counter()` on the `/counter` page. At `/` it shows **A static page**.
 
 ### Try it
 
-After [building the CLI](start.md), run these commands from the checkout.
+Run all commands from the top level of the `exact` folder. First build a local copy of `exact` and prepare a folder for the website.
 
 ```sh
+cargo build --locked -p exact-cli --bin exact
 mkdir -p target/site
+```
+
+Cargo puts the program in `target/debug/exact`. The option `-p exact-cli` selects the package, `--bin exact` selects the program and `--locked` keeps the dependency versions in `Cargo.lock`. For `mkdir`, `-p` creates any missing folders and leaves existing ones in place.
+
+Next, build the web pages. If you've already built this example, choose a new output name such as `counter2`. Use that name for the output folder, the JSON file and the folder you serve.
+
+```sh
 target/debug/exact --static-web build apps/web-fixture/counter --out target/site/counter --json > target/site/counter.json
+```
+
+- `--static-web build` turns the app in `apps/web-fixture/counter` into files a browser can load.
+- `--out target/site/counter` names a new folder for those files.
+- `--json` prints a build report. The shell's `>` saves it as `target/site/counter.json` beside the folder.
+
+Start the local server.
+
+```sh
 bun web/serve/serve.mjs --publication target/site/counter
 ```
 
-Open the server URL with `/counter` at the end. Press **Add one fold** twice. The counter should now show **2**. The root URL shows a static page. Compare the two routes in [app.contract](https://github.com/expo/exact/blob/main/apps/web-fixture/counter/app.contract).
+Bun runs the server script `web/serve/serve.mjs`. The `--publication` option tells it which folder to serve. The server reads the matching `counter.json` to find the files.
+
+Open the address the server prints. You should see **A static page**. Change the path from `/` to `/counter`, for example `http://127.0.0.1:8765/counter`. Press **Add one fold** twice and watch the number go from **0** to **1** to **2**. Press Ctrl+C in the terminal to stop the server.
 
 ### Check a file without a host
 
-`contract build` compiles a file and prints its diagnostics. From the root of the checkout, build the compiler and check the counter.
+A **host** is the part of Exact that displays a view and handles input on a platform. The web host runs in your browser. You can check the component's code without opening a browser or choosing a platform.
 
 ```sh
 cargo build --locked -p contract
 target/debug/contract build apps/web-fixture/counter/counter.contract --json
 ```
 
-An empty array (`[]`) means that the file compiles with no errors and no warnings. Each diagnostic has an `id` and a message naming the rule and fix. Look up a compiler ID in the [compiler diagnostic reference](../../@main/contract/reference/DIAGNOSTICS.md). [The diagnostics reference](../../@main/diag/REFERENCE.md) and `exact explain <id>` cover CLI diagnostics and selected compiler diagnostics (such as `analyze-read-after-assign` and `lower-termination-bound`). `contract vocab <name>` prints the compiler's own notes on a tag, an attribute, a function or a concept, such as `contract vocab modal` (some cards still show the colon-less form).
+Here `-p contract` builds the Contract compiler. The second command compiles `counter.contract` on its own. With `--json`, the compiler prints a list of errors and warnings. For this file you should see an empty list (`[]`).
+
+If you see an error or warning, look up its `id` in the [compiler diagnostic reference](../../@main/contract/reference/DIAGNOSTICS.md). The [diagnostics reference](../../@main/diag/REFERENCE.md) and `exact explain <id>` cover command-line errors and some compiler errors. To look up a tag, try `target/debug/contract vocab button`.
 
 ### Check which hosts run a file
 
-`exact check <host> app.contract` checks a file for `web`, `ios`, `android`, `macos` or `linux`. To check the counter and its imports for the web, run this command from the root of the checkout.
+A file can compile and still use a feature a particular host doesn't support. To check the whole app for the web, give `exact check` the host name and the path to the app's entry file.
 
 ```sh
 target/debug/exact check web apps/web-fixture/counter/app.contract
 ```
 
-The web check also reads the folder's `app.json` manifest (see [Files, indentation and literals](#files-indentation-and-literals)). A file can compile and still use something a host refuses. Check each host you ship to.
+`web` selects the web host. Exact starts at `app.contract`, follows the import to `counter.contract` and reads the [app settings](#files-indentation-and-literals) in `app.json` beside them. Look for `app.contract (web): ok` in the output.
+
+To check another host, replace `web` with `ios`, `android`, `macos` or `linux`. Keep the same file path. The check runs without launching the app. Try the app on each platform you plan to ship to as well.
 
 - The web build accepts the [record example](#records) because nothing changes `ticket`. Adding a button that changes `ticket` triggers `web.static-required`.
 - iOS refuses a plain checkbox (`input(type="checkbox", ...)`), while accepting a switch (`input(type="checkbox", switch, ...)`) or `button(role="checkbox", aria-checked=...)`.

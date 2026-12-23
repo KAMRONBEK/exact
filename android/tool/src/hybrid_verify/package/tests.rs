@@ -683,11 +683,7 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     }
     let staged = Features::default().kotlin_sources(src, src).unwrap();
     assert!(staged.iter().all(|path| path.is_file()));
-    let wheel_stub = src.join("WheelScrollStubKt.class");
-    let omitted = || compile_only_classes(src, src).collect::<HashSet<_>>();
-    assert!(!omitted().contains("ScrollReports"));
-    fs::write(wheel_stub, []).unwrap();
-    assert!(omitted().contains("ScrollReports"));
+    let omitted = || compile_only_classes(src).collect::<HashSet<_>>();
     assert_eq!(omitted(), expected);
 
     fs::remove_file(placement).unwrap();
@@ -988,6 +984,7 @@ fn seeded_source_selects_kotlin_sources_by_plan() {
         for name in [
             "ImageStore.kt",
             "AppFiles.kt",
+            "AppImages.kt",
             "ImageDiskCache.kt",
             "ExactSymbolRenderer.kt",
             "ImageResultsStub.kt",

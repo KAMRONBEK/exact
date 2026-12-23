@@ -284,6 +284,7 @@ internal class ExactFieldHost(
     private var focus: FieldFocus? = null
 
     fun sync(darkMode: Boolean) {
+        if (rootLayout is FieldScrollLayout) rootLayout.refreshPendingContact()
         if (scene.editableIds.isEmpty() && bindings.isEmpty()) return
         val density = context.resources.displayMetrics.density
         val rootOverride = canvasView?.renderRootOverride ?: 0
@@ -674,7 +675,11 @@ internal class ExactFieldHost(
 
     private fun installListeners(id: Int, binding: FieldBinding) {
         val edit = binding.view
-        if (CANVAS_SCROLL && rootLayout is FieldScrollLayout && canvasView != null) rootLayout.watch(edit, id, scene, canvasView)
+        if (rootLayout is FieldScrollLayout && canvasView != null) {
+            rootLayout.watch(edit, id, scene, canvasView)
+            // The canvas draws editors inside scroll ports.
+            if (CANVAS_SCROLL) edit.setOnScrollChangeListener { _, _, _, _, _ -> if (edit.drawInPort) canvasView.invalidate() }
+        }
         edit.onCompositionChanged = {
             if (!isComposing(edit)) {
                 binding.deferredInputTypeHints?.let { deferred ->

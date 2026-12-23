@@ -852,6 +852,13 @@ impl FragmentArena {
     pub fn space(&self, id: SpaceId) -> ConstraintSpace {
         *self.store.borrow().spaces.get(id).expect("unknown space")
     }
+    /// The space of fragment `id`, and which of its sizes were given there.
+    pub fn given_sizes(&self, id: FragmentId) -> (SpaceId, [bool; 2]) {
+        let store = self.store.borrow();
+        let space = store.fragments.get(&id).expect("unknown fragment").0.key.0;
+        let fixed = store.spaces.get(space).expect("unknown space").fixed;
+        (space, fixed.map(|size| size.is_some()))
+    }
     /// Public for tests.
     pub fn release_space(&self, id: SpaceId) {
         self.store.borrow_mut().release_space(id)

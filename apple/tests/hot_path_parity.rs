@@ -423,6 +423,7 @@ struct ParityMain {
         .args(["swiftc", "-O", "-o"])
         .arg(&bin_path)
         .arg(&sched_path)
+        .arg(root.join("image-pipeline/ExactAppFiles.swift"))
         .arg(root.join("image-pipeline/ImagePixels.swift"))
         .arg(root.join("motion/KeyframeTracks.swift"))
         .arg(&main_path)

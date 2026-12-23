@@ -510,6 +510,7 @@ trap 'rm -rf "$stage"' EXIT
 app_dir=$stage
 use_core=1
 has_ibc=0
+has_pan=0
 has_native_views=0
 has_local_calls=0
 has_color_scheme=0

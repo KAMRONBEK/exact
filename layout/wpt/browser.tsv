@@ -198,6 +198,7 @@ css/css-flexbox/flex-minimum-size-001.html	pass	6	1
 css/css-flexbox/flex-minimum-size-002.html	pass	1	1
 css/css-flexbox/flex-minimum-size-single-axis-scroll-container.html	pass	4	1
 css/css-flexbox/flex-minimum-width-flex-items-014.html	pass	6	1
+css/css-flexbox/flex-outer-flexbox-column-recalculate-height-on-resize-001.html	pass	1	1
 css/css-flexbox/flex-shorthand-flex-basis-middle.html	pass	2	1
 css/css-flexbox/flexbox-ignores-first-letter.html	pass	12	1
 css/css-flexbox/flexbox-justify-content-wmvert-002.html	pass	4	1

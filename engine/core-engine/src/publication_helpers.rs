@@ -1,6 +1,27 @@
 //! Navigation keys, back guards, scene extent and native rows that depend on several nodes.
 use super::*;
 
+/// The last projection: its tables, each host node's place among their items, and the
+/// rows that decide its navigation entries.
+#[derive(Clone)]
+pub(crate) struct Projection {
+    pub rows: exact_core::scene_names::PublishedRows,
+    pub tables: Tables,
+    pub keyed: Keyed,
+    pub stacking_inputs: Option<alloc::rc::Rc<crate::stacking::Retained>>,
+    #[cfg(exact_native)]
+    pub nav: Option<crate::native::Navigation>,
+    #[cfg(exact_native)]
+    pub dialogs: crate::native::Dialogs,
+}
+
+#[cfg(exact_native)]
+impl AsRef<Tables> for Projection {
+    fn as_ref(&self) -> &Tables {
+        &self.tables
+    }
+}
+
 #[cfg(exact_native)]
 pub(super) fn route_insets(
     node: u32,

@@ -78,7 +78,7 @@ private fun checkWheelHandoff() {
     // The last inner offset must survive a wheel handoff while the first report is in flight.
     val nested = SceneState().apply { roots = intArrayOf(1) }
     val offsets = mutableListOf<Pair<Int, Float>>()
-    val reports = ScrollReports(nested) { id, offset -> offsets.add(id to offset) }
+    val reports = CanvasScrollReports(nested) { id, offset -> offsets.add(id to offset) }
     fun step(id: Int, offset: Float) {
         val node = nested.nodes.getOrPut(id) {
             SceneNode(id).apply {
@@ -94,9 +94,13 @@ private fun checkWheelHandoff() {
     }
     step(2, 100f)
     step(2, 200f)
-    reports.flush(0)
+    reports.finishWheel(0)
     step(1, 100f)
-    reports.complete(2, true, 0f, 0f, 0, settled = false)
-    reports.complete(2, true, 0f, 0f, 0, settled = true)
+    reports.complete(2, true, 0f, 0f)
+    reports.sendPending(0, moving = 1)
+    reports.flush(0, settled = false)
+    reports.complete(2, true, 0f, 0f)
+    reports.sendPending(0)
+    reports.flush(0)
     check(offsets == listOf(2 to 100f, 2 to 200f, 1 to 100f)) { "Wheel handoff lost a report: $offsets" }
 }

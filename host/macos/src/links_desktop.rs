@@ -274,7 +274,8 @@ fn emit_video_and_world_links(selected: &SelectedPlan, swift: &mut String) {
   let paint: ExactScenePaint? = snapshot.row(id, .paint)
   vid.axHidden = snapshot.isAccessibilityHidden(id)
   vid.configure(
-    source: src, flags: row?.flags ?? 1, fit: row?.fit ?? 0, label: snapshot.name(id), paint: paint)
+    source: src, flags: row?.flags ?? 1, fit: row?.fit ?? 0, label: snapshot.name(id), paint: paint,
+    volume: row?.volume ?? 1, rate: row?.rate ?? 1, position: row?.position ?? -1)
   if enabledChanged || previous !== vid.controls {
     host.keyViewLoopDirty = true
     if focused { host.restoreRootResponder() }

@@ -372,7 +372,7 @@ pub fn default_display(name: &str) -> Option<Display> {
         "table" => Display::Table,
         "tbody" | "tr" => Display::TableRow,
         "td" => Display::TableCell,
-        "caption" | "option" => Display::Block,
+        "caption" | "option" | "ul" | "li" => Display::Block,
         _ if form_control(name) => Display::InlineBlock,
         "html" | "body" | "div" | "p" | "section" | "article" | "main" | "header" | "footer"
         | "aside" | "nav" | "hgroup" | "search" | "figure" | "figcaption" | "form" | "h1"
@@ -468,6 +468,14 @@ fn tag(element: ElementRef<'_>, markers: &mut BTreeSet<String>) -> Result<(), St
     }
     if ns != "http://www.w3.org/1999/xhtml" || default_display(name).is_none() {
         return Err(format!("element {name}"));
+    }
+    if name == "li"
+        && !element
+            .parent()
+            .and_then(ElementRef::wrap)
+            .is_some_and(|p| p.value().name() == "ul")
+    {
+        return Err("element li".into());
     }
     if name == "label" && element.child_elements().next().is_some() {
         return Err("label content".into());

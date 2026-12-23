@@ -841,6 +841,18 @@ pub(super) fn paragraph_hyphens(value: u8) -> exact_schema::Hyphens {
 }
 
 #[cfg(not(exact_core_no_std))]
+pub(super) fn compact_white_space(value: u8) -> exact_schema::WhiteSpace {
+    use exact_schema::WhiteSpace::*;
+    match value {
+        1 => Nowrap,
+        2 => Pre,
+        3 => PreWrap,
+        4 => PreLine,
+        _ => Normal,
+    }
+}
+
+#[cfg(not(exact_core_no_std))]
 pub(super) fn text_white_space(
     field: bool,
     markdown: bool,
@@ -952,13 +964,7 @@ pub(super) fn measure_points<const SELECT: u32>(
                     if r.typography.whitespace != 0 {
                         WhiteSpace::from_wire(r.typography.whitespace).unwrap_or_default()
                     } else {
-                        match r.white_space {
-                            1 => WhiteSpace::Nowrap,
-                            2 => WhiteSpace::Pre,
-                            3 => WhiteSpace::PreWrap,
-                            4 => WhiteSpace::PreLine,
-                            _ => plain.white_space,
-                        }
+                        compact_white_space(r.white_space)
                     },
                 ),
                 ..plain

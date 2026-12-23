@@ -65,6 +65,7 @@ local-form = ["fields", "loopback", "display/loopback-post"]
 loopback = ["display/loopback", "dep:serde_json"]
 reads = ["display/web-reads", "dep:exact-linux-api"]
 web-pictures = ["reads", "picture-preview"]
+bitmap-wrap = ["display/bitmap-wrap"]
 system-theme = ["windows/UI_ViewManagement", "windows-sys/Win32_Graphics_Dwm"]
 fields = [
     "clipboard-paste",
@@ -267,6 +268,8 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+display = { package = "exact-linux", path = "../linux", features = ["bitmap-wrap"] }
+exact-schema = { path = "../../kernel/schema" }
 png = "0.18"
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 contract = { path = "../../contract/cli" }

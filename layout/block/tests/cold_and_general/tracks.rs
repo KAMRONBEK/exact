@@ -320,3 +320,60 @@ fn a_columns_item_reads_its_height_from_a_fixed_row() {
         );
     }
 }
+
+/// An item with a percentage height shares the baseline it has without that height, if its
+/// rows are fixed. The item beside it then grows the automatic rows it also spans.
+#[test]
+fn a_percentage_height_in_a_fixed_row_shares_its_baseline() {
+    for (rows, height, item, at) in [
+        (vec![GridTrackSize::Length(px(10.))], 20., [5., 2.5], 2.5),
+        (vec![], 20., [10., 5.], 0.),
+    ] {
+        let mut grid = columns(Display::Grid, &[77., 77.]);
+        grid.align_items = AlignItems::Baseline;
+        grid.grid.rows = rows;
+        let mut picture = style(Display::Block);
+        picture.size[1] = LengthValue::Percent(0.25);
+        let mut beside = style(Display::Block);
+        beside.grid_item.placement[1][0] = GridLine::Span(3);
+        assert_boxes(
+            node(grid, vec![image(picture), node(beside, vec![])]),
+            &[
+                [0., 0., 320., height],
+                [0., 0., item[0], item[1]],
+                [77., at, 77., 0.],
+            ],
+        );
+    }
+}
+
+/// While a grid has no width, a repeated track's percentage is a part of the grid's minimum
+/// width, or of zero, and not of its maximum. Firefox does not take the minimum either.
+#[test]
+fn a_maximum_width_is_no_basis_for_a_repeated_track() {
+    for (min, max, width) in [
+        (0., px(80.), 40.),
+        (16., px(80.), 40.),
+        (16., LengthValue::Auto, 20.),
+    ] {
+        let mut grid = style(Display::Grid);
+        grid.size[0] = LengthValue::Keyword(SizeKeyword::MaxContent);
+        grid.min_size[0] = px(min);
+        grid.max_size[0] = max;
+        grid.grid_container.auto_repeat[0] = Some(GridAutoRepeat {
+            at: 0,
+            tracks: vec![GridTrackSize::Length(LengthValue::Percent(0.5))],
+            fit: false,
+        });
+        let item = || {
+            let mut item = style(Display::Block);
+            item.size = [px(10.); 2];
+            node(item, vec![])
+        };
+        let mut boxes = vec![[0., 0., width, 20.]];
+        for y in [0., 10.] {
+            boxes.extend([[0., y, 10., 10.], [width / 2., y, 10., 10.]]);
+        }
+        assert_boxes(node(grid, vec![item(), item(), item(), item()]), &boxes);
+    }
+}

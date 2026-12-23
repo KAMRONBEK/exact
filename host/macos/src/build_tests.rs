@@ -63,6 +63,28 @@ fn the_shared_development_host_has_the_services_menu() {
 }
 
 #[test]
+fn only_an_app_with_an_image_or_a_video_gets_the_reader_of_app_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let config = super::MacosAppConfig::defaults_for("Saved");
+    for (element, expected) in [
+        ("text \"Hi\"", 0),
+        ("image \"app:/data/photo.jpg\" width=32 height=32", 1),
+        ("video src=\"app:/data/clip.mp4\" width=32 height=32", 1),
+    ] {
+        let source = format!("component App:\n  view:\n    {element}\n");
+        fs::write(dir.join("app.contract"), source).unwrap();
+        let compiled = super::compile_presented_app(dir, None).unwrap();
+        let selected = super::select_for_plan(&compiled.plan, &config, true);
+        let readers = super::host_sources(&selected, dir, false)
+            .iter()
+            .filter(|p| p.ends_with("ExactAppFiles.swift"))
+            .count();
+        assert_eq!(readers, expected, "{element}");
+    }
+}
+
+#[test]
 fn video_controls_require_a_dedicated_development_host() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

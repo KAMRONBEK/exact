@@ -1464,6 +1464,8 @@ grow = [
   [49, "UIKit keeps VoiceOver hints current on controls in the scene and on native tabs without changing names, values or badges."],
   [60, "The iOS development hosts load an app’s gestures, images, SVG and fonts without relinking, and the stamper identifies plans that need a source build."],
   [32, "Keep the native tab bar in its place while a docked keyboard covers it, and end the pages of every tab at the keyboard (LLP 1172.007)."],
+  [69, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
+  [9, "An app can play a video or a sound that it saved in its own folders, with the same path checks as a saved photo."],
 ]
 
 [[piece]]
@@ -2293,6 +2295,12 @@ grow = [
   [22, "Resolve automatic safe-area padding for Apple and share it with the style inspector (LLP 1123 D11)."],
   [91, "Hostless tests can inspect committed sends, compare state paths, reveal controls, drive pointer handlers and dismiss a pending browser call."],
   [88, "Android inputs and textareas draw their cursor in the app's caret-color, follow the colour scheme and return to the system cursor for auto."],
+  [45, "A form label reserves only the lines it paints and stays inside its padding, so a long word leaves no gap below a one-line label."],
+  [11, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
+  [17, "Resolve computed px terms added to a fixed length or percentage in offsets and sizes on native products."],
+  [273, "Android apps can keep a drag on its original control across sheet movement and finish it once when a dialog covers that control."],
+  [111, "Host/macos: 167 lines hand files and pictures pasted into a text field to the app's paste handler, copy them off the main thread, keep one field's pastes in order, and offer the Paste command for them."],
+  [93, "Native apps can use Forma number tokens for opacity, flex growth and press feedback even when a conditional action or component argument supplies the token."],
 ]
 
 [[piece]]
@@ -3597,6 +3605,9 @@ grow = [
   [92, "Send the active gradient ramp to Android when the gradient or its colour scheme changes (LLP 1066)."],
   [109, "Project Table::ButtonFace wire tag 7, glass/corner fallbacks, RTL alignment/placement, and stacked/padded button captions on Android (LLP 1069.011.001)."],
   [59, "Android inputs and textareas draw their cursor in the app's caret-color, follow the colour scheme and return to the system cursor for auto."],
+  [6, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
+  [5, "An app can play a video or a sound that it saved in its own folders, with the same path checks as a saved photo."],
+  [123, "Android apps can keep a drag on its original control across sheet movement and finish it once when a dialog covers that control."],
 ]
 
 [[piece]]
@@ -3811,6 +3822,7 @@ grow = [
   [19, "Build the Notes executable with its matching editor and search plans while retaining separate plans for the form runner (LLP 1197 D6)."],
   [17, "Restore the original note names with their directory handle after a group search without reopening the folder (LLP 1197 D6)."],
   [82, "Search saved text on the directory worker and keep only the confirmed group of matching snapshots and the next position (LLP 1197 D6)."],
+  [17, "A form label reserves only the lines it paints and stays inside its padding, so a long word leaves no gap below a one-line label."],
 ]
 
 [[piece]]
@@ -4331,6 +4343,7 @@ grow = [
   [17, "Share the declared read workers with a display that has no desktop presenter (LLP 1197 D1)."],
   [22, "Ask a still picture provider once while its source stays mounted (LLP 1197 D1)."],
   [35, "Follow one touch contact from its start in the direct window (LLP 1231.000 D3)."],
+  [107, "Direct CPU presenters soften visible content beneath glass while keeping borders and labels sharp as the box scrolls."],
 ]
 
 [[piece]]
@@ -4801,6 +4814,8 @@ grow = [
   [17, "18 lines draw the focus ring in the shape a button shows, read a glass button's radius, and ask AppKit for a new ring when a focused button changes shape."],
   [63, "69 lines pack an app's own template icons into its build and draw them, in their tint, wherever an image, button, toolbar item or menu bar item names a symbol."],
   [34, "Play scale keyframes on AppKit about the centre of the placed view, and start an exit from the scale on screen (LLP 1252 D3)."],
+  [26, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
+  [209, "167 lines hand files and pictures pasted into a text field to the app's paste handler, copy them off the main thread, keep one field's pastes in order, and offer the Paste command for them."],
 ]
 
 [[piece]]

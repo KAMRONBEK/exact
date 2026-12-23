@@ -993,12 +993,15 @@ pub(super) fn guards(
 ) -> Option<impl Iterator<Item = (bool, String)>> {
     let id = StyleId::from_bit(u32::from(b.id))?;
     let mut alias = None;
-    let guard = match v {
-        Value::Option(None) => "matches!(v, exact_plan::Value::Option(None))".into(),
-        Value::Number(n) => format!(
+    let number = |n: f64| {
+        format!(
             "matches!(v, exact_plan::Value::Number(n) if n.to_bits() == {})",
             n.to_bits()
-        ),
+        )
+    };
+    let guard = match v {
+        Value::Option(None) => "matches!(v, exact_plan::Value::Option(None))".into(),
+        Value::Number(n) => number(*n),
         s if id == StyleId::LineHeight => {
             let word = s.as_str()?.trim_ascii();
             let inputs = height_inputs(p, b, v)?;
@@ -1008,16 +1011,25 @@ pub(super) fn guards(
         s => {
             let raw = s.as_str()?;
             // Display consumes the keyword itself. A token's colour is never a display value.
-            let resolved = super::theme_fixed_literal(p, raw).filter(|_| id != StyleId::Display);
+            let resolved =
+                exact_core_plan::theme_fixed_value(p, id, raw).filter(|_| id != StyleId::Display);
             // Both layout and paint pass the base name to the column reader.
             // Share its arm with direct uses instead of emitting one per alias.
-            let raw = resolved
-                .filter(|name| exact_kernel_style::style::scale::is_base(name))
-                .unwrap_or(raw);
-            alias = resolved
-                .filter(|&s| s != raw)
-                .map(|resolved| (true, format!("v.as_str() == Some({resolved:?})")));
-            format!("v.as_str() == Some({raw:?})")
+            let mut word = raw;
+            alias = match &resolved {
+                // A number always selects the same declaration as its literal.
+                // Give both the same key in the set of generated arms.
+                Some(Value::Number(n)) => Some((false, number(*n))),
+                Some(value) => {
+                    let text = value.as_str()?;
+                    if exact_kernel_style::style::scale::is_base(text) {
+                        word = text;
+                    }
+                    (text != word).then(|| (true, format!("v.as_str() == Some({text:?})")))
+                }
+                None => None,
+            };
+            format!("v.as_str() == Some({word:?})")
         }
     };
     Some(std::iter::once((false, guard)).chain(alias))
@@ -1045,6 +1057,11 @@ pub(super) fn open_lengths<'a>(
         return Some(out);
     }
     let font = id == StyleId::FontSize;
+    // A size clamps its negative values. Read the fixed part as an offset and clamp only the sum.
+    let signed = BindingsRow {
+        id: StyleId::Left as u16,
+        ..*binding
+    };
     let code = plan.code_at(binding.expr);
     let mut reader = exact_plan::bytes::Reader::new(&code);
     let mut prefix = None;
@@ -1083,7 +1100,7 @@ pub(super) fn open_lengths<'a>(
                 });
             }
         } else if let Some(term) =
-            length_template(head, suffix, |s| parse(plan, binding, &Value::str(s)))
+            length_template(head, suffix, |s| parse(plan, &signed, &Value::str(s)))
         {
             out.push(term);
         }
@@ -1130,8 +1147,23 @@ fn length_template<'a>(
         let other = suffix.strip_prefix("px,")?.strip_suffix(')')?.trim();
         (combine, other.to_owned())
     };
+    // A sum with `0%` does not depend on the containing block, and the evaluator refuses
+    // a percentage there. Keep only its length.
+    let linear = |share: i32, px: i32| {
+        let px = px as f32 / 64.;
+        math::intern(match share {
+            0 => Dimension::Points(px),
+            _ => Dimension::Calc(share as f32 / 100., px),
+        })
+    };
     let id = match parse(&fixed)? {
         Declaration::Set(StyleValue::Math(id)) => id,
+        Declaration::Set(StyleValue::Length(px)) => linear(0, px),
+        Declaration::Set(StyleValue::Points(bits)) => {
+            math::intern(Dimension::Points(f32::from_bits(bits)))
+        }
+        Declaration::Set(StyleValue::Percent(share)) => linear(share, 0),
+        Declaration::Set(StyleValue::Calc(c)) => linear(c.basis_points, c.length),
         Declaration::Set(StyleValue::Inset(inset)) => math::intern(Dimension::Env(
             *Edge::ALL.get(usize::from(inset.edge))?,
             inset.adjustment as f32 / 64.,

@@ -9,11 +9,9 @@ import android.view.ViewGroup
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-// A scrollable plan needs the same offset reports for touch, accessibility and the wheel.
 internal const val CANVAS_SCROLL = true
 
 abstract class ScrollCanvas(context: Context) : ViewGroup(context) {
-    internal var reports: ScrollReports? = null
     internal var wheelEnd: Runnable? = null
 }
 
@@ -48,8 +46,8 @@ internal fun wheelStep(right: Float, up: Float, shift: Boolean): WheelStep? {
 internal inline fun SceneState.scrollByWheel(
     hit: CanvasHitResult, step: WheelStep, density: Float, move: (SceneNode, Float) -> Unit,
 ): Boolean {
-    for (id in hit.scrollables) {
-        val node = nodes[id] ?: continue
+    for (index in hit.scrollables.indices) {
+        val node = hit.scrollerAt(index, this, step.axis) ?: continue
         if (if (step.across) !node.canScrollX else !node.canScrollY) continue
         val from = if (step.across) node.scrollX else node.scrollY
         val to = (from + step.px / density).coerceIn(0f, scrollLimit(node, step.across))

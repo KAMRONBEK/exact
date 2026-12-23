@@ -17,11 +17,19 @@ fn number(value: &str) -> Option<f32> {
     static NUMBER: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^[+-]?(?:[0-9]*\.[0-9]+|[0-9]+)(?:[eE][+-]?[0-9]+)?$").unwrap()
     });
-    NUMBER
-        .is_match(value)
-        .then(|| value.parse::<f32>().ok())
-        .flatten()
-        .filter(|n| n.is_finite() && n.abs() <= 1_000_000.)
+    if !NUMBER.is_match(value) {
+        return None;
+    }
+    let n = value.parse::<f32>().ok()?;
+    // A nonzero length that rounds to zero can pass both the unitless
+    // zero check and the nonnegative height check.
+    if n == 0. {
+        let significand = value.split(['e', 'E']).next()?;
+        if significand.bytes().any(|b| matches!(b, b'1'..=b'9')) {
+            return None;
+        }
+    }
+    (n.abs() <= 1_000_000.).then_some(n)
 }
 
 pub fn dimension(value: &str) -> Option<(f32, &'static str)> {
