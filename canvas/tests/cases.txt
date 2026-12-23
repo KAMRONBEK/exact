@@ -954,6 +954,8 @@ fillStyle = "color-mix(in srgb, red 0%, blue 0%)"
 ? fillStyle => color(srgb 0.5 0 0.5 / 0)
 fillStyle = "color-mix(in srgb, red, blue 100%)"
 ? fillStyle => color(srgb 0 0 1)
+fillStyle = "color-mix(in srgb, 20%red, 30%rgb(0 0 255))"
+? fillStyle => color(srgb 0.4 0 0.6 / 0.5)
 
 ## color-mix() goes round the hue as its method says
 fillStyle = "color-mix(in oklch, oklch(0.5 0.1 350), oklch(0.7 0.2 20))"
@@ -966,6 +968,16 @@ fillStyle = "color-mix(in oklch increasing hue, oklch(0.5 0.1 90), oklch(0.7 0.2
 ? fillStyle => oklch(0.6 0.15 240)
 fillStyle = "color-mix(in oklch decreasing hue, oklch(0.5 0.1 30), oklch(0.7 0.2 90))"
 ? fillStyle => oklch(0.6 0.15 240)
+fillStyle = "color-mix(in hsl longer hue, hsl(none 100% 50%), hsl(none 100% 50%))"
+? fillStyle => #ff0000
+
+## a nested gray keeps its written hue
+fillStyle = "color-mix(in hsl, hsl(from red 120 0% 50%), red)"
+? fillStyle => color(srgb 0.75 0.75 0.25)
+strokeStyle = "hsl(from color-mix(in hsl, hsl(90 0% 50%), hsl(150 0% 50%)) h 100% l)"
+? strokeStyle => color(srgb 0 1 0)
+shadowColor = "hwb(from hwb(from red 120 50% 50%) h 0% 0%)"
+? shadowColor => color(srgb 0 1 0)
 
 ## color-mix() premultiplies, and a missing component takes the other colour's
 fillStyle = "color-mix(in srgb, rgb(255 0 0 / 0.5), blue)"
@@ -1077,6 +1089,14 @@ fillStyle = "hsl(from red h s -20%)"
 ? fillStyle => color(srgb -0.4 0 0)
 fillStyle = "hwb(from red h 0 -50%)"
 ? fillStyle => color(srgb 1.5 0 0)
+
+## derived colours bound large channels before conversion
+fillStyle = "color-mix(in srgb, color(srgb 1e200 0 0), blue)"
+? fillStyle => color(srgb 1.70141e+38 0 0.5)
+strokeStyle = "rgb(from red 1e39 0 0)"
+? strokeStyle => color(srgb 1.33444e+36 0 0)
+shadowColor = "hsl(from red 1e308turn s l)"
+? shadowColor => color(srgb 1 0 0)
 
 ## a relative colour with a missing component is 8-bit while opaque
 fillStyle = "rgb(from red 20.4 none b)"

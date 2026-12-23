@@ -459,7 +459,7 @@ pub(crate) fn interpolate(a: &Wide, b: &Wide, t: f64, how: Interpolation) -> Wid
     let missing = [0, 1, 2, 3].map(|i| a.missing[i] && b.missing[i]);
     let polar = space.is_polar();
     let hi = space.hue_index();
-    if polar {
+    if polar && !missing[hi] {
         b.c[hi] = hue_arc(a.c[hi], b.c[hi], how.hue, a.written && b.written);
     }
     // A missing alpha premultiplies nothing (§12.3).

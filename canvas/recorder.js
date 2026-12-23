@@ -186,6 +186,8 @@ function painted(w) {
   out.shown = write(writtenNumber, single(alpha));
   return out;
 }
+// Bound components before conversion so an overflowing angle cannot put NaN in the list.
+const floatRange = (v) => Number.isNaN(v) ? 0 : Math.max(-F32_MAX, Math.min(F32_MAX, v));
 // The arguments of a relative `rgb()`, `hsl()` or `hwb()`, which keep what lies outside sRGB.
 function unclamped(space, body) {
   const args = modernArgs(body);
@@ -194,12 +196,14 @@ function unclamped(space, body) {
   const c = parts.map((part, i) => {
     const v = component(part, i || rgb ? null : number);
     if (!v || (v.pct !== undefined && !i && !rgb)) return null;
-    return rgb ? (v.pct !== undefined ? v.pct / 100 : v.num / 255) : i ? v.pct ?? v.num : turn(v.num);
+    if (rgb) return floatRange(v.pct !== undefined ? v.pct * 255 / 100 : v.num) / 255;
+    return i ? floatRange(v.pct ?? v.num) : turn(floatRange(v.num));
   });
   return alpha === null || c.includes(null) ? null : { space, c, alpha, missing: missingOf(parts, a) };
 }
 // Held to the ranges of a literal, so that the text reads back as the same colour.
 function bounded(w) {
+  w.c = w.c.map(floatRange);
   const hold = (v, max = Infinity) => Math.min(max, Math.max(0, v)), [x, y, z] = w.c, { space } = w;
   if (space === "hsl") return { ...w, c: [x, hold(y, 100), hold(z, 100)] };
   if (space === "hwb") return { ...w, c: [x, hold(y), hold(z)] };
@@ -208,12 +212,11 @@ function bounded(w) {
 // As Chrome keeps it. An `hsl` or `hwb` colour becomes `color(srgb …)`, unless a component is
 // missing. An opaque one with a missing component, like a relative `rgb()` with one, becomes 8-bit sRGB.
 function resolved(w, rgb) {
-  const kept = (w) => Object.assign(painted(w), { own: w });
-  if (!rgb && w.space !== "hsl" && w.space !== "hwb") return kept(bounded(w));
+  if (!rgb && w.space !== "hsl" && w.space !== "hwb") return painted(bounded(w));
   const c = srgbOf(w.space, w.c);
-  if (!w.missing.includes(true)) return kept({ ...w, space: "srgb", c });
-  if (w.alpha < 1) return kept(bounded(w));
-  return Object.assign([...c.map((v) => channel(v * 255)), 1], { own: w });
+  if (!w.missing.includes(true)) return painted({ ...w, space: "srgb", c });
+  if (w.alpha < 1) return painted(bounded(w));
+  return [...c.map((v) => channel(v * 255)), 1];
 }
 // A colour written as its bytes, in components.
 const plain = (c) => ({ space: "srgb", c: c.slice(0, 3).map((v) => v / 255), alpha: c[3], missing: [false, false, false, false] });
@@ -223,18 +226,18 @@ function derived(s, current, depth) {
   if (open < 0 || !s.endsWith(")") || depth === MAX_DEPTH) return null;
   const name = s.slice(0, open), body = s.slice(open + 1, -1);
   const read = (inner) => {
-    const s = inner.trim(), w = parseLiteral(s, true);
-    return w === "current" ? plain(current) : w ?? derived(s, current, depth + 1)?.own;
+    const s = inner.trim(), w = parseLiteral(s, true) ?? derived(s, current, depth + 1);
+    if (w === "current") return plain(current);
+    if (w) w.c = w.c.map(floatRange);
+    return w;
   };
   if (name === "color-mix") {
-    const w = mixed(body, read, (t) => component(t)?.pct ?? null);
-    return w && resolved(w, false);
+    return mixed(body, read, (t) => component(t)?.pct ?? null);
   }
   const from = relative(name, body, read);
   if (!from) return null;
-  const rgb = name.startsWith("rgb"), modern = name === "color" || PERCENT.has(name);
-  const w = modern ? wide(name, from.args) : unclamped(from.space, from.args);
-  return w ? resolved(w, rgb) : null;
+  const modern = name === "color" || PERCENT.has(name);
+  return modern ? wide(name, from.args) : unclamped(from.space, from.args);
 }
 // A `display-p3` canvas's colours (LLP 1100 D12a; color/src/lib.rs
 // `LINEAR_SRGB_TO_P3`, the same digits, so the two agree to the byte).
@@ -250,13 +253,17 @@ function operands(c, p3) {
  * A CSS colour as `[r, g, b, a]` (a wide one with its `.text`), `"current"`, or null.
  * `current` is what `currentColor` stands for inside another colour.
  */
-export function parseColor(input, current = BLACK, depth = 0) {
+export function parseColor(input, current = BLACK) {
   const raw = String(input);
   // Reject non-CSS whitespace before trim() or split() can consume it.
   const nonCSS = /[^\S \t\n\r\f]/;
   if (nonCSS.test(raw) && nonCSS.test(raw.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ""))) return null;
   const s = raw.trim().toLowerCase();
-  return parseLiteral(s) ?? derived(s, current, depth);
+  const literal = parseLiteral(s);
+  if (literal) return literal;
+  // Only the outermost colour can discard the written hue of a gray.
+  const w = derived(s, current, 0);
+  return w ? resolved(w, s.startsWith("rgb")) : null;
 }
 // `written` asks for the colour in its own components instead of as pixels.
 function parseLiteral(s, written) {

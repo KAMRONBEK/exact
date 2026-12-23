@@ -729,8 +729,8 @@ fn current_color_inside_a_colour_is_the_nodes() {
         ctx.set_env(env);
         ctx.set_fill_style_str("color-mix(in srgb, currentColor, blue)");
         assert_eq!(ctx.fill_style(), Style::Color(mixed.into()));
-        ctx.set_fill_style_str("rgb(from color-mix(in srgb, currentColor, blue) r g b)");
-        assert_eq!(ctx.fill_style(), Style::Color(mixed.into()));
+        ctx.set_stroke_style_str("rgb(from color-mix(in srgb, currentColor, blue) r g b)");
+        assert_eq!(ctx.stroke_style(), Style::Color(mixed.into()));
     }
     // A gradient has no node, so its `currentColor` is black.
     let gradient = ctx.create_linear_gradient(0.0, 0.0, 1.0, 0.0).unwrap();

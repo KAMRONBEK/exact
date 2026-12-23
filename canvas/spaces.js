@@ -136,12 +136,13 @@ export function interpolate(from, to, t, space, method) {
   const a = convert(from, space), b = convert(to, space);
   const missing = a.missing.map((m, i) => m && b.missing[i]);
   // What one colour is missing, it takes from the other.
-  const at = (w, other, i) => missing[i] ? 0 : (w.missing[i] ? other : w).c[i];
+  const at = (w, other, i) => (w.missing[i] ? other : w).c[i];
   const alphaOf = (w, other) => missing[3] ? 0 : (w.missing[3] ? other : w).alpha;
   const alphaA = alphaOf(a, b), alphaB = alphaOf(b, a), alpha = alphaA + (alphaB - alphaA) * t;
   // A missing alpha premultiplies nothing.
   const flat = missing[3] || (alphaA === 1 && alphaB === 1);
   const c = kinds(space).map((kind, i) => {
+    if (missing[i]) return 0;
     let x = at(a, b, i), y = at(b, a, i);
     if (kind === "hue") return turn(x + (hueArc(x, y, method, a === from && b === to) - x) * t);
     if (!flat) { x *= alphaA; y *= alphaB; }

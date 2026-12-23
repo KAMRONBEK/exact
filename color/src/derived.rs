@@ -9,42 +9,56 @@ use crate::{canvas_hue, parse_canvas, wide_space, Parsed, Rgba8, Space, Wide};
 /// How deep colours nest.
 const MAX_DEPTH: u32 = 32;
 
+// Keep the canvas float range through conversion. Scaling an angle can
+// overflow even when its written number was finite.
+fn channel(v: f64) -> f64 {
+    if v.is_nan() {
+        0.0
+    } else {
+        v.clamp(f32::MIN.into(), f32::MAX.into())
+    }
+}
+
 /// Parse a colour made from other colours: `color-mix()`, or a function whose
 /// first argument is `from <color>`. `current` is what `currentColor` stands
 /// for. `None` for every other form, which [`parse_canvas`] reads.
 pub fn parse_canvas_derived(input: &str, current: Rgba8) -> Option<Parsed> {
-    derived(input, current, 0)
+    let (w, rgb) = derived(input, current, 0)?;
+    Some(resolved(w, rgb))
 }
 
-fn derived(input: &str, current: Rgba8, depth: u32) -> Option<Parsed> {
+// Keep nested colours in their own space. Converting a gray to sRGB would
+// lose the hue an outer function can still use.
+fn derived(input: &str, current: Rgba8, depth: u32) -> Option<(Wide, bool)> {
     let (name, body) = legacy::trim(input).strip_suffix(')')?.split_once('(')?;
     if depth == MAX_DEPTH {
         return None;
     }
     let mut key = [0; 9];
     let key = legacy::ascii_key(name, &mut key)?;
-    let read = |text: &str| match parse_canvas(text) {
-        Some(Parsed::Legacy(_, w)) => Some(w),
-        Some(Parsed::Wide(w)) => (!w.space.is_hdr()).then_some(w),
-        Some(Parsed::Current) => Some(crate::bytes(current)),
-        None => match derived(text, current, depth + 1)? {
-            Parsed::Legacy(_, w) | Parsed::Wide(w) => Some(w),
-            Parsed::Current => None,
-        },
+    let read = |text: &str| {
+        let mut w = match parse_canvas(text) {
+            Some(Parsed::Legacy(_, w)) => w,
+            Some(Parsed::Wide(w)) => (!w.space.is_hdr()).then_some(w)?,
+            Some(Parsed::Current) => crate::bytes(current),
+            None => derived(text, current, depth + 1)?.0,
+        };
+        w.c = w.c.map(channel);
+        Some(w)
     };
     if key == b"color-mix" {
-        mixed(body, read)
+        Some((mixed(body, read)?, false))
     } else {
         relative(key, body, read)
     }
 }
 
 /// `[in <space> [<method> hue],] <color> <percentage>?, <color> <percentage>?`
-fn mixed(body: &str, read: impl Fn(&str) -> Option<Wide>) -> Option<Parsed> {
+fn mixed(body: &str, read: impl Fn(&str) -> Option<Wide>) -> Option<Wide> {
     let (mut first, mut rest) = item(body)?;
     let mut words = legacy::words(first).peekable();
     let how = if words.peek()?.eq_ignore_ascii_case("in") {
-        let words: Vec<&str> = words.collect();
+        let words: Vec<&str> = words.take(5).collect();
         let (how, used) = Interpolation::parse(&words)?;
         if used != words.len() {
             return None;
@@ -68,7 +82,7 @@ fn mixed(body: &str, read: impl Fn(&str) -> Option<Wide>) -> Option<Parsed> {
     let t = if sum == 0.0 { 0.5 } else { share_b / sum };
     let mut w = interpolate(&a, &b, t, how);
     w.alpha *= (sum / 100.0).min(1.0);
-    Some(resolved(w, false))
+    Some(w)
 }
 
 /// The text up to the next comma outside parentheses, and what follows it.
@@ -82,7 +96,7 @@ fn item(text: &str) -> Option<(&str, Option<&str>)> {
             _ => {}
         }
     }
-    Some((text, None))
+    (depth == 0).then_some((text, None))
 }
 
 /// The first word, a function with its arguments counting as one, and what
@@ -94,6 +108,10 @@ fn word(text: &str) -> Option<(&str, &str)> {
     for (i, b) in text.bytes().enumerate() {
         match b {
             b'(' => depth += 1,
+            b'%' if depth == 0 => {
+                end = i + 1;
+                break;
+            }
             b')' => {
                 depth = depth.checked_sub(1)?;
                 if depth == 0 {
@@ -129,7 +147,7 @@ fn share(text: &str, read: impl Fn(&str) -> Option<Wide>) -> Option<(Wide, Optio
 /// A percentage from 0 to 100, which bounds a math function and refuses a
 /// literal outside it.
 fn percent(text: &str) -> Option<f64> {
-    let computed = text.contains('(').then(|| crate::computed_args(text));
+    let computed = text.contains('(').then(|| crate::computed_args("", text));
     let (text, math) = match &computed {
         Some(value) => (legacy::trim(value.as_deref()?), true),
         None => (text, false),
@@ -143,7 +161,7 @@ fn percent(text: &str) -> Option<f64> {
 
 /// `from <color> [<space>] <channel>{3} [/ <alpha>]`, where a channel may name
 /// one of the origin colour's.
-fn relative(name: &[u8], body: &str, read: impl Fn(&str) -> Option<Wide>) -> Option<Parsed> {
+fn relative(name: &[u8], body: &str, read: impl Fn(&str) -> Option<Wide>) -> Option<(Wide, bool)> {
     let (from, rest) = word(body)?;
     if !from.eq_ignore_ascii_case("from") {
         return None;
@@ -201,7 +219,7 @@ fn relative(name: &[u8], body: &str, read: impl Fn(&str) -> Option<Wide>) -> Opt
     }
     args.push_str(&rest[at..]);
     if args.contains('(') {
-        args = crate::computed_args(&args)?;
+        args = crate::computed_args("", &args)?;
     }
     if !args.contains('/') {
         args.push_str(" / ");
@@ -212,7 +230,7 @@ fn relative(name: &[u8], body: &str, read: impl Fn(&str) -> Option<Wide>) -> Opt
     } else {
         wide_space(space.own(), &args, canvas_hue)?
     };
-    Some(resolved(w, bytes))
+    Some((w, bytes))
 }
 
 /// The arguments of a relative `rgb()`, `hsl()` or `hwb()`, which keep what
@@ -231,11 +249,11 @@ fn unclamped(space: MixSpace, args: &str) -> Option<Wide> {
                 w.missing[i] = true;
                 0.0
             }
-            (Arg::Num(n), MixSpace::Srgb) => n / 255.0,
-            (Arg::Pct(p), MixSpace::Srgb) => p / 100.0,
+            (Arg::Num(n), MixSpace::Srgb) => channel(n) / 255.0,
+            (Arg::Pct(p), MixSpace::Srgb) => channel(p * 255.0 / 100.0) / 255.0,
             (Arg::Angle(_), MixSpace::Srgb) => return None,
-            (Arg::Num(n) | Arg::Angle(n), _) if i == 0 => n.rem_euclid(360.0),
-            (Arg::Num(n) | Arg::Pct(n), _) if i > 0 => n,
+            (Arg::Num(n) | Arg::Angle(n), _) if i == 0 => channel(n).rem_euclid(360.0),
+            (Arg::Num(n) | Arg::Pct(n), _) if i > 0 => channel(n),
             _ => return None,
         };
     }
@@ -245,6 +263,7 @@ fn unclamped(space: MixSpace, args: &str) -> Option<Wide> {
 /// `w` held to the ranges of a literal, so that its text parses to the same
 /// colour.
 fn bounded(mut w: Wide) -> Wide {
+    w.c = w.c.map(channel);
     let c = &mut w.c;
     match w.space {
         Space::Lab | Space::Lch => c[0] = c[0].clamp(0.0, 100.0),

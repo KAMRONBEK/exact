@@ -3,13 +3,11 @@
 //! named colours, `transparent` and `currentColor` — and the canvas
 //! serialisation (`#rrggbb` when opaque, `rgba(r, g, b, a)` otherwise).
 //! The kernel's colour rows, a keyframe's colours and a canvas's styles all
-//! read with this parser. Canvas styles also compute `calc()`, `min()`,
-//! `max()` and `clamp()`. The
-//! wide forms (`lab()`, `lch()`, `oklab()`, `oklch()` and `color()` in
-//! `srgb`, `srgb-linear`, `display-p3`, `xyz`, `xyz-d50` and `xyz-d65`) are
-//! converted to sRGB and clipped, as an sRGB canvas draws them, and keep
-//! their own serialisation, as Chrome's getters return it. Parsing and
-//! arithmetic are `exact-color`'s (LLP 1100).
+//! read with this parser. Canvas styles also compute `color-mix()`, relative
+//! colours and the math functions `calc()`, `min()`, `max()` and `clamp()`.
+//! Wide colours keep their own serialisation for getters and Display P3
+//! drawing alongside the clipped sRGB pixels. Parsing and arithmetic are
+//! `exact-color`'s (LLP 1100).
 
 use crate::property::Value;
 
@@ -102,19 +100,13 @@ pub fn parse(input: &str) -> Option<Parsed> {
     })
 }
 
-/// Parse a `color-mix()` or relative colour as a canvas takes it, `current`
-/// standing for `currentColor`, or `None` for any other form.
-pub fn parse_derived(input: &str, current: Rgba) -> Option<Parsed> {
-    let Rgba { r, g, b, a } = current;
-    let current = exact_color::Rgba8 { r, g, b, a };
-    match exact_color::parse_canvas_derived(input, current)? {
-        exact_color::Parsed::Wide(w) => {
-            let mut c = rgba(w.srgb8());
-            c.a = (c.a * 255.0).round() / 255.0;
-            Some(Parsed::Wide(c, w.css()))
-        }
-        color => parsed(color),
-    }
+/// Parse a canvas style with `currentColor` available inside a mix or relative colour.
+pub fn parse_with_current(input: &str, current: Rgba) -> Option<Parsed> {
+    parse(input).or_else(|| {
+        let Rgba { r, g, b, a } = current;
+        let current = exact_color::Rgba8 { r, g, b, a };
+        parsed(exact_color::parse_canvas_derived(input, current)?)
+    })
 }
 
 /// Motion interpolates with the original hue precision and unquantized alpha.

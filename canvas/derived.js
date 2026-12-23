@@ -16,9 +16,13 @@ function items(text) {
     const c = text[i];
     if (c === "(") depth++;
     else if (c === ")") { if (--depth < 0) return null; }
-    else if (c === "," && depth === 0) { out.push(text.slice(start, i)); start = i + 1; }
+    else if (c === "," && depth === 0) {
+      if (out.length === 2) return null;
+      out.push(text.slice(start, i));
+      start = i + 1;
+    }
   }
-  return [...out, text.slice(start)];
+  return depth === 0 ? [...out, text.slice(start)] : null;
 }
 /** The first word, a function with its arguments counting as one, and what follows it. */
 function word(text) {
@@ -27,6 +31,7 @@ function word(text) {
   for (; end < text.length; end++) {
     const c = text[end];
     if (c === "(") depth++;
+    else if (c === "%" && !depth) { end++; break; }
     else if (c === ")") { if (--depth <= 0) { end++; break; } }
     else if (depth === 0 && /[ \t\n\r\f]/.test(c)) break;
   }
@@ -56,7 +61,7 @@ function method(words) {
 export function mixed(body, read, percent) {
   const parts = items(body);
   if (!parts) return null;
-  const words = parts[0].trim().split(/\s+/), how = method(words);
+  const words = parts[0].trim().split(/\s+/, 5), how = method(words);
   if (words[0] === "in") parts.shift();
   if (!how || parts.length !== 2) return null;
   const a = share(parts[0], read, percent), b = share(parts[1], read, percent);

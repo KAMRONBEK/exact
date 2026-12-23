@@ -28,6 +28,18 @@ mod text;
 pub use image::{images_in, CanvasPattern, ColorSpace, ImageData, ImageSlot, ImageTable, Images};
 use text::TextState;
 
+type ColorParser = fn(&str, Rgba) -> Option<Parsed>;
+
+// Select at the call site so a drawer using only hex or named literals
+// can link without the expression parser. A function ends in ')' or space.
+#[inline(always)]
+fn color_parser(text: &str) -> ColorParser {
+    match text.as_bytes() {
+        [.., b')' | b' ' | b'\t' | b'\n' | b'\r' | b'\x0c'] => color::parse_with_current,
+        _ => |s, _| color::parse_exact(s),
+    }
+}
+
 /// A thrown `DOMException` (or `TypeError`, by name).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DomException {
@@ -237,8 +249,8 @@ pub(crate) struct Inner {
     notes: Vec<String>,
     /// The last few colour strings a style was set to, parsed: a draw that
     /// cycles through a palette parses each string once (F2 sets one of six
-    /// colours 3,000 times a frame). `currentColor` is not kept: it follows
-    /// the node.
+    /// colours 3,000 times a frame). A change in the node's colour expires
+    /// any expression that used `currentColor`.
     colors: Vec<(Box<str>, Rgba, Option<Arc<str>>)>,
     /// The last few parsed font strings, so repeated `font = ...` assignments reuse `Arc<Font>`.
     fonts: Vec<(Box<str>, Arc<Font>)>,
@@ -401,15 +413,14 @@ impl Inner {
     }
 
     /// A colour assignment's value, with `currentColor` resolved.
-    pub(crate) fn color(&mut self, v: &str) -> Option<(Rgba, Option<Arc<str>>)> {
+    fn color(&mut self, v: &str, parse: ColorParser) -> Option<(Rgba, Option<Arc<str>>)> {
         if let Some(idx) = self.colors.iter().rposition(|(k, ..)| &**k == v) {
             promote(&mut self.colors, idx);
             let (_, c, text) = self.colors.last().unwrap();
             return Some((*c, text.clone()));
         }
         let current = self.env.current_color.unwrap_or(Rgba::BLACK);
-        let parsed = color::parse(v).or_else(|| color::parse_derived(v, current));
-        let (c, text) = match parsed? {
+        let (c, text) = match parse(v, current)? {
             Parsed::Color(c) => (c, None),
             Parsed::Wide(c, text) => (c, Some(Arc::<str>::from(text))),
             Parsed::Current => return Some((current, None)),
@@ -480,12 +491,18 @@ impl CanvasGradient {
     /// `addColorStop(offset, color)`: `IndexSizeError` outside [0, 1],
     /// `SyntaxError` for a colour that does not parse. `currentColor` is
     /// opaque black here, as the spec parses a stop with no element.
+    #[inline(always)]
     pub fn add_color_stop(&self, offset: f32, color: &str) -> Result<(), DomException> {
         self.add_color_stop_f64(offset as f64, color)
     }
 
     /// [`add_color_stop`](Self::add_color_stop) with a double offset.
+    #[inline(always)]
     pub fn add_color_stop_f64(&self, offset: f64, color: &str) -> Result<(), DomException> {
+        self.add_stop(offset, color, color_parser(color))
+    }
+
+    fn add_stop(&self, offset: f64, color: &str, parse: ColorParser) -> Result<(), DomException> {
         if !offset.is_finite() {
             return throw("TypeError", "The provided double value is non-finite.");
         }
@@ -495,8 +512,7 @@ impl CanvasGradient {
                 format!("The provided value ({offset}) is outside the range (0.0, 1.0)."),
             );
         }
-        let parsed = color::parse(color).or_else(|| color::parse_derived(color, Rgba::BLACK));
-        let (c, text) = match parsed {
+        let (c, text) = match parse(color, Rgba::BLACK) {
             Some(Parsed::Color(c)) => (c, None),
             Some(Parsed::Wide(c, text)) => (c, Some(text)),
             Some(Parsed::Current) => (Rgba::BLACK, None),
@@ -1185,10 +1201,10 @@ impl Context2d {
 
     // --- Fill and stroke styles ----------------------------------------
 
-    fn set_style_str(&self, fill: bool, v: &str) {
+    fn set_style_str(&self, fill: bool, v: &str, parse: ColorParser) {
         let mut g = self.g();
         let p3 = g.env.p3;
-        let Some((c, text)) = g.color(v) else {
+        let Some((c, text)) = g.color(v, parse) else {
             return;
         };
         let p = Paint::Color(c, text);
@@ -1241,8 +1257,9 @@ impl Context2d {
     }
 
     /// `fillStyle = "…"`: an unparseable colour is ignored.
+    #[inline(always)]
     pub fn set_fill_style_str(&self, v: &str) {
-        self.set_style_str(true, v)
+        self.set_style_str(true, v, color_parser(v))
     }
 
     /// `fillStyle = gradient`.
@@ -1256,8 +1273,9 @@ impl Context2d {
     }
 
     /// `strokeStyle = "…"`: an unparseable colour is ignored.
+    #[inline(always)]
     pub fn set_stroke_style_str(&self, v: &str) {
-        self.set_style_str(false, v)
+        self.set_style_str(false, v, color_parser(v))
     }
 
     /// `strokeStyle = gradient`.
@@ -1374,9 +1392,14 @@ impl Context2d {
     // --- Shadows -------------------------------------------------------
 
     /// `shadowColor = v`: an unparseable colour is ignored.
+    #[inline(always)]
     pub fn set_shadow_color(&self, v: &str) {
+        self.set_shadow(v, color_parser(v));
+    }
+
+    fn set_shadow(&self, v: &str, parse: ColorParser) {
         let mut g = self.g();
-        let Some((c, text)) = g.color(v) else {
+        let Some((c, text)) = g.color(v, parse) else {
             return;
         };
         if g.state.shadow_color.0 != c || g.state.shadow_color.1 != text {

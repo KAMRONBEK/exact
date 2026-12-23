@@ -38,10 +38,10 @@ test("currentColor inside a colour is the node's", () => {
   const ctx = new Recorder();
   for (const [currentColor, mixed] of [[[255, 0, 0, 1], 'color(srgb 0.5 0 0.5)'], [[0, 255, 0, 1], 'color(srgb 0 0.5 0.5)']]) {
     ctx._.env.currentColor = currentColor;
-    for (const style of ['color-mix(in srgb, currentColor, blue)', 'rgb(from color-mix(in srgb, currentColor, blue) r g b)']) {
-      ctx.fillStyle = style;
-      expect(ctx.fillStyle).toBe(mixed);
-    }
+    ctx.fillStyle = 'color-mix(in srgb, currentColor, blue)';
+    expect(ctx.fillStyle).toBe(mixed);
+    ctx.strokeStyle = 'rgb(from color-mix(in srgb, currentColor, blue) r g b)';
+    expect(ctx.strokeStyle).toBe(mixed);
   }
   // A gradient has no node, so its currentColor is black.
   ctx.createLinearGradient(0, 0, 1, 0).addColorStop(0, 'color-mix(in srgb, currentColor, blue)');

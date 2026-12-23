@@ -164,15 +164,16 @@ pub fn parse_canvas(input: &str) -> Option<Parsed> {
 
 /// Replace each math function in a colour with its value and canonical unit.
 fn computed(input: &str) -> Option<String> {
-    let (name, rest) = input.split_once('(')?;
+    let (prefix, rest) = input.split_at(input.find('(')? + 1);
     if !rest.contains('(') {
         return None;
     }
-    Some([name, "(", &computed_args(rest)?].concat())
+    computed_args(prefix, rest)
 }
 
-fn computed_args(mut rest: &str) -> Option<String> {
-    let mut out = String::with_capacity(rest.len());
+fn computed_args(prefix: &str, mut rest: &str) -> Option<String> {
+    let mut out = String::with_capacity(prefix.len() + rest.len());
+    out.push_str(prefix);
     while let Some(open) = rest.find('(') {
         let ident = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
         let start = rest.as_bytes()[..open]
