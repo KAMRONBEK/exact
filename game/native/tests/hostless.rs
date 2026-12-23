@@ -1196,6 +1196,11 @@ fn the_command_line_and_the_script_refuse_what_they_cannot_read() {
     assert!(held::script("9 draw 1\n3 draw 1")
         .unwrap_err()
         .contains("order lines by tick"));
+    assert_eq!(
+        held::script("3 args 0F").unwrap(),
+        [(3, held::Line::Args(vec![15]))]
+    );
+    assert!(held::script("3 args +F").unwrap_err().contains("line 1"));
     let script = held::script("# a comment\n0 size 200x100 2\n4 pointer 10 20 down # pixels\n5 focus lost\n6 button MouseLeft up").unwrap();
     assert_eq!(script.len(), 4);
     assert_eq!(

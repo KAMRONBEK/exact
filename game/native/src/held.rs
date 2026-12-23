@@ -75,7 +75,8 @@ fn line(n: usize, words: &[&str]) -> Option<Line> {
         }
         ["held", ref words @ ..] => return held_line(n, words),
         ["draw", phase] => return Some(Line::Draw(number(phase)? as f32)),
-        ["args", hex] if hex.len() % 2 == 0 => {
+        // `from_str_radix` alone would take a leading `+`.
+        ["args", hex] if hex.len() % 2 == 0 && hex.bytes().all(|b| b.is_ascii_hexdigit()) => {
             let byte = |at: usize| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok();
             let bytes: Option<Vec<u8>> = (0..hex.len()).step_by(2).map(byte).collect();
             return bytes.map(Line::Args);
