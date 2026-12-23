@@ -411,9 +411,7 @@ fn fixes_for_error_with_hole(
             | "syntax-method-call"
     ) {
         if let Some((start, end)) = range {
-            if let Some((rs, re, rep, title)) =
-                rewrite_exact_idiom(text, start, end, &error.message)
-            {
+            if let Some((rs, re, rep, title)) = rewrite_exact_idiom(text, start, end) {
                 push(title, FixApplicability::MachineApplicable, (rs, re), rep);
                 return fixes;
             }
@@ -1178,52 +1176,29 @@ fn rewrite_exact_idiom(
     text: &str,
     start: usize,
     end: usize,
-    message: &str,
 ) -> Option<(usize, usize, String, String)> {
-    let line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);
-    let line_end = text[end..].find('\n').map_or(text.len(), |r| end + r);
-    let line = &text[line_start..line_end];
-
-    // Check `Math.floor` / `Math.ceil` / `Math.round`.
-    for (needle, m) in [
-        ("Math.floor", "floor"),
-        ("Math.ceil", "ceil"),
-        ("Math.round", "round"),
-    ] {
-        if let Some(pos) = line.find(needle) {
-            let abs = line_start + pos;
-            if abs + needle.len() >= start && abs <= end + 6 {
-                return Some((
-                    abs,
-                    abs + needle.len(),
-                    m.to_string(),
-                    format!("Replace `{needle}` with `{m}`"),
-                ));
-            }
-        }
+    // Only rename the diagnosed call. A name elsewhere on the line may
+    // belong to an argument or a string. An optional call needs a match.
+    let receiver = text[..start].strip_suffix('.')?;
+    if receiver.ends_with('?') || !text[end..].starts_with('(') {
+        return None;
     }
-
-    // Check `.contains(` -> `.includes(`, `.replace(` -> `.replaceAll(`, `.substring(` -> `.slice(`.
-    for (needle, old, new) in [
-        (".contains(", "contains", "includes"),
-        (".replace(", "replace", "replaceAll"),
-        (".substring(", "substring", "slice"),
-    ] {
-        if let Some(pos) = line.find(needle) {
-            let abs = line_start + pos + 1;
-            if message.contains(old)
-                || (abs <= end + 2 && abs + old.len() >= start.saturating_sub(2))
-            {
-                return Some((
-                    abs,
-                    abs + old.len(),
-                    new.to_string(),
-                    format!("Replace `.{old}` with `.{new}`"),
-                ));
-            }
-        }
+    let name = &text[start..end];
+    if matches!(name, "floor" | "ceil" | "round") && receiver.ends_with("Math") {
+        return Some((
+            start - "Math.".len(),
+            end,
+            name.into(),
+            format!("Replace `Math.{name}` with `{name}`"),
+        ));
     }
-    None
+    let new = contract_syntax::idioms::method_replacement(name)?;
+    Some((
+        start,
+        end,
+        new.into(),
+        format!("Replace `.{name}` with `.{new}`"),
+    ))
 }
 
 fn needs_argument_comma(prefix: &str) -> bool {

@@ -89,6 +89,16 @@ pub fn method_fix(name: &str) -> String {
     }
 }
 
+/// The method name used in both plain call edits and optional call advice.
+pub fn method_replacement(name: &str) -> Option<&'static str> {
+    match name {
+        "contains" => Some("includes"),
+        "replace" => Some("replaceAll"),
+        "substring" => Some("slice"),
+        _ => None,
+    }
+}
+
 /// How a refusal of `x?.name` or `x?.name(…)` ends: the `match` to write when
 /// `name` is a method or `length`, as `?.` reads only a record's fields.
 pub fn optional_call_fix(name: &str) -> String {
@@ -99,8 +109,15 @@ pub fn optional_call_fix(name: &str) -> String {
         "some" | "every" | "prepend" | "append" | "toggle" => format!("some(v.{name}(…))"),
         _ if is_method(name) => format!("some(v.{name}(…))"),
         "isSome" | "isNone" => return format!(": `{name}` asks the option, so write `x.{name}()`"),
-        "replace" | "sortBy" => return format!(": {}", method_fix(name)),
-        _ => return refusal(name).map_or(String::new(), |why| format!(": {why}")),
+        "sortBy" => "some(sortBy(v, …))".into(),
+        _ => match method_replacement(name) {
+            Some(method) => format!("some(v.{method}(…))"),
+            None => {
+                return refusal(name).map_or(String::new(), |why| {
+                    format!(": unwrap the option with `match` first. {why}")
+                })
+            }
+        },
     };
     format!(": write `match x {{ case some(v) => {read}, case none => none }}`")
 }

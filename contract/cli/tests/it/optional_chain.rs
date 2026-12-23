@@ -88,8 +88,7 @@ component App:
     assert_eq!(shown(&r), "x deep tag m mt x true deep");
 }
 
-/// The plan is the one the `match` it stands for compiles to, and a chain of
-/// required fields keeps its one test of the option.
+/// Test each optional receiver once, including before a run of required fields.
 #[test]
 fn a_chain_compiles_to_its_match() {
     let plan = |read: &str| {
@@ -122,6 +121,18 @@ component App:
         (
             "top?.mid?.leaf",
             "match top { case some(a) => match a.mid { case some(b) => b.leaf, case none => none }, case none => none }",
+        ),
+        (
+            "top?.mid?.must?.v",
+            "match top { case some(a) => match a.mid { case some(b) => some(b.must.v), case none => none }, case none => none }",
+        ),
+        (
+            "top?.mid?.must?.tag",
+            "match top { case some(a) => match a.mid { case some(b) => b.must.tag, case none => none }, case none => none }",
+        ),
+        (
+            "top?.mid?.leaf?.v",
+            "match top { case some(a) => match a.mid { case some(b) => match b.leaf { case some(c) => some(c.v), case none => none }, case none => none }, case none => none }",
         ),
         (
             "mid?.must?.v",
@@ -181,6 +192,7 @@ component App:
   state top: Top? = none
   derive one = top?.t
   derive two = top?.mid?.must
+  derive three = top?.mid?.must?.v
   view:
     text (one ?? "n")
 "#
@@ -189,6 +201,7 @@ component App:
     for part in [
         r#"(.matchOpt (.var "top") "__opt$0" (.member (.var "__opt$0") "t") .none)"#,
         r#"(.matchOpt (.member (.var "__opt$1") "mid") "__opt$" (.some (.member (.var "__opt$") "must")) .none)"#,
+        r#"(.matchOpt (.member (.var "__opt$2") "mid") "__opt$" (.some (.member (.member (.var "__opt$") "must") "v")) .none)"#,
     ] {
         assert!(lean.contains(part), "{part}\n{lean}");
     }
@@ -209,6 +222,16 @@ fn a_call_after_an_optional_read_names_the_match_to_write() {
         ("s", "toUpperCase", Some(""), call, "some(v.toUpperCase(…))"),
         ("s", "length", None, field, "some(v.length)"),
         ("s", "toUpperCase", None, field, "some(v.toUpperCase(…))"),
+        ("s", "contains", Some(r#""a""#), call, "some(v.includes(…))"),
+        (
+            "s",
+            "replace",
+            Some(r#""a", "b""#),
+            call,
+            "some(v.replaceAll(…))",
+        ),
+        ("s", "substring", Some("0, 1"), call, "some(v.slice(…))"),
+        ("xs", "sortBy", Some("x => x"), call, "some(sortBy(v, …))"),
         ("xs", "at", Some("0"), call, "v.at(…)"),
         ("xs", "find", Some(is_a), call, "v.find(…)"),
         ("xs", "some", Some(is_a), call, "some(v.some(…))"),
@@ -231,6 +254,25 @@ fn a_call_after_an_optional_read_names_the_match_to_write() {
     assert!(e.to_string().ends_with("write `x.isSome()`"), "{e}");
     let e = check("s?.zork").unwrap_err();
     assert!(!e.to_string().contains("match x"), "{e}");
+}
+
+#[test]
+fn a_method_rename_cannot_repair_an_optional_call() {
+    for read in [
+        r#"s?.contains("a")"#,
+        r#"s?.replace("a", "b")"#,
+        "s?.substring(0, 1)",
+        r#"".replace(" + (s?.replace("a", "b") ?? "")"#,
+        "s?.substring(Math.floor(0), 1)",
+    ] {
+        let source = format!(
+            "component App:\n  state s: string? = none\n  derive r = {read}\n  view:\n    text \"a\"\n"
+        );
+        let error = contract::compile(&source).unwrap_err();
+        assert_eq!(error.id, "syntax-refused-idiom", "{read}: {error}");
+        let fixes = contract::edits::fixes_for_error(&error, "app.contract", &source);
+        assert!(fixes.is_empty(), "{read}: {fixes:?}");
+    }
 }
 
 /// Rename and find-references follow each step to the shape it reads.

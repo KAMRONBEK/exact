@@ -256,10 +256,10 @@ fn emit(
             Ty::List(Box::new(item))
         }
         Expr::Some(inner, _) => {
-            let t = compile(l, asm, inner, scope, locals)?;
-            if matches!(t, Ty::Option(_)) && inner.in_optional_chain() {
-                return Ok(t);
+            if let Some(chain) = l.types.shapes.expand_optional_chain(inner) {
+                return compile(l, asm, &chain, scope, locals);
             }
+            let t = compile(l, asm, inner, scope, locals)?;
             asm.simple(Opcode::Some);
             Ty::Option(Box::new(t))
         }
@@ -348,12 +348,6 @@ fn emit(
                 return Ok(Ty::String);
             }
             let t = compile(l, asm, obj, scope, locals)?;
-            match &t {
-                Ty::Option(held) if obj.in_optional_chain() => {
-                    return compile_optional_field(l, asm, held, field, *span, scope, locals)
-                }
-                _ => {}
-            }
             if field == "detail" && matches!(&t, Ty::Record(shape) if shape == "MouseEvent") {
                 if let Some(sites) = &mut l.sites {
                     sites.mouse_detail.get_or_insert(*span);
@@ -959,68 +953,12 @@ fn compile_opt_match(
         Ty::Option(t) => *t,
         _ => Ty::Unknown,
     };
-    let arms = OptArms {
-        var,
-        bound_ty,
-        some,
-        none,
-        span: subject.span(),
-    };
-    compile_opt_arms(l, asm, arms, ValueScope(scope, locals, motion))
-}
-
-/// The previous step left an option on the stack. Match it before reading
-/// the next field, using the same wrapping rule as the first step.
-#[inline(never)]
-fn compile_optional_field(
-    l: &mut Lowerer<'_>,
-    asm: &mut Asm,
-    held: &Ty,
-    field: &str,
-    span: Span,
-    scope: &Scope,
-    locals: &mut u16,
-) -> Result<Ty, LowerError> {
-    let var = Expr::OPT_BINDER;
-    let value = Box::new(Expr::Ident(var.into(), span));
-    let read = Expr::Member(value, field.to_owned(), span);
-    let arms = OptArms {
-        var,
-        bound_ty: held.clone(),
-        some: &Expr::Some(Box::new(read), span),
-        none: &Expr::None(span),
-        span,
-    };
-    compile_opt_arms(l, asm, arms, ValueScope(scope, locals, false))
-}
-
-struct OptArms<'a> {
-    var: &'a str,
-    bound_ty: Ty,
-    some: &'a Expr,
-    none: &'a Expr,
-    span: Span,
-}
-
-/// The arms of a `match` whose option is on the stack.
-fn compile_opt_arms(
-    l: &mut Lowerer<'_>,
-    asm: &mut Asm,
-    OptArms {
-        var,
-        bound_ty,
-        some,
-        none,
-        span,
-    }: OptArms<'_>,
-    ValueScope(scope, locals, motion): ValueScope<'_>,
-) -> Result<Ty, LowerError> {
     let is_none = asm.label();
     let end = asm.label();
     asm.jump_if_none(is_none);
     asm.simple(Opcode::Unwrap);
     asm.bind_local();
-    let index = crate::next_local(locals, span)?;
+    let index = crate::next_local(locals, subject.span())?;
     let mut inner = scope.clone();
     inner.push(vec![(
         var.to_owned(),

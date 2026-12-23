@@ -5,31 +5,51 @@ use super::{err_for_type, held, infer, Scope, Shapes, Ty, TypeError};
 use contract_syntax::{Expr, Span};
 use std::collections::BTreeSet;
 
-/// The Lean emitter needs to know which fields were declared optional.
-/// Lowering has the type of each value on the stack.
+/// The optional fields in checked chains, shared by Plan and Lean emission.
 #[derive(Debug, Default)]
 pub(crate) struct OptionalReads(BTreeSet<Span>);
 
 impl Shapes {
-    /// Whether the field `?.` names at `span` is declared an option.
-    pub fn optional_field(&self, span: Span) -> bool {
-        self.optional_reads
-            .lock()
-            .is_ok_and(|reads| reads.0.contains(&span))
-    }
+    /// Replace the parser's `some(v.a.b…)` when a field is optional. Each
+    /// optional receiver opens a match whose arm reads all subsequent required
+    /// fields. A final optional field is already the result.
+    pub fn expand_optional_chain(&self, value: &Expr) -> Option<Box<Expr>> {
+        if !value.in_optional_chain() {
+            return None;
+        }
+        let reads = self.optional_reads.lock().ok()?;
+        let mut fields = Vec::new();
+        let mut base = value;
+        while let Expr::Member(obj, name, span) = base {
+            fields.push((name, *span, reads.0.contains(span)));
+            base = obj;
+        }
+        if !fields.iter().any(|(_, _, optional)| *optional) {
+            return None;
+        }
 
-    /// A chain yields an option from its first optional field onward.
-    pub fn reads_option(&self, mut e: &Expr) -> bool {
-        if !e.in_optional_chain() {
-            return false;
-        }
-        while let Expr::Member(obj, _, span) = e {
-            if self.optional_field(*span) {
-                return true;
+        let mut subjects = Vec::new();
+        let mut read = Box::new(base.clone());
+        while let Some((name, span, optional)) = fields.pop() {
+            read = Box::new(Expr::Member(read, name.clone(), span));
+            if optional && !fields.is_empty() {
+                subjects.push(read);
+                read = Box::new(Expr::Ident(Expr::OPT_BINDER.into(), span));
+            } else if !optional && fields.is_empty() {
+                read = Box::new(Expr::Some(read, span));
             }
-            e = obj;
         }
-        false
+        for subject in subjects.into_iter().rev() {
+            let span = subject.span();
+            read = Box::new(Expr::Match {
+                subject,
+                var: Expr::OPT_BINDER.into(),
+                some: read,
+                none: Box::new(Expr::None(span)),
+                span,
+            });
+        }
+        Some(read)
     }
 }
 
