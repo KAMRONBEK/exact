@@ -1,6 +1,8 @@
 package exact.android
 
+import android.content.Context
 import android.view.Choreographer
+import android.view.MotionEvent
 import android.view.View
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -66,6 +68,38 @@ internal object NativeViewOcclusionAndLifecycleTest {
         testHiddenReorderRowUnoccludesNativeViewWithAndWithoutCache()
         testCanvasHitTestTinyScaleAndZeroWidthNativeView()
         testHiddenBindingAccessibilityModeStaysHidden()
+        testWheelReachesCanvasOnlyWhenViewLeavesIt()
+    }
+
+    private fun testWheelReachesCanvasOnlyWhenViewLeavesIt() {
+        val ctx = Context().apply { resources.displayMetrics.density = 1f }
+        val container = ExactNativeContainer(ctx)
+        val offered = ArrayList<Int>()
+        var takes = true
+        container.addView(object : View(ctx) {
+            override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+                offered.add(ev.actionMasked)
+                return takes
+            }
+        })
+        val canvas = ArrayList<Int>()
+        container.forwardTouchToCanvas = { ev ->
+            canvas.add(ev.actionMasked)
+            true
+        }
+        fun send(action: Int, x: Float = 20f) =
+            container.dispatchGenericMotionEvent(MotionEvent.obtain(1L, 1L, action, x, 20f, 0))
+        requireEquals(true, send(MotionEvent.ACTION_SCROLL), "the view takes the wheel")
+        requireEquals(0, canvas.size, "canvas sees a wheel the view took")
+        takes = false
+        requireEquals(true, send(MotionEvent.ACTION_SCROLL), "the canvas takes what the view leaves")
+        requireEquals(listOf(MotionEvent.ACTION_SCROLL), canvas, "forwarded events")
+        requireEquals(2, offered.size, "the view is asked first each time")
+        send(MotionEvent.ACTION_HOVER_MOVE)
+        requireEquals(1, canvas.size, "hover stays with the view")
+        container.touchClipRect = android.graphics.Rect(0, 0, 100, 100)
+        requireEquals(false, send(MotionEvent.ACTION_SCROLL, 150f), "a wheel outside the clip")
+        requireEquals(1, canvas.size, "canvas already saw a wheel outside the clip")
     }
 
     private fun testBackdropPlanSinglePassAncestorGroupOpacity() {

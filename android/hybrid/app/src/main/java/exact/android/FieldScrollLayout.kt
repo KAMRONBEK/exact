@@ -182,7 +182,9 @@ internal open class FieldScrollLayout(context: Context) : FrameLayout(context) {
 
     private var contact: Contact? = null
 
-    fun watch(edit: EditText, id: Int, scene: SceneState, canvas: ExactCanvasView) {
+    fun watch(edit: ExactEditText, id: Int, scene: SceneState, canvas: ExactCanvasView) {
+        // Text that scrolls asks this layout to draw it again. An editor in a viewport is the canvas's to draw.
+        edit.setOnScrollChangeListener { _, _, _, _, _ -> if (edit.drawInPort) canvas.invalidate() }
         edit.setOnTouchListener { _, event ->
             if (event.actionMasked == MotionEvent.ACTION_DOWN && event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) &&
                 scene.scrollableIds.isNotEmpty()

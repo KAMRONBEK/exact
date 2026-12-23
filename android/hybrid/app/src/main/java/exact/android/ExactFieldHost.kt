@@ -123,12 +123,19 @@ internal class ExactFieldHost(
             }
         }
 
+        private fun outsideViewport(event: MotionEvent): Boolean {
+            val clip = viewportClip ?: return false
+            return event.x < clip.left || event.x >= clip.right || event.y < clip.top || event.y >= clip.bottom
+        }
+
         override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-            val clip = viewportClip
-            if (clip != null && event.actionMasked == MotionEvent.ACTION_DOWN &&
-                (event.x < clip.left || event.x >= clip.right || event.y < clip.top || event.y >= clip.bottom)
-            ) return false
+            if (event.actionMasked == MotionEvent.ACTION_DOWN && outsideViewport(event)) return false
             return super.dispatchTouchEvent(event)
+        }
+
+        override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+            if (event.actionMasked == MotionEvent.ACTION_SCROLL && outsideViewport(event)) return false
+            return super.dispatchGenericMotionEvent(event)
         }
 
         private var connection: FieldConnection? = null
@@ -864,6 +871,7 @@ internal class ExactFieldHost(
         }
         if (!edit.backPreview) edit.clipBounds = edit.viewportClip
         if (binding.leftPx != lPx || binding.topPx != tPx || binding.widthPx != wPx || binding.heightPx != hPx) {
+            val resized = binding.widthPx != wPx || binding.heightPx != hPx
             binding.leftPx = lPx
             binding.topPx = tPx
             binding.widthPx = wPx
@@ -874,7 +882,8 @@ internal class ExactFieldHost(
             lp.height = hPx
             lp.leftMargin = lPx
             lp.topMargin = tPx
-            binding.view.layoutParams = lp
+            // Measuring an editor scrolls its text back to the caret. A move alone does not need it.
+            if (resized || edit.parent !== rootLayout) edit.layoutParams = lp else rootLayout.requestLayout()
         }
     }
 

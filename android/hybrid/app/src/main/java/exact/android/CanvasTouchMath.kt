@@ -464,10 +464,13 @@ internal fun shouldFirePressOnUp(
     return live.isPressable
 }
 
+internal fun SceneState.scrollLimit(node: SceneNode, across: Boolean): Float =
+    if (across) node.maxScrollX else if (LIST_PLACEMENT) placements.gestureMaxY(node) else node.maxScrollY
+
 internal fun OverScroller.releaseScroll(
     scene: SceneState, node: SceneNode, across: Boolean, velocity: Float, minVelocity: Int, density: Float,
 ): Boolean {
-    val maximum = if (across) node.maxScrollX else if (LIST_PLACEMENT) scene.placements.gestureMaxY(node) else node.maxScrollY
+    val maximum = scene.scrollLimit(node, across)
     val coast = abs(velocity) >= minVelocity
     if (maximum <= 0f || (!coast && !SCROLL_SNAP)) return false
     val x = (node.scrollX * density).roundToInt()

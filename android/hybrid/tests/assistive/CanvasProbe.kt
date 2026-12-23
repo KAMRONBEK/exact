@@ -152,6 +152,8 @@ class CanvasProbe : Instrumentation() {
                 checkFieldScrolling(targetContext)
                 checkFieldScrolling(targetContext, sheet = true)
             }
+            checkWheel()
+            checkFieldWheel()
             uiAutomation.serviceInfo = uiAutomation.serviceInfo.apply {
                 flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE
             }
@@ -201,6 +203,161 @@ class CanvasProbe : Instrumentation() {
         var result: Result<Unit>? = null
         runOnMainSync { result = runCatching(block) }
         checkNotNull(result).getOrThrow()
+    }
+
+    private fun checkWheel() {
+        val activity = startActivitySync(
+            Intent(targetContext, Activity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        val density = activity.resources.displayMetrics.density
+        val notch = ViewConfiguration.get(activity).scaledVerticalScrollFactor.roundToInt() / density
+        val scene = SceneState()
+        fun scroller(id: Int, high: Float, content: Float) = SceneNode(id).apply {
+            flags = FLAG_SCROLLS
+            width = 200f
+            height = high
+            contentHeight = content
+            quietLo = 0f
+            quietHi = content
+            scene.nodes[id] = this
+        }
+        val page = scroller(1, 300f, 900f).apply { children = intArrayOf(2) }
+        val list = scroller(2, 100f, 100f + notch).apply { parentId = 1 }
+        scene.roots = intArrayOf(1)
+        val reports = mutableListOf<Pair<Int, Float>>()
+        lateinit var view: ExactCanvasView
+        fun wheel(axis: Float, target: View = view, top: Float = 20f) = turnWheel(target, axis, top)
+        fun touch(action: Int) {
+            val now = SystemClock.uptimeMillis()
+            val event = MotionEvent.obtain(now, now, action, 20f * density, 20f * density, 0)
+            view.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        try {
+            onMain {
+                view = ExactCanvasView(
+                    activity, scene, TextMeasurer(density),
+                    ImageStore(activity, activity.assets, HttpTransport({ error("no requests") }, false), { it }, {}),
+                    ExactVectorRenderer(activity.assets), ExactThemeState(),
+                    onPress = { _, _, _ -> }, onScrollReport = { id, offset -> reports.add(id to offset) },
+                    onGestureCommit = { _, _, _, _, _ -> }, onLocalScroll = {},
+                )
+                activity.setContentView(view)
+            }
+            waitForIdleSync()
+            onMain {
+                check(!wheel(1f)) { "Took a wheel turned up at the top" }
+                check(wheel(-1f) && list.scrollY == notch) { "Expected $notch, got ${list.scrollY}" }
+                check(reports.isEmpty()) { "Reported before the wheel stopped: $reports" }
+            }
+            SystemClock.sleep(500)
+            onMain {
+                check(reports == listOf(2 to notch)) { "After the wheel stopped: $reports" }
+                check(wheel(-1f) && wheel(-1f) && page.scrollY == 2 * notch) { "The page did not take over" }
+                view.onScrollReportComplete(2, true, 0f, 0f)
+                check(reports.size == 1) { "Reported while the wheel was turning: $reports" }
+                // A finger that lands before the pause ends the wheel's scroll.
+                touch(MotionEvent.ACTION_DOWN)
+                check(reports.last() == 1 to 2 * notch) { "On contact: $reports" }
+                check(wheel(-1f) && page.scrollY == 2 * notch) { "The wheel moved the page under a finger" }
+                touch(MotionEvent.ACTION_UP)
+                check(wheel(1f) && page.scrollY == notch) { "The wheel stayed off after the finger lifted" }
+
+                val edit = ExactFieldHost.ExactEditText(activity)
+                edit.setText("line\n".repeat(40))
+                val size = View.MeasureSpec.makeMeasureSpec((120 * density).roundToInt(), View.MeasureSpec.EXACTLY)
+                edit.measure(size, size)
+                edit.layout(0, 0, edit.measuredWidth, edit.measuredHeight)
+                edit.viewportClip = Rect(0, 0, edit.width, edit.height / 2)
+                check(!wheel(-1f, edit, top = 100f) && edit.scrollY == 0) { "Scrolled a field from outside its viewport" }
+                check(wheel(-1f, edit) && edit.scrollY > 0) { "The field did not scroll" }
+            }
+        } finally {
+            onMain(activity::finish)
+        }
+    }
+
+    private fun turnWheel(target: View, axis: Float, top: Float): Boolean {
+        val density = target.resources.displayMetrics.density
+        val now = SystemClock.uptimeMillis()
+        val pointer = MotionEvent.PointerProperties().apply { toolType = MotionEvent.TOOL_TYPE_MOUSE }
+        val at = MotionEvent.PointerCoords().apply {
+            x = 20f * density
+            y = top * density
+            setAxisValue(MotionEvent.AXIS_VSCROLL, axis)
+        }
+        val event = MotionEvent.obtain(
+            now, now, MotionEvent.ACTION_SCROLL, 1, arrayOf(pointer), arrayOf(at),
+            0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0,
+        )
+        return target.dispatchGenericMotionEvent(event).also { event.recycle() }
+    }
+
+    // The text scrolls first, then the page. Neither may leave the editor stale or move its text back.
+    private fun checkFieldWheel() {
+        val activity = startActivitySync(
+            Intent(targetContext, Activity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        val scene = SceneState()
+        val page = SceneNode(1).apply {
+            flags = FLAG_SCROLLS
+            width = 300f
+            height = 400f
+            contentHeight = 1200f
+            children = intArrayOf(2)
+        }
+        scene.nodes[1] = page
+        scene.nodes[2] = SceneNode(2).apply {
+            kind = KIND_FIELD
+            parentId = 1
+            flags = FLAG_FIELD_MULTILINE
+            text = List(20) { "line $it" }.joinToString("\n")
+            fieldHints = FieldHints(0, 0)
+            width = 280f
+            height = 300f
+        }
+        scene.roots = intArrayOf(1)
+        scene.scrollableIds.add(1)
+        scene.editableIds.add(2)
+        lateinit var content: FieldScrollLayout
+        lateinit var fields: ExactFieldHost
+        lateinit var edit: EditText
+        try {
+            onMain {
+                content = FieldScrollLayout(activity)
+                val canvas = ExactCanvasView(
+                    activity, scene, TextMeasurer(activity.resources.displayMetrics.density),
+                    ImageStore(activity, activity.assets, HttpTransport({ error("no requests") }, false), { it }, {}),
+                    ExactVectorRenderer(activity.assets), ExactThemeState(),
+                    onPress = { _, _, _ -> }, onScrollReport = { _, _ -> },
+                    onGestureCommit = { _, _, _, _, _ -> }, onLocalScroll = { fields.sync(false) },
+                )
+                content.addView(canvas)
+                fields = ExactFieldHost(
+                    activity, activity.packageName, content, scene, canvas,
+                    onDispatchText = { _, _, _, _, _, _ -> error("unexpected edit") },
+                    onDispatchSubmit = { _, _, _, _, _, _ -> error("unexpected submit") },
+                    onDispatchFocus = { _, _, _, _ -> },
+                )
+                fields.sync(false)
+                activity.setContentView(content)
+                edit = content.getChildAt(1) as EditText
+            }
+            SystemClock.sleep(500)
+            onMain { check(turnWheel(content, -1f, 100f) && edit.scrollY > 0 && page.scrollY == 0f) }
+            SystemClock.sleep(500)
+            var end = 0
+            onMain {
+                check(!edit.isDirty) { "The scrolled text was not drawn" }
+                repeat(40) { if (page.scrollY == 0f) turnWheel(content, -1f, 100f) }
+                check(page.scrollY > 0f && !edit.canScrollVertically(1)) { "The page did not follow the text" }
+                end = edit.scrollY
+            }
+            SystemClock.sleep(500)
+            onMain { check(edit.scrollY == end) { "Moving the page scrolled the text from $end to ${edit.scrollY}" } }
+        } finally {
+            onMain(activity::finish)
+        }
     }
 
     // A press in a stationary list should animate without recording the list each frame.
