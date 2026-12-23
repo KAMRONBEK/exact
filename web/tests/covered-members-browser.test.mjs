@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { cdpBrowser } from '../../tools/browser/launch.mjs';
 import { documentFor } from './routes-publication.mjs';
 import { fixtureReady } from './support/browser.mjs';
+import { checkedSource, inlineDevelopment } from './support/route-scripts.mjs';
 
 function once(source, from, to) {
   if (source.split(from).length !== 2) throw Error('Expected one covered-member probe anchor: ' + from);
@@ -102,23 +103,21 @@ describe('covered collection membership', () => {
     const hasResource = fixture === 'member-selector-array' || !selector && !owned && !withChunks && !replacing && !fixture.startsWith('member-gates');
     const root = join(temp ?? process.env.EXACT_TURN_CASES, name);
     served = readFileSync(root + '.html', 'utf8');
-    if (hasResource) served = once(served, 'https://covered.example/rows/', new URL('/rows/', server.url).href);
     const shared = /^member-(?:draft-)?(shared|routed|deep-|leaf)/.test(fixture);
     const probe = source => mutate(counted ? instrument(source, eager, shared, perVisit) : source);
     const map = served.match(/<script type="importmap">(.*?)<\/script>/s);
     const entries = map ? Object.entries(JSON.parse(map[1]).integrity) : [];
     const sri = source => 'sha256-' + Bun.CryptoHasher.hash('sha256', source, 'base64url');
-    const originals = entries.map(([path, digest]) => {
-      const source = readFileSync(join(root, path), 'utf8');
-      expect(sri(source)).toBe(digest);
-      return source;
-    });
+    const originals = entries.map(([path, integrity]) =>
+      checkedSource(root, { path, integrity, encoding: 'base64url' }));
     // Selectors can put the reader and its name table in separate modules.
     const changed = withChunks ? originals.map(js => js.includes('function scopeCovered(')
       ? kernelSeed(probe(js)) : requestSeed ? requestSeed(js) : js)
       : entries.length ? probe(originals.join('\0')).split('\0') : [];
     chunks = new Map(entries.map(([path], i) => [path, changed[i]]));
     const documentProbe = html => {
+      if (mode === 'dev') html = inlineDevelopment(root, html);
+      if (hasResource) html = once(html, 'https://covered.example/rows/', new URL('/rows/', server.url).href);
       if (!map) return kernelSeed(probe(html));
       for (const [path, digest] of entries) html = html.replace(digest, sri(chunks.get(path)));
       return html;

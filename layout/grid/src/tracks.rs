@@ -233,6 +233,12 @@ impl Track {
         }
     }
 
+    /// Fix the used size of a table's column.
+    pub fn set_width(&mut self, width: LayoutUnit) {
+        self.base = width;
+        self.limit = Some(width);
+    }
+
     pub fn weight(&self) -> i128 {
         if let Breadth::Flex(w) = self.max {
             i128::from(w)

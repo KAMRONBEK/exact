@@ -10,7 +10,7 @@ import UIKit
 #endif
 
 #if BACK_GUARDS
-  class GuardedNavigationController: UINavigationController {
+  class GuardedNavigationController: RouteStack {
     let outlet: UInt32
 
     init(outlet: UInt32) {

@@ -330,7 +330,7 @@ fn try_patch_prev_flex_inner(
         if s.min_size[0] != LengthValue::Auto && !s.min_size[0].is_zero_px() {
             c_min0 = resolve_border_axis(
                 s.min_size[0],
-                space.percent_basis[0],
+                space.percent_basis[0].or(Some(ZERO)),
                 s.box_sizing,
                 c_edges[0],
                 calc,
@@ -572,10 +572,7 @@ fn patch_column_flex(
 ) -> Option<FragmentId> {
     let tree = ctx.tree;
     let calc = tree.calc_table();
-    let row_gap = resolve_length(s.gap[1], None, calc)
-        .ok()?
-        .unwrap_or(ZERO)
-        .max(ZERO);
+    let row_gap = used_gap(s.gap[1], None, calc).ok()?;
     let first = dirty[0];
     let last = dirty[dirty.len() - 1];
     let mut cum_dy = ZERO;

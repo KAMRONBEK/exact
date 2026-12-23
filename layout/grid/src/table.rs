@@ -153,17 +153,22 @@ pub fn set_table_tracks(columns: u32, spacing: [f32; 2], out: &mut BoxStyle) {
     out.grid.columns = vec![GridTrackSize::Auto; count];
 }
 
-/// The size of a row, row group or cell is a minimum: the part always fills its slots
-/// (CSS 2.2 §§17.5.2–17.5.3).
-pub fn use_sizes_as_minimums(out: &mut BoxStyle) {
-    for axis in 0..2 {
-        out.min_size[axis] = match (out.size[axis], out.min_size[axis]) {
-            (LengthValue::Auto, _) => continue,
-            (LengthValue::Px(a), LengthValue::Px(b)) => LengthValue::Px(a.max(b)),
-            (size, _) => size,
-        };
-        out.size[axis] = LengthValue::Auto;
+/// Set what the sizes of a row, row group or cell mean. The part always fills its slots and
+/// its height is a minimum (CSS 2.2 §17.5.3). A cell's inline sizes go to the columns, and
+/// those of a row or group have no effect (§17.5.2).
+pub fn set_part_sizes(cell: bool, out: &mut BoxStyle) {
+    out.min_size[1] = match (out.size[1], out.min_size[1]) {
+        (LengthValue::Auto, min) => min,
+        (LengthValue::Px(a), LengthValue::Px(b)) => LengthValue::Px(a.max(b)),
+        (size, _) => size,
+    };
+    out.size[1] = LengthValue::Auto;
+    if !cell {
+        for size in [&mut out.size, &mut out.min_size, &mut out.max_size] {
+            size[0] = LengthValue::Auto;
+        }
     }
+    out.part = cell.then_some(BoxPart::TableCell);
     out.align_self = AlignSelf::Auto;
     out.grid_item.align_self = GridAlignment::default();
     out.grid_item.justify_self = GridAlignment::default();

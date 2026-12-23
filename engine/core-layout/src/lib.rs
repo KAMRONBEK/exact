@@ -175,6 +175,7 @@ pub struct CoreLayoutDriver {
     covered: BTreeSet<SlotId>,
     math: Option<Box<math::BoxMath>>,
     math_slot: Option<(SlotId, bool)>,
+    inset_changes: exact_core::layout_seam::driver::InsetChanges,
     observations: Option<Rc<observations::Observations>>,
     observations_before: Option<Rc<observations::Observations>>,
     /// HTML table grids, allocated lazily only when a session mounts table parts.
@@ -468,6 +469,7 @@ impl CoreLayoutDriver {
             covered: BTreeSet::new(),
             math: None,
             math_slot: None,
+            inset_changes: Default::default(),
             observations: None,
             observations_before: None,
             tables: None,
@@ -857,6 +859,11 @@ impl CoreLayoutDriver {
 }
 
 impl LayoutDriver for CoreLayoutDriver {
+    exact_core::layout_diagnostics! {
+        fn inset_changes(&self) -> &[exact_core::layout_seam::driver::InsetChange] {
+            &self.inset_changes.changes
+        }
+    }
     fn retire(self: Box<Self>) -> exact_core::layout_seam::LayoutRetirement {
         let owner = (*self).retire();
         Box::new(move || owner.step(&mut Budget::new(1)))
@@ -872,6 +879,7 @@ impl LayoutDriver for CoreLayoutDriver {
         unmounted!(self, "begin");
         // The job's own turn can have ended while the driver still holds its records.
         debug_assert!(!self.txn_active, "`begin` before the turn is finished");
+        exact_core::layout_diagnostics! { self.inset_changes.changes.clear(); }
         self.observations_before = self.observations.clone();
         self.job.begin_txn();
         self.txn_active = true;

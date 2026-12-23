@@ -247,10 +247,7 @@ impl Active {
         let is_text_input = node.node_type == NodeType::TextInput as u8;
         for id in node.bindings.iter() {
             let binding = plan.binding(id);
-            if crate::projection::props::inert_binding(&binding)
-                || crate::projection::props::dataset(&binding)
-                || crate::bindings::fixed_style(plan, &binding)
-            {
+            if crate::projection::props::fixed_markup(plan, &binding) {
                 census.record(format!("binding {}", id.0), "markup");
                 continue;
             }
@@ -1372,7 +1369,7 @@ fn changing_slot(plan: &Plan, id: u32) -> bool {
     plan.router != Some(exact_plan::SlotsId(id)) && !crate::bindings::fixed_slot(plan, id)
 }
 
-fn reads_changing_state(plan: &Plan, code: Code) -> bool {
+pub(crate) fn reads_changing_state(plan: &Plan, code: Code) -> bool {
     access(plan, code, Opcode::LoadSlot)
         .into_iter()
         .any(|id| changing_slot(plan, id))

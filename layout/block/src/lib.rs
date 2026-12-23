@@ -52,6 +52,8 @@ pub mod positioned;
 mod resume;
 mod shaper;
 mod simple_inline;
+#[cfg(all(test, debug_assertions))]
+mod work_seed;
 
 pub use button::{button_fits, configure_button_content, ButtonFrame};
 pub use clamp::{ClampFrame, ClampSizes};

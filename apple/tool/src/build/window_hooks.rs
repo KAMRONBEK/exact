@@ -413,6 +413,7 @@ func destroySharedExactApp(_ delegate: AppDelegate, _ slot: inout UnsafeMutableR
 pub(crate) struct OwnerPolicy {
     pub arrangement: bool,
     pub route_bar: bool,
+    pub edge_bar: bool,
     pub enabled: bool,
     pub keep_height: bool,
     pub owner_keyboard: bool,
@@ -529,6 +530,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         view_geometry: exact_core_plan::geometry_view(plan) || selection::view_region_styles(plan),
         arrangement,
         route_bar,
+        edge_bar: selection::scroll_edge_bar(plan),
         scroll_policy,
         scroll_content_inset,
         controller_margins: has(PropId::RespectsSystemMinimumLayoutMargins)
@@ -602,34 +604,19 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         ];
     }
     if policy.samples_bands() {
-        if hooks.live_routes() {
-            out.push_str(
-                r#"@MainActor func wantsReserved(_ view: SessionView) -> Bool {
+        fn fixed_reader(name: &str, value: bool) -> String {
+            format!("@MainActor func {name}(_ view: SessionView) -> Bool {{ {value} }}\n")
+        }
+        swift_sources! { out;
+            hooks.live_routes() => [r#"@MainActor func wantsReserved(_ view: SessionView) -> Bool {
   loadedRoutes(view)?.insets.reserved == true
 }
-"#,
-            );
-        } else {
-            writeln!(
-                out,
-                "@MainActor func wantsReserved(_ view: SessionView) -> Bool {{ {} }}",
-                policy.reserved
-            )
-            .unwrap();
-        }
-        if policy.reloadable {
-            out.push_str(r#"@MainActor func readsNativeHierarchy(_ view: SessionView, routed: Bool = false) -> Bool {
+"#] else &fixed_reader("wantsReserved", policy.reserved);
+            policy.reloadable => [r#"@MainActor func readsNativeHierarchy(_ view: SessionView, routed: Bool = false) -> Bool {
   guard let session = view.session else { return false }
   return exact_session_reads_native_hierarchy(session, routed)
 }
-"#);
-        } else {
-            writeln!(
-                out,
-                "@MainActor func readsNativeHierarchy(_ view: SessionView) -> Bool {{ {} }}",
-                policy.chain
-            )
-            .unwrap();
+"#] else &fixed_reader("readsNativeHierarchy", policy.chain);
         }
         writeln!(
             out,
@@ -672,8 +659,20 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
             else "@inline(__always) func bindSpringLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n";
         arranged || detail => [include_str!("../../../swift/ContentPane.swift")];
         arranged || route_bar => [include_str!("../../../swift/ArrangementBar.swift")];
+        hooks.window_host && (policy.chain || policy.reloadable) => [r#"// UIKit can change the stack's own safe area without moving the visible page.
+class RouteStack: UINavigationController {
+  override func viewSafeAreaInsetsDidChange() {
+    super.viewSafeAreaInsetsDidChange()
+    guard let content = topViewController?.viewIfLoaded as? SceneContent,
+      content.window != nil, let host = content.host, readsNativeHierarchy(host)
+    else { return }
+    host.scheduleOwnerReport(content)
+  }
+}
+"#] else "typealias RouteStack = UINavigationController\n";
         route_bar => [include_str!("../../../swift/RouteBar.swift")]
             else "typealias WindowScreen = LaunchScreen\n";
+        policy.edge_bar && hooks.window_host && hooks.scroll => [include_str!("../../../swift/ScrollEdgeBar.swift")];
         arranged => [include_str!("../../../swift/ArrangementHost.swift")];
     }
     let owner = policy.reports_owners();

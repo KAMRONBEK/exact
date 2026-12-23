@@ -239,6 +239,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "glyph_lines",
             "glyph_lines_styled",
             "button_symbol_missing",
+            "inset_changes",
         ],
     ),
     (

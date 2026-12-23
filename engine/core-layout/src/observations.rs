@@ -511,6 +511,7 @@ impl CoreLayoutDriver {
         slices: &LayoutCheckpoints,
         dirty_emit: &mut Vec<SlotId>,
         released: &mut BTreeMap<SlotId, u8>,
+        _last_pass: bool,
     ) -> Result<bool, CoreFault> {
         let Some(state) = self.observations.as_ref().filter(|s| {
             !s.expansions.is_empty() || !s.readers.is_empty() || !s.card_ports.is_empty()
@@ -597,10 +598,29 @@ impl CoreLayoutDriver {
                     }
                 }
             }
-            if let Some(new) = depth {
-                state.readers.insert(id, new);
+            // Only report an edge the reader actually consumed. Wrapping can
+            // change its right overlap even when only the top drove its width.
+            let _depths = depth.and_then(|new| {
+                let after = new.insets;
+                let old = state.readers.insert(id, new)?;
+                _last_pass.then_some((old.insets, after))
+            });
+            exact_core::layout_diagnostics! { self.inset_changes.reads = 0; }
+            if self.restyle_slot(id)? {
+                dirty = true;
+                exact_core::layout_diagnostics! {
+                    if let Some((before, after)) = _depths {
+                        for edge in 0..before.len() {
+                            let read = self.inset_changes.reads & (1 << edge) != 0;
+                            if read && before[edge] != after[edge] {
+                                self.inset_changes.changes.push(
+                                    (id, edge, before[edge], after[edge])
+                                );
+                            }
+                        }
+                    }
+                }
             }
-            dirty |= self.restyle_slot(id)?;
         }
         Ok(dirty)
     }

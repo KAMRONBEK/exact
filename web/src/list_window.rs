@@ -1,5 +1,5 @@
 //! Plan facts shared by cold projection and the browser window.
-use crate::control_emission::{choose, pick, when};
+use crate::control_emission::{choose, optional, pick, when};
 use crate::events::reach::EdgeMargin;
 use crate::plan::{descendants, first_prop, first_style, scalar_literal, Plan};
 use exact_kernel_style::{Dimension, NodeType, PropId, RowValue, StyleId, StyleProps, StyleValue};
@@ -855,7 +855,7 @@ pub(crate) fn runtime(
                 }.as_str(),
             ),
             ("placement-argument", measured(",placing")),
-            ("measured-placement", &if selection.estimated {
+            ("measured-placement", &optional(selection.estimated, || {
                 let count = counter("windowWork.positions++;");
                 let restore = if mixed_extent {
                     "offset=state.restore?.(offset,actual-top,placing)??offset;"
@@ -863,19 +863,15 @@ pub(crate) fn runtime(
                     "offset=state.restore(offset,actual-top,placing);"
                 };
                 format!("{restore}if(placing){{if(changed)for(const [i,slot]of slots){{{count}windowSlotStyle(offsetAt(i),slot);}}if(offset!==actual){correct}return;}}")
-            } else {
-                String::new()
-            }),
+            })),
             (
                 "measured-port",
-                &if selection.estimated {
+                &optional(selection.estimated, || {
                     let guard = variable_extent("if(row.windowEstimate)");
                     format!(
                         "{guard}measuredWindowExtent(state,observer,{width_argument}signal,scrollTarget);"
                     )
-                } else {
-                    String::new()
-                },
+                }),
             ),
             ("observe-document-rail", port_part("", "observer.observe(rail);", "if(port!==node)observer.observe(rail);")),
             ("port-rect", port_part(
@@ -1211,7 +1207,7 @@ pub(crate) fn runtime(
                 ),
                 (
                     "approached",
-                    &if selection.measured_end {
+                    &optional(selection.measured_end, || {
                         let count = counter(
                             "const work=node.windowRowWork,key=c?'endChecks':'endPins';work[key]=(work[key]??0)+1;",
                         );
@@ -1219,9 +1215,7 @@ pub(crate) fn runtime(
                         format!(
                             "state.near=(h,m,c)=>{{{count}const a=state.a;return a?.h===h&&a.n>a.o+h+m&&a.n<=a.x+h+m&&a.n;}};"
                         )
-                    } else {
-                        String::new()
-                    },
+                    }),
                 ),
                 ("work-reindex", counter("node.windowRowWork.reindexed++;")),
                 (

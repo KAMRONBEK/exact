@@ -1,4 +1,5 @@
 use crate::{
+    control_emission::optional,
     css_sheet::Hoist,
     diagnostic::{refusal, STATIC},
     events::Template,
@@ -502,6 +503,8 @@ pub(crate) fn project_plan<'p>(
     page.control_needs = crate::control::needs(plan, map, context.app);
     page.animation_style = crate::keyframes::stylesheet(plan);
     page.part_style = plan.facts.part_rules.borrow().iter().cloned().collect();
+    page.part_style
+        .extend(plan.facts.materials.borrow().iter().cloned());
     if crate::commands::popovers(plan, false) {
         page.part_style
             .push_str("[popover]:not(:popover-open):not(dialog[open]){display:none!important}");
@@ -724,7 +727,7 @@ fn open(
         }
     }
     // Match the qualified paths from component factories and keyed loops.
-    let suffix = crate::control_emission::optional(plan.facts.variable_address, || {
+    let suffix = optional(plan.facts.variable_address, || {
         let step = |part| match part {
             Component(id) => format!(r#"["u",{}]"#, id.0),
             Row(region, key, ordinal) => {
@@ -733,7 +736,7 @@ fn open(
             }
         };
         let path = crate::resource::comma(runner.view_occurrences(node.id).map(step));
-        crate::control_emission::optional(!path.is_empty(), || escape(&format!("[{path}]")))
+        optional(!path.is_empty(), || escape(&format!("[{path}]")))
     });
     let live_key = |prefix: char| {
         live.then(|| format!(" data-k=\"{prefix}{}{suffix}\"", site.0))
@@ -859,7 +862,7 @@ fn open(
         enabled && (tag == "button" || control_press) && handles(exact_plan::EventKind::Press);
     page.cold.press |= records_press;
     page.cold.control_press |= records_press && control_press;
-    let reset = if pressable { RESET } else { "" };
+    let reset = optional(pressable, || props::pressable_reset(plan, site.0 as usize));
     let default_css = nodes::default_css(node.node_type, node.style.mask.has(StyleId::OverflowY));
     let img_auto = crate::img_dims::auto_css(plan, site.0 as usize, tag);
     let prefix = format!("{reset}{default_css}{img_auto}");

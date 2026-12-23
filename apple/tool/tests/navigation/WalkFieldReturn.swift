@@ -385,10 +385,37 @@ extension FrameObserver {
     }
   }
 
+  private func captureController(_ view: UIView) -> UIViewController? {
+    sequence(first: view as UIResponder, next: { $0.next })
+      .lazy.compactMap { $0 as? UIViewController }.first
+  }
+
+  func changeCaptureTop(_ step: [String: String], _ h: SessionView) {
+    guard let extra = step["capture-top"].flatMap(Double.init),
+      let strip = h.views.first(where: { h.testIdentifier($0.key) == "capture-strip" })?.value,
+      let nav = captureController(strip)?.navigationController
+    else { return }
+    nav.additionalSafeAreaInsets.top = extra
+  }
+
   @MainActor func readWalkFields(
     _ h: SessionView, _ window: UIWindow, _ steps: [[String: String]],
     into reading: inout [String: Any]
   ) throws {
+    if steps.first?["check-capture"] != nil {
+      var capture: [String: Any] = [:]
+      for (key, view) in h.views where view.window === window {
+        guard let id = h.testIdentifier(key), id.hasPrefix("capture-") else { continue }
+        capture[id] = rect(view.bounds)
+        if id == "capture-strip" || id == "capture-sheet" {
+          let page = captureController(view)
+          capture[id + "-top"] = page?.viewIfLoaded?.safeAreaInsets.top
+          capture[id + "-navigation"] = page?.navigationController?.viewIfLoaded?.safeAreaInsets.top
+          capture[id + "-id"] = page.map { String(describing: ObjectIdentifier($0)) }
+        }
+      }
+      reading["capture"] = capture
+    }
     if steps.first?["check-strip"] != nil {
       for (key, view) in h.views {
         guard let id = h.testIdentifier(key), view.window === window else { continue }
@@ -478,9 +505,43 @@ extension FrameObserver {
           id.hasPrefix("sa-art-") || id.hasPrefix("sa-ignore-") || id.hasPrefix("sa-padding-")
             || id.hasPrefix("sa-additional-") || id.hasPrefix("sa-geometry-")
             || id.hasPrefix("popover-") || id.hasPrefix("sa-extend-") || id.hasPrefix("dialog-")
-            || id.hasPrefix("extended-")
+            || id.hasPrefix("extended-") || id.hasPrefix("feedback-") || id.hasPrefix("reach-")
+            || id.hasPrefix("bars-")
         else { continue }
         layout[id] = rect(view.convert(view.bounds, to: window))
+        if ["reach-plain", "reach-stop", "reach-border"].contains(id) {
+          let frame = view.convert(view.bounds, to: window)
+          func hits(_ y: CGFloat) -> Bool {
+            let target = window.hitTest(CGPoint(x: frame.midX, y: y), with: nil)
+            return target?.isDescendant(of: view) == true
+          }
+          layout[id + "-tap"] = hits(frame.midY)
+          layout[id + "-outside"] = hits(frame.maxY + 2)
+        }
+        if id == "reach-scroll", let scroll = view as? UIScrollView {
+          layout["reach-adjusted"] = scroll.adjustedContentInset.top
+          layout["reach-visible"] = rect(
+            window.convert(scroll.accessibilityFrame, from: window.screen.coordinateSpace))
+        }
+        if id == "bars-filters", #available(iOS 26.0, *) {
+          let links = view.interactions.compactMap {
+            $0 as? UIScrollEdgeElementContainerInteraction
+          }
+          layout["links"] = links.count
+          if let link = links.first, let target = link.scrollView {
+            layout["link"] = String(describing: ObjectIdentifier(link))
+            layout["target"] = String(describing: ObjectIdentifier(target))
+            layout["top"] = link.edge == .top
+          }
+        }
+        if id == "bars-list", let scroll = view as? UIScrollView {
+          layout["scrollID"] = String(describing: ObjectIdentifier(scroll))
+          layout["adjusted"] = scroll.adjustedContentInset.top
+          layout["offset"] = scroll.contentOffset.y
+          layout["track"] = scroll.verticalScrollIndicatorInsets.top
+          layout["visible"] = rect(
+            window.convert(scroll.accessibilityFrame, from: window.screen.coordinateSpace))
+        }
         if id == "extended-line",
           let page = sequence(first: view as UIResponder, next: { $0.next })
             .compactMap({ $0 as? UIViewController }).first,
@@ -559,7 +620,8 @@ extension FrameObserver {
         }
         if id == "sa-extend-picture" || id == "sa-art-hero" || id == "sa-ignore-top-text"
           || id == "sa-padding-row-text"
-          || id == "sa-additional-title" || id == "sa-geometry-units",
+          || id == "sa-additional-title" || id == "sa-geometry-units" || id == "feedback-strip"
+          || id == "reach-scroll" || id == "bars-list",
           let page = sequence(first: view as UIResponder, next: { $0.next })
             .compactMap({ $0 as? UIViewController }).first?.viewIfLoaded
         {

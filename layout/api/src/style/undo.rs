@@ -36,7 +36,7 @@ impl BoxStyle {
             && self.leaf_sizing == other.leaf_sizing
             && self.position == other.position
             && self.hypothetical_inline == other.hypothetical_inline
-            && self.rendered_legend == other.rendered_legend
+            && self.part == other.part
             && self.size == other.size
             && self.min_size == other.min_size
             && self.max_size == other.max_size
@@ -166,6 +166,15 @@ fn self_only_style_change(
             {
                 return false;
             }
+        }
+        // A grid reads the edges of an item without a content minimum as its smallest size,
+        // unless its size holds them.
+        if parent_s.display.is_grid_like()
+            && old_e[a] != new_e[a]
+            && !matches!(old_s.overflow[a], Overflow::Visible | Overflow::Clip)
+            && !matches!(resolve_length(old_s.size[a], None, calc), Ok(Some(_)))
+        {
+            return false;
         }
         for len in [old_s.size[a], old_s.min_size[a]] {
             if let Ok(Some(bound)) = resolve_length(len, None, calc) {
@@ -707,7 +716,9 @@ impl SimpleTree {
         let visible = self.unsupported_boxes(k);
         let n = self.node_mut(k);
         // The fieldset reads this alignment even when the legend keeps its size.
-        if n.style.rendered_legend && n.text_style.text_align != style.text_align {
+        if n.style.part == Some(BoxPart::RenderedLegend)
+            && n.text_style.text_align != style.text_align
+        {
             if let (Some(p), Some(on_crossed)) = (n.parent, crossed.as_deref_mut()) {
                 on_crossed(p);
             }

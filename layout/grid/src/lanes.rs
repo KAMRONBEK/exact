@@ -41,6 +41,33 @@ fn stacking(
     Ok((used_gap(s.gap[stack], basis, calc)?, tolerance))
 }
 
+fn lanes_shape(
+    geometry: &BoxGeometry,
+    style: &BoxStyle,
+    grid_axis: usize,
+    [grid_gap, stack_gap]: [LayoutUnit; 2],
+    tolerance: i64,
+) -> LanesShape {
+    LanesShape {
+        grid_gap,
+        stack_gap,
+        stack_basis: geometry.definite(1 - grid_axis),
+        tolerance,
+        content_start: LayoutPoint {
+            x: geometry.start[0],
+            y: geometry.start[1],
+        },
+        padding: geometry.padding,
+        border: style.border,
+        justify_items: style.grid_container.justify_items,
+        align_items: style.align_items,
+    }
+}
+
+fn track_areas(tracks: &[Track]) -> impl Iterator<Item = (i64, LayoutUnit)> + '_ {
+    tracks.iter().map(|track| (track.start, track.base))
+}
+
 /// How far each lane is filled, and where the search for the next one starts.
 pub(crate) struct LaneState {
     /// Each lane's end past the gap that follows its last item.
@@ -582,22 +609,14 @@ impl GridFrame {
         let record = LanesRecord {
             fragment,
             space: ctx.key.unwrap_or_default().0,
-            run_serial: 0,
-            grid_axis: 0,
-            track_starts: columns.tracks.iter().map(|track| track.start).collect(),
-            track_sizes: columns.tracks.iter().map(|track| track.base).collect(),
-            grid_gap: columns.gap(),
-            stack_gap: lanes.gap,
-            stack_basis: geometry.definite(1),
-            tolerance: lanes.tolerance,
-            content_start: LayoutPoint {
-                x: geometry.start[0],
-                y: geometry.start[1],
-            },
-            padding: geometry.padding,
-            border: style.border,
-            justify_items: style.grid_container.justify_items,
-            align_items: style.align_items,
+            shape: lanes_shape(
+                geometry,
+                style,
+                0,
+                [columns.gap(), lanes.gap],
+                lanes.tolerance,
+            ),
+            tracks: track_areas(&columns.tracks).collect(),
             checkpoints: core::mem::take(&mut lanes.checkpoints),
             overflow_contained: lanes.contained && geometry.block_holds_content(),
             tail: lanes.state.checkpoint(placement.items.len()),

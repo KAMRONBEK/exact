@@ -652,7 +652,11 @@ fn read_stands(
         let grid = s.display.child_solver() == Solver::Grid;
         // An edit does not tell a general answer it finds again from the cold solvers' own,
         // which hold no column that breaks and no grid that reads its height.
-        return !(grid && s.max_size[1] != LengthValue::Auto)
+        // Lanes align their content in a minimum height only once that height is given.
+        let aligns = s.display == Display::GridLanes
+            && s.min_size[1] != LengthValue::Auto
+            && (m.a == 0 || m.c_definite[1]);
+        return !(aligns || grid && s.max_size[1] != LengthValue::Auto)
             && (cold.answers_generally()
                 || !crate::intrinsic::breaks_at_content_height(ctx.tree, node)
                     && !(grid && own_reads_block_basis(s, false, ctx.tree.calc_table())));
@@ -1300,9 +1304,9 @@ pub(super) fn child_layout_space(
     child_space
 }
 
-/// Whether making `node`'s cross axis `axis` definite can be observed by any unshielded
-/// descendant percentage/calc length on `axis`. With `same_height`, `node` was laid out at
-/// its automatic height, no maximum held it below its content, and it keeps that height.
+/// Whether making `node`'s cross axis `axis` definite can be observed by its own gap or by any
+/// unshielded descendant percentage/calc length on `axis`. With `same_height`, `node` was laid
+/// out at its automatic height, no maximum held it below its content, and it keeps that height.
 pub(super) fn reads_incoming_percent(
     tree: &dyn LayoutTree,
     node: NodeKey,
@@ -1311,7 +1315,9 @@ pub(super) fn reads_incoming_percent(
     depth: u8,
 ) -> bool {
     let info = tree.node_info(node);
-    info_may_read_basis(&info, axis) && reads_percent_inside(tree, &info, axis, same_height, depth)
+    info_may_read_basis(&info, axis)
+        && (info.style.gap[axis].reads_basis(tree.calc_table())
+            || reads_percent_inside(tree, &info, axis, same_height, depth))
 }
 
 fn reads_percent_inside(

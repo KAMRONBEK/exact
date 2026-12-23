@@ -120,7 +120,7 @@ pub use incremental::*;
 pub use interim::*;
 pub use job::*;
 pub use lanes::{
-    LaneCheckpoint, LaneItemList, LaneItemRecord, LanesRecord, LANE_CHECKPOINT_STRIDE,
+    LaneCheckpoint, LaneItemList, LaneItemRecord, LanesRecord, LanesShape, LANE_CHECKPOINT_STRIDE,
     LANE_CHUNK_SIZE,
 };
 pub use leaf::*;

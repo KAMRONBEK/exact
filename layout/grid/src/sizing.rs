@@ -1,7 +1,7 @@
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
-use crate::{repeat::RepeatPlan, style::ContentAlign, tracks::*};
+use crate::{repeat::RepeatPlan, style::ContentAlign, table_columns::TableColumns, tracks::*};
 use alloc::collections::BTreeMap;
 use core::ops::Range;
 use exact_layout::*;
@@ -233,6 +233,8 @@ pub(crate) struct AxisSizing {
     covered: i64,
     pub cyclic_percentages: bool,
     pub used_by_columns: bool,
+    /// The columns of a table that take their widths from its cells.
+    pub table: Option<TableColumns>,
     pub fit: TrackFit,
 }
 
@@ -294,6 +296,10 @@ impl AxisSizing {
             },
             ..Default::default()
         }
+    }
+
+    pub fn count(&self) -> usize {
+        self.count
     }
 
     /// The axis grid lanes stack items in, which has no tracks. One area as wide as the
@@ -644,6 +650,14 @@ impl AxisSizing {
                     self.contribution(span, item);
                 } else {
                     self.phase = Phase::BeginGroup;
+                }
+            }
+            Phase::BeginGroup if self.table.is_some() => {
+                let fit = &self.fit;
+                let table = self.table.as_mut().unwrap();
+                if table.step(fit.gap, fit.basis, fit.min_content, &mut self.tracks) {
+                    self.index = 0;
+                    self.phase = Phase::Fit;
                 }
             }
             Phase::BeginGroup => {

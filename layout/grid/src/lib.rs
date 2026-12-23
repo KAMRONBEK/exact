@@ -29,6 +29,7 @@ mod simple_inline;
 mod sizing;
 mod style;
 mod table;
+mod table_columns;
 mod tracks;
 
 use alloc::collections::{BTreeMap, VecDeque};
@@ -43,9 +44,8 @@ use repeat::RepeatPlan;
 use simple_inline::support::{retire_fragments, ChildFragments};
 use sizing::{AxisSizing, Progress};
 use style::{as_self, resolve_alignment, ContentAlign};
-pub use table::{
-    set_table_tracks, use_sizes_as_minimums, TableArea, TableGroup, MAX_TABLE_COLUMNS,
-};
+pub use table::{set_part_sizes, set_table_tracks, TableArea, TableGroup, MAX_TABLE_COLUMNS};
+use table_columns::{CellWidths, TableColumns};
 use tracks::{unit, Contribution};
 
 pub fn register_grid(registry: &mut SolverRegistry) {
@@ -381,6 +381,9 @@ impl GridFrame {
             sizing.fit.table_max = Some(LayoutSum::ZERO);
             sizing.fit.table_rows = axis == 1;
             sizing.fit.intrinsic_bounds[0] |= axis == 1 || basis.is_some();
+            if axis == 0 && placement.cells_size_columns {
+                sizing.table = Some(TableColumns::new(sizing.count()));
+            }
         }
         sizing.fit_range =
             self.repeats[axis].fit_range(style.grid_container.auto_repeat[axis].as_ref());
@@ -506,7 +509,6 @@ impl GridFrame {
         index: usize,
     ) -> Result<Option<FrameStep>, UnitDiagnostic> {
         let item = self.item(index);
-        let range = self.range(item, axis);
         let prior = if axis == 0 {
             self.next_column(index).copied()
         } else {
@@ -559,7 +561,7 @@ impl GridFrame {
                 }
                 _ => contribution.initial,
             };
-            self.contribute(axis, item, range, part);
+            self.contribute_or_widen(ctx, axis, item, part)?;
             return Ok(None);
         }
         if self.axes[1].is_none()
@@ -577,6 +579,7 @@ impl GridFrame {
         let authored_min = resolve_minimum(child.min_size[0], None, calc)?;
         let can_skip_intrinsic = child.writing == parent.writing
             && child.display != Display::Table
+            && child.part != Some(BoxPart::TableCell)
             && child.aspect_ratio.is_none()
             && child.leaf_sizing == LeafSizing::Intrinsic
             && !ctx.tree.has_measured_leaf(item.node)
@@ -613,6 +616,8 @@ impl GridFrame {
             return Ok(Self::child_question(ctx, item.node, kind));
         }
         let row_dependent = row_dependent_ratio(child, calc)?.is_some();
+        let content_only =
+            row_dependent || child.part == Some(BoxPart::TableCell) && has_inline_sizes(child);
         // A replaced item's ratio can come from its host. Measure the
         // leaf again once the rows supply the missing block constraint.
         let (block_basis, definite_block) = if !child.leaf_sizing.is_replaced() {
@@ -641,8 +646,8 @@ impl GridFrame {
             env: parent.env,
             percent_basis: [None, block_basis],
             definite_block,
-            ignore_preferred_inline_size: row_dependent,
-            ignore_inline_bounds: row_dependent,
+            ignore_preferred_inline_size: content_only,
+            ignore_inline_bounds: content_only,
             ..Default::default()
         });
         self.pending = Some(Pending::Contribution(index, ContributionProbe::Column));
@@ -796,6 +801,7 @@ impl GridFrame {
                 .transpose()?;
             ratio_column_sizes(style, ratio, axis_edges, content, area.as_ref(), calc)?
         } else if style.display == Display::Table
+            || axis == 0 && style.part == Some(BoxPart::TableCell)
             || style.min_size[child_axis].is_intrinsic_keyword()
         {
             // A table's cells or an intrinsic minimum can exceed a numeric maximum.
@@ -908,8 +914,37 @@ impl GridFrame {
                 },
             ));
         }
-        self.contribute(axis, item, self.range(item, axis), contribution);
+        self.contribute_or_widen(ctx, axis, item, contribution)?;
         Ok(None)
+    }
+
+    /// Add an item's contribution to the tracks, or to the columns of a table whose cells
+    /// size them.
+    fn contribute_or_widen(
+        &mut self,
+        ctx: &StepContext<'_>,
+        axis: usize,
+        item: Item,
+        contribution: Contribution,
+    ) -> Result<(), UnitDiagnostic> {
+        let range = self.range(item, axis);
+        let Some(table) = &mut self.axes[axis].as_mut().unwrap().table else {
+            self.contribute(axis, item, range, contribution);
+            return Ok(());
+        };
+        let style = ctx.tree.style(item.node);
+        if style.part != Some(BoxPart::TableCell) {
+            table.caption(contribution.min_content);
+            return Ok(());
+        }
+        let calc = ctx.tree.calc_table();
+        let content = MinMaxSizes {
+            min_content: contribution.min_content,
+            max_content: contribution.max_content,
+        };
+        let edges = box_edges(style, None, calc)?[0];
+        table.cell(range, CellWidths::new(style, content, edges, calc)?);
+        Ok(())
     }
 
     fn revise_column(&mut self, item: Item, contribution: Contribution, reads_row: bool) {
