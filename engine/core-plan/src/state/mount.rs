@@ -225,6 +225,8 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     let mut state = State {
         #[cfg(not(exact_core_no_std))]
         settings: admitted.settings.clone(),
+        #[cfg(not(exact_core_product))]
+        sent: admitted.watch_sends.then(Box::default),
         plan: Some(plan.clone()),
         settled_ms: now_ms,
         now_ms,

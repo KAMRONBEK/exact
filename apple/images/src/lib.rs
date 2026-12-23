@@ -112,9 +112,13 @@ impl ImageSession {
     fn accepts_shown_target(&mut self, target: Target) -> bool {
         let held = scene::Target::new(target.revision, target.node, target.generation);
         self.images.producer.snapshot().resolve(&held).is_ok()
-            && self.base.engine().is_ok_and(|engine| {
-                engine.engine.node_generation(target.node) == Some(target.generation)
-            })
+            && self.live(target.node, target.generation)
+    }
+
+    fn live(&mut self, node: u32, generation: u32) -> bool {
+        self.base
+            .engine()
+            .is_ok_and(|e| e.engine.node_generation(node) == Some(generation))
     }
 
     fn post_pending(&mut self, event: Event, pending: impl FnOnce(Event) -> Pending) -> bool {
@@ -241,16 +245,25 @@ impl ImageSession {
         self.base.record(result)
     }
 
-    fn report_layout(&mut self, report: impl FnOnce(&mut CoreEngine) -> Verdict) -> i32 {
+    fn report_layout(
+        &mut self,
+        owner: Option<ContentOwnerId>,
+        report: impl FnOnce(&mut CoreEngine) -> Verdict,
+    ) -> i32 {
         // A sample can retire the target before the scheduled run of its press.
         let mut ran = false;
         if !self.pending.is_empty() {
+            let held = owner.filter(|id| self.live(id.node, id.generation));
             if let Err(error) = self.drain::<0>(&mut ran) {
                 self.base.record(Err(error));
                 return -1;
             }
+            // Present a queued dismissal, discarding the retired controller’s last sample.
+            if held.is_some_and(|id| !self.live(id.node, id.generation)) {
+                return i32::from(ran);
+            }
         }
-        match self.base.report_layout(report) {
+        match self.base.report_layout(owner, report) {
             0 if ran => 1,
             result => result,
         }

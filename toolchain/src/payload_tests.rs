@@ -76,14 +76,16 @@ fn seeded_windows_android_builder_requires_a_native_host_and_recipe() {
     )
     .unwrap();
     pack().unwrap();
-    let variant = stage.join("counter");
-    fs::create_dir_all(variant.join("unstripped")).unwrap();
-    fs::copy(&library, variant.join("unstripped/libexact_android.so")).unwrap();
-    fs::copy(stage.join("unsigned.apk"), variant.join("unsigned.apk")).unwrap();
-    assert!(pack().is_err());
-    fs::create_dir(variant.join("dex")).unwrap();
-    fs::write(variant.join("dex/classes.dex"), b"dex").unwrap();
-    pack().unwrap();
+    for name in ["counter", "card", "editor"] {
+        let variant = stage.join(name);
+        fs::create_dir_all(variant.join("unstripped")).unwrap();
+        fs::copy(&library, variant.join("unstripped/libexact_android.so")).unwrap();
+        fs::copy(stage.join("unsigned.apk"), variant.join("unsigned.apk")).unwrap();
+        assert!(pack().is_err());
+        fs::create_dir(variant.join("dex")).unwrap();
+        fs::write(variant.join("dex/classes.dex"), b"dex").unwrap();
+        pack().unwrap();
+    }
     fs::write(library, b"invalid").unwrap();
     assert!(pack().is_err());
 }

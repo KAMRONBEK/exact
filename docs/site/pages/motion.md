@@ -83,6 +83,36 @@ The check and build can both pass. If Android cannot load the binding, the app c
 
 In a development build, `adb logcat -s Exact:W` shows one warning per refusal. It names `launch` or the action, identifies `animation` and suggests the literal or closed choice.
 
+### Animation clocks
+
+An animation runs on the document's clock. On the web, `animation-timeline="scroll()"` ties it to the scroll position instead. iOS, macOS, Android and Linux refuse `animation-timeline`.
+
+```contract
+keyframes slide:
+  from translate="-100% 0"
+  to translate="0 0"
+
+component App:
+  view:
+    column(height=2000):
+      text(
+        "Slides in as you scroll",
+        position="sticky",
+        top=16,
+        animation="slide 1s linear both",
+        animation-timeline="scroll()"
+      )
+```
+
+Write a duration, such as `1s`, even though the scroll position sets the pace. Without one the animation has no length, so the text shows its final position and never moves.
+
+No host plays a custom clock yet. Contract has two ways to name one, and `contract build` accepts both:
+
+- `use Activity from "exact:motion"` brings in a shared clock for loading indicators, so that they keep the same beat.
+- `timeline Beat` at the top of a file declares your own.
+
+`exact check` refuses `animation-timeline=Activity` and `animation-timeline=Beat` on every host. Leave out `animation-timeline` to play the animation on the document's clock.
+
 ## Exit and layout animations
 
 `-exact-exit-animation` names a `keyframes` rule to play when an `if` branch or a `for` row is removed. The element leaves the layout at once and takes no more input. The animation must end: `infinite` or `paused` is refused with `lower-exit-endless`. `-exact-layout-transition` takes a duration and an easing, or a spring. When a state change moves a box or changes its size, the box animates to its new place and size, and its children take their final layout at once.
@@ -292,7 +322,8 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `lower-attr-value` | All | A `transition` names a layout property, has more than 8 entries or gives a spring a duration, or an `animation` uses a spring. |
 | `lower-gesture-spec` | All | A `gesture` string does not parse. |
 | `lower-gesture-handler` | All | A gesture handler has no matching clause, such as `swiperight` on `swipe(left)`, or `pan=` sits beside `detents(...)`. |
-| `web.static-required` | Web | An `:active` scale. |
+| `web.static-required` | Web | An `:active` scale, or `animation-timeline` with a custom clock. |
+| `style.animation_timeline` | iOS, macOS, Android, Linux | `animation-timeline` with any value. |
 | `value.style.transition` | iOS, macOS | A transition property or easing the host does not animate. |
 | `value.style.layout_transition` | Android | A layout transition on an element with children. |
 | `host.android.transition.<property>` | Android | A transition would animate `translate`, `opacity` or `rotate`. |

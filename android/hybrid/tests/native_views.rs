@@ -154,14 +154,14 @@ mod native_call_tests {
             "a resource remains unactivated when a press reveals it"
         );
         let first = Value::from("First").to_bytes();
-        assert!(!session.publish_local_sample(ticket, 1, &Value::Bool(true).to_bytes()));
-        assert!(!session.publish_local_sample(ticket, 2, &first));
-        assert!(session.publish_local_sample(ticket, 1, &first));
+        assert!(!session.publish_local_sample(ticket, 1, &Value::Bool(true).to_bytes(), 11));
+        assert!(!session.publish_local_sample(ticket, 2, &first, 12));
+        assert!(session.publish_local_sample(ticket, 1, &first, 13));
         mirror.apply(&session.take_and_acknowledge_delta().unwrap());
         let node = mirror.by_test_id("sample").unwrap();
         assert_eq!(mirror.nodes[&node].text, "First");
-        assert!(!session.publish_local_sample(ticket, 1, &first));
-        assert!(session.publish_local_sample(ticket, 2, &Value::from("Second").to_bytes()));
+        assert!(!session.publish_local_sample(ticket, 1, &first, 14));
+        assert!(session.publish_local_sample(ticket, 2, &Value::from("Second").to_bytes(), 15));
         mirror.apply(&session.take_and_acknowledge_delta().unwrap());
         assert_eq!(mirror.nodes[&node].text, "Second");
         assert!(session.press(
@@ -175,7 +175,7 @@ mod native_call_tests {
             i64::from_le_bytes(revoke[4..12].try_into().unwrap()),
             -(ticket as i64)
         );
-        assert!(!session.publish_local_sample(ticket, 3, &first));
+        assert!(!session.publish_local_sample(ticket, 3, &first, 21));
         assert!(!session.complete_local_call(ticket, Some(first), 30));
     }
 

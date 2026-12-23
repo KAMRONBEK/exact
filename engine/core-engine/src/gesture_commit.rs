@@ -85,22 +85,15 @@ pub(super) fn parse_core_gesture_commit(
                 PointerUp if buttons == 0.0 => 0.0,
                 _ => return None,
             };
-            let modifier = |mask: u8| Value::Bool(flags as u8 & mask != 0);
-            let record = Value::record(vec![
-                Value::Number(x),
-                Value::Number(y),
-                Value::Number(button),
-                Value::Number(buttons),
-                Value::Number(pressure),
-                Value::str("mouse"),
-                Value::Number(1.0),
-                Value::Number(client_x),
-                Value::Number(client_y),
-                modifier(1),
-                modifier(2),
-                modifier(4),
-                modifier(8),
-            ]);
+            let record = super::pointer_record(
+                "mouse",
+                [x, y],
+                [client_x, client_y],
+                button,
+                buttons,
+                pressure,
+                flags as u8,
+            );
             vec![record]
         }
         _ => {

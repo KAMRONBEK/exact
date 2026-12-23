@@ -22,7 +22,11 @@ pub fn host_viewport(width: f32, height: f32, font: f32) -> Viewport {
 impl<E: Engine> SessionState<E> {
     /// An idle measurement can still drain a queued input before its callback.
     #[doc(hidden)]
-    pub fn report_layout(&mut self, report: impl FnOnce(&mut E) -> Verdict) -> i32 {
+    pub fn report_layout(
+        &mut self,
+        _: Option<ContentOwnerId>,
+        report: impl FnOnce(&mut E) -> Verdict,
+    ) -> i32 {
         let error = match self.run_recorded(|loaded| report(&mut loaded.engine)) {
             Ok((Verdict::Idle, false)) => return 0,
             Ok((Verdict::Accepted | Verdict::Idle, _)) => {
@@ -116,7 +120,7 @@ macro_rules! appkit_inset_entry {
                 return -1;
             };
             let s = &mut *raw.cast::<$session>();
-            s.report_layout(|engine| engine.$method(owner, $($arg),+))
+            s.report_layout(None, |engine| engine.$method(owner, $($arg),+))
         }
     )+};
     ($prefix:literal, $session:ty) => {
@@ -163,7 +167,7 @@ macro_rules! appkit_inset_entry {
             window: exact_engine_api::WindowInsets,
         ) -> i32 {
             let s = &mut *raw.cast::<$session>();
-            s.report_layout(|engine| engine.resize_with_window_insets(viewport, insets, window))
+            s.report_layout(None, |engine| engine.resize_with_window_insets(viewport, insets, window))
         }
     };
 }
@@ -384,7 +388,7 @@ macro_rules! document_chain_entry {
                 ));
                 return -1;
             };
-            s.report_layout(|engine| engine.resize_native(*sample, gap, bands))
+            s.report_layout(None, |engine| engine.resize_native(*sample, gap, bands))
         }
     };
 }
@@ -463,7 +467,7 @@ macro_rules! viewport_entries {
         #[$export]
         pub unsafe extern "C" fn $name(raw: *mut c_void, $($arg: $ty),+) -> i32 {
             let s = &mut *raw.cast::<$session>();
-            s.report_layout(|engine| engine.$method($($value),+))
+            s.report_layout(None, |engine| engine.$method($($value),+))
         }
     };
     ($prefix:literal, $engine:ty) => {
@@ -530,7 +534,7 @@ macro_rules! viewport_entries {
                 ));
                 return -1;
             };
-            s.report_layout(|engine| engine.resize_placed(*sample, gap))
+            s.report_layout(None, |engine| engine.resize_placed(*sample, gap))
         }
 
         $crate::viewport_entries!(@update $session,

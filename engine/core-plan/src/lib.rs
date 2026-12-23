@@ -517,14 +517,15 @@ impl Links {
             || (host == AdmissionHost::AndroidCanvas
                 && (IMAGE_NODES || SELECT & self.property_mask & IMAGES != 0))
             || (host == AdmissionHost::Portable && self.property_mask & IMAGE_ERRORS != 0);
+        #[cfg(all(exact_native, exact_core_product))]
+        let authored = false;
+        #[cfg(any(not(exact_native), not(exact_core_product)))]
+        let authored = host == AdmissionHost::UIKit
+            && self.native.and_then(|t| t.host) == Some(AdmissionHost::UIKit);
         move |key| {
-            // UIKIT_TEST drives resize events and walks controls without a text selection
-            // interaction. A native presenter still has to implement each capability.
-            #[cfg(any(not(exact_native), not(exact_core_product)))]
-            if host == AdmissionHost::UIKit
-                && matches!(key, "handlers.event.resize" | "value.style.user_select")
-                && self.native.and_then(|t| t.host) == Some(AdmissionHost::UIKit)
-            {
+            // UIKIT_TEST drives resize and pointer handlers directly. A native presenter
+            // still has to implement each capability.
+            if authored && matches!(key, "handlers.event.resize" | "value.style.user_select") {
                 return Some(Lower::Metadata);
             }
             #[cfg(any(not(exact_core_product), exact_delivery_check))]
@@ -565,13 +566,10 @@ impl Links {
                 .or_else(|| metadata(uikit && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.selectionchange")))
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
-                .or_else(|| {
-                    (appkit && (matches!(key,
-                        "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup"
-                        | "timers.wait.2")
-                        || (support::WHEEL_ROWS && support::APPKIT_WHEEL_EVENTS.contains(&key))))
-                        .then_some(Lower::Metadata)
-                })
+                .or_else(|| metadata((appkit || authored) && matches!(key,
+                    "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup")))
+                .or_else(|| metadata(appkit && (key == "timers.wait.2"
+                    || (support::WHEEL_ROWS && support::APPKIT_WHEEL_EVENTS.contains(&key)))))
                 .or_else(|| metadata(selected & HOST_COMMANDS != 0 && match key {
                     "command.saveFile.text" => appkit && MAC_TEXT_EXPORT,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit),

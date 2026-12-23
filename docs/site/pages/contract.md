@@ -319,6 +319,8 @@ component App:
 
 The two labels show `$12.50` and `$25.00`. On the web, `floor`, `ceil`, `round`, `max` and `min` also work when the number changes.
 
+To check a function each time the app compiles, add an [assertion](testing.md#check-values-when-the-app-compiles).
+
 ### Lists and strings
 
 Lists and strings have a `length` property (`xs.length`) and methods with the web's names: `map`, `filter`, `find`, `some`, `every`, `concat`, `slice`, `join`, `includes`, `indexOf`, `at`, `isEmpty`, `toLowerCase`, `toUpperCase`, `startsWith`, `endsWith`, `trim`, `split` and `replaceAll`. A callback is written `x => expr`.
@@ -744,6 +746,83 @@ To switch servers without editing Contract, add `"env": ["API_BASE_URL"]` to `ap
 `match` on a resource has four cases: `Ok(value)` for an answer, `Pending` while it is in flight, `Failed(e)` when it failed, and `Idle` for a resource whose `when` condition is false. A resource with no `when` is never `Idle`, so the compiler refuses that case for it (`type-match-unreachable`). Reading a resource directly without `match` (as in [The date](#the-date)) reads its current value, or the type's empty default until an answer arrives (`else empty()` sets an explicit placeholder).
 
 `Failed(e)` and `failure(items)` give a `Failure` record with `code`, `message` and `reason` strings (`failure(items)` returns `Failure?`). `pending(items)` and `failed(items)` read the same states as booleans, and `current(items)` is true when the answer is for the current arguments. `refresh items` in an action asks again.
+
+### Load more pages
+
+Add a `pages` block to a resource to load a list one page at a time. This source returns up to 20 articles and a token for the next page.
+
+```contract
+type Article = {
+  id: string,
+  title: string,
+}
+
+type ArticlePage = {
+  items: Article[20],
+  next: string?,
+}
+
+source articles(after: string) -> ArticlePage:
+  url "https://api.example.com/articles?after={after}"
+
+component App:
+  resource feed = articles(cursor ?? "")
+    pages cursor: string
+    next page => page.next
+    limit 10
+  derive rows = feed.map(page => page.items).flat()
+  action loadMore:
+    more feed
+  action tryAgain:
+    retry feed
+  view:
+    scroll(height=400):
+      column(gap=8):
+        for a in rows key=a.id:
+          text(a.title)
+        if pending(feed) || pendingMore(feed):
+          text("Loading…", role="status")
+        elif failed(feed) || failedMore(feed):
+          button("Try again", press=tryAgain, testId="retry")
+        elif hasMore(feed):
+          button("Load more", press=loadMore, testId="more")
+        elif capped(feed):
+          text("Showing the first 10 pages")
+        else:
+          text("End of list", testId="end")
+```
+
+- `pages cursor: string` names the page token and gives its type. Only the source's arguments can read it. It is `none` for the first request, so `cursor ?? ""` sends an empty string.
+- `next page => page.next` reads the next token from a reply. `none` ends the list.
+- `limit 10` loads at most 10 pages. Every `pages` block needs a positive integer limit. Even an empty page counts.
+- For a source from `app.ts`, put `as shape Type` on its own line after `limit`.
+
+The value of `feed` is a list of pages, empty until the first one arrives. `feed.map(page => page.items).flat()` joins their rows.
+
+In an action, `more feed` asks for the next page. It does nothing while a request is in flight, after a failure, at the end of the list or at the limit. `retry feed` repeats the request that failed and keeps the pages already loaded. `refresh feed` asks for the first page again and shows the old pages until it arrives.
+
+| Function | Result |
+| --- | --- |
+| `pending(feed)`, `failed(feed)`, `failure(feed)` | The state of the request for the first page. |
+| `pendingMore(feed)`, `failedMore(feed)`, `failureMore(feed)` | The same for a later page. `failureMore` returns `Failure?`. |
+| `hasMore(feed)` | True when there is another page and the limit is not reached. |
+| `capped(feed)` | True when the limit stopped the list before its end. |
+
+If the API takes a numeric offset and returns `hasMore: bool` in place of `next: string?`, change the source parameter to `after: number`. Give `next` a second parameter for the offset that requested this page. It is `none` for the first page.
+
+```text
+resource feed = articles(cursor ?? 0)
+  pages cursor: number
+  next (page, prev) => page.hasMore ? some((prev ?? 0) + page.items.length) : none
+  limit 10
+```
+
+- Changing another input, such as a search query, clears the pages and starts again at the first page. When a `when` condition turns false, the list clears and waits for the condition to become true again.
+- If a later page returns the same token that asked for it, the request fails with the code `pagination`.
+- A paginated resource takes no `else`, `with`, `keep` or `for`.
+- A route's screen cannot declare one (`syntax-resource-pages-for`). Declare it in the root component, and pass its pages and actions to the screen as props.
+
+To load pages as the reader scrolls, call `loadMore` from `reachend` on a [virtualized list](interactions.md#long-and-grouped-lists).
 
 ### Send a mutation
 

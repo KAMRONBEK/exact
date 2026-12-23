@@ -33,12 +33,15 @@ export function parseCases(text = readFileSync(resolve(HERE, 'cases.txt'), 'utf8
 /** The cases of `untyped.txt`, which the Rust recorder's signatures rule out. */
 export const untypedCases = () => parseCases(readFileSync(resolve(HERE, 'untyped.txt'), 'utf8'));
 
+/** An expression of a case: a member of `ctx`, unless it starts from `g`, a class or a constructor. */
+const onContext = (e) => (/^(ctx\.|g\b|new |[A-Z])/.test(e) ? e : `ctx.${e}`);
+
 /** The source that runs one case against `ctx` and returns its failures. */
 function caseSource(c) {
   const body = c.lines.map((l) => {
-    if (l.query) return `{const v=ctx.${l.query.replace(/^getTransform\(\)$/, 'getTransform()')};const s=v&&typeof v==='object'&&'a' in v?[v.a,v.b,v.c,v.d,v.e,v.f].join(','):String(v);if(s!==${JSON.stringify(l.want)})fail.push(${JSON.stringify(l.query)}+' => '+s+', want '+${JSON.stringify(l.want)});}`;
+    if (l.query) return `{const v=${onContext(l.query)};const s=v&&typeof v==='object'&&'a' in v?[v.a,v.b,v.c,v.d,v.e,v.f].join(','):String(v);if(s!==${JSON.stringify(l.want)})fail.push(${JSON.stringify(l.query)}+' => '+s+', want '+${JSON.stringify(l.want)});}`;
     const call = l.call.replace(/^(\w+) = (.*)$/, (_, v, e) => (v === 'g' ? `g = ${e}` : `ctx.${v} = ${e.replace(/\bg\b/, 'g')}`));
-    const stmt = /^(g = |g\.|ctx\.)/.test(call) ? call.replace(/^g = (?!ctx|new )/, 'g = ctx.') : `ctx.${call}`;
+    const stmt = onContext(call.replace(/^g = (?!ctx|new )/, 'g = ctx.'));
     if (l.throws) return `try{${stmt};fail.push(${JSON.stringify(l.call)}+' did not throw')}catch(e){if(e.name!==${JSON.stringify(l.throws)})fail.push(${JSON.stringify(l.call)}+' threw '+e.name)}`;
     return `try{${stmt}}catch(e){fail.push(${JSON.stringify(l.call)}+' threw '+e.name)}`;
   });

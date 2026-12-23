@@ -512,10 +512,10 @@ fn split_tx(
 
     const NAV_MODULE_KEY: &str = "__tx_nav__";
     if defer_nav {
-        raw_templates.insert(
-            NAV_MODULE_KEY.to_owned(),
-            crate::tx_opt::build_nav_module(plan)?,
-        );
+        let mut router = plan.route_selection(false);
+        router.facts.tx_split = true;
+        let module = crate::tx_opt::build_nav_module(&router)?;
+        raw_templates.insert(NAV_MODULE_KEY.to_owned(), module);
     }
 
     // 4. Close every template (plus optional deferred nav module) over the common session

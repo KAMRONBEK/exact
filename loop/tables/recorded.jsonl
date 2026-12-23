@@ -1544,3 +1544,6 @@
 {"command":"cargo test -p exact-static-web --lib --bins -- output:: hello_ closure_ratchet hoisting_ratchets brotli byte_row item_resource_helper_bytes sanitize::tests::seeded_ source_to_document_and_provenance routes::tests::publication_work:: --skip list_maximum_tests --skip length_tests --skip routed_helpers_hold","seconds":2.876,"build_seconds":0.0,"evidence":"measured"}
 {"command":"cargo test -p exact-static-web --lib regressions_tests::","seconds":2.843,"build_seconds":0.0,"evidence":"measured"}
 {"command":"cargo test -p exact-static-web --lib routes::tests:: -- --skip route_projection_ --skip publication_work::","seconds":3.44,"build_seconds":0.0,"evidence":"measured"}
+{"command":"cargo.exe test --locked --release -p exact-pkg-screen-capture -p exact-windows --features exact-windows/screen-capture --lib --test screen_capture -- --include-ignored --test-threads=1","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-static-web --test paint_edits","seconds":1.654,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-apple-session --test source_contract applier_and_swift_stay_within_their_ceilings","seconds":0.157,"build_seconds":0.0,"evidence":"apportioned"}

@@ -1424,3 +1424,46 @@ fn a_text_fills_a_flow_root() {
         &[[0., 0., 320., 16.], [0., 0., 320., 16.]],
     );
 }
+
+/// A flex line gives an item held at a limit that size and shares the rest among the others,
+/// a shrinking one by the items' sizes, and factors below one take only their part (CSS
+/// Flexbox 1 §9.7).
+#[test]
+fn a_flex_line_shares_what_its_items_limits_leave() {
+    let item = |base: f32, min: f32, max: f32, grow: f32| {
+        let mut item = style(Display::Block);
+        item.size = [px(base), px(10.)];
+        item.min_size[0] = px(min);
+        item.max_size[0] = px(max);
+        item.flex_grow = grow;
+        item
+    };
+    for (width, items, used) in [
+        (
+            100.,
+            vec![
+                item(10., 0., 20., 1.),
+                item(10., 0., 32., 1.),
+                item(10., 0., 100., 1.),
+            ],
+            vec![20., 32., 48.],
+        ),
+        (
+            60.,
+            vec![item(80., 50., 90., 1.), item(40., 0., 90., 1.)],
+            vec![50., 10.],
+        ),
+        (100., vec![item(0., 0., 100., 0.25)], vec![25.]),
+    ] {
+        let mut line = style(Display::Flex);
+        line.size[0] = px(width);
+        let mut boxes = vec![[0., 0., width, 10.]];
+        let mut at = 0.;
+        for size in used {
+            boxes.push([at, 0., size, 10.]);
+            at += size;
+        }
+        let items = items.into_iter().map(|item| node(item, vec![])).collect();
+        assert_boxes(node(line, items), &boxes);
+    }
+}

@@ -109,6 +109,7 @@ impl<V> Default for Pages<V> {
 }
 
 impl<V> Pages<V> {
+    /// A table whose first page starts full size starts every page so.
     pub(crate) fn with_first_page_capacity(cap: usize) -> Self {
         Self {
             index: PageIndex::default(),
@@ -777,7 +778,7 @@ impl<V> Pages<V> {
             let cap = if index == 0 { 4 } else { PAGES_PER_CHUNK };
             self.chunks.push(Vec::with_capacity(cap));
         }
-        let cap = if self.pages == 0 {
+        let cap = if self.pages == 0 || self.first_cap as usize == PAGES_PER_CHUNK {
             usize::from(self.first_cap)
         } else if self
             .chunks

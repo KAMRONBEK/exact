@@ -358,9 +358,25 @@ impl Selected {
         self.own.is_some()
     }
 
-    /// Whether the product is the stampable `dev-device` dynamic-core host (LLP 1242 D2.2).
     pub(super) fn is_dynamic_core(&self) -> bool {
         self.own == Some(Own::DynamicCore)
+    }
+
+    /// The module SDK uses the dynamic core with its own set of readers (LLP 1242 D2).
+    pub(super) fn is_stamp_device(&self) -> bool {
+        self.is_dynamic_core() && !self.module_host
+    }
+
+    pub(super) fn vector_data(
+        &self,
+        plan: &exact_plan::Plan,
+        resident: bool,
+        canvas: bool,
+    ) -> std::result::Result<Option<Vec<u8>>, String> {
+        use exact_apple_stamp::vectors;
+        (!canvas && (resident || self.is_stamp_device() || vectors::needed(plan)))
+            .then(|| vectors::bake(plan))
+            .transpose()
     }
 
     pub(super) fn is_shared_host(&self) -> bool {
@@ -546,13 +562,7 @@ impl Selected {
         host_requires_std: bool,
     ) -> Result<PathBuf> {
         match self.own {
-            Some(Own::DynamicCore) => dynamic_archive(
-                out,
-                options,
-                (catalogue, piece),
-                self.config.images,
-                self.module_host,
-            ),
+            Some(Own::DynamicCore) => dynamic_archive(out, options, (catalogue, piece), self),
             Some(_) => {
                 let plan = self.ios_plan(
                     options.development,
@@ -822,27 +832,32 @@ fn dynamic_recipe(
     args
 }
 
+fn ios_dynamic_recipe(
+    directory: &str,
+    target: &str,
+    (catalogue, piece): (&str, &str),
+    host: &Selected,
+) -> Vec<String> {
+    let mut args = dynamic_recipe(directory, target, catalogue, piece, host.config.images, &[]);
+    let features = match (host.module_host, piece) {
+        (false, _) => "exact-apple-session/gestures",
+        (true, "session") => "app-modules,clipboard-writer",
+        (true, _) => "exact-apple-session/app-modules,clipboard-writer",
+    };
+    args.extend(strings(&["--features", features]));
+    args
+}
+
 fn dynamic_archive(
     out: &Path,
     options: Options,
     (catalogue, piece): (&str, &str),
-    images: bool,
-    module_host: bool,
+    host: &Selected,
 ) -> Result<PathBuf> {
     let (_, library) = admit(options.development, catalogue, piece)?;
     let dir = out.join(DYNAMIC_DIRECTORY);
     let target = catalogue::target(options.simulator);
-    let mut args = dynamic_recipe(archive_path(&dir)?, target, catalogue, piece, images, &[]);
-    if module_host {
-        args.extend(strings(&[
-            "--features",
-            if piece == "session" {
-                "app-modules,clipboard-writer"
-            } else {
-                "exact-apple-session/app-modules,clipboard-writer"
-            },
-        ]));
-    }
+    let mut args = ios_dynamic_recipe(archive_path(&dir)?, target, (catalogue, piece), host);
     let cargo = catalogue::device_cargo(&root(), &dir, &mut args)?;
     run_archive(cargo, &args, library)
 }

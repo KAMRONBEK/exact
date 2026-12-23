@@ -1024,22 +1024,26 @@ impl SimpleTree {
         calc: &CalcTable,
         box_deps: &SubtreeDeps,
     ) -> u8 {
-        let no_own_inline_basis =
-            matches!(s.display, Display::Block | Display::Flex | Display::Grid)
-                && s.position != Position::Sticky
-                && s.writing.mode == WritingMode::HorizontalTb
-                && !s.establishes_columns()
-                && s.size_containment().is_none()
-                && matches!(
-                    s.leaf_sizing,
-                    crate::LeafSizing::Intrinsic | crate::LeafSizing::BlockText
-                )
-                && box_deps.percentage[0] == 0
-                && box_deps.calc[0] == 0
-                && (text_style.properties.is_none() || {
-                    let td = text_style.dependencies(calc);
-                    td.percentage[0] == 0 && td.calc[0] == 0
-                });
+        let own_inline_bases = box_deps.percentage[0] + box_deps.calc[0];
+        let summarized = matches!(s.display, Display::Block | Display::Flex | Display::Grid)
+            && s.position != Position::Sticky
+            && s.writing.mode == WritingMode::HorizontalTb
+            && !s.establishes_columns()
+            && s.size_containment().is_none()
+            && matches!(
+                s.leaf_sizing,
+                crate::LeafSizing::Intrinsic | crate::LeafSizing::BlockText
+            )
+            && own_inline_bases <= 1
+            && (text_style.properties.is_none() || {
+                let td = text_style.dependencies(calc);
+                td.percentage[0] == 0 && td.calc[0] == 0
+            });
+        let no_own_inline_basis = summarized && own_inline_bases == 0;
+        let only_width_reads_basis = summarized
+            && own_inline_bases == 1
+            && s.size[0].reads_basis(calc)
+            && s.aspect_ratio.is_none();
         let fixed_px_inline = no_own_inline_basis
             && s.size[0].is_nonneg_finite_px()
             && !matches!(s.min_size[0], LengthValue::Keyword(_))
@@ -1056,6 +1060,7 @@ impl SimpleTree {
         (u8::from(no_own_inline_basis) * SubtreeHints::NODE_NO_OWN_INLINE_BASIS)
             | (u8::from(fixed_px_inline) * SubtreeHints::NODE_FIXED_PX_INLINE)
             | (u8::from(no_own_block_basis) * SubtreeHints::NODE_NO_OWN_BLOCK_BASIS)
+            | (u8::from(only_width_reads_basis) * SubtreeHints::NODE_ONLY_WIDTH_READS_BASIS)
     }
 
     /// Read before a style edit, while the subtree totals still describe the old box.

@@ -1193,13 +1193,15 @@ impl GridFrame {
 
     pub(super) fn column_uses_content(&self, item: Item) -> bool {
         let span = self.range(item, 0);
-        match self.axes[0].as_ref().unwrap().contribution_need(&span) {
-            sizing::ContributionNeed::Full => true,
-            sizing::ContributionNeed::MinOnly => {
-                let first = self.inline_contributions[self.index].1.initial;
-                first.specified_size || first.cap_automatic_minimum
-            }
+        let columns = self.axes[0].as_ref().unwrap();
+        let shares_flex = columns.shares_flexible(&span);
+        match columns.contribution_need(&span) {
             sizing::ContributionNeed::None => false,
+            sizing::ContributionNeed::Full if !shares_flex => true,
+            _ => {
+                let first = self.inline_contributions[self.index].1.initial;
+                first.specified_size || first.cap_automatic_minimum && !shares_flex
+            }
         }
     }
 
@@ -1306,8 +1308,14 @@ pub(super) fn block_reads_percentage(style: &BoxStyle, calc: &CalcTable) -> bool
 /// Whether a descendant can make the item's width depend on its height, as one with a ratio
 /// or a column that wraps does.
 pub(super) fn holds_row_dependent(ctx: &StepContext<'_>, item: Item) -> bool {
-    !ctx.tree.children(item.node).is_empty()
-        && ctx.tree.hints(item.node).intrinsic_depends_on_block != 0
+    let reads = |node| ctx.tree.hints(node).intrinsic_depends_on_block != 0;
+    let children = ctx.tree.children(item.node);
+    reads(item.node)
+        && if ctx.tree.style(item.node).aspect_ratio.is_some() {
+            children.iter().any(|&child| reads(child))
+        } else {
+            !children.is_empty()
+        }
 }
 
 /// Whether an item's height, and with it a width its ratio gives, depends on its rows.

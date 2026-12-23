@@ -289,6 +289,23 @@ fn replace_host(req: &StampRequest<'_>, m: &mut HostPackManifest, bytes: &[u8]) 
 }
 
 #[test]
+fn seeded_device_vector_reader_gets_a_record_count_even_for_hello() {
+    with_template(SdkTarget::Device, |req, mut manifest| {
+        manifest.hosts[0].svg_vectors = true;
+        fs::write(
+            req.host_pack_dir.join(HOST_MANIFEST_REL_PATH),
+            serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+        let hello = stamp(req, |_| {}).unwrap();
+        assert_eq!(
+            fs::read(hello.bundle_path.join("vectors.bin")).unwrap(),
+            0u32.to_le_bytes()
+        );
+    });
+}
+
+#[test]
 fn seeded_device_template_cannot_carry_a_signature_without_a_resource_seal() {
     with_template(SdkTarget::Device, |req, mut m| {
         replace_host(req, &mut m, &executable(req.sdk, &["__text"], true));

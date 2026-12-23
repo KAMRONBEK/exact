@@ -19,6 +19,7 @@ pub use crate::startup::SuitePlan;
 pub use crate::test_faults::offline_account;
 pub use crate::test_faults::{Failure, Hit};
 
+mod drag;
 mod request;
 mod unarranged;
 
@@ -257,6 +258,14 @@ pub(crate) fn host_requirement_at(test: &TestDecl) -> Option<(contract_syntax::S
                 form, modifiers, ..
             } => tap_requirement(form, modifiers)?,
             Step::Key { .. } if !is_enter(step) => "keyboard input beyond a single Enter",
+            Step::Drag {
+                to: None,
+                into: None,
+                mouse: false,
+                path,
+                during,
+                ..
+            } if path.is_empty() && during.is_empty() => return None,
             Step::Drag { .. } => "a drag",
             _ => return None,
         };
@@ -771,6 +780,59 @@ fn run_lines(
                     _ => return Err(format!("could not read focus for {target:?}")),
                 }
             }
+            Step::Drag { target, span, .. } | Step::Scroll { target, span } => {
+                let kind = step.kind().to_ascii_lowercase();
+                let Some(node) = find(client, target)? else {
+                    let hint = did_you_mean(target, &known_ids);
+                    assertions.push(format!(
+                        "the Contract test found no {kind} target {target:?}{hint}"
+                    ));
+                    break;
+                };
+                if has_request_assertions {
+                    take_requests(client)?;
+                }
+                let op = match step {
+                    Step::Scroll { .. } => Op::Input(Event::Reveal { node }),
+                    _ => Op::TestPointerMount(node),
+                };
+                let refusal = match call(client, op)? {
+                    Answer::Verdict(Verdict::Accepted) => {
+                        settle(client)?;
+                        continue;
+                    }
+                    Answer::TestPointerMount(Some(mount)) => drag::run(client, step, node, mount)?,
+                    Answer::TestPointerMount(None) => {
+                        let reason =
+                            format!("drag on {target:?} needs a host or explicit pointer handlers");
+                        result.unknown = Some((*span, format!("line {}: {reason}", span.line)));
+                        break;
+                    }
+                    Answer::Verdict(Verdict::Dropped) => {
+                        Some(format!("{kind} target {target:?} is unavailable"))
+                    }
+                    _ => return Err(format!("the Contract test's {kind} was refused")),
+                };
+                if let Some(why) = refusal {
+                    assertions.push(why);
+                    break;
+                }
+            }
+            Step::DismissBrowser { .. } => {
+                if has_request_assertions {
+                    take_requests(client)?;
+                }
+                match call(client, Op::TestDismissBrowser)? {
+                    Answer::Verdict(Verdict::Accepted) => settle(client)?,
+                    Answer::Verdict(Verdict::Dropped) => {
+                        assertions.push("no open browser to dismiss".into())
+                    }
+                    Answer::Verdict(Verdict::AppRefused) => {
+                        assertions.push("dismissal needs exactly one open browser".into())
+                    }
+                    _ => return Err("the session refused the browser dismissal".into()),
+                }
+            }
             Step::ExpectDrag {
                 target,
                 kind,
@@ -822,18 +884,13 @@ fn run_lines(
                     assertions.push(format!("expected {expected} {target:?}"));
                 }
             }
-            Step::ExpectState {
-                name,
-                comparison,
-                value,
-                ..
-            } => {
-                let request = crate::test_value::request(name, *comparison, value)?;
+            Step::ExpectState { .. } | Step::ExpectSent { .. } => {
+                let (label, request) = crate::test_value::request(step)?;
                 let Answer::TestMatches(result) = call(client, request)? else {
                     return Err("the session did not return a state assertion".into());
                 };
                 if let Err(why) = result {
-                    assertions.push(format!("state {name}: {why}"));
+                    assertions.push(format!("{label}: {why}"));
                 }
             }
             Step::ExpectLayout {
@@ -895,6 +952,7 @@ fn run_lines(
                 }
             }
             Step::ExpectText { target, value, .. } => {
+                let kind = step.kind().to_ascii_lowercase();
                 let Some(node) = find(client, target)? else {
                     let hint = did_you_mean(target, &known_ids);
                     assertions.push(format!(

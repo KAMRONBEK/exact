@@ -357,6 +357,20 @@ impl AxisSizing {
         start.intrinsic != end.intrinsic || start.flexible != end.flexible
     }
 
+    /// Whether an item has no automatic minimum because it spans several tracks of an axis
+    /// of known size, one of them flexible (CSS Grid 2 §6.6), and none of the flexible ones,
+    /// which alone it adds to, asks for its content.
+    pub fn shares_flexible(&self, span: &Range<usize>) -> bool {
+        let tracks = self.tracks[span.clone()].iter();
+        let mut flexible = tracks
+            .filter(|t| matches!(t.max, Breadth::Flex(_)))
+            .peekable();
+        self.fit.basis.is_some()
+            && span.len() > 1
+            && flexible.peek().is_some()
+            && flexible.all(|t| !matches!(t.min, Breadth::MinContent | Breadth::MaxContent))
+    }
+
     pub fn prepared_for(&self, basis: Option<LayoutUnit>) -> bool {
         self.fit.basis == basis
             && matches!(self.phase, Phase::Collect | Phase::Fit)
@@ -493,7 +507,8 @@ impl AxisSizing {
     }
 
     pub fn reviewed_basis(&self) -> Option<LayoutUnit> {
-        (self.depends_on_resolved_size() || self.fit.basis.is_none() && self.used_by_columns)
+        let from_content = self.fit.basis.is_none() || self.fit.ratio_minimum;
+        (self.depends_on_resolved_size() || from_content && self.used_by_columns)
             .then_some(self.fit.inner)
     }
 

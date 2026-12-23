@@ -995,7 +995,7 @@ class ExactCanvasView(
         }
         if (node.kind == KIND_TEXT && wPx > 0f) {
             canvas.drawLabel(node, density, wPx, hPx, drawGlyphs = {
-                scene.tier2.draw(canvas, node, density, isDarkMode)
+                scene.tier2.draw(canvas, scene, node, density, isDarkMode)
             }) { textWidth ->
                 when {
                     INLINE_PARAGRAPHS && node.children.isNotEmpty() -> primitives.drawParagraph(canvas, scene, node, textWidth, ink())

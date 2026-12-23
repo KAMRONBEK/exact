@@ -420,6 +420,33 @@ fn position_blocks_require_a_keyed_translation_and_a_release_uikit_reader() {
 }
 
 #[test]
+fn ios_dynamic_archives_select_gestures_only_for_device_stamps() {
+    for (action, expected) in [
+        (
+            BuildAction::ModuleHost(Path::new("kit")),
+            "exact-apple-session/app-modules,clipboard-writer",
+        ),
+        (
+            BuildAction::LinkOwn(Own::DynamicCore),
+            "exact-apple-session/gestures",
+        ),
+    ] {
+        let args = ios_dynamic_recipe(
+            "out",
+            "aarch64-apple-ios",
+            ("rust-vectors-admission-images", "inputs"),
+            &Selected::of(&action),
+        );
+        let features: Vec<_> = args
+            .windows(2)
+            .filter(|pair| pair[0] == "--features")
+            .map(|pair| pair[1].as_str())
+            .collect();
+        assert_eq!(features, [expected]);
+    }
+}
+
+#[test]
 fn core_image_shims_wire_real_image_sizes_entry_for_plain_and_captured_sessions() {
     let plan = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
     for own in [Own::Core, Own::Tier2, Own::DynamicCore] {

@@ -200,32 +200,62 @@ r.addEventListener('load',retryScroll,true);
 "#;
 
 pub(crate) fn scroll_kinds(plan: &Plan) -> Vec<usize> {
-    use crate::{mode::style, projection::props, routes::split::literal_value};
-    use exact_kernel_style::{NodeType, Overflow, PropId, StyleId};
     plan.nodes
         .iter()
         .enumerate()
-        .filter(|(site, node)| {
-            if NodeType::from_wire(node.node_type).is_some_and(NodeType::scrolls_by_default) {
-                return true;
-            }
-            let axis = |id| match style(plan, node, id) {
-                None => Some(Overflow::Visible),
-                Some(b) => literal_value(plan, b.expr).and_then(Overflow::from_name),
-            };
-            let (Some(x), Some(y)) = (axis(StyleId::OverflowX), axis(StyleId::OverflowY)) else {
-                return true;
-            };
-            let scrolls = |value, offset| match value {
-                Overflow::Clip | Overflow::Visible => false,
-                Overflow::Hidden => props::has_prop(plan, *site, offset),
-                _ => true,
-            };
-            scrolls(x.computed(y), PropId::ScrollLeft) || scrolls(y.computed(x), PropId::ScrollTop)
-        })
-        .map(|(i, _)| i)
+        .filter_map(|(i, node)| is_scroller(plan, i, &node).then_some(i))
         .collect()
 }
+
+pub(crate) fn is_scroller(plan: &Plan, site: usize, node: &exact_plan::NodesRow) -> bool {
+    use crate::{mode::style, projection::props, routes::split::literal_value};
+    use exact_kernel_style::{NodeType, Overflow, PropId, StyleId};
+    if NodeType::from_wire(node.node_type).is_some_and(NodeType::scrolls_by_default) {
+        return true;
+    }
+    let axis = |id| match style(plan, node, id) {
+        None => Some(Overflow::Visible),
+        Some(b) => literal_value(plan, b.expr).and_then(Overflow::from_name),
+    };
+    let (Some(x), Some(y)) = (axis(StyleId::OverflowX), axis(StyleId::OverflowY)) else {
+        return true;
+    };
+    let scrolls = |value, offset| match value {
+        Overflow::Clip | Overflow::Visible => false,
+        Overflow::Hidden => props::has_prop(plan, site, offset),
+        _ => true,
+    };
+    scrolls(x.computed(y), PropId::ScrollLeft) || scrolls(y.computed(x), PropId::ScrollTop)
+}
+
+/// The first link remembers the entry it leaves. The router that comes with it reads the places
+/// of the scroll boxes, and records them there. A link that replaces that entry, at once or after
+/// a return to it, puts a page there that has places of its own.
+pub(crate) fn leave(plan: &Plan, event: &str) -> String {
+    let note = format!("const from=navigation.transition?.from,left=r._left??from;r._left=({event}.navigationType==='push'||left?.key!==from?.key)&&left;");
+    pick(!scroll_kinds(plan).is_empty(), note)
+}
+
+/// Who places the page that a first link opens. The browser goes to the part that the link names
+/// when the session has no scroll box to place.
+pub(crate) fn link_scroll(plan: &Plan, url: &str) -> String {
+    let part = format!("{url}.hash?undefined:");
+    pick(scroll_kinds(plan).is_empty(), part) + "'manual'"
+}
+
+/// Adoption writes keys for roots, direct children of nodes with handlers and repeated boxes.
+/// Keep the rest of each scroll path in case a static block skips its descendants.
+pub(crate) fn path_sites(plan: &Plan) -> std::collections::BTreeSet<u32> {
+    use crate::mode::{ancestry, parent};
+    let quiet = |id: NodesId| plan.node(id).handlers.is_empty();
+    let unkeyed = |id: &NodesId| parent(plan, &plan.node(*id)).is_some_and(quiet);
+    let boxes = scroll_kinds(plan).into_iter().map(|i| NodesId(i as u32));
+    let single = boxes.filter(|id| !plan.repeated(plan.node(*id).arm));
+    let paths = single.flat_map(|id| ancestry(plan, Some(id)).take_while(unkeyed));
+    paths.map(|id| id.0).collect()
+}
+
+pub(crate) const SCROLL_NODE: &str = "[routePath(n),n.scrollLeft,n.scrollTop,/*frame-record{*/routeOwner(n)/*}else{*/null/*}frame-record*/]";
 
 pub(crate) fn capture_nodes(
     plan: &Plan,
@@ -288,6 +318,12 @@ pub(crate) fn scroll_selector(plan: &Plan, kinds: &[usize], literal: bool) -> St
             selectors.push(format!("[data-k^=n{id}]"));
         } else {
             selectors.push(format!(r#"[data-k=n{id}],[data-k^="n{id}["]"#));
+            // A slot's content belongs to the component that wrote it.
+            let arms = plan.lexical_arms(plan.nodes.get(id).unwrap().arm);
+            let shared = |arm| plan.component_defs.iter().any(|def| def.arm == arm);
+            if arms.iter().any(|(arm, _)| shared(*arm)) {
+                selectors.push(format!(r#"[data-k^="n{id}:"]"#));
+            }
         }
         if crate::projection::props::has_prop(plan, id, exact_kernel_style::PropId::Markup) {
             selectors.push(format!("[data-k^=m{id}-]"));
@@ -327,13 +363,12 @@ pub(crate) fn scroll_session(
     // A second pass corrects the placement made in the traversal task.
     // Resetting the saved owner first would publish a second scroll event.
     let direct = single && task && !keep_rows && !document_window;
-    const NODE: &str = "[routePath(n),n.scrollLeft,n.scrollTop,/*frame-record{*/routeOwner(n)/*}else{*/null/*}frame-record*/]";
     let node = if keep_rows {
         format!(
-            "{{const s=windowLists.get(n),a=s?.leading;if(a!==void 0)s.heights.leading=a&&[key,...a];return {NODE};}}"
+            "{{const s=windowLists.get(n),a=s?.leading;if(a!==void 0)s.heights.leading=a&&[key,...a];return {SCROLL_NODE};}}"
         )
     } else {
-        NODE.into()
+        SCROLL_NODE.into()
     };
     let nodes = capture_nodes(plan, kinds, "routeScrollers()", &node, direct);
     let scroll = format!(

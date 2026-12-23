@@ -248,12 +248,21 @@ impl ConstraintSpace {
         self.normalize_for(deps, SubtreeHints::UNPROVEN)
     }
 
+    /// Whether the box sets the width that percentages inside it refer to, and reads no
+    /// percentage of its container's to do so.
+    #[inline(always)]
+    fn own_box_reads_no_inline_basis(&self, hints: SubtreeHints) -> bool {
+        if self.fixed[0].is_some() {
+            hints.node_no_inline_basis_at_given_width()
+        } else {
+            hints.node_fixed_px_inline() && !self.ignore_own_size[0]
+        }
+    }
+
     #[inline]
     pub fn normalize_in_place(&mut self, deps: &SubtreeDeps, hints: SubtreeHints) {
         if !deps.reads_basis(0, self.orthogonal_flow)
-            || (hints.node_no_own_inline_basis()
-                && (self.fixed[0].is_some()
-                    || (hints.node_fixed_px_inline() && !self.ignore_own_size[0]))
+            || (self.own_box_reads_no_inline_basis(hints)
                 && self.fragmentainer.is_none()
                 && self.writing.mode == WritingMode::HorizontalTb)
         {
@@ -431,10 +440,7 @@ impl ConstraintSpace {
         }
         let horiz = self.writing.mode == WritingMode::HorizontalTb;
         let p0 = if !deps.reads_basis(0, false)
-            || (hints.node_no_own_inline_basis()
-                && (self.fixed[0].is_some()
-                    || (hints.node_fixed_px_inline() && !self.ignore_own_size[0]))
-                && horiz)
+            || (self.own_box_reads_no_inline_basis(hints) && horiz)
         {
             None
         } else {
@@ -640,7 +646,7 @@ impl Default for SpaceInterner {
         Self {
             next: 0,
             by_value: HashTable::new(),
-            values: Pages::with_first_page_capacity(64),
+            values: Pages::with_first_page_capacity(256),
             recent: [(0, EMPTY_SPACE_SLOT); RECENT_SPACES],
             last_id: EMPTY_SPACE_SLOT,
             last_compact: RARE_COMPACT,

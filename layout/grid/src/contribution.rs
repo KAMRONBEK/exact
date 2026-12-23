@@ -154,8 +154,7 @@ impl GridFrame {
         // A replaced item's ratio can come from its host. Measure the
         // leaf again once the rows supply the missing block constraint.
         let waits_for_rows = !self.stacks_items()
-            && (child.leaf_sizing.is_replaced()
-                || !row_dependent && holds_row_dependent(ctx, item));
+            && (child.leaf_sizing.is_replaced() || holds_row_dependent(ctx, item));
         let (block_basis, definite_block) = if !waits_for_rows {
             (
                 self.known_area_height(item).filter(|_| !row_dependent),
@@ -291,6 +290,12 @@ impl GridFrame {
         } else {
             None
         };
+        let reviews = matches!(self.phase, Phase::ReviewInline);
+        if reviews && column_ratio.is_some() {
+            self.review_ratio_column(ctx, item, content)?;
+            self.index += 1;
+            return Ok(None);
+        }
         let preferred = resolve_length(style.size[child_axis], None, calc)?;
         let edges = axis_edges[child_axis];
         let outer_size = |v: LayoutUnit| style.specified_border_size(v, child_axis, edges);
@@ -409,7 +414,7 @@ impl GridFrame {
         };
         let replaced = style.leaf_sizing.is_replaced();
         let reads_row = replaced && block_reads_row(ctx.tree.style(ctx.node), style, calc);
-        if matches!(self.phase, Phase::ReviewInline) {
+        if reviews {
             let input = self.inline_contributions[self.index].1.input;
             if let (ColumnInput::Orthogonal(initial, prior), Some(inline)) =
                 (input, orthogonal_inline)
@@ -417,7 +422,9 @@ impl GridFrame {
                 self.inline_contributions[self.index].1.input =
                     self.review_row_fit(item, initial, prior, inline);
             }
-            self.revise_column(item, contribution, orthogonal || reads_row, true);
+            let stretches = orthogonal || replaced;
+            let reads = orthogonal || !replaced || reads_row;
+            self.revise_column(item, contribution, reads, stretches);
             self.index += 1;
             return Ok(None);
         }
@@ -437,10 +444,7 @@ impl GridFrame {
             } else if reads_row || replaced && style.uses_stretch(1) {
                 self.column_review.get_or_insert(ColumnReview::ReplacedOnly);
                 ColumnInput::Remeasure
-            } else if column_ratio.is_none()
-                && !self.stacks_items()
-                && holds_row_dependent(ctx, item)
-            {
+            } else if !self.stacks_items() && holds_row_dependent(ctx, item) {
                 self.column_review = Some(ColumnReview::RowArea);
                 ColumnInput::Remeasure
             } else {
@@ -485,6 +489,7 @@ impl GridFrame {
         reads_row: bool,
         stretches: bool,
     ) {
+        let mut repeats = true;
         if reads_row {
             let span = self.range(item, 1);
             let uses_content = self.column_uses_content(item);
@@ -493,16 +498,16 @@ impl GridFrame {
                 // The column used the row even if its contribution stayed the same.
                 rows.used_by_columns |= stretches;
             } else if rows.intrinsic_or_flexible(&span) {
-                // An explicit minimum keeps its first measurement when
-                // it helped size the row it would now depend on.
-                return;
+                // An explicit minimum that helped size the row it now depends on
+                // changes only if another item repeats the columns.
+                repeats = false;
             }
         }
         let stored = &mut self.inline_contributions[self.index].1;
         if contribution != stored.initial {
             stored.revised = Some((self.intrinsic_min.is_some(), contribution));
-            self.repeat_columns = true;
-            self.axes[1].as_mut().unwrap().used_by_columns = true;
+            self.repeat_columns |= repeats;
+            self.axes[1].as_mut().unwrap().used_by_columns |= repeats;
         }
     }
 }

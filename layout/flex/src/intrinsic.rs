@@ -620,11 +620,20 @@ pub(crate) fn breaks_at_content_height(
 }
 
 /// Whether an item can be taller while its content width is found, which counts a percentage
-/// as nothing, than in its layout, where a percentage minimum widens it.
+/// as nothing, than in its layout, where a percentage minimum widens it or a box inside. A
+/// minimum inside counts only under an item whose own width is a percentage, as in Chromium.
 pub(crate) fn has_percentage_minimum(tree: &dyn LayoutTree, items: &[NodeKey]) -> bool {
+    fn inside(tree: &dyn LayoutTree, node: NodeKey) -> bool {
+        may_read_basis(tree, node, 0)
+            && tree.children(node).iter().any(|&ch| {
+                tree.style(ch).min_size[0].reads_basis(tree.calc_table()) || inside(tree, ch)
+            })
+    }
     let calc = tree.calc_table();
-    let mut minimums = items.iter().map(|&item| tree.style(item).min_size[0]);
-    minimums.any(|min| min.reads_basis(calc))
+    items.iter().any(|&item| {
+        let s = tree.style(item);
+        s.min_size[0].reads_basis(calc) || s.size[0].reads_basis(calc) && inside(tree, item)
+    })
 }
 
 /// Whether a box in the flow of `node` can be taller once `node` has a definite height: one

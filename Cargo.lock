@@ -3554,6 +3554,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-pkg-screen-capture"
+version = "0.1.0"
+dependencies = [
+ "exact-grants",
+ "windows",
+]
+
+[[package]]
 name = "exact-pkg-sign-in"
 version = "0.1.0"
 dependencies = [
@@ -4419,6 +4427,7 @@ dependencies = [
  "exact-js-ts-build",
  "exact-linux",
  "exact-linux-api",
+ "exact-pkg-screen-capture",
  "exact-plan",
  "exact-scene",
  "exact-windows-editor",

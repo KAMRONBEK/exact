@@ -10,6 +10,7 @@ macro_rules! companion {
         pub mod $module {
             use super::*;
             type SelectedSession = ImageSession;
+            exact_apple_session::controller_entry!($prefix, SelectedSession, all());
             exact_apple_session::viewport_entries!(@samples $prefix, SelectedSession, all());
 
             exact_apple_session::input_constructors!(@archive $prefix, create_image, registry = all();

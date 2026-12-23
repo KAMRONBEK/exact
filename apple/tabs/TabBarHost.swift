@@ -52,6 +52,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
   private var tabController: UITabBarController?
   private var appliedMinimize: UInt32 = 0
   private weak var mountParent: UIView?
+  private var underKeyboard: CGFloat = 0
   private var barNode: UInt32 = 0
   private var outletNode: UInt32 = 0
   private var currentItems: [ItemSpec] = []
@@ -277,9 +278,30 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     if detail { more.viewIfLoaded?.layoutIfNeeded() }
   }
 
+  // A docked keyboard covers the bar, as in UIKit. Only the pages give up that height.
+  private func keyboardCover(_ session: SessionView) -> CGFloat {
+    guard let root = session.superview, let top = openKeyboardMinY(in: root),
+      abs(session.frame.maxY - top) < 1
+    else { return 0 }
+    var area = root.safeAreaLayoutGuide.layoutFrame
+    #if VIEWPORT
+      if session.viewportCover || usesOwnerViewport(session) { area = root.bounds }
+    #endif
+    return max(0, area.maxY - top)
+  }
+
+  private func fitPage(_ page: UIView, in container: UIView) {
+    var frame = container.bounds
+    frame.size.height = max(0, frame.height - underKeyboard)
+    if page.frame != frame { page.frame = frame }
+  }
+
   func layout(on session: SessionView) {
     guard let tbc = tabController else { return }
-    let targetBounds = mountParent?.bounds ?? tbc.view.superview?.bounds ?? session.bounds
+    var targetBounds = mountParent?.bounds ?? tbc.view.superview?.bounds ?? session.bounds
+    // Tabs inside another view keep the size that the scene gives that view.
+    underKeyboard = tbc.view.superview === session ? keyboardCover(session) : 0
+    targetBounds.size.height += underKeyboard
     if tbc.view.frame != targetBounds {
       tbc.view.frame = targetBounds
     }
@@ -292,15 +314,22 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       tbc.view.setNeedsLayout()
     }
     #if NAVIGATION
+      let container = activeContainerController(in: tbc)
       if session.splitColumnCount(outletNode) > 1 {
         session.layoutSplitColumns(outletNode)
-      } else if let nav = adoptedNav, let container = activeContainerController(in: tbc) {
+      } else if let nav = adoptedNav, let container {
         // UIKit removes the outgoing page before a Back swipe has committed.
         if nav.transitionCoordinator?.initiallyInteractive != true {
           syncMore(container, detail: nav.viewControllers.count > 1)
         }
-        if nav.view.frame != container.view.bounds {
-          nav.view.frame = container.view.bounds
+        fitPage(nav.view, in: container.view)
+      }
+      // UIKit can select another tab before the next revision. A split sizes its own columns, also
+      // while UIKit still shows the tab before it.
+      let split = session.splitColumnCount(outletNode) > 1 ? adoptedNav?.parent : nil
+      for slot in slotControllers where slot !== container && slot !== split {
+        for case let other as UINavigationController in slot.children {
+          fitPage(other.view, in: slot.view)
         }
       }
     #endif
@@ -362,7 +391,8 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     let target =
       (multiColumn ? tbc.view : (activeView?.window != nil ? activeView : nil)) ?? tbc.view!
     let safe = target.safeAreaLayoutGuide.layoutFrame
-    let whole = target.bounds
+    var whole = target.bounds
+    if target === tbc.view { whole.size.height -= underKeyboard }
     guard whole.width > 0, whole.height > 0 else { return nil }
     var topInset = max(0, safe.minY - whole.minY)
     #if NAVIGATION && NAV_CHROME
@@ -431,6 +461,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       tabController = nil
     }
     mountParent = nil
+    underKeyboard = 0
     slotControllers.removeAll()
     selectedTabIndex = 0
     currentItems.removeAll()
@@ -944,7 +975,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       } else {
         nav = session.makePrimaryNavigationController(outlet: outlet)
         slot.addChild(nav)
-        nav.view.frame = slot.view.bounds
+        fitPage(nav.view, in: slot.view)
         nav.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         slot.view.addSubview(nav.view)
         nav.didMove(toParent: slot)
@@ -1004,7 +1035,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
           adoptedSecondaryNavs.append(sec)
         }
       } else {
-        nav.view.frame = container.view.bounds
+        fitPage(nav.view, in: container.view)
       }
       adoptedNav = nav
       return enteredFromOutside
@@ -1300,6 +1331,7 @@ extension SessionView {
   _: T, _: UIView, _: Bool
 ) -> Bool { false }
 @inline(__always) private func hatchesSelected<T: UIView>(_: T) -> Bool { false }
+private func usesOwnerViewport(_: some UIView) -> Bool { false }
 @inline(__always) private func withHatchFrame<T: UIView>(
   _: T, _: UInt32, _: UIView, _: CGRect, _ body: () -> Void
 ) { body() }

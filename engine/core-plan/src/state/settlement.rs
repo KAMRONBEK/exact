@@ -197,6 +197,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             _ => None,
         };
+        #[cfg(not(exact_core_product))]
+        let mut staged_sends = Vec::new();
         let operation = |turn: &mut Turn<'_>| {
             let ActionIntents {
                 mut writes,
@@ -225,6 +227,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
                 _ => (None, None, None),
             };
+            // Transport consumes the typed arguments here. Publish them only after commit.
+            #[cfg(not(exact_core_product))]
+            if state.sent.is_some() {
+                staged_sends.extend(sends.iter().map(|s| (s.source.0, s.args.clone())));
+            }
             let mutation_changes = if DATA {
                 state
                     .data
@@ -919,6 +926,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         work_tests::count_install(commit);
         #[cfg(not(test))]
         commit();
+        #[cfg(not(exact_core_product))]
+        if let Some(sent) = &mut state.sent {
+            for (source, args) in staged_sends {
+                let (count, last) = sent.entry(source).or_default();
+                *count += 1;
+                *last = args;
+            }
+        }
         #[cfg(not(exact_core_no_std))]
         if let Some(store) = &state.settings {
             for &id in &written {

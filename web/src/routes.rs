@@ -351,7 +351,7 @@ fn navigation_helpers(
         js.push_str("}});\n");
     } else if plan.facts.tx_split {
         js.push_str(crate::tx_opt::TX_NAV_HANDLER);
-        js.push_str("}}});\n");
+        js.push_str("}}catch(error){if(!event.signal.aborted)location.reload();}}});\n");
     } else {
         js.push_str("handler(){traversing='link';try{routeInput(destination,owner);}finally{traversing=false;");
         js.push_str("}}});\n");

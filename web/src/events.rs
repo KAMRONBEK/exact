@@ -213,7 +213,7 @@ pub(crate) fn replace_once(
     Ok([&source[..hook.start], replacement, &source[hook.end..]].concat())
 }
 
-fn unique_hook(source: &str, anchor: &str) -> Result<std::ops::Range<usize>, String> {
+pub(crate) fn unique_hook(source: &str, anchor: &str) -> Result<std::ops::Range<usize>, String> {
     let mut matches = source.match_indices(anchor);
     let (Some((at, _)), None) = (matches.next(), matches.next()) else {
         return Err(format!(

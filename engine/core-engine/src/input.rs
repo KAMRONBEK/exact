@@ -462,8 +462,14 @@ where
             Event::KeyboardHeight { points } => self.posted_keyboard(*points, writes),
             #[cfg(exact_engine_development)]
             Event::Pick { node, wire } => self.authored_pick(*node, wire.as_deref(), writes),
+            #[cfg(exact_engine_development)]
+            Event::Reveal { node } => self.authored_reveal(*node, writes),
+            #[cfg(exact_engine_development)]
+            Event::Touch(touch) => self.authored_touch(*touch, writes),
             #[cfg(all(not(exact_core_no_std), not(exact_engine_development)))]
             Event::Pick { .. } => Verdict::AppRefused,
+            #[cfg(not(any(exact_core_product, exact_core_no_std, exact_engine_development)))]
+            Event::Reveal { .. } | Event::Touch(_) => Verdict::AppRefused,
             Event::Clock { by_ms } => {
                 if by_ms.is_none() && self.timing.clock.is_some() {
                     return Verdict::AppRefused;
@@ -1439,3 +1445,22 @@ mod back_guard;
 
 #[cfg(exact_selection_events)]
 mod selection;
+
+#[cfg(any(exact_engine_development, all(exact_native, exact_host_appkit)))]
+pub(super) fn pointer_record(
+    pointer: &str,
+    [x, y]: [f64; 2],
+    [client_x, client_y]: [f64; 2],
+    button: f64,
+    buttons: f64,
+    pressure: f64,
+    flags: u8,
+) -> Value {
+    // PointerEvent fields follow the Contract declaration order.
+    let mut fields = Vec::with_capacity(13);
+    fields.extend([x, y, button, buttons, pressure].map(Value::Number));
+    fields.push(Value::str(pointer));
+    fields.extend([1., client_x, client_y].map(Value::Number));
+    fields.extend([1, 2, 4, 8].map(|mask| Value::Bool(flags & mask != 0)));
+    Value::record(fields)
+}

@@ -151,6 +151,9 @@ final class DialogHost {
   func activate(_ node: UInt32) -> Bool { false }
 }
 
+/// No keyboard opens in this harness.
+func openKeyboardMinY(in host: UIView) -> CGFloat? { nil }
+
 final class SessionView: UIView {
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot? = Snapshot()
