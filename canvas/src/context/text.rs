@@ -419,7 +419,7 @@ impl Context2d {
         self.g().state.text.letter_spacing.text.as_ref().to_owned()
     }
 
-    /// `wordSpacing = v`: a CSS length; anything else ignored.
+    /// `wordSpacing` accepts a CSS length without surrounding whitespace.
     pub fn set_word_spacing(&self, v: &str) {
         self.set_spacing(false, v);
     }

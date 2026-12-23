@@ -1054,7 +1054,11 @@ function cornerRadius(r) {
 }
 /** `roundRect`'s radii, or null when one, or the rectangle (`drawn` false), is not finite. */
 function radiiList(radii, drawn) {
-  const list = isObject(radii) && radii[Symbol.iterator] != null ? sequence(radii, cornerRadius) : [cornerRadius(radii)];
+  // Chrome checks the iterator method to distinguish a sequence from a
+  // point, then reads it again to consume the sequence.
+  const method = isObject(radii) ? radii[Symbol.iterator] : undefined;
+  if (method != null && typeof method !== "function") throw new TypeError("The iterator method must be callable.");
+  const list = method == null ? [cornerRadius(radii)] : sequence(radii, cornerRadius);
   if (list.length < 1 || list.length > 4) throwDom("RangeError", `${list.length} radii provided. Between one and four radii are necessary.`);
   if (!drawn) return null;
   for (const p of list) {

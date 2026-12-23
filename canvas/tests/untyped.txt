@@ -115,6 +115,15 @@ setTransform({a: null})
 setTransform(null)
 ? getTransform() => 1,0,0,1,0,0
 
+## setTransform reads only the matrix when given two to five arguments
+setTransform({a: 2}, 1n)
+? getTransform() => 2,0,0,1,0,0
+setTransform(undefined, 1)
+? getTransform() => 1,0,0,1,0,0
+translate(7, 8)
+setTransform(null, 0, 0, 1, 0)
+? getTransform() => 1,0,0,1,0,0
+
 ## matrix entries convert in dictionary order before alias checks
 setTransform({get b() { this.m11 = 2; return 0 }})
 ? getTransform() => 2,0,0,1,0,0
@@ -158,6 +167,14 @@ g = new Path2D()
 g.roundRect(NaN, 0, 10, 10, [1, 2, 3, 4, 5]) ! RangeError
 g.roundRect(NaN, 0, 10, 10, []) ! RangeError
 g.roundRect(NaN, 0, 10, 10, [-1])
+
+## roundRect checks for an iterator before reading the radii
+roundRect(0, 0, 10, 10, {get [Symbol.iterator]() { ctx.translate(1, 0); return function*() { yield 2 } }})
+? getTransform() => 1,0,0,1,2,0
+roundRect(0, 0, 10, 10, {get [Symbol.iterator]() { ctx.translate(0, 1); return 3 }}) ! TypeError
+? getTransform() => 1,0,0,1,2,1
+g = new Path2D()
+g.roundRect(0, 0, 10, 10, {reads: 0, get [Symbol.iterator]() { return this.reads++ ? function*() { yield 2 } : 3 }}) ! TypeError
 
 ## image data is an ImageData at whole coordinates in range
 createImageData(5) ! TypeError
