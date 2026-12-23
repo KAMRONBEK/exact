@@ -5,8 +5,8 @@ use crate::types::{
 use exact_game_core::{
     data, Game, Inbound, InputEvent, InputKind, Owner, Player, Pointer, PointerPhase, Tick, ViewId,
 };
-use exact_game_data::OrderedSet;
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
     fn validate_gesture_id(gesture_id: Option<&str>) -> Result<Option<&str>, PlaytestError> {
@@ -195,35 +195,50 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
         let gid = self
             .authorize_gesture(player, gesture_id)?
             .map(str::to_string);
-        let actions = self.held_actions_for_player(player);
-        let at = self.sim.tick();
-        let events: Vec<InputEvent> = actions
-            .iter()
-            .map(|name| InputEvent {
-                at,
-                player,
-                kind: InputKind::Released(name.clone()),
-            })
-            .collect();
+        let events: Vec<_> = self.action_releases(player).collect();
+        let count = events.len();
         self.admit_events(events)?;
         if let Some(lease) = self.active_gestures.get_mut(&player.0) {
             lease.held_actions.clear();
         }
         self.settle_gesture_if_empty(player);
         self.finish_self_completing_gesture(player, gid.as_deref());
-        Ok(actions.len())
+        Ok(count)
     }
 
-    fn held_actions_for_player(&self, player: Player) -> Vec<String> {
-        let mut held = OrderedSet::new();
-        for ev in self.sim.holding() {
-            if ev.player == player {
-                if let InputKind::Pressed(name) = ev.kind {
-                    held.insert(name);
+    pub(super) fn held_actions(&self) -> BTreeSet<(u8, String)> {
+        // holding() lists the previous tick's holds followed by pending input
+        // in order. A release can already be due when the clock is stopped.
+        let mut held = BTreeSet::new();
+        let now = self.sim.tick();
+        for event in self.sim.holding() {
+            if event.at > now {
+                break;
+            }
+            match event.kind {
+                InputKind::Pressed(name) => {
+                    held.insert((event.player.0, name));
                 }
+                InputKind::Released(name) => {
+                    held.remove(&(event.player.0, name));
+                }
+                _ => {}
             }
         }
-        held.iter().cloned().collect()
+        held
+    }
+
+    fn action_releases(&self, player: Player) -> impl Iterator<Item = InputEvent> {
+        let at = self.sim.tick();
+        self.held_actions()
+            .into_iter()
+            .filter_map(move |(owner, name)| {
+                (owner == player.0).then_some(InputEvent {
+                    at,
+                    player,
+                    kind: InputKind::Released(name),
+                })
+            })
     }
 
     /// Cancels every active pointer for `player`, releases every held action, drops the
@@ -241,14 +256,26 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
             }
         }
         let canceled_pointers = events.len();
-        let actions = self.held_actions_for_player(player);
-        let released_actions = actions.len();
-        for name in actions {
-            let kind = InputKind::Released(name);
-            events.push(InputEvent { at, player, kind });
-        }
+        events.extend(self.action_releases(player));
+        let released_actions = events.len() - canceled_pointers;
         self.admit_events(events)?;
-        self.later_input.retain(|event| event.player != player);
+        let keep = |event: &InputEvent| event.at > at && event.player != player;
+        if let Some(queue) = Rc::get_mut(&mut self.later_input) {
+            queue.retain(keep);
+        } else if self
+            .later_input
+            .iter()
+            .any(|e| e.player == player && e.at > at)
+        {
+            // A checkpoint still owns the queue. Copy only the surviving inputs.
+            self.later_input = Rc::new(
+                self.later_input
+                    .iter()
+                    .filter(|e| keep(e))
+                    .cloned()
+                    .collect(),
+            );
+        }
         let retired_gesture = self.active_gestures.remove(&player.0).map(|lease| {
             let id = lease.id;
             self.retire_gesture_id(id.clone());
@@ -499,59 +526,17 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
         scale: f32,
         gesture_id: Option<&str>,
     ) -> Result<(), PlaytestError> {
-        let gid = self
-            .authorize_gesture(player, gesture_id)?
-            .map(str::to_string);
-        if steps == 0 || steps > self.max_step_budget {
-            return Err(PlaytestError::BudgetExceeded {
-                requested: steps,
-                limit: self.max_step_budget,
-            });
-        }
-        let down = make_pointer(
+        self.flick_leased(
+            player,
             view,
-            PointerPhase::Down,
-            from_px[0],
-            from_px[1],
+            from_px,
+            to_px,
+            steps,
+            true,
             view_size_px,
             scale,
-        )?;
-        let up = make_pointer(
-            view,
-            PointerPhase::Up,
-            to_px[0],
-            to_px[1],
-            view_size_px,
-            scale,
-        )?;
-        let now = self.sim.tick();
-        let mut events = Vec::with_capacity((steps as usize).saturating_add(1));
-        events.push(InputEvent {
-            at: now,
-            player,
-            kind: InputKind::Pointer(down),
-        });
-        for i in 1..steps {
-            let t = (i as f64) / (steps as f64);
-            let x =
-                (f64::from(from_px[0]) + (f64::from(to_px[0]) - f64::from(from_px[0])) * t) as f32;
-            let y =
-                (f64::from(from_px[1]) + (f64::from(to_px[1]) - f64::from(from_px[1])) * t) as f32;
-            let mv = make_pointer(view, PointerPhase::Move, x, y, view_size_px, scale)?;
-            events.push(InputEvent {
-                at: Tick(now.0.saturating_add(i)),
-                player,
-                kind: InputKind::Pointer(mv),
-            });
-        }
-        events.push(InputEvent {
-            at: Tick(now.0.saturating_add(steps)),
-            player,
-            kind: InputKind::Pointer(up),
-        });
-        self.admit_events(events)?;
-        self.finish_self_completing_gesture(player, gid.as_deref());
-        Ok(())
+            gesture_id,
+        )
     }
 
     pub fn message(
