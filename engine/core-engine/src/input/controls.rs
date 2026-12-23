@@ -197,6 +197,7 @@ where
         payload: Value,
         record: Value,
         writes: &mut Vec<Write>,
+        #[cfg(exact_engine_development)] change_handler: Option<&mut Option<String>>,
     ) -> Verdict {
         use EventKind::{Change, Input};
         let (has_input, has_change) = events;
@@ -217,11 +218,9 @@ where
         if verdict != Verdict::Accepted || !has_change {
             return verdict;
         }
-        let still_live = self.session.as_ref().is_some_and(|session| {
+        let change = self.session.as_ref().and_then(|session| {
             let reader = session.reader();
-            let Some(row) = reader.get(id) else {
-                return false;
-            };
+            let row = reader.get(id)?;
             #[cfg(all(
                 feature = "form-controls",
                 not(any(exact_core_no_std, exact_native, exact_core_product))
@@ -229,17 +228,25 @@ where
             if self.view.status.routed()
                 || modal.as_ref() != session.open_modals().and_then(|m| m.last())
             {
-                return false;
+                return None;
             }
-            !self.view.slot_inert(&reader, id)
-                && !self.view.slot_disabled(&reader, id)
-                && still_valid(self, &row.properties)
-                && session.handler(id, Change).is_some()
+            if self.view.slot_inert(&reader, id)
+                || self.view.slot_disabled(&reader, id)
+                || !still_valid(self, &row.properties)
+            {
+                return None;
+            }
+            session.handler(id, Change)
         });
-        if still_live {
+        if let Some(_action) = change {
             let refused_before = self.log.refused.len();
             if self.deliver_action_args(id, Change, &args, writes) != Verdict::Accepted {
                 self.log.refused.truncate(refused_before);
+            } else {
+                #[cfg(exact_engine_development)]
+                if let Some(handler) = change_handler {
+                    *handler = Some(self.plan.str(self.plan.action(_action).name).into());
+                }
             }
         }
         Verdict::Accepted
@@ -463,6 +470,7 @@ where
             files,
             control_event(&Value::str(""), false),
             writes,
+            None,
         )
     }
 
@@ -518,6 +526,8 @@ where
             value,
             record,
             writes,
+            #[cfg(exact_engine_development)]
+            None,
         )
     }
 
@@ -585,6 +595,8 @@ where
             payload,
             record,
             writes,
+            #[cfg(exact_engine_development)]
+            None,
         )
     }
 
@@ -636,13 +648,28 @@ where
     fn visible_mount(&self, id: SlotId) -> Option<u32> {
         let session = self.session.as_ref()?;
         let reader = session.reader();
-        let shown = crate::screen::Shown::new(session.open_modals().unwrap_or_default());
+        let open = session.open_modals().unwrap_or_default();
+        let shown = crate::screen::Shown::new(open);
         let row = reader.get(id)?;
         row.layout?;
+        let top = open.last().map(String::as_str);
+        let mut active = None;
         let hidden = reader.ancestor(id, |slot| {
-            reader.get(slot).is_none_or(|row| self.hidden(&row, &shown))
+            let Some(row) = reader.get(slot) else {
+                return true;
+            };
+            let props = &row.properties;
+            if active.is_none() && crate::screen::is_dialog(props, top) {
+                active = Some(top.is_some_and(|name| {
+                    props
+                        .string(StringProperty::Id)
+                        .is_some_and(|id| id == name)
+                }));
+            }
+            self.hidden(&row, &shown)
         });
-        (hidden.is_none() && !self.covers(id, row.number)).then_some(row.mount_generation)
+        (active.unwrap_or(top.is_none()) && hidden.is_none() && !self.covers(id, row.number))
+            .then_some(row.mount_generation)
     }
 
     /// A press without a press handler toggles a checkbox or selects a radio.
@@ -651,15 +678,18 @@ where
     pub(super) fn dispatch_hostless_control(
         &mut self,
         id: SlotId,
-        text: Option<&str>,
+        edit: Option<(Kind, &str)>,
         writes: &mut Vec<Write>,
-        #[cfg(exact_engine_development)] handler: Option<&mut Option<String>>,
+        #[cfg(exact_engine_development)] handlers: Option<&mut [Option<String>; 2]>,
     ) -> Option<Verdict> {
         if !self.hostless_input() {
             return None;
         }
         let session = self.session.as_ref()?;
-        let (kind, _) = self.view.sites.site(session.core(), id)?;
+        let (kind, text) = match edit {
+            Some((kind, text)) => (kind, Some(text)),
+            None => (self.view.sites.site(session.core(), id)?.0, None),
+        };
         match kind {
             Kind::Checkbox | Kind::Switch | Kind::Radio => {}
             Kind::Select | Kind::Range if text.is_some() => {}
@@ -719,8 +749,8 @@ where
         };
         if shows(kind, &props, &payload) {
             #[cfg(exact_engine_development)]
-            if let Some(handler) = handler {
-                *handler = None;
+            if let Some(handlers) = handlers {
+                *handlers = [None, None];
             }
             return Some(Verdict::Accepted);
         }
@@ -738,6 +768,8 @@ where
             payload,
             record,
             writes,
+            #[cfg(exact_engine_development)]
+            handlers.map(|[_, change]| change),
         ))
     }
 }

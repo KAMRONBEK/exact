@@ -582,6 +582,7 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
                 .writes
                 .iter()
                 .enumerate()
+                .rev()
                 .filter(|(_, w)| w.slot == path)
             {
                 let detail = detail

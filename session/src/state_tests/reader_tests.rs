@@ -286,3 +286,39 @@ fn input_replies_leave_state_writes_in_the_session() {
     let result = cli_command(&app, &mut state, "clock", "+3", clock);
     assert_eq!(result.result["now_ms"], 10.);
 }
+
+#[test]
+fn why_reports_the_final_write_of_a_range_edit() {
+    let (_app, mut state) = clock_fixture(
+        "why-range",
+        r#"component App:
+  state level = 5
+  action preview(value: number):
+    level = value
+  action commit(value: number):
+    level = value > 50 ? 50 : value
+  view:
+    input type="range" value=level input=preview change=commit aria-label="Volume" testId="volume"
+"#,
+    );
+    let query = Question::Find {
+        test_id: "volume".into(),
+    };
+    let Answered::Node(Some(node)) = state.engine.sync(query).unwrap() else {
+        panic!("missing range")
+    };
+    let edit = Event::Text {
+        node,
+        text: "70".into(),
+    };
+    assert_eq!(
+        wired_verdict(&mut state, Op::Input(edit)),
+        Verdict::Accepted
+    );
+    let crate::api::Why::State(level) = state.why("level").unwrap() else {
+        panic!("missing level")
+    };
+    let (_, write) = level.written.unwrap();
+    assert_eq!(write.new, "50");
+    assert_eq!(write.at.as_deref(), Some("app.contract:6:5"));
+}

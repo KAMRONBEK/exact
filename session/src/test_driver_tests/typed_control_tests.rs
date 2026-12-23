@@ -124,6 +124,7 @@ fn hostless_range_clamps_and_snaps_before_input_and_change() {
   view:
     column:
       input type="range" value=volume min=0 max=100 step=5 input=drag change=commit aria-label="Volume" testId="volume"
+      input type="range" value=level min=5 max=50 step=0.1 change=setLevel aria-label="Width" testId="width"
       input type="range" value=level change=setLevel aria-label="Default" testId="default"
       input type="range" value=level min=1 max=10 step=4 change=setLevel aria-label="Offset" testId="offset"
       input type="range" value=level min=0 max=1 step="any" change=setLevel aria-label="Any" testId="any"
@@ -155,6 +156,10 @@ test "uses each range's bounds and step":
   expect state level == 62
   type "offset" "3"
   expect state level == 5
+  type "width" "5.049999"
+  expect state level == 5
+  type "width" "5.05"
+  expect state level == 5.1
   type "offset" "10"
   expect state level == 9
   type "any" "0.375"

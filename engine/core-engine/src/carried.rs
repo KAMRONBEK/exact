@@ -625,7 +625,11 @@ pub(super) fn sanitize_range_value(min: f64, max: f64, step: Option<f64>, value:
     #[cfg(exact_core_no_std)]
     let (floor, round) = (libm::floor, libm::round);
     let tidy = |x: f64| round(x * 1e9) / 1e9;
-    let mut snapped = min + floor((clamped - min) / step + 0.5) * step;
+    // Subtracting a nonzero minimum can put a decimal tie just below half a step.
+    // Limit the correction to a small fraction of one step even at very large offsets.
+    let ticks = (clamped - min) / step;
+    let error = f64::EPSILON * (clamped.abs().max(min.abs()) / step + ticks);
+    let mut snapped = min + floor(ticks + 0.5 + error.min(1e-7)) * step;
     if snapped > max && (tidy(snapped) != max || tidy(min) != min || tidy(step) != step) {
         snapped -= step;
     }

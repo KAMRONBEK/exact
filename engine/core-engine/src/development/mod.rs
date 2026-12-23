@@ -36,6 +36,8 @@ pub struct Detail {
     pub target: Option<String>,
     /// The action the node's handler for the input names.
     pub handler: Option<String>,
+    /// A change action that committed after input in the same turn.
+    pub change_handler: Option<String>,
     /// Each write's value before the turn, in the turn's order; none at launch.
     pub old: Vec<Option<String>>,
     /// The cause of a refused turn or a dropped command in an accepted turn.
@@ -677,7 +679,7 @@ where
     pub(super) fn dev_aim_input(
         &self,
         event: &Event,
-    ) -> Option<(Option<String>, Option<String>, Vec<(String, String)>)> {
+    ) -> Option<(Option<String>, [Option<String>; 2], Vec<(String, String)>)> {
         self.inspect.dev.as_ref()?;
         let session = self.session.as_ref()?;
         let (node, kind) = match event {
@@ -713,7 +715,7 @@ where
         let old = Self::snapshot_slots(&self.plan, session);
         let reader = session.reader();
         let Some(id) = reader.resolve(node) else {
-            return Some((None, None, old));
+            return Some((None, [None, None], old));
         };
         let target = reader
             .get(id)
@@ -729,7 +731,7 @@ where
         let handler = session
             .handler(id, kind)
             .map(|action| self.plan.str(self.plan.action(action).name).to_string());
-        Some((target, handler, old))
+        Some((target, [handler, None], old))
     }
 
     pub(super) fn dev_snapshot_slots(&self) -> Option<Vec<(String, String)>> {
@@ -768,7 +770,7 @@ where
     pub(super) fn describe_last_turn(
         &mut self,
         target: Option<String>,
-        handler: Option<String>,
+        [handler, change_handler]: [Option<String>; 2],
         old_slots: Vec<(String, String)>,
         secure: bool,
     ) {
@@ -780,6 +782,7 @@ where
         };
         detail.target = target;
         detail.handler = handler;
+        detail.change_handler = change_handler;
         let mask = cfg!(exact_native) && secure;
         for (old, write) in detail.old.iter_mut().zip(&turn.writes) {
             if let Some((_, value)) = old_slots.iter().find(|(slot, _)| *slot == write.slot) {

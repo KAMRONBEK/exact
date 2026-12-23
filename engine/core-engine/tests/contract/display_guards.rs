@@ -667,44 +667,55 @@ fn check_display_window(plan: &exact_plan::Plan, first: [f32; 2], last: [f32; 2]
 
 #[cfg(not(any(exact_core_product, exact_native)))]
 #[test]
-fn hostless_control_input_that_hides_its_parent_stops_change_and_later_presses() {
+fn hostless_control_input_that_hides_or_covers_the_control_stops_change_and_later_presses() {
     let plan = contract::compile(
         r#"component App:
   state shown = true
   state changes = 0
-  action hide(next: number):
-    shown = false
+  action edit(next: number):
+    if next == 7:
+      shown = false
+    else:
+      showModal("confirm")
   action commit(next: number):
     changes = changes + 1
   action pick(next: string):
     changes = changes + 1
   view:
-    column display=(shown ? "flex" : "none"):
-      input type="range" input=hide change=commit aria-label="Level" testId="level"
-      input type="radio" change=pick aria-label="Pick" testId="pick"
+    column:
+      column display=(shown ? "flex" : "none"):
+        input type="range" input=edit change=commit aria-label="Level" testId="level"
+        input type="radio" change=pick aria-label="Pick" testId="pick"
+      dialog id="confirm":
+        input type="radio" change=pick aria-label="Inside" testId="inside"
 "#,
     )
     .unwrap();
-    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
-    engine.open("/").unwrap();
-    let level = super::find(&mut engine, "level").unwrap();
-    let pick = super::find(&mut engine, "pick").unwrap();
-    assert_eq!(
-        engine.post(Event::Text {
-            node: level,
-            text: "7".into()
-        }),
-        Verdict::Queued
-    );
-    assert_eq!(engine.run(), Verdict::Accepted);
-    assert_eq!(
-        engine.slot_by_name("shown"),
-        Some(&exact_plan::Value::Bool(false))
-    );
-    assert_eq!(
-        engine.slot_by_name("changes"),
-        Some(&exact_plan::Value::Number(0.))
-    );
-    assert_eq!(engine.post(Event::Press { node: pick }), Verdict::Queued);
-    assert_eq!(engine.run(), Verdict::Dropped);
+    for (value, modal) in [("7", false), ("8", true)] {
+        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+        engine.open("/").unwrap();
+        let node = super::find(&mut engine, "level").unwrap();
+        let pick = super::find(&mut engine, "pick").unwrap();
+        let edit = Event::Text {
+            node,
+            text: value.into(),
+        };
+        assert_eq!(engine.post(edit), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        assert_eq!(
+            engine.slot_by_name("shown"),
+            Some(&exact_plan::Value::Bool(modal))
+        );
+        assert_eq!(
+            engine.slot_by_name("changes"),
+            Some(&exact_plan::Value::Number(0.))
+        );
+        assert_eq!(engine.post(Event::Press { node: pick }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Dropped);
+        if modal {
+            let node = super::find(&mut engine, "inside").unwrap();
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+        }
+    }
 }

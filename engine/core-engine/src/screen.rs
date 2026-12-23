@@ -17,6 +17,20 @@ impl<'a> Shown<'a> {
     }
 }
 
+#[cfg(not(exact_core_product))]
+pub(super) fn is_dialog(props: &exact_core::scene_delta::Properties, modal: Option<&str>) -> bool {
+    use exact_core::scene_delta::StringProperty::{Id, RoleTokens, SemanticTag};
+    use exact_core_plan::native_tables::is_alertdialog_role;
+
+    props.string(SemanticTag).is_some_and(|tag| tag == "dialog")
+        || modal.is_some_and(|top| {
+            props
+                .string(RoleTokens)
+                .is_some_and(|role| role.with_str(is_alertdialog_role))
+                && props.string(Id).is_some_and(|name| name == top)
+        })
+}
+
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     crate::CoreEngine<DATA, EDITS, ROUTES, SELECT>
 where

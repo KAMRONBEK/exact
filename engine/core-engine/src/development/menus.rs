@@ -3,7 +3,7 @@
 use super::{CoreEngine, DataPath, Event, EventKind, Kind, StringProperty, Verdict, Write};
 use exact_core::scene_delta::{columns::Value, Properties, ReaderProjection, Text, TextNode};
 use exact_core::SlotId;
-use exact_core_plan::native_tables::{is_alertdialog_role, is_popover_hide_action};
+use exact_core_plan::native_tables::is_popover_hide_action;
 use exact_core_plan::vocab::PropId;
 
 fn auto_menu(props: &Properties) -> bool {
@@ -44,18 +44,7 @@ impl<'a> Surface<'a> {
             if props.string(StringProperty::NavigationKey).is_some() {
                 surface.visit.get_or_insert(row.id);
             }
-            if props
-                .string(StringProperty::SemanticTag)
-                .is_some_and(|tag| tag == "dialog")
-                || modal.is_some_and(|top| {
-                    props
-                        .string(StringProperty::RoleTokens)
-                        .is_some_and(|role| role.with_str(is_alertdialog_role))
-                        && props
-                            .string(StringProperty::Id)
-                            .is_some_and(|name| name == top)
-                })
-            {
+            if crate::screen::is_dialog(props, modal) {
                 surface.dialog.get_or_insert(row.id);
             }
             if auto_menu(props) {

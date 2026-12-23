@@ -681,7 +681,7 @@ where
                 }
                 #[cfg(exact_engine_development)]
                 if let Some((old, handler)) = details {
-                    engine.describe_last_turn(None, handler, old, false);
+                    engine.describe_last_turn(None, [handler, None], old, false);
                     refresh_frames = engine.authored_test();
                 }
                 if verdict != Verdict::Accepted && result == Verdict::Accepted {
@@ -905,7 +905,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         );
         #[cfg(exact_engine_development)]
         if let Some(old_slots) = old_slots {
-            self.describe_last_turn(None, None, old_slots, false);
+            self.describe_last_turn(None, [None, None], old_slots, false);
         }
         verdict
     }

@@ -461,7 +461,7 @@ where
         &mut self,
         event: &mut Event,
         writes: &mut Vec<Write>,
-        #[cfg(exact_engine_development)] handler: Option<&mut Option<String>>,
+        #[cfg(exact_engine_development)] handlers: Option<&mut [Option<String>; 2]>,
     ) -> Verdict {
         let Some(session) = &mut self.session else {
             return if matches!(event, Event::Observed { .. }) {
@@ -532,14 +532,16 @@ where
                         return self.dispatch_date_or_time_text(id, k, text, writes);
                     }
                     #[cfg(not(exact_core_product))]
-                    if let Some(verdict) = self.dispatch_hostless_control(
-                        id,
-                        Some(text),
-                        writes,
-                        #[cfg(exact_engine_development)]
-                        handler,
-                    ) {
-                        return verdict;
+                    if let Some((control, _)) = site.filter(|(kind, _)| *kind != Kind::Field) {
+                        if let Some(verdict) = self.dispatch_hostless_control(
+                            id,
+                            Some((control, text)),
+                            writes,
+                            #[cfg(exact_engine_development)]
+                            handlers,
+                        ) {
+                            return verdict;
+                        }
                     }
                     let control = site.and_then(|(_, site)| self.view.sites.control(site));
                     let value = if carried::control_is(Some(props), control, "range") {
@@ -598,7 +600,7 @@ where
                             None,
                             writes,
                             #[cfg(exact_engine_development)]
-                            handler,
+                            handlers,
                         ) {
                             return verdict;
                         }
