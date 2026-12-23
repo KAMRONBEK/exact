@@ -205,6 +205,9 @@ impl ColdContext<'_> {
             return (0, false);
         }
         core::hint::cold_path();
+        if self.records_anew() {
+            return (self.alloc_serial(), false);
+        }
         match self.kept_run(ctx, node, space, children) {
             Some(serial) => (serial, true),
             None => (self.alloc_serial(), false),
@@ -349,5 +352,22 @@ impl<'a> StepContext<'a> {
             shaping: &[],
             inline_cache: None,
         }
+    }
+}
+
+/// The baseline of a leaf's box, whose content starts `top` below its border edge. A scroll
+/// container's stays in its border box (CSS Align 3 §9.1).
+pub fn leaf_baseline(
+    tree: &dyn LayoutTree,
+    node: NodeKey,
+    height: LayoutUnit,
+    top: LayoutUnit,
+    line: LayoutUnit,
+) -> LayoutUnit {
+    let line = line + top;
+    if line > height && tree.style(node).is_scroll_container() {
+        height
+    } else {
+        line
     }
 }

@@ -152,7 +152,7 @@ pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option
         return None;
     }
     let manifest = contract::Manifest::read(path.parent()?).ok()?;
-    let mut hosts = ["ios", "macos", "android", "web", "linux"]
+    let mut hosts = ["ios", "macos", "android", "web", "linux", "windows"]
         .into_iter()
         .filter(|&host| manifest.json["host"][host].is_object())
         .collect::<Vec<_>>();
@@ -325,6 +325,7 @@ pub(super) fn check_source(
                             .map(|_| ())
                     }
                     "macos" => exact_macos::admit::admit_collection(&coll),
+                    "windows" => Err(super::windows::COLLECTION.into()),
                     _ => Ok(()),
                 };
                 if let Err(message) = admission {
@@ -420,6 +421,9 @@ pub(super) fn check_source(
                 "macos" => exact_macos::admit::select_scroll_views(&mut plan, map),
                 "android" => map.select_native_scroll_views(&mut plan, host, |_, _| ()),
                 "linux" => super::linux::select_scroll_views(map, &mut plan),
+                "windows" => {
+                    super::windows::select_scroll_views(map.compiled_app_root(), map, &mut plan)
+                }
                 _ => (),
             }
         }
@@ -459,7 +463,7 @@ pub(super) fn check_source(
             .then(|| exact_core_link::android_open_url(&plan, app_dir, is_origin))
             .and_then(Result::err);
         let mut gaps = None;
-        if host != "linux" && (preview || !is_origin) {
+        if !matches!(host, "linux" | "windows") && (preview || !is_origin) {
             let mut sites = admit::Sites::new();
             let (links, admission_host) = if preview {
                 let accounts = is_origin && plan.needs_account_classification();
@@ -583,6 +587,15 @@ pub(super) fn check_source(
                     }
                     Err(message) => refuse(message, None, None, Default::default()),
                 }
+            }
+        } else if host == "windows" {
+            for refusal in super::windows::check(app_dir, map, &plan) {
+                refuse(
+                    refusal.message,
+                    None,
+                    None,
+                    refusal.sites.into_iter().collect(),
+                );
             }
         } else if host == "android" {
             if let Err(message) = exact_js_ts_build::calls::check_android(app_dir) {

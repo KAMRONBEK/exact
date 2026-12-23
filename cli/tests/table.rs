@@ -887,7 +887,9 @@ fn translated_text_guide_distinguishes_launch_from_switching() {
         ("strings/de.json", block(section, "json strings/de.json")),
     ]);
     let check = |host: &str| exact_cli::run(&["check".into(), host.into()], &app.0);
-    let hosts = ["ios", "android", "macos", "linux", "web", "--strict"];
+    let hosts = [
+        "ios", "android", "macos", "linux", "windows", "web", "--strict",
+    ];
     for host in hosts {
         let out = check(host);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);

@@ -580,3 +580,37 @@ fn an_item_held_at_its_size_by_its_minimum_follows_its_content_after_an_edit() {
         }
     }
 }
+
+/// An edit that changes the size of every box above it finds out for each whether it can be
+/// laid out alone, and how deep it is, without a walk to the root.
+#[test]
+fn an_edit_climbs_a_deep_tree_in_steps_that_follow_its_depth() {
+    let charges = |depth: u32| {
+        let column = BoxStyle {
+            flex_direction: FlexDirection::Column,
+            ..container()
+        };
+        let (mut tree, root) = flat(column.clone(), &[]);
+        let within = (1..depth).fold(root, |at, _| tree.insert(Some(at), column.clone()));
+        let leaf = tree.insert(Some(within), item(20.));
+        let mut registry =
+            SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+        registry.flex = flex_factory;
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+        flush(&mut job, root, true);
+        job.settle();
+        job.begin_txn();
+        job.txn_set_style(leaf, item(30.));
+        let slices = LayoutCheckpoints::default();
+        let roots = [(root, ConstraintSpace::default(), Solver::Flex)];
+        let mut budget = Budget::new(u32::MAX);
+        let mut task = job.txn_revalidate_roots(&roots, &slices);
+        let out = slices
+            .run_to_completion(task.as_mut(), &mut budget)
+            .unwrap();
+        assert_eq!((out.nodes_revalidated, out.full_roots), (depth, 1));
+        u32::MAX - budget.remaining
+    };
+    let (near, far) = (charges(256), charges(512));
+    assert!(far <= 2 * near, "{near} {far}");
+}

@@ -15,6 +15,8 @@ use exact_scene::{FieldHints, Gesture, NativeEvent};
 use exact_scene::{Snapshot, Target};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+#[cfg(all(exact_native, exact_backdrop_blur))]
+mod backdrop_blur;
 mod core_engine;
 #[cfg(any(not(exact_core_product), exact_clock))]
 pub mod deadlines;
@@ -95,6 +97,14 @@ const _: () = assert!(
     exact_scene::flag::FIELDMULTILINE == 1 << 19
         && exact_scene::flag::IMAGELAZY == NODE_WIRE_FLAGS_MASK + 1
 );
+
+/// Marks a tab list that platform tabs can replace. On other nodes, only a read-only field sets it.
+pub const FLAG_TAB_BAR: u32 = exact_scene::flag::FIELDREADONLY;
+const _: () = assert!(FLAG_TAB_BAR == 1 << 9);
+
+/// The page already leaves room for the marked list. Only an editable field sets it elsewhere.
+pub const FLAG_TAB_SLOT: u32 = exact_scene::flag::FIELDEDITABLE;
+const _: () = assert!(FLAG_TAB_SLOT == 1 << 8);
 
 /// Wire flag bit (`1 << 17`, repurposing `AUTHOREDINERT`, which travels in `inert: u8`)
 /// forwarding `exact_scene::flag::FIELDBARE` onto Android `SceneNode.flags`.
@@ -217,6 +227,8 @@ pub struct Session {
     pub(crate) live_transforms: BTreeSet<u32>,
     #[cfg(all(exact_native, exact_gradients))]
     pub(crate) gradient_schemes: BTreeMap<u32, bool>,
+    #[cfg(all(exact_native, exact_backdrop_blur))]
+    pub(crate) sent_backdrops: Vec<(u32, f32)>,
     #[cfg(all(exact_native, exact_hrefs))]
     pub(crate) snapshot_auth_epoch: u64,
     #[cfg(all(exact_native, exact_dialogs))]
@@ -496,6 +508,8 @@ impl Session {
             live_transforms: BTreeSet::new(),
             #[cfg(all(exact_native, exact_gradients))]
             gradient_schemes: BTreeMap::new(),
+            #[cfg(all(exact_native, exact_backdrop_blur))]
+            sent_backdrops: Vec::new(),
             #[cfg(all(exact_native, exact_hrefs))]
             snapshot_auth_epoch,
             #[cfg(any(exact_list_reveals, exact_field_commands))]

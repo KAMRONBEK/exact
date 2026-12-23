@@ -113,7 +113,7 @@ const val MASK_CHILDREN = 1 shl 5
 const val MASK_TEXT_STR = 1 shl 6
 const val MASK_META_STR = 1 shl 7
 
-class SceneNode(var id: Int) : BackdropNode() {
+class SceneNode(var id: Int) : ControlNode() {
     var generation: Int = 0
     var kind: Int = KIND_BOX
     var role: Int = 0
@@ -257,6 +257,7 @@ class SceneNode(var id: Int) : BackdropNode() {
 
     fun reset(newId: Int) {
         inputToken = null
+        if (NATIVE_CONTROLS) nativeControl = false
         layoutSample = null
         id = newId
         generation = 0; kind = KIND_BOX; role = 0; flags = 0; parentId = 0
@@ -290,10 +291,11 @@ class SceneNode(var id: Int) : BackdropNode() {
     }
 }
 
-class SceneState : CanvasPanState() {
+class SceneState : ControlOwner() {
     internal val layoutMotion = LayoutMotion(this)
     internal val transforms = ExactTransforms()
     internal val gradients = ExactGradients()
+    internal val backdrops = ExactBackdropBlur()
     var revision: Long = 0L
     var generation: Int = 0
     var roots: IntArray = SceneNode.EMPTY_INTS
@@ -352,6 +354,7 @@ class SceneState : CanvasPanState() {
     }
 
     internal fun removeNodeEntry(id: Int): SceneNode? {
+        if (NATIVE_CONTROLS) forgetControl(id)
         val chunks = nodeChunks
         val ci = id ushr NODE_CHUNK_SHIFT
         if (id >= 0 && ci < chunks.size) {
@@ -503,6 +506,7 @@ class SceneState : CanvasPanState() {
             clearPickers()
         }
         imageNodesByUrl.clear()
+        if (NATIVE_CONTROLS) forgetControls()
         editableIds.clear()
         _liveRegionIds?.clear()
         if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) {
@@ -524,7 +528,7 @@ class SceneState : CanvasPanState() {
         dialogClearHook?.invoke()
         vectorClearHook?.invoke()
         transforms.clear()
-        if (EXACT_GRADIENTS_ENABLED && hardReset) gradients.clear()
+        if (hardReset) clearEffects()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewClearHook?.invoke(hardReset)
         if (hardReset) layoutMotion.clear()
     }
@@ -790,6 +794,7 @@ class SceneState : CanvasPanState() {
                 node.kind = buf.get().toInt() and 0xFF
                 node.role = buf.get().toInt() and 0xFF
                 node.flags = buf.int
+                if (NATIVE_CONTROLS) indexControl(node)
                 check((node.flags and (FLAG_AX_EXPANDED or FLAG_AX_COLLAPSED)) != (FLAG_AX_EXPANDED or FLAG_AX_COLLAPSED)) {
                     "contradictory FLAG_AX_EXPANDED and FLAG_AX_COLLAPSED for node $id"
                 }
@@ -1167,6 +1172,7 @@ class SceneState : CanvasPanState() {
         if (EXACT_GRADIENTS_ENABLED && gradients.applyTail(buf, this, whole)) {
             if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) nvLayoutTouched = true
         }
+        applyEffectTails(buf, whole)
         dialogTailHook?.invoke(buf)
         val commands = if (LIST_REVEALS || FIELD_COMMANDS) readSceneCommands(buf) else null
         if (LIST_PLACEMENT) placements.read(this, buf, renewedIds)

@@ -341,7 +341,7 @@ reason = "The flex factors are copied from computed style into the item that dis
 ["layout/flex/src/layout.rs"]
 class = "distribution"
 reason = "An item's flex factors are tested against zero and one before measuring."
-"measure_base" = "comparison 2, constant 2, field 2"
+"measure_base" = "comparison 4, constant 4, field 4"
 "step" = "comparison 4, constant 4, field 4"
 
 ["layout/flex/src/simple_inline.rs"]

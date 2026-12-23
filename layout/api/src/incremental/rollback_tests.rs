@@ -781,3 +781,20 @@ fn kept_style_answers_follow_every_change_and_its_undoing() {
         assert_eq!(check(&job, k, "undone"), both);
     }
 }
+
+/// Allocators keep freed blocks of up to about a kilobyte at hand. A larger future costs each
+/// turn, a text edit's too, a search of the heap and a merge back into it.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn the_future_of_a_turn_stays_within_a_small_block() {
+    let mut job = LayoutReleases::default().into_job(
+        1,
+        1,
+        SimpleTree::default(),
+        SolverRegistry::new(|_, _| unreachable!("the future is not polled")),
+    );
+    let slices = LayoutCheckpoints::default();
+    let task = job.txn_revalidate_roots(&[], &slices);
+    let size = core::mem::size_of_val(&*task);
+    assert!(size <= 1032, "{size} bytes");
+}

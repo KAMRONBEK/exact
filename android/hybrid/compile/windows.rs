@@ -14,6 +14,7 @@ pub(crate) const KOTLIN: &str = "android/hybrid/app/src/main/java/exact/android"
 #[derive(Default)]
 pub(crate) struct Features {
     stub_inputs: bool,
+    keyboard: bool,
     images: bool,
     image_sizes: bool,
     paragraphs: bool,
@@ -23,6 +24,7 @@ pub(crate) struct Features {
     scroll_snap: bool,
     rounded_clips: bool,
     gradients: bool,
+    backdrop_blur: bool,
     material_backdrop: bool,
     child_order: bool,
     tier2: bool,
@@ -63,10 +65,12 @@ impl Features {
         flags.extend(admission.then_some("--cfg=exact_scene_admission"));
         Self {
             stub_inputs: !crate::uses_single_line_inputs(plan),
+            keyboard: crate::uses_ime(plan),
             images,
             image_sizes,
             tier2,
             gradients: link::plan_uses_gradient(plan),
+            backdrop_blur: link::plan_uses_progressive_blur(plan),
             material_backdrop: crate::needs_material_backdrop(plan),
             overflow: link::plan_uses_android_overflow(plan),
             scroll_snap: exact_core_plan::native_tables::uses_scroll_snap(plan),
@@ -114,11 +118,13 @@ impl Features {
             (self.child_order, "order", "ChildOrder"),
             (self.gradients, "gradients", "ExactGradients"),
             (self.material_backdrop, "glass", "MaterialBackdrop"),
+            (self.backdrop_blur, "backdrop", "ExactBackdropBlur"),
             (self.colours, "colours", "ExactDynamicPalette"),
             (self.paragraphs, "paragraph", "Paragraph"),
             (self.inline_controls, "paragraph", "InlineControls"),
             (hit_test, "geometry", "VirtualHitTest"),
             (self.decoration, "text", "TextDecoration"),
+            (self.keyboard, "keyboard", "KeyboardMotion"),
         ] {
             if selected {
                 let stub = format!("{name}Stub.kt");
@@ -337,6 +343,7 @@ pub(crate) fn compile_rust(
         (features.child_order, "--cfg=exact_android_child_order"),
         (features.gradients, "--cfg=exact_gradients"),
         (features.material_backdrop, "--cfg=exact_material_backdrop"),
+        (features.backdrop_blur, "--cfg=exact_backdrop_blur"),
         (features.material.is_some(), "--cfg=exact_material_type"),
     ] {
         if selected {

@@ -489,16 +489,21 @@ mod domain {
     /// Numeric literals that can reach the result, including both arms of a choice.
     /// A value read from mutable state or computed at runtime has no such bound.
     pub fn literal_numbers(p: &Plan, row: &BindingsRow) -> Option<Vec<f64>> {
-        let (steps, ret) = decode(&p.code_at(row.expr))?;
-        let mut values = Vec::new();
-        branch::<0>(p, row, &steps, ret, &mut values, &mut BTreeSet::new(), 0)?;
-        values
+        literal_values(p, row)?
             .into_iter()
             .map(|v| match v {
                 Value::Number(n) => Some(n),
                 _ => None,
             })
             .collect()
+    }
+
+    /// The literals of any type that can reach the result.
+    pub fn literal_values(p: &Plan, row: &BindingsRow) -> Option<Vec<Value>> {
+        let (steps, ret) = decode(&p.code_at(row.expr))?;
+        let mut values = Vec::new();
+        branch::<0>(p, row, &steps, ret, &mut values, &mut BTreeSet::new(), 0)?;
+        Some(values)
     }
 
     pub(super) fn alternative_body(p: &Plan, id: u32) -> Option<exact_plan::Code> {
@@ -813,7 +818,9 @@ mod domain {
     }
 }
 
-pub use domain::{display_toggles, literal_numbers, optional_displays, plain_list_border};
+pub use domain::{
+    display_toggles, literal_numbers, literal_values, optional_displays, plain_list_border,
+};
 pub(crate) use domain::{external_slot, local_display_guard, value_expr, values as binding_values};
 
 pub(crate) use scalar::{boolean_choice, filter_choice};

@@ -440,6 +440,10 @@ impl Layout {
                     !fitted_cross && ctx.prior.is_none(),
                     walk_budget,
                 );
+            // A percentage minimum can hold here, and the base of an item that flexes is its
+            // height without it.
+            let raised = (style.flex_grow > 0. || style.flex_shrink > 0.)
+                && item.metrics.min[1] > item.metrics.edges[1];
             let single_pass_row = self.c.main == 0
                 && matches!(parent.flex_wrap, FlexWrap::Nowrap | FlexWrap::Wrap)
                 && self.space.fragmentainer.is_none()
@@ -485,7 +489,7 @@ impl Layout {
                         unreachable!("a block-axis flex basis needs a block measurement")
                     };
                     space.ignore_own_size[1] = false;
-                    space.ignore_own_bounds[1] &= fitted_cross;
+                    space.ignore_own_bounds[1] &= fitted_cross || raised;
                     q.kind = QuestionKind::Layout(space);
                 }
                 q

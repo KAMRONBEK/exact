@@ -160,8 +160,15 @@ pub fn set_table_tracks(columns: u32, spacing: [f32; 2], out: &mut BoxStyle) {
 
 /// Set what the sizes of a row, row group or cell mean. The part always fills its slots and
 /// its height is a minimum (CSS 2.2 §17.5.3). A cell's inline sizes go to the columns, and
-/// those of a row or group have no effect (§17.5.2).
-pub fn set_part_sizes(part: BoxPart, out: &mut BoxStyle) {
+/// those of a row or group have no effect (§17.5.2). A sum of a length and a percentage
+/// counts as `auto`, as browsers have it (CSS Values 3 §8.1.3).
+pub fn set_part_sizes(part: BoxPart, calc: &CalcTable, out: &mut BoxStyle) {
+    let sizes = [&mut out.size, &mut out.min_size, &mut out.max_size];
+    for size in sizes.into_iter().flatten() {
+        if matches!(size, LengthValue::Calc(_)) && size.reads_basis(calc) {
+            *size = LengthValue::Auto;
+        }
+    }
     out.min_size[1] = core::mem::take(&mut out.size[1]);
     out.max_size[1] = LengthValue::Auto;
     if part != BoxPart::TableCell {
@@ -173,11 +180,6 @@ pub fn set_part_sizes(part: BoxPart, out: &mut BoxStyle) {
     out.align_self = AlignSelf::Auto;
     out.grid_item.align_self = GridAlignment::default();
     out.grid_item.justify_self = GridAlignment::default();
-}
-
-/// Whether a cell's own height is definite. The heights of its row and row group are not its own.
-pub(crate) fn has_cell_height(cell: &BoxStyle, calc: &CalcTable) -> bool {
-    cell.min_size[1] != LengthValue::Auto && !cell.min_size[1].reads_basis(calc)
 }
 
 /// The rules for a table's tracks, in place of the grid's (CSS Tables 3 §3.8–3.10).

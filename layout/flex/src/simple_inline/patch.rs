@@ -1,8 +1,7 @@
 //! Reuse of earlier layouts and chunk-shared incremental patching for `simple_inline` flex.
 use super::solve_simple_flex;
 use super::support::{
-    all_zero_edges, height_sets_width, prebuilt_info, resolve_border_axis, ContainerMetrics,
-    SimpleItem,
+    height_sets_width, prebuilt_info, resolve_border_axis, ContainerMetrics, SimpleItem,
 };
 use crate::geometry::*;
 #[cfg(exact_core_no_std)]
@@ -328,13 +327,6 @@ pub(super) fn try_patch_prev_flex(
     }
 }
 
-fn padding_of(s: &BoxStyle, basis: Option<U>, calc: &CalcTable) -> Option<[U; 4]> {
-    if all_zero_edges(&s.padding) {
-        return Some([ZERO; 4]);
-    }
-    resolve_nonneg_edges(&s.padding, basis, calc).ok()
-}
-
 /// The padding and border on both sides of each axis.
 fn padding_box_edges(pad: [U; 4], border: LayoutSides) -> [U; 2] {
     [
@@ -581,7 +573,7 @@ impl<'a> FlexPatch<'a, '_> {
                         return None;
                     }
                 } else {
-                    let pad = padding_of(cs, m.item_basis[0], calc)?;
+                    let pad = resolve_nonneg_edges(&cs.padding, m.item_basis[0], calc).ok()?;
                     let [edge0, _] = padding_box_edges(pad, cs.border);
                     let spec_w = resolve_border_axis(
                         cs.size[0],
@@ -602,7 +594,7 @@ impl<'a> FlexPatch<'a, '_> {
                     Available::Definite(unit(i64::from(m.c_inner[0]?.raw()) - ms0));
             }
             if cs.size[1] != LengthValue::Auto {
-                let pad = padding_of(cs, m.item_basis[0], calc)?;
+                let pad = resolve_nonneg_edges(&cs.padding, m.item_basis[0], calc).ok()?;
                 let [_, edge1] = padding_box_edges(pad, cs.border);
                 let fixed_h = resolve_border_axis(cs.size[1], None, cs.box_sizing, edge1, calc)??;
                 child_space.fixed[1] = Some((fixed_h, Definite(true)));
@@ -712,7 +704,7 @@ impl<'a> FlexPatch<'a, '_> {
         let old_p = *list.get(di)?;
         let (old_space_id, old_sz) = ctx.arena.with(old_p.fragment, |f| (f.key.0, f.size));
         let old_w = old_sz.width;
-        let pad = padding_of(cs, m.item_basis[0], calc)?;
+        let pad = resolve_nonneg_edges(&cs.padding, m.item_basis[0], calc).ok()?;
         let [edges_x, _] = padding_box_edges(pad, cs.border);
         // Prove main width cannot have changed (definite basis <= old_w, automatic min <= basis).
         if cs.flex_basis == LengthValue::Auto && cs.size[0] != LengthValue::Auto {

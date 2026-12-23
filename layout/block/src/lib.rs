@@ -159,33 +159,14 @@ pub fn block_factory_without_inline(
     Ok(Box::new(BlockFrame::without_inline(kind)))
 }
 
-/// Block flow for a tree that supplies all its text through measured leaves.
+/// Block flow for a tree that supplies all its text through measured leaves, with block and
+/// static-position alignment.
 pub fn block_factory_with_measured_leaves(
     _: NodeKey,
     kind: &QuestionKind,
 ) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
-    Ok(Box::new(MeasuredBlockFrame::new(kind)))
-}
-
-/// Block flow for measured leaves with block and static-position alignment.
-pub fn block_factory_with_measured_leaves_and_alignment(
-    _: NodeKey,
-    kind: &QuestionKind,
-) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
     let mut frame = MeasuredBlockFrame::new(kind);
     frame.justify = Some(&flow::ALIGNMENT);
-    Ok(Box::new(frame))
-}
-
-/// Block flow for measured leaves that always exports out-of-flow children to the caller
-/// (used by multi-column wrappers that widen the container box before positioning children).
-pub fn block_factory_with_measured_leaves_and_alignment_exporting_oof(
-    _: NodeKey,
-    kind: &QuestionKind,
-) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
-    let mut frame = MeasuredBlockFrame::new(kind);
-    frame.justify = Some(&flow::ALIGNMENT);
-    frame.export_all_oof = true;
     Ok(Box::new(frame))
 }
 
@@ -382,7 +363,6 @@ pub(crate) struct MeasuredBlockFrame {
     unused_overflow_folds: u32,
     pub(crate) measured: bool,
     pub(crate) independent: bool,
-    export_all_oof: bool,
     /// Records translated by content alignment, counted where each moves.
     #[cfg(debug_assertions)]
     aligned_records: u32,
@@ -588,6 +568,8 @@ impl MeasuredBlockFrame {
             basis[0].map_or(self.space.available[0], Available::Definite),
             basis[1].map_or(Available::MaxContent, Available::Definite),
         ];
+        let calc = ctx.tree.calc_table();
+        basis[1] = self.metrics.cell_basis(parent, child, basis[1], calc);
         if orthogonal {
             // CSS Writing Modes §7.3.1. Only calculations needing a definite
             // inline basis use the fallback. Auto sizing still fits content.
@@ -1332,7 +1314,6 @@ impl SolverFrame for MeasuredBlockFrame {
         let mut fresh = Self::new(kind);
         fresh.justify = self.justify;
         fresh.quirks_percentage_heights = self.quirks_percentage_heights;
-        fresh.export_all_oof = self.export_all_oof;
         fresh.shape_bands = self.shape_bands;
         fresh.inline = self.inline;
         fresh.follows = self.follows;

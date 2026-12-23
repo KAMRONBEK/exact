@@ -561,6 +561,8 @@ native_readers! {
         "desktop-audio" => [desktop_audio, desktop_video, media_time, media_seek, media_volume, media_rate],
         "text-export" => [text_export],
         "range-text" => [range_text],
+        "scroll-spacing" => [scroll_spacing],
+        "web-links" => [web_links],
         "before-unload" => [before_unload],
         "gtk-live" => [live_delivery],
     }
@@ -620,6 +622,8 @@ impl NativeTables {
             "command.setRangeText" => self.range_text,
             #[cfg(feature = "text-export")]
             "command.saveFile.text" => self.text_export,
+            #[cfg(feature = "web-links")]
+            "command.openURL" => self.web_links,
             _ => false,
         }
     }
@@ -688,6 +692,20 @@ impl NativeTables {
     #[cfg(feature = "range-text")]
     pub const fn with_range_text(mut self) -> Self {
         self.range_text = true;
+        self
+    }
+
+    /// A portable scroller that reads each area's margins and its own padding.
+    #[cfg(feature = "scroll-spacing")]
+    pub const fn with_scroll_spacing(mut self) -> Self {
+        self.scroll_spacing = true;
+        self
+    }
+
+    /// A portable presenter that hands web addresses to the person's browser.
+    #[cfg(feature = "web-links")]
+    pub const fn with_web_links(mut self) -> Self {
+        self.web_links = true;
         self
     }
 

@@ -40,7 +40,7 @@ impl Resize {
         self.below.iter().chain(&self.records)
     }
 
-    fn release(self, arena: &FragmentArena) {
+    fn release(&self, arena: &FragmentArena) {
         arena.release(self.layout);
         for rec in self.records().filter(|rec| rec.held) {
             arena.release(rec.fragment);
@@ -108,8 +108,9 @@ impl Deferred {
 
 impl JobState {
     /// Puts `newer`, the root's next pass, in the place of `older`. A layout that `newer`
-    /// reused keeps the run that made it and the records below it.
-    fn replace_records(&self, older: Resize, newer: &mut Resize) {
+    /// reused keeps the run that made it and the records below it. Returns the room of
+    /// `older`'s records.
+    fn replace_records(&self, older: Resize, newer: &mut Resize) -> Vec<ColdObs> {
         let mut reused = HashMap::new();
         let made = older.records().any(|rec| rec.child_run.is_some());
         for (i, rec) in newer.records().enumerate().filter(|_| made) {
@@ -119,7 +120,8 @@ impl JobState {
             }
         }
         if reused.is_empty() {
-            return older.release(&self.arena);
+            older.release(&self.arena);
+            return older.records;
         }
         self.arena.release(older.layout);
         let mut runs = HashSet::new();
@@ -153,6 +155,7 @@ impl JobState {
         }
         below.append(&mut newer.below);
         newer.below = below;
+        older.records
     }
 
     /// Keeps the records of a resize the turn made as the turn commits; whether there
@@ -165,7 +168,11 @@ impl JobState {
         let mut resize = waiting.swap_remove(i);
         if let Some(i) = waiting.iter().position(|r| r.root == resize.root) {
             let older = waiting.swap_remove(i);
-            self.replace_records(older, &mut resize);
+            let mut room = self.replace_records(older, &mut resize);
+            if let Some(work) = self.spare_work.as_mut().filter(|_| room.capacity() <= 64) {
+                room.clear();
+                work.cold_obs.records = room;
+            }
         }
         resize.of_turn = false;
         self.deferred.waiting.push(resize);
@@ -186,9 +193,12 @@ impl<T: LayoutTree> Asking<'_, T> {
     ) {
         let state = &mut *self.state;
         state.arena.retain(layout);
+        // Zeroed memory costs more to ask for than to fill, short as the list is.
+        let mut new = Vec::new();
+        new.resize((state.pass_serial - base) as usize, false);
         let mut runs = Runs {
             base,
-            new: alloc::vec![false; (state.pass_serial - base) as usize],
+            new,
             old: HashSet::new(),
         };
         runs.insert(serial);

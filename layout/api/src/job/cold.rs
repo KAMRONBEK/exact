@@ -358,12 +358,18 @@ impl<'a> ColdContext<'a> {
         }
     }
 
+    /// Whether this pass records each run anew, so that no serial of an earlier one stands.
+    #[inline]
+    pub(crate) fn records_anew(&self) -> bool {
+        self.prev_of_this_run || self.state.deferred.over_waiting()
+    }
+
     /// The serial of the run that made `node`'s `prev`, or `None` when no observation of
     /// that run is applied, or a later run has replaced them: `prev` can be an older answer
     /// that a parent found again.
     #[inline]
     pub fn prev_serial(&self, node: NodeKey) -> Option<u64> {
-        if self.prev_of_this_run || self.state.deferred.over_waiting() {
+        if self.records_anew() {
             return None;
         }
         // Every child records anew what a run asks that shares another serial.
@@ -371,7 +377,7 @@ impl<'a> ColdContext<'a> {
         self.state
             .caches
             .observation(&node)
-            .filter(|o| o.accepted() == self.prev)
+            .filter(|o| o.accepted() == self.prev && !o.mixed())
             .map(|o| o.run_serial)
             .filter(|&s| s != 0 && (joins.is_none_or(|run| run == s)))
     }
@@ -641,6 +647,15 @@ impl<T: LayoutTree> Asking<'_, T> {
         shared.with(serial).unwrap_or(serial)
     }
 
+    /// Whether a fast run of `node` recorded less of a child than it read of it. An edit below
+    /// such a child goes on to `node`.
+    pub(crate) fn leaves_gaps(&self, node: NodeKey) -> bool {
+        self.state
+            .caches
+            .observation(&node)
+            .is_some_and(|obs| obs.gaps())
+    }
+
     /// Records what the boxes of a cold pass asked.
     pub(crate) fn apply_records(&mut self, records: &[ColdObs], shared: Shared<'_>) {
         let mut last_parent: Option<(NodeKey, Epoch)> = None;
@@ -658,6 +673,11 @@ impl<T: LayoutTree> Asking<'_, T> {
                     ep
                 }
             };
+            if rec.ineligible {
+                if let Some(obs) = self.state.caches.observation_mut(&rec.parent) {
+                    obs.set_gaps();
+                }
+            }
             let joins = shared.with(rec.parent_run);
             let caller = Some(&Caller {
                 node: rec.parent,
@@ -735,6 +755,12 @@ impl<T: LayoutTree> Asking<'_, T> {
                 child_run,
                 rec.ineligible,
             );
+            #[cfg(debug_assertions)]
+            if rec.ineligible {
+                let obs = self.state.caches.observation(&rec.child);
+                let stops = obs.is_some_and(|obs| obs.missed == Missed::Nothing);
+                assert!(!stops, "{:?} has a gap and is a boundary", rec.child);
+            }
         }
     }
 
@@ -797,7 +823,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             && budget.remaining > 1
             && match input {
                 CacheInput::Box(CacheKind::Layout, ..) => {
-                    !self.state.patched_live.contains_key(&q.node)
+                    !self.state.patched_live.contains_key(&q.node) || !self.leaves_gaps(q.node)
                 }
                 _ => false,
             };

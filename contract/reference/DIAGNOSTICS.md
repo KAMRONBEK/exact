@@ -147,6 +147,26 @@ component Label:
 4:7 [syntax-missing-provide] `Label` injects `accent`, and no component above this use provides it: in this component or one that uses it, write a `provide` section with `accent = …` indented under it
 ```
 
+### `syntax-slot-name-taken`
+
+```contract
+component App:
+  provide:
+    tone = "light"
+  view:
+    Group():
+      text "Item"
+component Group:
+  slot:
+    tone = "dark"
+  view:
+    children
+```
+
+```text
+5:5 [syntax-slot-name-taken] `Group` exposes `tone` already supplied here. Rename the slot bindings and their matching injects.
+```
+
 ### `syntax-provide-in-view`
 
 ```contract

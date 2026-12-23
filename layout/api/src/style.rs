@@ -653,6 +653,13 @@ impl BoxStyle {
     }
 }
 impl BoxStyle {
+    /// Whether this is a table cell with a definite height. Those of its row and row group are
+    /// not its own.
+    pub fn has_cell_height(&self, calc: &CalcTable) -> bool {
+        self.part == Some(BoxPart::TableCell)
+            && self.min_size[1] != LengthValue::Auto
+            && !self.min_size[1].reads_basis(calc)
+    }
     pub fn ratio_box_sizing(&self) -> BoxSizing {
         if self.aspect_ratio_content_box {
             BoxSizing::ContentBox

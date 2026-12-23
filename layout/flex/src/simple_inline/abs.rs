@@ -152,19 +152,17 @@ pub(super) fn place_simple_abs_children(
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn solve_abs_only_flex(
-    node: NodeKey,
-    s: &BoxStyle,
+    (node, info): (NodeKey, &NodeInfo<'_>),
     space: &ConstraintSpace,
     key: Option<(SpaceId, Epoch)>,
-    kids: &[NodeKey],
     abs_count: usize,
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
     depth: u8,
 ) -> Option<FragmentId> {
-    let tree = ctx.tree;
-    let c = Container::new(s, space, tree.calc_table()).ok()?;
+    let (s, kids) = (info.style, info.children);
+    let c = Container::new(s, space, ctx.tree.calc_table()).ok()?;
     let w_inner = c.used_inner(0, ZERO);
     let h_inner = c.used_inner(1, ZERO);
     let size = LayoutSize {
@@ -217,9 +215,7 @@ pub(super) fn solve_abs_only_flex(
         children: placed.finish(),
         ..Default::default()
     };
-    let id = ctx
-        .arena
-        .insert_box(key, space, &tree.node_info(node), frag);
+    let id = ctx.arena.insert_box(key, space, info, frag);
     if rec_obs {
         cold.set_last_serial(my_serial);
     }
