@@ -1,15 +1,8 @@
-//! CSS colours, parsed once for every reader (LLP 1056 D3): CSS Color 4's
-//! sRGB forms — hex, `rgb()`, `rgba()`, `hsl()`, `hsla()`, `hwb()`, the
-//! named colours, `transparent` and `currentColor` — and the canvas
-//! serialisation (`#rrggbb` when opaque, `rgba(r, g, b, a)` otherwise).
-//! The kernel's colour rows, a keyframe's colours and a canvas's styles all
-//! read with this parser. Canvas styles also compute `calc()`, `min()`,
-//! `max()` and `clamp()`. The
-//! wide forms (`lab()`, `lch()`, `oklab()`, `oklch()` and `color()` in
-//! `srgb`, `srgb-linear`, `display-p3`, `xyz`, `xyz-d50` and `xyz-d65`) are
-//! converted to sRGB and clipped, as an sRGB canvas draws them, and keep
-//! their own serialisation, as Chrome's getters return it. Parsing and
-//! arithmetic are `exact-color`'s (LLP 1100).
+//! Canvas colours and their serialisation (LLP 1056 D3).
+//!
+//! `exact-color` parses the colour and evaluates `calc()`, `min()`, `max()`
+//! and `clamp()` (LLP 1100). A wide colour keeps its original space alongside
+//! its clipped sRGB bytes for style getters and Display P3 drawing.
 
 use crate::property::Value;
 
@@ -102,7 +95,7 @@ pub fn parse(input: &str) -> Option<Parsed> {
     })
 }
 
-/// Motion interpolates with the original hue precision and unquantized alpha.
+/// Parse a colour with its original hue precision and unquantized alpha.
 pub fn parse_exact(input: &str) -> Option<Parsed> {
     parsed(exact_color::parse(input)?)
 }
@@ -124,9 +117,9 @@ fn rgba(c: exact_color::Rgba8) -> Rgba {
     }
 }
 
-/// Link the wide forms (`lab()`, `lch()`, `oklab()`, `oklch()`, `color()`) as
-/// motion values, which [`crate::color::parse`] refuses until the compiler
-/// calls this. Only a canvas calls [`parse`], so its styles need no link.
+/// Enable `lab()`, `lch()`, `oklab()`, `oklch()` and `color()` in the
+/// compiler's [motion values](crate::color::parse). Canvas [`parse`] and
+/// [`parse_exact`] accept these forms without this call.
 pub fn link_wide() {
     let _ = WIDE_VALUE.set(wide_value);
 }
