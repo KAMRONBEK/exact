@@ -69,11 +69,21 @@ internal inline fun SceneState.dispatchWheel(
     view: ExactCanvasView, event: MotionEvent, density: Float, blocked: Boolean, nativeFirst: Boolean,
     move: (SceneNode, CanvasHitResult, Int, Float) -> Unit,
 ): Boolean {
-    val step = ViewConfiguration.get(view.context).wheelStep(event) ?: return false
-    if (blocked) return true
+    val step = ViewConfiguration.get(view.context).wheelStep(event)
+    if (step != null && blocked) return true
     val hit = view.hitTest(event.x / density, event.y / density, wheel = true)
+    return takeWheel(
+        hit, step, density, nativeFirst, { view.hasVisibleNativeViewAt?.invoke(event.x, event.y) == true },
+    ) { node, offset -> move(node, hit, checkNotNull(step).axis, offset) }
+}
+
+/** Whether the canvas keeps the event. A null [step] is too small to scroll or not from a pointer. */
+internal inline fun SceneState.takeWheel(
+    hit: CanvasHitResult, step: WheelStep?, density: Float, nativeFirst: Boolean, nativeUnder: () -> Boolean,
+    move: (SceneNode, Float) -> Unit,
+): Boolean {
     if (nativeFirst && nodes[hit.nativeViewId]?.kind == KIND_NATIVE_VIEW) return false
-    if (scrollByWheel(hit, step, density) { node, offset -> move(node, hit, step.axis, offset) }) return true
-    // Keep an unconsumed step from reaching a native view behind a painted overlay.
-    return nativeFirst && hit.nativeViewId == 0 && hit.hitAny && view.hasVisibleNativeViewAt?.invoke(event.x, event.y) == true
+    if (step != null && scrollByWheel(hit, step, density, move)) return true
+    // Keep what does not scroll from reaching a native view behind a painted overlay.
+    return nativeFirst && hit.nativeViewId == 0 && hit.hitAny && nativeUnder()
 }

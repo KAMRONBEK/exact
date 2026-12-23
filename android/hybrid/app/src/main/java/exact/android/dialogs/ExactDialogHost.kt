@@ -740,7 +740,7 @@ internal class ExactDialogHost(
                                 resetSheetPredictiveBack(record)
                                 return@create
                             }
-                            val token = pb.onInvoked()
+                            val token = pb.invokeOnCanvas(record.sheetCanvas)
                             if (token == 0L) {
                                 if (!pb.isActive) resetSheetPredictiveBackVisuals(record)
                                 return@create

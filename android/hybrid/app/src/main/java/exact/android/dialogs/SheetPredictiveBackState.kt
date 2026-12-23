@@ -184,6 +184,13 @@ internal fun SheetPredictiveBackState.startOnCanvas(
     return preview
 }
 
+// Back without a swipe also ends a wheel scroll before the sheet starts to leave.
+internal fun SheetPredictiveBackState.invokeOnCanvas(canvas: ExactCanvasView?): Long {
+    val token = onInvoked()
+    if (token != 0L) canvas?.cancelActiveInteractionForPredictiveBack()
+    return token
+}
+
 /**
  * Decode an `EXDG` dialog tail from [buf], validating every count against remaining bytes
  * rather than arbitrary hard-coded caps (`P3`). Returns `null` if [buf] does not start with

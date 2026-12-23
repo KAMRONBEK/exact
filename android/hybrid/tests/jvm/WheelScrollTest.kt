@@ -64,6 +64,14 @@ internal fun testWheelScroll() {
     expect(2, 50f, up = -64f, offset = 32f)
     list.inert = true
     expect(1, 50f, up = -64f, offset = 32f)
+
+    // A turn too small to scroll stays with the overlay instead of reaching the native view under it.
+    fun taken(over: Boolean, native: Boolean) = scene.takeWheel(
+        CanvasHitResult().apply { hitAny = over }, null, 2f, nativeFirst = true, { native },
+    ) { _, _ -> error("nothing scrolls") }
+    requireHybridEquals(true, taken(over = true, native = true), "small step over an overlay")
+    requireHybridEquals(false, taken(over = false, native = true), "small step over a native view")
+    requireHybridEquals(false, taken(over = true, native = false), "small step with no native view")
 }
 
 private fun checkWheelHandoff() {
