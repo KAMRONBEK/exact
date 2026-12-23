@@ -53,6 +53,8 @@ pub struct Node {
     pub content_width: f32,
     pub content_height: f32,
     pub background: u32,
+    pub light_icons: Option<bool>,
+    pub shadow: Option<([f32; 4], u32)>,
     pub backdrop: f32,
     pub solid: u32,
     pub radii: [f32; 4],
@@ -61,6 +63,7 @@ pub struct Node {
     pub text_color: u32,
     pub has_text_color: bool,
     pub text_flags: u8,
+    pub text_align: u8,
     pub letter_spacing: f32,
     pub max_lines: u32,
     pub pointer_none: bool,
@@ -295,6 +298,7 @@ impl Mirror {
                 node.text_color = r.u32();
                 r.take(4 + 2 + 4);
                 let alignment = r.u8();
+                node.text_align = alignment & 0x7f;
                 node.text_flags = r.u8();
                 node.has_text_color = (node.text_flags & 16) != 0;
                 node.pointer_none = (node.text_flags & 32) != 0;
@@ -335,7 +339,20 @@ impl Mirror {
                 node.test_id = r.string();
                 node.image_url = r.string();
                 node.placeholder = r.string();
-                let has_hints = r.u8();
+                let mut has_hints = r.u8();
+                node.light_icons = match has_hints {
+                    0x40 | 0x41 => {
+                        let light = has_hints == 0x41;
+                        has_hints = r.u8();
+                        Some(light)
+                    }
+                    _ => None,
+                };
+                node.shadow = (has_hints == 0x80).then(|| {
+                    let shadow = (std::array::from_fn(|_| r.f32()), r.u32());
+                    has_hints = r.u8();
+                    shadow
+                });
                 node.picker = None;
                 node.caret_color = None;
                 node.field_hints = match has_hints {

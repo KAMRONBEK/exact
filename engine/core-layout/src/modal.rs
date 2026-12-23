@@ -284,7 +284,11 @@ impl CoreLayoutDriver {
             if p_meta.placed_parent == meta.placed_parent {
                 break;
             }
-            cur = p_meta.parent;
+            cur = self.table_placing(p_slot).or(p_meta.parent);
+            if let Some(anon) = cur.and_then(|p| self.table_anon_offset(p_meta.placed_parent, p)) {
+                sum_x += i64::from(anon.x.raw());
+                sum_y += i64::from(anon.y.raw());
+            }
         }
         LayoutPoint {
             x: LayoutUnit::from_raw((i64::from(meta.placed_offset.x.raw()) - sum_x) as i32),

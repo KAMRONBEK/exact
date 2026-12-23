@@ -217,6 +217,7 @@ impl Publication {
                 "bindings":plan.bindings.len(),"changes":changed.len()
             })
         });
+        let old = WebPlan::new(&self.plan);
         let lowering = crate::edit_timing::start();
         let mut styles = BTreeMap::new();
         let mut records = BTreeMap::new();
@@ -259,13 +260,19 @@ impl Publication {
                         .ok()?;
                         (themed == token && !declaration.root_height).then_some(declaration)
                     };
-                    let before = declaration(&WebPlan::new(&self.plan), before)
+                    let before = declaration(&old, before)
                         .ok_or("the paint binding differs from its retained declaration")?;
                     if before.text != record.css[range.clone()] {
                         return Err("the paint binding differs from its retained declaration");
                     }
                     let after = declaration(plan, after)
                         .ok_or("the candidate needs a different declaration shape")?;
+                    if before.opaque_background != after.opaque_background
+                        && plan.node(exact_plan::NodesId(site as u32)).parent.is_none()
+                    {
+                        // Compare the installed canvas script with a fresh projection.
+                        return Err("the root background changed opacity");
+                    }
                     if before.paired != after.paired {
                         return Err("the paint binding changes the document scheme");
                     }
@@ -482,15 +489,14 @@ fn changed_paint(
     let same_strings = old.strings == new.strings;
     let mut candidate = new.clone();
     let mut current = old.clone();
-    let tokens = if token {
-        Some(
-            paint_tokens(old, new, &mut current, &mut candidate)
-                .ok_or("token or theme is outside the fixed paint proof")?,
-        )
+    let readers = if token {
+        let tokens = paint_tokens(old, new, &mut current, &mut candidate)
+            .ok_or("token or theme is outside the fixed paint proof")?;
+        let tables = exact_plan_kernel_helpers::bridge::hold_theme_tables(old);
+        Some((WebPlan::new(old), tokens, tables))
     } else {
         None
     };
-    let old_web = tokens.as_ref().map(|_| WebPlan::new(old));
     let mut changed = BTreeMap::new();
     let mut accounted = HashMap::<Code, usize>::new();
     for (i, (before, after)) in old.bindings.iter().zip(new.bindings.iter()).enumerate() {
@@ -508,7 +514,7 @@ fn changed_paint(
             let next = literal(new, after).ok_or("new binding is outside fixed paint literals")?;
             changed.insert(i, (previous, next));
         }
-        if let Some((old_web, tokens)) = old_web.as_ref().zip(tokens.as_ref()) {
+        if let Some((old_web, tokens, _tables)) = &readers {
             if let Some(value) = token_reader(
                 old_web,
                 before,

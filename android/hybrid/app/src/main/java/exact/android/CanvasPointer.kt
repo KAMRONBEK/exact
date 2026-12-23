@@ -2,7 +2,9 @@ package exact.android
 
 import android.view.MotionEvent
 
-internal fun ExactCanvasView.hitTest(xDp: Float, yDp: Float, wheel: Boolean = false): CanvasHitResult =
+internal fun ExactCanvasView.hitTest(
+    xDp: Float, yDp: Float, editorId: Int = 0, wheel: Boolean = false,
+): CanvasHitResult =
     hitTestScene(
         scene,
         renderRootOverride,
@@ -11,6 +13,7 @@ internal fun ExactCanvasView.hitTest(xDp: Float, yDp: Float, wheel: Boolean = fa
         yDp,
         nativeViewsEnabled,
         hiddenReorderRowId(),
+        editorId,
         wheel,
     )
 

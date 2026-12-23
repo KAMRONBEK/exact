@@ -177,6 +177,8 @@ pub struct CoreLayoutDriver {
     covered: BTreeSet<SlotId>,
     math: Option<Box<math::BoxMath>>,
     math_slot: Option<(SlotId, bool)>,
+    // `()`, and so unread, unless the core selects layout diagnostics.
+    #[allow(dead_code)]
     inset_changes: exact_core::layout_seam::driver::InsetChanges,
     observations: Option<Rc<observations::Observations>>,
     observations_before: Option<Rc<observations::Observations>>,
@@ -491,14 +493,13 @@ impl CoreLayoutDriver {
 
     /// Find the native button or pop-up whose size depends on this caption.
     fn owning_button_slot(&self, mut slot: SlotId) -> Option<SlotId> {
-        for _ in 0..=exact_core::layout_seam::MAX_LAYOUT_DEPTH {
+        loop {
             let meta = self.nodes.find(&slot_key(slot))?;
-            if meta.owns_caption() && !meta.is_caption {
-                return Some(slot);
+            if !meta.is_caption {
+                return meta.owns_caption().then_some(slot);
             }
             slot = meta.parent?;
         }
-        None
     }
 
     /// Record a native button owner whose caption text or style changed (`LLP 1258.003` D1).

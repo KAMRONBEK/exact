@@ -379,9 +379,9 @@ refuse lost matches by name, and the ordinary replay names new matches.
   have zero advance. Keep their line breaks even when no font is ready.
   [CSS Grid 2 §9](https://www.w3.org/TR/css-grid-2/#subgrids)
 - **Table sizing.** A horizontal in-flow `display:table` can be empty or
-  contain block-level boxes. Those boxes share one anonymous cell, so their
-  floats occupy the same formatting context. The table solver fits the
-  columns to the available width. A percentage limit uses the full containing
+  contain blocks in one anonymous cell. The cell inherits text alignment
+  and its floats share a formatting context. The table solver fits columns
+  to the available width. A percentage limit uses the full containing
   block even when a float narrows the space. The reader refuses inline
   margins after a float and generated content on in-flow tables.
   An absolutely positioned CSS table can have a block `::before` in its
@@ -934,9 +934,10 @@ refuse lost matches by name, and the ordinary replay names new matches.
   boxes and rules that depend on later siblings or style attributes. Both
   browser documents retain the text and must fit the viewport.
 
-  For width, follow the available space through blocks and single-line
-  flex columns. A column item with automatic width must stretch without
-  automatic inline margins. In a 240 px column, a stretched item with a
+  Follow width through blocks and single-line flex columns. Aligned blocks
+  need whole-pixel widths. Keep inherited `-webkit-` values of `text-align`
+  (LLP 1186.000 S7.2). Auto-width column items must stretch without auto
+  inline margins. In a 240 px column, a stretched item with a
   10% left margin and `max-width:60%` is 144 px wide. Check only border-box
   widths below the body and horizontal offsets from a relatively positioned
   block parent. An existing harness log must be an empty, unstyled `div`
@@ -1004,6 +1005,16 @@ refuse lost matches by name, and the ordinary replay names new matches.
   first line starts 30 px from the fieldset's block-start edge.
   [HTML §15.3.12](https://html.spec.whatwg.org/multipage/rendering.html#the-fieldset-and-legend-elements) ·
   [CSS Align 3 §9](https://www.w3.org/TR/css-align-3/#baseline-rules)
+- **Flex fieldsets.** A legendless flex fieldset can sit directly under
+  the unstyled block body. Use horizontal left-to-right flow, zero padding,
+  static or relative positioning and automatic or pixel sizes. Check only
+  border-box sizes and offsets in one static call. An unstyled paragraph
+  can contain one plain break if the checks are independent of its text.
+
+  The [anonymous content box](https://html.spec.whatwg.org/multipage/rendering.html#anonymous-fieldset-content-box)
+  takes the flex properties and 100% height. A 200 px minimum height
+  leaves the column itself sized to its items. With a definite 200 px
+  height, the column has room to center a 100 px item at y = 50 px.
 - **Vertical baseline alignment.** The inherited `text-orientation: sideways`
   uses the alphabetic baseline without changing the writing mode or direction.
   Verify Ahem before measuring the ascent. In a vertical grid, a missing
@@ -1390,12 +1401,10 @@ origins remain unsupported.
 [CSS Overflow 3 §2.2](https://www.w3.org/TR/css-overflow-3/#scrollable) ·
 [§3.3](https://www.w3.org/TR/css-overflow-3/#overflow-propagation)
 
-The pinned profile reserves no space for scrollbars. On macOS the launcher
-selects `OverlayScrollbar:mode/overlay` in Chrome so neither the system
-preference nor the pointing device changes the gutter. Hiding classic
-scrollbars on macOS still leaves a 30 px deduction for a stable root
-gutter on both edges. On Linux the launcher passes `--hide-scrollbars`
-to recover the 15 px that Chrome reserves on each scrolling axis.
+The pinned profile reserves no space for scrollbars. On macOS and Linux
+the launcher selects `OverlayScrollbar:mode/overlay` in Chrome. Hiding
+classic scrollbars still reserves 15 px per edge when the root requests
+a stable gutter on both sides.
 
 The live replay checks forced scrollbars on the root and the body. Even with
 `scrollbar-gutter: stable both-edges` on the root, `100vw` by `100vh` remains

@@ -101,7 +101,7 @@ pub(super) fn try_patch_prev_block(
         let base = cursor.saturate_to_unit();
         let child_space = in_flow_space(cs, &cinfo, m, inner_w, None, strut, sp.env, calc);
         let reused = cold.reuse_child(ctx, None, (ch, &cinfo), &child_space);
-        let (child_id, child_run, child) = if let Some((id, _)) = reused {
+        let (child_id, child_run, child) = if let Ok((id, _)) = reused {
             (id, 0, ctx.arena.read_child(id, cs)?)
         } else {
             if !simple_child_ok(tree, ch, &cinfo, depth, solvers) {
@@ -134,7 +134,6 @@ pub(super) fn try_patch_prev_block(
         let offset_y = base + lead;
         if let Some(pser) = prev_serial {
             cold.record_obs(ColdObs::layout(
-                ctx.arena,
                 (node, Solver::Block, pser),
                 (ch, cs.display.child_solver(), child_run),
                 child_id,

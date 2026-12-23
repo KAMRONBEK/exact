@@ -235,7 +235,10 @@ pub(crate) fn fold_function(plan: &Plan, f: Stdlib, args: &[Value]) -> Option<Va
     asm.call(f);
     let bytes = asm.finish();
     let steps = exact_core_eval::lower(&bytes).ok()?;
-    let mut scope = super::calls::CallScope { params: args };
+    let mut scope = crate::bindings::ConstantScope {
+        params: args,
+        ..Default::default()
+    };
     exact_core_eval::run(&steps, plan, &mut scope).ok()
 }
 
@@ -324,8 +327,8 @@ pub(super) fn inline_derive(
 ) -> Checked<Entry> {
     let d = &plan.derives[id as usize];
     let option = plan.type_(d.ty).kind == exact_plan::TypeKind::Option;
-    if let Some(cache) = &scope.proof_derives {
-        return super::analysis::proof_read(plan, scope, cache, id, option);
+    if let Some(kind) = scope.proof_kind {
+        return super::analysis::proof_read(plan, scope, kind, id, option);
     }
     let owner = scope.owner(plan, d.owner)?;
     let mut value = super::lower_checked(plan, d.body, &owner, errors, traps, None)?;

@@ -148,9 +148,16 @@ mod seeds {
                 .replace("width=\"60\"", "width=\"40\"")
                 .replace("height=\"30\"", "height=\"20\"")
         );
+        let fieldset = simple("", &crate::findings::FLEX_FIELDSET.replace("column", "row"));
         let control = simple(
             "",
             r#"<div id="t" style="width:20px;height:10px" data-expected-width="20"></div>"#,
+        );
+        let legacy = simple(
+            "",
+            r#"<div style="position:relative;width:120px;text-align:-webkit-center">
+            <div id="t" style="width:40px;text-align:left" data-offset-x="40">Label</div>
+            </div>"#,
         );
         let subgrid = format!(
             r#"<!doctype html>{HARNESS}{AHEM}
@@ -321,6 +328,11 @@ mod seeds {
                 edit: Some(("&nbsp;", " ")),
                 ..same("missing-anonymous-item", row, "reading-differs")
             },
+            same("fieldset-row", fieldset.clone(), "pass"),
+            Seed {
+                edit: Some(("justify-content:center;", "justify-content:flex-start;")),
+                ..same("lost-fieldset-alignment", fieldset, "reading-differs")
+            },
             same("flex-minimums", minimums.clone(), "pass"),
             Seed {
                 edit: Some(("width:32px;", "width:40px;")),
@@ -407,6 +419,11 @@ mod seeds {
             Seed {
                 edit: Some(("grid-column-end:1;", "grid-column-end:auto;")),
                 ..same("lost-grid-end", area, "reading-differs")
+            },
+            same("legacy-text-align", legacy.clone(), "pass"),
+            Seed {
+                edit: Some(("text-align:-webkit-center;", "text-align:center;")),
+                ..same("lost-block-alignment", legacy, "reading-differs")
             },
             same("absolute-grid-alignment", aligned.clone(), "pass"),
             Seed {

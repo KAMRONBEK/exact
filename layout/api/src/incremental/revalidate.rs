@@ -226,7 +226,14 @@ impl LayoutJob {
                         || self.state.txn.scratch_queued.contains(&parent)
                         // A flex parent may consume sizing keywords that are
                         // invalid when this child is asked as a root.
-                        || self.tree.has_unread_keywords(node);
+                        || self.tree.has_unread_keywords(node)
+                        // The parent asks for it at a given height as well, now that its
+                        // content can be another there.
+                        || breaks_at_content_height(&self.tree, &self.state.arena, node)
+                            && !obs.questions.iter().any(|q| {
+                                matches!(q, ObservedEntry::Box(_, _, space, _)
+                                    if self.state.arena.space(*space).fixed[1].is_some_and(|f| f.1.0))
+                            });
                     (!refused).then_some(parent)
                 });
                 let parent = match isolated {

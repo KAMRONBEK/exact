@@ -118,6 +118,28 @@ macro_rules! window_constructor {
 }
 
 impl Session {
+    /// Report a changed motion preference. The engine keeps the old one when it refuses the turn,
+    /// so the next report tries again. Returns whether the owner must drain.
+    #[cfg(any(test, exact_reduced_motion))]
+    pub(crate) fn set_reduced_motion(&mut self, reduced: bool, now_ms: u64) -> bool {
+        let preferences = self.engine.viewport_sample().preferences;
+        if (preferences & 1 != 0) == reduced {
+            return false;
+        }
+        // A change can start a timer without changing the scene.
+        match self.engine.resize_preferences(preferences ^ 1) {
+            exact_engine_api::Verdict::Accepted | exact_engine_api::Verdict::Idle => {
+                self.pump_loader(now_ms);
+            }
+            verdict => {
+                let why = self.engine.resize_refusal().map(|r| r.detail);
+                let why = why.unwrap_or_default();
+                self.error = format!("reduced motion refused: {verdict:?} {why}");
+            }
+        }
+        true
+    }
+
     /// Apply one window sample and return the padding used by the native view.
     /// The IME and system bars overlap at the bottom rather than stacking.
     pub(crate) fn resize_window(
@@ -230,6 +252,8 @@ impl Session {
         }
         #[cfg(exact_material_type)]
         engine.stage_window_font(inputs.material);
+        #[cfg(any(test, exact_reduced_motion))]
+        engine.resize_preferences(inputs.reduced_motion.into());
         before_open(&mut engine)?;
         #[cfg(feature = "ibex-carrier")]
         let carrier = crate::core_engine::open_ibc_carrier(&engine, ibc)?;

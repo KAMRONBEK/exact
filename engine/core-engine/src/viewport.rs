@@ -515,6 +515,14 @@ where
         self.resize_placed(sample_in, gap)
     }
 
+    /// Change the preferences alone. The host has not measured a keyboard by reporting them.
+    pub fn resize_preferences(&mut self, preferences: u32) -> Verdict {
+        let mut next = self.viewport_sample();
+        next.preferences = preferences;
+        let gap = self.window.layout_env().keyboard_gap;
+        self.resize_placed_at::<true>(next, gap, None, None, false)
+    }
+
     /// Commit the host measurement and the clearance already supplied by placement together.
     pub fn resize_placed(&mut self, sample_in: ViewportSample, gap: f32) -> Verdict {
         self.resize_placed_at::<true>(sample_in, gap, None, None, true)

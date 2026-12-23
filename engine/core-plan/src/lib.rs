@@ -4,6 +4,10 @@
 //! or ownership restriction, so a partially supported binding is never lost.
 #![cfg_attr(exact_core_no_std, no_std)]
 extern crate alloc;
+
+const _: () =
+    assert!(exact_core::layout_seam::MAX_LAYOUT_DEPTH as usize == exact_plan::MAX_SITE_DEPTH);
+
 // The tests compile the shared style parser with its usual crate path.
 #[cfg(test)]
 extern crate self as exact_core_plan;
@@ -48,7 +52,7 @@ pub use computed::{
     guarded_forms, literal_value, math_px, may_return_unit, needs_guard_calls, open_line_height,
     open_style_supported, parse_scalar_open, parse_scalar_open_with,
     parse_scalar_open_with_numbers, solvers, themed_line_height, BoundStyle, Declaration, GridLink,
-    LineHeights, StyleLink, StyleUnit, StyleWrite, SCALAR_STYLES,
+    LineHeights, Mounted, StyleLink, StyleUnit, StyleWrite, SCALAR_STYLES,
 };
 pub use exact_core::style_ir::{Direction, StyleValue};
 pub use exact_core_data::{
@@ -124,6 +128,8 @@ pub use exact_scroll_placement::{
 };
 #[cfg(not(exact_core_no_std))]
 pub use state::hooks::{geometry_record, ActionHook, CanonicalPlanOptions, RootSettings};
+#[cfg(not(exact_core_product))]
+pub use state::DevelopmentLaunch;
 #[cfg(exact_host_appkit)]
 pub use state::HistoryStep;
 pub use state::{
@@ -151,6 +157,7 @@ pub fn input_record(
     direction: &str,
     kind: &str,
     data: Option<&str>,
+    composing: bool,
 ) -> Value {
     Value::record(vec![
         value.clone(),
@@ -161,7 +168,7 @@ pub fn input_record(
         Value::str(kind),
         data.map_or(Value::NONE, |s| Value::some(Value::str(s))),
         Value::Bool(false),
-        Value::Bool(false),
+        Value::Bool(composing),
     ])
 }
 
@@ -564,7 +571,7 @@ impl Links {
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.pan" | "handlers.event.pancancel")))
                 .or_else(|| metadata(host == AdmissionHost::Gtk && key.strip_prefix("command.").and_then(text_method).is_some()))
                 .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
-                .or_else(|| metadata(uikit && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.selectionchange")))
+                .or_else(|| metadata(uikit && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.selectionchange" | "handlers.event.compositionend")))
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
                 .or_else(|| metadata((appkit || authored) && matches!(key,
@@ -723,6 +730,8 @@ use style_selection::{binding_name, ordinal};
 pub(crate) use terminal::style as terminal_style;
 
 mod display_scope;
+#[cfg(not(exact_core_no_std))]
+pub use display_scope::filter_row_reader;
 pub use display_scope::{display_in_scope, inputs_in_scope, style_in_scope, DisplayScope};
 mod inspection;
 pub use native_tables::{is_refresh_owner, node_binds_refreshing};

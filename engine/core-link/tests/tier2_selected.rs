@@ -1405,7 +1405,7 @@ component App:
                 host,
                 Some(true),
                 false,
-                &mut Vec::new(),
+                &mut exact_core_link::ProductGaps::default(),
             )
             .unwrap();
             let padding = format!(
@@ -1414,5 +1414,34 @@ component App:
             assert!(code.contains(&padding), "{choice} missing {padding}");
         }
         exact_core_link::emit(&plan).unwrap();
+    }
+}
+
+#[test]
+fn android_selects_status_icons_and_shadows_independently() {
+    let path = std::env::temp_dir().join(format!("exact-paint-{}.plan", std::process::id()));
+    for (style, flags) in [
+        ("", "0 0"),
+        (r#"status-bar-style=(on ? "auto" : "light-content")"#, "1 0"),
+        (r#"box-shadow=(on ? "none" : "0 2px 4px red")"#, "0 1"),
+        (
+            r#"status-bar-style="dark-content" box-shadow="0 0 4px red""#,
+            "1 1",
+        ),
+    ] {
+        let source = format!("component App:\n  state on = true\n  view:\n    main {style}\n");
+        std::fs::write(&path, contract::compile(&source).unwrap().encode()).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_exact-core-link"))
+            .args(["--has-status-bar-style", "--has-box-shadows"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap().trim(),
+            flags,
+            "{style}"
+        );
     }
 }

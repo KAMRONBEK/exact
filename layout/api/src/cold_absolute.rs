@@ -223,7 +223,6 @@ impl ColdContext<'_> {
     #[inline(never)]
     pub fn place_absolute(
         &mut self,
-        ctx: &StepContext<'_>,
         parent: &AbsoluteParent,
         (node, solver): (NodeKey, Solver),
         child: &AbsoluteBox,
@@ -234,7 +233,7 @@ impl ColdContext<'_> {
             let parent = (parent.node, parent.solver, parent.run.0);
             self.record_obs(ColdObs {
                 ineligible: child.shrinks,
-                ..ColdObs::layout(ctx.arena, parent, (node, solver, run), fragment)
+                ..ColdObs::layout(parent, (node, solver, run), fragment)
             });
         }
         PlacedChild {

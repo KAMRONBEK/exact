@@ -281,6 +281,23 @@ pub(super) fn select_opt_in_hosts(
     Ok(hooks)
 }
 
+pub(super) fn frame_health(
+    manifest: &contract::Manifest,
+    shared_host: bool,
+) -> Result<&'static str> {
+    manifest
+        .admit_frame_health_host(!shared_host)
+        .map_err(Failure::check)?;
+    Ok(if manifest.frame_health_core() {
+        concat!(
+            include_str!("../../../frame-health/UIUpdateCounts.swift"),
+            include_str!("../../../frame-health/FrameHealth.swift"),
+        )
+    } else {
+        ""
+    })
+}
+
 /// Resident templates and the reference executable have no per-app deployment target.
 pub(super) fn deployment_target(
     simulator: bool,
@@ -1100,6 +1117,7 @@ fn link_and_finalize(
         };
     }
     check_hosts! {
+        ctx.manifest.frame_health_core(), "frame_health", "FrameHealth.swift" => ["FrameHealthTap", "UIUpdateLink"];
         hooks.select_control, "<select>", "Select.swift" => ["SceneSelect"];
         hooks.slider, "a range control", "Slider.swift" => ["SceneSlider"];
         hooks.switch_control, "a switch", "Switch.swift" => ["SceneSwitch"];

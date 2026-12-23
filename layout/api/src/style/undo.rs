@@ -3,21 +3,35 @@ use super::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
-use crate::{fills_column, may_read_basis, own_reads_block_basis};
+use crate::{fills_column, is_full_height, keeps_item_full, may_read_basis, own_reads_block_basis};
 use admission::BitmapEdit;
 use alloc::rc::Rc;
+
+/// Why a column as tall as its content was laid out without an item's reading of its height.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Excuse {
+    #[default]
+    None,
+    /// The item takes the space its siblings leave (`fills_column`).
+    Fills,
+    /// The only item, it is as tall as the column (`is_full_height`). A sibling that joins it
+    /// and has a height gives the column another, so that the boxes above are asked again.
+    Full,
+}
 
 /// What the boxes above a box know of the lengths in its flow that read a height.
 #[derive(Clone, Copy, Default)]
 struct HeightReaders {
     /// A length of the box reads the height of the box around it.
     own: bool,
-    /// Its only such length is the basis of an item that takes the space its siblings leave
-    /// (`fills_column`): a column as tall as its content was laid out without reading it.
-    excused: bool,
+    /// Why that does not count, where it has no other such length.
+    excuse: Excuse,
     /// The box, or one inside it, may read the height of a box above it. Hidden and absolute
     /// boxes inside it count too.
     inside: bool,
+    /// The same, but not where the box has a height in pixels that its flex basis replaces:
+    /// that box may have been taken for one that ends the reading.
+    counted: bool,
     /// It is a growing item of a column: beside it, no other is excused.
     grows: bool,
 }
@@ -128,13 +142,14 @@ fn is_flex_column(s: &BoxStyle) -> bool {
 }
 
 /// Whether a box as tall as its content passes that on to its items, so that one of them can
-/// be excused from reading its height.
-fn keeps_content_height(s: &BoxStyle) -> bool {
-    is_flex_column(s)
+/// have each excuse from reading its height.
+fn excuses(s: &BoxStyle) -> [bool; 2] {
+    let fills = is_flex_column(s)
         && s.flex_wrap == FlexWrap::Nowrap
         && (s.flex_basis == LengthValue::Auto || s.flex_basis.is_percentage())
-        && s.size[1] == LengthValue::Auto
-        && s.max_size[1] == LengthValue::Auto
+        && (s.size[1] == LengthValue::Auto || is_full_height(s))
+        && s.max_size[1] == LengthValue::Auto;
+    [fills, fills && keeps_item_full(s)]
 }
 
 /// True when `new_s` differs from `old_s` solely in interior container properties that
@@ -148,6 +163,9 @@ fn self_only_style_change(
 ) -> bool {
     if old_s.leaf_sizing == crate::LeafSizing::Button
         || old_s.aspect_ratio.is_some()
+        // A fieldset reads the legend's alignment when placing it.
+        || (old_s.part == Some(BoxPart::RenderedLegend)
+            && old_s.grid_container.legacy_text_align != new_s.grid_container.legacy_text_align)
         || (old_s.display != Display::Block && !old_s.display.is_flex_or_grid())
         || !old_s.same_outer(new_s, false)
     {
@@ -398,13 +416,21 @@ impl SimpleTree {
             .map(|p| self.style(p))
             .filter(|p| is_flex_column(p));
         let own = own_reads_block_basis(s, column.is_some(), &self.calc);
+        let excuse = if !own || column.is_none_or(|p| p.flex_wrap != FlexWrap::Nowrap) {
+            Excuse::None
+        } else if is_full_height(s) {
+            Excuse::Full
+        } else if fills_column(s, &self.calc) && !own_reads_block_basis(s, false, &self.calc) {
+            Excuse::Fills
+        } else {
+            Excuse::None
+        };
+        let inside = !self.has_given_height(k) && may_read_basis(self, k, 1);
         HeightReaders {
             own,
-            excused: own
-                && column.is_some_and(|p| p.flex_wrap == FlexWrap::Nowrap)
-                && fills_column(s, &self.calc)
-                && !own_reads_block_basis(s, false, &self.calc),
-            inside: !self.has_given_height(k) && may_read_basis(self, k, 1),
+            excuse,
+            inside,
+            counted: inside && !s.size[1].is_nonneg_finite_px(),
             grows: column.is_some() && s.flex_grow > 0.,
         }
     }
@@ -432,7 +458,12 @@ impl SimpleTree {
 
     /// Whether `k`'s percentage heights inside resolve without the boxes above it.
     fn has_given_height(&self, k: NodeKey) -> bool {
-        self.style(k).size[1].is_nonneg_finite_px()
+        let s = self.style(k);
+        s.size[1].is_nonneg_finite_px()
+            && (s.flex_basis == LengthValue::Auto
+                || !self
+                    .parent(k)
+                    .is_some_and(|p| is_flex_column(self.style(p))))
     }
 
     /// Tells the boxes above `k`, up to the first with a given height, that a length in its
@@ -448,8 +479,9 @@ impl SimpleTree {
     ) {
         let Some(on_crossed) = crossed else { return };
         let now = self.height_readers(k);
-        let began = now.own && (!before.own || before.excused && !now.excused)
-            || now.inside && !before.inside
+        let began = now.own
+            && (!before.own || before.excuse != Excuse::None && now.excuse != before.excuse)
+            || now.inside && !before.counted
             || now.grows && !before.grows && self.may_be_beside_excused(k);
         if !began {
             return;
@@ -480,7 +512,7 @@ impl SimpleTree {
             .map(|&c| self.height_readers(c))
             .filter(|readers| readers.grows);
         match growing.next() {
-            Some(readers) => readers.excused && growing.next().is_none(),
+            Some(readers) => readers.excuse == Excuse::Fills && growing.next().is_none(),
             None => items.len() > LOOKED_AT,
         }
     }
@@ -677,7 +709,8 @@ impl SimpleTree {
         let style = computed(style);
         let local = crossed.is_some();
         let readers = self.height_readers(k);
-        let kept = local && keeps_content_height(self.style(k)) && !keeps_content_height(&style);
+        let excused = excuses(self.style(k));
+        let kept = local && (0..2).any(|i| excused[i] && !excuses(&style)[i]);
         let basis_height = local && self.has_basis_height(k);
         let turned = local
             && is_flex_column(self.style(k)) != is_flex_column(&style)
@@ -1125,6 +1158,7 @@ impl SimpleTree {
             | (u8::from(fixed_px_inline) * SubtreeHints::NODE_FIXED_PX_INLINE)
             | (u8::from(no_own_block_basis) * SubtreeHints::NODE_NO_OWN_BLOCK_BASIS)
             | (u8::from(only_width_reads_basis) * SubtreeHints::NODE_ONLY_WIDTH_READS_BASIS)
+            | s.cold_flex_flags()
     }
 
     /// Read before a style edit, while the subtree totals still describe the old box.
@@ -1142,7 +1176,7 @@ impl SimpleTree {
     pub(crate) fn refresh_node_flags(&mut self, k: NodeKey, known: Option<SubtreeDeps>) {
         let n = self.node(k);
         let flags = if n.has_leaf {
-            0
+            n.style.cold_flex_flags() & SubtreeHints::NODE_PLAIN_ITEM
         } else {
             let deps = known.unwrap_or_else(|| n.style.dependencies(&self.calc));
             Self::compute_node_flags(&n.style, &n.text_style, &self.calc, &deps)

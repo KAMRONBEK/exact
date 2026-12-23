@@ -95,20 +95,10 @@ pub(crate) fn script(
         return Err("mutation routes".into());
     }
     let (mut reply_source, app_mutations) = host::mutation_sends(plan)?;
-    let full_plan;
-    let cap_plan = if plan.facts.tx_split {
-        full_plan = plan.selection();
-        &full_plan
-    } else {
-        plan
-    };
-    let (derives, bindings) = crate::bindings::selection(cap_plan);
-    plan.facts.derive_cache.set(derives);
-    plan.facts.binding_graph.set(
-        bindings
-            || crate::resource::sources::platforms(cap_plan)
-            || crate::mode::retained(cap_plan),
-    );
+    let app = plan.facts.tx_split.then(|| plan.selection());
+    let cap_plan = app.as_ref().unwrap_or(plan);
+    crate::bindings::select_graph(cap_plan);
+    crate::bindings::share_graph(cap_plan, plan);
     let instances = crate::bindings::scoped(cap_plan)
         || plan.component_def_frames.iter().any(|df| df.slots.len > 0)
         || authored.map_or_else(
@@ -1007,6 +997,15 @@ pub(crate) fn script(
     row_hooks.client_shell = plan.facts.route_options.client_shell;
     row_hooks.menu_pointer = plan.view_handlers().any(|h| events::menu_record(plan, &h));
     row_hooks.route_blur = route_blur;
+    // A lone input handler normally uses the control writer, which skips files.
+    row_hooks.file_input = !multi
+        && plan.facts.modules.file_input
+        && kinds.contains(&E::Input)
+        && plan.view_nodes().any(|(site, node)| {
+            node.handlers.len == 1
+                && events::handles(plan, &node, E::Input)
+                && crate::modules::is_file_input(plan, site, &node)
+        });
     row_hooks.unbound_multi_input = !routed
         && multi
         && plan.view_nodes().any(|(_, node)| {

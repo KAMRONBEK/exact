@@ -70,6 +70,8 @@ fn solve_simple_flex_items(
     let mut n = 0usize;
     // An item to lay out once its siblings are measured.
     let mut grower = None;
+    // Whether a definite height would leave every item as it is laid out here.
+    let mut proved = true;
 
     for &ch in kids {
         let cinfo = tree.node_info(ch);
@@ -181,7 +183,7 @@ fn solve_simple_flex_items(
         it.flags = 0;
         it.obs_flags = 0;
         it.obs_serial = 0;
-        it.auto_margin = auto_margin;
+        it.sides = auto_margin;
         it.set_stretch(stretch);
         it.set_is_leaf(leaf_src.is_some());
         it.set_is_container(has_kids);
@@ -214,8 +216,8 @@ fn solve_simple_flex_items(
                 cold_path();
                 let max_w = held_max_content_width(it, m, space.env, ctx, cold, budget, depth);
                 match max_w {
-                    Some(w) if w > offer => crate::intrinsic::simple_min_content_width(
-                        ch, space.env, ctx, cold, budget, depth,
+                    Some(w) if w > offer => crate::intrinsic::simple_content_width(
+                        ch, space.env, false, ctx, cold, budget, depth,
                     )
                     .map(|min_w| it.clamp(0, min_w.max(offer))),
                     w => w,
@@ -265,6 +267,8 @@ fn solve_simple_flex_items(
                 min_content_main =
                     ratio_minimum(r, cs, edges, a, cross_known, min[b], max, size[a]);
             }
+            // A height given to the row later gives the box its width, or its least width.
+            proved &= a != 0 || !stretch || opt_base.is_some() && !automatic_min;
         }
         it.set_needs_auto_min(
             automatic_min && (has_kids || (leaf_src.is_some() && opt_base.is_some())),
@@ -876,7 +880,7 @@ fn solve_simple_flex_items(
             let relines = b == 0
                 && !single_line
                 && (it.holds_taken_answer() && cold.answers_generally()
-                    || crate::intrinsic::breaks_at_content_height(tree, ctx.arena, it.node));
+                    || breaks_at_content_height(tree, ctx.arena, it.node));
             if reads_height || relines {
                 return None;
             }
@@ -921,7 +925,6 @@ fn solve_simple_flex_items(
     let mut placed = PlacedChildren::with_hint(ctx.arena, n + m.abs_count);
     let mut bounds = ScrollContent::default();
     let mut baselines = Baselines::default();
-    let mut proved = true;
     let mut can_bookmark = cold.recording_obs() && patch::can_bookmark_flex_column(s, m, inner[1]);
     let [m_before, m_after] = [[3, 1], [0, 2], [1, 3], [2, 0]][a + 2 * usize::from(reversed)];
     let [c_before, c_after] = if b == 0 { [3, 1] } else { [0, 2] };
@@ -1065,11 +1068,13 @@ fn solve_simple_flex_items(
                 let cid = if let Some(id) = reused {
                     cold_path();
                     it.set_obs_reused_prev(true);
+                    it.set_given(&child_space);
                     it.obs_serial = 0;
                     id
                 } else {
                     it.set_obs_reused_prev(false);
                     it.obs_serial = if cold.recording_obs() {
+                        it.set_given(&child_space);
                         cold.alloc_serial()
                     } else {
                         0
@@ -1110,11 +1115,6 @@ fn solve_simple_flex_items(
                 );
             }
             proved &= child_proof != HeightProof::Unproved;
-            // A height given to the row later gives such a box its width.
-            if a == 0 && it.has_ratio() && it.stretch() && !it.basis_definite() {
-                cold_path();
-                proved = false;
-            }
             if can_bookmark {
                 cold_path();
                 can_bookmark = patch::flex_item_bookmark_ok(

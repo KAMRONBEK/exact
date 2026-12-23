@@ -58,6 +58,11 @@ pub(super) fn unaligned(a: GridAlignment) -> bool {
     )
 }
 
+#[inline]
+pub(super) fn plain_justify_items(s: &BoxStyle) -> bool {
+    !s.grid_container.legacy_text_align && unaligned(s.grid_container.justify_items)
+}
+
 /// Placement inputs shared by cold block layout and incremental row reuse.
 #[inline]
 pub(super) fn plain_placement(s: &BoxStyle) -> bool {
@@ -241,7 +246,7 @@ impl Metrics {
                 self.definite[0] = self.definite[1];
                 self.grows[0] = s.automatic_content_minimum(0);
             }
-        } else if self.size == [None; 2] && !sp.ignore_own_bounds[0] {
+        } else if self.size == [None; 2] && !sp.ignore_own_size[0] {
             if s.min_size[1] != LengthValue::Auto {
                 self.min[0] = self.clamp(0, raw(self.min[1], 0));
             }
@@ -387,6 +392,10 @@ impl Metrics {
             specified,
         ))
     }
+    pub(super) fn width_without_content(&self) -> Option<U> {
+        self.size[0].filter(|_| !self.grows[0])
+    }
+
     pub(crate) fn resolve_natural_width(
         &self,
         style: &BoxStyle,
@@ -405,6 +414,20 @@ impl Metrics {
             return Ok((self.clamp(0, w), self.definite[0]));
         }
         self.fit_inline(style, space, calc, intrinsic)
+    }
+
+    /// Fit a box to its inline offer, which a ratio must not transfer to its height first.
+    pub fn fit_offer(
+        style: &BoxStyle,
+        space: ConstraintSpace,
+        calc: &CalcTable,
+        content: Option<MinMaxSizes>,
+    ) -> Result<(U, bool), UnitDiagnostic> {
+        let mut unoffered = space;
+        unoffered.available[0] = Available::MaxContent;
+        let metrics = Self::new(style, &unoffered, calc)?;
+        let sizes = content.unwrap_or_else(|| MinMaxSizes::fixed(metrics.edges[0]));
+        metrics.fit_inline(style, &space, calc, sizes)
     }
 
     /// Fit the intrinsic border-box range to the inline offer, preferred size

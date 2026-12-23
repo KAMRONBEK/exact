@@ -246,6 +246,8 @@ pub struct BootInputs<'a> {
     pub material: Option<exact_core::style_ir::BodyFont>,
     pub kept: Option<&'a [u8]>,
     pub ibc: Option<Vec<u8>>,
+    #[cfg(any(test, exact_reduced_motion))]
+    pub reduced_motion: bool,
     #[cfg(any(exact_wall_clock, not(exact_core_product)))]
     pub wall_clock: Option<WallClockSample>,
 }
@@ -362,6 +364,8 @@ impl Session {
         let wall_clock = wall_clock::launch_facts(&mut engine, inputs.wall_clock);
         #[cfg(exact_material_type)]
         engine.stage_window_font(inputs.material);
+        #[cfg(any(test, exact_reduced_motion))]
+        engine.resize_preferences(inputs.reduced_motion.into());
         #[cfg(feature = "ibex-carrier")]
         let carrier = core_engine::open_ibc_carrier(&engine, ibc)?;
         #[cfg(not(feature = "ibex-carrier"))]

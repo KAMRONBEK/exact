@@ -588,7 +588,11 @@ impl GridFrame {
                 let own = geometry.basis[1].filter(|_| !fit.intrinsic_bounds[1]);
                 fit.inner = own.unwrap_or(geometry.limits[1][0]);
             }
-            self.start_layout();
+            if self.stack_axis() == Some(0) && geometry.basis[0].is_none() {
+                self.start_axis(ctx, 0, None)?;
+            } else {
+                self.start_layout();
+            }
         }
         Ok(None)
     }
@@ -672,7 +676,7 @@ impl GridFrame {
         if space.fixed[1] == spec.space.fixed[1] {
             return true;
         }
-        let Some((target_h, Definite(true))) = space.fixed[1].filter(|_| !spec.exact_only) else {
+        let Some((target_h, _)) = space.fixed[1].filter(|_| !spec.exact_only) else {
             return false;
         };
         let writing = self.geometry.as_ref().unwrap().writing;

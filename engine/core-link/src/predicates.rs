@@ -563,8 +563,7 @@ pub fn plan_uses_inline_controls(plan: &Plan) -> bool {
 
 /// Whether `p` declares any inline `<svg>` vector node (`vectors.bin`).
 pub fn plan_uses_vectors(p: &Plan) -> bool {
-    let svg = NodeType::Svg as u8;
-    p.nodes.iter().any(|n| n.node_type == svg)
+    p.nodes.iter().any(|n| n.node_type == NodeType::Svg as u8)
 }
 
 /// Whether `p` declares any `href` property binding that can resolve to an external URL
@@ -672,4 +671,11 @@ pub fn refresh_sites(p: &Plan) -> impl Iterator<Item = exact_core_plan::Admissio
                 .map(move |id| AdmissionSite::NodeBinding(owner, id));
             handlers.chain(bindings)
         })
+}
+
+pub fn plan_uses_reduced_motion(p: &Plan) -> bool {
+    p.resources.iter().any(|row| {
+        p.str(row.source) == "exactViewport"
+            && p.field_index(row.ty, "prefersReducedMotion").is_some()
+    })
 }

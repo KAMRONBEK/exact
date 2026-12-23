@@ -146,12 +146,9 @@ impl BoxGeometry {
             }
             limits[0] = limits[0].max(floor);
         } else if !input.ignore_preferred_inline_size
-            && if style.uses_intrinsic_keyword(0) || style.flex_item_keywords.preferred(0).is_some()
-            {
-                !input.ignore_inline_bounds
-            } else {
-                self.basis[1].is_some()
-            }
+            && (!input.ignore_inline_bounds
+                || !style.uses_intrinsic_keyword(0)
+                    && style.flex_item_keywords.preferred(0).is_none())
         {
             if let Some(fit) = self.inline_transfer(style) {
                 sizes = fit.apply(raw);
@@ -618,7 +615,10 @@ impl ItemGeometry {
                         }
                     }
                 }
-                space.fixed[child_axis] = Some((size.min(max).max(min), Definite(true)));
+                let definite = child_axis == 0
+                    || style.part != Some(BoxPart::TableCell)
+                    || table::has_cell_height(style, calc);
+                space.fixed[child_axis] = Some((size.min(max).max(min), Definite(definite)));
             }
             space.available[child_axis] = Available::Definite(available_size);
         }
@@ -1117,6 +1117,9 @@ impl GridFrame {
         index: usize,
     ) -> Result<ItemGeometry, UnitDiagnostic> {
         let mut geometry = self.item_geometry(ctx, item, None)?;
+        if let Some((height, definite)) = &mut geometry.space.fixed[1] {
+            definite.0 |= self.table_grows_cell(item.node, *height);
+        }
         let input = self.next_column(index).map(|c| c.input);
         if !geometry.space.orthogonal_flow || geometry.baseline_preference(1).is_some() {
             return Ok(geometry);

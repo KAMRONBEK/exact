@@ -9,6 +9,8 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
+status-bar = []
+box-shadows = []
 clipboard-writer = ["dep:exact-pkg-clipboard"]
 inline-text = []
 app-modules = ["exact-core-engine/app-modules"]
@@ -112,4 +114,5 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_field_sizing)',
   'cfg(exact_wall_clock)',
   'cfg(exact_page)',
+  'cfg(exact_reduced_motion)',
 ] }

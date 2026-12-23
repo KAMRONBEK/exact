@@ -1,9 +1,11 @@
 //! Android control and surface paint (LLP 1172.001, LLP 1053.000, LLP 1069.011).
 
+#[cfg(all(exact_scene_admission, any(exact_caret_color, exact_dynamic_colours)))]
+use exact_scene::ScopeAccent;
 #[cfg(exact_native)]
 use exact_scene::{ButtonFace, Material, Node, Snapshot};
 #[cfg(all(exact_native, exact_scene_admission))]
-use exact_scene::{ColourScope, Revision, ScopeAccent, ScopeScheme, Table};
+use exact_scene::{ColourScope, Revision, ScopeScheme, Table};
 #[cfg(all(exact_native, exact_scene_admission))]
 use std::collections::{BTreeSet, HashMap};
 

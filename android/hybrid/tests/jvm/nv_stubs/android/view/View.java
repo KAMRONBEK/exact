@@ -160,9 +160,10 @@ public class View {
         setPositionForTest(l, t);
         setSizeForTest(r - l, b - t);
     }
-    public void setFocusable(boolean value) {}
     public void setFocusableInTouchMode(boolean value) {}
     public void postInvalidateOnAnimation() { invalidate(); }
+    public boolean hardwareForTest = true;
+    public boolean isHardwareAccelerated() { return hardwareForTest; }
     public void postOnAnimation(Runnable task) { frameForTest = task; }
     public void invalidate() { invalidateCount++; }
     public void clearFocus() { clearFocusCount++; }

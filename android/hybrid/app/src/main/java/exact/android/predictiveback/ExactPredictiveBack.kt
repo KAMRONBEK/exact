@@ -629,7 +629,9 @@ internal class PredictiveBackController {
     private var cachedFrameH: Float = -1f
     private var cachedFrameDensity: Float = -1f
 
-    val blocksWheel: Boolean get() = swipeActive || phase != ExactPredictiveBack.Phase.IDLE
+    internal val inProgress: Boolean
+        get() = swipeActive || phase != ExactPredictiveBack.Phase.IDLE
+
     val isActive: Boolean
         get() = phase != ExactPredictiveBack.Phase.IDLE && target != null
 

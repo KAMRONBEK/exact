@@ -176,6 +176,7 @@ fn swift_files_are_formatted() {
         "list-placement",
         "tabs",
         "fonts",
+        "frame-health",
         "worker",
     ]
     .into_iter()

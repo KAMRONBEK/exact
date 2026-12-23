@@ -408,15 +408,16 @@ pub(super) fn record_grid_child_obs(
 ) {
     use crate::tracks::Breadth;
     let child = (ch, display.child_solver(), child_run);
-    let obs = ColdObs::layout(arena, (parent, Solver::Grid, parent_run), child, cid);
-    let space = arena.space(obs.space);
+    let obs = ColdObs::layout((parent, Solver::Grid, parent_run), child, cid);
     let col_auto = cols[c0..c1]
         .iter()
         .any(|c| c.min == Breadth::Auto || c.max == Breadth::Auto);
     // An automatic track took its size from the item's content, which a layout that reads
     // the track's size does not show.
-    let reads = |axis: usize| space.fixed[axis].is_some() || space.percent_basis[axis].is_some();
-    let ineligible = fitted || (col_auto && reads(0)) || (row_auto && reads(1));
+    let [reads_width, reads_height] = arena.with_space(cid, |_, space| {
+        [0, 1].map(|axis| space.fixed[axis].is_some() || space.percent_basis[axis].is_some())
+    });
+    let ineligible = fitted || (col_auto && reads_width) || (row_auto && reads_height);
     let obs = ColdObs { ineligible, ..obs };
     if !kept || !cold.observed(&obs) {
         cold.record_obs(obs);

@@ -26,7 +26,7 @@ internal fun presentationHandler(looper: Looper): Handler = Handler.createAsync(
  * Android Activity hosting the hybrid HWUI canvas and native platform primitives (LLP 1207 Q2).
  * All native library loading, plan decoding, layout, and network work run off the UI thread (P2).
  */
-class ExactActivity : PageActivity() {
+class ExactActivity : MotionActivity() {
     // One FIFO for every owner result. A pending traversal can still draw a ready scene.
     private val presentations = presentationHandler(Looper.getMainLooper())
 
@@ -149,6 +149,7 @@ class ExactActivity : PageActivity() {
         }
         if (EXACT_LOCAL_CALLS) localCalls?.restoreRequests(savedInstanceState)
         if (EXACT_WALL_CLOCK) wallClock?.register()
+        if (EXACT_REDUCED_MOTION) bindMotion(owner, { sessionHandle }, ::nowMs) { drainOwner() }
         bootStartMs = SystemClock.uptimeMillis()
 
         // Only a UI launch can start these workers. Neither needs window geometry.
@@ -471,7 +472,10 @@ class ExactActivity : PageActivity() {
                 splashExit.handoff(separateWindow) {
                     view.remove()
                     // Android 12 restores the appearance saved at attachment, before any theme change.
-                    if (Build.VERSION.SDK_INT <= 32) window.applySystemBarAppearance(darkMode)
+                    if (Build.VERSION.SDK_INT <= 32) {
+                        window.applySystemBarAppearance(darkMode)
+                        if (STATUS_BAR_STYLE) canvasView.invalidate()
+                    }
                 }
                 if (view.parent == null) return@setOnExitAnimationListener
                 view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS

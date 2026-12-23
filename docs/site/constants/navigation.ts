@@ -239,6 +239,7 @@ export const sections: NavSection[] = [
           'install-a-device-module': 'Add the ready-made camera, contacts, reminders, scanner, speech or storage provider, with the grants and Apple purpose keys each one needs.',
           'port-a-label-scanner': 'Read the text in a label photo on an iPhone, iPad or Mac with the scanner module, and tune recognition for serial numbers or prose.',
           'keep-files-between-launches': "Write durable and cached files from app.ts, separate each account's files on iOS and import the files an Exact 2 app left behind.",
+          'send-a-batch-to-supabase-on-android': 'Use a guest login across app launches without passing either Supabase token to TypeScript.',
           'tell-a-refresh-from-a-relaunch': 'Compare a process identifier with a saved marker, so a reload of the app runtime does not look like a crash.',
           'choose-the-public-interface': 'Declare operations, records, events and views in module.contract, share a type between packages and carry 64-bit IDs as strings.',
           'cancel-a-thumbnail-read-when-its-key-changes': 'Key a read by size and URL, so resizing a window retires the old request and its late answer cannot replace the new one.',
@@ -312,6 +313,7 @@ export const sections: NavSection[] = [
           'find-the-closest-pass-in-an-animation': 'Sample a toe and a moving rail through each tick, and fail a test when the gap between them gets too small.',
           'check-a-boot-between-ticks': 'Sample a point on an animated joint at the start, middle and end of a tick, in world coordinates.',
           'draw-a-cable-between-two-animated-characters': 'Follow a hand joint on each of two characters every frame, so both cable ends keep to the arcs the hands make.',
+          'trace-both-hands-through-a-swing': 'Sample a few joints at many times between ticks, with each shared parent sampled once, and leave the drawn pose alone.',
           'check-the-delivered-pixels': 'Read colours back from a held native run, test regions of the picture and set up a software adapter on Linux.',
         },
       },
@@ -537,7 +539,7 @@ export const sections: NavSection[] = [
         route: 'contractFunctions',
         path: '/docs/reference/contract-functions',
         source: '@main/contract/reference/docs/contract-grammar.md',
-        description: 'Look up each standard Contract function with its result and an example, and the forms that read and write a collection.',
+        description: 'Look up standard Contract functions, collection operations and test steps, with examples and the commands that run each test.',
       },
       {
         route: 'controls',
@@ -629,7 +631,7 @@ export const sections: NavSection[] = [
         route: 'contractCard',
         path: '/docs/agents/contract-card',
         source: '@main/contract/reference/CARD.md',
-        description: 'Every Contract function, tag, part and test step on one page, as contract vocab prints it.',
+        description: 'Contract functions, tags, parts and common test steps on one page, as contract vocab prints them.',
       },
     ],
   },
@@ -712,7 +714,7 @@ export const homeCards: { route: string; path: string; title: string; descriptio
 
 export const agentRows: { title: string; detail: string; anchor: string }[] = [
   { title: 'Start prompt', detail: 'The one file to read first', anchor: 'start-prompt' },
-  { title: 'Contract lookup card', detail: 'Every function, tag and test step', anchor: 'look-up-the-language' },
+  { title: 'Contract lookup card', detail: 'Functions, tags and common test steps', anchor: 'look-up-the-language' },
   { title: 'Search these docs', detail: 'MCP server, /ask and WebMCP tools', anchor: 'search-these-docs' },
   { title: 'Markdown pages', detail: 'Add .md to any page URL', anchor: 'markdown-pages' },
   { title: 'llms.txt', detail: 'Every page in one index', anchor: 'llmstxt' },

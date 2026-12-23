@@ -280,6 +280,8 @@ fn build_at(
         None => return Err("app source needs a parent directory".into()),
     };
     let manifest = contract::Manifest::read(app_dir).map_err(Failure::check)?;
+    let shared_host = resident.is_some() || options.reference || own.is_shared_host();
+    let frame_health = swift_link::frame_health(&manifest, shared_host)?;
     let manifest_id = publication::manifest_id(&action, &manifest, options)?;
     let versions = manifest_id
         .as_ref()
@@ -319,7 +321,7 @@ fn build_at(
             _ => origin::Target::Standalone(app_dir, compile_only),
         };
         let (compiled, selected) =
-            origin::compile_for_build(source, target, qualify_origin, |errors| {
+            origin::compile_for_build(None, source, target, qualify_origin, |errors| {
                 Failure::compilation_refusals(errors, &fix)
             })?;
         reject_if!(qualify_origin && selected.is_none() =>
@@ -412,15 +414,9 @@ fn build_at(
         )
         .map_err(|message| Failure::finding(message.to_string(), &fix))?;
         if resident.is_none() {
-            let mut gaps = Vec::new();
-            if let Err(reason) =
-                origin::admit_engine_with_sites(&compiled.0, origin.as_ref(), &mut gaps)
-            {
-                let failure = crate::admit::paint_failure(&compiled.0, &compiled.1, &gaps, &reason);
-                return Err(failure.unwrap_or_else(|| {
-                    Failure::finding(format!("iOS core engine cannot admit plan: {reason}"), &fix)
-                }));
-            }
+            origin::admit_mapped(&compiled, origin.as_ref(), |reason| {
+                Failure::finding(format!("iOS core engine cannot admit plan: {reason}"), &fix)
+            })?;
         }
         let vector_data = own.vector_data(&compiled.0, resident.is_some(), has_canvas)?;
         Some((compiled, bytes, vector_data))
@@ -480,7 +476,6 @@ fn build_at(
         .then(|| publication::Output::claim(&out))
         .transpose()?;
     let (mut cache, mut jobs) = (matrix, None);
-    let shared_host = resident.is_some() || reference || own.is_shared_host();
     let (names, bundle, executable, stage) = publication::ProductNames::prepare(
         &out,
         &manifest,
@@ -678,6 +673,8 @@ fn build_at(
         hooks.growing_textarea = textarea && enabled(selection::growing_textarea);
         hooks.field_selection = hooks.field && enabled(selection::field_selection);
         own.config.selection_events = hooks.field_selection;
+        own.config.composition = hooks.field
+            && captured_inputs::add_composition_sources(&mut sources, &plan, reloadable);
         flags.field_policy = enabled(selection::field_policy);
         let resident_submit = is_resident && !canvas;
         let field_submit;
@@ -700,8 +697,8 @@ fn build_at(
             hooks.field_keys = is_resident || selection::window_keys(&plan);
             hooks.hover = is_resident || selection::listens(&plan, EventKind::Hover);
         }
-        flags.field_input =
-            reloadable || flags.field_change || selection::field_handles(&plan, EventKind::Input);
+        let field_input = reloadable || selection::field_handles(&plan, EventKind::Input);
+        flags.field_input = field_input || flags.field_change || own.config.composition;
         hooks.select_gestures(&plan, &own, resident);
         own.config.gestures = hooks.gestures;
         let separator_keys = resident_submit || selection::separator_keys(&plan);
@@ -711,7 +708,8 @@ fn build_at(
         let input_controls =
             hooks.slider || hooks.switch_control || hooks.file_picker || hooks.date_picker.any();
         let direct_input = hooks.alerts || hooks.hrefs || hooks.hover || hooks.refresh;
-        let native_interactions = direct_input || keys || hooks.gesture_commits || search;
+        let native_interactions =
+            direct_input || keys || hooks.gesture_commits || search || own.config.composition;
         captured_inputs::add_event_sources(
             &mut sources,
             &plan,
@@ -965,6 +963,7 @@ fn build_at(
             );
         }
         own.emit_wall_clock(session_archive, worker_engine, &mut header, &mut registry);
+        registry += frame_health;
         own.emit_image_sizes(selected_inputs, worker_engine, &mut header, &mut registry);
         let captured_inputs = selected_inputs.filter(|_| origin.is_none());
         let captured = captured_inputs.is_some();
@@ -1164,7 +1163,8 @@ fn build_at(
                 hooks.gesture_commits && !account,
             ],
         );
-        hooks.fields_acceptance = development && app == "apple-fields";
+        hooks.fields_acceptance =
+            development && matches!(app, "apple-fields" | "phase-field-composition");
         sources.swift(hooks.field_keys, "swift/FieldKeys");
         sources.swift(hooks.hover, "swift/Hover");
         sources.swift(hooks.fields_acceptance, "tool/tests/fields/Checks");
