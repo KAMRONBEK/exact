@@ -353,7 +353,7 @@ fn try_answer_cold_block_inner(
             child_space.stretch_fit[1] = metrics.flow_block_fit(inner_h, m.top, m.bottom);
         }
         let slot = prev.map(|pf| (pf, child_idx));
-        let reused = cold.reuse_child(ctx.arena, slot, (ch, &cinfo), &child_space);
+        let reused = cold.reuse_child(ctx, slot, (ch, &cinfo), &child_space);
         let (child_id, child_run, child) = if let Some((id, _)) = reused {
             (id, 0, ctx.arena.read_child(id, cs)?)
         } else {

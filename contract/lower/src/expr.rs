@@ -256,6 +256,9 @@ fn emit(
             Ty::List(Box::new(item))
         }
         Expr::Some(inner, _) => {
+            if let Some(chain) = l.types.shapes.expand_optional_chain(inner) {
+                return compile(l, asm, &chain, scope, locals);
+            }
             let t = compile(l, asm, inner, scope, locals)?;
             asm.simple(Opcode::Some);
             Ty::Option(Box::new(t))

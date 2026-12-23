@@ -1,5 +1,5 @@
 //! A session runs one stack of solver frames between mutation turns.
-use crate::incremental::finished;
+use crate::incremental::{finished, Held};
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
@@ -14,6 +14,7 @@ use alloc::{
     rc::Rc,
 };
 pub(crate) use ask::Asking;
+pub(crate) use cold::Shared;
 pub use cold::{ColdContext, ColdObs};
 use core::cell::RefCell;
 pub(crate) use shaping::ShapeStore;
@@ -518,6 +519,8 @@ pub(crate) struct JobState {
     /// For each node above a patched boundary, how many lie below it.
     pub(crate) patched_above: Pages<u32>,
     pub(crate) any_patched_descendant: bool,
+    /// Whether a record may hold what a measuring frame asked.
+    pub(crate) any_standing: bool,
     pub(crate) txn: crate::incremental::TxnState,
     pub(crate) bookmarks: crate::incremental::Bookmarks,
     pub(crate) pass_serial: u64,
@@ -616,31 +619,23 @@ impl<T: LayoutTree> LayoutJob<T> {
         self.state.current = Some(work);
         Ok(())
     }
-    /// The epoch `node` is asked at. A boundary that held below `node` left every
-    /// answer cached for it, at any space, holding what the boundary replaced: the first
-    /// question after that retires them all by advancing the node's own epoch.
+    /// Before `node` is laid out again: advances its own epoch, so that what it asks its
+    /// children is recorded afresh and joins no earlier run.
     #[inline(never)]
-    fn retire_patched(&mut self, node: NodeKey) {
-        let patched = self.state.caches.observation(&node);
-        if patched.is_some_and(|o| o.has_patched_descendant) {
-            self.state.save_observed_for_txn(node);
-            self.state
-                .caches
-                .observation_mut(&node)
-                .unwrap()
-                .has_patched_descendant = false;
-            let old_epoch = self.tree.epoch(node);
-            let edits = self.tree.mutations().expect("patched trees accept writes");
-            if old_epoch != edits.turn() {
-                if self.state.txn.active {
-                    let undo = crate::incremental::TxnUndo::Epoch {
-                        key: node,
-                        old_epoch,
-                    };
-                    self.state.txn.undo.push(undo);
-                }
-                edits.touch_local(node);
+    fn retire(&mut self, node: NodeKey) {
+        self.state.save_observed_for_txn(node);
+        self.state.caches.observation_mut(&node).unwrap().held = Held::Nothing;
+        let old_epoch = self.tree.epoch(node);
+        let edits = self.tree.mutations().expect("patched trees accept writes");
+        if old_epoch != edits.turn() {
+            if self.state.txn.active {
+                let undo = crate::incremental::TxnUndo::Epoch {
+                    key: node,
+                    old_epoch,
+                };
+                self.state.txn.undo.push(undo);
             }
+            edits.touch_local(node);
         }
     }
 
@@ -650,8 +645,8 @@ impl<T: LayoutTree> LayoutJob<T> {
         q: Question,
         budget: Option<&mut Budget>,
     ) -> Result<(), LayoutRefusal> {
-        if self.state.any_patched_descendant && self.tree.contains(q.node) {
-            self.retire_patched(q.node);
+        if !self.state.renew(&self.tree, q.node) {
+            self.retire(q.node);
         }
         self.asking().ask(work, q, budget)
     }

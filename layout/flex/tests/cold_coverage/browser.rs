@@ -975,3 +975,26 @@ fn a_wrapping_column_with_a_baseline_reads_the_min_content_width_of_an_item() {
         ],
     );
 }
+
+#[test]
+fn a_wrapping_column_breaks_where_a_percentage_minimum_makes_its_text_shorter() {
+    // Without the minimum the text has 3 lines, for which the content width is 240 px.
+    let text = words(5, |s| {
+        s.size[0] = px(90.);
+        s.min_size[0] = pct(0.5);
+    });
+    let stretch = |s: &mut BoxStyle| s.align_content = AlignContent::Stretch;
+    let inner = wrapping(stretch, vec![text, words(6, |_| {})]);
+    let centered = column(|s| s.align_items = AlignItems::Center, vec![inner]);
+    check(
+        "",
+        column(|s| s.size = [px(300.), px(400.)], vec![centered]),
+        &[
+            [300., 400., 0., 0.],
+            [300., 48., 0., 0.],
+            [300., 48., 0., 0.],
+            [150., 32., 0., 0.],
+            [300., 16., 0., 32.],
+        ],
+    );
+}

@@ -300,6 +300,8 @@ internal inline fun isNodeOccludedByOpaqueChild(
             val cgt = transformFor(child.id)
             if (cgt != null && (cgt.opacity < 0.999f || cgt.hasNonIdentity() || !cgt.heightOverride.isNaN())) continue
         }
+        // Glass can switch back to sampling the parent on this frame.
+        if (MATERIAL_BACKDROPS && child.backdrop != null) continue
         if (!scene.hasOpaqueBackground(child, 255)) continue
         if (child.radiusTL > 0f || child.radiusTR > 0f || child.radiusBR > 0f || child.radiusBL > 0f) continue
         if (child.shownX <= 0.5f &&

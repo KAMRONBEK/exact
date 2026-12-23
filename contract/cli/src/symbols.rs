@@ -477,8 +477,7 @@ struct Resolver<'a> {
     graph: Graph,
     component: Option<&'a Component>,
     scope: Scope,
-    /// Each binder in scope, with its definition if the source names it.
-    locals: Vec<(String, Option<usize>)>,
+    locals: Vec<(String, usize)>,
     owner: Option<String>,
 }
 impl<'a> Resolver<'a> {
@@ -679,9 +678,7 @@ impl<'a> Resolver<'a> {
     }
     fn name(&mut self, name: &str, span: Span) {
         if let Some((_, to)) = self.locals.iter().rev().find(|(n, _)| n == name) {
-            if let Some(to) = to {
-                self.graph.refer(span, *to);
-            }
+            self.graph.refer(span, *to);
             return;
         }
         if let Some(c) = self.component {
@@ -730,21 +727,26 @@ impl<'a> Resolver<'a> {
             self.owner.as_deref(),
         );
         self.graph.definitions[to].ty = self.typescript(&ty, None);
-        self.locals.push((name.into(), Some(to)));
+        self.locals.push((name.into(), to));
         self.scope.push(vec![(name.into(), Ref::Local(0), ty)]);
     }
-    /// The value of the option a `match` at `at` reads. Only `some(x)` names it: the
-    /// parser names it for `_`, `??` and `isSome()`, and that defines nothing.
-    fn option_local(&mut self, name: &str, at: Span, subject: &Expr) {
+    /// Only `some(x)` defines a local. The match for `??` shares its subject's
+    /// span, which can itself own a `some(x)` binding.
+    fn option_local(&mut self, name: &str, at: Span, subject: &Expr, body: impl FnOnce(&mut Self)) {
+        self.expr(subject);
         let ty = match self.infer(subject) {
             Ty::Option(t) => *t,
             _ => Ty::Unknown,
         };
-        if let Some(&span) = self.file.names.names.get(&at) {
+        let binding = self.file.names.names.get(&at);
+        if let Some(&span) = binding.filter(|_| !name.starts_with(Expr::OPT_BINDER)) {
             self.local("local", name, span, ty);
+            body(self);
+            self.pop_local();
         } else {
-            self.locals.push((name.into(), None));
             self.scope.push(vec![(name.into(), Ref::Local(0), ty)]);
+            body(self);
+            self.scope.pop();
         }
     }
     fn pop_local(&mut self) {
@@ -1061,10 +1063,7 @@ impl<'a> Resolver<'a> {
                     none,
                     span,
                 } => {
-                    self.expr(subject);
-                    self.option_local(&some.0, *span, subject);
-                    self.stmts(&some.1);
-                    self.pop_local();
+                    self.option_local(&some.0, *span, subject, |r| r.stmts(&some.1));
                     self.stmts(none);
                 }
                 Stmt::MatchArms { subject, arms, .. } => {
@@ -1170,10 +1169,7 @@ impl<'a> Resolver<'a> {
                     span,
                     ..
                 } => {
-                    self.expr(subject);
-                    self.option_local(&some.0, *span, subject);
-                    self.nodes(&some.1);
-                    self.pop_local();
+                    self.option_local(&some.0, *span, subject, |r| r.nodes(&some.1));
                     self.nodes(none);
                 }
                 Node::MatchArms { subject, arms, .. } => {
@@ -1260,7 +1256,12 @@ impl<'a> Resolver<'a> {
                     return;
                 }
                 self.expr(base);
-                if let Ty::Record(shape) = self.infer(base) {
+                let held = match self.infer(base) {
+                    // `?.` after a field that is an option reads what it holds.
+                    Ty::Option(held) if base.in_optional_chain() => *held,
+                    held => held,
+                };
+                if let Ty::Record(shape) = held {
                     self.refer("field", field, *span, None, Some(&shape));
                 }
             }
@@ -1326,10 +1327,7 @@ impl<'a> Resolver<'a> {
                 none,
                 span,
             } => {
-                self.expr(subject);
-                self.option_local(var, *span, subject);
-                self.expr(some);
-                self.pop_local();
+                self.option_local(var, *span, subject, |r| r.expr(some));
                 self.expr(none);
             }
             // Only expansion writes a `let`, and an arrow outside

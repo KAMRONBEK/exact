@@ -1,8 +1,8 @@
 //! Reuse of earlier layouts and chunk-shared incremental patching for `simple_inline` flex.
 use super::solve_simple_flex;
 use super::support::{
-    all_zero_edges, height_sets_width, needs_general_sizing, prebuilt_info, resolve_border_axis,
-    ContainerMetrics, SimpleItem,
+    all_zero_edges, height_sets_width, needs_general_sizing, own_size, prebuilt_info,
+    resolve_border_axis, ContainerMetrics, SimpleItem,
 };
 use crate::geometry::*;
 #[cfg(exact_core_no_std)]
@@ -26,31 +26,20 @@ fn earlier_layout(
         return None;
     }
     let cinfo = ctx.tree.node_info(ch);
-    if !cold.has_patched(ch) {
-        if let Some(reused) = prev.and_then(|pf| {
-            ctx.arena.reuse_child_if_matches(
-                pf,
-                idx,
-                ch,
-                cinfo.epoch,
-                child_space,
-                cinfo.deps,
-                cinfo.hints,
-            )
-        }) {
-            it.set_obs_reused_prev(true);
-            let taken = cold.prev_holds_taken;
-            cold.answers_taken += u32::from(taken);
-            it.set_holds_taken_answer(taken);
-            it.obs_serial = 0;
-            return Some(reused);
-        }
+    let slot = prev.map(|pf| (pf, idx));
+    if let Some(reused) = cold.reuse_slot(ctx.arena, slot, (ch, &cinfo), child_space) {
+        it.set_obs_reused_prev(true);
+        let taken = cold.prev_holds_taken;
+        cold.answers_taken += u32::from(taken);
+        it.set_holds_taken_answer(taken);
+        it.obs_serial = 0;
+        return Some(reused);
     }
     if !cached {
         return None;
     }
     let found = cold.lookup_cached(
-        ctx.arena,
+        ctx,
         ch,
         it.child_display.child_solver(),
         child_space,
@@ -272,40 +261,14 @@ pub(super) fn try_patch_prev_flex(
     {
         return None;
     }
-    let mut c_min0 = c_edges[0];
-    let mut c_max0 = None;
-    if !space.ignore_own_bounds[0] {
-        if s.min_size[0] != LengthValue::Auto && !s.min_size[0].is_zero_px() {
-            c_min0 = resolve_border_axis(
-                s.min_size[0],
-                space.percent_basis[0].or(Some(ZERO)),
-                s.box_sizing,
-                c_edges[0],
-                calc,
-            )?
-            .unwrap_or(c_edges[0]);
-        }
-        if s.max_size[0] != LengthValue::Auto {
-            c_max0 = resolve_border_axis(
-                s.max_size[0],
-                space.percent_basis[0],
-                s.box_sizing,
-                c_edges[0],
-                calc,
-            )?;
-        }
+    let (mut c_min0, mut c_max0) = (c_edges[0], None);
+    let mut c_size0 = own_size(s, 0, space.percent_basis[0], calc, &mut c_min0, &mut c_max0)?;
+    if space.ignore_own_size[0] {
+        c_size0 = None;
     }
-    let c_size0 = if s.size[0] != LengthValue::Auto && !space.ignore_own_size[0] {
-        resolve_border_axis(
-            s.size[0],
-            space.percent_basis[0],
-            s.box_sizing,
-            c_edges[0],
-            calc,
-        )?
-    } else {
-        None
-    };
+    if space.ignore_own_bounds[0] {
+        (c_min0, c_max0) = (c_edges[0], None);
+    }
     let clamp0 = |v: U| v.min(c_max0.unwrap_or(U::MAX)).max(c_min0);
     let target_w = if let Some((fw, _)) = space.fixed[0] {
         fw
@@ -361,12 +324,8 @@ pub(super) fn try_patch_prev_flex(
     let mut dirty = [0usize; 4];
     let mut dirty_len = 0usize;
     for (i, &ch) in kids.iter().enumerate() {
-        let clean = !cold.has_patched(ch)
-            && ctx
-                .arena
-                .prev_child_at(pf, i, ch)
-                .is_some_and(|(_, epoch)| epoch == tree.epoch(ch));
-        if !clean {
+        let placed = ctx.arena.prev_child_at(pf, i, ch);
+        if !placed.is_some_and(|(id, _)| cold.stands(ctx, ch, id)) {
             if dirty_len == dirty.len() || (is_row_wrap && dirty_len == 1) {
                 return None;
             }
@@ -500,7 +459,7 @@ impl<'a> FlexPatch<'a, '_> {
         let arena = self.ctx.arena;
         let (cs, deps) = (info.style, info.deps);
         let solver = cs.display.child_solver();
-        let found = cold.lookup_cached(arena, ch, solver, space, deps, info.hints, info.epoch);
+        let found = cold.lookup_cached(self.ctx, ch, solver, space, deps, info.hints, info.epoch);
         let (id, run) = if let Some(id) = found {
             (id, 0)
         } else {

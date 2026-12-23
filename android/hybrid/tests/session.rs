@@ -1385,7 +1385,7 @@ has_tier2=0
 force_tier2=0
 has_markdown=0
 host_tool() {{ :; }}
-printf '%s\n' single_line_inputs=0 child_order=0 "$1" "$2" > "$stage/providers.meta"
+printf '%s\n' single_line_inputs=0 child_order=0 "$1" "$2" "$4" > "$stage/providers.meta"
 {metadata}
 if [ "$3" = font ]; then
     mkdir -p "$stage/assets/fonts"
@@ -1398,19 +1398,22 @@ stub_gestures=0
 echo "$stub_gestures $rustflags"
 "#
     );
-    let select = |profile, root, gestures, assets| {
+    let select = |profile, root, gestures, assets, backdrop| {
         std::process::Command::new("/bin/sh")
-            .args(["-c", &probe, "build", root, gestures, assets])
+            .args(["-c", &probe, "build", root, gestures, assets, backdrop])
             .env("profile", profile)
             .output()
             .unwrap()
     };
-    for (profile, assets, expected) in [
-        ("release", "", [true, true, true, false]),
-        ("host-dev", "", [false; 4]),
-        ("release", "font", [false, true, true, true]),
+    let plain = "material_backdrop=0";
+    let glass = "material_backdrop=1";
+    for (profile, assets, backdrop, expected) in [
+        ("release", "", plain, [true, true, true, false, false]),
+        ("host-dev", "", plain, [false; 5]),
+        ("release", "font", plain, [false, true, true, true, false]),
+        ("host-dev", "", glass, [false, false, false, false, true]),
     ] {
-        let out = select(profile, "text_root=1", "gestures=0", assets);
+        let out = select(profile, "text_root=1", "gestures=0", assets, backdrop);
         assert!(
             out.status.success(),
             "{}",
@@ -1423,6 +1426,7 @@ echo "$stub_gestures $rustflags"
             "exact_no_markdown",
             "exact_no_gestures",
             "exact_typography",
+            "exact_material_backdrop",
         ];
         assert_eq!(
             names.map(|name| flags.split_whitespace().any(|arg| arg == name)),
@@ -1430,11 +1434,12 @@ echo "$stub_gestures $rustflags"
             "{profile} {assets}"
         );
     }
-    for (root, gestures, key) in [
-        ("text_root=1", "", "gestures"),
-        ("", "gestures=0", "text_root"),
+    for (root, gestures, backdrop, key) in [
+        ("text_root=1", "", plain, "gestures"),
+        ("", "gestures=0", plain, "text_root"),
+        ("text_root=1", "gestures=0", "", "material_backdrop"),
     ] {
-        let out = select("release", root, gestures, "");
+        let out = select("release", root, gestures, "", backdrop);
         assert!(!out.status.success());
         assert!(String::from_utf8_lossy(&out.stderr).contains(key));
     }

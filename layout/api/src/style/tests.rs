@@ -728,3 +728,32 @@ fn only_a_resize_in_pixels_keeps_the_answers_cached_for_a_tree() {
         assert!(!set(size, Px(0.)), "{size:?}");
     }
 }
+
+#[test]
+fn an_answer_known_of_a_box_is_looked_for_again_after_a_change_of_style() {
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(None, BoxStyle::default());
+    let arena = crate::FragmentArena::default();
+    let ask = |tree: &SimpleTree, slot, answer| {
+        let mut looked = false;
+        let known = arena.known(tree, root, slot, || {
+            looked = true;
+            answer
+        });
+        (known, looked)
+    };
+    for slot in 0..8 {
+        assert_eq!(ask(&tree, slot, slot % 2 == 0), (slot % 2 == 0, true));
+    }
+    for slot in 0..8 {
+        assert_eq!(ask(&tree, slot, slot % 2 != 0), (slot % 2 == 0, false));
+    }
+    tree.set_style(
+        root,
+        BoxStyle {
+            flex_grow: 1.,
+            ..Default::default()
+        },
+    );
+    assert_eq!(ask(&tree, 7, true), (true, true));
+}

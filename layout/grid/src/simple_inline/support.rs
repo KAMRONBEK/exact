@@ -485,12 +485,8 @@ pub(super) fn insert_or_reuse_childless(
     space: &ConstraintSpace,
     solved: ChildlessSolved,
 ) -> (FragmentId, u64, bool, ChildSummary) {
-    if let Some((parent, index)) = slot.filter(|_| !cold.has_patched(node)) {
-        if let Some(id) = arena.reuse_child_if_matches(
-            parent, index, node, info.epoch, space, info.deps, info.hints,
-        ) {
-            return (id, 0, true, childless_summary(info, solved).0);
-        }
+    if let Some(id) = cold.reuse_slot(arena, slot, (node, info), space) {
+        return (id, 0, true, childless_summary(info, solved).0);
     }
     let (id, run, child) = publish_childless(arena, cold, (node, info), space, solved);
     (id, run, false, child)

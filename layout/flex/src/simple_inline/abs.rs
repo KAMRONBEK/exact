@@ -107,7 +107,8 @@ pub(super) fn place_simple_abs_children(
             if abs.shrinks {
                 // The shrink-to-fit width is the max-content width when that fits
                 // (CSS Positioned Layout 3 §5.1); otherwise it reads min-content too.
-                if !shrinks_to_max_content(cs) || crate::intrinsic::holds_wrapping_column(tree, ch)
+                if !shrinks_to_max_content(cs)
+                    || crate::intrinsic::holds_wrapping_column(tree, ctx.arena, ch)
                 {
                     return None;
                 }
@@ -119,7 +120,7 @@ pub(super) fn place_simple_abs_children(
                 abs.space.available[0] = Available::Definite(w);
             }
             let slot = prev.map(|pf| (pf, placed.len()));
-            let reused = cold.reuse_child(ctx.arena, slot, (ch, &cinfo), &abs.space);
+            let reused = cold.reuse_child(ctx, slot, (ch, &cinfo), &abs.space);
             let (id, child_run) = if let Some((id, _)) = reused {
                 (id, 0)
             } else {

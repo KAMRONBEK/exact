@@ -34,7 +34,7 @@ class ExactCanvasView(
     private val onPress: (Long, Int, Int) -> Unit,
     private val onScrollReport: (Int, Float) -> Unit,
     private val onGestureCommit: (Long, Int, Int, Int, String) -> Unit,
-    // A scroll the view applies itself, before the session hears of it: native fields move.
+    // Sync native overlays after local scrolling or a change in glass coverage.
     private val onLocalScroll: () -> Unit,
 ) : ViewGroup(context) {
     private val density = resources.displayMetrics.density
@@ -157,6 +157,7 @@ class ExactCanvasView(
     private var rippleNodeGen = 0
 
     init {
+        if (MATERIAL_BACKDROPS) primitives.observeMaterialBackdrop(this, scene)
         setWillNotDraw(false)
         rippleLayer.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         addView(rippleLayer)
@@ -741,6 +742,15 @@ class ExactCanvasView(
         } finally {
             drawPbFrame = null
         }
+        if (MATERIAL_BACKDROPS && primitives.takeCoverageChange()) {
+            ax.markGeometryStale()
+            if (nativeViewsEnabled) scene.nativeViewLayoutSeq++
+            post {
+                if (!isAttachedToWindow) return@post
+                ax.onSceneUpdated()
+                if (scene.editableIds.isNotEmpty() || nativeViewsEnabled || videoAncestorCheck != null) onLocalScroll()
+            }
+        }
     }
 
     private fun drawPressRipple(canvas: Canvas) {
@@ -808,6 +818,7 @@ class ExactCanvasView(
         val isOverlayLeaf = node.kind == KIND_VIDEO || (nativeViewsEnabled && node.kind == KIND_NATIVE_VIEW)
         if (nativeViewsEnabled && gt != null && (gt.opacity <= 0f || gt.scale <= 0f) && (isOverlayLeaf || hasNativeViewDescendant)) return
 
+        if (MATERIAL_BACKDROPS) node.updateBackdropLayer(scene, gt?.opacity ?: 1f)
         val shouldCache = canCache &&
             canvas.isHardwareAccelerated &&
             !node.isScrollable &&

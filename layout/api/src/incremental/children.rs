@@ -2,7 +2,7 @@
 //! The bookmark owns no fragment. The accepted observation must still own that
 //! exact answer. Independent scroll rows can follow a change of port
 //! height or padding that preserves the width available to each row.
-use super::{Missed, ObservedNode};
+use super::{Held, Missed, ObservedNode};
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
@@ -261,7 +261,7 @@ impl StepContext<'_> {
         let obs = prior.caches.observation(&child)?;
         if obs.parent() != Some(self.node)
             || obs.parent_run != prior.serial
-            || obs.has_patched_descendant
+            || obs.held == Held::Below
             || obs.missed != Missed::Nothing
             || obs.standing != 0
         {
@@ -300,7 +300,7 @@ impl SavedChildren<'_> {
         let replacement = self.state.patched_live.get(&self.node);
         if obs.accepted() != Some(mark.fragment)
             || obs.run_serial != mark.serial
-            || obs.has_patched_descendant
+            || obs.held == Held::Below
             || replacement.is_some_and(|(live, _)| *live != mark.fragment)
             || mark.first != usize::MAX
             || !mark.overlays.is_empty()

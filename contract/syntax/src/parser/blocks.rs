@@ -74,12 +74,11 @@ impl Parser<'_> {
         sink.record(start, end, kind);
     }
 
-    /// Deterministic sequential binder for `??` / `?.` (`__opt_0`, `__opt_1`, ...),
-    /// invariant to line/column shifts during formatting (`LLP 1223.000` D1/D5).
+    /// Sequential names survive line and column shifts during formatting (LLP 1223.000).
     pub(super) fn fresh_opt_var(&mut self) -> String {
         let id = self.opt_seq;
         self.opt_seq += 1;
-        format!("__opt_{id}")
+        format!("{}{id}", Expr::OPT_BINDER)
     }
 
     /// Consume zero or more physical `Newline` tokens.

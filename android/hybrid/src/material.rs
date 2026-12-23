@@ -182,77 +182,69 @@ pub(crate) fn collect_scope_invalidations(
     }
 }
 
-/// Compute the RGBA fallback background fill for a `Table::Material` row (`None` when the row
-/// carries no active `backgroundMaterial`).
-#[cfg(exact_native)]
-pub(crate) fn material_background_rgba(mat: &Material, dark: bool) -> Option<u32> {
-    if mat.material == 0 {
-        return None;
-    }
-    if mat.tinted != 0 {
-        let c = if dark { mat.tint_dark } else { mat.tint_light };
-        if (c & 0xFF) != 0 {
-            return Some(c);
-        }
-    }
-    let surface = if dark { 0x2626_29B3 } else { 0xFFFF_FFB3 };
-    Some(
-        exact_core_plan::vocab::MATERIALS
-            .get((mat.material - 1) as usize)
-            .and_then(|name| exact_core_plan::vocab::material(name))
-            .map(|m| {
-                let c = if dark { m.dark } else { m.light };
-                u32::from_be_bytes(c)
-            })
-            .unwrap_or(surface),
-    )
-}
+#[cfg(all(target_os = "android", exact_material_backdrop))]
+#[no_mangle]
+pub static EXACT_MATERIAL_BACKDROP: u8 = 1;
 
-/// Compute the RGBA fallback background fill for a glass `Table::ButtonFace` row.
+// Hostless sessions can load any plan. The APK selects the encoder and canvas together.
 #[cfg(exact_native)]
-pub(crate) fn button_face_background_rgba(face: &ButtonFace, dark: bool) -> Option<u32> {
-    if !matches!(face.style, 9..=12) {
-        return None;
-    }
-    if (face.flags & (1 << 6)) != 0 {
-        let c = if dark {
-            face.tint_dark
-        } else {
-            face.tint_light
+pub(crate) const BACKDROPS: bool = cfg!(any(exact_material_backdrop, not(target_os = "android")));
+
+#[cfg(exact_native)]
+pub(crate) fn fallback_fill(
+    snapshot: &Snapshot,
+    id: u32,
+    dark: bool,
+    face: Option<&ButtonFace>,
+) -> (u32, f32) {
+    if let Some((mat, _)) = snapshot
+        .row::<Material>(id)
+        .filter(|(m, _)| m.material != 0)
+    {
+        let index = (mat.material - 1) as usize;
+        let surface = || {
+            exact_core_plan::vocab::MATERIALS
+                .get(index)
+                .and_then(|name| exact_core_plan::vocab::material(name))
         };
-        if (c & 0xFF) != 0 {
-            return Some(c);
+        let tint = if dark { mat.tint_dark } else { mat.tint_light };
+        if mat.tinted != 0 && tint & 0xff != 0 {
+            let blur = if BACKDROPS {
+                surface().map_or(0., |m| m.blur)
+            } else {
+                0.
+            };
+            return (tint, blur);
         }
+        let fallback = if dark { 0x2626_29B3 } else { 0xFFFF_FFB3 };
+        let fill = surface().map_or(fallback, |m| {
+            u32::from_be_bytes(if dark { m.dark } else { m.light })
+        });
+        return (fill, 0.0);
     }
-    Some(match face.style {
+    let Some(face) = face.filter(|f| matches!(f.style, 9..=12)) else {
+        return (0, 0.);
+    };
+    let tint = if dark {
+        face.tint_dark
+    } else {
+        face.tint_light
+    };
+    if face.flags & (1 << 6) != 0 && tint & 0xff != 0 {
+        return (tint, 0.);
+    }
+    let fill = match face.style {
         10 | 12 => 0x0A84_FFCC,
         11 if dark => 0xFFFF_FF1A,
         11 => 0xFFFF_FF26,
         _ if dark => 0x2626_29B3,
         _ => 0xFFFF_FFB3,
-    })
+    };
+    (fill, 0.)
 }
 
-#[cfg(exact_native)]
-fn apply_translucent_fallback(
-    fallback_rgba: u32,
-    dark: bool,
-    bg: &mut u32,
-    borders: &mut [f32; 4],
-    colors: &mut [u32; 4],
-) {
-    let applied_fallback_bg = (*bg & 0xFF) == 0 && fallback_rgba != 0;
-    if applied_fallback_bg {
-        *bg = fallback_rgba;
-    }
-    if applied_fallback_bg && *borders == [0.0; 4] {
-        let hairline = if dark { 0xFFFF_FF2E } else { 0x0000_001F };
-        *borders = [0.5; 4];
-        *colors = [hairline; 4];
-    }
-}
-
-/// Apply `Table::Material` and `Table::ButtonFace` paint/corner fallbacks in one pass.
+/// A fill behind glass masks the backdrop. Only an explicit translucent
+/// glass tint on a clear surface requests a blur.
 #[cfg(exact_native)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_paint_fallbacks(
@@ -264,34 +256,38 @@ pub(crate) fn apply_paint_fallbacks(
     borders: &mut [f32; 4],
     colors: &mut [u32; 4],
     radii: &mut [f32; 4],
-) {
-    if let Some((mat, _)) = snapshot.row::<Material>(id) {
-        if let Some(rgba) = material_background_rgba(mat, dark) {
-            apply_translucent_fallback(rgba, dark, bg, borders, colors);
-        }
-    }
-    if let Some((face, _)) = snapshot.row::<ButtonFace>(id) {
-        if let Some(rgba) = button_face_background_rgba(face, dark) {
-            apply_translucent_fallback(rgba, dark, bg, borders, colors);
-        }
-        if *radii == [0.0; 4] {
-            let r = if (face.flags & (1 << 5)) != 0 {
-                face.corner_radius
-            } else {
-                match face.corner_style {
-                    2 => 4.0,
-                    3 => 8.0,
-                    4 => 12.0,
-                    5 => node.width.min(node.height) * 0.5,
-                    _ if matches!(face.style, 9..=12) => 8.0,
-                    _ => 0.0,
-                }
-            };
-            if r > 0.0 {
-                *radii = [r; 4];
+) -> f32 {
+    let face = snapshot.row::<ButtonFace>(id).map(|(face, _)| face);
+    let mut blur = 0.;
+    if *bg & 0xff == 0 {
+        let (fill, radius) = fallback_fill(snapshot, id, dark, face);
+        if fill != 0 {
+            *bg = fill;
+            blur = radius;
+            if *borders == [0.; 4] {
+                *borders = [0.5; 4];
+                *colors = [if dark { 0xFFFF_FF2E } else { 0x0000_001F }; 4];
             }
         }
     }
+    if let Some(face) = face.filter(|_| *radii == [0.; 4]) {
+        let r = if (face.flags & (1 << 5)) != 0 {
+            face.corner_radius
+        } else {
+            match face.corner_style {
+                2 => 4.0,
+                3 => 8.0,
+                4 => 12.0,
+                5 => node.width.min(node.height) * 0.5,
+                _ if matches!(face.style, 9..=12) => 8.0,
+                _ => 0.0,
+            }
+        };
+        if r > 0.0 {
+            *radii = [r; 4];
+        }
+    }
+    blur
 }
 
 #[cfg(exact_native)]

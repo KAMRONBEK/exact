@@ -41,6 +41,11 @@ Exact does not. In the rest the flex container itself differs, in the width of i
 The trees also have no floats, tables, images, aspect ratios, vertical text, subgrids, scroll bars,
 fragmentation or `flow-tolerance` other than 0. The gaps that LLP 1186.000 names are not counted.
 
+One more difference is in the cold path alone; the general solver agrees with Chromium. An item of a
+wrapping column can be widened by a percentage width or maximum around a box of fixed width that
+grows. Chromium then breaks the column's line at its content height, and the cold path keeps it
+(LLP 1186.001): 2 of 100,000 trees made for this shape.
+
 ## Each difference
 
 - A percentage inset of a relatively positioned item in a lane, `left` or `right` in column lanes and

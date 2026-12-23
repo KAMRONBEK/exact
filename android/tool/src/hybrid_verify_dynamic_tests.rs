@@ -542,17 +542,48 @@ fn seeded_relink_requires_both_executables_at_the_declared_minimum() {
 
 #[test]
 fn seeded_child_order_requires_matching_library_and_reader() {
+    check_wire_pair(
+        "ChildOrder",
+        "EXACT_CHILD_ORDER",
+        "child order",
+        minimal_plan_bytes(),
+        None,
+    );
+}
+
+#[test]
+fn seeded_backdrop_requires_matching_plan_library_and_reader() {
+    let glass = contract::compile(
+        r##"component App:
+  view:
+    box backgroundMaterial="glass" -exact-glass-tint="#ffffff40"
+"##,
+    )
+    .unwrap()
+    .encode();
+    for (plan, selected) in [(&glass[..], true), (minimal_plan_bytes(), false)] {
+        check_wire_pair(
+            "MaterialBackdrop",
+            "EXACT_MATERIAL_BACKDROP",
+            "material backdrop",
+            plan,
+            Some(selected),
+        );
+    }
+}
+
+fn check_wire_pair(class: &str, marker: &str, label: &str, plan: &[u8], selected: Option<bool>) {
     let opts = HybridVerifyOptions::default();
     let expected = resolve_expectations(&opts).unwrap();
     let so = host_library(expected.min_sdk);
     let mut activity = minimal_dex("Lexact/android/ExactActivity;");
     set_marker(&mut activity, "R8", expected.min_sdk);
-    let order = minimal_dex("Lexact/android/ChildOrder;");
+    let order = minimal_dex(&format!("Lexact/android/{class};"));
     for reader in [false, true] {
         let mut entries = vec![
             ("AndroidManifest.xml", b"manifest".as_slice(), 0),
             ("resources.arsc", b"res", 0),
-            ("assets/app.plan", minimal_plan_bytes(), 0),
+            ("assets/app.plan", plan, 0),
             ("lib/arm64-v8a/libexact_android.so", &so, 0),
             ("classes.dex", &activity, 0),
         ];
@@ -565,7 +596,7 @@ fn seeded_child_order_requires_matching_library_and_reader() {
             if encoder {
                 tools
                     .android_exports
-                    .push_str("EXACT_CHILD_ORDER R 00002000 00000001\n");
+                    .push_str(&format!("{marker} R 00002000 00000001\n"));
             }
             let zip = crate::verify::zip_directory(std::io::Cursor::new(&apk)).unwrap();
             let entries = zip.entries(&apk, None, "invalid test archive");
@@ -579,10 +610,10 @@ fn seeded_child_order_requires_matching_library_and_reader() {
                 pack,
                 verify_hybrid_with(&apk, &opts, &expected, &tools).map(drop),
             ] {
-                if reader == encoder {
+                if reader == encoder && selected.is_none_or(|v| v == reader) {
                     result.unwrap();
                 } else {
-                    assert!(result.unwrap_err().contains("child order"));
+                    assert!(result.is_err_and(|e| e.contains(label)), "{label} accepted or misdiagnosed reader={reader} encoder={encoder} plan={selected:?}");
                 }
             }
         }

@@ -386,7 +386,11 @@ fn height_sets_lines(
         // At its content's height it keeps the lines it had, though a negative margin can
         // make them overflow it on the way.
         Some(_) => !crate::intrinsic::has_negative_margin(tree, info.children),
-        // Without a maximum there is a single line.
-        None => own.is_none() && info.style.max_size[1] == LengthValue::Auto,
+        // Without a maximum there is a single line, but the height it finds can break it.
+        None => {
+            own.is_none()
+                && info.style.max_size[1] == LengthValue::Auto
+                && !crate::intrinsic::has_percentage_minimum(tree, info.children)
+        }
     }
 }

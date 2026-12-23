@@ -6,6 +6,8 @@ mod pickers;
 
 #[path = "composition.rs"]
 mod composition;
+#[path = "ground_fills.rs"]
+mod ground_fills;
 #[path = "row_program.rs"]
 mod row_program;
 #[path = "semantics.rs"]
@@ -69,17 +71,20 @@ fn seeded_button_owns_its_swatch_and_leaves_the_canvas_clear() {
 #[test]
 fn seeded_background_reuses_only_identical_presented_pixels() {
     let frame = crate::Frame::new(2, 3, 0x123456ff);
-    let fresh = background_bytes(&frame, None).unwrap();
+    let fresh = live::background_bytes(&frame, None).unwrap();
     assert_eq!(fresh.len(), 4);
     assert_eq!(&fresh[0..4], &0xff123456_u32.to_ne_bytes());
-    assert!(background_bytes(&frame, Some(&frame)).is_none());
+    assert!(live::background_bytes(&frame, Some(&frame)).is_none());
     let mut changed = frame.clone();
     changed.pixels[5] ^= 1;
-    let bytes = background_bytes(&changed, Some(&frame)).unwrap();
+    let bytes = live::background_bytes(&changed, Some(&frame)).unwrap();
     assert_eq!(bytes.len(), 24);
     assert_eq!(&bytes[20..24], &0xff123457_u32.to_ne_bytes());
     let resized = crate::Frame::new(3, 2, 0x123456ff);
-    assert_eq!(background_bytes(&resized, Some(&frame)).unwrap(), fresh);
+    assert_eq!(
+        live::background_bytes(&resized, Some(&frame)).unwrap(),
+        fresh
+    );
 }
 
 #[cfg(feature = "canvas-trial")]
@@ -458,7 +463,7 @@ fn seeded_ground_keeps_the_snapshot_node_and_paints_only_its_viewport() {
     let mut frame = crate::Frame::new(3, 2, 0x123456ff);
     for solid in [true, false, true] {
         frame.pixels[5] = if solid { 0xff123456 } else { 0xffef9721 };
-        let bytes = background_bytes(&frame, None).unwrap();
+        let bytes = live::background_bytes(&frame, None).unwrap();
         #[cfg(feature = "world-trial")]
         {
             let overlay = gtk4::Overlay::new();
@@ -785,8 +790,8 @@ fn seeded_desktop_paints_offsets_and_retires_them_on_fractional_motion() {
         )
         .unwrap();
         assert_eq!(controls.len(), usize::from(i >= 2));
-        assert_eq!(!fills.is_empty(), i == 1);
-        assert_eq!(staged.frame.pixels.is_empty(), i == 1);
+        assert_eq!(!fills.is_empty(), i < 3);
+        assert_eq!(staged.frame.pixels.is_empty(), i < 3);
         let mut actual = staged.frame.clone();
         if !fills.is_empty() {
             actual = crate::Frame::new(41, 34, paint::GROUND);
