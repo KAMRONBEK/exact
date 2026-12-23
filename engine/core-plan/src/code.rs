@@ -642,6 +642,9 @@ mod domain {
                     || (p.surface == "terminal"
                         && (jump || op == Opcode::Map)
                         && (arg <= *decision || arg == *other))
+                    || (op == Opcode::Call
+                        && row.kind == exact_plan::BindingKind::Prop
+                        && crate::support::PROPERTY_GUARDS.contains(&(row.id, arg)))
                     || (const { SELECT & crate::GUARD_CALLS != 0 }
                         && super::guard_call(row, op, arg).is_some())
             })

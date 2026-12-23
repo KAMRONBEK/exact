@@ -8,9 +8,12 @@
 use crate::font;
 use crate::frame::{faded, inner, pixel, Clip, Frame, Grid, Picture, Radii, Rect, SQUARE};
 use crate::navigation::Navigation;
-use exact_core_engine::{TerminalCompanion, TerminalNodeMeta};
+use exact_core_engine::TerminalCompanion;
 use exact_scene::scroll_rows::ScrollRows;
-use exact_scene::text::WhiteSpace::{self, Nowrap, Pre};
+use exact_scene::text::{
+    line_offer,
+    WhiteSpace::{self, Nowrap, Pre},
+};
 use exact_scene::{flag, state, Authored, ClipRect, Font, Heading, Kind, Paint, PaintOrder};
 use exact_scene::{Snapshot, Text, TextColour, TextStyle};
 use std::collections::HashMap;
@@ -83,18 +86,19 @@ struct RowRun {
 
 // Bitmap labels can wrap beyond their layout box. Use the same width,
 // whitespace rules and line breaker as the paint walk.
-fn label_bounds(view: &View<'_>, node: &exact_scene::Node, x: f32) -> Option<std::ops::Range<i32>> {
+fn label_bounds(view: &View<'_>, node: &exact_scene::Node) -> Option<std::ops::Range<i32>> {
     let id = node.node;
     let (_, text) = view.snapshot.row::<Text>(id)?;
-    let [t, r, _, l] = view.companion.insets.get(&id).copied().unwrap_or_default();
+    let insets = view.companion.insets.get(&id).copied().unwrap_or_default();
+    let t = insets[0];
     if t.fract() != 0. || t.abs() > (1 << 21) as f32 {
         return None;
     }
     let scale = text_scale(view.snapshot, id);
-    let width = Rect::snap(x + l, 0., node.width - l - r, 0.).w.max(0) as u32 / scale;
-    let space = white_space(view.companion.node(id));
+    let width = content_width(node.width, insets) / scale;
+    let (space, split) = font::ParagraphFacts::wrapping(view.companion.node(id));
     let mut lines = 0u32;
-    font::each_line(text, Some(width), space, |_, _| {
+    font::each_line(text, Some(width), space, split, &mut |_, _| {
         lines += 1;
         true
     });
@@ -162,7 +166,7 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
     );
     if eligible && painted.rows.is_none() && painted.scrollers.len() == 1 {
         let port = painted.scrollers[0].node;
-        let bounds = |n: &exact_scene::Node, x| label_bounds(view, n, x);
+        let bounds = |n: &exact_scene::Node, _| label_bounds(view, n);
         painted.rows = ScrollRows::read(view.snapshot, port, bounds).map(|rows| {
             Arc::new(RowRun {
                 revision: view.companion.revision,
@@ -224,6 +228,14 @@ pub struct Surface {
     pub dark: bool,
 }
 
+/// The backdrop under a glass box's tint and fill.
+#[cfg(feature = "glass")]
+#[derive(Clone, Copy)]
+pub enum Glass {
+    Canvas,
+    Filter,
+}
+
 /// Paint the current view into a CPU frame with the platform's label painter.
 pub fn paint_native(view: &View<'_>, surface: Surface, native: &mut impl Native) -> Painted {
     paint_surface(view, Some(surface), native)
@@ -237,7 +249,7 @@ fn paint_surface(view: &View<'_>, surface: Option<Surface>, native: &mut impl Na
     paint_with::<false>(
         view,
         #[cfg(feature = "smooth-view-pictures")]
-        crate::frame::Sampling::Linear,
+        crate::frame::Sampling::Smooth,
         #[cfg(not(feature = "smooth-view-pictures"))]
         Default::default(),
         &Navigation::read(view.snapshot, view.companion, None, palette),
@@ -252,6 +264,13 @@ fn paint_surface(view: &View<'_>, surface: Option<Surface>, native: &mut impl Na
     )
 }
 
+/// The whole pixels in which layout measured the lines of a label `width` pixels wide. Its
+/// snapped edges can be a pixel nearer or farther apart, depending on where the label starts.
+fn content_width(width: f32, [_, right, _, left]: [f32; 4]) -> u32 {
+    let units = (width - left - right) * 64.;
+    font::pixels(line_offer(units.round() as i32) as f32 / 64.)
+}
+
 /// The current label in paint order. Button titles follow their background
 /// and precede the focus indicator.
 #[derive(Clone, Copy)]
@@ -259,10 +278,13 @@ pub struct Label<'a> {
     pub id: u32,
     pub text: &'a str,
     pub rect: Rect,
+    /// Break lines at this width. Align and clip them to `rect`.
+    pub width: u32,
     pub clip: Clip,
     pub ink: u32,
     pub button: bool,
     pub white_space: WhiteSpace,
+    pub break_words: bool,
 }
 
 impl Label<'_> {
@@ -275,6 +297,13 @@ impl Label<'_> {
 }
 
 pub trait Native {
+    /// Return `Some(Glass::Filter)` to soften the current CPU frame or
+    /// `Some(Glass::Canvas)` when effects are off. `None` ignores the material.
+    #[cfg(feature = "glass")]
+    fn glass(&self) -> Option<Glass> {
+        None
+    }
+
     /// Mark focus on an authored face after its contents have reached the frame.
     fn focus(&self, frame: &mut Frame, rect: Rect, radii: Radii, clip: Clip, _palette: Palette) {
         frame.invert(rect, radii, clip);
@@ -311,6 +340,11 @@ pub trait Native {
         false
     }
 
+    /// The delegate shows every box, so this walk paints none of them.
+    fn composes(&self) -> bool {
+        false
+    }
+
     fn replay(&mut self, _frame: &mut Frame, _quads: &[Quad]) {}
 }
 
@@ -321,12 +355,19 @@ impl<F: FnMut(u32, Kind, Rect) -> bool> Native for F {
 }
 
 #[cfg(feature = "desktop")]
-pub(crate) struct Scoped<F>(pub F);
+pub(crate) struct Scoped<F> {
+    pub composes: bool,
+    pub delegate: F,
+}
 
 #[cfg(feature = "desktop")]
 impl<F: FnMut(u32, Kind, Rect, Palette) -> bool> Native for Scoped<F> {
     fn delegate_scoped(&mut self, id: u32, kind: Kind, rect: Rect, palette: Palette) -> bool {
-        (self.0)(id, kind, rect, palette)
+        (self.delegate)(id, kind, rect, palette)
+    }
+
+    fn composes(&self) -> bool {
+        self.composes
     }
 }
 
@@ -334,7 +375,7 @@ const MAX_QUADS: usize = 65536;
 const MAX_EDGE: i32 = 16384;
 
 /// A fill or one cell of the bitmap strike. Clipping preserves the original origin.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Quad {
     pub rect: Rect,
     pub clip: Rect,
@@ -389,8 +430,19 @@ pub fn finish<const HARDWARE: bool>(
     }
 }
 
+/// Drop the quads under the last opaque one that covers the whole frame.
+/// Say whether there is such a quad, which is then the first.
+pub(crate) fn uncover(frame: &Frame, quads: &mut Vec<Quad>) -> bool {
+    let last = quads.iter().rposition(|q| {
+        q.radius == 0 && q.glyph.is_none() && q.clip == frame.bounds() && q.rgba & 255 == 255
+    });
+    quads.drain(..last.unwrap_or(0));
+    last.is_some()
+}
+
 fn flush<const HARDWARE: bool>(frame: &mut Frame, batch: &mut Option<&mut Vec<Quad>>) {
     if let Some(quads) = batch.take() {
+        uncover(frame, quads);
         ground(frame, GROUND);
         for quad in quads.drain(..) {
             quad.replay::<HARDWARE>(frame);
@@ -413,7 +465,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
     sampling: crate::frame::Sampling,
     navigation: &Navigation,
     palette: Palette,
-    base: Option<Frame>,
+    mut base: Option<Frame>,
     pixels: Vec<u32>,
     native: &mut impl Native,
     mut batch: Option<&mut Vec<Quad>>,
@@ -440,7 +492,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
                 rgba: palette.canvas(),
             });
         }
-    } else if let Some(base) = base {
+    } else if let Some(base) = base.take() {
         frame = base;
     } else {
         ground(&mut frame, palette.canvas());
@@ -458,7 +510,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         sampling,
         palette,
         surface: presentation,
-        moving: false,
+        moving: native.composes(),
         origin: (0.0, 0.0),
         clip: Clip::to(bounds),
         ink: None,
@@ -532,6 +584,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         if HARDWARE && (!quads.is_empty() || native.pending()) {
             // The device clears its own target. A previous CPU frame can retire.
             out.frame.pixels = Vec::new();
+        } else if let Some(base) = base.take() {
+            out.frame = base;
         } else {
             ground(&mut out.frame, palette.canvas());
         }
@@ -599,6 +653,30 @@ fn node<'scene, const HARDWARE: bool>(
                 || meta.is_some_and(|m| m.has_gesture || m.height_owner)));
     // The corners of the node's own shape, and its padding edge if it has a border.
     let (mut radii, mut widths) = (SQUARE, [0; 4]);
+    #[cfg(feature = "glass")]
+    if let Some((material, glass)) = meta
+        .filter(|m| {
+            from.surface.is_some()
+                && !HARDWARE
+                && !moving
+                && !delegated
+                && alpha == 255
+                && m.background_material.as_deref() == Some("glass")
+                && !navigation.transparent(id)
+        })
+        .and_then(|m| native.glass().map(|glass| (m, glass)))
+    {
+        // A material with no colour, border or corners has no paint row.
+        let area = grid.rect(rect);
+        let corners = grid.radii(fill.map_or(SQUARE, corners));
+        let clip = grid.clip(from.clip);
+        if matches!(glass, Glass::Canvas) || !out.frame.glass((area, corners), clip, grid) {
+            out.frame.fill(area, corners, clip, palette.canvas());
+        }
+        if let Some(tint) = material.glass_tint {
+            out.frame.fill(area, corners, clip, palette.pick(tint));
+        }
+    }
     if let Some(p) = fill.filter(|_| !moving && !navigation.transparent(id)) {
         let mut paint = palette.resolve(snapshot, id, *p);
         radii = corners(&paint);
@@ -707,15 +785,19 @@ fn node<'scene, const HARDWARE: bool>(
         );
     } else if kind == Kind::Text && !delegated {
         if let Some((_, text)) = snapshot.row::<Text>(id) {
-            let content = |&[t, r, b, l]: &[f32; 4]| Rect::snap(x + l, y + t, w - l - r, h - t - b);
+            let insets = view.companion.insets.get(&id).copied().unwrap_or_default();
+            let [t, r, b, l] = insets;
+            let (white_space, break_words) = font::ParagraphFacts::wrapping(meta);
             let label = Label {
                 id,
                 text,
-                rect: view.companion.insets.get(&id).map_or(rect, content),
+                rect: Rect::snap(x + l, y + t, w - l - r, h - t - b),
+                width: content_width(w, insets),
                 clip: content_clip(radii).unwrap_or(from.clip),
                 ink: faded(label_ink(), alpha),
                 button: false,
-                white_space: white_space(meta),
+                white_space,
+                break_words,
             };
             if !native.label(view, &mut out.frame, label, batch) {
                 lines::<HARDWARE>(view.snapshot, &mut out.frame, label, batch);
@@ -946,17 +1028,18 @@ fn solid(quads: &mut Vec<Quad>, rect: Rect, radii: Radii, clip: Clip, rgba: u32)
     if seen.is_empty() {
         return true;
     }
+    let square = radii == SQUARE;
     // Keep doubled distances and their squared sum within signed 32 bits.
     if rgba & 255 != 255
         || clip.round.is_some()
         || radii != [(radii[0].0, radii[0].0); 4]
-        || rect.w.max(rect.h) > MAX_EDGE
+        || (!square && rect.w.max(rect.h) > MAX_EDGE)
         || quads.len() >= MAX_QUADS
     {
         return false;
     }
     quads.push(Quad {
-        rect,
+        rect: if square { seen } else { rect },
         clip: seen,
         rgba,
         glyph: None,
@@ -1126,10 +1209,12 @@ fn face<const HARDWARE: bool>(
         id,
         text,
         rect,
+        width: rect.w as u32,
         clip: layout_clip.within(rect),
         ink,
         button: kind != Kind::Field,
         white_space,
+        break_words: false,
     };
     match kind {
         Kind::Progress => {
@@ -1292,16 +1377,6 @@ fn text_scale(snapshot: &Snapshot, id: u32) -> u32 {
     font::scale(size.unwrap_or(font::SIZE))
 }
 
-pub fn white_space(meta: Option<&TerminalNodeMeta>) -> WhiteSpace {
-    match meta.map(|m| (m.white_space, m.markup_markdown)) {
-        Some((1, _)) => WhiteSpace::Nowrap,
-        Some((2, _)) => WhiteSpace::Pre,
-        Some((3, _) | (0, true)) => WhiteSpace::PreWrap,
-        Some((4, _)) => WhiteSpace::PreLine,
-        _ => WhiteSpace::Normal,
-    }
-}
-
 /// A text node's lines, broken as layout measured them.
 fn lines<const HARDWARE: bool>(
     snapshot: &Snapshot,
@@ -1331,16 +1406,18 @@ fn wrapped_for_paint(label: Label<'_>, scale: u32, mut emit: impl FnMut(&str, u3
     let bottom = i64::from(clip.y) + i64::from(clip.h);
     let height = i64::from(font::LINE) * i64::from(scale);
     // Wrapped text can overflow its box. Each extra line costs at least one byte.
-    let bound = height.saturating_mul(label.text.len() as i64 + 1);
+    let text = label.text;
+    let bound = height.saturating_mul(text.len() as i64 + 1);
     if bound <= i64::from(clip.y) - top {
         return;
     }
-    let limit = label.rect.w.max(0) as u32 / scale;
-    font::each_line(label.text, Some(limit), label.white_space, |line, width| {
+    let limit = Some(label.width / scale);
+    let paint = &mut |line: &str, width| {
         emit(line, width, top as i32);
         top += height;
         top < bottom
-    });
+    };
+    font::each_line(text, limit, label.white_space, label.break_words, paint);
 }
 
 #[cfg(test)]

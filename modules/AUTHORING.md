@@ -57,6 +57,7 @@ Then read the part you need:
 - [Install a device module](#install-a-device-module): the ready-made camera, scanner, storage and other modules.
 - [Port a label scanner](#port-a-label-scanner): read text in a photo on the device.
 - [Keep files between launches](#keep-files-between-launches): durable, cached and account files.
+- [Send a batch to Supabase on Android](#send-a-batch-to-supabase-on-android).
 - [Tell a refresh from a relaunch](#tell-a-refresh-from-a-relaunch): read a process identifier.
 - [Choose the public interface](#choose-the-public-interface): members, records and 64-bit integers.
 - [Cancel a thumbnail read when its key changes](#cancel-a-thumbnail-read-when-its-key-changes): stop work that a row no longer needs.
@@ -210,6 +211,15 @@ exists it never overwrites it. Test upgrading a copy, writing another
 queue item and reopening the app. Verify that both items and the saved
 photo survive before retiring the old files. A reinstall that removes
 the old sandbox needs an export or backup.
+
+## Send a batch to Supabase on Android
+
+The [Android example](../android/hybrid/tests/fixtures/supabase/README.md)
+uses an app-owned `local/supabase` module. A function in `app.ts` calls
+`pushNotes({ login, bodies })`. The module restores the anonymous session,
+refreshes it if needed and saves the new credentials before the insert.
+Only a login identifier crosses into app code. A `secret.keep` grant alone
+doesn't give a TypeScript function a store.
 
 ## Tell a refresh from a relaunch
 
@@ -1294,6 +1304,21 @@ warning.
 On Apple, use `self.context.present(call)` to receive the presenter and
 a single-use reply. Use `withSDKResult` for a dedicated callback channel.
 Return cleanup code that unregisters the callback or dismisses the view.
+
+On iOS, an Attach button inside a Contract sheet can use the same
+`try await self.context.present(context) { presenter, reply in … }` as a
+button on the main page. Present the picker from `presenter` and dismiss
+only the picker before sending the reply. The pending state can disable
+the button or replace its row with a progress indicator. The picker
+stays with the nearest container from the press that is still mounted.
+Give each draft its own mounted container so replacing the draft
+dismisses the picker and discards its reply.
+
+If the sheet closes before presentation, the page is covered or the
+sheet is in transition, `failure(result)` reports the code `busy` for
+a send named `result`. Start the call from a regular button. Native
+alert actions do not grant user activation.
+
 For browser authentication, declare `requires auth.redirect` and register
 a dedicated callback scheme in `host.ios.urlSchemes` or
 `host.macos.urlSchemes`. Use

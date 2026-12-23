@@ -25,9 +25,30 @@ fn open(source: &str) -> Result<exact_core_engine::CoreEngine, String> {
     } else {
         exact_core_plan::StyleColumn::Ios
     };
-    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, inputs)?;
+    let mut links = exact_core_link::dynamic(inputs.column);
+    // The metric column alone does not select UIKit on an Android host.
+    if !cfg!(exact_host_appkit) {
+        links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST);
+    }
+    let mut engine = exact_core_engine::CoreEngine::selected(&plan, 1, inputs, links)?;
     engine.open("/").unwrap();
     Ok(engine)
+}
+
+#[test]
+fn android_does_not_admit_apple_selection_handlers() {
+    use exact_core_plan::{AdmissionHost, StyleColumn};
+
+    let plan = contract::compile(EDITOR).unwrap();
+    for column in [StyleColumn::Web, StyleColumn::Ios] {
+        let report = exact_core_link::dynamic(column)
+            .admit_on(AdmissionHost::AndroidCanvas, &plan, |_, _| {})
+            .unwrap();
+        assert_eq!(
+            report.missing.get("handlers.event.selectionchange"),
+            Some(&2)
+        );
+    }
 }
 
 fn show(engine: &mut impl Engine, scene: &mut Snapshot) {
@@ -69,7 +90,7 @@ fn check_selection(source: &str) {
             .row::<exact_scene::FieldHints>(node)
             .unwrap()
             .0
-            .selection_change
+            .editor_events
     };
     assert_eq!((listens(field), listens(other)), (1, 0));
     for (revision, node, start, end, expected) in [
@@ -142,4 +163,124 @@ fn uikit_selection_requires_a_text_editor() {
 "#;
     let err = open(reader).err().expect("unsupported target admitted");
     assert!(err.contains("handlers.selectionchange-target"), "{err}");
+}
+
+#[cfg(not(exact_host_appkit))]
+fn editor(scene: &Snapshot) -> exact_scene::Target {
+    let node = scene.tables().roots[0];
+    exact_scene::Target::new(
+        scene.header.revision,
+        node,
+        scene.item(node).unwrap().node.generation,
+    )
+}
+
+#[test]
+#[cfg(not(exact_host_appkit))]
+fn composition_preserves_the_marked_edit_and_masks_both_turns() {
+    use exact_engine_api::ShownInputs;
+    use exact_scene::NativeEvent::{CompositionEnd, MarkedInput};
+    let mut engine = open(
+        r#"component App:
+  state draft = ""
+  state result = ""
+  action edit(value: string, e: InputEvent):
+    draft = e.isComposing ? value : "ordinary"
+  action finish(value: string, e: CompositionEvent):
+    result = value + "|" + e.data
+  view:
+    input value=draft input=edit compositionend=finish aria-label="Word"
+"#,
+    )
+    .unwrap();
+    let mut scene = Snapshot::default();
+    show(&mut engine, &mut scene);
+    let shown = engine.shown_identity();
+    let target = editor(&scene);
+    let bad = Event::Native {
+        target,
+        kind: MarkedInput,
+        request: 2,
+        value: "誤".into(),
+    };
+    assert_eq!(
+        engine.post_shown(shown, target.revision, target.generation, bad),
+        Verdict::AppRefused
+    );
+    for (kind, request, value, slot, expected) in [
+        (MarkedInput, 1, "前かな", "draft", "前かな"),
+        (CompositionEnd, 13, "仮名前仮名", "result", "前仮名|仮名"),
+        (CompositionEnd, 0, "前", "result", "前|"),
+    ] {
+        let target = editor(&scene);
+        let event = Event::Native {
+            target,
+            kind,
+            request,
+            value: value.into(),
+        };
+        assert_eq!(
+            engine.post_shown(shown, target.revision, target.generation, event),
+            Verdict::Queued
+        );
+        assert_eq!(engine.field_edit_queued(target), kind == MarkedInput);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        assert_eq!(
+            engine.slot_by_name(slot),
+            Some(&exact_plan::Value::str(expected))
+        );
+        let turn = engine.latest_turn().unwrap();
+        let exact_engine_api::Cause::Event(Event::Native {
+            value: recorded, ..
+        }) = &turn.cause
+        else {
+            panic!("missing native turn")
+        };
+        assert_eq!(recorded, if request == 0 { value } else { "" });
+        assert_eq!(turn.writes.len(), 1);
+        assert_eq!(
+            turn.writes[0].value,
+            format!("{:?}", if request == 0 { expected } else { "•••" })
+        );
+        if kind == MarkedInput {
+            show(&mut engine, &mut scene);
+        }
+    }
+}
+
+#[test]
+#[cfg(not(exact_host_appkit))]
+fn composition_only_reader_gets_the_whole_value() {
+    use exact_scene::NativeEvent::CompositionEnd;
+    let mut engine = open(
+        r#"component App:
+  state draft = ""
+  action finish(value: string):
+    draft = value
+  view:
+    input value=draft compositionend=finish aria-label="Word"
+"#,
+    )
+    .unwrap();
+    let mut scene = Snapshot::default();
+    show(&mut engine, &mut scene);
+    let target = editor(&scene);
+    for (request, expected) in [
+        (2, Verdict::AppRefused),
+        (u64::MAX, Verdict::AppRefused),
+        (6, Verdict::Accepted),
+    ] {
+        let event = Event::Native {
+            target,
+            kind: CompositionEnd,
+            request,
+            value: "字文字".into(),
+        };
+        assert_eq!(engine.post(event), Verdict::Queued);
+        assert_eq!(engine.run(), expected);
+    }
+    assert_eq!(
+        engine.slot_by_name("draft"),
+        Some(&exact_plan::Value::str("文字"))
+    );
 }

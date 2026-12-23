@@ -807,3 +807,52 @@ fn duo_geometry_reads_the_content_root_and_stops_self_measurement() {
     assert_eq!(node_frame(&mut engine, &scene, "sa-geometry-grower").2, 17.);
     assert!(engine.take_revision().unwrap().is_none());
 }
+
+#[cfg(all(exact_native, exact_hatches))]
+#[test]
+fn duo_filter_bar_reserves_only_its_height_for_the_selected_list() {
+    use exact_engine_api::Event;
+    use exact_scene::{Chrome, Hatch, Host, Tier};
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/duo-lab/app.contract");
+    let plan = contract::compile_path(&path).unwrap();
+    let mut engine = grouped::uikit(&plan, host(sample_at(466., 678.).viewport()));
+    engine.open("/safe-areas/bars").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let page = mounted(&mut engine, &scene, "screen-bars");
+    let list = mounted(&mut engine, &scene, "bars-list");
+    let bar = mounted(&mut engine, &scene, "bars-filters");
+    for (button, depth, edge) in [
+        (None, 52., "top"),
+        (Some("bars-expand"), 88., "top"),
+        (Some("bars-toggle"), 88., "none"),
+        (Some("bars-toggle"), 88., "top"),
+        (Some("bars-expand"), 52., "top"),
+    ] {
+        if let Some(name) = button {
+            let node = node_id(&mut engine, name);
+            engine.post(Event::Press { node });
+            assert_eq!(engine.run(), Verdict::Accepted);
+            sync_snapshot(&mut engine, &mut scene);
+        }
+        assert_eq!(mounted(&mut engine, &scene, "bars-list"), list);
+        assert_eq!(scene.row::<Chrome>(page.node).unwrap().0.scroll, list.node);
+        let terms = engine
+            .scroll_terms(scene.header.revision, list.node)
+            .unwrap();
+        assert_eq!(terms.overlap.top, depth);
+        assert_eq!(scene.tier(bar.node, Host::Uikit), Some(Tier::View));
+        let data = scene
+            .row::<Hatch>(bar.node)
+            .expect("mounted bar binding")
+            .1
+            .strip_prefix("scroll-edge-bar\0")
+            .unwrap();
+        assert_eq!(
+            exact_core_eval::native_props::string_property(data, "edge").as_deref(),
+            Some(edge)
+        );
+        assert!(scene.row::<Hatch>(list.node).is_none());
+    }
+}

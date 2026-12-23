@@ -326,9 +326,8 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
     if let Some((_, visit)) = pair {
         entries.rows.get_mut(&visit).unwrap().0.presentation = Presentation::Inspector as u32;
     }
-    // Emit an active native `empty=` split placeholder `Entry` keyed by
-    // `PLACEHOLDER_VISIT_BIT | route` when an open split is topmost without a modal
-    // and its `navigationSplit="placeholder"` box is mounted (`LLP 1212.003` D1).
+    // The placeholder starts its own column on the selected tab. Portable
+    // entries count from the first tab, native entries from the selected root.
     if !plan.route_splits.is_empty() {
         let (outlet_x, outlet_w, rtl, has_placeholder) = outlet_geometry(session, geom.width_px);
         if has_placeholder || (cfg!(exact_host_appkit) && pair.is_some()) {
@@ -357,7 +356,7 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
                     placeholder_visit,
                     0,
                     0,
-                    0,
+                    active.active_start as u32,
                     Presentation::Push as u32,
                     ph_route,
                     0,
@@ -999,7 +998,7 @@ where
     /// hosts whose native stack pops before notifying the engine) is unaffected.
     #[cfg(exact_back_fence_active)]
     pub fn post_back_fenced(&mut self, expected_visit: Option<u64>) -> Verdict {
-        self.back_fences.2 = Verdict::Idle;
+        self.receiver.dispatched = Verdict::Idle;
         let v = ROUTES
             .then(|| self.post(Event::Back))
             .unwrap_or(Verdict::Dropped);
@@ -1035,9 +1034,9 @@ where
 
     /// Dispatch verdict of the most recent input processed by `run()`, independent of any
     /// unrelated due-timer refusal returned in the same turn.
-    #[cfg(exact_back_fence_active)]
+    #[cfg(exact_dispatch_receipt)]
     pub fn last_dispatch_verdict(&self) -> Verdict {
-        self.back_fences.2
+        self.receiver.dispatched
     }
 
     /// Fence the most recently queued input against pending `showModal` commands at dispatch time
@@ -1058,7 +1057,6 @@ where
 
     #[cfg(exact_back_fence_active)]
     pub(super) fn advance_back_fence_on_pop(&mut self) -> Option<Option<u64>> {
-        self.back_fences.2 = Verdict::Idle;
         if !self.back_fences.1.is_empty() {
             let seq = self.back_fences.0;
             self.back_fences.0 = seq.wrapping_add(1);

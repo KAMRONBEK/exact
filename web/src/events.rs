@@ -120,7 +120,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Pointermove => Disposition::Lowered(Lowered { dom: "pointermove", inline: false, carried: Carried::Fixed(POINTER_ARGS), attachment: Attachment::Pointer }),
         E::Copy => Disposition::Refused("copy needs its own web delivery mechanism"),
         E::Cut => Disposition::Refused("cut needs its own web delivery mechanism"),
-        E::Paste => Disposition::Refused("paste needs its own web delivery mechanism"),
+        E::Paste => Disposition::Refused("paste reaches no handler on the web yet. Read pasted text with input or change"),
         E::Selectionchange => Disposition::Lowered(Lowered { dom: "selectionchange", inline: false, carried: Carried::Selection, attachment: Attachment::Listener }),
         E::Beforeunload => Disposition::Lowered(Lowered { dom: "beforeunload", inline: false, carried: Carried::None, attachment: Attachment::Window }),
         E::Wheel => Disposition::Lowered(Lowered { dom: "wheel", inline: false, carried: Carried::Fixed(&["wheelPayload(e)"]), attachment: Attachment::Listener }),
@@ -161,6 +161,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Pictureinpictureerror => Disposition::Refused("pictureinpictureerror needs its own web delivery mechanism"),
         E::Historyswipe => Disposition::Refused("historyswipe needs its own web delivery mechanism"),
         E::Swipeleft => Disposition::Lowered(Lowered { dom: "swipeleft", inline: false, carried: Carried::None, attachment: Attachment::Gesture }),
+        E::Compositionend => Disposition::Refused("compositionend requires UIKit. Use submit on a single-line input."),
         E::Scrolldragstart => Disposition::Refused("scrolldragstart needs its own web delivery mechanism"),
         E::Scrolldragend => Disposition::Refused("scrolldragend needs its own web delivery mechanism"),
         E::Detentrelease => Disposition::Lowered(Lowered { dom: "detentrelease", inline: false, carried: Carried::Fixed(&["e.target", "e.velocity"]), attachment: Attachment::Gesture }),
@@ -213,7 +214,7 @@ pub(crate) fn replace_once(
     Ok([&source[..hook.start], replacement, &source[hook.end..]].concat())
 }
 
-fn unique_hook(source: &str, anchor: &str) -> Result<std::ops::Range<usize>, String> {
+pub(crate) fn unique_hook(source: &str, anchor: &str) -> Result<std::ops::Range<usize>, String> {
     let mut matches = source.match_indices(anchor);
     let (Some((at, _)), None) = (matches.next(), matches.next()) else {
         return Err(format!(
@@ -239,6 +240,7 @@ pub(crate) trait Template {
     fn push_if(&mut self, enabled: bool, fragment: &str);
     fn push_script(&mut self, script: &str);
     fn patch(&mut self, anchor: &str, replacement: &str) -> Result<(), String>;
+    fn patch_all(&mut self, rows: &[(&str, &str)]) -> Result<(), String>;
     fn before(&mut self, anchor: &str, code: &str) -> Result<(), String>;
     fn after(&mut self, anchor: &str, code: &str) -> Result<(), String>;
 }
@@ -264,6 +266,13 @@ impl Template for String {
 
     fn patch(&mut self, anchor: &str, replacement: &str) -> Result<(), String> {
         self.replace_range(unique_hook(self, anchor)?, replacement);
+        Ok(())
+    }
+
+    fn patch_all(&mut self, rows: &[(&str, &str)]) -> Result<(), String> {
+        for &(anchor, replacement) in rows {
+            self.patch(anchor, replacement)?;
+        }
         Ok(())
     }
 }
@@ -362,13 +371,15 @@ pub(crate) fn dataset(binding: &BindingsRow) -> bool {
 }
 
 pub(crate) fn dataset_mentions(plan: &Plan, binding: &BindingsRow, word: &str) -> bool {
-    dataset(binding)
-        && exact_plan::bytecode::instructions(plan.code(binding.expr)).any(|ins| {
-            ins.is_ok_and(|i| {
-                i.op == exact_plan::Opcode::Str
-                    && plan.str(exact_plan::StrId(i.args[0] as u32)) == word
-            })
+    dataset(binding) && mentions(plan, binding, word)
+}
+
+fn mentions(plan: &Plan, binding: &BindingsRow, word: &str) -> bool {
+    exact_plan::bytecode::instructions(plan.code(binding.expr)).any(|ins| {
+        ins.is_ok_and(|i| {
+            i.op == exact_plan::Opcode::Str && plan.str(exact_plan::StrId(i.args[0] as u32)) == word
         })
+    })
 }
 
 pub(crate) fn layout_pan(plan: &Plan) -> bool {
@@ -399,6 +410,15 @@ pub(crate) fn menu_record(plan: &Plan, handler: &HandlersRow) -> bool {
 
 pub(crate) fn key_record(plan: &Plan, handler: &HandlersRow) -> bool {
     keyboard(handler.event) && plan.action(handler.action).params.len > handler.args.len + 1
+}
+
+pub(crate) fn modal_keys(plan: &Plan) -> bool {
+    plan.handlers.iter().any(|h| keyboard(h.event))
+        && plan.bindings.iter().any(|b| {
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_kernel_style::PropId::SemanticTag as u16
+                && mentions(plan, &b, "dialog")
+        })
 }
 
 pub(crate) fn root_capture(plan: &Plan) -> bool {
@@ -438,6 +458,7 @@ pub(crate) fn runtime_for_plan(plan: &Plan, multi: bool, input: bool) -> String 
         &RowHooks {
             retired_events: hover(plan),
             root_capture: root_capture(plan),
+            modal_keys: modal_keys(plan),
             layout_pan: layout_pan(plan),
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
             settle_cancelled_input: plan.router.is_none(),
@@ -579,32 +600,34 @@ fn runtime_for(
             "if(row.event[1]==='Edge'){listEdge(n,row);return;}"
         });
     }
-    let (attach, call) = if multi {
-        (
-            "if((n._eventAttached??=new Set()).has(id))return;n._eventAttached.add(id);",
-            "n._events[id]",
-        )
-    } else {
-        (
-            "if(n._eventAttached)return;n._eventAttached=true;",
-            "n._eventRun",
-        )
-    };
-    let dispatch = if hooks.text_input && controls == Some(true) {
-        format!("controlRun(n,e,{call})")
-    } else if controls == Some(true) {
-        format!("controlRun(n,e,e=>{call}(e))")
-    } else {
-        format!("{call}(e)")
-    };
-    // A consumed key can unmount its sheet before bubbling to a shortcut
-    // on the next route. Never send that key to the new view.
-    let dispatch = if routed && kinds.contains(&EventKind::Key) {
-        format!(
-            "!(e.type==='keydown'&&e.defaultPrevented&&e.target?.isConnected===false)&&{dispatch}"
-        )
-    } else {
-        dispatch
+    let attach = choose(
+        multi,
+        "if((n._eventAttached??=new Set()).has(id))return;n._eventAttached.add(id);",
+        "if(n._eventAttached)return;n._eventAttached=true;",
+    );
+    let call = choose(multi, "n._events[id]", "n._eventRun");
+    // Keep the modal boundary for this event even if a handler closes the dialog.
+    let mut guard = String::new();
+    if hooks.modal_keys {
+        // WebKit can release a key on the button that closed the dialog.
+        let selector = choose(
+            kinds.contains(&EventKind::Keyup),
+            "e.type==='keyup'?'dialog:is(:modal,:not([open],:popover-open))':'dialog:modal'",
+            "'dialog:modal'",
+        );
+        guard.push_str(&format!(
+            "(e.type!=='keydown'&&e.type!=='keyup'||(e._keyModal??=e.target?.closest?.({selector}))?.contains(n)!==false)&&"
+        ));
+    }
+    // A consumed key can unmount its sheet before bubbling to the next route.
+    guard.push_if(
+        routed && kinds.contains(&EventKind::Key),
+        "!(e.type==='keydown'&&e.defaultPrevented&&e.target?.isConnected===false)&&",
+    );
+    let dispatch = match (controls, hooks.text_input) {
+        (Some(true), true) => format!("controlRun(n,e,{call})"),
+        (Some(true), false) => format!("controlRun(n,e,e=>{call}(e))"),
+        _ => format!("{call}(e)"),
     };
     out.push_if(
         kinds.contains(&EventKind::Blur) && (retire || hooks.route_blur && !multi),
@@ -624,10 +647,10 @@ fn runtime_for(
     ];
     out.push_if(hooks.native_views && kinds.iter().any(|kind| MODULE_EVENTS.contains(kind)), "const mv=row.press.moduleEvent?'exact:event:'+row.press.moduleEvent:{click:'press',change:'change',pointerenter:'hover',focus:'focus',blur:'blur',keydown:'key',submit:'submit',load:'load',message:'message'}[row.event[0]];if(mv)(n._modEvents??={})[mv]=row.press;");
     if hooks.text_input && controls == Some(true) {
-        out.push_str(&format!("{attach}const run=e=>{dispatch};"));
+        out.push_str(&format!("{attach}const run=e=>{guard}{dispatch};"));
     } else {
         out.push_str(&format!(
-            "{attach}const run=e=>{{if(r.isConnected&&r.contains(n)&&{live}{call}){dispatch}}};"
+            "{attach}const run=e=>{{if(r.isConnected&&r.contains(n)&&{live}{call}){guard}{dispatch}}};"
         ));
     }
     if controls.is_some() && !hooks.text_input {
@@ -715,12 +738,8 @@ fn runtime_for(
     if hooks.root_capture && has(Attachment::Capture) {
         // Rows can attach before insertion. Check the current children at dispatch
         // so a removed row never leaves a listener on the document.
-        let route = if hooks.client_shell {
-            // route-keys.js already delivers body keys to the active navigation host.
-            "if(e.target!==r||!n._navigateRun)"
-        } else {
-            ""
-        };
+        // route-keys.js already delivers body keys to the active navigation host.
+        let route = pick(hooks.client_shell, "if(e.target!==r||!n._navigateRun)");
         removal.push_str(&format!(
             "if(r===document.body)document.addEventListener('keydown',e=>{{\
              if((e.target===r||e.target===document.documentElement)&&r.isConnected&&!r.querySelector('dialog:modal'))\

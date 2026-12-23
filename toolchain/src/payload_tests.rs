@@ -76,14 +76,16 @@ fn seeded_windows_android_builder_requires_a_native_host_and_recipe() {
     )
     .unwrap();
     pack().unwrap();
-    let variant = stage.join("counter");
-    fs::create_dir_all(variant.join("unstripped")).unwrap();
-    fs::copy(&library, variant.join("unstripped/libexact_android.so")).unwrap();
-    fs::copy(stage.join("unsigned.apk"), variant.join("unsigned.apk")).unwrap();
-    assert!(pack().is_err());
-    fs::create_dir(variant.join("dex")).unwrap();
-    fs::write(variant.join("dex/classes.dex"), b"dex").unwrap();
-    pack().unwrap();
+    for name in ["counter", "card", "editor"] {
+        let variant = stage.join(name);
+        fs::create_dir_all(variant.join("unstripped")).unwrap();
+        fs::copy(&library, variant.join("unstripped/libexact_android.so")).unwrap();
+        fs::copy(stage.join("unsigned.apk"), variant.join("unsigned.apk")).unwrap();
+        assert!(pack().is_err());
+        fs::create_dir(variant.join("dex")).unwrap();
+        fs::write(variant.join("dex/classes.dex"), b"dex").unwrap();
+        pack().unwrap();
+    }
     fs::write(library, b"invalid").unwrap();
     assert!(pack().is_err());
 }
@@ -120,6 +122,7 @@ fn seeded_windows_pack_requires_verified_exe_entries() {
     for (component, entry) in [
         (Component::Core, "bin/exact.exe"),
         (Component::Javascript, "bin/bun.exe"),
+        (Component::Typescript, "lib/tsc.exe"),
         (Component::ManagedRust, "rust/bin/rustc.exe"),
         (Component::WebBake, "libexec/exact-web-bake.exe"),
     ] {
@@ -128,6 +131,17 @@ fn seeded_windows_pack_requires_verified_exe_entries() {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file.with_file_name("runtime.dll"), dll).unwrap();
         fs::write(&file, pe).unwrap();
+        if component == Component::Typescript {
+            for name in ["lib/lib.es2020.d.ts", "lib/lib.dom.d.ts"] {
+                fs::write(stage.join(name), "library").unwrap();
+            }
+            assert_eq!(pack().unwrap_err().code, "toolchain.manifest-mismatch");
+            let bundler = stage.join("bin/esbuild.exe");
+            fs::create_dir_all(bundler.parent().unwrap()).unwrap();
+            fs::write(&bundler, dll).unwrap();
+            assert_eq!(pack().unwrap_err().code, "toolchain.payload-invalid");
+            fs::write(bundler, pe).unwrap();
+        }
         if component == Component::ManagedRust {
             for command in [
                 file.with_file_name("cargo.exe"),

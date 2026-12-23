@@ -109,7 +109,7 @@ struct State {
     routes: Option<(MountedRoutes, crate::RouteLinks)>,
     /// The evaluator the product linked; boot refuses a stateful plan without one.
     run: Option<crate::RunLink>,
-    theme: Option<crate::ThemeLink>,
+    theme: Option<crate::theme::SessionTheme>,
     /// The carried columns' link, in a product whose plan sets a carried property.
     columns: Option<&'static crate::ColumnLink>,
     now_ms: f64,
@@ -127,6 +127,8 @@ struct State {
     open_modals: Vec<String>,
     commands: Vec<(String, Vec<Value>)>,
     validate_dialog_commands: bool,
+    #[cfg(not(exact_core_product))]
+    sent: Option<Box<BTreeMap<u32, (u64, Vec<Value>)>>>,
     last_turn_reset: bool,
     #[cfg(any(exact_host_appkit, exact_key_routes))]
     stopped_key: bool,
@@ -539,7 +541,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         payload: Option<Value>,
         now: Option<f64>,
     ) -> Result<Vec<SlotsId>, ActionError> {
-        self.dispatch_input(target, kind, payload, now, None)
+        self.dispatch_input(target, kind, payload, now, None, false)
+    }
+
+    /// A value captured while the editor still had marked text.
+    pub fn dispatch_marked(
+        &mut self,
+        target: SlotId,
+        value: Value,
+        now: Option<f64>,
+    ) -> Result<Vec<SlotsId>, ActionError> {
+        self.dispatch_input(target, EventKind::Input, Some(value), now, None, true)
     }
 
     fn dispatch_input(
@@ -549,6 +561,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         payload: Option<Value>,
         now: Option<f64>,
         mouse: Option<&dyn Fn() -> Value>,
+        composing: bool,
     ) -> Result<Vec<SlotsId>, ActionError> {
         let missing = ActionError::Event(EventError::UnknownTarget(target));
         self.sampled(now, missing, |s| {
@@ -562,7 +575,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if input && args.len() + 1 == s.plan.action(action).params.len as usize {
                 if let Some(value) = args.last().filter(|v| v.is_str()) {
                     // A full value alone supplies neither a caret nor an insertion.
-                    args.push(crate::input_record(value, false, [0, 0], "none", "", None));
+                    args.push(crate::input_record(
+                        value,
+                        false,
+                        [0, 0],
+                        "none",
+                        "",
+                        None,
+                        composing,
+                    ));
                 }
             }
             s.invoke(action, &args, context, |_, _| Ok(()))
@@ -741,8 +762,8 @@ impl MountedRegion {
             .as_mut()
             .map(|s| &mut **s as &mut dyn exact_core_regions::template::Sole);
         let (mut nodes, live) = render(source, p, image, previous, locals, &mut hook)?;
-        if let Some(theme) = image.state.theme {
-            (theme.rows)(p, &mut nodes);
+        if let Some(theme) = &image.state.theme {
+            theme.rows(p, &mut nodes);
         }
         Ok((nodes, live, None))
     }
@@ -1214,7 +1235,8 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         callee.turn = core::mem::take(&mut self.turn);
         callee.call_depth = self.call_depth + 1;
         let (action, args) = resolve_action_prop(plan, &mut callee, prop, args).map_err(trap)?;
-        callee.evaluate(plan, action, &args).map_err(trap)?;
+        let call = actions::Call::new(plan, action, &args).map_err(trap)?;
+        callee.evaluate(plan, call).map_err(trap)?;
         self.turn = callee.turn;
         Ok(())
     }
@@ -1376,6 +1398,8 @@ fn eval(
 
 mod boot;
 use boot::launchable;
+#[cfg(not(exact_core_product))]
+pub use boot::DevelopmentLaunch;
 pub use boot::{boot_linked, boot_product, boot_selected, Admitted};
 
 /// Each distinct refusal is journaled once per commit.

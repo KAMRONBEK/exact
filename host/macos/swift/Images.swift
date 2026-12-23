@@ -567,7 +567,7 @@ final class MacImageLoader {
   }
 
   private var assetWaiters: [CacheKey: [(Result<MacLoadedImage, Error>) -> Void]] = [:]
-  private lazy var appFiles = ImagePixels.AppFiles(
+  private lazy var appFiles = ExactAppFiles(
     home: NSHomeDirectory(), mac: (Bundle.main.bundleIdentifier ?? "", NSTemporaryDirectory()))
 
   var hasPendingLoads: Bool { !flights.isEmpty || !assetWaiters.isEmpty }
@@ -872,8 +872,10 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     // Feeding the placed frame into AppKit's measurement can make the next frame grow.
     var cfg = NSImage.SymbolConfiguration(pointSize: drawing.pointSize, weight: drawing.weight)
     if let paint = drawing.paint { cfg = cfg.applying(paint) }
+    let icon = macTemplateIcon(name, drawing.pointSize)
     guard
-      let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: axLabel)?
+      let img = icon
+        ?? NSImage(systemSymbolName: symbolName, accessibilityDescription: axLabel)?
         .withSymbolConfiguration(cfg)
     else {
       if currentImage == nil { onNatural?(nil) }
@@ -888,7 +890,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       ?? (drawing.appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         ? Self.darkSymbolInk : Self.lightSymbolInk)
     if let cg = symbolBitmap(
-      img, size: targetSize, tint: drawing.paint == nil ? effectiveTint : nil)
+      img, size: targetSize, tint: icon != nil || drawing.paint == nil ? effectiveTint : nil)
     {
       (symbolDrawing, currentImage) = (drawing, cg)
       displayImage(img.size)

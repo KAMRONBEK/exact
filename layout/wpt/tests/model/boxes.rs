@@ -1,5 +1,51 @@
-//! CSS 2 §9.2.1.1. The box tree can have more siblings than the DOM.
+//! DOM elements and generated boxes can have different parents and siblings.
 use super::*;
+
+impl Resolved {
+    pub(super) fn unboxed(parent: Option<&Self>) -> Self {
+        Self {
+            css: String::new(),
+            reading: String::new(),
+            unstyled: false,
+            only_margins: false,
+            normal_flow_path: false,
+            nested_grid_box: None,
+            font: parent.map_or(FontStyle::default(), |p| p.font),
+            display: Display::None,
+            table: tables::TableStyle::default(),
+            writing: parent.map_or(Writing::default(), |p| p.writing),
+            float: FloatSide::None,
+            clear: ClearSide::None,
+            text_align: TextAlign::Start,
+            vertical_align: VerticalAlign::Baseline,
+            bidi: UnicodeBidi::Normal,
+            hidden: true,
+            positioned: false,
+            hypothetical_inline: false,
+            margin_trim: None,
+            size_containment: None,
+            flex_item_keywords: FlexItemKeywords::default(),
+            basis_keyword: None,
+            size_keywords: [None; 2],
+            min_size_keywords: [None; 2],
+            max_size_keywords: [None; 2],
+            grid_areas: None,
+            grid_lines: Default::default(),
+            grid_placement_raw: [
+                ["auto".to_owned(), "auto".to_owned()],
+                ["auto".to_owned(), "auto".to_owned()],
+            ],
+            track_lists: [None, None, None, None],
+            subgrid: None,
+            abspos_align_self: None,
+            abspos_justify_self: None,
+            replaced: None,
+            authored_aspect_ratio: None,
+            unboxed: true,
+            intrinsic_box: None,
+        }
+    }
+}
 
 pub(super) fn split_sizes_only(
     doc: &Document<'_>,
@@ -51,6 +97,27 @@ fn label_bound(label: &str) -> Option<LayoutUnit> {
         width = width + parity::unit(bound);
     }
     Some(width)
+}
+
+pub(super) fn insert_anonymous(
+    tree: &mut SimpleTree,
+    parent: NodeKey,
+    display: Display,
+) -> NodeKey {
+    let source = tree.style(parent);
+    let mut style = BoxStyle {
+        display,
+        writing: source.writing,
+        text_orientation: source.text_orientation,
+        ..Default::default()
+    };
+    style.grid_container.legacy_text_align = source.grid_container.legacy_text_align;
+    let mut text = tree.text_style(parent).clone();
+    text.vertical_align = VerticalAlign::Baseline;
+    text.unicode_bidi = UnicodeBidi::Normal;
+    let key = tree.insert(Some(parent), style);
+    tree.set_text_style(key, text);
+    key
 }
 
 impl Build<'_, '_, '_> {

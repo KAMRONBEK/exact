@@ -130,6 +130,7 @@ members = [
     "modules/packages/notifications",
     "modules/packages/oauth",
     "modules/packages/photos",
+    "modules/packages/screen-capture",
     "modules/packages/sign-in",
     "modules/packages/webview",
     "modules/receipts",
@@ -270,6 +271,11 @@ strip = false
 inherits = "release"
 opt-level = "z"
 lto = "fat"
+
+# Presenters inside Linux apps. An app waits for the disk to read this code
+# on its first launch, and none of it runs hot enough to repay more.
+[profile.linux]
+inherits = "web"
 
 [profile.dev]
 opt-level = 0

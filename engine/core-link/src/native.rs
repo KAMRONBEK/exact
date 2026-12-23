@@ -1,7 +1,11 @@
 use super::{link_product, Admission, AdmissionHost, StyleColumn, DYNAMIC_LITERAL_COLOURS};
 use exact_core_plan::{AdmissionSite, BindingKey};
 use exact_kernel_style::StyleId;
-use exact_plan::{BindingsId, BindingsRow, EventKind::Scrolldragstart, Plan};
+use exact_plan::{
+    BindingsId, BindingsRow,
+    EventKind::{Compositionend, Scrolldragstart},
+    Plan,
+};
 use std::{collections::BTreeSet, fmt::Write};
 
 // The Android build uses the general emitters. Its compiled configuration
@@ -125,11 +129,14 @@ pub fn emit_module_development(p: &Plan, images: bool, tier2: bool) -> Result<St
 
 /// Select the reader for replacement plans before compiling the product.
 pub fn enable_plan_updates(links: &mut String) {
-    use exact_plan::code_links::header;
+    use exact_plan::code_links::{header, FAMILY_HEADINGS};
     if links.starts_with(header(false)) {
         links.replace_range(..header(false).len(), header(true));
     } else {
         assert!(links.starts_with(header(true)), "regenerate the core links");
+    }
+    if !links.contains(FAMILY_HEADINGS) {
+        links.insert_str(header(true).len(), FAMILY_HEADINGS);
     }
 }
 
@@ -382,12 +389,12 @@ pub(super) fn supports_open_paint(
 ) -> bool {
     use exact_core_plan::paint::PaintField as F;
     field.is_some_and(F::supports_open_scalar)
-        || host == AdmissionHost::AppKit
-            && (id == StyleId::PlaceholderColor
-                || matches!(
-                    field,
-                    Some(F::Fill | F::Stroke | F::CaretColor | F::ColorScheme)
-                ))
+        || host == AdmissionHost::AppKit && id == StyleId::PlaceholderColor
+        || matches!(host, AdmissionHost::AppKit | AdmissionHost::AndroidCanvas)
+            && matches!(
+                field,
+                Some(F::Fill | F::Stroke | F::CaretColor | F::ColorScheme)
+            )
 }
 
 pub const UIKIT_PAINT_REPAIR: &str = r#"Choose supported literal values in every branch. For example, use color-scheme=(scheme == "dark" ? "dark" : "light")."#;
@@ -607,6 +614,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         Transition(Property),
         OpenTransition,
         BorderPattern,
+        CaretRole,
         Range,
         PullToRefresh,
     }
@@ -641,6 +649,8 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             }
         } else if border_pattern(b) {
             record(Gap::BorderPattern, site);
+        } else if b.is_style(StyleId::CaretColor) && super::style::caret_follows_host(p, &b) {
+            record(Gap::CaretRole, site);
         }
     }
     gaps.into_iter().map(|(gap, sites)| {
@@ -662,6 +672,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "host.android.border-pattern".into(),
                 "Android draws dashed and dotted borders as solid lines.".into(),
                 "Use `solid` for the border style or `none` to hide the border.".into(),
+            ),
+            Gap::CaretRole => (
+                "host.android.caret-role".into(),
+                "Android cannot follow a system colour in `caret-color`.".into(),
+                "Use a fixed colour, such as `light-dark(#0b57d0, #a8c7fa)`, or omit `caret-color` to keep the device's cursor.".into(),
             ),
             Gap::Range => (
                 "input.range".into(),
@@ -686,7 +701,11 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
     let host = target.map(|t| t.host.presenter());
     // The Apple metric column alone does not select a scene presenter.
     let apple_scene = scene && matches!(host, Some(AdmissionHost::UIKit | AdmissionHost::AppKit));
-    let reason = if !scene && p.handlers.iter().any(|h| h.event == Scrolldragstart) {
+    let reason = if host != Some(AdmissionHost::UIKit)
+        && p.handlers.iter().any(|h| h.event == Compositionend)
+    {
+        "compositionend requires UIKit. Use submit on a single-line input."
+    } else if !scene && p.handlers.iter().any(|h| h.event == Scrolldragstart) {
         "scrolldragstart requires the native UIKit scroll delegate"
     } else if !scene && exact_core_plan::uses_text_selection(p) {
         "selectable paragraphs require a native Apple text presenter"

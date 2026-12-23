@@ -216,6 +216,7 @@ pub(crate) struct Table {
     pub unpresented_command: Option<String>,
     pub watch_failures: bool,
     pub before_data: bool,
+    pub hold_browser: bool,
     pub carrier_asks: usize,
     pub errors: Vec<String>,
     #[cfg(test)]
@@ -226,6 +227,7 @@ impl Faults {
     pub fn watching(steps: &[Step]) -> Self {
         let mut table = Table::default();
         for step in steps {
+            table.hold_browser |= matches!(step, Step::DismissBrowser { .. });
             if let Step::AnswerCall { source, .. } = step {
                 table.call_shapes.insert(source.clone(), None);
             }
@@ -290,6 +292,20 @@ impl Table {
     }
 
     pub fn prepare_calls(&mut self, plan: &exact_plan::Plan) -> Result<(), String> {
+        use exact_js_value::Shape;
+        self.hold_browser = self.hold_browser
+            && plan.sources.iter().any(|s| {
+                let result = plan.type_(s.ty);
+                plan.str(s.name) == "openBrowser"
+                    && plan.str(result.name) == "BrowserResult"
+                    && s.params.len == 1
+                    && plan
+                        .type_(plan.source_params[s.params.start as usize].ty)
+                        .kind
+                        == exact_plan::TypeKind::String
+                    && Shape::from_plan(plan, s.ty)
+                        == Ok(Shape::record(vec![("action".into(), Shape::String)]))
+            });
         self.permission = contract::test_permission::permission(plan);
         self.modules = module_calls(plan).collect();
         self.accounts = offline_account(plan)?;

@@ -147,6 +147,8 @@ pub struct CoreLayoutDriver {
     /// Recheck these boxes even without a solver receipt. A new leaf can move
     /// its first line and a change of controller can move the local origin.
     releafed: Vec<SlotId>,
+    /// The list of roots a flush lays out, empty between flushes.
+    root_specs: Vec<(NodeKey, ConstraintSpace, Solver)>,
     undo: UndoLog,
     text_edit: Option<TextEdit>,
     meta_saved: NodeMarks,
@@ -175,6 +177,8 @@ pub struct CoreLayoutDriver {
     covered: BTreeSet<SlotId>,
     math: Option<Box<math::BoxMath>>,
     math_slot: Option<(SlotId, bool)>,
+    // `()`, and so unread, unless the core selects layout diagnostics.
+    #[allow(dead_code)]
     inset_changes: exact_core::layout_seam::driver::InsetChanges,
     observations: Option<Rc<observations::Observations>>,
     observations_before: Option<Rc<observations::Observations>>,
@@ -277,6 +281,7 @@ impl CoreLayoutDriver {
         }
         if self.roots.capacity() > 64 && self.roots.len() * 4 <= self.roots.capacity() {
             self.roots.shrink_to(self.roots.len().max(16));
+            self.root_specs = Vec::new();
         }
         self.observations_before = None;
         self.styled_before = None;
@@ -449,6 +454,7 @@ impl CoreLayoutDriver {
             txn_active: false,
             rollback_count: None,
             releafed: Vec::new(),
+            root_specs: Vec::new(),
             undo: UndoLog::default(),
             text_edit: None,
             meta_saved: NodeMarks::default(),
@@ -742,7 +748,8 @@ impl CoreLayoutDriver {
         if let Some(edges) = padding {
             for (side, edge) in solved.padding.iter_mut().zip(edges) {
                 if edge != 0 {
-                    *side = self.job.add_px(*side, f32::from(edge) / 64.);
+                    let edge = LayoutUnit::from_raw(edge.into());
+                    *side = self.job.add_length(*side, edge, LayoutUnit::ZERO);
                 }
             }
         }
@@ -1123,8 +1130,9 @@ impl LayoutDriver for CoreLayoutDriver {
         let (shared, box_style) = self.restyle_reader(id, kind, style)?;
         self.nodes.find_mut(&slot_key(id)).unwrap().style = shared.clone();
         self.update_button_registration(key, kind, &box_style);
-        let display = self.job.tree().style(key).display;
-        let redisplayed = display != box_style.display;
+        let old = self.job.tree().style(key);
+        let redisplayed = old.display != box_style.display;
+        let renested = redisplayed || old.position != box_style.position;
         self.job.txn_set_shared_style(key, box_style);
         if !was_baseline && style.align == exact_core::style_ir::Align::Baseline {
             self.releaf_stale_children(key);
@@ -1154,6 +1162,9 @@ impl LayoutDriver for CoreLayoutDriver {
             self.mark_button_dirty(id);
         }
         self.table_on_style(id, kind);
+        if renested {
+            self.mark_nested_tables();
+        }
         Ok(Some(shared))
     }
 

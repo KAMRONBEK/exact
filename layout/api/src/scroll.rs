@@ -92,21 +92,6 @@ impl BoxStyle {
             .max(edges)
     }
 
-    /// Transfers a `box-sizing` length on logical axis `from` through the
-    /// ratio to the other axis, in the box the ratio relates (the content
-    /// box for `auto && <ratio>`, CSS Sizing 4 §5.1), and returns it as a
-    /// `box-sizing` length again. `edges` are each logical axis's padding,
-    /// border and gutter.
-    pub fn transfer_sized(&self, ratio: AspectRatio, length: U, from: usize, edges: [U; 2]) -> U {
-        let to = 1 - from;
-        let border = self.specified_border_size(length, from, edges[from]);
-        let border = self.transfer_border_size(ratio, edges, to, border);
-        match self.box_sizing {
-            BoxSizing::BorderBox => border,
-            BoxSizing::ContentBox => (border - (edges[to] - self.gutter_extent(to))).max(Z),
-        }
-    }
-
     pub fn scrollport(&self, size: LayoutSize) -> LayoutRect {
         let border = self.padding_edge_inset();
         LayoutRect {

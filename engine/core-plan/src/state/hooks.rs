@@ -310,6 +310,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Some((pending, placeholder, flag(Current), value, failure))
     }
 
+    #[cfg(not(exact_core_product))]
+    pub fn sent(&self, source: StrId) -> Option<(u64, &[Value])> {
+        let (count, args) = self.state.as_ref()?.sent.as_ref()?.get(&source.0)?;
+        Some((*count, args))
+    }
+
     /// Return `(pending, failure_value)` for mutation `name` from the committed state graph.
     pub fn mutation_snapshot(&self, name: &str) -> Option<(bool, Value)> {
         if !DATA {
@@ -524,6 +530,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let changes = BTreeMap::new();
         let mut updates = Vec::new();
         let mut dynamic = Vec::new();
+        let datasets = core::cell::OnceCell::new();
         let mut labels = Vec::new();
         #[cfg(exact_positions)]
         let moving = self.state.as_ref().and_then(|s| s.moving_region());
@@ -612,12 +619,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         && self.core.declaration(slot).is_none()
                     {
                         let paint = matches!(field, Field::HostStyle(_));
-                        links.styles.and_then(|u| u.prepare(p, &b, paint))
+                        let at = Some(crate::Mounted {
+                            node: &node,
+                            datasets: &datasets,
+                        });
+                        links.styles.and_then(|u| u.prepare(p, &b, paint, at))
                     } else {
                         None
                     };
                     let value = match links.theme {
-                        Some(t) if forms.is_none() => value.map(|v| (t.themed)(p, field, v)),
+                        Some(t) if forms.is_none() => value.map(|v| (t.themed)(p, &[], field, v)),
                         _ => value,
                     };
                     dynamic.push((slot, field, value, forms));
@@ -720,7 +731,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             self.styles = styles;
         }
         if let Some(state) = self.state.as_mut() {
-            state.theme = links.theme;
+            state.theme = crate::theme::SessionTheme::of(links.theme, &self.plan);
             if let Some(region) = &mut state.region {
                 #[cfg(exact_positions)]
                 if let Some(change) = replacement {

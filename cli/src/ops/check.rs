@@ -17,7 +17,7 @@ const CANVAS_ROTATION: &str =
 const ANDROID_DETENT: &str =
     "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets.";
 
-fn check_actor(
+fn check_standalone(
     request: &Request,
     host: &str,
     plan: &exact_plan::Plan,
@@ -25,7 +25,7 @@ fn check_actor(
 ) -> Result<(), String> {
     let Some((manifest, _)) = map
         .admitted_manifest()
-        .filter(|(m, _)| m.data_actor().is_some())
+        .filter(|(m, _)| m.data_actor().is_some() || m.frame_health_core())
     else {
         return Ok(());
     };
@@ -36,13 +36,17 @@ fn check_actor(
         && !flag("export-host-pack")
         && !flag("allow-unpinned-host-pack")
         && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
-    manifest.admit_data_actor(
-        standalone,
-        !flag("release") && arg("profile").unwrap_or("direct") == "direct",
+    let release = flag("release");
+    let direct = arg("profile").unwrap_or("direct") == "direct";
+    manifest.admit_data_actor(standalone, !release && direct)?;
+    manifest.admit_frame_health_host(
+        host == "ios" && standalone && direct && arg("sign-identity").is_none(),
     )?;
-    if host == "ios" {
+    if host == "ios" && !release {
         exact_apple_stamp::classify::standalone_sdk(arg("sdk"), flag("unsigned"))?;
-        exact_apple_tool::build::actor::check(plan, map)?;
+        if manifest.data_actor().is_some() {
+            exact_apple_tool::build::actor::check(plan, map)?;
+        }
     }
     Ok(())
 }
@@ -151,7 +155,7 @@ pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option
         .into_iter()
         .filter(|&host| manifest.json["host"][host].is_object())
         .collect::<Vec<_>>();
-    if hosts.is_empty() && manifest.data_actor().is_some() {
+    if hosts.is_empty() && (manifest.data_actor().is_some() || manifest.frame_health_core()) {
         hosts.push("ios");
     }
     if hosts.is_empty() {
@@ -226,6 +230,19 @@ fn compiler_diagnostic(id: Id, err: &contract::CompileError) -> Diagnostic {
         Diagnostic::new(id, format!("[{}] {}", err.id, err.message)).actual(format!("[{}]", err.id))
     } else {
         Diagnostic::new(id, err.message.clone())
+    }
+}
+
+/// Share the source index across findings for one file.
+pub(super) fn located<'a>(
+    file: &str,
+    text: &'a str,
+) -> impl FnMut(&contract::CompileError) -> Diagnostic + 'a {
+    let mut locate = contract::edits::diagnostic_ranges(file.into(), text);
+    move |err| {
+        let mut diag = compiler_diagnostic(ids::CHECK_FINDING, err);
+        diag.range = locate(err.span);
+        diag
     }
 }
 
@@ -340,21 +357,11 @@ pub(super) fn check_source(
 
     let mut ranges = std::collections::BTreeMap::<&Path, _>::new();
     let mut locate = |file, text, span: contract_syntax::Span| {
-        let (relative, lookup) = ranges.entry(file).or_insert_with_key(|path| {
-            (
-                rel_display(&request.cwd, &path.to_string_lossy()),
-                contract::edits::span_ranges(text),
-            )
+        let lookup = ranges.entry(file).or_insert_with_key(|path| {
+            let name = rel_display(&request.cwd, &path.to_string_lossy());
+            contract::edits::diagnostic_ranges(name, text)
         });
-        let (start, end) = lookup(span)?;
-        let prefix = text[..start].rsplit('\n').next().unwrap();
-        Some(Range {
-            file: relative.clone(),
-            start,
-            end,
-            line: span.line as usize,
-            column: prefix.chars().count() + 1,
-        })
+        lookup(span)
     };
     for item in &report.diagnostics {
         let err = &item.error;
@@ -438,7 +445,7 @@ pub(super) fn check_source(
                 }
             }
         }
-        if let Err(why) = check_actor(request, host, &plan, map) {
+        if let Err(why) = check_standalone(request, host, &plan, map) {
             findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
         }
         let ctx = admit::AdmissionContext {
@@ -553,7 +560,8 @@ pub(super) fn check_source(
         }
         if host == "android" && request.verb == "check" {
             for (file, text, span) in map.modal_detents() {
-                let message = "Android does not yet apply the sheet heights declared by `detents` on modal routes.";
+                let message =
+                    "Android does not yet apply the sheet heights declared on modal routes.";
                 let mut warning =
                     Diagnostic::new(ids::CHECK_WARNING, message).actual("route.detents");
                 warning.range = locate(file, text, span);

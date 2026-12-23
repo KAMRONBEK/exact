@@ -37,9 +37,9 @@ pub enum HttpOwner<'a> {
 mod canonical;
 #[cfg(exact_engine_development)]
 pub use canonical::{CanonicalCore, CanonicalCoreOptions};
-#[cfg(all(feature = "ssr", not(exact_core_no_std), not(exact_core_product)))]
+#[cfg(all(feature = "ssr", exact_dynamic_host))]
 pub mod style_snapshot;
-#[cfg(all(feature = "ssr", not(exact_core_no_std), not(exact_core_product)))]
+#[cfg(all(feature = "ssr", exact_dynamic_host))]
 pub use style_snapshot::{
     project_static_snapshot, project_static_snapshot_at, project_static_snapshot_indexed,
     DevStyleSnapshot, IndexTables, PlanIndex, SsrCollection, SsrCollectionRow, SsrEvalOutcome,
@@ -251,7 +251,7 @@ pub struct CoreEngine<
     url: String,
     queue: VecDeque<QueuedInput>,
     #[cfg(exact_back_fence_active)]
-    back_fences: (u64, Vec<(u64, Option<u64>)>, Verdict),
+    back_fences: (u64, Vec<(u64, Option<u64>)>),
     #[cfg(not(exact_core_no_std))]
     receiver: submit::Receiver,
     reply_epoch: Option<reply_authority::ReplyEpoch>,
@@ -337,14 +337,14 @@ pub struct HostInputs {
 
 impl CoreEngine {
     /// A delivered plan gets its evaluator and launch roots from the dynamic reader.
-    #[cfg(all(not(exact_core_no_std), not(exact_core_product)))]
+    #[cfg(exact_dynamic_host)]
     pub fn new(plan: impl IntoPlan, id: u64, host: HostInputs) -> Result<Self, String> {
         Self::new_with_mask(plan, id, host, !0)
     }
 
     /// Like [`CoreEngine::new`], masking dynamic link property flags (e.g. stripping
     /// `exact_core_plan::IMAGES` when a host builds without image encoding).
-    #[cfg(all(not(exact_core_no_std), not(exact_core_product)))]
+    #[cfg(exact_dynamic_host)]
     pub fn new_with_mask(
         plan: impl IntoPlan,
         id: u64,
@@ -482,7 +482,7 @@ where
             url: String::new(),
             queue: VecDeque::new(),
             #[cfg(exact_back_fence_active)]
-            back_fences: (0, Vec::new(), Verdict::Idle),
+            back_fences: (0, Vec::new()),
             #[cfg(not(exact_core_no_std))]
             receiver: submit::Receiver::new(epoch),
             reply_epoch,
@@ -714,8 +714,9 @@ where
         };
         let key = self.refusal(self.recorded().checked_sub(1)?)?;
         (key == insets.key()).then(|| {
-            let mut error = format!("turn CommitRefused ({key}). {}", insets.fix());
+            let error = format!("turn CommitRefused ({key}). {}", insets.fix());
             exact_core::layout_diagnostics! {
+                let mut error = error;
                 if let Some(session) = &self.session {
                     refusal::describe_insets(&mut error, session);
                 }
@@ -979,6 +980,10 @@ where
         let Some(mut queued) = self.queue.pop_front() else {
             return Verdict::Idle;
         };
+        #[cfg(exact_dispatch_receipt)]
+        {
+            self.receiver.dispatched = Verdict::Idle;
+        }
         #[cfg(exact_back_fence_active)]
         let back_fence = self.advance_back_fence_on_pop();
         #[cfg(not(exact_core_no_std))]
@@ -1053,27 +1058,41 @@ where
             #[cfg(not(exact_native))]
             let blocked = false;
             if blocked || (ROUTES && want.is_some_and(|w| self.back_top_visit() != Some(w))) {
-                self.back_fences.2 = Verdict::Dropped;
+                self.receiver.dispatched = Verdict::Dropped;
                 self.finish_timed_arrival(false);
                 return Verdict::Dropped;
             }
         }
         #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
-        let activates = !cfg!(exact_host_appkit)
+        let origin = if !cfg!(exact_host_appkit)
             && queued.captured
             && queued.order == clock_arm::PostedOrder::Arrival
             && !self.plan.modules.is_empty()
-            && match input {
-                Event::Press { .. } => true,
+        {
+            use exact_engine_api::ContentOwnerId;
+            match *input {
+                Event::Press { node } => self
+                    .node_generation(node)
+                    .map(|generation| ContentOwnerId { node, generation }),
                 #[cfg(exact_native)]
-                Event::Native { kind, .. } => *kind == exact_scene::NativeEvent::Submit,
-                _ => false,
-            };
+                Event::Native {
+                    target,
+                    kind: exact_scene::NativeEvent::Submit,
+                    ..
+                } => Some(ContentOwnerId {
+                    node: target.node,
+                    generation: target.generation,
+                }),
+                _ => None,
+            }
+        } else {
+            None
+        };
         let mut writes = Vec::new();
         let verdict = self.dispatch(input, &mut writes);
-        #[cfg(exact_back_fence_active)]
+        #[cfg(exact_dispatch_receipt)]
         {
-            self.back_fences.2 = verdict;
+            self.receiver.dispatched = verdict;
         }
         #[cfg(not(exact_core_no_std))]
         self.finish_timed_arrival(verdict == Verdict::Accepted);
@@ -1087,9 +1106,11 @@ where
         let arrival = None;
         let verdict = self.record_with_arrival(Cause::Event(event), verdict, writes, arrival);
         #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
-        if activates && verdict == Verdict::Accepted {
+        if let Some(origin) = origin.filter(|_| verdict == Verdict::Accepted) {
             let turn = self.log.turns.last().expect("recorded input");
-            self.calls.activated.extend(&turn.released);
+            self.calls
+                .activated
+                .extend(turn.released.iter().map(|&ticket| (ticket, origin)));
         }
         #[cfg(exact_engine_development)]
         if let Some((target, handler, old)) = dev_aimed {

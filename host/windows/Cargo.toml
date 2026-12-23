@@ -7,7 +7,6 @@ description = "Win32 carrier trial over the shared CPU painter"
 publish = false
 
 [lib]
-test = false
 bench = false
 
 [[bin]]
@@ -46,15 +45,27 @@ path = "sheet/main.rs"
 required-features = ["sheet"]
 bench = false
 
+[[bin]]
+name = "exact-hello"
+path = "hello.rs"
+required-features = ["hello"]
+test = false
+bench = false
+
 [features]
+screen-capture = ["dep:exact-pkg-screen-capture"]
+hello = ["baked"]
+baked = ["dep:contract", "dep:exact-plan"]
+global-shortcuts = ["button-access", "dep:serde_json", "windows-sys/Win32_System_Registry"]
 follow-end = ["display/follow-end"]
-local-chat = ["button-access", "follow-end", "dep:exact-core-link", "script-file", "local-stream", "text-export", "range-text", "before-unload", "post-attention"]
+local-chat = ["button-access", "follow-end", "dep:exact-core-link", "script-file", "local-stream", "text-export", "range-text", "before-unload", "post-attention", "titlebar"]
 post-attention = ["local-form", "display/post-attention"]
 local-stream = ["local-form", "display/loopback-stream", "windows-sys/Win32_System_IO"]
 local-form = ["fields", "loopback", "display/loopback-post"]
 loopback = ["display/loopback", "dep:serde_json"]
 reads = ["display/web-reads", "dep:exact-linux-api"]
 web-pictures = ["reads", "picture-preview"]
+bitmap-wrap = ["display/bitmap-wrap"]
 system-theme = ["windows/UI_ViewManagement", "windows-sys/Win32_Graphics_Dwm"]
 fields = [
     "clipboard-paste",
@@ -93,6 +104,7 @@ button-access = [
     "windows/Win32_UI_Accessibility",
 ]
 full-screen = []
+titlebar = ["button-access", "directwrite", "windows-sys/Win32_Graphics_Dwm", "windows-sys/Win32_UI_Controls", "windows-sys/Win32_UI_Shell"]
 player = [
     "full-screen",
     "button-access",
@@ -111,7 +123,7 @@ player = [
     "windows-sys/Win32_System_SystemServices",
     "display/desktop-audio",
     "directwrite",
-    "dep:contract",
+    "baked",
     "dep:getrandom",
     "windows/Win32_Storage_FileSystem",
     "windows/Win32_System_WinRT",
@@ -156,13 +168,18 @@ shortcut-menu = ["display/shortcut-menu"]
 chat = ["button-access", "file-picker", "fields", "script-file", "list-seek", "text-export", "embedded-pictures"]
 embedded-pictures = ["picture-preview", "dep:base64"]
 picture-preview = ["dep:exact-linux-api", "dep:getrandom", "dep:image", "display/smooth-pictures"]
-local-photos = ["picture-preview", "exact-linux-api/local-photos"]
+local-photos = [
+    "picture-preview",
+    "exact-linux-api/local-photos",
+    "windows/Win32_Graphics_Imaging",
+    "windows/Win32_System_Com",
+]
 script-file = [
     "system-theme",
     "copy-text",
     "script",
     "directwrite",
-    "dep:contract",
+    "baked",
     "dep:exact-js-ts-build",
     "windows/Win32_UI_WindowsAndMessaging",
     "windows/Win32_Storage_FileSystem",
@@ -183,7 +200,7 @@ files = [
     "list-seek",
     "copy-text",
     "directwrite",
-    "dep:contract",
+    "baked",
     "dep:exact-fs",
     "dep:exact-grants",
     "windows/Win32_Storage_FileSystem",
@@ -213,6 +230,7 @@ exact-core-link = { path = "../../engine/core-link" }
 exact-core-plan = { path = "../../engine/core-plan" }
 
 [build-dependencies]
+exact-plan = { path = "../../plan", optional = true }
 exact-core-link = { path = "../../engine/core-link", optional = true }
 contract = { path = "../../contract/cli", optional = true }
 exact-js-ts-build = { path = "../../js/ts-build", optional = true }
@@ -224,6 +242,7 @@ windows = { version = "0.62.2", optional = true, features = ["Win32_Graphics_Dir
 base64 = "0.23"
 
 [target.'cfg(windows)'.dependencies]
+exact-pkg-screen-capture = { path = "../../modules/packages/screen-capture", optional = true }
 tempfile = { version = "3", optional = true }
 exact-windows-password = { path = "password", optional = true }
 windows-core = { version = "0.62.2", optional = true }
@@ -250,12 +269,15 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+display = { package = "exact-linux", path = "../linux", features = ["bitmap-wrap"] }
+exact-schema = { path = "../../kernel/schema" }
 png = "0.18"
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 contract = { path = "../../contract/cli" }
 tempfile = "3"
 
 [target.'cfg(windows)'.dev-dependencies]
+exact-grants = { path = "../../grants" }
 exact-windows-editor = { path = "editor" }
 exact-windows-password = { path = "password" }
 windows-core = "0.62.2"

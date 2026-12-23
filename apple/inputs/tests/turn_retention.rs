@@ -77,7 +77,10 @@ fn mounted_plan(plan: &[u8]) -> (SelectedSession, Target) {
 mod activation {
     use super::*;
 
-    fn module_calls(session: &mut SelectedSession, activated: bool) -> Vec<(String, bool)> {
+    fn module_calls(
+        session: &mut SelectedSession,
+        activated: bool,
+    ) -> Vec<(String, bool, u32, u32)> {
         unsafe extern "C" fn start(
             ctx: *mut c_void,
             _: u64,
@@ -85,14 +88,21 @@ mod activation {
             _: u64,
             _: u64,
             gesture: bool,
+            node: u32,
+            generation: u32,
             _: *const u8,
             _: usize,
             args: *const u8,
             len: usize,
         ) {
-            let calls = &mut *ctx.cast::<Vec<(String, bool)>>();
+            let calls = &mut *ctx.cast::<Vec<(String, bool, u32, u32)>>();
             let body = std::slice::from_raw_parts(args, len);
-            calls.push((serde_json::from_slice(body).unwrap_or_default(), gesture));
+            calls.push((
+                serde_json::from_slice(body).unwrap_or_default(),
+                gesture,
+                node,
+                generation,
+            ));
         }
         unsafe extern "C" fn cancel(_: *mut c_void, _: u64) {}
         let mut calls = Vec::new();
@@ -178,7 +188,10 @@ mod activation {
             Verdict::Queued
         );
         assert_eq!(engine.run(), Verdict::Accepted);
-        assert_eq!(module_calls(&mut session, false), [("submit".into(), true)]);
+        assert_eq!(
+            module_calls(&mut session, false),
+            [("submit".into(), true, target.node, target.generation)]
+        );
     }
 
     #[test]
@@ -206,13 +219,19 @@ mod activation {
             let last = if wake_first { "press 2" } else { "press 1" };
             assert_eq!(
                 module_calls(&mut session, !wake_first),
-                [("timer".into(), false), (last.into(), true)]
+                [
+                    ("timer".into(), false, 0, 0),
+                    (last.into(), true, target.node, target.generation)
+                ]
             );
             let raw = std::ptr::from_mut(&mut session).cast();
             let next = deadline(raw, clock.get()).unwrap().0;
             let mut ran = false;
             assert!(unsafe { fire(raw, &next, clock.get(), &mut ran) } && ran);
-            assert_eq!(module_calls(&mut session, false), [("timer".into(), false)]);
+            assert_eq!(
+                module_calls(&mut session, false),
+                [("timer".into(), false, 0, 0)]
+            );
             assert!(module_calls(&mut session, true).is_empty());
         }
     }
@@ -238,14 +257,14 @@ mod activation {
         );
         assert_eq!(
             module_calls(&mut session, false),
-            [("press 1".into(), true)]
+            [("press 1".into(), true, target.node, target.generation)]
         );
 
         // A raw post to that same button has no publisher's authority.
         assert!(session.post(event) && session.run());
         assert_eq!(
             module_calls(&mut session, true),
-            [("press 2".into(), false)]
+            [("press 2".into(), false, 0, 0)]
         );
     }
 
@@ -258,7 +277,7 @@ mod activation {
         session.resize(415., 720., 17.).unwrap();
         assert_eq!(
             module_calls(&mut session, false),
-            [("press 1".into(), true)]
+            [("press 1".into(), true, target.node, target.generation)]
         );
         assert!(module_calls(&mut session, true).is_empty());
     }
@@ -276,7 +295,7 @@ mod activation {
         assert_eq!(engine.replay_event(recorded, None), Verdict::Accepted);
         assert_eq!(
             module_calls(&mut session, true),
-            [("press 1".into(), false)]
+            [("press 1".into(), false, 0, 0)]
         );
     }
 }

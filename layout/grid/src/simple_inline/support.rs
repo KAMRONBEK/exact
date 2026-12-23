@@ -4,7 +4,7 @@ use crate::geometry::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
-use crate::{GridFrame, Phase};
+use crate::GridFrame;
 use exact_layout::*;
 
 pub(super) const MAX_MIN_PROBE_DEPTH: u8 = 5;
@@ -112,45 +112,24 @@ pub(crate) fn prepare_grid_frame_for_pool(f: &mut GridFrame) -> bool {
     {
         return false;
     }
-    f.pending = None;
-    f.geometry = None;
-    f.placement = None;
-    f.lanes = None;
-    f.axes = [None, None];
-    f.refs.arena = None;
-    f.children = ChildList::default();
-    f.baselines = Default::default();
     let keep = if f.laid_out.len() <= 16 { 16 } else { 64 };
-    fn trim<T>(v: &mut Vec<T>, keep: usize) {
+    fn emptied<T>(v: &mut Vec<T>, keep: usize) -> Vec<T> {
         v.clear();
         v.shrink_to(keep);
+        core::mem::take(v)
     }
-    trim(&mut f.inline_contributions, keep);
-    trim(&mut f.laid_out, keep);
-    trim(&mut f.row_measured, keep);
-    trim(&mut f.out_of_flow, 16);
-    f.positioned.clear();
-    f.positioned.shrink_to(16);
-    trim(&mut f.refs.retained, keep);
-    true
-}
-
-pub(crate) fn recycle_grid_frame(f: &mut GridFrame, kind: &QuestionKind) -> bool {
-    f.kind = kind.clone();
-    f.phase = Phase::Initialize;
-    f.repeats = Default::default();
-    f.intrinsic_min = None;
-    f.inline_cursor = 0;
-    f.column_review = None;
-    f.reviewed_columns = false;
-    f.repeat_columns = false;
-    f.repeated_for_intrinsic = false;
-    f.index = 0;
-    f.laid_out_held_from = 0;
-    f.overflow = LayoutRect::default();
-    f.scroll_content = None;
-    f.measured_block = true;
-    f.lanes = None;
+    let mut fresh = GridFrame::with_children(&f.kind, f.children_of);
+    fresh.inline_contributions = emptied(&mut f.inline_contributions, keep);
+    fresh.laid_out = emptied(&mut f.laid_out, keep);
+    fresh.row_measured = emptied(&mut f.row_measured, keep);
+    fresh.out_of_flow = emptied(&mut f.out_of_flow, 16);
+    fresh.positioned = core::mem::take(&mut f.positioned);
+    fresh.positioned.clear();
+    fresh.positioned.shrink_to(16);
+    fresh.refs.retained = emptied(&mut f.refs.retained, keep);
+    // Without its arena the old frame drops its maps here instead of retiring them.
+    f.refs.arena = None;
+    *f = fresh;
     true
 }
 
@@ -506,12 +485,8 @@ pub(super) fn insert_or_reuse_childless(
     space: &ConstraintSpace,
     solved: ChildlessSolved,
 ) -> (FragmentId, u64, bool, ChildSummary) {
-    if let Some((parent, index)) = slot.filter(|_| !cold.has_patched(node)) {
-        if let Some(id) = arena.reuse_child_if_matches(
-            parent, index, node, info.epoch, space, info.deps, info.hints,
-        ) {
-            return (id, 0, true, childless_summary(info, solved).0);
-        }
+    if let Some(id) = cold.reuse_slot(arena, slot, (node, info), space) {
+        return (id, 0, true, childless_summary(info, solved).0);
     }
     let (id, run, child) = publish_childless(arena, cold, (node, info), space, solved);
     (id, run, false, child)
@@ -826,7 +801,8 @@ pub(super) fn upper_min_content_inline(
             && s.max_size[1] == LengthValue::Auto);
     let one_column = matches!(s.display, Display::Grid | Display::GridLanes);
     let solvable = match s.display {
-        Display::Block | Display::Flex => true,
+        Display::Block => true,
+        Display::Flex => s.flex_wrap == FlexWrap::Nowrap || !s.flex_direction.is_column(),
         // The minimum of a grid without items is its edges unless it has columns. One
         // flexible or automatic column is no wider than its widest item, as a block's
         // content is.
@@ -877,7 +853,7 @@ pub(super) fn upper_min_content_inline(
         return None;
     }
     let is_nowrap_row = s.display == Display::Flex
-        && s.flex_direction == FlexDirection::Row
+        && !s.flex_direction.is_column()
         && s.flex_wrap == FlexWrap::Nowrap;
     let gap = flex_row_gap(s, is_nowrap_row, calc)?;
     let mut acc = 0i64;
@@ -971,6 +947,8 @@ pub(super) fn exact_intrinsic_inline(
         && (!matches!(s.flex_direction, FlexDirection::Row | FlexDirection::Column)
             || !matches!(s.flex_wrap, FlexWrap::Nowrap | FlexWrap::Wrap)))
         || s.gap[0].reads_basis(calc)
+        // A height, its own or one around it, can break a column's lines and widen it.
+        || is_wrap && !is_row
     {
         return None;
     }

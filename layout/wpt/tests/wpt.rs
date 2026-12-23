@@ -97,9 +97,20 @@ fn evaluate(
             doc.ahem,
             document::AhemLoad::SubgridAtLoad | document::AhemLoad::FlexAtLoad
         );
-        let checks = Checks::new(&doc, &case)?;
+        let mut writes = compare::AttributeWrites::new();
+        let measured = if let Some(plan) = &doc.constructed.measurements {
+            match plan.measure(&doc, path, files, font, &case, &mut writes)? {
+                Ok(html) => Some(html),
+                Err(reason) => {
+                    return Ok((Outcome::Refused(format!("{reason:?}")), Reading::default()))
+                }
+            }
+        } else {
+            None
+        };
+        let checks = Checks::new(&doc, &case, &writes)?;
         area = Some(case.area);
-        html_reading = Some(reading::html(&doc, &case.reading));
+        html_reading = Some(measured.unwrap_or_else(|| reading::html(&doc, &case.reading)));
         let nodes = case.nodes.clone();
         let hidden = case.hidden.clone();
         let rtl = case.rtl;

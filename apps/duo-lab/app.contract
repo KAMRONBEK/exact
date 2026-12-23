@@ -1,3 +1,5 @@
+use Bars from "./bars.contract"
+use NativeViews from "./native-views.contract"
 use Reach from "./reach.contract"
 use Feedback from "./feedback.contract"
 use Captures from "./captures.contract"
@@ -57,6 +59,8 @@ routes nav:
     keyboard-resize "/safe-areas/keyboard-resize"
     keyboard-tracking "/safe-areas/keyboard-tracking"
     composer "/safe-areas/composer"
+    bars "/safe-areas/bars"
+    native-views "/safe-areas/native-views"
     reach "/safe-areas/reach"
     feedback "/safe-areas/feedback"
     captures "/safe-areas/captures"
@@ -279,6 +283,10 @@ component DuoLab:
     nav = push(nav, path("keyboard-tracking"))
   action openComposer:
     nav = push(nav, path("composer"))
+  action openBars:
+    nav = push(nav, path("bars"))
+  action openNativeViews:
+    nav = push(nav, path("native-views"))
   action openReach:
     nav = push(nav, path("reach"))
   action openFeedback:
@@ -390,7 +398,7 @@ component DuoLab:
   action checkSearchBlur:
     checkBlurs = checkBlurs + 1
   view:
-    main testId="root" navigationKey=`${current.id}` navigationBack="back" navigate=navigate viewport-fit=(current.name == "edge-art" || current.name == "extend" || current.name == "ignore" || current.name == "padding" || current.name == "additional" || current.name == "geometry" || current.name == "popover" || current.name == "dialog" || current.name == "captures" || current.name == "reach" ? "auto" : "cover") interactive-widget="resizes-content" width="100%" height="100%" display="flex" flex-direction="column" overflow="hidden" font-family="system-ui":
+    main testId="root" navigationKey=`${current.id}` navigationBack="back" navigate=navigate viewport-fit=(current.name == "edge-art" || current.name == "extend" || current.name == "ignore" || current.name == "padding" || current.name == "additional" || current.name == "geometry" || current.name == "popover" || current.name == "dialog" || current.name == "captures" || current.name == "native-views" || current.name == "reach" || current.name == "bars" ? "auto" : "cover") interactive-widget="resizes-content" width="100%" height="100%" display="flex" flex-direction="column" overflow="hidden" font-family="system-ui":
       column flex=1 min-height=0 position="relative":
         for t in nav.tabs key=t.name:
           column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
@@ -673,6 +681,10 @@ component DuoLab:
                 KeyboardTracking(routeKey=`${entry.id}`)
               if entry.name == "composer":
                 Composer(routeKey=`${entry.id}`)
+              if entry.name == "bars":
+                Bars(routeKey=`${entry.id}`)
+              if entry.name == "native-views":
+                NativeViews(routeKey=`${entry.id}`)
               if entry.name == "reach":
                 Reach(routeKey=`${entry.id}`)
               if entry.name == "feedback":
@@ -752,6 +764,8 @@ component DuoLab:
                         button "Resizes Content" press=openResize buttonStyle="bordered" testId="open-keyboard-resize"
                         button "Keyboard Tracking" press=openTracking buttonStyle="bordered" testId="open-keyboard-tracking"
                         button "Composer" press=openComposer buttonStyle="bordered" testId="open-composer"
+                        button "Bars" press=openBars buttonStyle="bordered" testId="open-bars"
+                        button "Native Views" press=openNativeViews buttonStyle="bordered" testId="open-native-views"
                         button "Reach" press=openReach buttonStyle="bordered" testId="open-reach"
                         button "Feedback" press=openFeedback buttonStyle="bordered" testId="open-feedback"
                         button "Captures" press=openCaptures buttonStyle="bordered" testId="open-captures"

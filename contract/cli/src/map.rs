@@ -399,7 +399,7 @@ impl SourceMap {
         Some((self.sources.path(span), text, span))
     }
 
-    /// The `detents` fields of modal routes in the admission map.
+    /// The selected detent fields of modal routes in the admission map.
     pub fn modal_detents(&self) -> impl Iterator<Item = (&Path, &str, Span)> {
         self.sites
             .modal_detents

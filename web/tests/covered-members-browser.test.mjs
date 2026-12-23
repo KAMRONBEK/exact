@@ -410,21 +410,22 @@ describe('covered collection membership', () => {
         expect(await evaluate("get('draft').value")).toBe('k');
       }, { fixture, kernelSeed });
 
-  for (const mode of modes) for (const fixture of ['member-request', 'member-request-group']) {
-    test(mode + ' request chunks keep covered rows current across a gate flip (' + fixture + ')', () => gateFlip(mode, fixture), 30000);
+  for (const fixture of ['member-request', 'member-request-group']) {
+    for (const mode of modes) {
+      test(mode + ' request chunks keep covered rows current across a gate flip (' + fixture + ')', () => gateFlip(mode, fixture), 30000);
+    }
+    // Queuing live controls for a second activation leaves the kernel without a model.
+    test('release request chunks refuse a kernel that stays in early mode (' + fixture + ')', async () => {
+      const kernels = [];
+      const seed = js => {
+        kernels.push(js);
+        return once(js, 'patch(r,source);for(const [n,v]of controlEarly)n.model=v;controlEarly=null;', 'patch(r,source);');
+      };
+      await expect(gateFlip('release', fixture, seed)).rejects.toThrow(/Expected: "k"\s+Received: ""/);
+      expect(kernels).toHaveLength(1);
+      expect(kernels[0].match(/function control(?:Activate|Release)\(/g)).toBeNull();
+    }, 30000);
   }
-
-  // The kernel adopts the live document; a kernel that stays in early mode
-  // queues its adopted controls for an activation that never runs, and an
-  // edit is undone.
-  test('release request chunks refuse a kernel that stays in early mode', async () => {
-    let seeded = 0;
-    // The probe also passes each document; only the kernel carries the anchor.
-    const seed = js => js.includes('function scopeCovered(')
-      ? (seeded++, once(js, 'patch(r,source);for(const [n,v]of controlEarly)n.model=v;controlEarly=null;', 'patch(r,source);')) : js;
-    await expect(gateFlip('release', 'member-request', seed)).rejects.toThrow(/Expected: "k"\s+Received: ""/);
-    expect(seeded).toBeGreaterThan(0);
-  }, 30000);
 
   test('release request chunks fall back to cold Home without the local name table', async () => {
     const declaration = 'const routeMemberTable0={__proto__:null,["detail"]:0,["home"]:0};';

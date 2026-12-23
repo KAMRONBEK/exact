@@ -4,19 +4,7 @@
 extern crate alloc;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
-pub(crate) mod no_std_prelude {
-    pub use alloc::{
-        borrow::ToOwned,
-        boxed::Box,
-        format,
-        string::{String, ToString},
-        vec,
-        vec::Vec,
-    };
-}
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use no_std_prelude::*;
+use exact_layout::no_std_prelude::{self, *};
 mod bands;
 mod button;
 mod button_scope;
@@ -52,6 +40,8 @@ pub mod positioned;
 mod resume;
 mod shaper;
 mod simple_inline;
+#[cfg(all(test, debug_assertions))]
+mod work_seed;
 
 pub use button::{button_fits, configure_button_content, ButtonFrame};
 pub use clamp::{ClampFrame, ClampSizes};
@@ -279,16 +269,15 @@ pub(crate) struct BlockExtras {
     pub(crate) owned_exclusions: Option<ExclusionSpaceId>,
     pub(crate) dirty_exclusions: bool,
     pub(crate) rects: Vec<ExclusionRect>,
-    pub(crate) indexed_edges: usize,
-    /// The exclusions indexed by block interval, for independent boxes (built lazily).
-    pub(crate) exclusion_bands: bands::Bands,
+    float_index: Option<Box<bands::FloatIndex>>,
+    /// The top of the float that starts the earliest band a box or line has read.
+    bands_from: Option<U>,
     pub(crate) pending_oof: VecDeque<OutOfFlow>,
     pub(crate) exported: Vec<OutOfFlow>,
     pub(crate) position: Option<Box<PositionedBox>>,
     pub(crate) bubbles: VecDeque<Bubble>,
     pub(crate) float_bottom: U,
     pub(crate) float_top: Option<U>,
-    pub(crate) band_top: [Option<U>; 2],
     pub(crate) adjoining_floats: u8,
     pub(crate) clear_bottom: [Option<U>; 2],
     pub(crate) alignment: content_alignment::Alignment,
@@ -298,13 +287,31 @@ pub(crate) struct BlockExtras {
 }
 
 impl BlockExtras {
+    /// Indexes a few more floats. Returns whether any are left.
+    fn index_floats(&mut self) -> bool {
+        let index = self.float_index.get_or_insert_default();
+        let end = (index.len + 16).min(self.rects.len());
+        for i in index.len..end {
+            index.append(&self.rects[..=i]);
+        }
+        end < self.rects.len()
+    }
+    // A query above the retained bands restarts at the last float top
+    // strictly above it. Floats starting at the query share the new band.
+    fn query_bands(&mut self, y: U) {
+        if self.bands_from.is_some_and(|top| top <= y)
+            || self.clear_bottom.iter().all(|&b| b <= Some(y))
+        {
+            return;
+        }
+        let earlier = self.rects.partition_point(|e| e.rect.y < y);
+        self.bands_from = Some(self.rects[..earlier].last().map_or(U::MIN, |e| e.rect.y));
+        self.dirty_exclusions = true;
+    }
     fn record_edges(&mut self, e: ExclusionRect, origin: U) {
         let top = e.rect.y - origin;
         let side = usize::from(e.side != FloatSide::Left);
         self.float_top = self.float_top.max(Some(top));
-        if e.rect.width > Z {
-            self.band_top[side] = self.band_top[side].max(Some(top));
-        }
         self.clear_bottom[side] = self.clear_bottom[side].max(Some(e.rect.y + e.rect.height));
     }
     fn add_float(&mut self, e: ExclusionRect, origin: U) {
@@ -545,9 +552,16 @@ impl MeasuredBlockFrame {
     fn border_box_size(&self, writing: Writing) -> LayoutSize {
         physical_size(writing, [self.metrics.used(0, self.width), self.height])
     }
+    /// The width that percentages inside resolve against. While the content is measured
+    /// for the minimum of a width from the ratio, that width is not known.
+    fn inline_basis(&self) -> Option<U> {
+        self.metrics
+            .inner(0)
+            .filter(|_| !(self.intrinsic() && self.metrics.grows[0]))
+    }
     fn child_percent_basis(&self) -> [Option<U>; 2] {
         [
-            self.metrics.inner(0),
+            self.inline_basis(),
             if self.column_content() {
                 self.space.percent_basis[1]
             } else {
@@ -663,6 +677,7 @@ impl MeasuredBlockFrame {
                 }
                 ex.owned_exclusions = ctx.arena.intern_exclusions(ExclusionSpace {
                     rects: ex.rects.clone().into(),
+                    bands_from: ex.bands_from,
                 });
                 ex.dirty_exclusions = false;
             }
@@ -782,7 +797,9 @@ impl MeasuredBlockFrame {
                 let sides = self.space.adjoining_floats;
                 let ex = self.extras();
                 ex.adjoining_floats = sides;
-                let rects = ctx.arena.exclusions(id).rects.into_vec();
+                let inherited = ctx.arena.exclusions(id);
+                ex.bands_from = inherited.bands_from;
+                let rects = inherited.rects.into_vec();
                 for &rect in &rects {
                     ex.record_edges(rect, origin.y);
                 }
@@ -852,34 +869,40 @@ impl MeasuredBlockFrame {
             max.available[0] = Available::MaxContent;
             self.phase = Phase::MaxMeasure;
             return self.ask_box(ctx, ctx.node, max);
-        } else if !self.intrinsic() && (self.metrics.size[0].is_none() || self.metrics.grows[0]) {
-            let has_kw = s.uses_intrinsic_keyword(0);
-            let deferred_edges = self.metrics.grows[0]
-                && self.space.orthogonal_flow
-                && self.space.padding_basis().is_none();
+        } else if !self.intrinsic() && self.metrics.width_without_content().is_none() {
             self.phase = Phase::NaturalWidth;
-            return FrameStep::Ask(Question {
-                node: ctx.node,
-                solver: Solver::Block,
-                kind: QuestionKind::Intrinsic(IntrinsicInput {
-                    // A ratio must see the same fitted height when measuring
-                    // its content minimum as when laying out the box.
-                    definite_block: if self.metrics.grows[0] && self.space.stretch_fit[1].is_some()
-                    {
-                        self.metrics.size[1]
-                    } else {
-                        self.space.fixed[1].map(|p| p.0)
-                    },
-                    ignore_preferred_inline_size: self.space.ignore_own_size[0] || has_kw,
-                    ignore_inline_bounds: self.space.ignore_own_bounds[0]
-                        || has_kw
-                        || deferred_edges
-                        || self.space.stretch_fit[0].is_some(),
-                    ..self.space.intrinsic_input(ctx.tree.epoch(ctx.node))
-                }),
-            });
+            return Self::natural_width_question(ctx, ctx.node, &self.space, &self.metrics);
         }
         FrameStep::Continue
+    }
+    fn natural_width_question(
+        ctx: &StepContext<'_>,
+        node: NodeKey,
+        space: &ConstraintSpace,
+        metrics: &Metrics,
+    ) -> FrameStep {
+        let has_kw = ctx.tree.style(node).uses_intrinsic_keyword(0);
+        let deferred_edges =
+            metrics.grows[0] && space.orthogonal_flow && space.padding_basis().is_none();
+        FrameStep::Ask(Question {
+            node,
+            solver: Solver::Block,
+            kind: QuestionKind::Intrinsic(IntrinsicInput {
+                // A ratio must see the same fitted height when measuring
+                // its content minimum as when laying out the box.
+                definite_block: if metrics.grows[0] && space.stretch_fit[1].is_some() {
+                    metrics.size[1]
+                } else {
+                    space.fixed[1].map(|p| p.0)
+                },
+                ignore_preferred_inline_size: space.ignore_own_size[0] || has_kw,
+                ignore_inline_bounds: space.ignore_own_bounds[0]
+                    || has_kw
+                    || deferred_edges
+                    || space.stretch_fit[0].is_some(),
+                ..space.intrinsic_input(ctx.tree.epoch(node))
+            }),
+        })
     }
     fn set_natural_width(
         &mut self,

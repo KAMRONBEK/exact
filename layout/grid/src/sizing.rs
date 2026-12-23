@@ -1,7 +1,7 @@
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
-use crate::{repeat::RepeatPlan, style::ContentAlign, tracks::*};
+use crate::{repeat::RepeatPlan, style::ContentAlign, table::TableTracks, tracks::*};
 use alloc::collections::BTreeMap;
 use core::ops::Range;
 use exact_layout::*;
@@ -233,6 +233,7 @@ pub(crate) struct AxisSizing {
     covered: i64,
     pub cyclic_percentages: bool,
     pub used_by_columns: bool,
+    pub table: Option<Box<TableTracks>>,
     pub fit: TrackFit,
 }
 
@@ -249,9 +250,6 @@ pub(crate) struct TrackFit {
     fr_remainder: FrRemainder,
     index: usize,
     base_sum: LayoutSum,
-    pub table_max: Option<LayoutSum>,
-    pub table_rows: bool,
-    table_remainder_index: usize,
     growth_count: usize,
     next_growth_count: usize,
     auto_count: usize,
@@ -260,11 +258,11 @@ pub(crate) struct TrackFit {
     prefix: i128,
     grown: i64,
     offset: i64,
-    gap: LayoutUnit,
-    basis: Option<LayoutUnit>,
-    min: LayoutUnit,
+    pub gap: LayoutUnit,
+    pub basis: Option<LayoutUnit>,
+    pub min: LayoutUnit,
     max: LayoutUnit,
-    min_content: bool,
+    pub min_content: bool,
     align: ContentAlign,
     pub ratio_minimum: bool,
     pub intrinsic_bounds: [bool; 2],
@@ -294,6 +292,10 @@ impl AxisSizing {
             },
             ..Default::default()
         }
+    }
+
+    pub fn count(&self) -> usize {
+        self.count
     }
 
     /// The axis grid lanes stack items in, which has no tracks. One area as wide as the
@@ -355,6 +357,20 @@ impl AxisSizing {
         start.intrinsic != end.intrinsic || start.flexible != end.flexible
     }
 
+    /// Whether an item has no automatic minimum because it spans several tracks of an axis
+    /// of known size, one of them flexible (CSS Grid 2 §6.6), and none of the flexible ones,
+    /// which alone it adds to, asks for its content.
+    pub fn shares_flexible(&self, span: &Range<usize>) -> bool {
+        let tracks = self.tracks[span.clone()].iter();
+        let mut flexible = tracks
+            .filter(|t| matches!(t.max, Breadth::Flex(_)))
+            .peekable();
+        self.fit.basis.is_some()
+            && span.len() > 1
+            && flexible.peek().is_some()
+            && flexible.all(|t| !matches!(t.min, Breadth::MinContent | Breadth::MaxContent))
+    }
+
     pub fn prepared_for(&self, basis: Option<LayoutUnit>) -> bool {
         self.fit.basis == basis
             && matches!(self.phase, Phase::Collect | Phase::Fit)
@@ -396,6 +412,10 @@ impl AxisSizing {
             if self.contribution_need(&span) != ContributionNeed::None {
                 self.baselines.push((span, contribution));
             }
+            return;
+        }
+        if let Some(TableTracks::Rows(rows)) = self.table.as_deref_mut() {
+            rows.add(span, contribution.min_content);
             return;
         }
         let start = self.counts[span.start];
@@ -487,7 +507,8 @@ impl AxisSizing {
     }
 
     pub fn reviewed_basis(&self) -> Option<LayoutUnit> {
-        (self.depends_on_resolved_size() || self.fit.basis.is_none() && self.used_by_columns)
+        let from_content = self.fit.basis.is_none() || self.fit.ratio_minimum;
+        (self.depends_on_resolved_size() || from_content && self.used_by_columns)
             .then_some(self.fit.inner)
     }
 
@@ -505,6 +526,18 @@ impl AxisSizing {
         let start = self.tracks[range.start].start;
         let last = &self.tracks[range.end - 1];
         (start, unit(last.start - start + i64::from(last.base.raw())))
+    }
+
+    /// The extent of tracks for sizing the other axis again. In a container that takes its
+    /// size from its content, browsers leave out the space `align-content` puts between.
+    pub fn review_extent(&self, range: Range<usize>) -> LayoutUnit {
+        if self.fit.basis.is_some() {
+            return self.area(range).1;
+        }
+        let tracks = self.tracks[range].iter().filter(|t| !t.collapsed);
+        let gap = i64::from(self.fit.gap.raw());
+        let sum: i64 = tracks.map(|t| i64::from(t.base.raw()) + gap).sum();
+        unit((sum - gap).max(0))
     }
 
     /// The aligned start of the first track and end of the last, in raw units. An empty
@@ -644,6 +677,17 @@ impl AxisSizing {
                     self.contribution(span, item);
                 } else {
                     self.phase = Phase::BeginGroup;
+                }
+            }
+            Phase::BeginGroup if self.table.is_some() => {
+                if self
+                    .table
+                    .as_mut()
+                    .unwrap()
+                    .step(&self.fit, &mut self.tracks)
+                {
+                    self.index = 0;
+                    self.phase = Phase::Fit;
                 }
             }
             Phase::BeginGroup => {
@@ -844,15 +888,6 @@ impl TrackFit {
             self.active_count += usize::from(!t.collapsed);
             self.leading_collapsed += usize::from(self.active_count == 0);
             self.base_sum = self.base_sum.add_unit(t.base);
-            if let Some(total) = self.table_max {
-                // The last column takes the remainder. Rows with zero height
-                // participate only when every row has zero height.
-                if !self.table_rows || total == LayoutSum::ZERO || t.limit() > LayoutUnit::ZERO {
-                    self.table_remainder_index = self.index;
-                }
-                self.table_max = (t.min == Breadth::Auto && t.max == Breadth::Auto)
-                    .then(|| total.add_unit(t.limit()));
-            }
             self.growth_count += usize::from(t.limit() > t.base);
             self.auto_count += usize::from(t.max == Breadth::Auto);
             if t.weight() > 0 {
@@ -864,12 +899,6 @@ impl TrackFit {
                 ));
             }
             self.index += 1;
-            return;
-        }
-        if self.table_max.is_some() {
-            // Automatic table tracks interpolate once during positioning.
-            self.align = ContentAlign::Stretch;
-            self.phase = FitPhase::Expand;
             return;
         }
         self.free = self
@@ -1034,33 +1063,14 @@ impl TrackFit {
         track.start = self.offset + start;
         let positive = self.free.max(0);
         if self.align == ContentAlign::Stretch && track.max == Breadth::Auto && positive > 0 {
-            let count = self.active_count as i64;
             let remaining = (self.auto_count as i128 - self.prefix) as i64;
-            let increase = match self.table_max {
-                Some(_) if self.index == self.table_remainder_index => positive - self.distributed,
-                Some(max) => table_growth(track, positive, self.base_sum, max, count),
-                None => (positive - self.distributed) / remaining,
-            };
+            let increase = (positive - self.distributed) / remaining;
             track.base = track.base + unit(increase);
             self.distributed += increase;
             self.prefix += 1;
         }
         self.offset += i64::from(track.base.raw());
         self.index += 1;
-    }
-}
-
-// Up to max-content, weight by how much each column can grow. Distribute
-// excess width or height by the resulting track sizes (CSS Tables 3 §3.9–10).
-fn table_growth(track: &Track, free: i64, min: LayoutSum, max: LayoutSum, count: i64) -> i64 {
-    let room = max.raw() - min.raw();
-    let growth = i64::from((track.limit() - track.base).raw());
-    if free < room {
-        share(free, growth.into(), room.into())
-    } else if max == LayoutSum::ZERO {
-        free / count
-    } else {
-        growth + share(free - room, track.limit().raw().into(), max.raw().into())
     }
 }
 

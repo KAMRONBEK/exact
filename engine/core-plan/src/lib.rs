@@ -46,9 +46,9 @@ pub use computed::{
     bind_border, bind_guarded_border, bind_guarded_style, bind_painted_style, bind_scalar_style,
     bind_selected_style, bind_style, display_forms, flex_columns, forms, guard_calls,
     guarded_forms, literal_value, math_px, may_return_unit, needs_guard_calls, open_line_height,
-    open_style_supported, parse_scalar_open, parse_scalar_open_with, solvers, themed_line_height,
-    BoundStyle, Declaration, GridLink, LineHeights, StyleLink, StyleUnit, StyleWrite,
-    SCALAR_STYLES,
+    open_style_supported, parse_scalar_open, parse_scalar_open_with,
+    parse_scalar_open_with_numbers, solvers, themed_line_height, BoundStyle, Declaration, GridLink,
+    LineHeights, Mounted, StyleLink, StyleUnit, StyleWrite, SCALAR_STYLES,
 };
 pub use exact_core::style_ir::{Direction, StyleValue};
 pub use exact_core_data::{
@@ -124,6 +124,8 @@ pub use exact_scroll_placement::{
 };
 #[cfg(not(exact_core_no_std))]
 pub use state::hooks::{geometry_record, ActionHook, CanonicalPlanOptions, RootSettings};
+#[cfg(not(exact_core_product))]
+pub use state::DevelopmentLaunch;
 #[cfg(exact_host_appkit)]
 pub use state::HistoryStep;
 pub use state::{
@@ -151,6 +153,7 @@ pub fn input_record(
     direction: &str,
     kind: &str,
     data: Option<&str>,
+    composing: bool,
 ) -> Value {
     Value::record(vec![
         value.clone(),
@@ -161,7 +164,7 @@ pub fn input_record(
         Value::str(kind),
         data.map_or(Value::NONE, |s| Value::some(Value::str(s))),
         Value::Bool(false),
-        Value::Bool(false),
+        Value::Bool(composing),
     ])
 }
 
@@ -212,8 +215,9 @@ pub use links::{
 pub(crate) use links::{forest, held};
 pub use regions::{DescriptionMargins, RegionLinks, RegionTree};
 pub use theme::{
-    fixed_literal as theme_fixed_literal, fixed_scalar as theme_fixed_scalar, generic_font_stack,
-    FULL_THEME,
+    fixed_literal as theme_fixed_literal, fixed_number as theme_fixed_number,
+    fixed_scalar as theme_fixed_scalar, fixed_value as theme_fixed_value, generic_font_stack,
+    paint_value as theme_paint_value, takes_number as theme_takes_number, FULL_THEME,
 };
 mod theme;
 use columns::rule_of;
@@ -517,14 +521,15 @@ impl Links {
             || (host == AdmissionHost::AndroidCanvas
                 && (IMAGE_NODES || SELECT & self.property_mask & IMAGES != 0))
             || (host == AdmissionHost::Portable && self.property_mask & IMAGE_ERRORS != 0);
+        #[cfg(all(exact_native, exact_core_product))]
+        let authored = false;
+        #[cfg(any(not(exact_native), not(exact_core_product)))]
+        let authored = host == AdmissionHost::UIKit
+            && self.native.and_then(|t| t.host) == Some(AdmissionHost::UIKit);
         move |key| {
-            // UIKIT_TEST drives resize events and walks controls without a text selection
-            // interaction. A native presenter still has to implement each capability.
-            #[cfg(any(not(exact_native), not(exact_core_product)))]
-            if host == AdmissionHost::UIKit
-                && matches!(key, "handlers.event.resize" | "value.style.user_select")
-                && self.native.and_then(|t| t.host) == Some(AdmissionHost::UIKit)
-            {
+            // UIKIT_TEST drives resize and pointer handlers directly. A native presenter
+            // still has to implement each capability.
+            if authored && matches!(key, "handlers.event.resize" | "value.style.user_select") {
                 return Some(Lower::Metadata);
             }
             #[cfg(any(not(exact_core_product), exact_delivery_check))]
@@ -556,22 +561,19 @@ impl Links {
                     (canvas_styles || !matches!(key, "style.rotate" | "style.rotate_axis" | "style.background_image" | "style.layout_transition"))
                         && (host == AdmissionHost::UIKit || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::Filter as u16))
                         && (host != AdmissionHost::Portable || uikit || !matches!(rule, Lower::Style(p) if p.scroll_spacing()))
-                        && (appkit || host == AdmissionHost::Gtk || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::CaretColor as u16))
+                        && (appkit || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas) || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::CaretColor as u16))
                 })
                 .or_else(|| metadata(clipboard_writer && key == "command.copyText"))
-                .or_else(|| metadata(apple && matches!(key, "handlers.event.pan" | "handlers.event.pancancel")))
+                .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.pan" | "handlers.event.pancancel")))
                 .or_else(|| metadata(host == AdmissionHost::Gtk && key.strip_prefix("command.").and_then(text_method).is_some()))
                 .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
-                .or_else(|| metadata(uikit && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.selectionchange")))
+                .or_else(|| metadata(uikit && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.selectionchange" | "handlers.event.compositionend")))
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
-                .or_else(|| {
-                    (appkit && (matches!(key,
-                        "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup"
-                        | "timers.wait.2")
-                        || (support::WHEEL_ROWS && support::APPKIT_WHEEL_EVENTS.contains(&key))))
-                        .then_some(Lower::Metadata)
-                })
+                .or_else(|| metadata((appkit || authored) && matches!(key,
+                    "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup")))
+                .or_else(|| metadata(appkit && (matches!(key, "handlers.event.paste" | "timers.wait.2")
+                    || (support::WHEEL_ROWS && support::APPKIT_WHEEL_EVENTS.contains(&key)))))
                 .or_else(|| metadata(selected & HOST_COMMANDS != 0 && match key {
                     "command.saveFile.text" => appkit && MAC_TEXT_EXPORT,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit),

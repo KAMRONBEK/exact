@@ -274,6 +274,10 @@ fn fixed_text_skips_measurement_and_invalidates_on_change() {
                 StylePropId::SHRINK,
                 Some(StyleOperand::Value(StyleValue::Factor(0.0f32.to_bits()))),
             )?;
+            for axis in [StylePropId::OVERFLOW_X, StylePropId::OVERFLOW_Y] {
+                let hidden = StyleOperand::Value(StyleValue::Keyword(1));
+                turn.set_style_value(text_id, axis, Some(hidden))?;
+            }
             turn.set_text(text_id, "100")?;
             Ok(())
         })

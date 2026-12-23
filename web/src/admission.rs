@@ -514,9 +514,7 @@ pub(crate) fn admit_static(
         }
         let active = !node.handlers.is_empty()
             || crate::plan::bindings(plan, &node).any(|b| {
-                !crate::projection::props::inert_binding(&b)
-                    && !crate::projection::props::dataset(&b)
-                    && !crate::bindings::fixed_style(plan, &b)
+                !crate::projection::props::fixed_markup(plan, &b)
                     && crate::active::reads_state(plan, b.expr)
             });
         if active && plan.repeated(node.arm) && !crate::bindings::dead_length_site(plan, &node) {

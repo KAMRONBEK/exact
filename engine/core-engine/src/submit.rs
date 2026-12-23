@@ -30,6 +30,10 @@ pub(super) struct Receiver {
     pub readings: input::observations::Readings,
     pub(super) epoch: reply_authority::ReplyEpoch,
     pub captured: bool,
+    #[cfg(exact_dispatch_receipt)]
+    pub dispatched: Verdict,
+    #[cfg(all(exact_native, exact_canvas_pans))]
+    pub pan: Option<(Target, exact_core::SlotId)>,
     #[cfg(exact_native)]
     pub refused: Vec<u64>,
     #[cfg(all(test, debug_assertions, exact_native))]
@@ -46,6 +50,10 @@ impl Receiver {
             readings: Default::default(),
             epoch,
             captured: false,
+            #[cfg(exact_dispatch_receipt)]
+            dispatched: Verdict::Idle,
+            #[cfg(all(exact_native, exact_canvas_pans))]
+            pan: None,
             #[cfg(exact_native)]
             refused: Vec::new(),
             #[cfg(all(test, debug_assertions, exact_native))]
@@ -196,6 +204,7 @@ pub(super) fn field_flags(
         };
     }
     flags |= match props.flag(PropId::Editable as u16) {
+        None if site.composition_end => flag::FIELDEDITABLE,
         None => 0,
         Some(true) => flag::FIELDEDITABLE,
         Some(false) => flag::FIELDREADONLY,
@@ -514,6 +523,10 @@ where
         value: &str,
         target: Option<Target>,
     ) -> Option<Verdict> {
+        #[cfg(any(not(exact_core_product), exact_composition))]
+        if kind == NativeEvent::MarkedInput && request > 1 {
+            return Some(Verdict::AppRefused);
+        }
         if kind == NativeEvent::Key && value.len() > MAX_NATIVE_KEY_BYTES {
             return Some(Verdict::AppRefused);
         }
@@ -744,6 +757,7 @@ where
             Event::Native {
                 target,
                 ref mut kind,
+                request: _request,
                 ..
             } if captured => {
                 if !self.native_receiver(*kind) {
@@ -758,6 +772,10 @@ where
                     return Ok(*input);
                 }
                 if self.navigable(target, *kind).is_some() {
+                    return Ok(*input);
+                }
+                #[cfg(exact_canvas_pans)]
+                if _request == 0 && self.finishing_pan(target, *kind).is_some() {
                     return Ok(*input);
                 }
                 // A worker may have disabled a previewed target since release.
@@ -779,6 +797,29 @@ where
             }),
         }
     }
+    #[cfg(all(exact_native, any(not(exact_core_product), exact_composition)))]
+    pub(super) fn composition_end(
+        &mut self,
+        id: SlotId,
+        request: u64,
+        value: &str,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        // The low bit marks secure text. The rest counts the UTF-8 bytes before the whole value.
+        let Some((data, settled)) = usize::try_from(request >> 1)
+            .ok()
+            .and_then(|n| value.split_at_checked(n))
+        else {
+            return Verdict::AppRefused;
+        };
+        self.deliver_action_args(
+            id,
+            EventKind::Compositionend,
+            &[Value::str(settled), Value::record(vec![Value::str(data)])],
+            writes,
+        )
+    }
+
     #[cfg(exact_native)]
     pub(super) fn field_observation(
         &mut self,

@@ -121,7 +121,8 @@ fn chrome_nominates_lone_native_root_scroll_and_refuses_drop_seed() -> Result<()
 
         let host_path = r.join("apple/native-views/NativeViewHost.swift");
         let host_src = fs::read_to_string(&host_path).map_err(|e| e.to_string())?;
-        let old = "view is SceneNativeViewContainer || view is UIScrollView";
+        let old =
+            "view is SceneNativeViewContainer || (view is UIScrollView && !(view is UITextView))";
         assert_eq!(
             host_src.matches(old).count(),
             1,
@@ -293,6 +294,12 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
             "moveBackFirst(back, in: &items)",
             "false",
             "a leading menu bypassed disabled Back",
+        ),
+        (
+            "stale-pop-guard",
+            "      refreshPopGuard(controller)\n",
+            "",
+            "removing disabled Back kept UIKit's swipe blocked",
         ),
         (
             "ignore-back-on-title-refresh",

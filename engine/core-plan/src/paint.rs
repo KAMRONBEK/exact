@@ -1045,10 +1045,12 @@ fn may_read_body(p: &Plan, b: BindingsRow) -> bool {
 }
 
 fn parse_literal_op(rows: &PaintRows, p: &Plan, b: &BindingsRow, v: &Value) -> Option<Op> {
+    // Keep a number token’s name so the parser can distinguish it from numeric text.
     let token = v
         .as_str()
-        .and_then(|s| crate::theme::any_token(p, s))
-        .map(Value::str);
+        .and_then(|s| crate::theme::entry(p, s))
+        .filter(|row| row.kind != 2)
+        .map(|row| Value::str(p.str(row.value)));
     let value = token.as_ref().unwrap_or(v);
     rows.metric
         .and_then(|(m, col)| m(p, b, value, col))
@@ -1207,6 +1209,7 @@ fn bind<const DYNAMIC: bool, const ROWS: u32>(
     p: &Plan,
     b: &BindingsRow,
     parse: StyleLink,
+    _: Option<crate::Mounted<'_>>,
 ) -> Option<Box<dyn crate::BoundStyle>> {
     let mut keys = Keys::default();
     if let Some((range, _)) = keys.add::<ROWS>(p, b, parse, true, 0) {

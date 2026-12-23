@@ -157,27 +157,33 @@ impl GridFrame {
         let lines = &mut self.baselines;
         let first = (row.start, column);
         let last = (row.end, column);
-        if self.placement.as_ref().unwrap().has_table_cells {
-            // Each row without a shared baseline uses the furthest cell
-            // content edge, regardless of column order (CSS 2 §17.5.3).
-            if style.display == Display::TableCell {
-                let end = ctx.arena.with(id, |f| {
-                    size[1]
-                        - logical_sides(writing, f.padding)[1][1]
-                        - logical_sides(writing, f.border)[1][1]
-                });
-                let edge = unit(offset[1] + i64::from(end.raw()));
+        if self.placement.as_ref().unwrap().has_table_parts {
+            // A row without a shared baseline uses the furthest content edge of the cells
+            // that start in it, within the row, or else its top (CSS Tables 3 §3.10).
+            let cell =
+                style.display == Display::TableCell || style.part == Some(BoxPart::TableCell);
+            if cell || style.part == Some(BoxPart::TableRow) {
+                let mut height = LayoutUnit::ZERO;
+                if cell {
+                    let edges = ctx.arena.with(id, |f| {
+                        logical_sides(writing, f.padding)[1][1]
+                            + logical_sides(writing, f.border)[1][1]
+                    });
+                    let rows = self.axes[1].as_ref().unwrap();
+                    let (_, room) = rows.area(row.start..row.start + 1);
+                    height = (size[1].min(room) - edges).max(LayoutUnit::ZERO);
+                }
+                let edge = unit(offset[1] + i64::from(height.raw()));
+                let key = (row.start, 0);
                 if lines
                     .first
-                    .is_none_or(|((r, _), b)| row.start < r || row.start == r && edge > b)
+                    .is_none_or(|(k, b)| key < k || key == k && edge > b)
                 {
-                    lines.first = Some((first, edge));
+                    lines.first = Some((key, edge));
                 }
-                if lines
-                    .last
-                    .is_none_or(|((r, _), b)| (row.end, edge) > (r, b))
-                {
-                    lines.last = Some((last, edge));
+                let key = (row.start + 1, 0);
+                if lines.last.is_none_or(|last| (key, edge) > last) {
+                    lines.last = Some((key, edge));
                 }
             }
         } else if !style.grid_container.projected_subgrid && stack != Some(1) {
@@ -268,15 +274,8 @@ impl GridFrame {
     #[inline(never)]
     pub(crate) fn publish(&mut self, ctx: &StepContext<'_>) {
         let geometry = self.geometry.as_ref().unwrap();
-        let proof = if geometry.definite_block
-            && geometry.basis[1] == Some(self.axes[1].as_ref().unwrap().fit.inner)
-        {
-            HeightProof::Definite
-        } else if self.measured_block {
-            HeightProof::Measured
-        } else {
-            HeightProof::Unproved
-        };
+        let inner = self.axes[1].as_ref().unwrap().fit.inner;
+        let proof = geometry.height_proof(inner, self.measured_block, self.lanes.is_some());
         let style = ctx.tree.style(ctx.node);
         let size = physical_size(geometry.writing, self.logical_size());
         let reverse = Self::scroll_axes(style);

@@ -18,6 +18,7 @@ impl LayoutJob {
     > {
         Box::pin(async move {
             finished!(self, "txn_revalidate_roots", "turn");
+            self.state.placed.get_mut().clear();
             self.state.txn.validating = true;
             let result = self.validate(roots, slices).await;
             self.state.txn.validating = false;
@@ -75,11 +76,15 @@ impl LayoutJob {
         let posts =
             !self.state.txn.other_dirty && self.state.txn.dirty.len() == self.state.txn.undo.len();
         let mut single_root = None;
+        let mut resized = false;
         if self.state.txn.dirty.len() == 1 && !posts {
             let node = self.state.txn.dirty.pop().unwrap();
             if self.tree.contains(node) {
                 if roots.iter().any(|(r, ..)| *r == node) {
                     single_root = Some(node);
+                    resized = self.tree.parent(node).is_none()
+                        && self.state.accepted_roots.contains_key(&node)
+                        && !self.state.deferred.roots.contains(&node);
                 } else if self.state.txn.scratch_queued.insert(node) {
                     let depth = self.depth_of(node, slices).await;
                     heap.push((depth, node));
@@ -145,7 +150,8 @@ impl LayoutJob {
                     let mut root_space = *space;
                     root_space.layout_root = true;
                     let solver = *solver;
-                    let new_frag = match self
+                    self.state.deferred.collecting = resized.then_some(node);
+                    let answer = self
                         .run_isolated(
                             node,
                             solver,
@@ -154,8 +160,9 @@ impl LayoutJob {
                             slices,
                             &mut out,
                         )
-                        .await?
-                    {
+                        .await;
+                    self.state.deferred.collecting = None;
+                    let new_frag = match answer? {
                         FrameAnswer::Layout(id) => id,
                         FrameAnswer::Intrinsic(_) => unreachable!(),
                     };

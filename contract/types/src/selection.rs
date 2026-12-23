@@ -89,6 +89,7 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
         "selectionchange" => Some("Selection"),
         // The target as HTML's `input` and `change` leave it: its value, checked state and selection.
         "input" | "change" | "beforeinput" => Some("InputEvent"),
+        "compositionend" => Some("CompositionEvent"),
         "focusin" | "focusout" => Some("FocusEvent"),
         "resize" => Some("DOMRectReadOnly"),
         "intersect" => Some("IntersectionObserverEntry"),
@@ -283,6 +284,9 @@ pub(super) fn declare(shapes: &mut Shapes) {
             ("isComposing".into(), Ty::Bool),
         ],
     );
+    shapes
+        .map
+        .insert("CompositionEvent".into(), vec![("data".into(), Ty::String)]);
     // What `input` and `change` hand an action that takes one more
     // parameter, and a text field's `select` its payload: the target's own fields as the event fires, by the
     // DOM's names, as `ScrollEvent` carries the scroller's — its `value`
@@ -306,8 +310,8 @@ pub(super) fn declare(shapes: &mut Shapes) {
         ],
     );
     // DOM's `ClipboardEvent`, its data as plain text (`getData("text/plain")`)
-    // and its `clipboardData.files` as the `doc:` handles the host minted for
-    // them (LLP 1069.010 D1), image data with no file among them as a PNG:
+    // and its `clipboardData.files` as `app:/tmp/picked/` paths of copies the
+    // host made, image data with no file or text among them as a PNG:
     // what a paste carries; empty on copy and cut, as the DOM's is until a
     // listener sets it — the action writes the clipboard with `copyText`.
     shapes.map.insert(

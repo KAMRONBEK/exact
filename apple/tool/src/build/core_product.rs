@@ -208,7 +208,7 @@ impl Selected {
         standalone: bool,
     ) -> std::result::Result<(), String> {
         self.config.timer_delays = plan.has_timer_delays();
-        self.config.button_hints = selection::button_hints(plan);
+        self.config.button_hints = selection::control_hints(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
         self.config.button_metrics = per_app && super::button_metrics::sized(plan);
         self.config.audio = crate::admit::audio(plan, manifest, per_app)?;
@@ -231,7 +231,8 @@ impl Selected {
             reject_if!(!per_app => message.into());
             self.config.orientationlock = true;
         }
-        let hatches = self.packages.has_hatches();
+        let hatches = self.packages.has_hatches() || selection::scroll_edge_bar(plan);
+        self.config.hatches = hatches;
         reject_if!(hatches && !per_app =>
             "UIKit element hatches require a per-app standalone UIKit archive".into());
         let screen = self.config.wakelock || self.config.orientationlock;
@@ -357,9 +358,25 @@ impl Selected {
         self.own.is_some()
     }
 
-    /// Whether the product is the stampable `dev-device` dynamic-core host (LLP 1242 D2.2).
     pub(super) fn is_dynamic_core(&self) -> bool {
         self.own == Some(Own::DynamicCore)
+    }
+
+    /// The module SDK uses the dynamic core with its own set of readers (LLP 1242 D2).
+    pub(super) fn is_stamp_device(&self) -> bool {
+        self.is_dynamic_core() && !self.module_host
+    }
+
+    pub(super) fn vector_data(
+        &self,
+        plan: &exact_plan::Plan,
+        resident: bool,
+        canvas: bool,
+    ) -> std::result::Result<Option<Vec<u8>>, String> {
+        use exact_apple_stamp::vectors;
+        (!canvas && (resident || self.is_stamp_device() || vectors::needed(plan)))
+            .then(|| vectors::bake(plan))
+            .transpose()
     }
 
     pub(super) fn is_shared_host(&self) -> bool {
@@ -529,7 +546,6 @@ impl Selected {
             host_requires_std,
             app_modules: self.packages.calls,
             app_module_views: self.packages.local_views(),
-            hatches: self.packages.has_hatches(),
             bundle_version: self.config.bundle_version || self.config.delivery_check,
             ..self.config.clone()
         }
@@ -546,13 +562,7 @@ impl Selected {
         host_requires_std: bool,
     ) -> Result<PathBuf> {
         match self.own {
-            Some(Own::DynamicCore) => dynamic_archive(
-                out,
-                options,
-                (catalogue, piece),
-                self.config.images,
-                self.module_host,
-            ),
+            Some(Own::DynamicCore) => dynamic_archive(out, options, (catalogue, piece), self),
             Some(_) => {
                 let plan = self.ios_plan(
                     options.development,
@@ -809,6 +819,7 @@ fn dynamic_recipe(
         (ios, "exact_advisory"),
         (ios, "exact_file_input"),
         (ios, "exact_file_cancel"),
+        (ios, "exact_composition"),
         (ios, "exact_switch_control"),
         (ios, "exact_grouped_rows"),
         (true, "exact_select_control"),
@@ -822,27 +833,32 @@ fn dynamic_recipe(
     args
 }
 
+fn ios_dynamic_recipe(
+    directory: &str,
+    target: &str,
+    (catalogue, piece): (&str, &str),
+    host: &Selected,
+) -> Vec<String> {
+    let mut args = dynamic_recipe(directory, target, catalogue, piece, host.config.images, &[]);
+    let features = match (host.module_host, piece) {
+        (false, _) => "exact-apple-session/gestures",
+        (true, "session") => "app-modules,clipboard-writer",
+        (true, _) => "exact-apple-session/app-modules,clipboard-writer",
+    };
+    args.extend(strings(&["--features", features]));
+    args
+}
+
 fn dynamic_archive(
     out: &Path,
     options: Options,
     (catalogue, piece): (&str, &str),
-    images: bool,
-    module_host: bool,
+    host: &Selected,
 ) -> Result<PathBuf> {
     let (_, library) = admit(options.development, catalogue, piece)?;
     let dir = out.join(DYNAMIC_DIRECTORY);
     let target = catalogue::target(options.simulator);
-    let mut args = dynamic_recipe(archive_path(&dir)?, target, catalogue, piece, images, &[]);
-    if module_host {
-        args.extend(strings(&[
-            "--features",
-            if piece == "session" {
-                "app-modules,clipboard-writer"
-            } else {
-                "exact-apple-session/app-modules,clipboard-writer"
-            },
-        ]));
-    }
+    let mut args = ios_dynamic_recipe(archive_path(&dir)?, target, (catalogue, piece), host);
     let cargo = catalogue::device_cargo(&root(), &dir, &mut args)?;
     run_archive(cargo, &args, library)
 }
@@ -890,6 +906,7 @@ pub struct CoreArchivePlan {
     pub mac_reader: bool,
     pub mac_table: bool,
     pub selection_events: bool,
+    pub composition: bool,
     pub mac_replacements: bool,
     pub mac_text_export: bool,
     pub mac_export_check: bool,
@@ -1058,6 +1075,7 @@ fn host_cfgs(
         (mac && plan.geometry_observers, "exact_geometry_observers"),
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.selection_events, "exact_selection_events"),
+        (plan.composition, "exact_composition"),
         (mac && plan.selection_events, "exact_mac_selection"),
         (mac && plan.mac_replacements, "exact_mac_replacements"),
         (mac && plan.mac_text_export, "exact_mac_text_export"),

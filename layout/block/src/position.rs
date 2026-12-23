@@ -23,12 +23,20 @@ impl MeasuredBlockFrame {
                 self.extras().exported.push(e);
                 return FrameStep::Continue;
             }
-            let (cb, cl) = PositionedBox::containing_block(
+            let (mut cb, cl) = PositionedBox::containing_block(
                 e,
                 style,
                 style.padding_edge_inset(),
                 self.border_box_size(style.writing),
             );
+            // The viewport scrolls, except under a fixed box.
+            if ctx.tree.parent(ctx.node).is_none()
+                && e.containing_block.is_none()
+                && child.position != Position::Fixed
+            {
+                cb.scrolls
+                    .get_or_insert(style.writing.reversed_physical_axes());
+            }
             #[cfg(debug_assertions)]
             let e = self.seeded_static_entry(e, cb);
             match PositionedBox::new_with_clearance(

@@ -703,3 +703,59 @@ fn optional_block_properties_fit_the_existing_box_style() {
     assert!(core::mem::size_of::<BoxStyle>() <= 728);
     assert!(core::mem::size_of::<BlockStyle>() <= 48);
 }
+
+#[test]
+fn only_a_resize_in_pixels_keeps_the_answers_cached_for_a_tree() {
+    use LengthValue::{Auto, Percent, Px};
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(None, BoxStyle::default());
+    let key = tree.insert(Some(root), BoxStyle::default());
+    let mut set = |size, min| {
+        let before = tree.natural_gen();
+        let style = BoxStyle {
+            size: [size, Px(20.)],
+            min_size: [min, Auto],
+            ..Default::default()
+        };
+        tree.set_style_local(key, style, &mut Vec::new());
+        tree.natural_gen() == before
+    };
+    assert!(!set(Px(10.), Px(5.)));
+    assert!(set(Px(0.), Px(5.)));
+    assert!(set(Px(30.), Px(5.)));
+    assert!(!set(Px(30.), Px(0.)));
+    for size in [Px(-1.), Px(30.), Percent(0.5), Auto, Px(30.)] {
+        assert!(!set(size, Px(0.)), "{size:?}");
+    }
+}
+
+#[test]
+fn an_answer_known_of_a_box_is_looked_for_again_after_a_change_of_style() {
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(None, BoxStyle::default());
+    let arena = crate::FragmentArena::default();
+    let ask = |tree: &SimpleTree, slot, answer| {
+        let mut looked = false;
+        let known = arena.known(tree, root, slot, || {
+            looked = true;
+            answer
+        });
+        (known, looked)
+    };
+    for slot in 0..8 {
+        assert_eq!(ask(&tree, slot, slot % 2 == 0), (slot % 2 == 0, true));
+    }
+    for slot in 0..8 {
+        // A development build looks again to compare.
+        let kept = (slot % 2 == 0, cfg!(debug_assertions));
+        assert_eq!(ask(&tree, slot, slot % 2 == 0), kept);
+    }
+    tree.set_style(
+        root,
+        BoxStyle {
+            flex_grow: 1.,
+            ..Default::default()
+        },
+    );
+    assert_eq!(ask(&tree, 7, true), (true, true));
+}

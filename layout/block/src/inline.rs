@@ -59,10 +59,12 @@ pub(crate) struct Paragraph {
     source: usize,
     committed: usize,
     replay: usize,
+    /// The gaps kept from the boxes before the paragraph, which a replay starts from.
+    bands_before: Option<U>,
     start: LayoutPoint,
     initialized: bool,
-    bands: bands::Bands,
-    indexed: usize,
+    /// The line in hand moved below a float.
+    moved: bool,
     emit: Option<crate::line_output::LineOutput>,
     balanced: Option<Box<BalancedLines>>,
     /// By text style index: the inline boxes with block-axis padding or
@@ -219,10 +221,10 @@ impl Paragraph {
             source: 0,
             committed: 0,
             replay: 0,
+            bands_before: None,
             start,
             initialized: false,
-            bands: bands::Bands::default(),
-            indexed: 0,
+            moved: false,
             emit: None,
             box_edges: HashMap::new(),
             shifts: None,
@@ -450,7 +452,7 @@ impl Paragraph {
                     let s = ctx.tree.style(n);
                     let parent = ctx.tree.style(ctx.node);
                     let parent_writing = parent.writing;
-                    let m = sides(s.margin, f.metrics.inner(0), ctx.tree.calc_table())?;
+                    let m = sides(s.margin, f.inline_basis(), ctx.tree.calc_table())?;
                     let lm = logical::LogicalMargins::from_physical(parent_writing, m);
                     let (frag_size, baselines) = ctx.arena.with(id, |a| (a.size, a.baselines));
                     let [width, height] = logical::logical_size(parent_writing, frag_size);
@@ -604,7 +606,7 @@ impl Paragraph {
                 }
                 return Ok(Some(f.ask_box(ctx, n, space)));
             }
-            let basis = f.metrics.inner(0);
+            let basis = f.inline_basis();
             let calc = ctx.tree.calc_table();
             let p = sides(s.padding, basis, calc)?;
             let m = sides(s.margin, basis, calc)?;
@@ -667,7 +669,7 @@ impl Paragraph {
                 return Ok(Some(FrameStep::Continue));
             };
             let s = ctx.tree.style(top.node);
-            let basis = f.metrics.inner(0);
+            let basis = f.inline_basis();
             let calc = ctx.tree.calc_table();
             let end = |sides: LayoutSides| match s.writing.direction {
                 Direction::Ltr => sides.right,
@@ -712,6 +714,9 @@ impl Paragraph {
                     }
                     self.balanced = None;
                     self.replay = self.committed;
+                    let ex = f.extras();
+                    ex.dirty_exclusions |= ex.bands_from != self.bands_before;
+                    ex.bands_from = self.bands_before;
                 }
             } else {
                 self.placing = Some((float, restart));
@@ -835,7 +840,7 @@ impl Paragraph {
                     let resolved = match Prepared::resolve_settings(
                         self.styles_slice(),
                         settings,
-                        f.metrics.inner(0),
+                        f.inline_basis(),
                         Some(ctx.tree.calc_table()),
                     ) {
                         Ok(s) => s,
@@ -879,7 +884,7 @@ impl Paragraph {
                         styles,
                         settings,
                         core::mem::take(&mut self.shaper),
-                        f.metrics.inner(0),
+                        f.inline_basis(),
                         ctx.tree.calc_table(),
                         f.intrinsic().then_some(if self.min_pass {
                             Available::MinContent
@@ -936,27 +941,35 @@ impl Paragraph {
                 }
                 self.prepared = Some(p);
             }
+            self.bands_before = f.extras.as_deref().and_then(|ex| ex.bands_from);
         }
         let p = self.prepared.as_ref().unwrap();
         let origin = translate(f.origin(), self.start);
-        if let Some(&rect) = f.rects().get(self.indexed) {
-            if rect.rect.height > Z {
-                self.bands.add(rect);
+        let retained = f.extras.as_deref();
+        let retained = retained.map(|ex| (ex.bands_from, ex.dirty_exclusions));
+        if let Some(ex) = f.extras.as_deref_mut().filter(|ex| !ex.rects.is_empty()) {
+            if ex.index_floats() {
+                return InlineStep::Work(FrameStep::Continue);
             }
-            self.indexed += 1;
-            return InlineStep::Work(FrameStep::Continue);
+            ex.query_bands(origin.y + self.job.block);
         }
         // A zero-width line's one interval is the float band's edge whichever
         // resolver is linked: a shape resolver has no interval of width zero.
         let rects = f.rects();
-        let bands = |top: U, bottom: U| match f.shape_bands {
-            Some(policy) if p.settings.width > Z => {
+        let floats = f
+            .extras
+            .as_deref()
+            .and_then(|ex| Some((ex.float_index.as_deref()?, ex.bands_from)));
+        let gaps = |top: U, bottom: U, most: usize| match (f.shape_bands, floats) {
+            (Some(policy), _) if p.settings.width > Z => {
                 policy(rects, origin, top, bottom, p.settings.width)
             }
-            _ => self
-                .bands
-                .free(origin, top, bottom, p.settings.width, p.settings.direction),
+            (_, Some((index, from_top))) => {
+                index.line_gaps(rects, origin, [top, bottom], &p.settings, from_top, most)
+            }
+            _ => vec![(Z, p.settings.width)],
         };
+        let bands = |top: U, bottom: U| gaps(top, bottom, crate::bands::LINE_GAPS);
         let policy = f
             .held
             .as_ref()
@@ -984,7 +997,10 @@ impl Paragraph {
             let result = self.job.next(p, &mut self.shaper, Some(&bands), &mut probe);
             budget.charge(probe.spent);
             if result.is_pending() && self.job.block > old {
-                if let Some(next) = self.bands.next_bottom(origin.y + old) {
+                self.moved = true;
+                if let Some(next) =
+                    floats.and_then(|(index, _)| index.bands.next_bottom(origin.y + old))
+                {
                     self.job.block = next - origin.y;
                 }
             }
@@ -996,8 +1012,31 @@ impl Paragraph {
         match result {
             Ready::Pending => InlineStep::Work(FrameStep::Continue),
             Ready::Ready(Some(line)) => {
+                let moved = core::mem::take(&mut self.moved);
+                // A line without height meets a float as one unit tall.
+                let top = line.block;
+                let bottom = top + line.height.max(U::from_raw(1));
+                // The gaps outlast a line only if it took the first of them. Each gap is wider
+                // than the one before, so the line's offer tells which it took.
+                let indent = if self.committed == self.replay {
+                    p.settings.indent
+                } else {
+                    Z
+                };
+                let offer = line.available + indent;
+                let first = |bottom: U| gaps(top, bottom, 1).first().copied();
+                let kept = !moved
+                    && floats.is_none_or(|(index, _)| {
+                        index.is_only_gap(rects, origin.y + top, origin.y + bottom)
+                            || first(top + U::from_raw(1)).is_some_and(|gap| {
+                                (gap.1 - gap.0).max(Z) == offer && first(bottom) == Some(gap)
+                            })
+                    });
                 if self.replay > 0 {
                     self.replay -= 1;
+                    if !kept {
+                        f.extras().bands_from = None;
+                    }
                 } else if let Some(&(_, node)) = self.deferred.front().filter(|&&(at, _)| {
                     !f.intrinsic()
                         && at >= line.source.start
@@ -1038,15 +1077,16 @@ impl Paragraph {
                         {
                             budget.layout_work.line_boxes += 1;
                         }
+                        let direction = p.line_direction(&line);
                         // An overfull line stays aligned to the start edge of
                         // its paragraph's resolved base, whatever `text-align`
                         // says (CSS Text 3 §6.1). A right-to-left start is the
                         // right end of the line's own offer.
-                        let inline_shift = if p.line_direction(&line) == Direction::Rtl {
+                        let inline_shift = if direction == Direction::Rtl {
                             let offer = if rects.is_empty() {
                                 p.settings.width
                             } else {
-                                bands(line.block, line.block + line.height)
+                                gaps(top, bottom, 0)
                                     .first()
                                     .map_or(p.settings.width, |&(_, right)| right)
                             };
@@ -1065,7 +1105,10 @@ impl Paragraph {
                                 .iter()
                                 .all(|a| !self.fragments.contains_key(&a.node))
                             && line.pieces.iter().all(|piece| piece.atomic.is_some());
-                        let direction = p.line_direction(&line);
+                        if !kept {
+                            let ex = f.extras();
+                            ex.dirty_exclusions |= ex.bands_from.take().is_some();
+                        }
                         self.emit = Some(crate::line_output::LineOutput::new(
                             f,
                             line,
@@ -1078,15 +1121,20 @@ impl Paragraph {
                 }
                 InlineStep::Work(FrameStep::Continue)
             }
-            Ready::Ready(None) if !self.deferred.is_empty() => {
-                let (_, node) = self.deferred.pop_front().unwrap();
+            Ready::Ready(None) => {
+                // The end of the text is no line, and leaves the gaps as they were.
+                if let Some((ex, retained)) = f.extras.as_deref_mut().zip(retained) {
+                    (ex.bands_from, ex.dirty_exclusions) = retained;
+                }
+                let Some((_, node)) = self.deferred.pop_front() else {
+                    return self.finish_pass(f, ctx);
+                };
                 match Child::new(f, ctx, node) {
                     Ok(child) => self.placing = Some((child, false)),
                     Err(error) => return InlineStep::Work(error.into()),
                 }
                 InlineStep::Work(FrameStep::Continue)
             }
-            Ready::Ready(None) => self.finish_pass(f, ctx),
         }
     }
 

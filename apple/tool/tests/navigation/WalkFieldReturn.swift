@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import WebKit
 
 // Compare with the native modifier on the same display, outside the measured page.
 @available(iOS 17.0, *)
@@ -365,9 +366,64 @@ extension FrameObserver {
     action.performWithSender(item, target: nil)
   }
 
+  @MainActor private func guideList(_ host: SessionView) -> UICollectionView? {
+    host.views.first { host.testIdentifier($0.key) == "sa-native-list" }?.value
+      .subviews.compactMap { $0 as? UICollectionView }.first
+  }
+
+  @MainActor private func exerciseList(_ change: String, _ list: UICollectionView) {
+    let guest = IndexPath(item: 0, section: 1)
+    if let item = Int(change) {
+      let path = IndexPath(item: item, section: 0)
+      list.scrollToItem(at: path, at: .centeredVertically, animated: false)
+      list.layoutIfNeeded()
+      guard list.cellForItem(at: path) != nil else { return }
+      list.delegate?.collectionView?(list, didSelectItemAt: path)
+    } else if change == "show" {
+      list.scrollToItem(at: guest, at: .bottom, animated: false)
+    } else if change == "narrow" {
+      captureController(list)?.additionalSafeAreaInsets.right = 64
+    } else if change == "read",
+      let web = list.cellForItem(at: guest)?.contentView.subviews.first as? WKWebView,
+      web.window != nil
+    {
+      let checkpoint = walk.count - 1
+      let local = web.safeAreaInsets
+      walk[checkpoint]["webGuide"] = [local.top, local.right, local.bottom, local.left]
+      walk[checkpoint]["webFrame"] = rect(web.bounds)
+      let query = """
+        (() => {
+          const style = getComputedStyle(document.body);
+          return {origin: performance.timeOrigin, text: document.querySelector('output').textContent,
+            edges: ['Top','Right','Bottom','Left'].map(side => parseFloat(style['padding' + side]))};
+        })()
+        """
+      web.evaluateJavaScript(query) { [weak self] result, _ in
+        self?.walk[checkpoint]["css"] = result
+      }
+    }
+  }
+
   @MainActor func moveWalkScroll(
     _ step: [String: String], _ scroll: UIScrollView?, _ h: SessionView
   ) {
+    if let change = step["guide-list"], let list = guideList(h) {
+      exerciseList(change, list)
+    }
+    if let change = step["note-edge"],
+      let note = h.views.first(where: { h.testIdentifier($0.key) == "sa-native-area" })?.value
+        as? UITextView
+    {
+      if change == "end" {
+        let end = note.contentSize.height + note.adjustedContentInset.bottom - note.bounds.height
+        note.setContentOffset(
+          CGPoint(x: 0, y: max(-note.adjustedContentInset.top, end)), animated: false)
+      } else if change == "select" {
+        note.selectedRange = NSRange(location: 1, length: 3)
+      } else if let extra = Double(change), let owner = captureController(note) {
+        owner.additionalSafeAreaInsets.bottom = CGFloat(extra)
+      }
+    }
     if let value = step["scroll"], let scroll {
       let inset = scroll.adjustedContentInset
       let end = max(-inset.top, scroll.contentSize.height + inset.bottom - scroll.bounds.height)
@@ -402,6 +458,49 @@ extension FrameObserver {
     _ h: SessionView, _ window: UIWindow, _ steps: [[String: String]],
     into reading: inout [String: Any]
   ) throws {
+    if steps.first?["guide-list"] != nil, let list = guideList(h),
+      let layout = list.collectionViewLayout as? UICollectionViewCompositionalLayout
+    {
+      let regions: [UIContentInsetsReference] = [
+        .automatic, .none, .safeArea, .layoutMargins, .readableContent,
+      ]
+      reading["reference"] = regions.firstIndex(of: layout.configuration.contentInsetsReference)
+      reading["listID"] = String(describing: ObjectIdentifier(list))
+      reading["controllerList"] = captureController(list)?.contentScrollView(for: .top) === list
+      reading["automatic"] = list.contentInsetAdjustmentBehavior == .automatic
+      reading["listFrame"] = rect(list.convert(list.bounds, to: window))
+      if let owner = captureController(list)?.viewIfLoaded {
+        reading["controllerFrame"] = rect(owner.convert(owner.bounds, to: window))
+      }
+      reading["right"] = list.safeAreaInsets.right
+      if let row = layout.layoutAttributesForItem(at: IndexPath(item: 0, section: 1)) {
+        reading["pageRow"] = rect(row.frame)
+      }
+    }
+    if steps.first?["note-edge"] != nil,
+      let note = h.views.first(where: { h.testIdentifier($0.key) == "sa-native-area" })?.value
+        as? UITextView, note.window === window, let page = captureController(note)?.viewIfLoaded
+    {
+      let inset = note.textContainerInset
+      let adjusted = note.adjustedContentInset
+      func caret(_ position: UITextPosition) -> [Double] {
+        rect(note.convert(note.caretRect(for: position), to: window))
+      }
+      reading["note"] =
+        [
+          "id": String(describing: ObjectIdentifier(note)),
+          "owner": rect(page.convert(page.bounds, to: window)),
+          "safe": rect(page.convert(page.safeAreaLayoutGuide.layoutFrame, to: window)),
+          "frame": rect(note.convert(note.bounds, to: window)),
+          "first": caret(note.beginningOfDocument),
+          "last": caret(note.endOfDocument),
+          "container": [inset.top, inset.right, inset.bottom, inset.left],
+          "adjusted": [adjusted.top, adjusted.right, adjusted.bottom, adjusted.left],
+          "selection": [note.selectedRange.location, note.selectedRange.length],
+          "text": note.text ?? "",
+          "offset": note.contentOffset.y,
+        ] as [String: Any]
+    }
     if steps.first?["check-capture"] != nil {
       var capture: [String: Any] = [:]
       for (key, view) in h.views where view.window === window {
@@ -506,6 +605,7 @@ extension FrameObserver {
             || id.hasPrefix("sa-additional-") || id.hasPrefix("sa-geometry-")
             || id.hasPrefix("popover-") || id.hasPrefix("sa-extend-") || id.hasPrefix("dialog-")
             || id.hasPrefix("extended-") || id.hasPrefix("feedback-") || id.hasPrefix("reach-")
+            || id.hasPrefix("bars-")
         else { continue }
         layout[id] = rect(view.convert(view.bounds, to: window))
         if ["reach-plain", "reach-stop", "reach-border"].contains(id) {
@@ -520,6 +620,25 @@ extension FrameObserver {
         if id == "reach-scroll", let scroll = view as? UIScrollView {
           layout["reach-adjusted"] = scroll.adjustedContentInset.top
           layout["reach-visible"] = rect(
+            window.convert(scroll.accessibilityFrame, from: window.screen.coordinateSpace))
+        }
+        if id == "bars-filters", #available(iOS 26.0, *) {
+          let links = view.interactions.compactMap {
+            $0 as? UIScrollEdgeElementContainerInteraction
+          }
+          layout["links"] = links.count
+          if let link = links.first, let target = link.scrollView {
+            layout["link"] = String(describing: ObjectIdentifier(link))
+            layout["target"] = String(describing: ObjectIdentifier(target))
+            layout["top"] = link.edge == .top
+          }
+        }
+        if id == "bars-list", let scroll = view as? UIScrollView {
+          layout["scrollID"] = String(describing: ObjectIdentifier(scroll))
+          layout["adjusted"] = scroll.adjustedContentInset.top
+          layout["offset"] = scroll.contentOffset.y
+          layout["track"] = scroll.verticalScrollIndicatorInsets.top
+          layout["visible"] = rect(
             window.convert(scroll.accessibilityFrame, from: window.screen.coordinateSpace))
         }
         if id == "extended-line",
@@ -601,7 +720,7 @@ extension FrameObserver {
         if id == "sa-extend-picture" || id == "sa-art-hero" || id == "sa-ignore-top-text"
           || id == "sa-padding-row-text"
           || id == "sa-additional-title" || id == "sa-geometry-units" || id == "feedback-strip"
-          || id == "reach-scroll",
+          || id == "reach-scroll" || id == "bars-list",
           let page = sequence(first: view as UIResponder, next: { $0.next })
             .compactMap({ $0 as? UIViewController }).first?.viewIfLoaded
         {

@@ -165,6 +165,17 @@ fn delivery_startup_publications() {
             (other, &format!("{input_view}{other}")),
         ],
     );
+    let cold_input = edit(
+        &inputs,
+        &[(
+            "input keydown=remember",
+            "input value=lastKey input=remember",
+        )],
+    );
+    // Only the always-mounted buttons record early presses.
+    let cold_press = source
+        .replace("press=retry ", "")
+        .replace("press=mark testId=\"marker-", "testId=\"marker-");
     let gap = edit(
         &inputs,
         &[
@@ -318,6 +329,8 @@ fn delivery_startup_publications() {
         ("mutation", mutation),
         ("referrer", referrer),
         ("inputs", inputs),
+        ("cold-input", cold_input),
+        ("cold-press", cold_press),
         ("scrollers-8", scrollers(8)),
         ("scrollers-64", scrollers(64)),
         ("gap", gap),

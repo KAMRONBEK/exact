@@ -1111,23 +1111,23 @@ fn row_fields(plan: &Plan, declaration: &Declaration) -> Result<Vec<RowField>, S
 /// Give the plan one root slot that holds the presented window, initialised as the
 /// declared repeat's subject was (an empty list), and make that subject load it.
 fn feed_window(plan: &mut Plan, declaration: &Declaration) -> Result<SlotsId, String> {
-    let list = match plan
-        .types
-        .iter()
-        .position(|t| t.kind == TypeKind::List && t.elem == Some(declaration.shape))
-    {
-        Some(at) => TypesId(at as u32),
-        None => {
-            let name = plan.types[declaration.shape.0 as usize].name;
-            plan.types.push(TypesRow {
+    let shape = declaration.shape;
+    let list = plan.types.iter().enumerate().find_map(|(i, ty)| {
+        let id = TypesId(i as u32);
+        (ty.kind == TypeKind::List && ty.elem == Some(shape) && plan.list_maximum(id).is_none())
+            .then_some(id)
+    });
+    let list = list.unwrap_or_else(|| {
+        plan.append_type(
+            TypesRow {
                 kind: TypeKind::List,
-                elem: Some(declaration.shape),
+                elem: Some(shape),
                 fields: Default::default(),
-                name,
-            });
-            TypesId(plan.types.len() as u32 - 1)
-        }
-    };
+                name: plan.type_(shape).name,
+            },
+            0,
+        )
+    });
     let region = declaration.region.0 as usize;
     let init = plan.regions[region].subject;
     let name = exact_plan::StrId(plan.strings.len() as u32);

@@ -444,13 +444,21 @@ Add `controls=true` to a `video` element to show playback controls on the
 web, iOS, Android and macOS. If the app declares an origin collection,
 `exact check macos` requires you to omit `controls` or set it to the
 literal `false`. On iOS, macOS and Android, remote videos use `http` or
-`https` URLs, and bundled video files must be `.mp4` or `.m4v`.
+`https` URLs, and bundled video files must be `.mp4` or `.m4v`. A video
+can also play a file that native code in the app put in its
+`app:/data/`, `app:/cache/` or `app:/tmp/` folder, such as
+`app:/data/movie.mp4`. On iOS, `audio` can too. Save the file before you
+set `src`, because saving it later does not start the player.
 
 ```contract
 component App:
   view:
     video src="https://example.com/movie.mp4" controls=true
 ```
+
+`volume` goes from 0 to 1. `playbackRate` is the speed, and iOS, macOS
+and Android keep it between 0.25 and 4. `currentTime` is a position in
+seconds. The video jumps there each time the value changes.
 
 The `audio` element plays sound on the web and in standalone iOS apps.
 On iOS, playback pauses when the app enters the background. The only

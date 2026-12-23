@@ -1404,3 +1404,19 @@ fn seeded_large_folder_bounds_the_page_and_renders_on_answer() {
         .unwrap()
         .starts_with("Ticket 512"));
 }
+
+#[test]
+fn seeded_wic_photos_fail_as_pictures_when_the_stream_is_invalid() {
+    use selection::{listing, settle};
+    let (root, mut app, _, wait) = listing(&["a.AVIF".into(), "b.heic".into()]);
+    fs::write(root.path().join("a.AVIF"), b"\0\0\0\x10ftypavif\0\0\0\0").unwrap();
+    press(&mut app, "photos");
+    settle(&mut app, &wait);
+    for tile in ["tile-0", "tile-1"] {
+        assert!(app.host.find(tile).is_some());
+    }
+    press(&mut app, "tile-0");
+    press(&mut app, "preview");
+    settle(&mut app, &wait);
+    assert!(app.host.find("preview-error").is_some());
+}

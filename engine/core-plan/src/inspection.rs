@@ -668,7 +668,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                         && (style.is_some_and(|prop| {
                             closed || crate::computed::open_style_supported(prop)
                         }) || paint_ready)
-                        && styles.and_then(|unit| unit.prepare(p, &b, paint)).is_some();
+                        && styles.is_some_and(|unit| unit.prepare(p, &b, paint, None).is_some());
                     has_computed |= c.computed;
                     if c.computed && block {
                         has_block = true;
@@ -998,8 +998,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                 a.count_str("layout.overflow-axis", 1, true);
             }
         }
-        // The core sizes native buttons, progress indicators, and form control marks from
-        // schema metrics (`LLP 1069.001`).
+        // The core sizes controls from schema metrics (LLP 1069.001).
         let (button, button_box) = match name {
             Some("Control") => {
                 let button = sites::button(p, &n);
@@ -1019,6 +1018,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
             if let Some(key) = match h.event {
                 E::Drop if !node_bindings(p, &n).any(|b| b.is_prop(PropId::DropAccept)) => {
                     Some("handlers.drop-target")
+                }
+                #[cfg(not(exact_core_no_std))]
+                E::Pan if host == AndroidCanvas && presentation::owns_drag(p, &n) => {
+                    Some("handlers.pan-target")
                 }
                 E::Selectionchange if uikit && !native_tables::editor(p, &n, Site::SELECTION) => {
                     Some("handlers.selectionchange-target")

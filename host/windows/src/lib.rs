@@ -8,6 +8,8 @@ pub use display::{AudioEvent, AudioTrack};
 #[cfg(feature = "script")]
 pub type Script = display::worker::Worker<false>;
 use exact_core_plan::{app_source_names, vocab::NodeType, Links, StyleColumn};
+#[cfg(all(windows, feature = "screen-capture"))]
+pub use exact_pkg_screen_capture as screen_capture;
 use exact_plan::Plan;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
@@ -30,6 +32,8 @@ pub use picture::PicturePreview;
 mod playlist;
 #[cfg(feature = "player")]
 pub use playlist::PlaylistNames;
+#[cfg(all(windows, feature = "titlebar"))]
+pub mod titlebar;
 #[cfg(windows)]
 mod win32;
 #[cfg(all(windows, feature = "new-document"))]
@@ -61,7 +65,7 @@ pub use win32::run_desktop;
 #[cfg(all(windows, feature = "picker-result"))]
 pub use win32::run_picker;
 #[cfg(windows)]
-pub use win32::{run, run_preview, run_program, run_with_calls, with_window};
+pub use win32::{draw_frame, run, run_preview, run_program, run_with_calls, with_window};
 
 #[cfg(all(windows, feature = "directwrite"))]
 mod labels;
@@ -71,6 +75,12 @@ pub use labels::hardware::DeviceText;
 pub use labels::{Labels, Measurer as LabelMeasurer, Style as LabelStyle};
 #[cfg(feature = "button-access")]
 pub mod buttons;
+#[cfg(feature = "loopback")]
+mod loopback;
+#[cfg(feature = "local-form")]
+pub use loopback::LocalForm;
+#[cfg(feature = "loopback")]
+pub use loopback::LocalGet;
 mod preview;
 #[cfg(feature = "fields")]
 pub use preview::Preview;
@@ -255,12 +265,21 @@ pub enum MediaFiles {
 
 /// The packaged application supplies both the provider and its allowed sources.
 pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
+    /// Reserve PrintScreen or Control+Shift+PrintScreen for one presented command.
+    #[cfg(feature = "global-shortcuts")]
+    const GLOBAL_SHORTCUT: Option<&'static str> = None;
     /// Let F11 toggle the window frame and Escape restore it.
     #[cfg(feature = "full-screen")]
     const FULL_SCREEN: bool = false;
     /// Expose visible command buttons outside scrolling content.
     #[cfg(feature = "button-access")]
     const COMMAND_BUTTONS: bool = false;
+    /// Extend the page into the title bar, where space beside its buttons moves
+    /// the window. Needs COMMAND_BUTTONS and at most one text field, so the host
+    /// knows where the named buttons are. Put no other control there, and leave
+    /// room for the system buttons.
+    #[cfg(feature = "titlebar")]
+    const TITLE_BAR: bool = false;
     /// With COMMAND_BUTTONS, include visible buttons inside scroll areas.
     #[cfg(feature = "button-access")]
     const SCROLL_BUTTONS: bool = false;
@@ -361,9 +380,9 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     #[cfg(feature = "text-drag")]
     const DRAG_TEXT: bool = false;
     /// The packaged application's app.json, supplied by the embedding.
-    #[cfg(feature = "copy-text")]
+    #[cfg(any(feature = "copy-text", feature = "global-shortcuts"))]
     const MANIFEST: Option<&'static str> = None;
-    #[cfg(feature = "copy-text")]
+    #[cfg(any(feature = "copy-text", feature = "global-shortcuts"))]
     fn output_manifest(&self) -> Option<&str> {
         Self::MANIFEST
     }
@@ -376,113 +395,13 @@ impl Sources for () {
     const NAMES: &'static [&'static str] = &[];
 }
 
-#[cfg(feature = "loopback")]
-pub struct LocalGet {
-    pub url: String,
-    pub manifest: String,
-}
-
-#[cfg(feature = "loopback")]
-impl Calls for LocalGet {
-    fn call(&mut self, source: &str, args: &[exact_plan::Value], answer: Answer) {
-        ().call(source, args, answer);
+#[cfg(any(feature = "loopback", feature = "global-shortcuts"))]
+fn require_grant(manifest: &serde_json::Value, grant: &str) -> Result<(), String> {
+    let grants = manifest["grants"].as_array();
+    if !grants.is_some_and(|grants| grants.iter().any(|g| g == grant)) {
+        return Err(format!("add {grant} to app.json"));
     }
-}
-
-#[cfg(feature = "loopback")]
-impl Sources for LocalGet {
-    const NAMES: &'static [&'static str] = &[];
-    fn local_get(&self) -> Option<&LocalGet> {
-        Some(self)
-    }
-}
-
-/// A permanent editor, a catalogue GET and a separate JSON submission on the same origin.
-#[cfg(feature = "local-form")]
-pub struct LocalForm {
-    pub read: LocalGet,
-    pub post: String,
-}
-
-#[cfg(feature = "local-form")]
-impl Calls for LocalForm {
-    fn call(&mut self, source: &str, args: &[exact_plan::Value], answer: Answer) {
-        ().call(source, args, answer);
-    }
-}
-
-#[cfg(feature = "local-form")]
-impl Sources for LocalForm {
-    const NAMES: &'static [&'static str] = &[];
-    const SINGLE_INPUT: bool = true;
-    #[cfg(feature = "text-export")]
-    const TEXT_EXPORT: bool = true;
-    #[cfg(feature = "copy-text")]
-    fn output_manifest(&self) -> Option<&str> {
-        Some(&self.read.manifest)
-    }
-    fn local_get(&self) -> Option<&LocalGet> {
-        Some(&self.read)
-    }
-    fn local_post(&self) -> Option<&str> {
-        Some(&self.post)
-    }
-}
-
-#[cfg(feature = "loopback")]
-impl LocalGet {
-    fn admit(&self, plan: &Plan, mut post: Option<&str>) -> Result<(), String> {
-        let origin = display::Loopback::origin(&self.url)?;
-        let mut get = Some(self.url.as_str());
-        for row in plan.fetches.iter() {
-            let source = plan
-                .sources
-                .get(row.source.0 as usize)
-                .ok_or("missing loopback source")?;
-            let url = plan.str(row.url);
-            let valid = match plan.str(row.method) {
-                "GET" => {
-                    get.take() == Some(url)
-                        && plan.str(row.body).is_empty()
-                        && row.params.is_empty()
-                }
-                "POST" if cfg!(feature = "local-form") => {
-                    post.take() == Some(url)
-                        && url != self.url
-                        && display::Loopback::origin(url)? == origin
-                        && plan.str(row.body) == "json"
-                        && !row.params.is_empty()
-                }
-                _ => false,
-            };
-            if !valid
-                || plan.str(row.origin) == Plan::SERVING_ORIGIN
-                || !row.headers.is_empty()
-                || plan.resources.iter().any(|r| r.source == source.name)
-            {
-                return Err("use a fixed loopback GET or JSON POST from a button action".into());
-            }
-        }
-        if get.is_some() || post.is_some() {
-            return Err("declare each packaged loopback operation once".into());
-        }
-        let manifest: serde_json::Value =
-            serde_json::from_str(&self.manifest).map_err(|e| format!("app.json: {e}"))?;
-        if manifest.get("event_streams").is_some() {
-            return Err("event_streams requires the web publisher".into());
-        }
-        if manifest.get("ndjson_posts").is_some() && !cfg!(feature = "local-stream") {
-            return Err("enable local-stream for ndjson_posts".into());
-        }
-        let grant = format!("net.fetch {origin}");
-        if !manifest["grants"]
-            .as_array()
-            .is_some_and(|grants| grants.iter().any(|g| g == &grant))
-        {
-            return Err(format!("add {grant} to app.json"));
-        }
-        Ok(())
-    }
+    Ok(())
 }
 
 /// Only checked plans can reach CreateWindowExW. The loose-plan runner has
@@ -545,8 +464,10 @@ impl Program {
         } else {
             exact_core_link::dynamic(StyleColumn::Neutral)
         };
-        #[cfg(feature = "copy-text")]
+        #[cfg(any(feature = "copy-text", feature = "global-shortcuts"))]
         let output_manifest = _calls.output_manifest();
+        #[cfg(feature = "global-shortcuts")]
+        buttons::check_shortcut::<C>(&plan, output_manifest)?;
         #[cfg(feature = "copy-text")]
         let writer = match output_manifest {
             Some(json) if exact_core_plan::clipboard_writer_required(&plan) => {
@@ -939,12 +860,12 @@ impl<C: Sources> Display<C> {
             .transpose()
             .map_err(|e| e.to_string())?;
         #[cfg(all(windows, feature = "directwrite"))]
-        let platform = labels
-            .as_ref()
-            .map(Labels::platform)
-            .unwrap_or_else(|| Box::new(display::font::Measurer));
+        let platform = match &labels {
+            Some(labels) => labels.platform(),
+            None => display::font::platform(program.app.plan())?,
+        };
         #[cfg(not(all(windows, feature = "directwrite")))]
-        let platform = Box::new(display::font::Measurer);
+        let platform = display::font::platform(program.app.plan())?;
         let host = if C::NAMES.is_empty() && reads::offline(program.app.plan(), &calls) {
             Host::boot_window_measured(
                 &program.app,

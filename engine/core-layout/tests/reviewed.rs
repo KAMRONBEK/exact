@@ -178,6 +178,53 @@ fn a_button_box_follows_its_parents_display() {
     assert_eq!(rect(&kept, button), rect(&fresh, fresh_button));
 }
 
+/// A block-level button fits its contents between their narrowest and widest sizes (HTML
+/// §15.5.3), a column's too. The contents wrap at 50 to 100 px. The widths are the pinned
+/// browser's.
+#[test]
+fn a_button_laid_out_as_a_column_fits_the_width_it_is_offered() {
+    let column = [
+        FLEX,
+        (
+            StylePropId::FLEX_DIRECTION,
+            StyleValue::FlexDirection(FlexDirection::Column),
+        ),
+    ];
+    let limited = [
+        &column[..],
+        &[
+            (StylePropId::MAX_WIDTH, px(80)),
+            (StylePropId::MARGIN_RIGHT, px(10)),
+        ],
+    ]
+    .concat();
+    for (style, widths) in [
+        (&column[..], [50, 60, 80, 100]),
+        (&limited[..], [50, 50, 70, 80]),
+    ] {
+        for (offer, width) in [40, 60, 80, 130].into_iter().zip(widths) {
+            let mut s = session();
+            let button = s
+                .turn(|t| {
+                    let space = Constraints::new(offer * 64, 400 * 64);
+                    let parent =
+                        t.layout_node("", None, LayoutKind::Container, space, site(&[]))?;
+                    let kind = LayoutKind::ButtonBox;
+                    let button = t.layout_node("", Some(parent), kind, NONE, site(style))?;
+                    let wrap = site(&[FLEX, (StylePropId::WRAP, StyleValue::Keyword(1))]);
+                    let row = t.layout_node("", Some(button), LayoutKind::Container, NONE, wrap)?;
+                    for _ in 0..2 {
+                        let part = [(StylePropId::WIDTH, px(50)), (StylePropId::HEIGHT, px(10))];
+                        t.layout_node("", Some(row), LayoutKind::Container, NONE, site(&part))?;
+                    }
+                    Ok(button)
+                })
+                .unwrap();
+            assert_eq!(rect(&s, button).width, width * 64, "offered {offer} px");
+        }
+    }
+}
+
 #[test]
 fn a_sized_button_caption_reflows_its_glyphs_in_a_flex_row() {
     let mut s = CoreSession::new(1);
@@ -502,6 +549,57 @@ fn only_a_written_stretch_stretches_an_image_in_a_grid() {
     assert_eq!(image(&[stretch]), in_px(0, 0, 600, 60));
 }
 
+const COLUMN: (StylePropId, StyleValue) = (
+    StylePropId::FLEX_DIRECTION,
+    StyleValue::FlexDirection(FlexDirection::Column),
+);
+
+/// The content that floors an image in a column is its natural height, not the height
+/// that the image asks for (CSS Flexbox 1 §4.5). The numbers are Chromium's.
+#[test]
+fn an_image_in_a_short_column_shrinks_to_its_natural_height() {
+    let image = |align, limit| {
+        let align = (StylePropId::ALIGN, StyleValue::Align(align));
+        let parent = [FLEX, COLUMN, align, (StylePropId::HEIGHT, px(10))];
+        let style = [
+            (StylePropId::HEIGHT, px(70)),
+            (StylePropId::MAX_WIDTH, px(limit)),
+        ];
+        only_child(&parent, LayoutKind::Image, &style, Some((40., 20.)))
+    };
+    assert_eq!(image(Align::Start, 60), in_px(0, 0, 40, 20));
+    assert_eq!(image(Align::Start, 30), in_px(0, 0, 30, 15));
+    assert_eq!(image(Align::Stretch, 60), in_px(0, 0, 60, 30));
+}
+
+/// A percentage maximum lets an image shrink with the boxes around it, also when they fit
+/// their content (CSS Sizing 3 §5.2.2). The numbers are Chromium's.
+#[test]
+fn an_image_with_a_percentage_maximum_shrinks_with_its_container() {
+    let full = (StylePropId::MAX_WIDTH, StyleValue::Percent(10_000));
+    let wide = (StylePropId::WIDTH, px(62));
+    for container in [&[FLEX][..], &[FLEX, COLUMN], &[GRID]] {
+        for image in [&[full][..], &[full, wide]] {
+            let mut s = session();
+            let image = s
+                .turn(|t| {
+                    let space = Constraints::new(60 * 64, 400 * 64);
+                    let mut parent = None;
+                    for style in [&[FLEX][..], container] {
+                        let style = site(style);
+                        let kind = LayoutKind::Container;
+                        parent = Some(t.layout_node("", parent, kind, space, style)?);
+                    }
+                    let image = t.layout_node("", parent, LayoutKind::Image, NONE, site(image))?;
+                    t.set_intrinsic_size(image, Some((100., 40.)))?;
+                    Ok(image)
+                })
+                .unwrap();
+            assert_eq!(rect(&s, image), in_px(0, 0, 60, 24), "{container:?}");
+        }
+    }
+}
+
 /// Text with a preferred ratio is sized as a block with one is (CSS Sizing 4 §5.1).
 #[test]
 fn text_with_a_ratio_is_sized_as_a_block() {
@@ -575,11 +673,12 @@ fn a_minimum_keeps_its_pixels_without_a_percentage_basis() {
 fn text_outside_its_box_extends_the_scroller() {
     const SCROLL: (StylePropId, StyleValue) = (StylePropId::OVERFLOW_X, StyleValue::Keyword(3));
     const NOWRAP: (StylePropId, StyleValue) = (StylePropId::WHITE_SPACE, StyleValue::Keyword(2));
-    let sized = [(StylePropId::WIDTH, px(20)), (StylePropId::HEIGHT, px(4))];
-    let automatic = [NOWRAP, NOWRAP];
+    const HELD: (StylePropId, StyleValue) = (StylePropId::SHRINK, StyleValue::Factor(0));
+    let [width, height] = [(StylePropId::WIDTH, px(20)), (StylePropId::HEIGHT, px(4))];
+    let sizes = [[width, height, NOWRAP], [width, height, HELD], [NOWRAP; 3]];
     for (display, size) in [Display::Block, Display::Flex, Display::Grid]
         .into_iter()
-        .flat_map(|display| [(display, sized), (display, automatic)])
+        .flat_map(|display| sizes.map(|size| (display, size)))
     {
         let mut s = CoreSession::new(1);
         s.set_layout_factory(Some(|| {
@@ -594,7 +693,7 @@ fn text_outside_its_box_extends_the_scroller() {
                     SCROLL,
                 ]);
                 let scroller = t.layout_node("", None, LayoutKind::Container, space, scroller)?;
-                let text = site(&[size[0], size[1], NOWRAP]);
+                let text = site(&[size[0], size[1], size[2], NOWRAP]);
                 let text = t.layout_node("abcd", Some(scroller), LayoutKind::Text, NONE, text)?;
                 Ok((scroller, text))
             })
@@ -1350,4 +1449,38 @@ fn tile_caption_recomputes_its_percentage_from_the_fixed_button() {
         )))
     ));
     assert_eq!(rect(&s, caption).width, 50 * 64);
+}
+
+/// An absolute box too large for the space between its insets can reach past the bottom of
+/// the viewport, which scrolls there, but not past its top. The numbers are Chromium's.
+#[test]
+fn an_absolute_box_overflows_the_viewport_only_where_it_scrolls() {
+    // Keywords of `align-self` and `position`.
+    let [start, end, center] = [2, 3, 4];
+    let absolute = StyleValue::Keyword(2);
+    let cases = [
+        (start, 160, 20),
+        (center, 100, 10),
+        (center, 160, 0),
+        (end, 100, 0),
+    ];
+    for (align, height, y) in cases {
+        let mut s = session();
+        let style = site(&[
+            (StylePropId::POSITION, absolute.clone()),
+            (StylePropId::ALIGN_SELF, StyleValue::Keyword(align)),
+            (StylePropId::HEIGHT, px(height)),
+            (StylePropId::TOP, px(20)),
+            (StylePropId::BOTTOM, px(0)),
+        ]);
+        let child = s
+            .turn(|t| {
+                let space = Constraints::new(240 * 64, 100 * 64);
+                let flex = site(&[(StylePropId::DISPLAY, StyleValue::Display(Display::Flex))]);
+                let root = t.layout_node("", None, LayoutKind::Container, space, flex)?;
+                t.layout_node("", Some(root), LayoutKind::Container, NONE, style)
+            })
+            .unwrap();
+        assert_eq!(rect(&s, child).y, y * 64, "{align} {height}");
+    }
 }

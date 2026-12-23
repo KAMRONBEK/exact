@@ -251,8 +251,8 @@ pub fn assemble(
         finish(BuildStatus::Rebuilt, "baked SVG vectors.bin".into());
         bytes
     } else {
-        // The interim template and the module host read the record count even with no drawings.
-        let bytes = if interim || link.is_some() {
+        // The reader opens the catalogue before applying the first frame.
+        let bytes = if verified.template.has_vector_reader() || link.is_some() {
             0u32.to_le_bytes().to_vec()
         } else {
             Vec::new()

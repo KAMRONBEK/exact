@@ -943,9 +943,10 @@ function makeRichEnv(extra = {}) {
     isConnected: true,
     inert: false,
     parentElement: host,
-    dataset: { k: `n1[[0,"${visitId}:0"]]`, routeTop: 'false' },
+    dataset: { exactVisit: String(visitId), routeTop: 'false' },
     style: { props: {}, setProperty(k, v) { this.props[k] = v; } },
     contains: () => false,
+    matches: () => false,
   });
   function runSplitProj(code, containerWidth, stackVisits, viewportWidth = 1400) {
     const ctx = makeRichEnv({ pathname: '/' });
@@ -954,7 +955,6 @@ function makeRichEnv(extra = {}) {
     const host = {
       clientWidth: containerWidth,
       style: { props: {}, setProperty(k, v) { this.props[k] = v; } },
-      querySelector: () => null,
     };
     evalSession(cfg.splitCodecAndSession, ctx);
     vm.runInContext(code, ctx);
@@ -963,7 +963,7 @@ function makeRichEnv(extra = {}) {
     vm.runInContext(`
       nav = { stack: __stack, next: 99 };
       routeSplitNodes.clear();
-      for (const n of __nodes) routeSplitNodes.set(n, { attrs: { 'data-route-top': 'false' }, key: n.dataset.k });
+      for (const n of __nodes) routeSplitRemember(n, { attrs: { 'data-exact-visit': n.dataset.exactVisit } });
       routeSplitDeclCommit();
     `, ctx);
     return {

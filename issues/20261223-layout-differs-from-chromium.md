@@ -33,13 +33,28 @@ do. A rate below 1 comes from 100,000 trees or more.
 Without these cases no block, grid or lanes difference is left in 200,000 trees of each kind. What
 still differs there is inside flex containers: 9, 4 and 5 trees of the 200,000.
 
-The trees above have no wrapping flex columns. With them, 8 more grid, 2 more block and 4 more lanes
-trees of 10,000 differ. About half of the grid trees are one open difference: Chromium sizes a grid's
-tracks again when such a column's width depends on its row's height (CSS Grid 2 §12.1, step 3), and
-Exact does not. In the rest the flex container itself differs, in the width of its items.
+The trees above have no wrapping flex columns. With them, 7 more grid, 7 more block, 6 more lanes and
+24 more flex trees of 10,000 differ, mostly in the width of the wrapping column or its items.
 
-The trees also have no floats, tables, images, aspect ratios, vertical text, subgrids, scroll bars,
-fragmentation or `flow-tolerance` other than 0. The gaps that LLP 1186.000 names are not counted.
+The trees also have no floats, tables, vertical text, subgrids, scroll bars, fragmentation or
+`flow-tolerance` other than 0. The gaps that LLP 1186.000 names are not counted.
+
+Trees with images or aspect ratios differ more often. Of 10,000 of each kind, without the differences
+in the table:
+
+| Trees with | Grid | Block | Lanes | Flex |
+|---|---|---|---|---|
+| Aspect ratios | 76 | 38 | 73 | 40 |
+| Images | 50 | 5 | 27 | 22 |
+
+Not all of these are by choice. The largest open cause is the width of row lanes, which Chromium takes
+from the items at the height of their rows. It is about half of the flex and block trees. The ones by
+choice are under "Images and aspect ratios" below.
+
+One more difference is in the cold path alone; the general solver agrees with Chromium. An item of a
+wrapping column can be widened by a percentage width or maximum around a box of fixed width that
+grows. Chromium then breaks the column's line at its content height, and the cold path keeps it
+(LLP 1186.001): 2 of 100,000 trees made for this shape.
 
 ## Each difference
 
@@ -82,3 +97,35 @@ fragmentation or `flow-tolerance` other than 0. The gaps that LLP 1186.000 names
 - The space that sharing a baseline puts before an item counts in lanes as it does in a grid, where it
   does not add to an authored minimum. Chromium adds it to one in lanes if the lanes place the item, or
   the one it shares the baseline with.
+
+## Images and aspect ratios
+
+The numbers count the trees among 80,000, with a grid, lanes, flex or block at the root and either
+ratios or images. Firefox agrees with Exact on each, unless the line says otherwise. It has no grid
+lanes to compare.
+
+- 19 trees: a `box-sizing: border-box` with a ratio, padding or a border and no content is as wide as
+  its padding and border when it is sized to its content (CSS Sizing 3 §5.1). In Chromium it is as wide
+  as the ratio makes its vertical edges: `padding: 10px 0` at 2:1 gives 40px, and 0 here.
+- 15 trees: lanes and grids with a ratio can be higher than it gives, since they are no less high than
+  their content (CSS Sizing 4 §4.3). `align-content` shares the space of that final height. Chromium
+  uses the height from the ratio: 80px of text in lanes 60px wide at 3:2 starts at -40px with
+  `align-content: end`.
+- 9 trees: the percentage rows and row gaps of such a grid keep the size they have at the height that
+  the ratio gives. Chromium resolves them again against the final height: at 60px
+  and 3:2, `grid-template-rows: 50% auto` with 80px of text gives a first row of 20px here and 50px
+  there.
+- 6 trees: a grid item with a ratio, holding a box with a ratio and a percentage height, keeps the
+  width of its column. Chromium takes the inner box's width as the item's minimum and lays both out
+  again larger: in a 320px column, a 1:2 item around `height: 50%` at 3:2 is 480 by 960px there and
+  320 by 640px here.
+- A percentage height without a basis gives a flex container or a grid with a ratio no minimum height
+  from its content. This follows Chromium, as blocks do. CSS Sizing 4 §4.3 gives the minimum, and so
+  does Firefox for blocks and grids.
+- Without a width, a grid takes the percentages of repeated tracks from its minimum width, as
+  Chromium does. CSS Grid 2 §7.2.3.2 names no basis, and Firefox takes none.
+- 1 tree: `align-content` in a flex container differs by 0.22px, from another order of rounding.
+- 1 tree: a grid 44px wide with a 74px row, an image at `height: 50%` and wrapped text is 106px high
+  here and in Firefox, and 154px in Chromium.
+- 1 tree is not settled, since all three differ: `min-block-size: max-content` on a grid 6px high with
+  images at 100%.

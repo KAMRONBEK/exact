@@ -2,7 +2,7 @@
 //! The bookmark owns no fragment. The accepted observation must still own that
 //! exact answer. Independent scroll rows can follow a change of port
 //! height or padding that preserves the width available to each row.
-use super::{Missed, ObservedNode};
+use super::{Held, Missed, ObservedNode};
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
@@ -64,6 +64,9 @@ impl Marks for Pages<Box<Bookmark>> {
         self.find_mut(node).map(|mark| &mut **mark)
     }
     fn insert(&mut self, node: NodeKey, mark: Bookmark) -> Option<Bookmark> {
+        if let Some(old) = self.find_mut(&node) {
+            return Some(core::mem::replace(old, mark));
+        }
         Pages::insert(self, node, Box::new(mark)).map(|old| *old)
     }
     fn overlay(&mut self, node: &NodeKey, child: usize) {
@@ -111,6 +114,7 @@ impl Bookmarks {
             .0
             .get_or_insert_with(|| Box::<Pages<Box<Bookmark>>>::default())
             .insert(node, mark)
+            .filter(|old| !old.overlays.is_empty())
         {
             arena.retire_values(old.overlays);
         }
@@ -261,7 +265,7 @@ impl StepContext<'_> {
         let obs = prior.caches.observation(&child)?;
         if obs.parent() != Some(self.node)
             || obs.parent_run != prior.serial
-            || obs.has_patched_descendant
+            || obs.held == Held::Below
             || obs.missed != Missed::Nothing
             || obs.standing != 0
         {
@@ -300,7 +304,7 @@ impl SavedChildren<'_> {
         let replacement = self.state.patched_live.get(&self.node);
         if obs.accepted() != Some(mark.fragment)
             || obs.run_serial != mark.serial
-            || obs.has_patched_descendant
+            || obs.held == Held::Below
             || replacement.is_some_and(|(live, _)| *live != mark.fragment)
             || mark.first != usize::MAX
             || !mark.overlays.is_empty()

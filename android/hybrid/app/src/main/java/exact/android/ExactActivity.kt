@@ -26,7 +26,7 @@ internal fun presentationHandler(looper: Looper): Handler = Handler.createAsync(
  * Android Activity hosting the hybrid HWUI canvas and native platform primitives (LLP 1207 Q2).
  * All native library loading, plan decoding, layout, and network work run off the UI thread (P2).
  */
-class ExactActivity : PageActivity() {
+class ExactActivity : MotionActivity() {
     // One FIFO for every owner result. A pending traversal can still draw a ready scene.
     private val presentations = presentationHandler(Looper.getMainLooper())
 
@@ -52,6 +52,7 @@ class ExactActivity : PageActivity() {
     }
 
     private val owner = OwnerGate("ExactOwner")
+    private val restOwner = Runnable { owner.rest() }
     private val deadlineWake = DeadlineWake(owner, { sessionHandle }, { nowMs() }) { drainOwner() }
     private val fieldResults = FieldResults { activityDestroyed }
     private var ownerSettleWaiters: ArrayList<OwnerSettleWaiter>? = null
@@ -148,6 +149,7 @@ class ExactActivity : PageActivity() {
         }
         if (EXACT_LOCAL_CALLS) localCalls?.restoreRequests(savedInstanceState)
         if (EXACT_WALL_CLOCK) wallClock?.register()
+        if (EXACT_REDUCED_MOTION) bindMotion(owner, { sessionHandle }, ::nowMs) { drainOwner() }
         bootStartMs = SystemClock.uptimeMillis()
 
         // Only a UI launch can start these workers. Neither needs window geometry.
@@ -471,7 +473,10 @@ class ExactActivity : PageActivity() {
                 splashExit.handoff(separateWindow) {
                     view.remove()
                     // Android 12 restores the appearance saved at attachment, before any theme change.
-                    if (Build.VERSION.SDK_INT <= 32) window.applySystemBarAppearance(darkMode)
+                    if (Build.VERSION.SDK_INT <= 32) {
+                        window.applySystemBarAppearance(darkMode)
+                        if (STATUS_BAR_STYLE) canvasView.invalidate()
+                    }
                 }
                 if (view.parent == null) return@setOnExitAnimationListener
                 view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -704,6 +709,13 @@ class ExactActivity : PageActivity() {
         super.dump(prefix, fd, writer, args)
         writer.print(prefix)
         writer.println("ExactSession: scrollWakes=$scrollWakeCount revision=${scene.revision}")
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        owner.wake()
+        presentations.removeCallbacks(restOwner)
+        presentations.postDelayed(restOwner, AWAKE_MS)
     }
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
@@ -1221,6 +1233,8 @@ class ExactActivity : PageActivity() {
                                     drainOwner(settledFlightSeq = flightSeq)
                                 }
                             }
+                            // Recovered input can finish once the owner acknowledges this snapshot.
+                            if (LAYOUT_PANS && whole) scene.finishInterruptedPan()
                             if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.flushPendingNativeViewEvents()
                         },
                     )
@@ -1327,6 +1341,7 @@ class ExactActivity : PageActivity() {
 
     override fun onDestroy() {
         splashExit.finish()
+        presentations.removeCallbacks(restOwner)
         if (DATE_PICKERS) scene.dismissPicker()
         scene.layoutMotion.clear()
         deadlineWake.onDestroy()

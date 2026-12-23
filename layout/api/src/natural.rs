@@ -64,6 +64,40 @@ pub fn may_hold_column_basis(info: &NodeInfo<'_>) -> bool {
     info.deps.reads_basis(0, false) && info.hints.unproven_natural_height != 0
 }
 
+/// Whether an item of a column asks for the space its siblings leave, from a basis of `0%`. The
+/// only growing one takes it whether that basis is its content height or zero.
+pub fn fills_column(s: &BoxStyle, calc: &CalcTable) -> bool {
+    s.flex_grow >= 1.
+        && s.flex_basis.is_percentage()
+        && resolve_length(s.flex_basis, Some(LayoutUnit::MAX), calc) == Ok(Some(LayoutUnit::ZERO))
+}
+
+/// Whether the only item of a column that is as tall as its content (`keeps_item_full`) has the
+/// same height from its `height: 100%` as without it, and nothing else of it reads the column's.
+pub fn is_full_height(s: &BoxStyle) -> bool {
+    let given = |v: &LengthValue| *v == LengthValue::Auto || v.is_nonneg_finite_px();
+    let no_edges = s.padding[0].is_zero_px()
+        && s.padding[2].is_zero_px()
+        && [s.border.top, s.border.bottom] == [LayoutUnit::ZERO; 2];
+    s.size[1] == LengthValue::Percent(1.)
+        && matches!(s.display, Display::Block | Display::Flex)
+        && s.flex_wrap == FlexWrap::Nowrap
+        && s.aspect_ratio.is_none()
+        && [s.flex_basis, s.max_size[1]] == [LengthValue::Auto; 2]
+        && [&s.min_size[1], &s.gap[1], &s.inset[0], &s.inset[2]]
+            .into_iter()
+            .all(given)
+        && s.margin[0].is_zero_px()
+        && s.margin[2].is_zero_px()
+        && (s.box_sizing == BoxSizing::BorderBox || no_edges)
+}
+
+/// Whether nothing makes the column `s` taller than its content: one that grows in its own
+/// column can be.
+pub fn keeps_item_full(s: &BoxStyle) -> bool {
+    s.flex_grow == 0. && (s.min_size[1] == LengthValue::Auto || s.min_size[1].is_zero_px())
+}
+
 /// Whether `s`'s own block-axis properties read its parent's block percentage/calc basis,
 /// attributing `flex_basis` to the parent's main axis rather than `s.flex_direction`.
 pub fn own_reads_block_basis(s: &BoxStyle, parent_col_flex: bool, calc: &CalcTable) -> bool {
@@ -175,10 +209,7 @@ pub(crate) fn style_natural_ok(s: &BoxStyle, calc: &CalcTable, deps: &SubtreeDep
         && !s.uses_intrinsic_keyword(1)
         && (s.display != Display::Flex
             || s.flex_wrap == FlexWrap::Nowrap
-            || matches!(
-                s.flex_direction,
-                FlexDirection::Row | FlexDirection::RowReverse
-            ))
+            || !s.flex_direction.is_column())
         // Sticky displacement is projected from the accepted flow geometry.
         // Absolute descendants contained inside the subtree see the same containing
         // block when the measured height holds; escaping ones are refused via out_of_flow.
@@ -316,11 +347,7 @@ fn natural_box(
                 .all(|track| row_track_independent(track, calc));
     }
     let is_flex = s.display == Display::Flex
-        && (s.flex_wrap == FlexWrap::Nowrap
-            || matches!(
-                s.flex_direction,
-                FlexDirection::Row | FlexDirection::RowReverse
-            ));
+        && (s.flex_wrap == FlexWrap::Nowrap || !s.flex_direction.is_column());
     if depth == 0 || (s.display != Display::Block && !is_flex) {
         return false;
     }
@@ -348,11 +375,7 @@ fn natural_box(
         return false;
     }
     *budget -= children.len() as u16;
-    let col_flex = is_flex
-        && matches!(
-            s.flex_direction,
-            FlexDirection::Column | FlexDirection::ColumnReverse
-        );
+    let col_flex = is_flex && s.flex_direction.is_column();
     for &c in children {
         let cs = tree.style(c);
         if cs.display == Display::None {

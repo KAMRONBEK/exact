@@ -52,6 +52,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                     epoch: self.tree.epoch(f.node),
                     run: f.joins.unwrap_or(f.run_serial),
                     joined: f.joins.is_some(),
+                    earlier: f.joins.is_some_and(|run| run <= self.state.txn.run_before),
                     measuring: f.run_serial == 0,
                 })
             })
@@ -93,43 +94,42 @@ impl<T: LayoutTree> Asking<'_, T> {
                 let flex_measure_hit = kind == CacheKind::Measure
                     && q.solver == Solver::Flex
                     && self.has_builtin_solver(Solver::Flex);
-                if let Some(cache) = (!self.state.caches.is_empty())
+                let cached = (!self.state.caches.is_empty())
                     .then(|| self.state.caches.get(&q.node))
                     .flatten()
-                {
-                    if let Some(id) = self.state.arena.lookup_normalized_space(space) {
-                        let find = |kind| Some((cache.lookup(q.solver, kind, (id, epoch))?, kind));
-                        let hit = find(kind).or_else(|| {
-                            let (hit, _) = find(CacheKind::Layout).filter(|_| flex_measure_hit)?;
-                            Some((hit, CacheKind::MeasuredByLayout))
-                        });
-                        if let Some(((frag_id, proof), kind)) = hit {
-                            let answer = FrameAnswer::Layout(frag_id);
-                            if work.record_observations && caller.is_some() {
-                                self.record_observation(
-                                    caller.as_ref(),
-                                    q.node,
-                                    q.solver,
-                                    CacheInput::Box(kind, id, epoch),
-                                    answer,
-                                    None,
-                                );
-                            }
-                            self.state.arena.retain(frag_id);
-                            work.answer = Some(Ok(answer));
-                            work.answer_proof = Some(proof);
-                            return Ok(());
+                    .and_then(|cache| {
+                        Some((cache, self.state.arena.lookup_normalized_space(space)?))
+                    });
+                let id = if let Some((cache, id)) = cached {
+                    let find = |kind| Some((cache.lookup(q.solver, kind, (id, epoch))?, kind));
+                    let hit = find(kind).or_else(|| {
+                        let (hit, _) = find(CacheKind::Layout).filter(|_| flex_measure_hit)?;
+                        Some((hit, CacheKind::MeasuredByLayout))
+                    });
+                    if let Some(((frag_id, proof), kind)) = hit {
+                        let answer = FrameAnswer::Layout(frag_id);
+                        if work.record_observations && caller.is_some() {
+                            let input = CacheInput::Box(kind, id, epoch);
+                            self.record_observation(
+                                caller.as_ref(),
+                                q.node,
+                                q.solver,
+                                input,
+                                answer,
+                                None,
+                            );
                         }
-                        self.state.arena.retain_space(id);
-                        CacheInput::Box(kind, id, epoch)
-                    } else {
-                        let id = self.state.arena.intern_normalized_space(space);
-                        CacheInput::Box(kind, id, epoch)
+                        self.state.arena.retain(frag_id);
+                        work.answer = Some(Ok(answer));
+                        work.answer_proof = Some(proof);
+                        return Ok(());
                     }
+                    self.state.arena.retain_space(id);
+                    id
                 } else {
-                    let id = self.state.arena.intern_normalized_space(space);
-                    CacheInput::Box(kind, id, epoch)
-                }
+                    self.state.arena.intern_normalized_space(space)
+                };
+                CacheInput::Box(kind, id, epoch)
             }
             QuestionKind::Intrinsic(i) => {
                 i.epoch = epoch;
@@ -148,11 +148,12 @@ impl<T: LayoutTree> Asking<'_, T> {
                 {
                     let answer = FrameAnswer::Intrinsic(sizes);
                     if work.record_observations && caller.is_some() {
+                        let input = CacheInput::Intrinsic(*i);
                         self.record_observation(
                             caller.as_ref(),
                             q.node,
                             q.solver,
-                            CacheInput::Intrinsic(*i),
+                            input,
                             answer,
                             None,
                         );
@@ -163,6 +164,23 @@ impl<T: LayoutTree> Asking<'_, T> {
                 CacheInput::Intrinsic(*i)
             }
         };
+        let started = self.start(work, &q, input, caller, budget);
+        if started.is_err() {
+            input.release(&self.state.arena);
+        }
+        started
+    }
+
+    /// Answers a question that no cache answers within `budget`, or puts its frame on the
+    /// stack. The caller releases the input of a refused one.
+    fn start(
+        &mut self,
+        work: &mut Work,
+        q: &Question,
+        input: CacheInput,
+        caller: Option<Caller>,
+        budget: Option<&mut Budget>,
+    ) -> Result<(), LayoutRefusal> {
         let leaf_source = if self.tree.has_leaf_storage()
             && matches!(q.solver, Solver::Block | Solver::Flex | Solver::Grid)
         {
@@ -170,13 +188,11 @@ impl<T: LayoutTree> Asking<'_, T> {
         } else {
             None
         };
-        if let Some(source) = leaf_source {
-            let Some(leaf) = self.registry.leaf else {
-                if let CacheInput::Box(_, id, _) = input {
-                    self.state.arena.release_space(id);
-                }
-                return Err(LayoutRefusal::UnlinkedSolver("measured leaf"));
-            };
+        let (solver, poolable) = if let Some(source) = leaf_source {
+            let leaf = self
+                .registry
+                .leaf
+                .ok_or(LayoutRefusal::UnlinkedSolver("measured leaf"))?;
             if let Some(budget) = budget.filter(|b| b.remaining > 0) {
                 budget.charge(1);
                 let key = match input {
@@ -195,121 +211,76 @@ impl<T: LayoutTree> Asking<'_, T> {
                     shaping: &[],
                     inline_cache: None,
                 };
-                let res = (leaf.answer)(
+                let answer = (leaf.answer)(
                     &q.kind,
                     source.map(Rc::as_ref),
                     &ctx,
-                    epoch,
+                    self.tree.epoch(q.node),
                     &mut self.state.leaf_memos,
                     budget,
-                );
-                match res {
-                    Ok(answer) => {
+                )?;
+                self.finish_inline_answer(work, caller.as_ref(), q.node, q.solver, input, answer);
+                return Ok(());
+            }
+            ((leaf.frame)(&q.kind, source.cloned()), false)
+        } else {
+            let save_root_cold = budget.is_none()
+                && work.stack.is_empty()
+                && self.registry.is_default()
+                && self.tx_root_cold_ok(work, q, input)
+                && Work::pool_slot(q.solver).is_some();
+            if self.registry.is_default() {
+                if let Some(budget) = budget.filter(|b| {
+                    b.remaining > 0
+                        && (!work.record_observations
+                            || self.state.bookmarks.get(&q.node).is_none()
+                            || (q.solver == Solver::Grid
+                                && self.tree.style(q.node).display.is_grid_lanes()))
+                }) {
+                    if let Some(outcome) = self.try_ask_inline(work, q, input, budget) {
                         self.finish_inline_answer(
                             work,
                             caller.as_ref(),
                             q.node,
                             q.solver,
                             input,
-                            answer,
+                            outcome?,
                         );
                         return Ok(());
                     }
-                    Err(e) => {
-                        if let CacheInput::Box(_, id, _) = input {
-                            self.state.arena.release_space(id);
-                        }
-                        return Err(e);
-                    }
                 }
             }
-            let solver = (leaf.frame)(&q.kind, source.cloned());
-            work.stack.push(ActiveFrame {
-                poolable: false,
-                solver_id: q.solver,
-                node: q.node,
-                caller,
-                run_serial: 0,
-                joins: None,
-                input,
-                solver,
-                shaping: Vec::new(),
-                provisional: None,
-            });
-            self.state.enter(self.tree, work);
-            return Ok(());
-        }
-        let save_root_cold = budget.is_none()
-            && work.stack.is_empty()
-            && self.registry.is_default()
-            && self.tx_root_cold_ok(work, &q, input)
-            && Work::pool_slot(q.solver).is_some();
-        if self.registry.is_default() {
-            if let Some(budget) = budget.filter(|b| {
-                b.remaining > 0
-                    && (!work.record_observations
-                        || self.state.bookmarks.get(&q.node).is_none()
-                        || (q.solver == Solver::Grid
-                            && self.tree.style(q.node).display.is_grid_lanes()))
-            }) {
-                if let Some(outcome) = self.try_ask_inline(work, &q, input, budget) {
-                    match outcome {
-                        Ok(answer) => {
-                            self.finish_inline_answer(
-                                work,
-                                caller.as_ref(),
-                                q.node,
-                                q.solver,
-                                input,
-                                answer,
-                            );
-                            return Ok(());
-                        }
-                        Err(e) => {
-                            if let CacheInput::Box(_, id, _) = input {
-                                self.state.arena.release_space(id);
-                            }
-                            return Err(e);
-                        }
-                    }
-                }
+            let framed = if let Some(framed) = self.registry.configured_frame(q) {
+                (framed?, false)
+            } else {
+                let pooled = work.pop_pooled_frame(q.solver, q.node, &q.kind);
+                let build = || self.registry.factory(q.solver)(q.node, &q.kind);
+                (pooled.map_or_else(build, Ok)?, true)
+            };
+            if save_root_cold {
+                work.root_cold = Some(q.kind.clone());
             }
-        }
-        let (frame, poolable) = if let Some(answer) = self.registry.configured_frame(&q) {
-            (answer, false)
-        } else {
-            let solver = work
-                .pop_pooled_frame(q.solver, q.node, &q.kind)
-                .map_or_else(|| self.registry.factory(q.solver)(q.node, &q.kind), Ok);
-            (solver, true)
+            framed
         };
-        match frame {
-            Ok(solver) => {
-                if save_root_cold {
-                    work.root_cold = Some(q.kind);
-                }
-                work.stack.push(ActiveFrame {
-                    poolable,
-                    solver_id: q.solver,
-                    node: q.node,
-                    caller,
-                    run_serial: 0,
-                    joins: None,
-                    input,
-                    solver,
-                    shaping: Vec::new(),
-                    provisional: None,
-                });
-                self.state.enter(self.tree, work);
-                Ok(())
-            }
-            Err(e) => {
-                if let CacheInput::Box(_, id, _) = input {
-                    self.state.arena.release_space(id)
-                }
-                Err(e)
-            }
+        // Frames read the records of the layout before.
+        if work.record_observations {
+            self.state.deferred.collecting = None;
+            self.apply_waiting();
         }
+        work.stack.push(ActiveFrame {
+            poolable,
+            solver_id: q.solver,
+            node: q.node,
+            caller,
+            run_serial: 0,
+            joins: None,
+            input,
+            solver,
+            shaping: Vec::new(),
+            provisional: None,
+        });
+        self.state.enter(self.tree, work);
+        Ok(())
     }
 
     /// Keeps the answer of the frame on top of the stack and hands it to the frame below.
@@ -414,9 +385,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                 work.clear_answer(&self.state.arena);
                 while work.stack.len() > base {
                     let frame = work.stack.pop().unwrap();
-                    if let CacheInput::Box(_, space, _) = frame.input {
-                        self.state.arena.release_space(space);
-                    }
+                    frame.input.release(&self.state.arena);
                 }
                 break;
             }

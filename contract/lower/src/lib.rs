@@ -441,7 +441,7 @@ fn lower_with_sites(
         margin_values: &file.names.margin_values,
         theme: Vec::new(),
         inherited_dials: Vec::new(),
-        sites: capture.is_mapped().then(|| Sites::declared(file, ex, capture)),
+        sites: capture.is_mapped().then(|| Sites::declared(file, ex, capture, cx.android_target)),
         text_styles,
         origin: origin.map(|origin| &mut origin.state),
         types,

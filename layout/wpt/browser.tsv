@@ -77,6 +77,7 @@ css/css-align/blocks/justify-self-htb-ltr-vrl.html	pass	16	1
 css/css-align/blocks/justify-self-htb-rtl-htb.html	pass	16	1
 css/css-align/blocks/justify-self-htb-rtl-vlr.html	pass	16	1
 css/css-align/blocks/justify-self-htb-rtl-vrl.html	pass	16	1
+css/css-align/blocks/justify-self-text-align-2.html	pass	3	1
 css/css-align/blocks/justify-self-vlr-ltr-htb.html	pass	16	1
 css/css-align/blocks/justify-self-vlr-ltr-vlr.html	pass	16	1
 css/css-align/blocks/justify-self-vlr-ltr-vrl.html	pass	16	1
@@ -198,6 +199,7 @@ css/css-flexbox/flex-minimum-size-001.html	pass	6	1
 css/css-flexbox/flex-minimum-size-002.html	pass	1	1
 css/css-flexbox/flex-minimum-size-single-axis-scroll-container.html	pass	4	1
 css/css-flexbox/flex-minimum-width-flex-items-014.html	pass	6	1
+css/css-flexbox/flex-outer-flexbox-column-recalculate-height-on-resize-001.html	pass	1	1
 css/css-flexbox/flex-shorthand-flex-basis-middle.html	pass	2	1
 css/css-flexbox/flexbox-ignores-first-letter.html	pass	12	1
 css/css-flexbox/flexbox-justify-content-wmvert-002.html	pass	4	1
@@ -259,6 +261,7 @@ css/css-flexbox/percentage-size.html	pass	8	1
 css/css-flexbox/position-relative-percentage-top-001.html	pass	1	1
 css/css-flexbox/quirks-auto-block-size-with-percentage-item.html	pass	1	1
 css/css-flexbox/relayout-align-items.html	pass	2	1
+css/css-flexbox/relayout-image-load.html	pass	1	1
 css/css-flexbox/relayout-input.html	pass	2	1
 css/css-flexbox/stretch-after-sibling-size-change.html	pass	1	1
 css/css-flexbox/stretched-child-shrink-on-relayout.html	pass	6	1
@@ -572,11 +575,13 @@ css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-029.html	pass	8	1
 css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-030.html	pass	24	1
 css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-031.html	pass	12	1
 css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-032.html	pass	9	1
+css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-033.html	pass	42	1
 css/css-sizing/intrinsic-percent-replaced-028.html	pass	8	1
 css/css-sizing/intrinsic-size-fallback-video.html	pass	4	1
 css/css-sizing/keyword-min-max-width-with-fixed-width-contribution.html	pass	3	1
 css/css-sizing/keyword-sizes-for-intrinsic-contributions-002.html	pass	8	1
 css/css-sizing/min-max-width-contribution-box-sizing.html	pass	4	1
+css/css-sizing/percentage-height-replaced-content-in-auto-cb.html	pass	1	1
 css/css-sizing/percentage-min-width.html	pass	1	1
 css/css-sizing/replaced-keyword-max-width-contribution.html	pass	3	1
 css/css-sizing/replaced-min-width-greater-than-max-width.html	pass	1	1

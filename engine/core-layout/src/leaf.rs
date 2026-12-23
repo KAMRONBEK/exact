@@ -375,8 +375,7 @@ impl CoreLeaf {
     }
 }
 
-/// A line within one layout unit of its offer fits (LLP 1186). Ask the host
-/// at that allowance while keeping the offered width for the box.
+/// Ask the host for the lines that fit while keeping the offered width for the box.
 pub(super) fn text_at_width(
     text: &DriverText,
     measurer: &TextSource,
@@ -384,7 +383,7 @@ pub(super) fn text_at_width(
     width: i32,
     reservation: impl FnOnce() -> Result<Option<(i32, i32)>, LeafFailure>,
 ) -> Result<Measurement, LeafFailure> {
-    let offer = width.saturating_add(1);
+    let offer = exact_scene::text::line_offer(width);
     let mut m = if font.runs.is_none() {
         text.measure(measurer, font, offer)
             .unwrap_or_else(|| measurer.receipt(text, font, offer).map(|r| r.0))
@@ -758,6 +757,8 @@ impl super::CoreLayoutDriver {
             && meta.style.shrink() == 0.0
             && meta.style.flex_basis == exact_core::style_ir::StyleValue::Auto
             && meta.style.align_self == 0
+            // Text that shows past its box extends the scroller around it.
+            && !meta.style.overflow.contains(&0)
             // A baseline-aligned parent can read a different baseline at the same size.
             && !meta.parent.and_then(|p| self.nodes.find(&super::slot_key(p)))
                 .is_some_and(|pm| pm.style.align == exact_core::style_ir::Align::Baseline)

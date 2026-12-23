@@ -7,12 +7,16 @@ mod document;
 #[path = "../tests/edits/mod.rs"]
 mod edits;
 pub use admit::{AppPlan, FormPlan};
-use display::{Host, Painted, Rect};
+use display::{paint, Frame, Host, Painted, Rect};
 #[cfg(feature = "note-search")]
 pub use document::SelectedNote;
 #[cfg(feature = "documents")]
 pub use document::LIMIT as DOCUMENT_BYTES;
-use exact_scene::{flag, Font, Kind, Text};
+use exact_scene::{
+    flag,
+    text::{AxisOffer, Measurement, StyledPlatform, WhiteSpace},
+    Font, Kind, Metrics,
+};
 use exact_windows_editor::{Edit, Field};
 use std::sync::Arc;
 
@@ -34,32 +38,53 @@ pub struct Button {
 
 pub struct Label {
     pub area: Rect,
+    /// Break lines at the width layout measured. `area` has snapped edges.
+    pub width: u32,
     pub text: String,
     pub size: f32,
     pub weight: u16,
     pub wrap: bool,
+    pub break_words: bool,
     pub color: u32,
 }
 
 #[cfg(windows)]
 impl Label {
     pub fn style(&self) -> exact_windows::LabelStyle {
-        use exact_scene::text::WhiteSpace;
+        use exact_scene::text::WhiteSpace::{Pre, PreWrap};
         exact_windows::LabelStyle {
             size: self.size,
             weight: self.weight,
             italic: false,
             rtl: false,
-            space: if self.wrap {
-                WhiteSpace::PreWrap
-            } else {
-                WhiteSpace::Pre
-            },
+            break_words: self.break_words,
+            space: if self.wrap { PreWrap } else { Pre },
         }
     }
 }
 
+/// A button that the window lists in its menu bar instead of on the page.
+#[cfg(feature = "apps")]
+pub struct MenuItem {
+    pub id: ButtonId,
+    pub placement: String,
+    pub title: String,
+    /// The letter that runs the command together with Control.
+    pub key: Option<u8>,
+}
+
+#[cfg(feature = "apps")]
+pub type Menu = Arc<[MenuItem]>;
+
+#[cfg(feature = "apps")]
+struct Listed {
+    menu: Menu,
+    nodes: std::collections::BTreeSet<u32>,
+}
+
 pub struct Page {
+    #[cfg(feature = "apps")]
+    pub menu: Option<Menu>,
     pub painted: Painted,
     pub content_height: i32,
     pub fields: Vec<Face>,
@@ -84,6 +109,54 @@ struct Mount {
     initial: Arc<str>,
 }
 
+/// Only a `pre-wrap` label is painted as a paragraph. The others keep one line, so reserve one.
+struct Lines<T>(T);
+
+impl<T: StyledPlatform> StyledPlatform for Lines<T> {
+    fn measure_field(&self, request: &Measurement<'_>) -> Metrics {
+        self.0.measure_field(request)
+    }
+
+    fn measure(&self, request: &Measurement<'_>) -> Metrics {
+        let mut paragraph = request.paragraph;
+        if paragraph.white_space != WhiteSpace::PreWrap {
+            paragraph.overflow_wrap = Default::default();
+            // A row can still shrink the label to its longest word.
+            if !matches!(request.width, AxisOffer::MinContent) {
+                paragraph.white_space = WhiteSpace::Nowrap;
+            }
+        }
+        self.0.measure(&Measurement {
+            paragraph,
+            ..*request
+        })
+    }
+}
+
+/// Take the controls from the paint walk, and each label in the content box it is painted in.
+struct Faces<C, L>(C, L);
+
+impl<C, L> paint::Native for Faces<C, L>
+where
+    C: FnMut(u32, Kind, Rect) -> bool,
+    L: FnMut(paint::Label<'_>),
+{
+    fn delegate(&mut self, node: u32, kind: Kind, area: Rect) -> bool {
+        (self.0)(node, kind, area)
+    }
+
+    fn label(
+        &mut self,
+        _: &paint::View<'_>,
+        _: &mut Frame,
+        label: paint::Label<'_>,
+        _: &mut Option<&mut Vec<paint::Quad>>,
+    ) -> bool {
+        (self.1)(label);
+        true
+    }
+}
+
 type FormHost = Host<(), (), false, false, { cfg!(feature = "apps") }>;
 
 pub struct Form {
@@ -94,6 +167,8 @@ pub struct Form {
     measure: exact_windows::LabelMeasurer,
     fields: Vec<Mount>,
     buttons: Vec<(ButtonId, usize, u64)>,
+    #[cfg(feature = "apps")]
+    listed: Option<Box<Listed>>,
     conditional: bool,
     mounted: Option<u64>,
     shown: Option<u64>,
@@ -108,21 +183,37 @@ impl FormPlan {
         #[cfg(windows)]
         let measure = exact_windows::LabelMeasurer::new().map_err(|e| e.to_string())?;
         #[cfg(windows)]
-        let host = FormHost::boot_measured(
-            self.plan,
-            url,
-            (),
-            (),
-            size,
-            admit::LINKS,
-            Box::new(measure.clone()),
-        )?;
+        let labels = measure.clone();
         #[cfg(not(windows))]
-        let host = FormHost::boot_product(self.plan, url, (), (), size, admit::LINKS)?;
+        let labels = display::font::platform(&self.plan).map(|_| display::font::Measurer)?;
+        let labels = Box::new(Lines(labels));
+        let host = FormHost::boot_measured(self.plan, url, (), (), size, admit::LINKS, labels)?;
         // The engine has evaluated every root slot, even for fields in hidden branches.
         for name in self.computed_inputs {
             admit::check_input(host.root_string(&name).ok_or("expected a string state")?)?;
         }
+        // Admission allows only literal placements, captions and shortcuts,
+        // so the commands of the first frame stay right.
+        #[cfg(feature = "apps")]
+        let listed = self.menu.then(|| {
+            let session = host.snapshot().header.session;
+            let placed = host.commands(admit::shortcut).into_iter();
+            let menu: Menu = placed
+                .filter(|command| !command.placement.is_empty())
+                .map(|command| MenuItem {
+                    id: ButtonId {
+                        session,
+                        generation: command.generation,
+                        node: command.node,
+                    },
+                    placement: command.placement,
+                    title: command.title,
+                    key: command.keys.first().copied(),
+                })
+                .collect();
+            let nodes = menu.iter().map(|item| item.id.node).collect();
+            Box::new(Listed { menu, nodes })
+        });
         let mut form = Form {
             host,
             #[cfg(feature = "documents")]
@@ -131,6 +222,8 @@ impl FormPlan {
             measure,
             fields: Vec::new(),
             buttons: Vec::new(),
+            #[cfg(feature = "apps")]
+            listed,
             conditional,
             mounted: None,
             shown: None,
@@ -138,7 +231,9 @@ impl FormPlan {
             text_scale: 1.,
         };
         form.refresh()?;
-        if !conditional && (form.fields.len() != self.fields || form.buttons.len() != self.buttons)
+        let listed = form.listed().count();
+        if !conditional
+            && (form.fields.len() != self.fields || form.buttons.len() + listed != self.buttons)
         {
             return Err("make every field and button visible at startup".into());
         }
@@ -147,6 +242,28 @@ impl FormPlan {
 }
 
 impl Form {
+    /// The buttons that the window lists in its menu bar.
+    fn listed(&self) -> impl Iterator<Item = ButtonId> + '_ {
+        #[cfg(feature = "apps")]
+        return self
+            .listed
+            .iter()
+            .flat_map(|listed| listed.menu.iter().map(|item| item.id));
+        #[cfg(not(feature = "apps"))]
+        std::iter::empty()
+    }
+
+    /// Whether this button is in the menu bar and not on the page.
+    fn in_menu(&self, _node: u32) -> bool {
+        #[cfg(feature = "apps")]
+        return self
+            .listed
+            .as_ref()
+            .is_some_and(|listed| listed.nodes.contains(&_node));
+        #[cfg(not(feature = "apps"))]
+        false
+    }
+
     fn refresh(&mut self) -> Result<(), String> {
         let host = &self.host;
         let snap = host.snapshot();
@@ -161,7 +278,7 @@ impl Form {
         let mut buttons = Vec::new();
         for node in snap.reading_order() {
             let row = snap.item(node).unwrap().node;
-            if Kind::of(row.kind) == Some(Kind::Button) {
+            if Kind::of(row.kind) == Some(Kind::Button) && !self.in_menu(node) {
                 let id = ButtonId {
                     session: header.session,
                     generation: row.generation,
@@ -281,10 +398,11 @@ impl Form {
 
     pub fn accepts_button(&self, id: ButtonId, displayed: u64) -> bool {
         self.shown.is_some_and(|shown| displayed <= shown)
-            && self
+            && (self
                 .buttons
                 .iter()
                 .any(|&(button, _, since)| button == id && since <= displayed)
+                || self.listed().any(|listed| listed == id))
             && (!self.conditional || self.host.live_generation(id.node) == Some(id.generation))
     }
 
@@ -382,8 +500,9 @@ impl Form {
         let mut labels = Vec::new();
         let mut buttons = Vec::new();
         let mut mounts = self.fields.iter();
-        let painted = self.host.stage_with(|node, kind, area| {
+        let controls = |node, kind, area| {
             match kind {
+                Kind::Button if self.in_menu(node) => (),
                 Kind::Button => buttons.push(Button {
                     id: ButtonId {
                         session: snap.header.session,
@@ -407,41 +526,54 @@ impl Form {
                     face.colors = self.host.dark_field_colors(node);
                     fields.push(face);
                 }
-                Kind::Text => {
-                    if let Some((_, text)) = snap.row::<Text>(node) {
-                        let size = snap.row::<Font>(node).map_or(16., |(f, _)| f.size);
-                        let palette = self.host.palette_at(node);
-                        let color = palette
-                            .text_ink(snap, node)
-                            .unwrap_or_else(|| palette.pick([0x000000ff, 0xffffffff]));
-                        let meta = self.host.companion().node(node);
-                        // Only pre-wrap opts into paragraphs. Live summaries keep one line.
-                        let wrap = display::paint::white_space(meta)
-                            == exact_scene::text::WhiteSpace::PreWrap;
-                        let weight = if wrap {
-                            meta.and_then(|m| m.paragraph)
-                                .map(|p| p.weight)
-                                .filter(|w| *w != 0)
-                                .unwrap_or(400)
-                        } else if size >= 18. {
-                            600
-                        } else {
-                            400
-                        };
-                        labels.push(Label {
-                            weight,
-                            wrap,
-                            area,
-                            text: text.clone(),
-                            size,
-                            color,
-                        });
-                    }
-                }
                 _ => return false,
             }
             true
-        });
+        };
+        let texts = |label: paint::Label<'_>| {
+            let node = label.id;
+            let size = snap.row::<Font>(node).map_or(16., |(f, _)| f.size);
+            let palette = self.host.palette_at(node);
+            let color = palette
+                .text_ink(snap, node)
+                .unwrap_or_else(|| palette.pick([0x000000ff, 0xffffffff]));
+            // Only pre-wrap opts into paragraphs. Live summaries keep one line.
+            let wrap = label.white_space == WhiteSpace::PreWrap;
+            let weight = if wrap {
+                let meta = self.host.companion().node(node);
+                meta.and_then(|m| m.paragraph)
+                    .map(|p| p.weight)
+                    .filter(|w| *w != 0)
+                    .unwrap_or(400)
+            } else if size >= 18. {
+                600
+            } else {
+                400
+            };
+            labels.push(Label {
+                weight,
+                wrap,
+                break_words: wrap && label.break_words,
+                area: label.rect,
+                width: label.width,
+                text: label.text.to_owned(),
+                size,
+                color,
+            });
+        };
+        let mut faces = Faces(controls, texts);
+        let painted = self
+            .host
+            .stage_native(Vec::new(), &mut faces, |_| Default::default());
+        #[cfg(feature = "apps")]
+        let painted = {
+            let mut painted = painted;
+            if let Some(listed) = &self.listed {
+                let controls = &mut painted.controls;
+                controls.retain(|control| !listed.nodes.contains(&control.node));
+            }
+            painted
+        };
         if fields.len() != self.fields.len()
             || fields.iter().zip(&self.fields).any(|(f, m)| {
                 f.field != m.field
@@ -508,6 +640,8 @@ impl Form {
             }
         }
         Ok(Page {
+            #[cfg(feature = "apps")]
+            menu: self.listed.as_ref().map(|listed| listed.menu.clone()),
             content_height,
             painted,
             fields,

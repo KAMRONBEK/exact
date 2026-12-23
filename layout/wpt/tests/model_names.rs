@@ -23,6 +23,8 @@ pub fn display_name(name: &str, display: Display) -> &'static str {
     match display {
         Display::None => "none",
         Display::Block if name == "caption" => "table-caption",
+        // List admission requires an unstyled li, whose outside marker stays in replay.
+        Display::Block if name == "li" => "list-item",
         Display::Block => "block",
         Display::FlowRoot => "flow-root",
         Display::Inline => "inline",
@@ -72,6 +74,7 @@ pub fn element_defaults(
     rules: &mut std::collections::BTreeMap<String, String>,
 ) -> Result<(), String> {
     let defaults: &[_] = match name {
+        "ul" => &[("margin-block", "1em"), ("padding-inline-start", "40px")],
         "hr" => &[
             ("margin-block", "0.5em"),
             ("margin-inline", "auto"),
@@ -80,6 +83,7 @@ pub fn element_defaults(
         ],
         "button" => &[("padding", "1px 6px"), ("border", "2px outset")],
         "input" => &[("padding", "1px 2px"), ("border", "2px inset")],
+        "iframe" => &[("border", "2px inset")],
         "select" => &[("border", "1px solid")],
         "textarea" => &[("padding", "2px"), ("border", "1px solid")],
         "legend" => &[("padding-inline", "2px")],
@@ -205,17 +209,6 @@ pub fn clear_name(value: ClearSide) -> &'static str {
         ClearSide::InlineStart => "inline-start",
         ClearSide::InlineEnd => "inline-end",
         _ => "none",
-    }
-}
-
-pub fn align_name(value: TextAlign) -> &'static str {
-    match value {
-        TextAlign::End => "end",
-        TextAlign::Left => "left",
-        TextAlign::Right => "right",
-        TextAlign::Center => "center",
-        TextAlign::Justify => "justify",
-        _ => "start",
     }
 }
 

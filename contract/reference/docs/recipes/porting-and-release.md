@@ -12,10 +12,11 @@ Simulator, or drive a deterministic iOS session with `exact open ios /`,
 `exact press ios <test-id>`, `exact type ios <test-id> --text <value>`, and
 `exact show ios` ([driving iOS](ios-driving.md)).
 
+On Windows, `EXACT_REMOTE_IOS_HOST` affects planning only. Run iOS builds on a Mac with Xcode.
+
 **What ships.** `exact build ios --release --plan --json` inspects release build
 requirements and native blockers without downloading hosts; release iOS builds
-use per-app dead-stripped catalogue linking on macOS with Xcode (or a configured
-`EXACT_REMOTE_IOS_HOST`), and emit `PrivacyInfo.xcprivacy` and a sidecar symbol
+use per-app dead-stripped catalogue linking on macOS with Xcode and emit `PrivacyInfo.xcprivacy` and a sidecar symbol
 archive (`exact symbolicate <fault.json> --symbols <archive.json>`). For
 development-flavor simulator or device bundles, `exact build ios --sdk simulator`
 or `exact build ios --sdk device --unsigned` stamps a prebuilt host.

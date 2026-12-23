@@ -61,6 +61,7 @@ paths = [
     "scene/tables/scene.json",
     "apple/include",
     "apple/selection/MarkdownEdit.swift",
+    "apple/image-pipeline/ExactAppFiles.swift",
     "apple/image-pipeline/ImageEdges.swift",
     "apple/image-pipeline/ImagePixels.swift",
     "apple/image-pipeline/SymbolPaint.swift",

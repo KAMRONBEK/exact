@@ -233,14 +233,19 @@ fn a_refused_image_load_keeps_the_image_diagnostic() {
     let session = host.session();
     let shown = session.base.engine().unwrap().engine.shown_identity();
     session.shown = Some(shown);
-    let event = Event::Native {
-        target,
-        kind: exact_core_scene::NativeEvent::Load,
-        request: 0,
-        value: String::new(),
-    };
     let mut queued = false;
-    assert!(session.post_native(shown, target, event, &mut queued));
+    assert!(unsafe {
+        exact_images_native(
+            (session as *mut ImageSession).cast(),
+            &target,
+            &shown,
+            exact_core_scene::NativeEvent::Load as u32,
+            0,
+            ptr::null(),
+            0,
+            &mut queued,
+        )
+    });
     assert!(queued);
     assert_eq!(
         session.run::<0>(&mut false).unwrap_err(),

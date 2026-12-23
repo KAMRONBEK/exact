@@ -3,6 +3,7 @@ package exact.android
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.Instrumentation
+import android.app.UiModeManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -17,8 +18,12 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.PixelCopy
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.WindowInsetsController
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import android.widget.EditText
@@ -31,6 +36,20 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+
+private fun SceneState.paint(id: Int, radius: Float = 0f, glass: Boolean = false) {
+    val delta = ByteBuffer.allocate(128 + roots.size * 4).order(ByteOrder.LITTLE_ENDIAN)
+    delta.putLong(revision + 1).putInt(generation).put(0)
+    delta.putInt(roots.size)
+    for (root in roots) delta.putInt(root)
+    delta.putInt(0).putInt(0).putInt(1)
+    delta.putInt(id).put(MASK_PAINT.toByte()).putInt(if (glass) 0x80ff0000.toInt() else 0)
+    repeat(8) { delta.putInt(0) }
+    repeat(4) { delta.putFloat(radius) }
+    repeat(4) { delta.putInt(0) }
+    if (glass) delta.putInt(0x52554c42).putInt(1).putInt(id).putFloat(20f).putInt(Color.RED)
+    applyDelta(delta.array().copyOf(delta.position()))
+}
 
 // Run in a separate process so the test reads the tree through Android's accessibility service.
 class ProbeActivity : Activity() {
@@ -113,12 +132,18 @@ class ProbeActivity : Activity() {
 }
 
 class CanvasProbe : Instrumentation() {
-    override fun onCreate(arguments: Bundle?) = start()
+    private var toggleGlass = false
+
+    override fun onCreate(arguments: Bundle?) {
+        toggleGlass = arguments?.getString("toggleGlass") == "true"
+        start()
+    }
 
     override fun onStart() {
         val run = runCatching {
             onMain {
                 checkBoxClips(targetContext)
+                checkSheetBars(targetContext)
                 checkDefaultSheetDrag(targetContext)
                 val inkErrors = mutableListOf<String>()
                 for (dpi in listOf(160, 240, 320, 420, 560)) {
@@ -129,10 +154,11 @@ class CanvasProbe : Instrumentation() {
                 checkFieldScrolling(targetContext)
                 checkFieldScrolling(targetContext, sheet = true)
             }
-            checkRippleFrames()
+            if (Build.VERSION.SDK_INT >= 30) checkStatusBars()
             uiAutomation.serviceInfo = uiAutomation.serviceInfo.apply {
                 flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE
             }
+            checkHardwareFrames()
             targetContext.startActivity(
                 Intent(targetContext, ProbeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
@@ -180,8 +206,67 @@ class CanvasProbe : Instrumentation() {
         checkNotNull(result).getOrThrow()
     }
 
+    private fun checkStatusBars() {
+        val activity = startActivitySync(
+            Intent(targetContext, Activity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        val scene = SceneState()
+        val root = SceneNode(1).apply {
+            width = 100f
+            height = 100f
+        }
+        scene.nodes[1] = root
+        scene.roots = intArrayOf(1)
+        scene.entries.add(SceneEntry(1, 1, 0, 0f, 0f, 0, 0, 0, 0, true, false, false, isBackTop = true))
+        val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+        lateinit var view: ExactCanvasView
+        fun frame(label: String, change: () -> Unit) {
+            val drawn = CountDownLatch(1)
+            onMain {
+                change()
+                view.viewTreeObserver.registerFrameCommitCallback { drawn.countDown() }
+            }
+            check(drawn.await(5, TimeUnit.SECONDS)) { "Missing status frame after $label" }
+        }
+        fun darkIcons() = activity.window.insetsController!!.systemBarsAppearance and mask != 0
+        try {
+            frame("launch") {
+                val window = android.app.Dialog(activity).window!!
+                window.applyEdgeToEdge(Color.WHITE)
+                val controller = window.insetsController!!
+                controller.setSystemBarsAppearance(0, mask)
+                window.applySystemBarAppearance(false)
+                check(controller.systemBarsAppearance and mask != 0) { "Missing light theme before attachment" }
+                view = probeCanvas(activity, scene)
+                // A video suppresses the preview, but Back still owns the icons.
+                view.videoAncestorCheck = { true }
+                activity.setContentView(view)
+            }
+            for (end in listOf("cancel", "unregister", "pause")) {
+                var wasDark = false
+                frame("Back start") {
+                    wasDark = darkIcons()
+                    view.onPredictiveBackStarted(0, 100f, false)
+                    scene.readStatus(root, ByteBuffer.wrap(byteArrayOf(if (wasDark) 0x41 else 0x40)))
+                    view.invalidate()
+                }
+                frame(end) {
+                    check(darkIcons() == wasDark) { "Changed icons while holding Back before $end" }
+                    when (end) {
+                        "cancel" -> view.onPredictiveBackCancelled()
+                        "unregister" -> view.onPredictiveBackCallbackUnregistered()
+                        else -> view.cancelPredictiveBackImmediate(clearGestureFence = true)
+                    }
+                }
+                onMain { check(darkIcons() != wasDark) { "Stale icons after $end" } }
+            }
+        } finally {
+            onMain { activity.finish() }
+        }
+    }
+
     // A press in a stationary list should animate without recording the list each frame.
-    private fun checkRippleFrames() {
+    private fun checkHardwareFrames() {
         val activity = startActivitySync(
             Intent(targetContext, Activity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
@@ -246,8 +331,169 @@ class CanvasProbe : Instrumentation() {
                     "Press count $presses, scene recordings during the ripple $recordings"
                 }
             }
+            checkGlassPixels(activity)
         } finally {
             onMain { activity.finish() }
+        }
+    }
+
+    private fun checkGlassPixels(activity: Activity) {
+        val ready = CountDownLatch(1)
+        val density = activity.resources.displayMetrics.density
+        fun px(dp: Int) = (dp * density).roundToInt()
+        val image = Bitmap.createBitmap(px(100), px(100), Bitmap.Config.ARGB_8888)
+        var blur = false
+        val scene = SceneState()
+        lateinit var view: ExactCanvasView
+        lateinit var fields: ExactFieldHost
+        lateinit var content: FrameLayout
+        val coverage = mutableListOf<Pair<Boolean, Boolean>>()
+        onMain {
+            content = object : FrameLayout(activity) {
+                override fun requestSendAccessibilityEvent(child: View, event: AccessibilityEvent): Boolean {
+                    if (child === view && event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+                        fun solid(id: Int) = scene.hasOpaqueBackground(scene.nodes.getValue(id), 255)
+                        coverage.add(solid(2) to solid(9))
+                    }
+                    return super.requestSendAccessibilityEvent(child, event)
+                }
+            }
+            scene.roots = intArrayOf(1, 4, 5, 2, 6, 7, 9)
+            fun box(id: Int, x: Float, y: Float, width: Float, height: Float) = SceneNode(id).also {
+                it.x = x
+                it.y = y
+                it.width = width
+                it.height = height
+                scene.nodes[id] = it
+            }
+            box(1, 0f, 0f, 80f, 160f).bgColor = Color.BLACK
+            box(2, 20f, 40f, 120f, 100f).children = intArrayOf(3)
+            box(3, 56f, 12f, 8f, 8f).apply {
+                parentId = 2
+                bgColor = Color.GREEN
+            }
+            box(4, 40f, 80f, 32f, 20f).flags = FLAG_PRESSABLE
+            box(5, 92f, 102f, 40f, 32f).apply {
+                kind = KIND_FIELD
+                fieldHints = FieldHints(0, 0)
+            }
+            scene.editableIds.add(5)
+            box(6, 0f, 0f, 100f, 16f).opacity = 0.8f
+            box(7, 0f, 16f, 100f, 16f).apply {
+                opacity = 0.8f
+                children = intArrayOf(8)
+            }
+            box(8, 0f, 0f, 100f, 16f).parentId = 7
+            box(9, 160f, 0f, 32f, 32f)
+            scene.paint(2, 24f, glass = true)
+            for (id in intArrayOf(6, 8, 9)) scene.paint(id, glass = true)
+            view = ExactCanvasView(
+                activity, scene, TextMeasurer(density),
+                ImageStore(activity, activity.assets, HttpTransport({ error("no requests") }, false), { it }, {}),
+                ExactVectorRenderer(activity.assets), ExactThemeState(),
+                onPress = { _, _, _ -> }, onScrollReport = { _, _ -> },
+                onGestureCommit = { _, _, _, _, _ -> }, onLocalScroll = { fields.sync(false) },
+            )
+            view.setBackgroundColor(Color.WHITE)
+            content.addView(view)
+            fields = ExactFieldHost(
+                activity, activity.packageName, content, scene, view,
+                onDispatchText = { _, _, _, _, _, _ -> error("unexpected edit") },
+                onDispatchSubmit = { _, _, _, _, _, _ -> error("unexpected submit") },
+                onDispatchFocus = { _, _, _, _ -> },
+            )
+            fields.sync(false)
+            activity.setContentView(content)
+            if (Build.VERSION.SDK_INT >= 37 && Build.VERSION.SDK_INT_FULL >= 3_700_002) {
+                blur = activity.windowManager.isCrossWindowBlurEnabled &&
+                    checkNotNull(activity.getSystemService(UiModeManager::class.java)).contrast <= 0f &&
+                    !checkNotNull(activity.getSystemService(AccessibilityManager::class.java)).isHighContrastTextEnabled
+            }
+            view.viewTreeObserver.registerFrameCommitCallback {
+                val origin = IntArray(2)
+                view.getLocationInWindow(origin)
+                val crop = Rect(0, 0, image.width, image.height).apply { offset(origin[0], origin[1]) }
+                PixelCopy.request(activity.window, crop, image, { status ->
+                    check(status == PixelCopy.SUCCESS) { "Glass capture failed with $status" }
+                    ready.countDown()
+                }, view.handler)
+            }
+        }
+        check(ready.await(5, TimeUnit.SECONDS)) { "Missing glass frame" }
+        fun at(x: Int, y: Int) = image.getPixel(px(x), px(y))
+        check(at(22, 42) == Color.BLACK && at(80, 56) == Color.GREEN) {
+            "Glass corner ${at(22, 42).toUInt().toString(16)}, child ${at(80, 56).toUInt().toString(16)}"
+        }
+        val left = Color.green(at(76, 96))
+        val right = Color.green(at(84, 96))
+        check(if (blur) left in 10..110 && right in 10..110 else left == 0 && right == 0) {
+            "Glass over a black and white edge with blur=$blur gave green channels $left and $right"
+        }
+        val faded = Color.green(at(92, 8))
+        val grouped = Color.green(at(92, 24))
+        check(faded in 50..52 && grouped in 50..52) {
+            "Expected 20% white behind faded glass, got green=$faded on the panel and $grouped in the group"
+        }
+        fun checkExposure(visible: Boolean) = onMain {
+            check((5 in fields.bindings) == visible) { "Expected the field under glass to be mounted=$visible" }
+            check((4 in view.exposedAccessibilityIds()) == visible) {
+                "Expected the button under the glass to be exposed=$visible"
+            }
+        }
+        checkExposure(blur)
+        if (blur) onMain {
+            val edit = fields.bindings.getValue(5).view
+            check(edit.requestFocus())
+            scene.paint(2, 24f, glass = true)
+            fields.sync(false)
+            view.onSceneUpdated()
+            check(fields.bindings[5]?.view === edit && edit.isFocused) { "Glass paint lost the focused editor" }
+            check(4 in view.exposedAccessibilityIds())
+            check(scene.nodes.getValue(2).sheetCardColor(Color.WHITE) == Color.TRANSPARENT) {
+                "Tinted sheet has an opaque card before drawing"
+            }
+        }
+        if (!toggleGlass) return
+        check(blur) { "Start the settings probe with blur enabled and default contrast" }
+        val panel = scene.nodes.getValue(2)
+        onMain {
+            panel.renderDirty = false
+            activity.setContentView(View(activity))
+            check(panel.renderDirty) { "Detaching the canvas must retire its blur" }
+            activity.setContentView(content)
+        }
+        fun shell(command: String) = android.os.ParcelFileDescriptor.AutoCloseInputStream(
+            uiAutomation.executeShellCommand(command),
+        ).bufferedReader().use { it.readText().trim() }
+        fun awaitPaint(key: String, enabled: Boolean) {
+            val limit = SystemClock.uptimeMillis() + 5000
+            while (true) {
+                var painted = false
+                onMain {
+                    painted = coverage.lastOrNull() == (!enabled to !enabled) && (5 in fields.bindings) == enabled
+                }
+                if (painted) break
+                check(SystemClock.uptimeMillis() < limit) { "No repaint for $key with blur enabled=$enabled" }
+                SystemClock.sleep(50)
+            }
+            checkExposure(enabled)
+        }
+        val settings = listOf(
+            "global disable_window_blurs" to "1",
+            "secure high_text_contrast_enabled" to "1",
+        )
+        for ((key, value) in settings) {
+            check(shell("settings get $key") == "null") { "Use a fresh emulator with $key unset" }
+            try {
+                shell("settings put $key $value")
+                awaitPaint(key, false)
+            } finally {
+                shell("settings delete $key")
+            }
+            awaitPaint(key, true)
+        }
+        onMain {
+            check(coverage.all { (a, b) -> a == b }) { "Accessibility saw inconsistent coverage $coverage" }
         }
     }
 
@@ -274,6 +520,14 @@ class CanvasProbe : Instrumentation() {
         return null
     }
 }
+
+private fun probeCanvas(context: Context, scene: SceneState) = ExactCanvasView(
+    context, scene, TextMeasurer(context.resources.displayMetrics.density),
+    ImageStore(context, context.assets, HttpTransport({ error("no requests") }, false), { it }, {}),
+    ExactVectorRenderer(context.assets), ExactThemeState(),
+    onPress = { _, _, _ -> }, onScrollReport = { _, _ -> },
+    onGestureCommit = { _, _, _, _, _ -> }, onLocalScroll = {},
+)
 
 private fun checkBoxClips(context: Context) {
     val density = context.resources.displayMetrics.density
@@ -350,13 +604,7 @@ private fun checkBoxClips(context: Context) {
         clipW = width - borderRight
     }
     for (id in listOf(2, 4, 6, 11, 13, 15)) scene.nodes.getValue(id).flags = FLAG_PRESSABLE
-    fun canvas(scene: SceneState) = ExactCanvasView(
-        context, scene, TextMeasurer(density),
-        ImageStore(context, context.assets, HttpTransport({ error("no requests") }, false), { it }, {}),
-        ExactVectorRenderer(context.assets), ExactThemeState(),
-        onPress = { _, _, _ -> }, onScrollReport = { _, _ -> },
-        onGestureCommit = { _, _, _, _, _ -> }, onLocalScroll = {},
-    )
+    fun canvas(scene: SceneState) = probeCanvas(context, scene)
     val view = canvas(scene)
     val pixels = Bitmap.createBitmap(px(384), px(64), Bitmap.Config.ARGB_8888)
     view.layout(0, 0, pixels.width, pixels.height)
@@ -418,6 +666,83 @@ private fun checkBoxClips(context: Context) {
     expect(128 + 22, 16, Color.BLUE)
     expect(128 + 32, 56, Color.TRANSPARENT)
 
+    val probe = StatusProjection()
+    val paint = CanvasPrimitives(density, TextMeasurer(density), ExactVectorRenderer(context.assets), ExactThemeState())
+    val root = scene.nodes.getValue(1)
+    val badge = scene.nodes.getValue(18)
+    scene.readStatus(root, ByteBuffer.wrap(byteArrayOf(0x41)))
+    scene.readStatus(badge, ByteBuffer.wrap(byteArrayOf(0x40)))
+    fun light() = probe.resolve(scene, view, paint, px(16))
+    check(light() == true) // The rounded corner clips the whole badge.
+    badge.x = 28f
+    check(light() == false)
+    root.flags = FLAG_SCROLLS
+    // Supply only the height sample normally delivered by the native gesture engine.
+    fun field(owner: Any, name: String) =
+        owner.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(owner)
+    val gestures = checkNotNull(field(view, "gestures"))
+    @Suppress("UNCHECKED_CAST")
+    val heights = field(gestures, "sheets") as MutableMap<Int, Int>
+    @Suppress("UNCHECKED_CAST")
+    val samples = field(gestures, "transforms") as MutableMap<Int, GestureController.TransformState>
+    samples[99] = GestureController.TransformState().apply { heightOverride = 0f }
+    for (id in listOf(root.id, badge.id)) {
+        heights[id] = 99
+        check(light() == (if (id == root.id) null else true)) { "Ignored height override on $id" }
+        heights.clear()
+    }
+    samples.clear()
+    root.scrollY = 12f
+    check(light() == true)
+    scene.removeStatus(root)
+    check(light() == null)
+
+    scene.roots = intArrayOf(1)
+    root.flags = 0
+    root.children = SceneNode.EMPTY_INTS
+    root.opacity = 0.5f
+    fun drawShadow(blur: Float, spread: Float = 0f, x: Float = 16f, y: Float = 0f, box: SceneNode = root) {
+        val stamp = ByteBuffer.allocate(21).put(0x80.toByte()).putFloat(x).putFloat(y)
+            .putFloat(blur).putFloat(spread).putInt(Color.RED)
+        stamp.flip()
+        with(scene) {
+            readShadow(box, stamp)
+            indexShadows(false)
+        }
+        pixels.eraseColor(Color.TRANSPARENT)
+        view.draw(Canvas(pixels))
+    }
+    drawShadow(0f)
+    expectPixel(32, 32, Color.TRANSPARENT)
+    expectPixel(72, 2, Color.TRANSPARENT)
+    fun shadowAlpha() = Color.alpha(pixels.getPixel(px(72), px(32)))
+    check(shadowAlpha() in 127..128) { "Shadow alpha was ${shadowAlpha()}" }
+    drawShadow(4f)
+    check(shadowAlpha() in 124..128) { "Blurred shadow alpha was ${shadowAlpha()}" }
+
+    // Fit the top radii to 56 and 8 before spreading. Only the small corner tapers.
+    root.opacity = 1f
+    root.radiusTL = 448f
+    root.radiusTR = 64f
+    root.radiusBL = 0f
+    root.radiusBR = 0f
+    drawShadow(0f, spread = 32f, x = 128f, y = 32f)
+    expectPixel(123, 27, Color.RED)
+    expectPixel(214, 10, Color.RED)
+    expectPixel(220, 4, Color.TRANSPARENT)
+
+    // The caster is beyond the usual 64 dp scroll margin. Its shadow is in the viewport.
+    scene.removeShadow(root)
+    root.radiusTL = 0f
+    root.radiusTR = 0f
+    root.children = intArrayOf(badge.id)
+    root.flags = FLAG_SCROLLS
+    root.scrollY = 0f
+    root.contentHeight = 160f
+    badge.y = 140f
+    drawShadow(0f, x = 0f, y = -128f, box = badge)
+    expectPixel(32, 16, Color.RED)
+
     val changing = SceneState().apply {
         roots = intArrayOf(1)
         nodes[1] = SceneNode(1).apply {
@@ -463,17 +788,8 @@ private fun checkBoxClips(context: Context) {
     expectInline(true)
     // A paint delta can reveal or hide a button without changing either box.
     for (radius in listOf(50f, 0f)) {
-        val delta = ByteBuffer.allocate(160).order(ByteOrder.LITTLE_ENDIAN)
-        delta.putLong(changing.revision + 1).putInt(changing.generation).put(0)
-        delta.putInt(changing.roots.size)
-        for (id in changing.roots) delta.putInt(id)
-        delta.putInt(0).putInt(0).putInt(1)
-        delta.putInt(1).put(MASK_PAINT.toByte())
-        repeat(9) { delta.putInt(0) }
-        repeat(4) { delta.putFloat(radius) }
-        repeat(4) { delta.putInt(0) }
         changing.enableAccessibilityTracking()
-        changing.applyDelta(delta.array().copyOf(delta.position()))
+        changing.paint(1, radius)
         check(changing.axTopologyChanged)
         changingView.onSceneUpdated()
         expectInline(radius == 0f)
@@ -540,6 +856,38 @@ private fun checkBoxClips(context: Context) {
     expectPixel(32, 56, Color.TRANSPARENT)
 }
 
+@Suppress("DEPRECATION")
+private fun checkSheetBars(context: Context) {
+    val window = checkNotNull(android.app.Dialog(context).window)
+    window.applyEdgeToEdge(Color.TRANSPARENT)
+    val backdrop = FrameLayout(context)
+    val modern = Build.VERSION.SDK_INT >= 30
+    val status = if (modern) WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+    val navigation = if (modern) WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS else View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+    fun checkIcons(dark: Boolean, ground: Int, expected: Int) {
+        val luminance = if (ground == Color.TRANSPARENT) null else Color.luminance(ground)
+        val bars = sheetBars(SheetBarInsets(2, 2), 2, luminance, narrow = true, darkMode = dark, attached = false)
+        backdrop.applySheetBars(window, bars)
+        val appearance = if (modern) {
+            checkNotNull(window.insetsController).systemBarsAppearance
+        } else {
+            val flags = window.decorView.systemUiVisibility
+            check(flags and View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION != 0)
+            flags
+        }
+        check(appearance and (status or navigation) == expected)
+    }
+    checkIcons(true, Color.WHITE, navigation)
+    val pixels = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+    backdrop.layout(0, 0, 4, 4)
+    backdrop.draw(Canvas(pixels))
+    check(pixels.getPixel(0, 1) == Color.TRANSPARENT && Color.red(pixels.getPixel(0, 2)) == 255)
+    checkIcons(false, Color.BLACK, status)
+    check(backdrop.background == null)
+    checkIcons(false, Color.TRANSPARENT, status or navigation)
+    checkIcons(true, Color.TRANSPARENT, 0)
+}
+
 internal fun checkDefaultSheetDrag(context: Context) {
     val density = context.resources.displayMetrics.density
     fun px(dp: Int) = (dp * density).roundToInt()
@@ -561,8 +909,13 @@ internal fun checkDefaultSheetDrag(context: Context) {
         state.handleInsetPx(106f, available, density),
     )
     fun exact(size: Int) = View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY)
-    card.measure(exact(px(390)), exact(height))
-    card.layout(0, 0, px(390), height)
+    val navigation = px(24)
+    card.setPadding(0, 0, 0, navigation)
+    card.measure(exact(px(390)), exact(height + navigation))
+    card.layout(0, 0, px(390), height + navigation)
+    check(card.detentHeightPx() == stops.single())
+    card.animateToSelectedDetent()
+    check(!card.isAnimatingToHeight(height)) { "The navigation background changed the selected height" }
     check(!card.isImportantForAccessibility) { "The card exposes an unnamed action around the sheet" }
     check(card.content.top == px(28) && card.content.height == ceil(106f * density).toInt())
     val start = SystemClock.uptimeMillis()
@@ -627,9 +980,11 @@ private fun checkInputInk(context: Context, errors: MutableList<String>) {
         val expected = frame()
         val reference = canvas(expected)
         edit.background.draw(reference)
-        reference.drawText(node.text, hints.left * density, edit.baseline.toFloat(), edit.paint)
+        // The editor reports the text baseline even when it draws the placeholder.
+        val value = node.text.ifEmpty { node.placeholder }
+        reference.drawText(value, hints.left * density, edit.baseline.toFloat(), edit.paint)
         if (edit.scrollY != 0 || !actual.sameAs(expected)) {
-            errors += "Input ink at density=$density hints=$hints frame=${edit.height} line=${edit.layout.height} scroll=${edit.scrollY}"
+            errors += "Input ink '$value' at density=$density hints=$hints frame=${edit.height} line=${edit.layout.height} scroll=${edit.scrollY}"
         }
         actual.recycle()
         expected.recycle()
@@ -651,6 +1006,14 @@ private fun checkInputInk(context: Context, errors: MutableList<String>) {
     editor.isCursorVisible = true
 
     node.fontSize = 14f
+    node.placeholder = "Hint"
+    node.text = ""
+    val padded = FieldHints(0, 0, top = 14f, bottom = 14f)
+    val unpadded = checkLine(FieldHints(0, 0), 40f).baseline
+    if (checkLine(padded, 40f).baseline != unpadded) errors += "Short hint changed the baseline at density=$density"
+    checkLine(padded, 48f)
+    node.placeholder = ""
+
     node.radiusTL = 8f
     node.borderTop = 1f
     node.borderColorTop = Color.RED
@@ -847,20 +1210,26 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
     check(port.scrollY == 0f)
     drag(-64, across = 96)
     check(port.scrollY == 0f)
+    // Only the travel beyond the touch slop scrolls.
+    val slopDp = ViewConfiguration.get(context).scaledTouchSlop / density
     drag(-64)
-    check(abs(port.scrollY - 64f) < 1f) { "A drag from the field moved the form by ${port.scrollY}" }
+    check(abs(port.scrollY - (64f - slopDp)) < 1f) { "A drag from the field moved the form by ${port.scrollY}" }
     drag(64)
     check(abs(port.scrollY) < 1f)
     port.height = 200f
     row.y = port.height
-    scene.revision++
-    fields.sync(false)
-    layout()
-    check(edit.parent === content && edit.isFocused && abs(edit.bottom - px(180)) <= 1) {
-        "Expected 20 dp below the editor at offset ${port.scrollY}"
+    for (height in listOf(32f, 48f)) {
+        scene.nodes.getValue(2).height = height
+        scene.revision++
+        fields.sync(false)
+        layout()
+        check(edit.parent === content && edit.isFocused && abs(edit.bottom - px(180)) <= 1) {
+            "Expected 20 dp below the ${height} dp editor at offset ${port.scrollY}"
+        }
     }
+    val revealed = port.scrollY
     drag(32)
-    check(abs(port.scrollY - 76f) < 1f) { "Focus overrode a later drag" }
+    check(abs(revealed - port.scrollY - (32f - slopDp)) < 1f) { "Focus overrode a later drag" }
     fun tap(travel: Int, hold: SceneNode? = null) = with(Stroke(px(248).toFloat())) {
         send(MotionEvent.ACTION_DOWN, 0, 0)
         send(MotionEvent.ACTION_MOVE, 10, px(travel), returnToStart = true)

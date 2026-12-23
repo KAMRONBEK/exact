@@ -7,6 +7,32 @@ use crate::snapshot::IdMap;
 use crate::*;
 use alloc::borrow::Cow;
 
+#[cfg(not(exact_core_no_std))]
+impl Snapshot {
+    /// A single read of a complete walk. Portable entries number visits across all tabs.
+    /// Only the selected stack competes for outlets, but inactive content stays mounted.
+    /// Native entries already carry the selection.
+    pub fn for_reading(
+        mut tables: Tables,
+        selected: Option<core::ops::Range<u32>>,
+    ) -> Refused<Self> {
+        let mut inactive = Vec::new();
+        if let Some(stack) = selected.filter(|_| !cfg!(exact_native)) {
+            tables.sides.entries.retain(|_, (entry, _)| {
+                let active = stack.contains(&entry.stack_order());
+                if !active && entry.node != 0 {
+                    inactive.push(entry.node);
+                }
+                active
+            });
+        }
+        let mut producer = Producer::new(1, 1)?;
+        producer.walked(tables)?;
+        producer.walked.covered.extend(inactive);
+        Ok(producer.walked)
+    }
+}
+
 /// Makes each revision against the last one its consumer acknowledged, and publishes nothing
 /// new while one is in flight: what changes meanwhile coalesces into one change, made when the
 /// acknowledgement arrives. A revision published and not taken is replaced by the next.
