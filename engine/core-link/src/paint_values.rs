@@ -389,8 +389,7 @@ pub(super) fn parse(
     let mut patch = StyleProps::default();
     let resolved = v
         .as_str()
-        .and_then(|s| super::super::theme_fixed_literal(p, s))
-        .map(Value::str);
+        .and_then(|s| exact_core_plan::theme_fixed_value(p, k, s));
     let v = resolved.as_ref().unwrap_or(v);
     if v.as_str().is_some_and(|s| {
         let s = s.trim().to_ascii_lowercase();

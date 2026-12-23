@@ -993,12 +993,15 @@ pub(super) fn guards(
 ) -> Option<impl Iterator<Item = (bool, String)>> {
     let id = StyleId::from_bit(u32::from(b.id))?;
     let mut alias = None;
-    let guard = match v {
-        Value::Option(None) => "matches!(v, exact_plan::Value::Option(None))".into(),
-        Value::Number(n) => format!(
+    let number = |n: f64| {
+        format!(
             "matches!(v, exact_plan::Value::Number(n) if n.to_bits() == {})",
             n.to_bits()
-        ),
+        )
+    };
+    let guard = match v {
+        Value::Option(None) => "matches!(v, exact_plan::Value::Option(None))".into(),
+        Value::Number(n) => number(*n),
         s if id == StyleId::LineHeight => {
             let word = s.as_str()?.trim_ascii();
             let inputs = height_inputs(p, b, v)?;
@@ -1014,9 +1017,13 @@ pub(super) fn guards(
             let raw = resolved
                 .filter(|name| exact_kernel_style::style::scale::is_base(name))
                 .unwrap_or(raw);
-            alias = resolved
-                .filter(|&s| s != raw)
-                .map(|resolved| (true, format!("v.as_str() == Some({resolved:?})")));
+            alias = resolved.filter(|&s| s != raw).map(|resolved| {
+                let guard = match exact_core_plan::theme_fixed_value(p, id, raw) {
+                    Some(Value::Number(n)) => number(n),
+                    _ => format!("v.as_str() == Some({resolved:?})"),
+                };
+                (true, guard)
+            });
             format!("v.as_str() == Some({raw:?})")
         }
     };

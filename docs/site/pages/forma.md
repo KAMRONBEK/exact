@@ -61,7 +61,7 @@ A token's line is its name, `=`, and its value. A name is words joined by dots, 
 | Colour that needs the host to resolve a role | `-exact-secondary-label` | Web |
 | Length | `12px`, `1rem` | All |
 | Length that names one base length | `corner.card: length = radius.lg`, `card.inset: length = space.xs` | Web and iOS |
-| Number | `0.6` | Web, when a style reads it |
+| Number | `0.6` | All, in `opacity`, `flex-grow`, `font-weight` and `line-height` |
 | Box shadow | `box-shadow` | All but Linux |
 | Text shadow | `text-shadow` | Refused |
 | Duration and easing | `150ms`, `ease-out`, `cubic-bezier(0.2, 0, 0, 1)` | All (in transitions the host accepts) |

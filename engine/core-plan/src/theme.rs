@@ -1,7 +1,15 @@
 //! Read theme entries for admission and mounting. A product without a theme omits the link.
-use crate::{code::Scan, vocab::PropId, Links, ThemeLink, IMAGES, PAINT_ORDER};
+use crate::{
+    code::Scan,
+    vocab::{PropId, StyleId},
+    Links, ThemeLink, IMAGES, PAINT_ORDER,
+};
 use alloc::vec::Vec;
-use exact_core::{layout_seam::LayoutKind, scene_delta::Field, style_ir::StylePropId};
+use exact_core::{
+    layout_seam::LayoutKind,
+    scene_delta::Field,
+    style_ir::{literal::Literal, StylePropId},
+};
 use exact_plan::{BindingsRow, Plan, StackMemberKind, ThemeRow, Value};
 
 pub(crate) fn entry<'p>(p: &'p Plan, name: &str) -> Option<&'p ThemeRow> {
@@ -83,6 +91,37 @@ pub fn fixed_literal<'p>(p: &'p Plan, name: &str) -> Option<&'p str> {
     }
 }
 
+/// Whether style row `id` takes a number token as a number. Font weight also reads the text,
+/// and line height has its own reader ([`line_height`]). A length row would read a number as
+/// pixels, so it keeps the text and refuses it.
+pub(crate) fn takes_number(id: u16) -> bool {
+    use StyleId::{FlexGrow, Opacity, PressOpacity, PressOpacityTo, PressScale};
+    [FlexGrow, Opacity, PressOpacity, PressOpacityTo, PressScale]
+        .iter()
+        .any(|&row| row as u16 == id)
+}
+
+/// A token's text as the literal written in its place: a number token is a number on a row
+/// that takes one.
+pub(crate) fn literal<'p>(p: &Plan, number: bool, name: &str, text: &'p str) -> Literal<'p> {
+    (number && entry(p, name).is_some_and(|row| row.kind == 2))
+        .then(|| exact_num::parse_f64(text.trim()).ok())
+        .flatten()
+        .map_or(Literal::Str(text), Literal::Number)
+}
+
+pub(crate) fn literal_value(p: &Plan, number: bool, name: &str, text: &str) -> Value {
+    match literal(p, number, name, text) {
+        Literal::Number(n) => Value::Number(n),
+        _ => Value::str(text),
+    }
+}
+
+/// [`fixed_literal`] as style row `id` reads it.
+pub fn fixed_value(p: &Plan, id: StyleId, name: &str) -> Option<Value> {
+    fixed_literal(p, name).map(|text| literal_value(p, takes_number(id as u16), name, text))
+}
+
 // A number token supplies a factor, while a string such as "1.5" is invalid CSS here.
 pub(crate) fn line_height(p: &Plan, value: &Value) -> Option<Value> {
     match fixed_scalar(p, value.as_str()?.trim())? {
@@ -109,7 +148,19 @@ pub fn themed<const FULL: bool>(p: &Plan, field: Field, v: Value) -> Value {
         Field::Style(..) | Field::HostStyle(..) => fixed_literal(p, name),
         _ => None,
     };
-    resolved.map(Value::str).unwrap_or(v)
+    match resolved {
+        Some(text) => {
+            let number = match field {
+                Field::HostStyle(id) => takes_number(id),
+                Field::Style(row, _) => {
+                    matches!(row, StylePropId::OPACITY | StylePropId::FLEX_GROW)
+                }
+                _ => false,
+            };
+            literal_value(p, number, name, text)
+        }
+        None => v,
+    }
 }
 
 pub fn rows<const FULL: bool>(p: &Plan, rows: &mut [exact_core::keyed::tree::Node<Value>]) {

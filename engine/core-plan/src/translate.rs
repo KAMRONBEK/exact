@@ -133,7 +133,7 @@ fn binding_in<const SELECT: u32>(
         }
         (Lower::Paint(_), _) if SELECT & STYLE_MASK != 0 => {
             let value = crate::literal_value(plan, binding)?;
-            let value = resolve_theme_literal(plan, links.theme, value);
+            let value = resolve_theme_literal(plan, binding, links.theme, value);
             let decl = links
                 .styles
                 .and_then(|s| s.metric?(plan, binding, &value, links.style_column?))
@@ -181,7 +181,14 @@ fn binding_in<const SELECT: u32>(
                             crate::theme::fixed_scalar(plan, raw).map(|(_, text)| text)
                         }
                     });
-                    styles::Literal::Str(named.unwrap_or(raw))
+                    named.map_or(styles::Literal::Str(raw), |text| {
+                        crate::theme::literal(
+                            plan,
+                            crate::theme::takes_number(binding.id),
+                            raw,
+                            text,
+                        )
+                    })
                 }
             };
             if let Some(v) = styles::value_in(id, value, names) {
@@ -211,7 +218,8 @@ fn binding_in<const SELECT: u32>(
                     _ => {}
                 }
             }
-            let original = resolve_theme_literal(plan, theme, crate::literal_value(plan, binding)?);
+            let original =
+                resolve_theme_literal(plan, binding, theme, crate::literal_value(plan, binding)?);
             // The controller supplies outer margins separately. Inside a card
             // the cell and its separator share the platform's text inset.
             let grouped = !binding.written
@@ -488,21 +496,24 @@ pub(super) fn scene<const SELECT: u32>(
 
 fn resolve_theme_literal(
     plan: &Plan,
+    binding: &BindingsRow,
     theme: Option<crate::ThemeLink>,
     value: exact_plan::Value,
 ) -> exact_plan::Value {
-    if let Some(theme) = theme {
-        if let Some(resolved) = value.as_str().and_then(|name| {
-            if theme.contextual {
-                (theme.colour)(plan, name)
-            } else {
-                crate::theme::fixed_literal(plan, name)
-            }
-        }) {
-            return exact_plan::Value::str(resolved);
-        }
-    }
-    value
+    let resolved = theme.zip(value.as_str()).and_then(|(theme, name)| {
+        let text = if theme.contextual {
+            (theme.colour)(plan, name)
+        } else {
+            crate::theme::fixed_literal(plan, name)
+        }?;
+        Some(crate::theme::literal_value(
+            plan,
+            crate::theme::takes_number(binding.id),
+            name,
+            text,
+        ))
+    });
+    resolved.unwrap_or(value)
 }
 
 /// Parents precede children, with siblings in declared order on the validated plan.
