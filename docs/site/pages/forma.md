@@ -70,7 +70,7 @@ A token's line is its name, `=`, and its value. A name is words joined by dots, 
 
 "Web" means that `exact check` refuses the token on iOS, Android, macOS and Linux, and "Refused" means `contract forma check` parses the token while every host refuses the style today. For a native release, the compiler clips each fixed colour to 8-bit sRGB after folding the expression. The web keeps its CSS colour space. Duration and easing tokens go in a `transition` or `animation`, as in `transition="opacity duration.fast easing.out"`: their names must contain a dot (`forma-motion-name`), and they cannot have `when` lines (`forma-motion-axis`).
 
-On iOS, a number token can also set `-exact-press-opacity` or the `opacity` and `scale` of an `:active` block. Android accepts these declarations but does not show the press effect.
+On iOS, a number token can also set `-exact-press-opacity` or the `opacity` and `scale` of an `:active` block. Android accepts these declarations and still draws its default ripple when you press a button.
 
 On iOS, `border-radius="corner.card"` uses the same scale as `border-radius="radius.lg"` when `corner.card` names `radius.lg`. If the app defines `radius.lg`, both use that definition. Keep the alias free of axes, `when` lines and role overrides. A token such as `card.inset: length = calc(space.xs * 2)` still fails `exact check ios`.
 
