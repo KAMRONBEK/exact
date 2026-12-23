@@ -51,6 +51,7 @@ pub(crate) fn scroll_container(
     s.is_scroll_container()
         && plain_flow(s, space)
         && s.scrollbar_gutter == LayoutSides::default()
+        && !space.content_block_limits(s).any()
         && metrics.definite == [true; 2]
         && matches!(
             space.fixed,

@@ -885,6 +885,7 @@ impl CoreLayoutDriver {
         let Some(part) = Part::of(kind) else { return };
         match part {
             Part::Caption => {
+                out.part = Some(BoxPart::TableCaption);
                 let [across, down] = self.spacing();
                 let (padding, border) = edges.unwrap_or_default();
                 let inset = |side: usize, border: LayoutUnit, spacing: f32| {
@@ -934,11 +935,19 @@ impl CoreLayoutDriver {
                 out.margin = [LengthValue::Px(0.); 4];
                 out.border = LayoutSides::default();
                 out.overflow = [Overflow::Visible, Overflow::Visible];
-                set_part_sizes(false, out);
+                set_part_sizes(
+                    match kind {
+                        LayoutKind::TableRow => BoxPart::TableRow,
+                        LayoutKind::TableHead => BoxPart::TableHead,
+                        LayoutKind::TableFoot => BoxPart::TableFoot,
+                        _ => BoxPart::TableBody,
+                    },
+                    out,
+                );
             }
             Part::Cell => {
                 out.margin = [LengthValue::Px(0.); 4];
-                set_part_sizes(true, out);
+                set_part_sizes(BoxPart::TableCell, out);
                 if out.display == Display::Block {
                     out.align_content = AlignContent::Center;
                 }

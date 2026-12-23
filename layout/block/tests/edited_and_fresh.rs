@@ -915,3 +915,29 @@ fn an_edit_that_changes_every_level_costs_a_few_layouts_of_them() {
         }
     }
 }
+
+/// Its height is given, and `min-content` then limits it to the height of its rows.
+#[test]
+fn a_scroll_container_limited_to_its_content_keeps_that_limit_in_a_shorter_grid() {
+    let of = |height| BoxStyle {
+        size: [px(57.), height],
+        ..grid(Display::Grid, 1)
+    };
+    let port = BoxStyle {
+        overflow: [Overflow::Hidden; 2],
+        max_size: [
+            LengthValue::Auto,
+            LengthValue::Keyword(SizeKeyword::MinContent),
+        ],
+        ..style(Display::Block)
+    };
+    let row = node(sized(px(20.), px(80.)), vec![]);
+    let tree = node(of(px(109.)), vec![node(port, vec![row])]);
+    assert_fresh(
+        tree,
+        &[
+            Edit::Style(0, of(LengthValue::Auto)),
+            Edit::Style(0, of(px(40.))),
+        ],
+    );
+}

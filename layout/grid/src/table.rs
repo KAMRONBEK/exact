@@ -3,7 +3,12 @@
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
-use crate::MAX_GRID_TRACKS;
+use crate::placement::Item;
+use crate::sizing::TrackFit;
+use crate::table_columns::{CellWidths, TableColumns};
+use crate::table_rows::TableRows;
+use crate::tracks::{Contribution, Track};
+use crate::{GridFrame, MAX_GRID_TRACKS};
 use exact_layout::*;
 
 /// The most columns a table's grid has. Cells past them share the last one.
@@ -156,20 +161,81 @@ pub fn set_table_tracks(columns: u32, spacing: [f32; 2], out: &mut BoxStyle) {
 /// Set what the sizes of a row, row group or cell mean. The part always fills its slots and
 /// its height is a minimum (CSS 2.2 §17.5.3). A cell's inline sizes go to the columns, and
 /// those of a row or group have no effect (§17.5.2).
-pub fn set_part_sizes(cell: bool, out: &mut BoxStyle) {
-    out.min_size[1] = match (out.size[1], out.min_size[1]) {
-        (LengthValue::Auto, min) => min,
-        (LengthValue::Px(a), LengthValue::Px(b)) => LengthValue::Px(a.max(b)),
-        (size, _) => size,
-    };
-    out.size[1] = LengthValue::Auto;
-    if !cell {
+pub fn set_part_sizes(part: BoxPart, out: &mut BoxStyle) {
+    out.min_size[1] = core::mem::take(&mut out.size[1]);
+    out.max_size[1] = LengthValue::Auto;
+    if part != BoxPart::TableCell {
         for size in [&mut out.size, &mut out.min_size, &mut out.max_size] {
             size[0] = LengthValue::Auto;
         }
     }
-    out.part = cell.then_some(BoxPart::TableCell);
+    out.part = Some(part);
     out.align_self = AlignSelf::Auto;
     out.grid_item.align_self = GridAlignment::default();
     out.grid_item.justify_self = GridAlignment::default();
+}
+
+/// The rules for a table's tracks, in place of the grid's (CSS Tables 3 §3.8–3.10).
+pub(crate) enum TableTracks {
+    Columns(TableColumns),
+    Rows(TableRows),
+}
+
+impl TableTracks {
+    #[cold]
+    pub fn new(axis: usize, count: usize, style: &BoxStyle, kind: &QuestionKind) -> Box<Self> {
+        Box::new(if axis == 0 {
+            Self::Columns(TableColumns::new(count))
+        } else {
+            // The caption is outside an authored height, and inside the size a parent
+            // gives the table (CSS Tables 3 §2.1).
+            let given = match kind {
+                QuestionKind::Layout(space) | QuestionKind::Measure(space) => space.fixed[1],
+                QuestionKind::Intrinsic(_) => None,
+            };
+            let inside = given.is_some() && style.size[1].is_auto_or_intrinsic();
+            Self::Rows(TableRows::new(count, inside))
+        })
+    }
+
+    #[cold]
+    pub fn step(&mut self, fit: &TrackFit, tracks: &mut [Track]) -> bool {
+        match self {
+            Self::Columns(columns) => columns.step(fit.gap, fit.basis, fit.min_content, tracks),
+            Self::Rows(rows) => rows.step(fit.gap, fit.basis.unwrap_or(fit.min), tracks),
+        }
+    }
+}
+
+impl GridFrame {
+    /// Returns whether the item's height still counts towards a table's rows.
+    #[cold]
+    pub(crate) fn read_table_item(
+        &mut self,
+        ctx: &StepContext<'_>,
+        axis: usize,
+        item: Item,
+        contribution: Contribution,
+    ) -> Result<bool, UnitDiagnostic> {
+        let range = self.range(item, axis);
+        let calc = ctx.tree.calc_table();
+        let style = ctx.tree.style(item.node);
+        match self.axes[axis].as_mut().unwrap().table.as_deref_mut() {
+            Some(TableTracks::Rows(rows)) => rows.read(range, style, calc),
+            Some(TableTracks::Columns(columns)) => {
+                if matches!(style.part, None | Some(BoxPart::TableCell)) {
+                    let content = MinMaxSizes {
+                        min_content: contribution.min_content,
+                        max_content: contribution.max_content,
+                    };
+                    let edges = box_edges(style, None, calc)?[0];
+                    columns.cell(range, CellWidths::new(style, content, edges, calc)?);
+                } else {
+                    columns.caption(contribution.min_content);
+                }
+                Ok(false)
+            }
+            None => Ok(true),
+        }
+    }
 }

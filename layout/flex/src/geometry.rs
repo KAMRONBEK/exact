@@ -251,10 +251,7 @@ impl Container {
             inner[1] = Some(block);
             definite[1] |= definite[0];
         }
-        let main = usize::from(matches!(
-            s.flex_direction,
-            FlexDirection::Column | FlexDirection::ColumnReverse
-        ));
+        let main = usize::from(s.flex_direction.is_column());
         let mut content_limits = space.content_block_limits(s);
         // Descendants resolve percentages against the offer even when
         // the flex container contributes the extent of its wrapped lines.

@@ -53,6 +53,12 @@ keywords! {
     TextOrientation { Mixed, Sideways };
     UnicodeBidi { Normal, Embed, Isolate, BidiOverride, IsolateOverride, Plaintext }
 }
+impl FlexDirection {
+    #[inline]
+    pub fn is_column(self) -> bool {
+        matches!(self, Self::Column | Self::ColumnReverse)
+    }
+}
 impl Display {
     /// Route a child after its parent has checked eligibility for the layout path.
     #[inline]
@@ -439,6 +445,11 @@ pub enum BoxPart {
     /// The first in-flow block of a fieldset, placed over its block-start
     /// border. The caller supplies a blockified legend with zero block margins.
     RenderedLegend,
+    TableCaption,
+    TableRow,
+    TableHead,
+    TableBody,
+    TableFoot,
     /// A cell of a table. It fills its slot, and its inline sizes count only towards the
     /// widths of the columns (CSS Tables 3 §3.8).
     TableCell,
@@ -661,10 +672,7 @@ impl BoxStyle {
         read_maybe_dep(
             &mut deps,
             calc,
-            usize::from(matches!(
-                self.flex_direction,
-                FlexDirection::Column | FlexDirection::ColumnReverse
-            )),
+            usize::from(self.flex_direction.is_column()),
             self.flex_basis,
         );
         if let GridFlowTolerance::Length(l) = self.grid_container.flow_tolerance {

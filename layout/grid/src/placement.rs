@@ -224,7 +224,6 @@ impl PlacementGroup {
 pub struct GridPlacement {
     pub(crate) items: Vec<Item>,
     pub(crate) has_table_cells: bool,
-    pub(crate) cells_size_columns: bool,
     table: bool,
     pub(crate) measure_intrinsic_rows: bool,
     pub(crate) intrinsic_grid_mode: Option<WritingMode>,
@@ -292,7 +291,6 @@ impl GridPlacement {
         Ok(Self {
             items: Vec::with_capacity(tree.children(grid).len()),
             has_table_cells: false,
-            cells_size_columns: false,
             table: style.display == Display::Table,
             measure_intrinsic_rows: false,
             intrinsic_grid_mode: None,
@@ -459,7 +457,6 @@ impl GridPlacement {
                     return Ok(false);
                 }
                 self.has_table_cells |= self.table && style.display == Display::TableCell;
-                self.cells_size_columns |= self.table && style.part == Some(BoxPart::TableCell);
                 if self
                     .intrinsic_grid_mode
                     .is_some_and(|mode| mode.is_vertical() != style.writing.mode.is_vertical())

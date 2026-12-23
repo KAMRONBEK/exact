@@ -92,11 +92,7 @@ fn unproven_hint(unproven_natural_height: u32) -> SubtreeHints {
 }
 
 fn is_flex_column(s: &BoxStyle) -> bool {
-    s.display == Display::Flex
-        && matches!(
-            s.flex_direction,
-            FlexDirection::Column | FlexDirection::ColumnReverse
-        )
+    s.display == Display::Flex && s.flex_direction.is_column()
 }
 
 /// True when `new_s` differs from `old_s` solely in interior container properties that
@@ -1098,10 +1094,7 @@ impl SimpleTree {
                     || s.writing.mode != WritingMode::HorizontalTb
                     || s.block.is_some()
                     || (matches!(s.display, Display::Flex | Display::InlineFlex)
-                        && matches!(
-                            s.flex_direction,
-                            FlexDirection::Column | FlexDirection::ColumnReverse
-                        )
+                        && s.flex_direction.is_column()
                         && s.flex_wrap != FlexWrap::Nowrap),
             ),
             node_flags: 0,
