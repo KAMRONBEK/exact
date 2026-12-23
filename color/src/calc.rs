@@ -1,24 +1,65 @@
 //! `calc()`, `min()`, `max()` and `clamp()` in a canvas colour or font
-//! (CSS Values 4 §10). The caller reads the literals, so each value keeps
-//! the units and the number syntax it has outside a function.
-//! `canvas/calc.js` is the TypeScript recorder's copy; the shared cases in
-//! `canvas/tests/cases.txt` hold both to Chrome's answers.
+//! (CSS Values 4 §10). The caller resolves literals in the property's units.
+//! `canvas/tests/cases.txt` checks this evaluator and `canvas/calc.js`
+//! against the same Chrome results.
 
-/// What a value measures.
+/// Powers of percentages, angles and lengths (CSS Values 4 §10.9).
+/// Intermediate units cancel even across parentheses, as in `(2px * 3px) / 1px`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    /// A number.
-    Number,
-    /// A percentage, where the caller does not resolve it.
-    Percent,
-    /// An angle, in degrees.
-    Angle,
-    /// A length, in px.
-    Length,
+pub struct Kind([isize; 3]);
+
+impl Kind {
+    /// A unitless number.
+    pub const NUMBER: Self = Self([0, 0, 0]);
+    /// An unresolved percentage.
+    pub const PERCENT: Self = Self([1, 0, 0]);
+    /// An angle in degrees.
+    pub const ANGLE: Self = Self([0, 1, 0]);
+    /// A length in px.
+    pub const LENGTH: Self = Self([0, 0, 1]);
 }
 
 /// A value and what it measures.
 pub type Quantity = (f64, Kind);
+
+/// Chrome bounds CSS numbers to the float range before applying units.
+pub fn number(t: &str) -> Option<f64> {
+    if !exact_num::is_css_number(t) {
+        return None;
+    }
+    let (value, _) = exact_num::scan_decimal(t.as_bytes())?;
+    Some(value.clamp(f64::from(f32::MIN), f64::from(f32::MAX)))
+}
+
+/// Pixels per lowercase absolute length unit.
+pub fn absolute_scale(unit: &[u8]) -> Option<f64> {
+    Some(match unit {
+        b"px" => 1.,
+        b"pt" => 4. / 3.,
+        b"pc" => 16.,
+        b"in" => 96.,
+        b"cm" => 96. / 2.54,
+        b"mm" => 96. / 25.4,
+        b"q" => 96. / 101.6,
+        _ => return None,
+    })
+}
+
+pub(super) fn color_literal(t: &str) -> Option<Quantity> {
+    if let Some(n) = t.strip_suffix('%') {
+        return Some((number(n)?, Kind::PERCENT));
+    }
+    if let Some((n, scale)) = super::angle_unit(t) {
+        return Some((number(n)? * scale, Kind::ANGLE));
+    }
+    let n = t.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    if n.len() == t.len() {
+        return Some((number(t)?, Kind::NUMBER));
+    }
+    let mut buf = [0; 2];
+    let unit = super::legacy::ascii_key(&t[n.len()..], &mut buf)?;
+    Some((number(n)? * absolute_scale(unit)?, Kind::LENGTH))
+}
 
 /// How deep functions and parentheses nest, as in the kernel's lengths.
 const MAX_DEPTH: u32 = 32;
@@ -120,26 +161,26 @@ impl<'a> Reader<'a> {
     }
 
     fn product(&mut self) -> Option<Quantity> {
-        let mut product = self.value()?;
+        let (mut result, mut units) = self.value()?;
         loop {
             let start = self.at;
             self.space();
-            if self.eat(b'*') {
-                let (value, kind) = self.value()?;
-                product = match (product.1, kind) {
-                    (kind, Kind::Number) | (Kind::Number, kind) => (product.0 * value, kind),
-                    _ => return None,
-                };
+            let sign = if self.eat(b'*') {
+                1
             } else if self.eat(b'/') {
-                let (value, kind) = self.value()?;
-                product = match (product.1, kind) {
-                    (kind, Kind::Number) => (product.0 / value, kind),
-                    (over, under) if over == under => (product.0 / value, Kind::Number),
-                    _ => return None,
-                };
+                -1
             } else {
                 self.at = start;
-                return Some(product);
+                return Some((result, units));
+            };
+            let (value, kind) = self.value()?;
+            if sign == 1 {
+                result *= value;
+            } else {
+                result /= value;
+            }
+            for (power, rhs) in units.0.iter_mut().zip(kind.0) {
+                *power += sign * rhs;
             }
         }
     }
@@ -161,7 +202,7 @@ impl<'a> Reader<'a> {
             .iter()
             .find(|(name, _)| word.eq_ignore_ascii_case(name))
         {
-            Some(&(_, value)) => Some((value, Kind::Number)),
+            Some(&(_, value)) => Some((value, Kind::NUMBER)),
             None => (self.literal)(word),
         }
     }
@@ -206,7 +247,7 @@ impl<'a> Reader<'a> {
         Some(picked)
     }
 
-    /// `clamp()`'s arguments; `none` leaves its side open.
+    /// A `none` bound leaves that side of `clamp()` open.
     fn clamp(&mut self) -> Option<Quantity> {
         let low = self.bound()?;
         let (mut value, kind) = self.comma().then(|| self.sum())??;
@@ -234,12 +275,14 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// As `f64::min`, but a NaN on either side is the answer.
+/// CSS propagates NaN and orders negative zero before positive zero.
 fn min(a: f64, b: f64) -> f64 {
     if a.is_nan() || b.is_nan() {
         f64::NAN
+    } else if a.total_cmp(&b).is_le() {
+        a
     } else {
-        a.min(b)
+        b
     }
 }
 

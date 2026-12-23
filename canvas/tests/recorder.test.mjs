@@ -83,6 +83,9 @@ test('converted arguments record what the numbers record', () => {
     [(c) => c.fill({ toString: () => 'evenodd' }), (c) => c.fill('evenodd')],
     [(c) => c.drawImage('tile', '5', '5'), (c) => c.drawImage('tile', 5, 5)],
     [(c) => c.fillText('a', '20', '30', '4'), (c) => c.fillText('a', 20, 30, 4)],
+    // The getter omits the oblique angle, but the drawing keeps its style.
+    [(c) => { c.font = 'oblique calc(1turn) 18px serif'; c.fillText('A', 0, 20); },
+     (c) => { c.font = 'oblique 90deg 18px serif'; c.fillText('A', 0, 20); }],
     [(c) => { const d = c.createImageData('2', '2'); c.putImageData(d, 3.9, '1'); }, (c) => { const d = c.createImageData(2, 2); c.putImageData(d, 3, 1); }],
     // Nothing is added through a matrix that is not finite.
     [(c, p) => { p.addPath(new Path2D('M0 0 L50 50'), { a: NaN }); c.stroke(p); }, (c, p) => c.stroke(p)],

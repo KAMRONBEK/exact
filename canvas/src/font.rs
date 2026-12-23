@@ -14,7 +14,7 @@
 //! the web; the replayer draws with the same engine, so what was measured is
 //! what is drawn.
 
-use exact_color::calc::{self, Kind, Quantity};
+use exact_color::calc::{self, number as num, Kind, Quantity};
 use std::fmt::Write as _;
 use std::str::Chars;
 
@@ -390,7 +390,7 @@ impl<'a> Tokens<'a> {
     }
 }
 
-fn tokens(mut s: &str) -> Option<Tokens<'_>> {
+fn tokens<'a>(mut s: &'a str, values: &mut Vec<(usize, Quantity)>) -> Option<Tokens<'a>> {
     let mut out = Tokens::new();
     while !s.is_empty() {
         let bytes = s.as_bytes();
@@ -423,9 +423,11 @@ fn tokens(mut s: &str) -> Option<Tokens<'_>> {
                         end += 1;
                         break;
                     }
-                    // A math function is one token; no other function belongs in a font.
                     b'(' if quote.is_none() => {
-                        end = calc::math(s, literal)?.1;
+                        // An oblique angle, weight and size can all inspect the same token.
+                        let (value, len) = calc::math(s, literal)?;
+                        values.push((out.as_slice().len(), value));
+                        end = len;
                         break;
                     }
                     b' ' | b'\n' | b'\t' | b'/' | b',' | b'"' | b'\'' if quote.is_none() => break,
@@ -437,15 +439,6 @@ fn tokens(mut s: &str) -> Option<Tokens<'_>> {
         s = &s[end..];
     }
     Some(out)
-}
-
-/// Chrome bounds CSS numbers to the float range before applying units.
-pub(crate) fn num(t: &str) -> Option<f64> {
-    if !exact_num::is_css_number(t) {
-        return None;
-    }
-    let (value, _) = exact_num::scan_decimal(t.as_bytes())?;
-    Some(value.clamp(f64::from(f32::MIN), f64::from(f32::MAX)))
 }
 
 /// A CSS length in px, with relative units against [`BASE_SIZE`].
@@ -463,23 +456,23 @@ pub fn length_px(t: &str, allow_percent: bool) -> Option<f64> {
     Some(value * scale)
 }
 
-/// A number, angle or length inside a math function; a percentage is of [`BASE_SIZE`].
+/// A font size percentage is relative to [`BASE_SIZE`].
 fn literal(t: &str) -> Option<Quantity> {
     if let Some(n) = num(t) {
-        return Some((n, Kind::Number));
+        return Some((n, Kind::NUMBER));
     }
     if let Some((value, scale)) = exact_color::angle_unit(t) {
-        return Some((num(value)? * scale, Kind::Angle));
+        return Some((num(value)? * scale, Kind::ANGLE));
     }
-    length_px(t, true).map(|px| (px, Kind::Length))
+    length_px(t, true).map(|px| (px, Kind::LENGTH))
 }
 
-/// The value of a token that is a math function.
-fn math(t: &str) -> Option<Quantity> {
-    if !t.ends_with(')') {
-        return None;
+/// In a unitless weight, percentages in a ratio keep their numeric value.
+fn weight_literal(t: &str) -> Option<Quantity> {
+    match t.strip_suffix('%') {
+        Some(n) => Some((num(n)?, Kind::LENGTH)),
+        None => literal(t),
     }
-    calc::math(t, literal).map(|(value, _)| value)
 }
 
 pub(crate) enum Unit {
@@ -497,21 +490,14 @@ pub(crate) fn length_parts(t: &str) -> Option<(&str, f64, Unit)> {
     key.copy_from_slice(unit.as_bytes());
     key.make_ascii_lowercase();
     let scale = match &*key {
-        b"px" => Unit::Px(1.),
-        b"pt" => Unit::Px(4. / 3.),
-        b"pc" => Unit::Px(16.),
-        b"in" => Unit::Px(96.),
-        b"cm" => Unit::Px(96. / 2.54),
-        b"mm" => Unit::Px(96. / 25.4),
-        b"q" => Unit::Px(96. / 101.6),
         b"em" | b"rem" => Unit::Em(1.),
         b"ex" | b"ch" => Unit::Em(0.5),
-        _ => return None,
+        _ => Unit::Px(calc::absolute_scale(key)?),
     };
     Some((unit, value, scale))
 }
 
-fn font_size(t: &str) -> Option<f64> {
+fn font_size(t: &str, computed: Option<Quantity>) -> Option<f64> {
     const KEYWORDS: [(&str, f64); 10] = [
         ("xx-small", 9.0),
         ("x-small", 10.0),
@@ -524,8 +510,8 @@ fn font_size(t: &str) -> Option<f64> {
         ("larger", BASE_SIZE * 1.2),
         ("smaller", BASE_SIZE / 1.2),
     ];
-    if let Some((v, kind)) = math(t) {
-        return (kind == Kind::Length).then_some(v.max(0.0));
+    if let Some((v, kind)) = computed {
+        return (kind == Kind::LENGTH).then_some(v.max(0.0));
     }
     // A zero needs no unit.
     if t.as_bytes().last().is_some_and(u8::is_ascii_digit) && num(t) == Some(0.0) {
@@ -596,7 +582,13 @@ pub fn parse(input: &str) -> Option<Font> {
     } else {
         input
     };
-    let toks_storage = tokens(input)?;
+    let mut values = Vec::new();
+    let toks_storage = tokens(input, &mut values)?;
+    let math = |i| {
+        values
+            .iter()
+            .find_map(|&(at, value)| (at == i).then_some(value))
+    };
     let toks = toks_storage.as_slice();
     let mut font = Font::with_families(Vec::new());
     let (mut variant, mut weight, mut stretch) = (false, false, false);
@@ -624,7 +616,7 @@ pub fn parse(input: &str) -> Option<Font> {
                     Some(value * scale)
                 } else {
                     // A computed angle is held to the range instead.
-                    math(t).and_then(|(v, kind)| (kind == Kind::Angle).then_some(v))
+                    math(i).and_then(|(v, kind)| (kind == Kind::ANGLE).then_some(v))
                 };
                 if let Some(degrees) = slant {
                     // Chrome stores the default 14deg as italic at quarter-degree precision.
@@ -647,8 +639,14 @@ pub fn parse(input: &str) -> Option<Font> {
                 Some(700.0)
             } else if t.eq_ignore_ascii_case("lighter") {
                 Some(100.0)
-            } else if let Some((v, kind)) = math(t) {
-                (kind == Kind::Number).then_some(v.clamp(1.0, 1000.0))
+            } else if let Some((v, Kind::NUMBER)) = math(i) {
+                let weight = if t.contains('%') {
+                    let ((value, _), _) = calc::math(t, weight_literal)?;
+                    value
+                } else {
+                    v
+                };
+                Some(weight.clamp(1.0, 1000.0))
             } else {
                 num(t).filter(|v| (1.0..=1000.0).contains(v))
             };
@@ -670,12 +668,12 @@ pub fn parse(input: &str) -> Option<Font> {
         }
         break;
     }
-    font.size = font_size(*toks.get(i)?)?.min(MAX_SIZE);
+    font.size = font_size(*toks.get(i)?, math(i))?.min(MAX_SIZE);
     i += 1;
     if toks.get(i).copied() == Some("/") {
         let &lh = toks.get(i + 1)?;
-        let reads = if let Some((_, kind)) = math(lh) {
-            matches!(kind, Kind::Number | Kind::Length)
+        let reads = if let Some((_, kind)) = math(i + 1) {
+            matches!(kind, Kind::NUMBER | Kind::LENGTH)
         } else {
             lh.eq_ignore_ascii_case("normal") || num(lh).or_else(|| length_px(lh, true))? >= 0.0
         };

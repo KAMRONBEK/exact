@@ -273,12 +273,13 @@ pub(super) fn function(
     name: &str,
     body: &str,
 ) -> Option<(Rgba8, [f64; 3], [bool; 4], LegacySpace)> {
-    function_key(ascii_key(name, &mut [0; 4])?, body)
+    function_key(ascii_key(name, &mut [0; 4])?, body, false)
 }
 
 pub(super) fn function_key(
     name: &[u8],
     body: &str,
+    computed: bool,
 ) -> Option<(Rgba8, [f64; 3], [bool; 4], LegacySpace)> {
     let space = match name {
         b"rgb" | b"rgba" => LegacySpace::Srgb,
@@ -333,11 +334,14 @@ pub(super) fn function_key(
                 Arg::Num(h) | Arg::Angle(h) => h,
                 Arg::Pct(_) => return None,
             };
-            // hsl() clamps its saturation and lightness to 100%; hwb()'s
-            // whiteness and blackness have no upper bound, `hwb()` scaling a
-            // sum over 100% down (CSS Color 4 §7, §8).
+            // Chrome converts a computed, space-separated hsl() to RGB
+            // before clipping. Comma syntax still caps both percentages.
             let is_hwb = space == LegacySpace::Hwb;
-            let top = if is_hwb { f64::INFINITY } else { 1.0 };
+            let top = if is_hwb || (computed && !legacy) {
+                f64::INFINITY
+            } else {
+                1.0
+            };
             let frac = |x: Arg| match x {
                 Arg::None => Some(0.0),
                 Arg::Pct(p) => Some((p / 100.0).clamp(0.0, top)),
