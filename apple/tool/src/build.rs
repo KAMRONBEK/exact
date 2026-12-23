@@ -570,8 +570,10 @@ fn build_at(
             &own,
         )?;
         hooks.appearance_acceptance = (development || simulator) && app == "apple-appearance";
-        let accessibility_fixture =
-            matches!(app, "product-tabs" | "hidden-row-access" | "inline-access");
+        let accessibility_fixture = matches!(
+            app,
+            "product-tabs" | "hidden-row-access" | "inline-access" | "tab-hints"
+        );
         hooks.notes_acceptance = development && app == "notes" && !is_resident;
         hooks.captured_input_acceptance = simulator
             && matches!(

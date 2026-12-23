@@ -58,6 +58,13 @@ exact-vector = { path = "../../vector" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 serde_json = "1"
 
+# The `android-hybrid-build-script` units run this target. It starts hundreds of processes, so a plain
+# `cargo test` leaves it out.
+[[test]]
+name = "build_script"
+path = "tests/build_script.rs"
+test = false
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_native)',

@@ -73,7 +73,7 @@ component Save:
 
 - A node takes at most 8 animations, and a rule at most 32 keyframes. A computed value, such as a delay worked out from a row's index, is refused on the web, iOS, macOS and Linux.
 - Android accepts keyframes, exit animations and press feedback (`:active` or `-exact-press-opacity`) in checks and builds. It shows the resting styles and runs the press action without playing those effects.
-- The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate` and `background-color` tracks. macOS plays `opacity`, `translate` and planar `rotate` tracks. Linux refuses an app that declares any `keyframes`.
+- The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate` and `background-color` tracks. macOS plays `opacity`, `translate`, `scale` and planar `rotate` tracks. Scale keyframes on macOS use the layer center. A view with a static scale of zero stays hidden. On macOS, do not run a `scale` transition or a layout transition on a view while its `scale` keyframes play: both move the layer, and the view can leave its center. Linux refuses an app that declares any `keyframes`.
 
 ### Computed animations on Android
 
@@ -300,6 +300,6 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `style-binding.computed` | iOS, Android, Linux | A computed `animation` value on iOS, or a bound `transition` on Android and Linux. |
 | `resources.transient` | iOS, macOS, Android, Linux | `when env.reducedMotion:` in a `style` block. |
 | `table.looks` | iOS, macOS, Android, Linux | A `:hover` or `:focus-visible` style. |
-| `host.macos.keyframe-animations` | macOS | An entry or exit animation uses an unsupported track, such as `scale` or `background-color`. |
+| `host.macos.keyframe-animations` | macOS | An entry or exit animation uses an unsupported track, such as `background-color`. |
 
 An id appears in the finding's message or in its `actual` field. Linux reports some refusals as plain messages, such as "unsupported Linux style Transition".

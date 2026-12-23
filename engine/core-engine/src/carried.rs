@@ -1227,19 +1227,24 @@ pub(crate) fn progress_valued_state(
 mod material_tests;
 
 #[cfg(exact_advisory)]
-pub(super) fn button_hint(
+pub(super) fn control_hint(
     kind: exact_scene::Kind,
+    role: Option<u32>,
     set: Option<&dyn Set>,
 ) -> Result<Option<String>, exact_core::CoreFault> {
-    use exact_scene::Kind::{Button, Pressable};
-    if !matches!(kind, Button | Pressable) {
+    use exact_scene::{Kind, Role};
+    let Some(hint) = set.and_then(|s| column_text(s, PropId::AccessibilityHint)) else {
         return Ok(None);
+    };
+    let role = role.unwrap_or(kind.role() as u32);
+    match kind {
+        Kind::Button | Kind::Pressable | Kind::Field | Kind::Switch => {}
+        Kind::NativeView => return Ok(None),
+        _ if role == Role::Link as u32 || role == Role::Image as u32 => {}
+        _ => return Ok(None),
     }
-    let hint = set.and_then(|s| column_text(s, PropId::AccessibilityHint));
-    Ok(hint
-        .map(Text::try_string)
-        .transpose()?
-        .filter(|s| !s.is_empty()))
+    let hint = hint.try_string()?;
+    Ok((!hint.is_empty()).then_some(hint))
 }
 
 pub(super) fn display_fields(

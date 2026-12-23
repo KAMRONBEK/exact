@@ -516,6 +516,9 @@ pub(crate) struct JobState {
     pub(crate) leaf_memos: crate::pages::Pages<LeafMemo>,
     pub(crate) accepted_roots: Pages<(SpaceId, Solver, FragmentId)>,
     pub(crate) patched_live: crate::receipt::PatchedLive,
+    /// What [`LayoutJob::accepted_fragment`] found, which each operation that can change the
+    /// accepted layout or free a fragment of it empties.
+    pub(crate) placed: RefCell<HashMap<NodeKey, Option<FragmentId>>>,
     /// For each node above a patched boundary, how many lie below it.
     pub(crate) patched_above: Pages<u32>,
     pub(crate) any_patched_descendant: bool,

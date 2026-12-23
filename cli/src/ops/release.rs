@@ -9,6 +9,7 @@ mod installed;
 mod sets;
 #[path = "store.rs"]
 mod store;
+mod windows;
 pub use store::publish;
 
 use super::check_admit::{self as admit, check_source_fix, source_finding};
@@ -712,25 +713,7 @@ fn build_target(request: &Request) -> Outcome {
         if request.flag("unsigned") || request.flag("allow-unpinned-host-pack") {
             return usage("Omit --unsigned and --allow-unpinned-host-pack for Windows.");
         }
-        let missing = "This toolchain has no Windows packager. For a plain preview on Windows, \
-            run `contract build app.contract --target windows -o app.plan` and then \
-            `exact-windows app.plan`. For apps with native integrations or TypeScript, \
-            see host/windows/README.md.";
-        if !request.flag("plan") {
-            let finding = Diagnostic::new(ids::BUILD_PRODUCER_UNAVAILABLE, missing);
-            return package_refusal(host_str, profile, release, finding);
-        }
-        let mut blockers = vec![missing.to_owned()];
-        let mode = plan_host(platform, None, None).map_err(|e| blockers.push(e.reason));
-        return Outcome::new(
-            json!({
-                "target":host_str, "profile":profile.as_str(), "release":release,
-                "permits_native_code_ota":profile.permits_native_code_ota(),
-                "build_mode":mode.ok(), "privacy_manifest":null, "symbol_archive":null,
-                "state":"blocked", "blockers":blockers, "distributable":false,
-            }),
-            format!("build windows --plan blocked. {}", blockers.join(" ")),
-        );
+        return windows::build(request, profile);
     }
     build_mobile(request, platform, profile, release)
 }

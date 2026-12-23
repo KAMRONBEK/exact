@@ -37,15 +37,6 @@ impl Deferred {
         self.collecting.is_some() && !self.waiting.is_empty()
     }
 
-    /// The layout of `node` in the last resize that waits to be recorded.
-    pub(crate) fn placed(&self, node: NodeKey) -> Option<FragmentId> {
-        let records = |resize: &Resize| {
-            let rec = resize.records.iter().rev().find(|rec| rec.child == node)?;
-            Some(rec.fragment)
-        };
-        self.waiting.iter().rev().find_map(records)
-    }
-
     /// Drops the resizes of a turn that rolls back.
     pub(crate) fn drop_turn(&mut self, arena: &FragmentArena) {
         self.waiting.retain(|resize| {
@@ -133,7 +124,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             .retain_all(records.iter().map(|rec| rec.fragment));
         // The next pass finds a box's answers in its parent's last layout, or in the cache
         // where this pass laid the parent out twice.
-        let mut runs: HashMap<NodeKey, u64> = HashMap::new();
+        let mut runs: HashMap<NodeKey, u64> = HashMap::with_capacity(records.len());
         let mut twice = HashSet::new();
         let mut last = 0;
         for rec in &records {
@@ -194,6 +185,7 @@ impl LayoutJob {
         if self.state.deferred.roots.is_empty() || !between {
             return;
         }
+        self.state.placed.get_mut().clear();
         for node in core::mem::take(&mut self.state.deferred.roots) {
             let Some(&(space_id, solver, _)) = self.state.accepted_roots.get(&node) else {
                 continue;

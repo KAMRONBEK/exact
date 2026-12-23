@@ -51,6 +51,9 @@ impl MeasureLeaf for Words {
     fn natural_block_is_final(&self) -> bool {
         true
     }
+    fn text_can_overflow(&self) -> bool {
+        true
+    }
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
         let width = known[0].unwrap_or(units(200));
         let fit = (width.raw() / 64 / 40).max(1);
@@ -58,6 +61,7 @@ impl MeasureLeaf for Words {
         let mut metrics = LeafMetrics::fixed([width, known[1].unwrap_or(natural)]);
         metrics.contributions[1] = MinMaxSizes::fixed(natural);
         metrics.baseline = Some(units(16));
+        metrics.widest_line = width.max(units(40));
         if known[0].is_none() {
             metrics.contributions[0].min_content = units(40);
         }

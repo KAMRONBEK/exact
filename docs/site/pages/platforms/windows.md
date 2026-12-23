@@ -1,6 +1,6 @@
 # Run an app on Windows
 
-The Windows preview opens a compiled Contract plan in one resizable Win32 window. It uses the same engine as the other platforms and draws with Exact's CPU painter. There is no `exact dev windows` or Windows package yet: compile the app to a plan, then open the plan with `exact-windows`.
+The Windows preview opens a compiled Contract plan in one resizable Win32 window. It uses the same engine as the other platforms and draws with Exact's CPU painter. Compile the app to a plan and open it with `exact-windows`. There is no `exact dev windows` yet.
 
 ## Install the tools
 
@@ -12,6 +12,22 @@ cargo install --locked --path host/windows --features directwrite,web-pictures,f
 ```
 
 This installs `contract` and `exact-windows` beside `exact`. The `web-pictures` feature loads data and pictures over HTTP, `fields` shows a text field and `directwrite` draws text with Windows fonts. For data without pictures, use `reads` in place of `web-pictures`. Leave out a feature your app does not use. `exact setup` does not check Windows.
+
+## Build Hello from source
+
+Use the CLI built from the same checkout on Windows x64 with MSVC and the Windows SDK. Start in the root of the checkout.
+
+```powershell
+cargo fetch --locked
+cd apps/hello
+exact build windows --plan --json
+exact build windows
+.\.exact\build\windows\Hello.exe
+```
+
+The plan checks the source and host. The build also checks that the executable can load its embedded plan. If that check fails, fix the reported error in `app.contract` and build again. The previous executable stays in place.
+
+Copy just `Hello.exe` to try it elsewhere. This unsigned development build supports only Hello. Release builds and toolchains selected through `EXACT_TOOLCHAIN_ROOT` remain blocked.
 
 ## Run the app
 
@@ -60,4 +76,4 @@ The [Windows notes](https://github.com/expo/exact/blob/main/host/windows/README.
 
 ## Before you ship
 
-There is no Windows package or signed release yet. DirectWrite text, text services, UI Automation, GPU composition and signed delivery are still being qualified. Direct3D 12 is [out of scope for the beta](index.md#not-in-the-beta).
+Windows installers and signed releases are unavailable. DirectWrite text, text services, UI Automation, GPU composition and signed delivery are still being qualified. Direct3D 12 is [out of scope for the beta](index.md#not-in-the-beta).

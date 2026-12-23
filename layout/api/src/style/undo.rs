@@ -1089,6 +1089,9 @@ impl SimpleTree {
                 s.aspect_ratio.is_some()
                     || s.writing.mode != WritingMode::HorizontalTb
                     || s.block.is_some()
+                    || s.leaf_sizing.is_replaced()
+                        && s.size[0].is_auto_or_intrinsic()
+                        && deps.reads_basis(1, false)
                     || (matches!(s.display, Display::Flex | Display::InlineFlex)
                         && s.flex_direction.is_column()
                         && s.flex_wrap != FlexWrap::Nowrap),

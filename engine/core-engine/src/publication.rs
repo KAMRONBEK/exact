@@ -1318,7 +1318,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             insert(sides, exact_scene::Shortcut::new(node), keys);
         }
         #[cfg(exact_advisory)]
-        if let Some(hint) = carried::button_hint(kind, carried_ref).map_err(fault)? {
+        if let Some(hint) = carried::control_hint(kind, role, carried_ref).map_err(fault)? {
             insert(sides, exact_scene::AdvisoryTitle::new(node), hint);
         }
         #[cfg(exact_native)]

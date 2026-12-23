@@ -430,9 +430,7 @@ fn seeded_swift_bundle_plan_decoder() {
     }
     let resources = dir.path().join("Resources");
     fs::create_dir(&resources).unwrap();
-    compiled
-        .stage(dir.path(), dir.path(), &config, dedicated.vectors)
-        .unwrap();
+    compiled.stage(dir.path(), dir.path(), &config).unwrap();
     assert_eq!(
         fs::read(resources.join("vectors.bin")).unwrap(),
         exact_vector::bake_uikit(&compiled.plan).unwrap()

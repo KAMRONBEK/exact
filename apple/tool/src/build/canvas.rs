@@ -95,7 +95,7 @@ impl Configuration {
             clock: crate::selection::clock(plan),
             markdown: crate::selection::markdown_labels(plan),
             app_http: false,
-            button_hints: crate::selection::button_hints(plan),
+            button_hints: crate::selection::control_hints(plan),
         }
     }
 

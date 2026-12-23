@@ -409,6 +409,8 @@ fn compile_for(
         // The directory selects a candidate. Compatibility still requires the full plan check.
         if installed && link::plan_uses_images(&plan) {
             root.join("card")
+        } else if installed && crate::uses_single_line_inputs(&plan) {
+            root.join("editor")
         } else if installed && !plan.handlers.is_empty() {
             root.join("counter")
         } else {

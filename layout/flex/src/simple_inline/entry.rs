@@ -278,8 +278,10 @@ pub(super) fn solve_simple_flex(
     };
     let obs_mark = cold.obs_mark();
     macro_rules! run_buf {
-        ($n:expr) => {
-            solve_simple_flex_buf::<$n>(
+        ($item:expr, $id:expr) => {
+            solve_simple_flex_buf(
+                || $item,
+                || $id,
                 node,
                 &info,
                 space,
@@ -294,38 +296,18 @@ pub(super) fn solve_simple_flex(
         };
     }
     let res = match visible_kids {
-        1..=2 => run_buf!(2),
-        3..=4 => run_buf!(4),
-        5..=8 => run_buf!(8),
-        9..=MAX_INLINE_ITEMS if depth >= 16 => run_buf!(MAX_INLINE_ITEMS),
-        17..=32 if depth >= 40 => run_buf!(32),
+        1..=2 => run_buf!([SimpleItem::EMPTY; 2], [None; 2]),
+        3..=4 => run_buf!([SimpleItem::EMPTY; 4], [None; 4]),
+        5..=8 => run_buf!([SimpleItem::EMPTY; 8], [None; 8]),
+        9..=MAX_INLINE_ITEMS if depth >= 16 => run_buf!(
+            [SimpleItem::EMPTY; MAX_INLINE_ITEMS],
+            [None; MAX_INLINE_ITEMS]
+        ),
+        17..=32 if depth >= 40 => run_buf!([SimpleItem::EMPTY; 32], [None; 32]),
         _ => {
             cold_path();
-            let mut items = vec![SimpleItem::EMPTY; visible_kids];
-            let mut ids = if has_container {
-                vec![None; visible_kids]
-            } else {
-                Vec::new()
-            };
-            let mut guard = PrebuiltGuard::new(ctx.arena, &mut ids);
-            let id = solve_simple_flex_items(
-                node,
-                &info,
-                space,
-                key,
-                provisional,
-                ctx,
-                cold,
-                budget,
-                depth,
-                &metrics,
-                &mut items,
-                &mut guard,
-            );
-            if id.is_none() {
-                guard.keep(tree, cold);
-            }
-            id
+            let ids = if has_container { visible_kids } else { 0 };
+            run_buf!(vec![SimpleItem::EMPTY; visible_kids], vec![None; ids])
         }
     };
     if res.is_none() {
@@ -335,10 +317,12 @@ pub(super) fn solve_simple_flex(
     res
 }
 
-/// Solves a container of at most `N` items without allocating for them.
+/// Solves a container with the buffers for its items in a frame of their own.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn solve_simple_flex_buf<const N: usize>(
+fn solve_simple_flex_buf<I: AsMut<[SimpleItem]>, F: AsMut<[Option<FragmentId>]>>(
+    items: impl FnOnce() -> I,
+    ids: impl FnOnce() -> F,
     node: NodeKey,
     info: &NodeInfo<'_>,
     space: &ConstraintSpace,
@@ -350,9 +334,10 @@ fn solve_simple_flex_buf<const N: usize>(
     depth: u8,
     m: &ContainerMetrics,
 ) -> Option<FragmentId> {
-    let mut items = [SimpleItem::EMPTY; N];
-    let mut ids = [None; N];
-    let mut guard = PrebuiltGuard::new(ctx.arena, &mut ids);
+    // Built apart, each is written in place. A pair of them would be copied.
+    let mut items = items();
+    let mut ids = ids();
+    let mut guard = PrebuiltGuard::new(ctx.arena, ids.as_mut());
     let id = solve_simple_flex_items(
         node,
         info,
@@ -364,7 +349,7 @@ fn solve_simple_flex_buf<const N: usize>(
         budget,
         depth,
         m,
-        &mut items,
+        items.as_mut(),
         &mut guard,
     );
     if id.is_none() {

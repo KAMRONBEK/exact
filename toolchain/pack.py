@@ -417,7 +417,7 @@ def stage_windows_android(core, builder, executable, kit):
     recipes = core / "android"
     stage_windows_host(examples / "hello", recipes, builder, executable)
     if kit == "plain":
-        for name in ("counter", "card"):
+        for name in ("counter", "card", "editor"):
             app = examples / name
             app.mkdir()
             shutil.copyfile(examples / "hello/app.json", app / "app.json")

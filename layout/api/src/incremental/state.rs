@@ -36,6 +36,7 @@ impl LayoutJob {
             leaf_memos: _, // Non-owning epoch-keyed host-leaf memo hints.
             accepted_roots,
             patched_live,
+            placed: _, // Read again from the accepted layout.
             patched_above,
             txn,
             bookmarks: _, // Non-owning solver cache hints, stamped by the accepted fragment.
@@ -210,6 +211,7 @@ fn txn_text(txn: &TxnState, out: &mut String) {
         scratch_heap,
         scratch_queued,
         pending_obs: _,
+        run_before: _,
     } = txn;
     let _ = writeln!(
         out,

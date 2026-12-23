@@ -22,7 +22,7 @@
 | `1252/package-target` | The builder and checker use the macOS package target (D2). | `cargo test -p exact-cli --test table macos_checks_keyboard_overlay_support_for_the_window_host` | holds |
 | `1252/check-scroll` | The checker accepts AppKit scroll padding and margins (D2). | `cargo test -p exact-cli --test table macos_check_recognizes_native_scroll_padding_and_margins` | holds |
 | `1252/scale-origin` | D3 places a view around its literal pivot. Select playback separately from immediate transforms. | `cargo test -p exact-macos --test select mac_scale_pivot` | holds |
-| `1252/opacity-keyframes` | D3 keeps a fade continuous through a safe-area change, turns a keyframe rotation about the view centre, plays a keyframe translation from the static translation and removes the interactive view before its exit finishes. | `cargo test -p exact-macos --test appkit_hardware mail::collection_sides -- --ignored --test-threads=1` | holds |
+| `1252/opacity-keyframes` | D3 keeps a fade continuous through a safe-area change, rotates and scales about the view centre while translating and removes the interactive view before its exit finishes. | `cargo test -p exact-macos --test appkit_hardware mail::collection_sides -- --ignored --test-threads=1` | holds |
 | `1252/layout-motion` | D3 moves retained cards with a native spring. Reversing during scale preserves their presented edges. Safe-area changes place the grid immediately. | `cargo test -p exact-macos --test appkit_hardware mail::collection_sides -- --ignored --test-threads=1` | holds |
 | `1252/transition` | D3 keeps the scaled corner fixed on presented frames, reverses from the displayed pose, runs independent translation, opacity and background color clocks, and stops at the model values on `none`. | `cargo test -p exact-macos --test appkit_hardware mail::collection_sides -- --ignored --test-threads=1` | holds |
 | `1252/collection-sides` | A change to the safe sides of a covering window changes column count while preserving the vertical reading position, zero horizontal travel and the cover’s drawing and hit area (D3). | `cargo test -p exact-macos --test appkit_hardware mail::collection_sides -- --ignored --test-threads=1` | holds |
@@ -898,14 +898,37 @@ These offscreen checks do not establish frontmost VoiceOver behavior.
 #### Opacity and transform keyframes
 
 Select the shared Apple track builder only for a plan that uses keyframes.
-AppKit accepts opacity, translation and planar rotation tracks. Check every
+AppKit accepts opacity, translation, scale and planar rotation tracks. Check every
 choice of each entry and exit animation. Report the authored binding if
 any choice uses an unsupported track.
 
-Placement applies the static transform. Play the difference between each
-keyframe and that transform. Rotate about the layer centre. On entry and
-exit, only the last animation on each channel plays. Removing it restores
-the earlier track at its current time. Keep infinite animations attached
+Placement applies the static transform. Rotate and scale about the placed
+centre. Divide each scale stop by the signed scale already on the layer.
+A view placed at zero scale stays hidden. Move the origin on the scale
+clock so that a separate translation keeps its own timing. When an exit
+interrupts an entry, resolve its stops against the displayed scale and
+shrink about the displayed centre. If that scale is zero, the exit stays
+hidden. The exit takes the sign of the static scale. If the entry shows the
+opposite sign, the exit ends at the negated stop.
+
+The exit can start away from the displayed centre when a rotation track is
+running, paused or held on the entry. The in-process presentation layer
+composes the additive matrices in a different order from the window server.
+
+A change of the static scale resolves the running tracks again at their
+current time. A transition and a keyframe on the same channel both play:
+translations add and scales multiply. While both scales run, the centre can
+drift. A layout transition that reverses or resizes the view during a scale
+track can also jump.
+
+The collection window renders an 80 by 30 toast at 50, 100 and 200 ms. It
+grows from quarter to half scale over 100 ms while it rises for 200 ms.
+The centre follows the rise to within half a pixel. A box caught 8
+points into a slide keeps its centre while its exit shrinks it. A box
+placed at half scale and 30 degrees keeps its centre while it turns.
+
+On entry and exit, only the last animation on each channel plays.
+Removing it restores the earlier track at its current time. Keep infinite animations attached
 when AppKit reorders a layer.
 
 Keep the clock with the mounted layer and generation across a move,
@@ -2488,6 +2511,16 @@ Raster images, system symbols and SVG can appear in a worker list.
 An option whose icon comes from data shows the same system symbol as a
 literal reference to the icon. Check the first mount and reuse of a
 keyed row with a different icon (LLP 1190 C7).
+
+An icon in the app's Forma file with a template SVG and no `sf` name is a
+drawing, not a system symbol. The build writes these icons after the plan's
+own drawings in `vectors.bin`, as it does for iOS. An image, a button, a
+toolbar item and a menu bar item each look for the name there first. The
+longer side of the icon takes the font size in an image or a button, 17
+points in the toolbar and 18 in the menu bar. In the toolbar and the menu bar,
+and in a button without a tint, the icon is a template image and takes the
+color of its control. Drawings ship with the app, so a changed icon needs a
+new build. A release build without such an icon links no reader for them.
 
 AppKit clears the old bitmap on a source change. It batches natural sizes at the
 end of the turn so a cache hit during scene application cannot reenter the

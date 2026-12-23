@@ -826,6 +826,10 @@ extension SessionView {
     func paintChildren(_ id: UInt32, in snapshot: Snapshot) -> [UInt32] { snapshot.children(id) }
   #endif
   func remove(_ id: UInt32) {
+    retireAccess(id)
+    removePresentation(id)
+  }
+  private func removePresentation(_ id: UInt32) {
     prepareExitMotionHook(self, id)
     #if IMAGES
       #if !(NAVIGATION || ALERTS)
@@ -838,13 +842,6 @@ extension SessionView {
         adoptedPromptFields.remove(id)
       #endif
       if let input = views[id] as? TextInputView { retireField(id, input) }
-    #endif
-    #if ACCESSIBILITY
-      if let element = accessObjects.removeValue(forKey: id)?.1 {
-        containerAccess.remove(ObjectIdentifier(element))
-      }
-      presentedStates.removeValue(forKey: id)
-      liveRegionCadence.removeValue(forKey: id)
     #endif
     accessCustom.remove(id)
     #if NAVIGATION || ALERTS
@@ -926,7 +923,7 @@ extension SessionView {
     if !(view is UIImageView) && !isVideoViewHook(self, view) && !isNativeViewHook(self, view) {
       view.isAccessibilityElement = role != .none && role != .list && role != .listitem
     }
-    applyButtonHint(view, n, s)
+    if n.kind != SceneKind.field.rawValue { applyControlHint(view, n, s) }
     presentAccess(view, id, inert: inert)
     if isSystemPicker(self, view) {
       view.isAccessibilityElement = true
@@ -954,12 +951,13 @@ extension SessionView {
       return
     }
     worked("updated", id)
+    applyViewlessHint(n, snapshot)
     switch presentationTier(n, snapshot) {
     case .nothing:
-      remove(id)
+      removePresentation(id)
     case .layer:
       #if APPEARANCE
-        if views[id] != nil { remove(id) }
+        if views[id] != nil { removePresentation(id) }
         let item = layers[id] ?? takePooledLayer() ?? CALayer()
         suppressLayerActions(item)
         layers[id] = item
@@ -998,7 +996,7 @@ extension SessionView {
         remove(id)
       }
       #if APPEARANCE
-        if layers[id] != nil && views[id] == nil { remove(id) }
+        if layers[id] != nil && views[id] == nil { removePresentation(id) }
       #endif
       let view: UIView
       if let held = views[id] {

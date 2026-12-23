@@ -94,6 +94,32 @@ impl MatchPattern {
     }
 }
 
+impl std::fmt::Display for MatchPattern {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Variant {
+                qualifier,
+                variant,
+                bindings,
+            } => {
+                if let Some(qualifier) = qualifier {
+                    write!(f, "{qualifier}.")?;
+                }
+                f.write_str(variant)?;
+                if bindings.is_empty() {
+                    return Ok(());
+                }
+                write!(f, "({})", bindings.join(", "))
+            }
+            Self::StrLits(values) => {
+                let quoted: Vec<_> = values.iter().map(|v| format!("{v:?}")).collect();
+                f.write_str(&quoted.join(" | "))
+            }
+            Self::Wildcard => f.write_str("_"),
+        }
+    }
+}
+
 /// One arm of an [`crate::ast::Expr::EnumMatch`] (`LLP 1196` D2b, `LLP 1223.001` D6).
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnumMatchArm {

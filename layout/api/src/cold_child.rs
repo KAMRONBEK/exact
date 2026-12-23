@@ -218,14 +218,15 @@ impl ColdContext<'_> {
         space: &ConstraintSpace,
         children: usize,
     ) -> Option<u64> {
-        let norm = space.normalize_for(info.deps, info.hints);
-        let same = ctx.arena.with(self.prev?, |f| {
+        let prev = self.prev?;
+        let same = ctx.arena.with(prev, |f| {
             f.node == node
                 && f.children.len() == children
                 && f.out_of_flow.is_empty()
                 && f.provisional == ctx.provisional
-                && ctx.arena.space(f.key.0) == norm
         });
+        let norm = || space.normalize_for(info.deps, info.hints);
+        let same = same && ctx.arena.laid_out_in(prev, &norm());
         same.then(|| self.prev_serial(node)).flatten()
     }
 
@@ -253,10 +254,12 @@ impl ColdContext<'_> {
         &self,
         arena: &FragmentArena,
         slot: Option<(FragmentId, usize)>,
-        child: (NodeKey, &NodeInfo<'_>),
+        (node, info): (NodeKey, &NodeInfo<'_>),
         space: &ConstraintSpace,
     ) -> Option<FragmentId> {
-        self.reuse_at(arena, slot?, child, space)
+        let at = slot?;
+        let norm = space.normalize_for(info.deps, info.hints);
+        self.reuse_at(arena, at, node, &norm, info.epoch)
     }
 
     #[inline(never)]
@@ -264,12 +267,11 @@ impl ColdContext<'_> {
         &self,
         arena: &FragmentArena,
         (parent, index): (FragmentId, usize),
-        (node, info): (NodeKey, &NodeInfo<'_>),
-        space: &ConstraintSpace,
+        node: NodeKey,
+        norm: &ConstraintSpace,
+        epoch: Epoch,
     ) -> Option<FragmentId> {
-        let (deps, hints) = (info.deps, info.hints);
-        let id =
-            arena.reuse_child_if_matches(parent, index, node, info.epoch, space, deps, hints)?;
+        let id = arena.reuse_child_if_matches(parent, index, node, epoch, norm)?;
         if self.outdated(node, id) {
             arena.release(id);
             return None;
@@ -284,12 +286,12 @@ impl ColdContext<'_> {
         (node, info): (NodeKey, &NodeInfo<'_>),
         space: &ConstraintSpace,
     ) -> Option<(FragmentId, bool)> {
-        if let Some(id) = self.reuse_slot(ctx.arena, slot, (node, info), space) {
+        let (norm, epoch) = (space.normalize_for(info.deps, info.hints), info.epoch);
+        if let Some(id) = slot.and_then(|at| self.reuse_at(ctx.arena, at, node, &norm, epoch)) {
             return Some((id, true));
         }
-        let (deps, hints, epoch) = (info.deps, info.hints, info.epoch);
         let solver = info.style.display.child_solver();
-        let id = self.lookup_cached(ctx, node, solver, space, deps, hints, epoch)?;
+        let id = self.lookup_cached(ctx, node, solver, &norm, epoch)?;
         Some((id, false))
     }
 

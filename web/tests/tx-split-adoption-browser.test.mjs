@@ -492,6 +492,12 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
         await call('Page.addScriptToEvaluateOnNewDocument', {
           source: `(() => {
             window.__API = {get: 0, posts: []};
+            window.__REMOVED_MARKDOWN = [];
+            new MutationObserver((records) => {
+              for (const {removedNodes} of records) for (const node of removedNodes) {
+                if (node.dataset?.k?.startsWith('m')) window.__REMOVED_MARKDOWN.push(node.dataset.k);
+              }
+            }).observe(document, {childList: true, subtree: true});
             const orig = window.fetch.bind(window);
             window.fetch = async (url, opts) => {
               const s = String(url);
@@ -634,6 +640,20 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
           path: '/',
           heading: 'Storefront Home',
         });
+      } finally {
+        await browser.cdp.send('Target.closeTarget', {targetId});
+      }
+    }
+
+    // 1C. A product without its own document loads the shared one, which keeps the Markdown of each row.
+    {
+      const {targetId, evaluate} = await openPage('/products/item-12', true);
+      try {
+        await fixtureReady({evaluate}, 'shared product', `document.querySelector('[data-testid="pdp-title"]')?.textContent === 'Jacket 12'`);
+        expect(await evaluate(`({
+          text: [...document.querySelectorAll('[data-k^="m"]')].map((node) => node.textContent),
+          removed: window.__REMOVED_MARKDOWN,
+        })`)).toEqual({text: ['Free', ' for members', 'Free', ' for members'], removed: []});
       } finally {
         await browser.cdp.send('Target.closeTarget', {targetId});
       }

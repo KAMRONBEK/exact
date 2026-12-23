@@ -74,6 +74,9 @@ fn installed_android(plain: bool) {
     assert_eq!(plan(), "blocked");
     build(false);
     let counter = include_str!("../../../toolchain/android/counter.contract");
+    let editor = include_str!("../../../toolchain/android/editor.contract");
+    fs::write(&source, editor).unwrap();
+    assert_eq!(plan(), if plain { "prepared" } else { "blocked" });
     if plain {
         fs::write(&source, counter.replace("Add one", "Increment")).unwrap();
         assert_eq!(plan(), "prepared");
@@ -117,6 +120,14 @@ fn installed_android(plain: bool) {
         assert_eq!(plan(), "blocked");
         build(false);
         assert_eq!(fs::read(&apk).unwrap(), counter_apk);
+        fs::write(&source, editor.replace("Editing", "Typing")).unwrap();
+        assert_eq!(build(true)["result"]["signing"], "local-test");
+        let edited = fs::read(&apk).unwrap();
+        assert!(edited.windows(6).any(|b| b == b"Typing"));
+        fs::write(&source, editor.replace("draft = value", "draft = draft")).unwrap();
+        assert_eq!(plan(), "blocked");
+        build(false);
+        assert_eq!(fs::read(&apk).unwrap(), edited);
         write_card(&app);
         assert_eq!(plan(), "prepared");
         build(true);

@@ -64,8 +64,8 @@ Publish the host sets for the apps and profiles the release supports.
 
 On Windows x64, set `EXACT_ANDROID_KIT=plain` when running `toolchain/pack.py`.
 The packer needs the Windows Android source build prerequisites in LLP 1209.002 D1.
-It builds Hello, an interactive counter and a styled image card. Each example
-under `examples/{hello,counter,card}` has its own verified host in the pinned
+It builds Hello, a counter, a styled image card and a text editor. Each example
+under `examples/{hello,counter,card,editor}` has its own verified host in the pinned
 `android-builder` part. Set `EXACT_ANDROID_KIT=hello` for Hello alone. Omit the variable for a toolchain without Android.
 With the Android SDK, NDK and JDK installed, run `exact setup --check`,
 `exact build android --plan` and `exact build android` in a pinned copy of

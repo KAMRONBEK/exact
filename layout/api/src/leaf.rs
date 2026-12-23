@@ -476,7 +476,7 @@ fn read_memoized_miss(
 
 /// Whether lines that reach past the box show there.
 #[cold]
-fn shows_overflow(source: &dyn MeasureLeaf, tree: &dyn LayoutTree, node: NodeKey) -> bool {
+pub fn shows_overflow(source: &dyn MeasureLeaf, tree: &dyn LayoutTree, node: NodeKey) -> bool {
     source.text_can_overflow() && tree.style(node).overflow.contains(&Overflow::Visible)
 }
 

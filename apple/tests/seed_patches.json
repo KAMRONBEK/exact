@@ -164,6 +164,7 @@
     "modal-without-name",
     "moves-scroll-clip",
     "never-acknowledges",
+    "omit-replacement",
     "omits-released-status",
     "overlaps-opposite-border",
     "pops-before-back-guard",
@@ -545,6 +546,15 @@
     {
       "file": "ApplierApply.swift",
       "seeds": [
+        "omit-replacement"
+      ],
+      "infrastructure": false,
+      "find": "    syncTabBarHostHook(self)\n",
+      "replace": "    if whole || !seeded(\"omit-replacement\") { syncTabBarHostHook(self) }\n"
+    },
+    {
+      "file": "ApplierApply.swift",
+      "seeds": [
         "misses-removed-scroll-ancestor"
       ],
       "infrastructure": false,
@@ -724,8 +734,8 @@
         "keeps-tier"
       ],
       "infrastructure": false,
-      "find": "    switch presentationTier(n, snapshot) {\n    case .nothing:\n      remove(id)\n",
-      "replace": "    var shownTier = presentationTier(n, snapshot)\n    #if DOCUMENT_HEAD\n      if n.kind == SceneKind.head.rawValue && seeded(\"head-mounts-view\") { shownTier = .view }\n    #endif\n    switch shownTier {\n    case .nothing:\n      if seeded(\"keeps-tier\") { return }\n      remove(id)\n"
+      "find": "    switch presentationTier(n, snapshot) {\n    case .nothing:\n",
+      "replace": "    var shownTier = presentationTier(n, snapshot)\n    #if DOCUMENT_HEAD\n      if n.kind == SceneKind.head.rawValue && seeded(\"head-mounts-view\") { shownTier = .view }\n    #endif\n    switch shownTier {\n    case .nothing:\n      if seeded(\"keeps-tier\") { return }\n"
     },
     {
       "file": "ApplierApply.swift",
