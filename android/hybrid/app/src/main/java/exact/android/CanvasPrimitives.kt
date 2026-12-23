@@ -86,6 +86,14 @@ internal class CanvasPrimitives(
      * text or symbol, the scheme's ink.
      */
     fun contentColour(scene: SceneState, node: SceneNode, fallbackInk: Int, depth: Int = 0): Int {
+        if (depth == 0 && node.kind == KIND_BUTTON && node.width > 0f && node.height > 0f) {
+            val caption = scene.buttonCaption(node)
+            val part = caption.face ?: caption.symbol
+            if (part != null) {
+                if (!part.hasTextColor) return fallbackInk
+                if ((part.textColor ushr 24) != 0) return part.textColor
+            }
+        }
         if (node.kind == KIND_TEXT && node.text.isNotEmpty() && node.width > 0f && node.height > 0f) {
             if (!node.hasTextColor) return fallbackInk
             if ((node.textColor ushr 24) != 0) return node.textColor
@@ -212,6 +220,50 @@ internal class CanvasPrimitives(
             drawFill(canvas, gradient, node, wPx, hPx, hasRadius)
             gradient.shader = null
         }
+    }
+
+    internal fun canUseBelowPage(scene: SceneState, page: SceneNode, width: Int, hasGesture: Boolean): Boolean =
+        page.kind == KIND_BOX && !page.isCovered && !page.isDialogRoot &&
+            page.opacity >= 1f && page.bgColor ushr 24 == 255 &&
+            page.shownX == 0f && page.shownY == 0f && (page.shownWidth * density).roundToInt() == width &&
+            page.radiusTL <= 0f && page.radiusTR <= 0f && page.radiusBL <= 0f && page.radiusBR <= 0f &&
+            !page.animatingLayout && scene.columnOf(page.id) == null && !scene.transforms.hasTransform(page.id) &&
+            !hasGesture && !(EXACT_GRADIENTS_ENABLED && scene.gradients.hasGradient(page.id))
+
+    /**
+     * Draw a simple solid-fill leaf box directly at `(xPx, yPx)` without `canvas.save` / `translate`
+     * / `restoreToCount` overhead. Returns `false` if the node needs the general path (children,
+     * borders, gradients, non-uniform radius, opacity, column clip, or non-BOX kind).
+     */
+    fun tryDrawSimpleLeaf(
+        canvas: Canvas,
+        scene: SceneState,
+        node: SceneNode,
+        xPx: Float,
+        yPx: Float,
+        wPx: Float,
+        hPx: Float,
+    ): Boolean {
+        if (node.kind != KIND_BOX || node.children.isNotEmpty() || node.opacity < 0.999f ||
+            hasBorder(node) || (EXACT_GRADIENTS_ENABLED && scene.gradients.hasGradient(node.id))
+        ) {
+            return false
+        }
+        val bg = node.bgColor
+        if (bg == 0 || wPx <= 0f || hPx <= 0f) return true
+        val hasRadius = node.radiusTL > 0f || node.radiusTR > 0f || node.radiusBR > 0f || node.radiusBL > 0f
+        if (!hasRadius) {
+            rectFillPaint.color = bg
+            canvas.drawRect(xPx, yPx, xPx + wPx, yPx + hPx, rectFillPaint)
+            return true
+        }
+        if (uniformRadius(node)) {
+            fillPaint.color = bg
+            val r = node.radiusTL * density
+            canvas.drawRoundRect(xPx, yPx, xPx + wPx, yPx + hPx, r, r, fillPaint)
+            return true
+        }
+        return false
     }
 
     fun punchClearShape(canvas: Canvas, clear: Paint, node: SceneNode, wPx: Float, hPx: Float) {

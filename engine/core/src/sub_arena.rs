@@ -203,27 +203,6 @@ impl SubArenaTable {
         Ok(())
     }
 
-    /// Update the quota for an already-registered sub-arena on remount (`LLP 1222.000`).
-    /// Refuses cross-profile updates and refuses tightening below current live usage.
-    pub fn update_quota(
-        &mut self,
-        id: SubArenaId,
-        expected_profile: SubArenaProfile,
-        quota: SubArenaQuota,
-    ) -> Result<(), CoreFault> {
-        let Some(entry) = self.arenas.get_mut(&id) else {
-            return Err(CoreFault::StaleScope);
-        };
-        if entry.profile != expected_profile {
-            return Err(CoreFault::StaleScope);
-        }
-        if entry.slots.len() > quota.max_slots as usize || entry.bytes_used > quota.max_bytes {
-            return Err(CoreFault::BudgetExceeded);
-        }
-        entry.quota = quota;
-        Ok(())
-    }
-
     /// Keep an empty arena's quarantine batches charged until acknowledgement,
     /// even if the arena ID is reused.
     pub fn unregister(&mut self, id: SubArenaId) -> Result<(), CoreFault> {
@@ -640,10 +619,6 @@ pub struct SubArenaTurn<'a, 'b> {
 }
 
 impl<'a, 'b> SubArenaTurn<'a, 'b> {
-    pub fn arena(&self) -> SubArenaId {
-        self.arena
-    }
-
     fn replace_bytes(
         &mut self,
         id: SlotId,

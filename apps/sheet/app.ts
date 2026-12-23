@@ -4,8 +4,9 @@ type Cell = {
 }
 type Row = { index: number, cells: Cell[] }
 type FillLimit = { row: number, column: number, lastRow: number, lastColumn: number }
+type ForwardSpan = { first: number, last: number }
 type Sheet = {
-  start: number, firstFormula: number, firstForward: number, columns: string[], rows: Row[],
+  start: number, firstFormula: number, forward: ForwardSpan[], columns: string[], rows: Row[],
   limits: FillLimit[], formulas: number, errors: number[], error: string, tsv: string,
 }
 
@@ -501,7 +502,7 @@ function csvRow(line: string, row: number): string[] {
 
 export function calculate(input: string, edits: readonly Edit[], csv: boolean, boundary: readonly Row[], replay: number): Sheet {
   const empty = (error: string): Sheet => ({
-    start: 0, firstFormula: 0, firstForward: 0, columns: [], rows: [], limits: [], formulas: 0, errors: [], error, tsv: "",
+    start: 0, firstFormula: 0, forward: [], columns: [], rows: [], limits: [], formulas: 0, errors: [], error, tsv: "",
   })
   if (input.length > 65536) return empty("Open a smaller table (64 KiB maximum).")
   if (input.includes("\u0000")) return empty("Remove null characters before opening this table.")
@@ -643,12 +644,12 @@ export function calculate(input: string, edits: readonly Edit[], csv: boolean, b
   const errors: number[] = []
   let formulas = 0
   let reads = 0
-  let firstForward = data.length
-  let evaluating = 0
+  const forward: ForwardSpan[] = []
+  let lastRead = 0
   function read(row: number, col: number, depth: number): number | string {
     if (depth > maxDepth || ++reads > 65536) throw "#LIMIT!"
     // A cache hit or a failing reference can still depend on a later edit.
-    if (row > evaluating && evaluating < firstForward) firstForward = evaluating
+    if (row > lastRead) lastRead = row
     const index = row * width + col
     const cached = results.get(index)
     if (typeof cached === "string") throw cached
@@ -679,7 +680,6 @@ export function calculate(input: string, edits: readonly Edit[], csv: boolean, b
     ? prior.index + 1 : 0
   let firstFormula = data.length
   for (let r = Math.min(start, replay); r < data.length; r++) {
-    evaluating = r
     const previous = start > 0 && r === start ? prior : rows.at(-1)
     const cells: Cell[] = []
     let sources = 0
@@ -727,6 +727,12 @@ export function calculate(input: string, edits: readonly Edit[], csv: boolean, b
         valueBytes: values + (above?.valueBytes || 0),
       })
     }
+    // A cut between rows is safe only when no earlier read crosses it.
+    if (lastRead > r) {
+      const span = forward.at(-1)
+      if (span && span.last >= r) span.last = lastRead
+      else forward.push({ first: r, last: lastRead })
+    }
     if (r >= start) rows.push({ index: r, cells })
   }
   // The reader consumes one leading byte order mark and one final newline.
@@ -735,5 +741,5 @@ export function calculate(input: string, edits: readonly Edit[], csv: boolean, b
   const bytes = rows[rows.length - 1].cells[width - 1].sourceBytes - 1 + byteLength(prefix) + suffix.length
   const tsv = bytes > 65536 ? ""
     : prefix + data.map(row => row.join("\t") + "\t".repeat(width - row.length)).join("\n") + suffix
-  return { start, firstFormula, firstForward, columns, rows, limits, formulas, errors, error: "", tsv }
+  return { start, firstFormula, forward, columns, rows, limits, formulas, errors, error: "", tsv }
 }

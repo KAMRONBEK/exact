@@ -528,6 +528,12 @@ pub(crate) fn file_picker(plan: &Plan, canvas: bool, all_controls: bool) -> bool
     !canvas && (all_controls || native(plan, "File"))
 }
 
+pub fn scroll_edge_bar(plan: &Plan) -> bool {
+    plan.router.is_some()
+        && property_values(plan, exact_schema::PropId::Hatch)
+            .any(|code| literal_string(plan, code) == Some("scroll-edge-bar"))
+}
+
 /// Select Swift sources with the complete catalogue. The base catalogue omits Image.
 pub fn native(plan: &Plan, kind: &str) -> bool {
     let Some(want) = exact_scene_images::Kind::named(kind).filter(|k| k.name() == kind) else {
@@ -922,18 +928,7 @@ pub fn typography(plan: &Plan) -> bool {
     })
 }
 
-/// Native dialogs and invokers select their own presentation and input adapter.
-pub fn alerts(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| {
-        b.kind == BindingKind::Prop
-            && match PropId::from_wire(b.id) {
-                Some(PropId::Commandfor | PropId::Popovertarget | PropId::Popover) => true,
-                Some(PropId::SemanticTag) => names_role(plan, b.expr, &["dialog"]),
-                Some(PropId::AccessibilityRole) => names_role(plan, b.expr, &["alertdialog"]),
-                _ => false,
-            }
-    })
-}
+pub use exact_core_plan::needs_dialogs as alerts;
 
 pub fn dialog_sheet(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| {

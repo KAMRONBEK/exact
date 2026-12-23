@@ -102,7 +102,9 @@ pub(super) fn split_drafts(
         let row_tables = crate::markup::row::tables(&mut local);
         let tables = local.member_tables.as_deref().unwrap_or_default();
         let code = &local.region_view_code;
-        let view = format!("(()=>{{{tables}{row_tables}{helpers}{code}return ({view});}})()");
+        let materials = projection::props::install_materials(&selected_plan);
+        let view =
+            format!("(()=>{{{materials}{tables}{row_tables}{helpers}{code}return ({view});}})()");
         raw_templates.insert(name.clone(), view);
         selections.insert(name, selected);
     }

@@ -388,6 +388,8 @@ pub(super) fn supports_open_paint(
                     field,
                     Some(F::Fill | F::Stroke | F::CaretColor | F::ColorScheme)
                 ))
+        || host == AdmissionHost::AndroidCanvas
+            && matches!(field, Some(F::Fill | F::Stroke | F::ColorScheme))
 }
 
 pub const UIKIT_PAINT_REPAIR: &str = r#"Choose supported literal values in every branch. For example, use color-scheme=(scheme == "dark" ? "dark" : "light")."#;

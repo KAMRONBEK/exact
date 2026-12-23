@@ -2,6 +2,96 @@ use super::*;
 use crate::lists::index::work::entries;
 use crate::state::work_tests::allocation_work;
 
+#[cfg(not(any(exact_host_appkit, exact_core_no_std)))]
+#[test]
+fn quiet_steps_keep_the_reader_and_refill_from_the_last_report() {
+    let source = r#"component App:
+  view:
+    list virtualized=true listStyle="none" height=200 width=120 estimated-item-height=40 testId="window":
+      for i in range(80) key=i:
+        view height=40
+"#;
+    for direction in [1., -1.] {
+        let start = 1400.;
+        let mut quiet = boot(source);
+        let mut every = boot(source);
+        let id = quiet.target("window").unwrap();
+        let other = every.target("window").unwrap();
+        for (s, list) in [(&mut quiet, id), (&mut every, other)] {
+            settle(s, list, start - direction * 200.);
+            settle(s, list, start);
+        }
+        // A 200-point report leaves 190 points of measured travel in front.
+        for i in 1..=16 {
+            let at = start + direction * f64::from(i) * 12.5;
+            settle(&mut every, other, at);
+            assert_eq!(quiet.move_quiet_window(id, at), i < 16);
+            if i == 16 {
+                settle(&mut quiet, id, at);
+                assert_eq!(
+                    quiet.window_quiet_interval(id),
+                    crate::lists::fixed_row_interval(start, at, 200., 3200., 40.)
+                );
+            }
+            assert_eq!(quiet.window_position(id), every.window_position(other));
+            assert_eq!(
+                quiet.observed_window_position(id),
+                every.observed_window_position(other)
+            );
+            let visible = |s: &Session, list| {
+                mounted_rows(s, list)
+                    .into_iter()
+                    .filter(|&i| {
+                        let top = i as f64 * 40.;
+                        top < at + 200. && top + 40. > at
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(visible(&quiet, id), visible(&every, other));
+        }
+    }
+}
+
+#[cfg(not(any(exact_host_appkit, exact_core_no_std)))]
+#[test]
+fn resizing_after_quiet_travel_matches_reporting_every_step() {
+    let source = r#"component App:
+  view:
+    list virtualized=true listStyle="none" height="100%" width=120 estimated-item-height=40 testId="window":
+      for i in range(80) key=i:
+        view height=40
+"#;
+    let plan = contract::compile(source).unwrap();
+    for height in [200, 320, 40] {
+        let resize = |quiet| {
+            let mut s = crate::boot(&plan, 1, Constraints::new(120 * 64, 250 * 64)).unwrap();
+            drain(&mut s);
+            let id = s.target("window").unwrap();
+            settle(&mut s, id, 1200.);
+            settle(&mut s, id, 1400.);
+            // The final resize makes the 150 points of travel exceed three viewports.
+            for at in [1450., 1500., 1550.] {
+                if quiet {
+                    assert!(s.move_quiet_window(id, at));
+                } else {
+                    settle(&mut s, id, at);
+                }
+            }
+            s.resize_roots(&[id], Constraints::new(120 * 64, height * 64))
+                .unwrap();
+            let (at, target) = s.window_preparation(id).unwrap();
+            assert_eq!(at, 1550.);
+            let frame = s.measure_window(id, at, target).unwrap();
+            assert_eq!(s.list(id).unwrap().quiet_origin, None);
+            if !frame.measured {
+                assert!(s.measure_window(id, at, target).unwrap().measured);
+            }
+            (mounted_rows(&s, id), s.window_quiet_interval(id))
+        };
+        assert_eq!(resize(true), resize(false), "height {height}");
+    }
+}
+
 #[cfg(exact_host_appkit)]
 #[test]
 fn mac_nearest_reveal_keeps_the_clip_covered_when_selection_reverses() {
@@ -504,6 +594,9 @@ fn uikit_keeps_mounted_cards_for_the_return_from_either_edge() {
             }
             assert_eq!(s.window_position(id), Some((at, 768.)));
         }
+        assert!(s.move_quiet_window(id, back));
+        assert_eq!(s.window_quiet_interval(id), Some(quiet));
+        assert!(s.move_quiet_window(id, edge));
         s.action(exact_plan::ActionsId(0), &[]).unwrap();
         drain(&mut s);
         assert_eq!(
@@ -531,6 +624,9 @@ fn uikit_crossing_a_tall_card_keeps_the_previous_card_for_the_next_report() {
     let card = s.target("card-2").unwrap();
     // A series of 80-point steps can stay quiet for more than three viewports.
     assert!(s.window_quiet_interval(id).unwrap().1 >= 5520.);
+    for i in 1..=43 {
+        assert!(s.move_quiet_window(id, 2080. + f64::from(i * 80)));
+    }
     settle(&mut s, id, 5600.);
     assert_eq!(mounted_rows(&s, id), [2, 3]);
     assert!(s.window_quiet_interval(id).is_none());

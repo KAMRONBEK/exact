@@ -2,7 +2,7 @@
 use super::Budget;
 use alloc::rc::Rc;
 use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
-use core::cell::{Cell, RefCell};
+use core::cell::{Cell, OnceCell, RefCell};
 use exact_core::keyed::{
     instances::{Context, Instances, LocalWrites},
     schedule::{Group, Place, Site, Topology},
@@ -14,6 +14,7 @@ use exact_plan::{BindingsId, NodesId, Opcode, Plan, RegionKind, SlotsId, Value};
 
 mod components;
 mod leaves;
+mod selectors;
 mod store;
 pub use components::{component_fills, component_scopes, Call, ComponentScope};
 pub use leaves::{LeafBinding, LeafBindingPlan, RetainedLabel};
@@ -43,7 +44,8 @@ pub struct Forest {
     bodies: RefCell<store::StepArena>,
     nodes: RefCell<Declarations<BindingsId>>,
     regions: RefCell<Sparse<crate::Region<u32>>>,
-    scopes: Vec<u32>,
+    selectors: OnceCell<Box<selectors::Cache>>,
+    scopes: Box<[u32]>,
     calls: RefCell<Sparse<Rc<Call>>>,
     initializers: Vec<(u32, SlotsId)>,
     arms: ArmFlags,
@@ -644,6 +646,7 @@ impl Template {
             bodies: RefCell::new(store::StepArena::new(lower)),
             nodes: RefCell::default(),
             regions: RefCell::default(),
+            selectors: OnceCell::new(),
             scopes: self.scopes.into_iter().map(ComponentScope::pack).collect(),
             calls: RefCell::default(),
             initializers,

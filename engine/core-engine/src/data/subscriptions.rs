@@ -25,7 +25,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         sequence: u64,
         value: exact_plan::Value,
     ) -> Verdict {
-        if let Err(verdict) = self.check_reply_admitted_data(cap) {
+        if let Err(verdict) = self.check_reply_admitted(cap) {
             return verdict;
         }
         let Some(session) = self.session.as_mut() else {

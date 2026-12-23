@@ -566,7 +566,7 @@ impl Build<'_, '_, '_> {
                     return false;
                 }
                 if item(i) {
-                    super::flow::local_absolute(self.doc, self.styles, self.computed, i)
+                    super::flow::local_absolute(self.doc, self.computed, i)
                 } else {
                     !s.positioned
                 }

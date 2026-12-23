@@ -343,23 +343,26 @@ component App:
     ] {
         let (_temp, mut request) =
             fixture(&format!("{app}        text \"Visible\" width={value}\n"));
-        request.development = false;
-        let site = prepare_untracked_size(&request);
-        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
-        let js = component_dom::extract_scripts(html);
-        component_dom::run(
-            &js,
-            r#"
+        for development in [false, true] {
+            request.development = development;
+            let site = prepare_untracked_size(&request);
+            let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+            let js = component_dom::extract_scripts(html);
+            component_dom::run(
+                &js,
+                r#"
 const errors = [];
+console.error = message => errors.push(message);
 globalThis.reportError = e => errors.push(e.message);
 buttons(root)[0].onclick(ev());
 if (walk(root).includes('Visible')) throw Error('committed an invalid width');
 queueMicrotask(() => {
   if (errors.length !== 1 || !errors[0].includes('Invalid width. Bind a number'))
-    throw Error('missing width diagnostic: ' + errors);
+    throw Error('expected one width diagnostic, got ' + errors);
 });
 "#,
-        );
+            );
+        }
     }
 }
 
@@ -456,6 +459,56 @@ fn calculated_lengths_require_whole_number_slots() {
     ] {
         let (_temp, request) = width(value);
         refused(&request, "divisor");
+    }
+}
+
+#[test]
+fn a_length_starts_from_a_constant_child_prop() {
+    let boxed = |start: &str, action: &str| {
+        let route = crate::expr_tests::days::BUILD_ROUTE;
+        format!(
+            r#"{route}component App:
+  view:
+    Box(start={start})
+
+component Box(start: number):
+  state size = start
+  state presses = 0
+  action press:
+    {action}
+  view:
+    column:
+      button "Press" press=press
+      view width=size
+      text `${{presses}}`
+"#
+        )
+    };
+    let count = "presses = presses + 1";
+
+    let (_temp, mut request) = fixture(&boxed("20 * 2", count));
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    assert!(html.contains(r#"style:"width:40px;""#), "{html}");
+
+    run_route_document(
+        &boxed("20 * 2", "size = 80"),
+        "index.html",
+        "/",
+        r#"
+const width = () => root.firstElementChild.children[1].getAttribute('style');
+const assert = require('node:assert/strict');
+assert.match(width(), /width:40px;/);
+buttons(root)[0].onclick(ev());
+assert.match(width(), /width:80px;/);
+"#,
+    );
+
+    let (_temp, mut request) = fixture(&boxed("-5", count));
+    for development in [false, true] {
+        request.development = development;
+        refused(&request, "nonnegative length");
     }
 }
 

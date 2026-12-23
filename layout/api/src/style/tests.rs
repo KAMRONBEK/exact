@@ -62,6 +62,51 @@ fn box_changes_read_each_new_set_of_dimensions_once() {
     }
 }
 
+/// A flex container gives its items their own percentage height, so the height it is given for
+/// percentages is part of its question only while its own box reads one.
+#[test]
+fn a_flex_container_keeps_the_percentage_height_from_its_items() {
+    let mut tree = SimpleTree::default();
+    let flex = BoxStyle {
+        display: Display::Flex,
+        ..Default::default()
+    };
+    let root = tree.insert(None, flex.clone());
+    let mut item = BoxStyle::default();
+    item.size[1] = LengthValue::Percent(1.);
+    tree.insert(Some(root), item);
+    let asked = |tree: &SimpleTree, height: i32| {
+        let space = crate::ConstraintSpace {
+            percent_basis: [None, Some(LayoutUnit::from_raw(height))],
+            ..Default::default()
+        };
+        space.normalize_for(tree.deps(root), tree.hints(root))
+    };
+    let reads = |tree: &SimpleTree| asked(tree, 64) != asked(tree, 128);
+    assert!(!reads(&tree));
+    type Edit = fn(&mut BoxStyle);
+    let edits: [(Edit, bool); 7] = [
+        (|s| s.size[1] = LengthValue::Percent(0.5), true),
+        (|s| s.max_size[1] = LengthValue::Percent(0.5), true),
+        (
+            |s| s.min_size[1] = LengthValue::Keyword(SizeKeyword::Stretch),
+            true,
+        ),
+        (|s| s.gap[1] = LengthValue::Percent(0.5), true),
+        (|s| s.inset[0] = LengthValue::Percent(0.5), true),
+        (|s| s.display = Display::Block, true),
+        (|s| s.size[0] = LengthValue::Percent(0.5), false),
+    ];
+    for (edit, expected) in edits {
+        let mut style = flex.clone();
+        edit(&mut style);
+        tree.set_style(root, style);
+        assert_eq!(reads(&tree), expected);
+        tree.set_style(root, flex.clone());
+        assert!(!reads(&tree));
+    }
+}
+
 #[test]
 fn restyling_keeps_child_and_text_reads_separate_through_rollback() {
     let mut tree = SimpleTree::default();

@@ -339,7 +339,7 @@ mod native {
 "#;
         let mut labels = Labels::new().unwrap();
         let plan = contract::compile(source).unwrap();
-        let host: Host = Host::boot(plan, "/", (), (), (120, 94)).unwrap();
+        let host: Host = Host::boot(plan, "/", (), Default::default(), (120, 94)).unwrap();
         let frame = paint_native(&host.view(), Surface::default(), &mut labels).frame;
         labels.check().unwrap();
         let first_ink = |y| {
@@ -359,8 +359,16 @@ mod native {
         let plan = contract::compile(BLOCKS).unwrap();
         let size = (372, 320);
         let links = exact_core_link::dynamic_images(exact_core_plan::StyleColumn::Neutral);
-        let host: Host =
-            Host::boot_measured(plan, "/", (), (), size, links, labels.platform()).unwrap();
+        let host: Host = Host::boot_measured(
+            plan,
+            "/",
+            (),
+            Default::default(),
+            size,
+            links,
+            labels.platform(),
+        )
+        .unwrap();
         let surface = Surface {
             backdrop: Some(host.find("base").unwrap()),
             dark: false,

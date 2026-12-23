@@ -121,6 +121,11 @@ fn has_write_under(writes: &[String], path: &str) -> bool {
 }
 
 impl<V: Clone + Default> Siblings<V> {
+    /// Before the first row, the site has read just its subject and keys.
+    pub fn can_select(&self, reads: &BTreeSet<usize>) -> bool {
+        self.changed.is_disjoint(reads) && self.parts.first().is_some_and(|p| !p.volatile)
+    }
+
     fn part(path: &str) -> Part<V> {
         Part {
             path: Rc::from(path),

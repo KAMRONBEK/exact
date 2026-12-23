@@ -1003,12 +1003,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             let node = numbers.stage(&reader, &mut staged, id).map_err(fault)?;
             // A back action added to or removed from a node that stays moves the outlet of
             // every keyed node below it: only a walk finds them.
-            if row
-                .properties
-                .string(StringProperty::NavigationBack)
-                .is_some()
-                != last.keyed.backs.contains(&node)
-            {
+            if helpers::has_back_action(&row) != last.keyed.backs.contains(&node) {
                 return Ok(None);
             }
             let key = key_of(&row);
@@ -1117,11 +1112,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 pending.extend(ids.iter().copied().zip(children.iter().copied()).rev());
                 children
             };
-            if row
-                .properties
-                .string(StringProperty::NavigationBack)
-                .is_some()
-            {
+            if helpers::has_back_action(&row) {
                 built.backs.push((node, true));
             }
             if let Some(key) = key_of(&row) {
@@ -1413,11 +1404,7 @@ fn outlet(
     let mut parent = row.layout.and_then(|l| l.parent);
     while let Some(id) = parent {
         let above = reader.get(id).ok_or("an ancestor is not mounted")?;
-        if above
-            .properties
-            .string(StringProperty::NavigationBack)
-            .is_some()
-        {
+        if helpers::has_back_action(&above) {
             return numbers.stage(reader, staged, id).map(Some).map_err(fault);
         }
         parent = above.layout.and_then(|l| l.parent);

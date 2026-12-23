@@ -4,6 +4,7 @@ import android.view.accessibility.AccessibilityNodeProvider
 import kotlin.math.cos
 import kotlin.math.sin
 
+internal const val TRANSFORM_HIT_TEST = true
 private const val AX_PAINTED_OVERLAY_SENTINEL = Int.MIN_VALUE + 2
 
 internal fun hitVirtualAtWithTransforms(

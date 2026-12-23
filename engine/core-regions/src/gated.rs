@@ -468,6 +468,7 @@ impl<G: Gate> Walk<'_, G> {
                     .and_then(|region| {
                         let subject_pc = region.subject.return_pc();
                         let split_rows = split && region.key.is_some();
+                        let mut selected = None;
                         let mut guard = split_rows.then(|| forest.empty_guard(i, p)).flatten();
                         let spec = &p.regions[i as usize];
                         let group = Group::Arm(spec.arms.start);
@@ -485,7 +486,21 @@ impl<G: Gate> Walk<'_, G> {
                             |branch, prefix, frame, run| {
                                 let row = frame.index.filter(|_| split_rows);
                                 if let Some(index) = row {
-                                    let unchanged = guard
+                                    if index == 0
+                                        && frame
+                                            .outer
+                                            .siblings()
+                                            .is_some_and(|(parts, reads)| parts.can_select(reads))
+                                    {
+                                        selected = forest.selected_keys(p, i, frame.outer);
+                                    }
+                                    let unchanged = selected.as_ref().is_some_and(|keys| {
+                                        let mut ids = super::occurrences(&prefix[path.len()..]);
+                                        ids.next().is_some_and(|id| {
+                                            !id.starts_with('d')
+                                                && !keys.iter().any(|key| key == id)
+                                        })
+                                    }) || guard
                                         .as_mut()
                                         .is_some_and(|g| g.still_empty(p, frame, index));
                                     if run.reuse(frame.outer, index, &prefix, rows.len(), unchanged)

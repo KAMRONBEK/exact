@@ -1,7 +1,6 @@
 //! Scroll and observation handling for `CoreEngine` (split from `input.rs` to stay under the
 //! 1,500-line source cap).
 use super::*;
-use exact_core::SlotId;
 use exact_core_plan::lists::WindowTarget;
 use exact_plan::EventKind::{Reachend, Reachstart, Scroll, Scrollend};
 

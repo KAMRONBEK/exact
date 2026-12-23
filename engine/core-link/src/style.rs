@@ -9,7 +9,7 @@
 //! decides; [`metric`], and the parser of a session's links, first write it as a named
 //! column has it ([`in_column`]), and the setter then reads a value no column decides.
 use super::{Declaration, Direction, StyleValue};
-use exact_core_plan::{presentation::UIKIT_GROUPED_ROW_INSET, supports_colour_roles};
+use exact_core_plan::{presentation::UIKIT_GROUPED_ROW_INSET, supports_colour_roles, BindingKey};
 use exact_kernel_style::style::{metrics::Column, roles, theme::typeface};
 use exact_kernel_style::{ColorValue, StyleId, StyleProps};
 use exact_plan::{BindingsRow, Plan, Value};
@@ -38,6 +38,21 @@ pub fn parse(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declar
     parse_with_roles(plan, binding, value, supports_colour_roles(None))
 }
 
+fn safe_area(value: &Value, column: Column) -> Option<Declaration> {
+    use exact_kernel_style::safe_area::Policy;
+    let auto = exact_core_plan::vocab::safe_area_padding(column);
+    Some(Declaration::Set(
+        match Policy::from_plan(value.as_str()?, auto)? {
+            Policy::Ignore(p) => StyleValue::Keyword(p.bits()),
+            Policy::Padding(edges) => StyleValue::SafePadding(edges),
+            Policy::Additional(waiver, edges) => StyleValue::SafeAdjustment(waiver.bits(), edges),
+            Policy::Controller(waiver, edges) => {
+                StyleValue::ControllerAdjustment(waiver.bits(), edges)
+            }
+        },
+    ))
+}
+
 // A class choice can omit the list padding on one arm. The product
 // evaluates that arm through the parser instead of the literal metric link.
 pub(super) fn product_literal(
@@ -47,6 +62,9 @@ pub(super) fn product_literal(
     column: Column,
     literal_colours: bool,
 ) -> Option<Declaration> {
+    if b.is_style(StyleId::SafeArea) {
+        return safe_area(value, column);
+    }
     let allow_roles = !literal_colours && supports_colour_roles(None);
     if !b.written && value.as_str() == Some("-exact-grouped-list-bottom") {
         return metric_with_roles(plan, b, value, column, allow_roles);
@@ -302,8 +320,7 @@ fn set(
         return value_in(prop, Literal::Str(value.as_str()?), None).map(Declaration::Set);
     }
     if id == K::SafeArea {
-        let policy = exact_kernel_style::safe_area::Ignore::from_plan(value.as_str()?)?;
-        return Some(Declaration::Set(StyleValue::Keyword(policy.bits())));
+        return safe_area(value, Column::Web);
     }
     if matches!(id, K::GridColumn | K::GridRow) {
         if matches!(value, Value::Option(None)) || unsets(binding.id, value) {
@@ -664,6 +681,9 @@ pub(super) fn parse_in_column(
     value: &Value,
     column: Column,
 ) -> Option<Declaration> {
+    if b.is_style(StyleId::SafeArea) {
+        return safe_area(value, column);
+    }
     let allow_roles = supports_colour_roles(Some(column));
     match in_column(plan, b, value, column) {
         Some(written) => parse_metric(plan, b, value, &written, column, allow_roles),
@@ -892,17 +912,7 @@ fn font_stack(plan: &Plan, family: &str) -> Option<u16> {
     if let Some((_, id)) = stack_keys(plan).find(|(k, _)| *k == key) {
         return Some(id);
     }
-    match family.to_ascii_lowercase().as_str() {
-        "system-ui" | "-apple-system" => Some(0),
-        "ui-sans-serif" => Some(1),
-        "sans-serif" => Some(2),
-        "ui-serif" => Some(3),
-        "serif" => Some(4),
-        "ui-monospace" => Some(5),
-        "monospace" => Some(6),
-        "ui-rounded" => Some(7),
-        _ => None,
-    }
+    exact_core_plan::generic_font_stack(family).map(|(_, index)| index)
 }
 
 #[cfg(test)]

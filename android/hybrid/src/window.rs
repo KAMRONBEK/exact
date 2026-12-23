@@ -19,7 +19,7 @@ pub struct AndroidApp {
 
 impl AndroidApp {
     pub fn from_bytes(plan_bytes: &[u8]) -> Result<Self, String> {
-        let plan = exact_plan::Plan::decode(plan_bytes).map_err(|e| e.to_string())?;
+        let plan = crate::core_engine::decode(plan_bytes)?;
         Ok(Self {
             app: exact_core_engine::ExactApp::new(plan),
             #[cfg(any(test, exact_root_settings))]

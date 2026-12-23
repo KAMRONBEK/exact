@@ -114,6 +114,30 @@ fn ack(revision: u64) -> Acknowledgement {
 }
 
 #[test]
+fn fixed_label_font_only_changes_have_the_same_delta_in_both_publishers() {
+    let label = |size| {
+        let mut t = Tables::default();
+        t.roots.push(1);
+        t.items.push(Item {
+            node: Node { node: 1, generation: 1, ..Node::default() },
+            children: Vec::new(),
+        });
+        t.sides.texts.insert(1, (Text::new(1), "Label".into()));
+        t.sides.fonts.insert(1, (Font::new(1, size), String::new()));
+        t
+    };
+    let mut producer = Producer::new(1, 1).unwrap();
+    producer.next(label(16.)).unwrap().unwrap();
+    producer.acknowledge(&ack(1)).unwrap();
+    let delta = producer.next(label(22.)).unwrap().unwrap();
+    assert!(delta.nodes.is_empty());
+    assert_eq!(delta.fonts, [Font::new(1, 22.)]);
+    let compared =
+        Revision::compare_label(delta.header, &label(16.), &label(22.), true).unwrap().unwrap();
+    assert_eq!(delta, compared);
+}
+
+#[test]
 fn an_unchanged_walk_needs_no_revision_number() {
     let mut producer = Producer::new(1, 1).unwrap();
     producer.revision = u64::MAX - 1;

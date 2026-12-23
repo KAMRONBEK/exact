@@ -948,3 +948,553 @@ fn duo_keyboard_list_reveals_the_note_and_resize_preserves_the_document() -> Res
     }
     Ok(())
 }
+
+fn edge_picture(owner: Frame, safe: Frame, hero: Frame, body: Frame, foot: Frame) -> bool {
+    let [x, y, w, h] = owner;
+    let [left, top, width, height] = safe;
+    close(hero[0], x)
+        && close(hero[1], y)
+        && close(hero[2], w)
+        && close(hero[1] + hero[3], top + 200.)
+        && close(body[0], left)
+        && close(body[1], top + 200.)
+        && close(body[2], width)
+        && close(body[1] + body[3], top + height - 24.)
+        && close(foot[0], x)
+        && close(foot[2], w)
+        && close(foot[1], top + height - 24.)
+        && close(foot[1] + foot[3], y + h)
+}
+
+fn bottom_pair(owner: Frame, safe: Frame, fill: Frame, fixed: Frame) -> bool {
+    let end = owner[1] + owner[3];
+    close(fill[1] + fill[3], end)
+        && fill[1] < safe[1] + safe[3]
+        && close(fixed[1] + fixed[3], end)
+        && close(fixed[3], 44.)
+        && close(fill[0], safe[0])
+        && close(fill[0] + fill[2], fixed[0])
+        && close(fixed[0] + fixed[2], safe[0] + safe[2])
+}
+
+#[test]
+fn edge_art_rejects_clipped_paint_double_clearance_and_a_stretched_aligned_box() {
+    let owner = [0., 0., 466., 678.];
+    let safe = [0., 82., 382., 562.];
+    let art = |hero, body, foot| edge_picture(owner, safe, hero, body, foot);
+    let hero = [0., 0., 466., 282.];
+    let body = [0., 282., 382., 338.];
+    let foot = [0., 620., 466., 58.];
+    assert!(art(hero, body, foot));
+    assert!(!art([0., 82., 382., 200.], body, foot));
+    assert!(!art([0., 0., 382., 282.], body, foot));
+    assert!(!art(hero, [0., 364., 382., 256.], foot));
+    assert!(!art(hero, body, [0., 620., 466., 24.]));
+    let fill = [0., 600., 294., 78.];
+    assert!(bottom_pair(owner, safe, fill, [294., 634., 88., 44.]));
+    assert!(!bottom_pair(owner, safe, fill, [294., 600., 88., 78.]));
+    assert!(!bottom_pair(owner, safe, fill, [294., 600., 88., 44.]));
+}
+
+#[test]
+#[ignore = "compares mounted edge art, labels and aligned fills with UIKit"]
+fn duo_art_and_edge_choices_follow_the_page() -> Result<()> {
+    let steps = [
+        json!({"check-edge-art":"yes","wait-for-clock":"settle","observe-wake-pair":"yes"}),
+        json!({"open":"/safe-areas/edge-art","wait-for-clock":"settle"}),
+        json!({"open":"/safe-areas/ignore","wait-for-clock":"settle"}),
+        json!({"back":"yes","wait-for-clock":"settle"}),
+        json!({"wait-for-clock":"settle"}),
+        json!({"back":"yes","wait-for-clock":"settle"}),
+        json!({"wait-for-clock":"settle","observe-wake-pair":"yes"}),
+    ];
+    let states = duo_presentations("EdgeArt", "/safe-areas/nav-inline", &steps)?;
+    assert_eq!(states.len(), steps.len() + 1);
+    for (i, state) in states.iter().enumerate().skip(1) {
+        if matches!(i, 1 | 6 | 7) {
+            assert_eq!(state["url"], "/safe-areas/nav-inline");
+            assert_eq!(state["contentScroll"]["automatic"], true);
+            for key in ["frame", "adjusted", "offset"] {
+                assert_eq!(state["contentScroll"][key], states[1]["contentScroll"][key]);
+            }
+            assert_eq!(
+                label(state, "nav-inline-first-top-verdict")["text"],
+                "holds"
+            );
+            continue;
+        }
+        let layout = &state["artLayout"];
+        let owner = frame(&layout["owner"]);
+        let safe = frame(&layout["safe"]);
+        let [x, y, w, h] = owner;
+        let [left, top, width, height] = safe;
+        let raw = [
+            top - y,
+            x + w - left - width,
+            y + h - top - height,
+            left - x,
+        ];
+        let edges = |id: &str, expected: Frame| {
+            let text = label(state, id)["text"].as_str().unwrap();
+            assert!(
+                matches_edges(text, expected),
+                "{id}: {text} vs {expected:?}"
+            );
+        };
+        let get = |id: &str| frame(&layout[id]);
+        let number = |id: &str| {
+            label(state, id)["text"]
+                .as_str()
+                .unwrap()
+                .parse::<f64>()
+                .unwrap()
+        };
+        if i == 3 {
+            edges("sa-ignore-raw", raw);
+            edges("sa-ignore-band", raw);
+            edges("sa-ignore-strip", [raw[0], 0., 0., 0.]);
+            edges("sa-ignore-row", [0., raw[1], 0., raw[3]]);
+            edges("sa-ignore-fill", [0., 0., raw[2], 0.]);
+            assert!(close(get("sa-ignore-top")[1], y));
+            let caption = get("sa-ignore-top-text");
+            assert!(close(number("sa-ignore-start"), caption[1]));
+            assert!(close(number("sa-ignore-height"), 44.));
+            assert!(
+                close(caption[0], left + 16.)
+                    && close(caption[1], top + 8.)
+                    && close(caption[2], width - 32.)
+            );
+            let row = get("sa-ignore-sides");
+            assert!(close(row[0], x) && close(row[2], w));
+            let label = get("sa-ignore-sides-text");
+            assert!(close(label[0], left + 16.) && close(label[2], width - 32.));
+            assert!(bottom_pair(
+                owner,
+                safe,
+                get("sa-ignore-bottom"),
+                get("sa-ignore-aligned")
+            ));
+            let text = get("sa-ignore-bottom-text");
+            assert!(text[1] + text[3] <= top + height);
+        } else {
+            assert_eq!(layout["loaded"], true);
+            let ground = get("sa-art-title-ground");
+            for (actual, target) in ground.into_iter().zip([x, y, w, raw[0]]) {
+                assert!(close(actual, target));
+            }
+            assert!(close(number("sa-art-height"), 200. + raw[0]));
+            assert!(close(number("sa-art-start"), 200. + raw[0]));
+            assert_eq!(layout["cover"], true);
+            edges("sa-art-raw", raw);
+            edges("sa-art-insets", [0., raw[1], raw[2], raw[3]]);
+            assert!(edge_picture(
+                owner,
+                safe,
+                get("sa-art-hero"),
+                get("sa-art-body"),
+                get("sa-art-foot")
+            ));
+            assert!(first_row(get("sa-art-body"), get("sa-art-caption")));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "compares local padding and its removal with mounted UIKit frames"]
+fn duo_padding_is_local_and_reversible() -> Result<()> {
+    let steps = [
+        json!({"check-edge-art":"yes","wait-for-clock":"settle"}),
+        json!({"press":"Remove padding","wait-for-clock":"settle"}),
+        json!({"press":"Restore padding","wait-for-clock":"settle"}),
+        json!({"wait-for-clock":"settle","observe-wake-pair":"yes"}),
+    ];
+    let states = duo_presentations("Padding", "/safe-areas/padding", &steps)?;
+    assert_eq!(states.len(), 5);
+    for (i, state) in states.iter().enumerate().skip(1) {
+        let layout = &state["artLayout"];
+        let get = |id: &str| frame(&layout[id]);
+        let [x, y, w, h] = get("owner");
+        let [left, top, width, height] = get("safe");
+        let raw = [
+            top - y,
+            x + w - left - width,
+            y + h - top - height,
+            left - x,
+        ];
+        let row = get("sa-padding-row-text");
+        assert!(close(row[0] - x, raw[3].max(16.)));
+        assert!(close(x + w - row[0] - row[2], raw[1].max(16.)));
+        let [x0, y0, w0, h0] = get("sa-padding-auto");
+        let [x1, y1, w1, h1] = get("sa-padding-label");
+        let native = get("verticalPadding");
+        assert!(native[0] > 0. && native[2] > 0.);
+        let [above, right, below, left] = if i == 2 { [0.; 4] } else { native };
+        assert!(close(x1 - x0, left) && close(x0 + w0 - x1 - w1, right));
+        assert!(close(y1 - y0, above) && close(y0 + h0 - y1 - h1, below));
+        let pad = if i == 2 { 0. } else { 20. };
+        let [a, b, c, d] = get("sa-padding-padded");
+        let port = get("sa-padding-scroll");
+        assert!(close(b - port[1], 16.), "first box {b} in {port:?}");
+        let inner = get("sa-padding-inner");
+        let strip = get("sa-padding-taker");
+        assert!(close(inner[0] - a, pad) && close(inner[1] - b, pad));
+        assert!(close(inner[2], c - pad * 2.));
+        assert!(close(strip[0], a) && close(strip[2], c));
+        assert!(close(strip[1] + strip[3], b + d) && close(strip[3], 24. + pad));
+        for (name, expected) in [
+            ("sa-padding-own", [0.; 4]),
+            ("sa-padding-child", [0.; 4]),
+            ("sa-padding-band", [0., pad, pad, pad]),
+            ("sa-padding-raw", raw),
+        ] {
+            let actual = label(state, name)["text"].as_str().unwrap();
+            assert!(
+                matches_edges(actual, expected),
+                "{name} {actual} vs {expected:?}"
+            );
+        }
+        assert_eq!(layout["safe"], states[1]["artLayout"]["safe"]);
+    }
+    assert_eq!(states[3]["clockRevision"], states[4]["clockRevision"]);
+    assert_eq!(states[4]["clockWakes"], 0);
+    Ok(())
+}
+
+#[test]
+#[ignore = "compares signed local adjustments with the mounted controller and child"]
+fn duo_additional_insets_leave_the_box_on_the_controller_edge() -> Result<()> {
+    let steps = [
+        json!({"check-edge-art":"yes","wait-for-clock":"settle"}),
+        json!({"press":"Add 20 points","wait-for-clock":"settle"}),
+        json!({"press":"Subtract 20 points","wait-for-clock":"settle"}),
+        json!({"press":"Remove adjustment","wait-for-clock":"settle"}),
+        json!({"press":"Add 20 at top","wait-for-clock":"settle"}),
+        json!({"press":"Subtract 20 at top","wait-for-clock":"settle"}),
+        json!({"press":"Remove adjustment","wait-for-clock":"settle"}),
+        json!({"wait-for-clock":"settle","observe-wake-pair":"yes"}),
+    ];
+    let states = duo_presentations("Additional", "/safe-areas/additional", &steps)?;
+    assert_eq!(states.len(), steps.len() + 1);
+    let baseline = &states[1]["artLayout"];
+    let initial = frame(&baseline["safe"])[1];
+    for (state, (delta, route)) in states.iter().skip(1).zip([
+        (0., 0.),
+        (20., 0.),
+        (-20., 0.),
+        (0., 0.),
+        (0., 20.),
+        (0., -20.),
+        (0., 0.),
+        (0., 0.),
+    ]) {
+        let layout = &state["artLayout"];
+        let get = |id: &str| frame(&layout[id]);
+        let [x, y, w, h] = get("owner");
+        let [left, top, width, height] = get("safe");
+        let bottom = y + h - top - height;
+        let expected = (bottom + delta).max(0.);
+        let [_, by, _, bh] = get("sa-additional-box");
+        let [_, my, _, mh] = get("sa-additional-mark");
+        assert!(close(by + bh, y + h));
+        assert!(close(y + h - my - mh, expected + 8.));
+        assert_eq!(layout["owner"], baseline["owner"]);
+        assert!(
+            close(top, initial + route),
+            "native top {top}, expected {}",
+            initial + route
+        );
+        let [marker, line, length, _] = get("sa-additional-probe");
+        assert!(close(line, top));
+        assert!(close(length, 32.) && close(marker + length, left + width - 16.));
+        if route == 0. {
+            assert_eq!(layout["safe"], baseline["safe"]);
+        }
+        assert_eq!(
+            layout["sa-additional-box"],
+            states[1]["artLayout"]["sa-additional-box"]
+        );
+        assert_eq!(get("sa-additional-child"), get("sa-additional-box"));
+        for (name, edges) in [
+            (
+                "sa-additional-raw",
+                [top - y, x + w - left - width, bottom, left - x],
+            ),
+            ("sa-additional-own", [0., 0., bottom, 0.]),
+            ("sa-additional-reading", [0., 0., expected, 0.]),
+        ] {
+            let actual = label(state, name)["text"].as_str().unwrap();
+            assert!(matches_edges(actual, edges), "{name} {actual} vs {edges:?}");
+        }
+    }
+    assert_eq!(states[7]["clockRevision"], states[8]["clockRevision"]);
+    assert_eq!(states[8]["clockWakes"], 0);
+    Ok(())
+}
+
+#[test]
+#[ignore = "compares page-relative units and viewport readings with mounted UIKit views"]
+fn duo_geometry_uses_the_mounted_page_and_settles() -> Result<()> {
+    let steps = [
+        json!({"check-edge-art":"yes","wait-for-clock":"settle"}),
+        json!({"press":"Measure positions","wait-for-clock":"settle"}),
+        json!({"press":"Start growing","wait-for-clock":"settle"}),
+        json!({"press":"Continue","wait-for-clock":"settle"}),
+        json!({"wait-for-clock":"settle","observe-wake-pair":"yes"}),
+        json!({"press":"Reset","wait-for-clock":"settle"}),
+        json!({"scroll":"0","wait-for-clock":"settle"}),
+        json!({"press":"Measure positions","wait-for-clock":"settle"}),
+    ];
+    let states = duo_presentations("Geometry", "/safe-areas/geometry", &steps)?;
+    assert_eq!(states.len(), steps.len() + 1);
+    for (i, state) in states.iter().enumerate().skip(1) {
+        let layout = &state["artLayout"];
+        let [left, top, w, h] = frame(&layout["safe"]);
+        let [x, y, width, height] = frame(&layout["sa-geometry-units"]);
+        assert!(close(x, left + 16.));
+        if i < 7 {
+            assert!(close(y, top + 16.));
+        } else {
+            assert!(y < top, "tile y {y} did not scroll under the bar at {top}");
+        }
+        assert!(close(width, w / 2.) && close(height, h / 10.));
+        let [a, b, ..] = frame(&layout["sa-geometry-chip-Folds"]);
+        let [c, d, ..] = frame(&layout["sa-geometry-chip-Bands"]);
+        assert_eq!((c > a, d > b), (w >= 500., w < 500.));
+        for id in ["sa-geometry-units-verdict", "sa-geometry-spaces-verdict"] {
+            assert_eq!(label(state, id)["text"], "as expected", "{id}");
+        }
+        for edge in ["top", "right", "bottom", "left"] {
+            let id = format!("sa-geometry-root-{edge}-verdict");
+            assert_eq!(label(state, &id)["text"], "holds", "{id} step {i}");
+        }
+        if i == 2 || i == 8 {
+            let [cx, cy, ..] = frame(&layout["sa-geometry-caption"]);
+            let text = label(state, "sa-geometry-window")["text"].as_str().unwrap();
+            let values: Vec<_> = text
+                .split_whitespace()
+                .filter_map(|v| v.trim_end_matches(',').parse::<f64>().ok())
+                .collect();
+            assert_eq!(values.len(), 4, "{text}");
+            for (observed, actual) in values.into_iter().zip([x, y, cx - x, cy - y]) {
+                assert!(close(observed, actual), "{text} vs {actual}");
+            }
+        }
+        if (3..=5).contains(&i) {
+            assert_eq!(
+                frame(&layout["sa-geometry-grower"])[2],
+                if i == 3 { 9. } else { 17. }
+            );
+        }
+    }
+    assert!(states[6]["artLayout"]["sa-geometry-grower"].is_null());
+    assert_eq!(states[4]["clockRevision"], states[5]["clockRevision"]);
+    assert_eq!(states[5]["clockWakes"], 0);
+    Ok(())
+}
+
+#[test]
+#[ignore = "compares a mounted popover with UIKit and its presenting controller"]
+fn duo_popover_moves_between_anchors_without_inheriting_the_presenter() -> Result<()> {
+    let steps = [
+        json!({"check-edge-art":"yes","wait-for-clock":"settle"}),
+        json!({"press":"Open below","wait-for-clock":"settle"}),
+        json!({"press":"Close panel","wait-for-clock":"settle"}),
+        json!({"press":"Open above","wait-for-clock":"settle"}),
+        json!({"wait-for-clock":"settle","observe-wake-pair":"yes"}),
+    ];
+    let states = duo_presentations("Popover", "/safe-areas/popover", &steps)?;
+    assert_eq!(states.len(), steps.len() + 1);
+    for i in [1, 3] {
+        assert!(states[i]["artLayout"]["popover-content"].is_null());
+        assert_eq!(
+            label(&states[i], "popover-content-presenter")["text"],
+            "Panel presenter Unavailable"
+        );
+    }
+    for (index, anchor, direction) in [(2, "popover-open-stays", 1), (4, "popover-open-above", 2)] {
+        let state = &states[index];
+        let layout = &state["artLayout"];
+        let content = frame(&layout["popover-content"]);
+        let safe = frame(&layout["safe"]);
+        assert!(
+            content.into_iter().zip(safe).all(|(a, b)| close(a, b)),
+            "{content:?} vs {safe:?}"
+        );
+        assert!(close(content[2], 320.) && close(content[3], 288.));
+        assert_eq!(layout["arrow"], direction);
+        assert_eq!(frame(&layout["anchor"]), frame(&layout[anchor]));
+        let [_, top, _, height] = frame(&layout[anchor]);
+        assert!(if index == 2 {
+            content[1] >= top + height
+        } else {
+            content[1] + content[3] <= top
+        });
+        for edge in ["top", "right", "bottom", "left"] {
+            for root in ["popover", "popover-content"] {
+                let id = format!("{root}-root-{edge}-verdict");
+                assert_eq!(label(state, &id)["text"], "holds", "{id}");
+            }
+        }
+        let text = label(state, "popover-content-presenter")["text"]
+            .as_str()
+            .unwrap();
+        let readings: Vec<_> = text
+            .split_whitespace()
+            .filter_map(|w| w.parse::<f64>().ok())
+            .collect();
+        assert_eq!(readings.len(), 4, "{text}");
+        let presenter = frame(&layout["presenter"]);
+        assert!(presenter.iter().any(|&v| v > 0.));
+        assert!(
+            readings
+                .into_iter()
+                .zip(presenter)
+                .all(|(a, b)| close(a, b)),
+            "{text} vs {presenter:?}"
+        );
+        for edge in ["top", "bottom"] {
+            let id = format!("popover-content-presenter-{edge}-read-verdict");
+            assert_eq!(label(state, &id)["text"], "holds", "{id}");
+        }
+    }
+    assert_eq!(states[4]["clockRevision"], states[5]["clockRevision"]);
+    assert_eq!(states[5]["clockWakes"], 0);
+    Ok(())
+}
+
+fn extended_photo(photo: Frame, sharp: Frame, paint: Frame, expected: Frame, band: Frame) -> bool {
+    [(photo, expected), (sharp, expected), (paint, band)]
+        .into_iter()
+        .all(|(actual, target)| actual.into_iter().zip(target).all(|(a, b)| close(a, b)))
+}
+
+#[test]
+fn extending_the_photo_preserves_both_boxes_and_covers_the_band() {
+    let sharp = [8., 82., 380., 160.];
+    let band = [8., 0., 380., 242.];
+    assert!(extended_photo(sharp, sharp, band, sharp, band));
+    assert!(!extended_photo(band, sharp, band, sharp, band));
+    assert!(!extended_photo(sharp, band, band, sharp, band));
+    assert!(!extended_photo(sharp, sharp, sharp, sharp, band));
+}
+
+#[test]
+#[ignore = "compares both image extensions with the live controller on push and return"]
+fn duo_extension_keeps_the_photo_inside_the_safe_guide() -> Result<()> {
+    let steps = [
+        json!({"check-edge-art":"yes","wait-for-clock":"settle"}),
+        json!({"open":"/safe-areas/edge-art","wait-for-clock":"settle","check-photo":"yes"}),
+        json!({"back":"yes","wait-for-clock":"settle"}),
+        json!({"wait-for-clock":"settle","observe-wake-pair":"yes"}),
+    ];
+    let states = duo_presentations("Extend", "/safe-areas/extend", &steps)?;
+    assert_eq!(states.len(), steps.len() + 1);
+    for index in [1, 3, 4] {
+        let state = &states[index];
+        let layout = &state["artLayout"];
+        let [_, y, _, h] = frame(&layout["owner"]);
+        let [left, top, width, height] = frame(&layout["safe"]);
+        let bottom = top + height;
+        assert!(top > y && bottom < y + h);
+        for (key, start, size, edge, end) in [
+            ("sa-extend-picture", top, 160., y, top + 160.),
+            ("sa-extend-foot", bottom - 120., 120., bottom - 120., y + h),
+        ] {
+            assert_eq!(layout[format!("{key}-outside")], false);
+            let outer = frame(&layout[key]);
+            let sharp = frame(&layout[format!("{key}-sharp")]);
+            let paint = frame(&layout[format!("{key}-paint")]);
+            assert!(
+                extended_photo(
+                    outer,
+                    sharp,
+                    paint,
+                    [left, start, width, size],
+                    [left, edge, width, end - edge]
+                ),
+                "{key} {layout}"
+            );
+            assert_eq!(layout[format!("{key}-single")], true, "{key} {layout}");
+        }
+    }
+    assert_eq!(states[2]["artLayout"]["loaded"], true);
+    assert_eq!(states[3]["clockRevision"], states[4]["clockRevision"]);
+    assert_eq!(states[4]["clockWakes"], 0);
+    Ok(())
+}
+
+#[test]
+#[ignore = "checks a compact adaptive sheet and a fixed panel against their UIKit controllers"]
+fn duo_adaptive_popover_follows_the_granted_sheet() -> Result<()> {
+    let steps = [
+        json!({"check-edge-art":"yes","wait-for-clock":"settle"}),
+        json!({"press":"Open adaptive panel","wait-for-clock":"settle"}),
+        json!({"wait-for-clock":"settle","observe-wake-pair":"yes"}),
+        json!({"press":"Close adaptive panel","wait-for-clock":"settle"}),
+        json!({"press":"Open below","wait-for-clock":"settle"}),
+    ];
+    let states = duo_presentations("AdaptivePanel", "/safe-areas/popover", &steps)?;
+    assert_eq!(states.len(), steps.len() + 1);
+    for state in &states[2..=3] {
+        let layout = &state["artLayout"];
+        assert_eq!(layout["compact"], true);
+        assert_eq!(layout["noArrow"], true, "{layout}");
+        assert_eq!(layout["mediumLarge"], true);
+        assert_eq!(layout["grabber"], true);
+        assert_eq!(layout["medium"], true, "{layout}");
+        let [_, y, _, height] = frame(&layout["owner"]);
+        let safe = frame(&layout["safe"]);
+        let window = frame(&layout["window"]);
+        let bottom = layout["windowBottom"].as_f64().unwrap();
+        assert!(
+            height > 350. && height < window[3] * 0.75 && y + height >= window[3] - bottom,
+            "{layout}"
+        );
+        let edges = frame(&layout["panelEdges"]);
+        assert!(bottom > 0. && close(edges[2], bottom), "{layout}");
+        let band = label(state, "popover-adaptive-band")["text"]
+            .as_str()
+            .unwrap();
+        assert!(
+            matches_edges(band.strip_prefix("Controller").unwrap(), edges),
+            "{band} vs {edges:?}"
+        );
+        assert!(
+            frame(&layout["popover-adaptive"])
+                .into_iter()
+                .zip(safe)
+                .all(|(x, y)| close(x, y)),
+            "{layout}"
+        );
+        for edge in ["top", "right", "bottom", "left"] {
+            let id = format!("popover-adaptive-root-{edge}-verdict");
+            assert_eq!(label(state, &id)["text"], "holds", "{id}");
+        }
+    }
+    assert_eq!(states[2]["clockRevision"], states[3]["clockRevision"]);
+    assert_eq!(states[3]["clockWakes"], 0);
+    assert!(states[4]["artLayout"]["popover-adaptive"].is_null());
+    let panel = &states[5]["artLayout"];
+    assert_eq!(panel["arrow"], 1);
+    assert_eq!(frame(&panel["safe"])[2..], [320., 288.]);
+    Ok(())
+}
+
+#[path = "document_layers.rs"]
+mod document_layers;
+
+#[path = "extended_edges.rs"]
+mod extended_edges;
+
+#[path = "capture_owner.rs"]
+mod capture_owner;
+
+#[path = "feedback.rs"]
+mod feedback;
+
+#[path = "reach.rs"]
+pub(super) mod reach;
+
+#[path = "pinned_bars.rs"]
+mod pinned_bars;

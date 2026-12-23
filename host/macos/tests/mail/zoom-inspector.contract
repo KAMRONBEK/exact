@@ -14,6 +14,9 @@ routes nav:
       info "/detail/info" detents="large"
 component App:
   resource chain = exactNativeChain("inspector-probe") as shape Chain
+  state mode = 0
+  action cycle:
+    mode = (mode + 1) % 3
   state covered = true
   action cover:
     covered = !covered
@@ -39,14 +42,17 @@ component App:
             header:
               h2 "Detail"
             button "Inspect" press=inspect testId="inspect"
+            column position="absolute" width="50cqw" height="10cqh" pointer-events="none" testId="body-units"
         if e.name == "info":
-          column navigationKey=`${e.id}` navigationPresentation="modal" navigationInspector=true navigationScroll="items" testId="panel" position="absolute" inset=0:
+          column navigationKey=`${e.id}` navigationPresentation="modal" navigationInspector=true navigationScroll="items" testId="panel" -exact-additional-safe-area=(mode == 1 ? "20px 0 0" : mode == 2 ? "-200px 0 0" : "0") position="absolute" inset=0:
             list id="items" virtualized=true listStyle="none" width="100%" height="100%" estimated-item-height=40 testId="items":
               for i in rows key=i:
                 row height=40:
                   text `Row ${i}`
+            column position="absolute" width="50cqw" height="10cqh" pointer-events="none" testId="panel-units"
             column id="inspector-probe" testId="local" position="absolute" top=0 left=0 width=4 height="var(--exact-safe-area-inset-top, 0px)"
             column position="absolute" bottom=30 right=0:
+              button "Adjust" press=cycle testId="adjust"
               button "Larger" press=zoom(1.25) testId="larger"
               button "Middle" press=zoom(0.75) testId="middle"
               button "Smaller" press=zoom(0.5) testId="smaller"

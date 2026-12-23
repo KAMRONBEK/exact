@@ -48,10 +48,12 @@ type TableSource = {
   csv: bool,
 }
 
+type ForwardSpan = { first: number, last: number }
+
 type Sheet = {
   start: number,
   firstFormula: number,
-  firstForward: number,
+  forward: ForwardSpan[],
   columns: string[],
   rows: SheetRow[],
   limits: FillLimit[],
@@ -366,7 +368,10 @@ component SheetApp:
   action prepare(change: Edit):
     visiting = false
     searched = false
-    let limit = min(change.row, sheet.firstForward)
+    let limit = match sheet.forward.find(span => span.first < change.row && change.row <= span.last) {
+      case some(span) => span.first,
+      case none => change.row
+    }
     let first = interrupted || sheet.error != "" || change.fill.startsWith("expand") || limit <= 1 ? 0 : limit
     retained = tableRows.slice(0, max(sheet.start, first))
     replay = min(first, sheet.firstFormula)

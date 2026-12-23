@@ -47,7 +47,8 @@ pub use computed::{
     bind_selected_style, bind_style, display_forms, flex_columns, forms, guard_calls,
     guarded_forms, literal_value, math_px, may_return_unit, needs_guard_calls, open_line_height,
     open_style_supported, parse_scalar_open, parse_scalar_open_with, solvers, themed_line_height,
-    BoundStyle, Declaration, GridLink, LineHeights, StyleLink, StyleUnit, SCALAR_STYLES,
+    BoundStyle, Declaration, GridLink, LineHeights, StyleLink, StyleUnit, StyleWrite,
+    SCALAR_STYLES,
 };
 pub use exact_core::style_ir::{Direction, StyleValue};
 pub use exact_core_data::{
@@ -211,8 +212,8 @@ pub use links::{
 pub(crate) use links::{forest, held};
 pub use regions::{DescriptionMargins, RegionLinks, RegionTree};
 pub use theme::{
-    family as theme_family, fixed_literal as theme_fixed_literal,
-    fixed_scalar as theme_fixed_scalar, FULL_THEME,
+    fixed_literal as theme_fixed_literal, fixed_scalar as theme_fixed_scalar, generic_font_stack,
+    FULL_THEME,
 };
 mod theme;
 use columns::rule_of;
@@ -539,38 +540,10 @@ impl Links {
             }
             let selected = SELECT & self.property_mask;
             let metadata = |enabled: bool| enabled.then_some(Lower::Metadata);
-            #[cfg(feature = "desktop-audio")]
             if host == AdmissionHost::Portable
-                && self.native.is_some_and(|tables| match key {
-                    "handlers.event.ended" | "handlers.event.error" => tables.desktop_audio,
-                    "command.fastSeek" => tables.media_seek,
-                    "handlers.event.ratechange" => tables.media_rate,
-                    "handlers.event.timeupdate" | "handlers.event.durationchange" => {
-                        tables.media_time
-                    }
-                    _ => false,
-                })
-            {
-                return Some(Lower::Metadata);
-            }
-            #[cfg(feature = "before-unload")]
-            if host == AdmissionHost::Portable
-                && key == "handlers.event.beforeunload"
-                && self.native.is_some_and(|tables| tables.before_unload)
-            {
-                return Some(Lower::Metadata);
-            }
-            #[cfg(feature = "range-text")]
-            if host == AdmissionHost::Portable
-                && key == "command.setRangeText"
-                && self.native.is_some_and(|tables| tables.range_text)
-            {
-                return Some(Lower::Metadata);
-            }
-            #[cfg(feature = "text-export")]
-            if host == AdmissionHost::Portable
-                && self.native.is_some_and(|tables| tables.text_export)
-                && key == "command.saveFile.text"
+                && self
+                    .native
+                    .is_some_and(|tables| tables.portable_metadata(key))
             {
                 return Some(Lower::Metadata);
             }
@@ -729,7 +702,7 @@ mod terminal;
 mod translate;
 use rows::Sources;
 pub use tags::needs_conditional_descriptions;
-pub use translate::mount_order;
+pub use translate::{href, mount_order, valid_href_scheme};
 
 use exact_core::layout_seam::Constraints;
 use exact_plan::{BindingKind, Opcode, Plan, SlotsId, Stdlib, Value};

@@ -33,25 +33,6 @@ pub enum HttpOwner<'a> {
     Mutation(&'a str),
 }
 
-impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
-    CoreEngine<true, EDITS, ROUTES, SELECT>
-{
-    fn live_http(&self, cap: &Capability) -> Option<HttpOwner<'_>> {
-        self.check_reply_admitted(cap).ok()?;
-        let session = self.session.as_ref()?;
-        if !session.is_http(cap.record) {
-            return None;
-        }
-        let target = session.work_target(cap.record)?;
-        let mutation = matches!(target, exact_core_plan::WorkTarget::Mutation { .. });
-        let (name, _) = session.work_source(target);
-        Some(if mutation {
-            HttpOwner::Mutation(name)
-        } else {
-            HttpOwner::Resource(name)
-        })
-    }
-}
 #[cfg(exact_engine_development)]
 mod canonical;
 #[cfg(exact_engine_development)]
@@ -101,7 +82,10 @@ pub mod forms;
 #[cfg(not(exact_core_no_std))]
 mod host_commands;
 #[cfg(not(exact_core_no_std))]
-pub use host_commands::EditorCommand;
+pub use host_commands::{
+    EditorCommand, HostCommand, RangeMode, ReplacementSelection, RevealPosition, ShareRequest,
+    TextRange, TextReplacement,
+};
 mod input;
 mod journal;
 #[cfg(not(exact_core_no_std))]
@@ -174,17 +158,19 @@ pub use terminal_companion::{
     TerminalNodeMeta, TerminalSurfaceSample,
 };
 
-use alloc::collections::VecDeque;
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use exact_core::layout_seam::{Constraints, LayoutRefusalKey, LayoutRetirement, SessionInputs};
+use exact_core::scene_delta::{StringProperty, TextNode};
 use exact_core::style_ir::BodyFont;
-use exact_core::{CoreFault, CoreVerdict, RefusalCause};
+use exact_core::{CoreFault, CoreVerdict, RefusalCause, SlotId};
+use exact_core_plan::vocab::{NodeType, PropId};
 use exact_core_plan::{ActionError, Admitted, IntoPlan, Links, Session};
 use exact_engine_api::*;
 use exact_location::Reason;
-use exact_plan::Plan;
+use exact_plan::{EventKind, Plan, SlotsId, Value};
 #[cfg(exact_native)]
 use exact_scene::Producer;
-use exact_scene::{Kind, Target};
+use exact_scene::{Entry, Kind, Presentation, Target};
 
 const QUEUE_BOUND: usize = 16;
 
@@ -291,11 +277,6 @@ pub struct CoreEngine<
 }
 
 pub use data::SurfaceMessage;
-#[cfg(not(exact_core_no_std))]
-pub use state::{
-    HostCommand, RangeMode, ReplacementSelection, RevealPosition, ShareRequest, TextRange,
-    TextReplacement,
-};
 
 /// Opt-in virtualized list row-pair matcher callback (`LLP 1251.000`, P9).
 /// Installed only by Apple list constructors so `CoreEngine` never statically references
@@ -732,7 +713,15 @@ where
             return None;
         };
         let key = self.refusal(self.recorded().checked_sub(1)?)?;
-        (key == insets.key()).then(|| format!("turn CommitRefused ({key}). {}", insets.fix()))
+        (key == insets.key()).then(|| {
+            let mut error = format!("turn CommitRefused ({key}). {}", insets.fix());
+            exact_core::layout_diagnostics! {
+                if let Some(session) = &self.session {
+                    refusal::describe_insets(&mut error, session);
+                }
+            }
+            error
+        })
     }
 
     /// Display a refused input after rollback, even when the host has no turn inspector.

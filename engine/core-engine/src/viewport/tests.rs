@@ -159,6 +159,7 @@ fn page_zoom_drains_in_order_and_repeated_geometry_is_idle() {
 
 #[test]
 fn page_zoom_keeps_native_chain_edges_in_window_points() {
+    use super::{NativeBand, NativeReport};
     use crate::failure_tests::grid_engine;
     use exact_engine_api::{
         Engine, InsetViewport, SafeAreaInsets, SegmentRect, Verdict, WindowFrames, WindowInsets,
@@ -197,7 +198,57 @@ fn page_zoom_keeps_native_chain_edges_in_window_points() {
             assert_eq!(env.screen.unwrap()[0], (24. / zoom) as f32);
         }
     }
+    for top in [-161., -20., 0., 39.] {
+        let mixed = SafeAreaInsets {
+            bottom: 8.,
+            left: -3.,
+            right: 5.,
+            ..inset(top)
+        };
+        let result = host.resize_with_window_insets(viewport, mixed, sample(2., -7.));
+        assert!(
+            matches!(result, Verdict::Accepted | Verdict::Idle),
+            "{result:?}"
+        );
+        let (env, chain, _) = host.window.geometry();
+        let bands = chain.unwrap().bands;
+        assert_eq!(bands[0].insets, [top, 5., 8., -3.]);
+        assert_eq!(bands[2].insets[0], -7.);
+        assert_eq!(env.safe_area, [top.max(0.) / 2., 2.5, 4., 0.]);
+        assert_eq!(env.window_content.unwrap()[0], 16.);
+        assert_eq!(env.screen.unwrap()[0], 12.);
+    }
     let before = host.window.geometry();
+    for bad in [f32::NEG_INFINITY, f32::NAN, f32::INFINITY] {
+        assert_eq!(
+            host.resize_with_window_insets(viewport, inset(bad), sample(1., 81.)),
+            Verdict::AppRefused
+        );
+        assert!(host.window.geometry() == before);
+    }
+    for (content, screen) in [(-1., 24.), (32., -1.)] {
+        let invalid = WindowInsets {
+            content: Some(inset(content)),
+            screen: Some(inset(screen)),
+            ..sample(1., 81.)
+        };
+        assert_eq!(
+            host.resize_with_window_insets(viewport, inset(29.), invalid),
+            Verdict::AppRefused
+        );
+        assert!(host.window.geometry() == before);
+    }
+    let signed = NativeBand {
+        available: 1,
+        insets: [-17., 0., 0., 0.],
+        ..Default::default()
+    };
+    assert!(!NativeReport::chain(&[signed]).valid());
+    let unavailable = NativeBand {
+        available: 0,
+        ..signed
+    };
+    assert!(!NativeReport::chain(&[unavailable]).valid_appkit());
     for invalid in [0., -1., f64::NAN, f64::INFINITY] {
         assert_eq!(
             host.resize_with_window_insets(viewport, inset(29.), sample(invalid, 81.)),

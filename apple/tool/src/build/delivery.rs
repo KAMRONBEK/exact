@@ -367,7 +367,7 @@ pub(super) fn build_archive(
     if development && !target.ends_with("-darwin") {
         flags.extend(["--cfg", IOS_DEVELOPMENT]);
     } else {
-        flags.extend_from_slice(macos_release_flags(target, development));
+        flags.extend_from_slice(release_size_flags(target, development));
     }
     push_rustflags(&mut args, &flags);
     args.push("--message-format=json".into());

@@ -253,6 +253,31 @@ pub(crate) fn compute_baselines(
     Some(bl)
 }
 
+/// The margins of a child that `resume` can place: static, with none below zero.
+pub(crate) fn flow_margins(style: &BoxStyle, inner_w: U, calc: &CalcTable) -> Option<LayoutSides> {
+    if !child_style_ok(style) {
+        return None;
+    }
+    let m = block_margins(style, Some(inner_w), calc).ok()?;
+    (m.top >= Z && m.bottom >= Z).then_some(m)
+}
+
+/// The end of a placed child, and the margins after it that the next can collapse with.
+pub(crate) fn flow_after(
+    arena: &FragmentArena,
+    placed: &PlacedChild,
+    style: &BoxStyle,
+    inner_w: U,
+    calc: &CalcTable,
+) -> Option<(LayoutSum, MarginStrut)> {
+    let m = flow_margins(style, inner_w, calc)?;
+    let (height, end, self_collapsing) = arena.with(placed.fragment, |f| {
+        (f.size.height, f.end_margin_strut, f.self_collapsing)
+    });
+    let cursor = LayoutSum::ZERO.add_unit(placed.offset.y).add_unit(height);
+    (!self_collapsing).then(|| (cursor, margin(end, m.bottom)))
+}
+
 impl Resume {
     pub fn new(ctx: ChildResume<'_>, space: &ConstraintSpace) -> Option<Self> {
         let parent = ctx.tree.style(ctx.node);
@@ -276,25 +301,8 @@ impl Resume {
         let end = if same_len { ctx.end } else { children.len() };
         let inner_w = metrics.inner(0)?;
         let (cursor, pending) = if let Some(prev_i) = ctx.first.checked_sub(1) {
-            let p = list.get(prev_i)?;
-            let prev_key = *children.get(prev_i)?;
-            let prev_style = ctx.tree.style(prev_key);
-            if !child_style_ok(prev_style) {
-                return None;
-            }
-            let prev_m = block_margins(prev_style, Some(inner_w), calc).ok()?;
-            if prev_m.top < Z || prev_m.bottom < Z {
-                return None;
-            }
-            let (prev_h, prev_end, prev_sc) = ctx.arena.with(p.fragment, |f| {
-                (f.size.height, f.end_margin_strut, f.self_collapsing)
-            });
-            if prev_sc {
-                return None;
-            }
-            let cur = LayoutSum::ZERO.add_unit(p.offset.y).add_unit(prev_h);
-            let pend = margin(prev_end, prev_m.bottom);
-            (cur, pend)
+            let prev_style = ctx.tree.style(*children.get(prev_i)?);
+            flow_after(ctx.arena, list.get(prev_i)?, prev_style, inner_w, calc)?
         } else {
             (
                 LayoutSum::ZERO.add_unit(metrics.start.y),
@@ -319,22 +327,14 @@ impl Resume {
             return ResumeStep::Abort;
         };
         let last_style = ctx.tree.style(children[len - 1]);
-        let Some(inner_w) = metrics.inner(0) else {
+        let calc = ctx.tree.calc_table();
+        let Some((cursor, pending)) = metrics
+            .inner(0)
+            .and_then(|inner_w| flow_after(ctx.arena, last, last_style, inner_w, calc))
+        else {
             return ResumeStep::Abort;
         };
-        let Ok(last_m) = block_margins(last_style, Some(inner_w), ctx.tree.calc_table()) else {
-            return ResumeStep::Abort;
-        };
-        let (last_h, last_end, last_sc) = ctx.arena.with(last.fragment, |f| {
-            (f.size.height, f.end_margin_strut, f.self_collapsing)
-        });
-        if last_sc {
-            return ResumeStep::Abort;
-        }
-        let end_cur = LayoutSum::ZERO
-            .add_unit(last.offset.y)
-            .add_unit(last_h)
-            .add_unit(sum(margin(last_end, last_m.bottom)));
+        let end_cur = cursor.add_unit(sum(pending));
         let height = metrics.used(1, end_cur.sub_unit(metrics.start.y).saturate_to_unit());
         let Some(baselines) = compute_baselines(ctx.arena, ctx.tree, children, &self.list) else {
             return ResumeStep::Abort;

@@ -1125,11 +1125,6 @@ fn seeded_stars_follow_original_messages_across_search_and_context() {
     let mut app = open(&serde_json::json!({"messages":rows}).to_string());
     let show = |f, _| Ok(f);
     let (face, frame) = app.input_face().unwrap();
-    let press = |app: &mut Display<History>, name| {
-        app.host.press(app.host.find(name).expect(name)).unwrap();
-        app.dispatch(Input::Tick, show).unwrap();
-        assert_eq!(app.host.unanswered(), 0);
-    };
     let key = |app: &mut Display<History>, key| {
         let held = Held {
             control: key == "d",
@@ -1175,4 +1170,88 @@ fn seeded_stars_follow_original_messages_across_search_and_context() {
     assert!(app.host.find("empty-search").is_some());
     assert_eq!(app.host.focus(), Some(app.host.find("stars").unwrap()));
     assert_eq!(app.input_face().unwrap().0.area, face.area);
+}
+
+fn press(app: &mut Display<History>, name: &str) {
+    app.host.press(app.host.find(name).expect(name)).unwrap();
+    app.dispatch(Input::Tick, |frame, _| Ok(frame)).unwrap();
+    assert_eq!(app.host.unanswered(), 0);
+}
+
+#[test]
+fn seeded_starred_note_uses_only_the_displayed_results_in_conversation_order() {
+    let input = serde_json::json!({"messages":[
+        {"role":"user","content":"Where?"},
+        {"role":"assistant","content":"Not marked"},
+        {"role":"assistant","content":"**茶**\r\nby the river","images":[RED]}
+    ]});
+    let mut app = open(&input.to_string());
+    let (save, saved) = mpsc::channel();
+    app.host.on_text_export(move |name, body| {
+        save.send((name.to_owned(), body.to_owned())).unwrap();
+    });
+    let watch = app.targets().watch_buttons();
+    for id in ["choose-2", "star", "choose-0", "star"] {
+        press(&mut app, id);
+    }
+    assert!(app.host.find("save-stars").is_none());
+    press(&mut app, "stars");
+    assert_eq!(
+        app.host.text("text-only").as_deref(),
+        Some("Images omitted")
+    );
+    let reply = "## Assistant (#3, 1 image omitted)\n\n**茶**\r\nby the river\n";
+    press(&mut app, "save-stars");
+    assert_eq!(
+        saved.try_recv().unwrap(),
+        (
+            "Starred.md".into(),
+            format!("## You (#1)\n\nWhere?\n\n{reply}")
+        )
+    );
+    let button = watch
+        .current()
+        .iter()
+        .find(|b| b.name == "Save text of 2 starred messages as a note")
+        .unwrap()
+        .id;
+    let stale = watch.invoke(button).unwrap();
+    press(&mut app, "images");
+    app.deliver(stale, |f, _| Ok(f)).unwrap();
+    assert!(saved.try_recv().is_err());
+    press(&mut app, "save-stars");
+    assert_eq!(
+        saved.try_recv().unwrap(),
+        ("Starred.md".into(), reply.into())
+    );
+    press(&mut app, "context");
+    assert!(app.host.find("save-stars").is_none());
+}
+
+#[test]
+fn seeded_starred_note_counts_utf8_and_headers_without_truncating() {
+    let body = "茶".repeat(16_384);
+    let room = 65_536 - body.len() - "## You (#1)\n\n\n\n## You (#2)\n\n\n".len();
+    for (ending, extra) in [("bird", 0), ("bird", 1), ("🐦", 0), ("🐦", 1)] {
+        let last = "a".repeat(room + extra - ending.len()) + ending;
+        let input = serde_json::json!({"messages":[
+            {"role":"user","content":body}, {"role":"user","content":last}
+        ]});
+        let mut app = open(&input.to_string());
+        for id in ["star", "choose-1", "star", "stars"] {
+            press(&mut app, id);
+        }
+        if extra == 0 {
+            let (tx, rx) = mpsc::channel();
+            app.host
+                .on_text_export(move |_, text| tx.send(text.to_owned()).unwrap());
+            press(&mut app, "save-stars");
+            let text = rx.try_recv().unwrap();
+            assert_eq!(text.len(), 65_536);
+            assert!(text.ends_with(&format!("{ending}\n")));
+        } else {
+            assert!(app.host.find("save-stars").is_none());
+            assert!(app.host.text("stars-limit").unwrap().contains("64 KiB"));
+        }
+    }
 }

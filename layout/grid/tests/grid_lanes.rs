@@ -82,7 +82,7 @@ impl SolverFrame for TestLeaf {
 }
 
 /// Built-in-grid registry using `Display::Grid` items (empty or nested) so `try_answer_cold_grid_lanes`
-/// runs the fast path, while `Budget::new(1)` exercises resumable `LanesFrame`.
+/// runs the fast path, while `Budget::new(1)` exercises the resumable solver.
 fn grid_registry() -> SolverRegistry {
     let mut reg = SolverRegistry::new(|_, kind| Ok(Box::new(TestLeaf(kind.clone()))));
     register_grid(&mut reg);
@@ -189,7 +189,7 @@ fn two_column_masonry_waterfall_and_budget_1_parity() {
 
     assert_eq!(
         fast_canon, slow_canon,
-        "cold inline must equal Budget::new(1) LanesFrame"
+        "cold inline must equal Budget::new(1)"
     );
     assert_eq!(
         fast_sz,
@@ -428,7 +428,7 @@ fn spanning_explicit_auto_repeat_and_row_lanes() {
 
 #[test]
 fn intrinsic_auto_tracks_and_order_and_relative_positioning() {
-    // Intrinsic `auto` tracks use LanesFrame (Budget::new(1) and u32::MAX both work).
+    // Intrinsic `auto` tracks use the resumable solver (Budget::new(1) and u32::MAX both work).
     let mut t = SimpleTree::default();
     let mut s = BoxStyle {
         display: Display::GridLanes,
@@ -658,9 +658,11 @@ fn tx_short_circuited_card_overlay_preserved_across_append_and_resize() {
     // Card 0 is a fixed-height container (`height: 80px`, `border-box`) with an inner child.
     // Editing card 0's padding short-circuits at card 0 (overlay on Grid Lanes bookmark);
     // a subsequent Append-1 must preserve card 0's updated interior fragment!
+    // The lanes have no automatic minimum, which would depend on the card's content.
     let build = |pad_x0: f32, extra_card: bool| {
         let mut t = SimpleTree::default();
-        let root = t.insert(None, lanes_container(vec![fr(1.), fr(1.)], 10., 10.));
+        let lane = || GridTrackSize::MinMax(Box::new((len(0.), fr(1.))));
+        let root = t.insert(None, lanes_container(vec![lane(), lane()], 10., 10.));
         let mut card0_style = BoxStyle {
             display: Display::Grid,
             box_sizing: BoxSizing::BorderBox,
@@ -740,6 +742,49 @@ fn tx_short_circuited_card_overlay_preserved_across_append_and_resize() {
         tx_canon, fresh_canon,
         "overlay + append must match cold bit-for-bit"
     );
+}
+
+/// A card keeps its size while an edit inside widens its minimum past the flexible
+/// lanes. Each lane could take it, so each grows (CSS Grid 3 §3.4). Chromium's sizes.
+#[test]
+fn an_edit_inside_a_fixed_card_widens_its_flexible_lanes() {
+    let mut t = SimpleTree::default();
+    let root = t.insert(None, lanes_container(vec![fr(1.), fr(1.)], 10., 10.));
+    let mut card = lane_box(80.);
+    card.overflow = [Overflow::Clip; 2];
+    let cards = [(); 2].map(|()| t.insert(Some(root), card.clone()));
+    let content = t.insert(Some(cards[0]), lane_box(20.));
+    let space = ConstraintSpace {
+        available: [Available::Definite(px(410)), Available::MaxContent],
+        percent_basis: [Some(px(410)), None],
+        ..Default::default()
+    };
+    let mut job = LayoutReleases::default().into_job(1, 1, t, grid_registry());
+    let roots = [(root, space, Solver::Grid)];
+    let mut turn = |width: f32| {
+        let mut style = lane_box(20.);
+        style.size[0] = LengthValue::Px(width);
+        job.begin_txn();
+        job.txn_set_style(content, style);
+        let slices = LayoutCheckpoints::default();
+        {
+            let mut task = pin!(job.txn_revalidate_roots(&roots, &slices));
+            slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+        }
+        .unwrap();
+        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        let root = job.accepted_fragment(root).unwrap();
+        job.arena().with(root, |f| {
+            let widths = f.children.iter();
+            let widths = widths.map(|c| job.arena().with(c.fragment, |f| f.size.width));
+            widths.collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(turn(0.), [px(200), px(200)]);
+    assert_eq!(turn(10.), [px(200), px(200)]);
+    assert_eq!(turn(20.), [px(200), px(200)]);
+    assert_eq!(turn(300.), [px(300), px(300)]);
+    assert_eq!(turn(20.), [px(200), px(200)]);
 }
 
 #[test]

@@ -304,6 +304,7 @@ fn leaf_metrics(min: i32, natural: i32) -> LeafMetrics {
             },
         ],
         ratio: None,
+        widest_line: LayoutUnit::ZERO,
         baseline: None,
     }
 }

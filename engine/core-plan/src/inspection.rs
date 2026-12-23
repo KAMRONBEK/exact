@@ -456,7 +456,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
         if styled
             && b.is_style(StyleId::SafeArea)
             && code::binding_values::<SELECT>(p, &b, None, true, false, |value| {
-                exact_schema::safe_area::Ignore::from_plan(value.as_str()?).map(|_| ())
+                exact_schema::safe_area::Policy::from_plan(value.as_str()?, 0.).map(|_| ())
             })
             .is_none()
         {
@@ -1463,7 +1463,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
         (columns.admit)(p, &mut a);
     }
     #[cfg(any(exact_native, not(exact_core_no_std)))]
-    let sheet_host = apple || host == AndroidCanvas;
+    let sheet_host = if uikit { UIKit } else { host };
     #[cfg(exact_native)]
     if let Some(native) = links.native.filter(|_| native_required != 0) {
         native.admit(p, sheet_host, &mut a);

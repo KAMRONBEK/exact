@@ -13,9 +13,7 @@ mod jni;
 use crate::build::linked_symbols;
 use crate::game::{self, check_platform_needed};
 use crate::native_views::{self, protocol};
-use crate::sdk::run;
-#[cfg(any(windows, test))]
-use crate::sdk::Sdk;
+use crate::sdk::{run, Sdk};
 use crate::verify::{self, elf, launchable, native_extraction, ApkTools};
 use crate::world_table::{
     parse_worlds_value, resolve_world, world_stem, Baker, WorldPackage, WorldSpec,
@@ -85,6 +83,7 @@ const BUILT_IN_WORLDS: [&str; 5] = [
 #[derive(Clone, Debug, Default)]
 pub struct HybridVerifyOptions {
     pub apk: PathBuf,
+    pub host_dev: bool,
     #[cfg(any(windows, test))]
     pub expected_plan: Option<Vec<u8>>,
     #[cfg(any(windows, test))]
@@ -159,6 +158,49 @@ impl ApkTools<'_, Option<&Path>> {
     }
 }
 
+fn dynamic_symbols(sdk: &Sdk, library: &Path) -> Result<String> {
+    run(
+        sdk.command(&sdk.nm)
+            .args(["--dynamic", "--defined-only"])
+            .arg(library),
+        &format!("read {} dynamic symbols", library.display()),
+    )
+}
+
+fn dex_files(source: &Path) -> std::io::Result<impl Iterator<Item = String>> {
+    use std::io::Error;
+    let mut dex = Vec::new();
+    for file in fs::read_dir(source)? {
+        let name = file?.file_name();
+        if let Some(name) = name.to_str().filter(|n| n.ends_with(".dex")) {
+            let index =
+                dex_entry_index(name).ok_or_else(|| Error::other("invalid DEX filename"))?;
+            dex.push((index, name.to_owned()));
+        }
+    }
+    order_dex(&mut dex).map_err(Error::other)?;
+    Ok(dex.into_iter().map(|(_, name)| name))
+}
+
+/// Play takes the staged plan, DEX and library before APK signing (LLP 1265.000 D1).
+pub fn check_play_input(stage: &Path) -> Result<()> {
+    use crate::build::io;
+    let (sdk, _) = crate::hybrid_sdk(false)?;
+    let plan = crate::read_plan(&stage.join(HYBRID_PLAN))?;
+    let dir = stage.join("dex");
+    let mut dex = HashSet::new();
+    for name in io(dex_files(&dir), "list staged DEX")? {
+        let bytes = io(fs::read(dir.join(name)), "read staged DEX")?;
+        game::collect_dex_classes(&bytes, &mut dex)?;
+    }
+    jni::product(
+        &plan,
+        false,
+        &dex,
+        &dynamic_symbols(&sdk, &stage.join(HYBRID_LIB))?,
+    )
+}
+
 impl HybridTools for ApkTools<'_, Option<&Path>> {
     fn inspect(&self) -> Result<(String, String)> {
         verify::inspect(self.sdk, self.apk)
@@ -178,13 +220,7 @@ impl HybridTools for ApkTools<'_, Option<&Path>> {
 
     fn dynamic_symbols(&self, entry_name: &str, library: &[u8]) -> Result<String> {
         let path = self.extract_hybrid(entry_name, library)?;
-        run(
-            self.sdk
-                .command(&self.sdk.nm)
-                .args(["--dynamic", "--defined-only"])
-                .arg(&path),
-            &format!("read {entry_name} dynamic symbols"),
-        )
+        dynamic_symbols(self.sdk, &path)
     }
 
     fn unstripped_symbols(&self, _label: &str, path: &Path) -> Result<String> {
@@ -489,6 +525,7 @@ pub fn parse_verify_hybrid_args(
                 reject_if!(prior.is_some_and(|prior| prior != expected) =>
                     "conflicting verify-hybrid flags: --expect-native-views and --no-native-views");
             }
+            "--host-dev" => opts.host_dev = true,
             "--allow-cleartext" => opts.allow_cleartext = true,
             "--expect-dynamic-colours" => opts.expect_dynamic_colours = true,
             other => bail!("unknown verify-hybrid flag {other:?}; {usage}"),
@@ -938,6 +975,12 @@ pub(crate) fn verify_hybrid_with(
             .modules
             .iter()
             .any(|row| decoded_plan.str(row.package).starts_with("local/"));
+    jni::product(
+        &decoded_plan,
+        options.host_dev,
+        &dex_classes,
+        &android_dynsym,
+    )?;
     jni::verify(&decoded_plan, uses_calls, &dex_classes, &android_dynsym)?;
     // Native-view P9 isolation / presence check (LLP 1024).
     let uses_native_views = local_views || exact_core_link::plan_uses_native_views(&decoded_plan);

@@ -1243,6 +1243,39 @@ fn duo_presentations(name: &str, route: &str, steps: &[super::Value]) -> Result<
         &[],
         |device, shot, record, i, _| {
             let step = steps.get(i);
+            if let Some(which) = step.and_then(|s| s["check-reach"].as_str()) {
+                return duo_navigation::reach::capture(
+                    device,
+                    &product.identifier,
+                    record,
+                    i,
+                    shot,
+                    which == "access",
+                );
+            }
+            if step.is_some_and(|s| s["check-photo"].is_string()) {
+                let [x, y, w, h]: Frame = serde_json::from_value(
+                    record["walk"][i]["artLayout"]["sa-extend-picture"].clone(),
+                )
+                .unwrap();
+                let source = format!(
+                    r#"import XCTest
+final class Observe: XCTestCase {{
+  @MainActor func testDuoPhoto() {{
+    let app = XCUIApplication(bundleIdentifier: "{}")
+    let image = app.images["Alpine water"]
+    XCTAssertTrue(image.waitForExistence(timeout: 5))
+    XCTAssertEqual(image.frame.minX, {x}, accuracy: 0.5)
+    XCTAssertEqual(image.frame.minY, {y}, accuracy: 0.5)
+    XCTAssertEqual(image.frame.width, {w}, accuracy: 0.5)
+    XCTAssertEqual(image.frame.height, {h}, accuracy: 0.5)
+  }}
+}}"#,
+                    product.identifier
+                );
+                drag_ui::run_xctest(device, "testDuoPhoto", &source)?;
+                return device.screenshot(shot).map(Some);
+            }
             if step.is_some_and(|s| s["sheet-note"].is_string()) {
                 let before = device.screenshot(shot)?;
                 compact_sheet::type_note(device, &product.identifier)?;

@@ -40,6 +40,7 @@ macro_rules! session_jni {
 mod clipboard;
 #[cfg(exact_dynamic_colours)]
 mod dynamic_colours;
+#[cfg(not(exact_no_gestures))]
 mod gestures;
 #[cfg(exact_layout_motion)]
 mod layout;
@@ -76,6 +77,7 @@ type JString = JObject;
 type JArray = JObject;
 type JByteArray = JArray;
 type JIntArray = JArray;
+#[cfg(any(not(exact_no_gestures), feature = "clipboard-writer", exact_wakelock))]
 type JLongArray = JArray;
 type JFloatArray = JArray;
 type JDoubleArray = JArray;
@@ -109,12 +111,9 @@ const FN_GET_STRING_LENGTH: usize = 164;
 const FN_GET_ARRAY_LENGTH: usize = 171;
 const FN_NEW_OBJECT_ARRAY: usize = 172;
 const FN_SET_OBJECT_ARRAY_ELEMENT: usize = 174;
-const FN_NEW_INT_ARRAY: usize = 179;
 const FN_NEW_FLOAT_ARRAY: usize = 181;
-const FN_NEW_DOUBLE_ARRAY: usize = 182;
-const FN_GET_LONG_ARRAY_REGION: usize = 204;
 const FN_GET_FLOAT_ARRAY_REGION: usize = 205;
-const FN_SET_INT_ARRAY_REGION: usize = 211;
+#[cfg(any(not(exact_no_gestures), feature = "clipboard-writer", exact_wakelock))]
 const FN_SET_LONG_ARRAY_REGION: usize = 212;
 const FN_SET_FLOAT_ARRAY_REGION: usize = 213;
 const FN_SET_DOUBLE_ARRAY_REGION: usize = 214;
@@ -693,7 +692,13 @@ session_jni!(Java_exact_android_Native_takeDelta(
     env, session: &mut Session
 ) -> JByteArray, fallback(ptr::null_mut()) {
     match session.take_delta() {
-        Some(bytes) => new_byte_array(env, bytes),
+        Some(bytes) => {
+            let arr = new_byte_array(env, bytes);
+            if arr.is_null() {
+                session.rollback_failed_take();
+            }
+            arr
+        }
         None => ptr::null_mut(),
     }
 });

@@ -22,6 +22,34 @@ use exact_plan::{ArmsId, BindingKind, BindingsRow, EventKind, NodesId, Plan, Reg
 mod margin;
 use margin::Margin;
 
+// Check even the arms that have not mounted. A component can supply
+// another photo outside the row declarations, so leave those rows alone.
+pub(crate) fn allows_nearby_images(p: &Plan, region: u32) -> bool {
+    let in_row = |arm| {
+        core::iter::successors(arm, |&a| p.region(p.arm(a).region).arm)
+            .any(|a| p.arm(a).region.0 == region)
+    };
+    let displayed = |id| {
+        style_bindings(p, id).all(|(key, b)| match key {
+            StyleId::Display => matches!(b.direct_text(p), Some("flex" | "block")),
+            StyleId::Opacity => false,
+            _ => true,
+        })
+    };
+    !p.component_uses.iter().any(|u| in_row(u.arm))
+        && !p.component_slots.iter().any(|s| in_row(s.arm))
+        && p.nodes.iter().enumerate().all(|(i, n)| {
+            if n.node_type != NodeType::Image as u8 || !in_row(n.arm) {
+                return true;
+            }
+            let id = NodesId(i as u32);
+            n.handlers.is_empty()
+                && !bindings(p, id).any(|b| b.is_prop(PropId::Loading))
+                && displayed(id)
+                && ancestors(p, id).all(displayed)
+        })
+}
+
 pub(crate) const JUMP_THRESHOLD: f64 = 0.45;
 pub(crate) const QUIET_MARGIN: f64 = 0.65;
 

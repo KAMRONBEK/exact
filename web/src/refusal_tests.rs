@@ -56,8 +56,14 @@ fn refusal_fields_do_not_select_startup_or_symbol_helpers() {
         let site = crate::prepare(&build).unwrap();
         let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
         assert!(html.contains("function startupBoundary("), "{field}");
-        assert!(!html.contains(MARKER), "{field}");
+        // The document starts its own request. A field adds no second script.
+        assert_eq!(html.matches(MARKER).count(), 1, "{field}");
         assert!(!html.contains("const $symbols="), "{field}");
+        let (_temp, mut build) = crate::regressions_tests::fixture(&declare(SMALL, field));
+        build.development = false;
+        let site = crate::prepare(&build).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(!html.contains(MARKER), "small page: {field}");
     }
 }
 

@@ -497,7 +497,7 @@ macro_rules! native_readers {
             #[cfg(any(not(exact_core_product), not(exact_native), target_os = "linux"))]
             pub(crate) host: Option<crate::AdmissionHost>,
             #[cfg(exact_native)]
-            check: Option<fn(&Plan, bool, &mut crate::Admission)>,
+            check: Option<fn(&Plan, crate::AdmissionHost, &mut crate::Admission)>,
             $(
                 #[cfg(exact_native)]
                 $(#[$attr])*
@@ -601,6 +601,26 @@ impl NativeTables {
         self
     }
 
+    pub(super) fn portable_metadata(&self, key: &str) -> bool {
+        match key {
+            #[cfg(feature = "desktop-audio")]
+            "handlers.event.ended" | "handlers.event.error" => self.desktop_audio,
+            #[cfg(feature = "desktop-audio")]
+            "command.fastSeek" => self.media_seek,
+            #[cfg(feature = "desktop-audio")]
+            "handlers.event.ratechange" => self.media_rate,
+            #[cfg(feature = "desktop-audio")]
+            "handlers.event.timeupdate" | "handlers.event.durationchange" => self.media_time,
+            #[cfg(feature = "before-unload")]
+            "handlers.event.beforeunload" => self.before_unload,
+            #[cfg(feature = "range-text")]
+            "command.setRangeText" => self.range_text,
+            #[cfg(feature = "text-export")]
+            "command.saveFile.text" => self.text_export,
+            _ => false,
+        }
+    }
+
     /// A portable listener for the audio element's source and pause state.
     #[cfg(feature = "desktop-audio")]
     pub const DESKTOP_AUDIO: Self = Self {
@@ -696,7 +716,12 @@ impl NativeTables {
     };
 
     #[cfg(exact_native)]
-    pub(crate) fn admit(self, plan: &Plan, sheet_host: bool, admission: &mut crate::Admission) {
+    pub(crate) fn admit(
+        self,
+        plan: &Plan,
+        sheet_host: crate::AdmissionHost,
+        admission: &mut crate::Admission,
+    ) {
         if let Some(check) = self.check {
             check(plan, sheet_host, admission);
         }
@@ -738,7 +763,7 @@ pub(crate) fn sheet_dialog(plan: &Plan, node: &NodesRow) -> bool {
 #[cfg(not(any(exact_core_no_std, all(exact_native, exact_core_product))))]
 pub(crate) fn check_dialog_bindings(
     plan: &Plan,
-    sheet_host: bool,
+    sheet_host: crate::AdmissionHost,
     admission: &mut crate::Admission,
     _site: &mut impl FnMut(crate::AdmissionSite, &str),
 ) {
@@ -753,7 +778,7 @@ pub(crate) fn check_dialog_bindings(
         }
     }
     #[cfg(not(exact_core_product))]
-    if sheet_host && admission.used.contains_key("prop.popover") {
+    if supports_sheets(sheet_host) && admission.used.contains_key("prop.popover") {
         use crate::sites::{dialog_block, literal_text};
         let Some(calls) = panel_commands(plan, true).filter(|c| !c.is_empty()) else {
             return;
@@ -778,11 +803,33 @@ pub(crate) fn check_dialog_bindings(
 }
 
 #[cfg(not(exact_core_no_std))]
+fn supports_sheets(host: crate::AdmissionHost) -> bool {
+    use crate::AdmissionHost::*;
+    matches!(host, UIKit | AppKit | AndroidCanvas)
+}
+
+#[cfg(not(exact_core_no_std))]
+fn adaptive_panel(plan: &Plan, node: &NodesRow) -> bool {
+    use crate::sites::{dialog_block, literal_text};
+    let prop = |key| literal_text(plan, node, key);
+    node.node_type == NodeType::View as u8
+        && !dialog_block(plan, node)
+        && prop(PropId::Id).is_some_and(|s| !s.is_empty())
+        && prop(PropId::Popover).is_some_and(uikit_panel_mode)
+        && prop(PropId::NavigationDetent)
+            .is_some_and(|s| !s.trim().is_empty() && !s.contains("fit-content"))
+        && node_bindings(plan, node).all(|b| {
+            !b.is_prop(PropId::AccessibilityRole)
+                || crate::code::word_domain::<true>(plan, &b, uikit_panel_role)
+        })
+}
+
+#[cfg(not(exact_core_no_std))]
 fn check_sheet(
     plan: &Plan,
     node: &NodesRow,
     binding: &BindingsRow,
-    sheet_host: bool,
+    sheet_host: crate::AdmissionHost,
     admission: &mut crate::Admission,
 ) {
     use exact_schema::PropId;
@@ -791,8 +838,12 @@ fn check_sheet(
         Some(PropId::NavigationGrabber) => |s| grabber(s).is_some(),
         _ => return,
     };
+    use crate::AdmissionHost::{Portable, UIKit};
     use exact_plan::RoutePresentation::{ModalOnCompact, Sheet};
-    let dialog = sheet_host && sheet_dialog(plan, node);
+    // A portable document keeps its popover and validates the optional sheet metadata.
+    let panel = sheet_host == UIKit || (!cfg!(exact_native) && sheet_host == Portable);
+    let dialog = supports_sheets(sheet_host) && sheet_dialog(plan, node)
+        || panel && adaptive_panel(plan, node);
     let routed = binding.id == PropId::NavigationGrabber as u16
         && !crate::sites::dialog_block(plan, node)
         && node_bindings(plan, node).any(|b| b.is_prop(PropId::NavigationKey))

@@ -11,10 +11,7 @@
 //! coverage through ordinary row edits. Their scroll and target checks share a snapshot
 //! only for the same reader epoch and router state.
 use super::*;
-use alloc::collections::BTreeSet;
-use exact_core::scene_delta::{PendingItem, StringProperty as Sp, TextNode};
-use exact_core::SlotId;
-use exact_core_plan::vocab::{NodeType, PropId};
+use exact_core::scene_delta::{PendingItem, StringProperty as Sp};
 use exact_scene::{flag, Kind};
 
 /// What the pending delta changes of the rows that coverage is read from: nothing, or the
@@ -541,13 +538,11 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
             return true;
         }
         #[cfg(exact_native)]
-        if row.properties.string(Sp::Href).is_some_and(|h| {
-            h.with_str(|s| {
-                !s.is_empty()
-                    && (!s.starts_with('/') || s.starts_with("//"))
-                    && !valid_href_scheme(s)
-            })
-        }) {
+        if row
+            .properties
+            .string(Sp::Href)
+            .is_some_and(|h| !h.with_str(exact_core_plan::href))
+        {
             return true;
         }
         site.node_type == NodeType::Head as u8
@@ -692,14 +687,4 @@ fn row_touches_dialogs(p: &exact_core::scene_delta::Properties) -> bool {
             .is_some_and(|s| s.with_str(exact_core_plan::native_tables::is_alertdialog_role))
         || p.string(Sp::Id).is_some()
         || crate::native::has_dialog_prop(p)
-}
-
-#[cfg(exact_native)]
-pub(crate) fn valid_href_scheme(href: &str) -> bool {
-    href.split_once(':').is_some_and(|(scheme, _)| {
-        !scheme.is_empty()
-            && scheme.chars().enumerate().all(|(i, c)| {
-                c.is_ascii_alphabetic() || (i > 0 && (c.is_ascii_digit() || "+-.".contains(c)))
-            })
-    })
 }

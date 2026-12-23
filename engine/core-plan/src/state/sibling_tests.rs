@@ -15,6 +15,14 @@ fn pair(p: &Plan, links: crate::Links) -> [Session; 2] {
 }
 
 fn compare([fast, full]: &mut [Session; 2]) {
+    compare_scene([fast, full]);
+    // Invalidate the reads and bypass the sole keyed subject's row patch.
+    let state = full.state.as_mut().unwrap();
+    state.region.as_mut().unwrap().reads.invalidate();
+    state.force_whole = true;
+}
+
+fn compare_scene([fast, full]: [&mut Session; 2]) {
     let (a, b) = (fast.reader(), full.reader());
     assert_eq!(a.len(), b.len());
     assert_eq!(a.epoch(), b.epoch());
@@ -52,10 +60,6 @@ fn compare([fast, full]: &mut [Session; 2]) {
         })
     };
     assert_eq!(take(fast), take(full));
-    // Invalidate the reads and bypass the sole keyed subject's row patch.
-    let state = full.state.as_mut().unwrap();
-    state.region.as_mut().unwrap().reads.invalidate();
-    state.force_whole = true;
 }
 
 /// The control visits every node. Check the difference as well as the encoded
@@ -1339,6 +1343,8 @@ component Wrapper:
     assert!(crate::tabs::window_link(program).is_some());
 }
 
+#[path = "sibling_tests/key_selection_tests.rs"]
+mod key_selection;
 mod local_owner_tests;
 
 #[test]

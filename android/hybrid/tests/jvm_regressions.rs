@@ -138,10 +138,12 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("modules/packages/clipboard/android/ClipboardText.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/AndroidHybridRegressionTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/HttpTransportTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/PressAndPriorityTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/OwnerSettleWaitersTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/SplashExitTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/url/Grants.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GeometryProjectionTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/MotionPositionsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GrowingFieldTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ListRevealsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ScrollSnapTest.kt"));
@@ -173,7 +175,10 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         let p = entry.unwrap().path();
         if p.extension().and_then(|s| s.to_str()) == Some("kt") {
             let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if !matches!(name, "Tier2Shaper.kt" | "InputEditText.kt") {
+            if !matches!(
+                name,
+                "Tier2Shaper.kt" | "InputEditText.kt" | "GestureController.kt"
+            ) {
                 stub_kt.push(p);
             }
         } else if p.is_dir() {
@@ -412,7 +417,14 @@ object PlainStubParityTest {
     );
     for (classes, selected) in [(&full_classes, true), (&stub_classes, false)] {
         let host = classes.join("exact/android");
+        let controller = fs::read(host.join("GestureController.class")).unwrap();
+        let create = b"gestureCreate";
+        assert_eq!(
+            controller.windows(create.len()).any(|w| w == create),
+            selected
+        );
         for name in [
+            "GestureController$ScaleSlot.class",
             "ChildOrder.class",
             "GrowingEditText.class",
             "OpenUrlNative.class",
@@ -457,6 +469,11 @@ object PlainStubParityTest {
     let mut image_kt = stub_kt.clone();
     image_kt.retain(|p| !p.ends_with("ImageStoreStub.kt") && !p.ends_with("ExactSymbolStub.kt"));
     image_kt.push(java.join("symbols/ExactSymbolRenderer.kt"));
+    image_kt.retain(|p| {
+        !p.ends_with("ExactTransformsStub.kt") && !p.ends_with("VirtualHitTestStub.kt")
+    });
+    image_kt.push(java.join("transforms/ExactTransforms.kt"));
+    image_kt.push(java.join("geometry/VirtualHitTest.kt"));
     image_kt.push(java.join("images/AppFiles.kt"));
     image_kt.retain(|p| !p.ends_with("ImageSizesStub.kt"));
     // This app reads the clock but no UTC offset.

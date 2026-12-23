@@ -643,7 +643,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   private var lastSymbolBounds: CGSize { symbolDrawing?.size ?? .zero }
   var axHidden = false
   private let imageLayer = CALayer()
-  weak var edgeBinding: NSLayoutConstraint?
+  var edgeBindings: [NSLayoutConstraint] = []
   private var backdrop: NSView?
   var imageEdges: UInt32 = 0 { didSet { if oldValue != imageEdges { remountEdges() } } }
   override func viewDidMoveToWindow() {
@@ -667,6 +667,9 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   // Non-interactive images pass clicks through to enclosing buttons (`apps/shop`, `apps/apple-images`).
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   private func remountEdges() {
+    // Offset anchors can outlive the old backdrop during a navigation transition.
+    NSLayoutConstraint.deactivate(edgeBindings)
+    edgeBindings = []
     imageLayer.removeFromSuperlayer()
     backdrop?.removeFromSuperview()
     let pair = mountImageEdges(self, imageEdges)
@@ -927,7 +930,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   }
 
   override func layout() {
-    if backdrop != nil && edgeBinding?.isActive != true { remountEdges() }
+    if edgeBindings.contains(where: { !$0.isActive }) { remountEdges() }
     super.layout()
     updateDisplayScale()
     edgeLayers?.layout(self)

@@ -2,6 +2,7 @@ type Message = {
   number: number,
   author: string,
   body: string,
+  bytes: number,
   preview: string,
   images: string[],
 }
@@ -20,8 +21,13 @@ type History = {
 fn messageAt(messages: Message[], index: number) -> Message:
   match messages.at(index) {
     case some(item) => item,
-    case none => Message(number=0, author="", body="", preview="", images=[])
+    case none => Message(number=0, author="", body="", bytes=0, preview="", images=[])
   }
+
+fn heading(item: Message) -> string:
+  let count = item.images.length
+  let omitted = count == 0 ? "" : count == 1 ? ", 1 image omitted" : `, ${count} images omitted`
+  `## ${item.author} (#${item.number}${omitted})\n\n`
 
 fn summary(item: Message) -> string:
   let hasImage = item.images.length > 0
@@ -69,6 +75,8 @@ component Chat:
   derive filtering = replies || withImages || starredOnly || query != ""
   derive inContext = returnTo > 0
   derive messages = inContext ? thread.messages : results
+  derive savingStars = starredOnly && !inContext && !reading && messages.length > 0
+  derive noteBytes = savingStars ? sum(messages.map(m => heading(m).length + m.bytes + 2)) - 1 : 0
   derive chosen = messageAt(messages, cursor)
   derive starred = stars.includes(chosen.number)
   derive canFormat = picture == 0 && query == "" && chosen.author == "Assistant" && chosen.body != "" && chosen.body.length <= 4096
@@ -218,6 +226,10 @@ component Chat:
       scrollIntoView("timeline", messageAt(messages, messages.length - 1).number, block="end")
   action copy:
     copyText(chosen.body)
+  action saveStars:
+    if savingStars && noteBytes <= 65536:
+      let text = messages.map(m => heading(m) + m.body + "\n").join("\n")
+      saveFile("stars-note", text=text, suggestedName="Starred.md")
   action saveNote:
     saveFile("note", text=chosen.body, suggestedName=`Message ${chosen.number}.md`)
   action navigate(key: string, event: KeyboardEvent):
@@ -313,14 +325,22 @@ component Chat:
               for term in [query] key=term:
                 row flex=1 min-height=0 gap=12 align-self="center" width="100%" max-width=1120:
                   if !expanded:
-                    list id="timeline" width="35%" height="100%" virtualized=true estimated-item-height=62 testId="timeline":
-                      for item, i in messages key=item.number:
-                        button press=selectMessage(i) testId=`choose-${i}` tabindex=-1 aria-label=messageLabel(item, i == cursor, stars.includes(item.number)) appearance="none" text-align="start" padding=0 width="100%" height=62:
-                          column width="100%" height=60 padding=10 box-sizing="border-box" gap=4 border-radius=6 background-color=(i == cursor ? "light-dark(#dfdffc, #393661)" : "light-dark(#ffffff, #242633)"):
-                            row align-items="center":
-                              text item.author color=(item.author == "Assistant" ? "light-dark(#4741a9, #cec7ff)" : "light-dark(#913f26, #ffbdad)") flex=1 font-size=14 font-weight=700
-                              text (stars.includes(item.number) ? `★ #${item.number}` : `#${item.number}`) font-size=12 color="light-dark(#545870, #c4c6dc)"
-                            text summary(item) width="100%" min-width=0 font-size=14 color="light-dark(#454960, #d6d7e2)" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+                    column width="35%" height="100%" gap=8:
+                      list id="timeline" width="100%" flex=1 min-height=0 virtualized=true estimated-item-height=62 testId="timeline":
+                        for item, i in messages key=item.number:
+                          button press=selectMessage(i) testId=`choose-${i}` tabindex=-1 aria-label=messageLabel(item, i == cursor, stars.includes(item.number)) appearance="none" text-align="start" padding=0 width="100%" height=62:
+                            column width="100%" height=60 padding=10 box-sizing="border-box" gap=4 border-radius=6 background-color=(i == cursor ? "light-dark(#dfdffc, #393661)" : "light-dark(#ffffff, #242633)"):
+                              row align-items="center":
+                                text item.author color=(item.author == "Assistant" ? "light-dark(#4741a9, #cec7ff)" : "light-dark(#913f26, #ffbdad)") flex=1 font-size=14 font-weight=700
+                                text (stars.includes(item.number) ? `★ #${item.number}` : `#${item.number}`) font-size=12 color="light-dark(#545870, #c4c6dc)"
+                              text summary(item) width="100%" min-width=0 font-size=14 color="light-dark(#454960, #d6d7e2)" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+                      if savingStars:
+                        if noteBytes > 65536:
+                          text "Over 64 KiB. Narrow the list to save a note." testId="stars-limit" color="light-dark(#75420d, #ffe3ad)" font-size=14
+                        else:
+                          if messages.some(m => m.images.length > 0):
+                            text "Images omitted" font-size=13 testId="text-only" color="light-dark(#535276, #c4c3db)"
+                          button (messages.length == 1 ? "Save 1 as a note" : `Save ${messages.length} as one note`) id=`save-stars-${messages.length}-${replies}-${withImages}` press=saveStars testId="save-stars" aria-label=(messages.length == 1 ? "Save text of 1 starred message as a note" : `Save text of ${messages.length} starred messages as a note`) height=34 width="100%" flex-shrink=0 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#e5e4ff, #3f3e6a)" color="light-dark(#413aab, #dfddff)" border-radius=6
                   column flex=1 min-width=0 height="100%" background-color="light-dark(#ffffff, #242633)" border-radius=8 box-sizing="border-box" padding=16 gap=12:
                     if !expanded:
                       row height=34 align-items="center" gap=6 flex-shrink=0:

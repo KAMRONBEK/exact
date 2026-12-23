@@ -111,7 +111,7 @@ export function declaredSplitTests({ test, afterAll }) {
     assert.equal(await page.locator('[data-route-top=true][data-testid=detail]').textContent(), 'next');
   });
 
-  regressionTest('root-replace', 899, `resets the arriving root on a fresh replacement`, async (page, url) => {
+  regressionTest('root-replace', 899, `keeps the root position on a query replacement`, async (page, url) => {
     await page.goto(url.href);
     const list = page.getByTestId('list-scroll');
     assert.equal(await list.evaluate(node => (node.scrollTop = 127, node.scrollTop)), 127);
@@ -119,8 +119,8 @@ export function declaredSplitTests({ test, afterAll }) {
     await frames(page);
     assert.equal(new URL(page.url()).search, '?q=new', 'the real root replacement committed');
     assert.equal(await page.getByTestId('root-query').textContent(), 'new');
-    assert.equal(await list.evaluate(node => node.scrollTop), 0, 'the arriving root resets its own position');
-  });
+    assert.equal(await list.evaluate(node => node.scrollTop), 127, 'the root keeps its position');
+  }, engines);
 
   regressionTest('modal-tabs', 900, `ignores modals in another stack`, async (page, url) => {
     const listInteractive = () => page.getByTestId('other-list').evaluate(node => !node.closest('[inert]'));

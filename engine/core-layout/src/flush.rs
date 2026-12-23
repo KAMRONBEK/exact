@@ -315,7 +315,7 @@ impl CoreLayoutDriver {
                 stats.measured_leaf_questions += u64::from(res.measured_leaf_questions);
             }
             if !self
-                .refresh_observations(slices, &mut dirty_emit, &mut released)
+                .refresh_observations(slices, &mut dirty_emit, &mut released, pass == MAX_PASSES)
                 .await?
             {
                 break;

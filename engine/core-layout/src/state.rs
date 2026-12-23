@@ -45,6 +45,7 @@ impl CoreLayoutDriver {
             covered: _,
             math,
             math_slot: _,
+            inset_changes: _,
             observations: _,
             observations_before: _,
             tables,

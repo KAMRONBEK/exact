@@ -194,7 +194,7 @@ separately from the name. In Files, look for `F5` on Refresh and
 The first request schedules a presentation, even in an idle window.
 A client can then find visible buttons, check their bounds and enabled
 state, request focus or invoke them. Only the active window reports
-keyboard focus. The preview supports up to one permanent native input.
+keyboard focus. The preview supports up to one native input.
 Selection state is outside this preview.
 
 A successful UI Automation request queues a command. Check the result
@@ -668,6 +668,29 @@ allows a minute of inactivity and up to 20,000 UTF-16 units of text.
 If the app cannot confirm a complete reply, the service may have
 received your message. Only review and send again if you want another request.
 
+### Load data over HTTP
+
+Enable `reads` to run the declared `GET` sources in a plan, including
+those that load as the window opens. The Contract URL is the grant.
+Use HTTPS, or HTTP to `127.0.0.1` or `[::1]`. A request body, custom
+headers and a path relative to the serving origin are refused before
+the window opens. The [shared workers](../linux/src/reads.rs) follow
+no redirects, use no proxy, stop after 15 seconds and accept up to
+8 MiB. A display whose `Sources` supplies `LocalGet` keeps the
+stricter rules below.
+
+```powershell
+cargo run -p exact-windows --features reads,fields -- target/feed.plan
+```
+
+Enable `web-pictures` to show images named by URL as well. It includes
+`reads` and follows the same address rule. Pictures use
+[their own workers](src/web_pictures.rs), so they cannot delay a
+source. A picture is requested once while it is on screen. The window
+keeps up to 32 MiB of decoded pictures for rows that scroll back. A
+failed picture is tried again after ten seconds at the earliest. A
+display whose `Sources` supplies `preview` keeps that provider.
+
 ### Declare a local request
 
 Enable `loopback` for a fixed GET. Declare a no-argument source and
@@ -844,6 +867,14 @@ field. **Starred** shows marked messages in conversation order.
 Search within that list or combine it with the reply and image
 filters. **Unstar** removes the mark. Stars belong to the open
 window and disappear when it closes.
+
+To keep the text together, choose **Starred** and check the count.
+For two results, choose **Save 2 as one note** below the list.
+Only the current results go into the new Markdown file. Each heading
+gives the author, original message number and number of images
+omitted. The body keeps its original Markdown. If the file would
+exceed 64 KiB, narrow the results before saving. Open the saved
+file in Notes.
 
 A message can include an [images array](https://docs.ollama.com/capabilities/vision)
 of up to eight base64 strings. If the file contains attachments,
@@ -1348,13 +1379,26 @@ Count every row at the width of the widest row. One column can hold
 all 26 fit 236 rows. Press End to reach the last cell even when
 its column starts outside the view.
 Omit null characters. The original file stays unchanged.
-When you edit K512, the worker can return just row 512 even if
-every row has a running total. [Contract](../../apps/sheet/app.contract)
-keeps the earlier rows up to the first formula that reads a later
-row. For example, a total in B3 that reads A512 needs a new result
-when you change A512. [TypeScript](../../apps/sheet/app.ts) still
-replays the complete input and edit history. It skips retained rows
-with only literal cells before evaluating every formula in order.
+
+[Sheet](../../apps/sheet/app.contract) can keep rows above an edit
+when no formula in those rows reads across the boundary. Try this
+four-row CSV. Change A4 to 10.
+
+```csv
+1,=SUM(A1:A2)
+2,
+3,=SUM(A3:A4)
+4,
+```
+
+The second total rises from 7 to 13. The first stays at 3.
+
+The worker returns rows 3 and 4 together because B3 reads A4.
+The first pair stays in the grid. Change B1 to `=SUM(A1:A2)+B3`.
+Now editing A4 returns all four rows. [TypeScript](../../apps/sheet/app.ts)
+replays the input and applied edits and evaluates every formula in
+order. This preserves the same read limit and error results even
+when the [reply contains only two rows](tests/sheet/history.rs).
 
 For a packaged app that needs to copy text, enable `copy-text` and
 embed [app.json](../../apps/sheet/app.json) in `Sources::MANIFEST`.
@@ -1477,7 +1521,10 @@ In a folder with 129 to 8,192 items, choose **All names** or press
 Ctrl+G. In a name search choose **All matches**. If you selected
 one item, the list starts at that name when it is still present.
 Otherwise it starts at the top. Filter the list with Ctrl+F.
-In the list, use Home, End or the up and down arrows.
+In the list, use Home, End or the up and down arrows. Press Page Down
+or Page Up to move by a screen of names with one row of overlap.
+At the initial window height, each press moves six names. Make
+the window taller to move farther.
 Click a name or choose **Show on page** to reveal it without opening
 it. The button’s accessible label includes the selected name. Moving the
 highlight cancels a held press. Escape returns to the page and keeps
@@ -1765,9 +1812,10 @@ disabled states. See [Files](../../apps/files/app.contract).
 ## Filter a list with a native text input
 
 Enable `fields` and set `const SINGLE_INPUT: bool = true;` in the
-packaged app's [Sources](files/main.rs) implementation. Put one
-permanent input or textarea above the list. Give it a label and a
-maximum length of 1 to 4,096 UTF-16 units. Bind its value to a local
+packaged app's [Sources](files/main.rs) implementation. The loose
+runner selects this itself for a plan with an input. Put one
+input or textarea outside the list. Give it a label. Its length is
+at most 4,096 UTF-16 units, or `maxlength` if that is less. Bind its value to a local
 string. The input action alone writes that string. Its first statement
 must assign the argument directly to the bound state, before any reset.
 
@@ -1781,6 +1829,13 @@ must assign the argument directly to the bound state, before any reset.
     column:
       input value=query input=filterPage inputmode="search" aria-label="Filter this page" maxlength=128 height=34
 ```
+
+The input can sit in a tab or an `if` branch. Showing it creates a
+native editor from the bound string. Hiding it destroys that editor
+with its selection and undo history, and moves keyboard focus to the
+window. Edits still queued for the old editor are dropped. A repeated
+body can contain the input if one copy is visible at a time. A second
+visible copy closes the window with an error.
 
 For one permanent single-line search field, set `inputmode="search"`
 and `const FIND_KEYS: bool = true;` in the display's `Sources`
@@ -3382,7 +3437,7 @@ cargo test --release -p exact-windows-editor --test shaping -- --include-ignored
 
 Use trusted local plans. The preview checks the plan before creating a
 window, including controls behind conditions and unopened routes.
-The loose display rejects text inputs. The default `exact-windows-form`
+The loose display accepts one text input with `fields`. The default `exact-windows-form`
 build opens fixed forms. Enable `apps` for routes, conditional fields
 and the general display. Loose plans cannot supply native providers
 or call `copyText`. A user can still copy selected text from a form.

@@ -7,7 +7,7 @@ use exact_core::{
     style_ir::*,
     CoreSession, SlotId,
 };
-use exact_core_layout::driver_grid_without_inline;
+use exact_core_layout::{driver_all_without_inline, driver_grid_without_inline};
 
 fn rule(property: StylePropId, value: StyleValue) -> StyleRule {
     StyleRule {
@@ -292,4 +292,181 @@ fn table_removal_leaves_the_same_forest_as_a_fresh_mount() {
         })
     };
     assert_eq!(forest(true), forest(false));
+}
+
+/// The columns take their widths from the cells' percentages, widths and contents (CSS
+/// Tables 3 §3.8–3.9). The numbers are Chromium's, in 1/64 px.
+#[test]
+fn columns_take_their_widths_from_the_cells() {
+    // The widths of the boxes in a wrapping row, one declaration and the span.
+    type Cell = (&'static [i32], Option<(StylePropId, StyleValue)>, u32);
+    const ONE: Cell = (&[16], None, 1);
+    const TWO: Cell = (&[32], None, 1);
+    const LONG: Cell = (&[32, 24], None, 1);
+    let share = |boxes: &'static [i32], percent| {
+        let width = StyleValue::Percent(percent * 100);
+        (boxes, Some((StylePropId::WIDTH, width)), 1)
+    };
+    let px = |boxes: &'static [i32], property, px| {
+        (boxes, Some((property, StyleValue::Length(px * 64))), 1)
+    };
+    let wide = |cell: Cell| (cell.0, cell.1, 2);
+    let wide_box: Cell = (&[56], None, 2);
+    let fixed = px(&[16], StylePropId::WIDTH, 40);
+    let capped = px(&[32], StylePropId::MAX_WIDTH, 20);
+    let least = px(&[16], StylePropId::MIN_WIDTH, 50);
+    let cases: &[(i32, &[&[Cell]], &[i32])] = &[
+        (0, &[&[share(&[32], 30), ONE]], &[2176, 5077]),
+        (
+            200,
+            &[&[share(&[32], 30), fixed, LONG]],
+            &[3686, 2688, 5914],
+        ),
+        (
+            120,
+            &[&[share(&[32], 30), fixed, LONG]],
+            &[2176, 2688, 2304],
+        ),
+        (200, &[&[share(&[16], 30), fixed]], &[3724, 8692]),
+        (
+            200,
+            &[&[fixed, px(&[16], StylePropId::WIDTH, 20)]],
+            &[8148, 4268],
+        ),
+        (0, &[&[capped, least]], &[1408, 3328]),
+        (0, &[&[wide_box], &[TWO, ONE]], &[3712, 2343, 1241]),
+        (0, &[&[wide_box], &[ONE]], &[3712, 3712]),
+        (
+            200,
+            &[&[wide(share(&[32], 50)), ONE], &[ONE, TWO, ONE]],
+            &[6271, 6145, 2126, 4017, 6145],
+        ),
+    ];
+    for (width, rows, expected) in cases {
+        let sized = *width > 0;
+        let mut session = CoreSession::new(1);
+        session.set_layout_factory(Some(driver_all_without_inline));
+        let cells = session
+            .turn(|t| {
+                let space = Constraints::new(400 * 64, 400 * 64);
+                let mut mount = |parent: Option<_>, kind, rules: &[StyleRule]| {
+                    let space = parent.map_or(space, |_| Constraints::default());
+                    t.layout_node("", parent, kind, space, site(rules))
+                };
+                let root = mount(None, LayoutKind::Container, &[])?;
+                let width = rule(StylePropId::WIDTH, StyleValue::Length(width * 64));
+                let width = if sized { &[width][..] } else { &[] };
+                let table = mount(Some(root), LayoutKind::Table, width)?;
+                let mut cells = vec![];
+                for row in *rows {
+                    let row_id = mount(Some(table), LayoutKind::TableRow, &[])?;
+                    for &(boxes, style, _) in *row {
+                        let content_box = (StylePropId::BOX_SIZING, StyleValue::Keyword(0));
+                        let style = style.into_iter().chain([content_box]);
+                        let style: Vec<_> = style.map(|(p, v)| rule(p, v)).collect();
+                        let cell = mount(Some(row_id), LayoutKind::TableCell, &style)?;
+                        let wrap = [
+                            rule(StylePropId::DISPLAY, StyleValue::Display(Display::Flex)),
+                            rule(StylePropId::WRAP, StyleValue::Keyword(1)),
+                        ];
+                        let content = mount(Some(cell), LayoutKind::Container, &wrap)?;
+                        for &width in boxes {
+                            let width = StyleValue::Length(width * 64);
+                            let width = rule(StylePropId::WIDTH, width);
+                            mount(Some(content), LayoutKind::Container, &[width])?;
+                        }
+                        cells.push(cell);
+                    }
+                }
+                let spans = rows.iter().flat_map(|row| row.iter().map(|cell| cell.2));
+                for (&cell, span) in cells.iter().zip(spans) {
+                    t.set_table_span(cell, false, Some(span))?;
+                }
+                Ok(cells)
+            })
+            .unwrap();
+        let widths = cells.iter().map(|&cell| {
+            let layout = session.reader().get(cell).unwrap().layout.unwrap();
+            layout.rect.width
+        });
+        assert_eq!(widths.collect::<Vec<_>>(), *expected, "{width} {rows:?}");
+    }
+}
+
+/// Mounts `parts`, each under an earlier one or else under a 400 px block, and returns
+/// their boxes. The last value of a part is the number of rows it covers.
+fn boxes(parts: &[(Option<usize>, LayoutKind, &[StyleRule], u32)]) -> Vec<Rect> {
+    let mut session = CoreSession::new(1);
+    session.set_layout_factory(Some(driver_all_without_inline));
+    let slots = session
+        .turn(|t| {
+            let root = LayoutKind::Container;
+            let space = Constraints::new(400 * 64, 400 * 64);
+            let root = t.layout_node("", None, root, space, StyleSite::default())?;
+            let mut slots: Vec<SlotId> = vec![];
+            for &(parent, kind, rules, rows) in parts {
+                let parent = parent.map_or(root, |parent| slots[parent]);
+                let none = Constraints::default();
+                let slot = t.layout_node("", Some(parent), kind, none, site(rules))?;
+                if rows > 1 {
+                    t.set_table_span(slot, true, Some(rows))?;
+                }
+                slots.push(slot);
+            }
+            Ok(slots)
+        })
+        .unwrap();
+    let rect = |&slot| session.reader().get(slot).unwrap().layout.unwrap().rect;
+    slots.iter().map(rect).collect()
+}
+
+fn px(property: StylePropId, px: i32) -> StyleRule {
+    rule(property, StyleValue::Length(px * 64))
+}
+
+/// A caption lies outside its table's padding and borders (CSS Tables 3 §2.1). The numbers
+/// are Chromium's.
+#[test]
+fn a_caption_covers_the_borders_of_its_table() {
+    use StylePropId as P;
+    let widths = [
+        P::BORDER_WIDTH_TOP,
+        P::BORDER_WIDTH_RIGHT,
+        P::BORDER_WIDTH_BOTTOM,
+        P::BORDER_WIDTH_LEFT,
+    ];
+    let styles = [
+        P::BORDER_STYLE_TOP,
+        P::BORDER_STYLE_RIGHT,
+        P::BORDER_STYLE_BOTTOM,
+        P::BORDER_STYLE_LEFT,
+    ];
+    let padding = [P::PAD_TOP, P::PAD_RIGHT, P::PAD_BOTTOM, P::PAD_LEFT];
+    let mut table = vec![];
+    for side in 0..4 {
+        table.push(rule(widths[side], StyleValue::Factor(3f32.to_bits())));
+        table.push(rule(styles[side], StyleValue::Keyword(2)));
+        table.push(px(padding[side], [4, 6][side % 2]));
+    }
+    let size = |w, h| [px(StylePropId::WIDTH, w), px(StylePropId::HEIGHT, h)];
+    let all = boxes(&[
+        (None, LayoutKind::Table, &table, 1),
+        (Some(0), LayoutKind::TableCaption, &[], 1),
+        (Some(1), LayoutKind::Container, &size(50, 12), 1),
+        (Some(0), LayoutKind::TableRow, &[], 1),
+        (Some(3), LayoutKind::TableCell, &[], 1),
+        (Some(4), LayoutKind::Container, &size(20, 10), 1),
+    ]);
+    let in_px = |at: usize| {
+        let Rect {
+            x,
+            y,
+            width,
+            height,
+        } = all[at];
+        [x, y, width, height].map(|v| v / 64)
+    };
+    assert_eq!(in_px(0), [0, 0, 50, 42]);
+    assert_eq!(in_px(1), [0, 0, 50, 12]);
+    assert_eq!(in_px(3), [11, 21, 28, 12]);
 }

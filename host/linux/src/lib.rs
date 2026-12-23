@@ -29,7 +29,11 @@ pub mod desktop;
 pub mod font;
 pub mod frame;
 pub mod host;
-#[cfg(any(feature = "loopback", all(target_os = "linux", feature = "http-tls")))]
+#[cfg(any(
+    feature = "loopback",
+    feature = "web-reads",
+    all(target_os = "linux", feature = "http-tls")
+))]
 mod http_agent;
 #[cfg(any(test, feature = "script-worker"))]
 mod idle;
@@ -43,9 +47,12 @@ mod navigation;
 pub mod paint;
 #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
 pub mod providers;
-#[cfg(all(target_os = "linux", feature = "reads"))]
+#[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
 pub mod reads;
-#[cfg(all(feature = "loopback", not(all(target_os = "linux", feature = "reads"))))]
+#[cfg(all(
+    feature = "loopback",
+    not(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))
+))]
 mod reads;
 #[cfg(feature = "loopback")]
 pub use reads::Loopback;

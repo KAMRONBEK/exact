@@ -24,7 +24,7 @@ fn automatic_height(s: &BoxStyle, calc: &CalcTable, allow_fixed_min: bool) -> bo
         && s.size[1] == LengthValue::Auto
         && (min_block_is_zero_or_unresolved(s, calc)
             || (allow_fixed_min
-                && matches!(resolve_length(s.min_size[1], None, calc), Ok(Some(v)) if v >= LayoutUnit::ZERO)))
+                && matches!(resolve_minimum(s.min_size[1], None, calc), Ok(Some(v)) if v >= LayoutUnit::ZERO)))
         && s.max_size[1] == LengthValue::Auto
 }
 
@@ -44,6 +44,24 @@ fn track_reads_block(track: &GridTrackSize, calc: &CalcTable) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether a box in `node`'s subtree can resolve a percentage or calc length along `axis`.
+/// The summary counts a `flex-basis` along the item's own direction and not its parent's,
+/// so an item of a column can read a height that the summary counts as a width.
+pub fn may_read_basis(tree: &dyn LayoutTree, node: NodeKey, axis: usize) -> bool {
+    info_may_read_basis(&tree.node_info(node), axis)
+}
+
+#[inline]
+pub fn info_may_read_basis(info: &NodeInfo<'_>, axis: usize) -> bool {
+    info.deps.reads_basis(axis, false) || axis == 1 && may_hold_column_basis(info)
+}
+
+/// Whether a percentage that the summary counts as a width can be the `flex-basis` of a
+/// column's item.
+pub fn may_hold_column_basis(info: &NodeInfo<'_>) -> bool {
+    info.deps.reads_basis(0, false) && info.hints.unproven_natural_height != 0
 }
 
 /// Whether `s`'s own block-axis properties read its parent's block percentage/calc basis,
@@ -357,13 +375,24 @@ fn natural_box(
         if !matches!(cs.position, Position::Static | Position::Relative) {
             return false;
         }
+        // The offset of a relative box is a percentage of this box's height.
+        if cs.position == Position::Relative
+            && [cs.inset[0], cs.inset[2]]
+                .iter()
+                .any(|v| v.reads_basis(calc))
+        {
+            return false;
+        }
         let col_px_basis = col_flex && cs.flex_basis.is_nonneg_finite_px();
         if col_flex && cs.flex_basis != LengthValue::Auto && !col_px_basis {
             return false;
         }
         let fixed_block_isolated = cs.aspect_ratio.is_none()
             && (matches!(resolve_length(cs.size[1], None, calc), Ok(Some(v)) if v >= LayoutUnit::ZERO)
-                || (col_px_basis && !cs.automatic_content_minimum(1)))
+                // A wrapping column in it can still take its width from a percentage height.
+                || (col_px_basis
+                    && !cs.automatic_content_minimum(1)
+                    && !cs.size[1].reads_basis(calc)))
             && !cs.min_size[1].reads_basis(calc)
             && !cs.max_size[1].reads_basis(calc)
             && !cs.uses_intrinsic_keyword(1)
@@ -375,7 +404,8 @@ fn natural_box(
             && matches!(cs.display, Display::Block | Display::Flex | Display::Grid);
         let child_ok = if tree.has_measured_leaf(c) {
             tree.leaf_source(c).flatten().is_some_and(|src| {
-                cs.aspect_ratio.is_none()
+                !own_reads_block_basis(cs, col_flex, calc)
+                    && cs.aspect_ratio.is_none()
                     && (cs.size[1] == LengthValue::Auto
                         || matches!(resolve_length(cs.size[1], None, calc), Ok(Some(v)) if v >= LayoutUnit::ZERO))
                     && (cs.min_size[1] == LengthValue::Auto

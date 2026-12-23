@@ -481,45 +481,37 @@ pub(crate) fn cold_decl_split_info(
             .find(|s| s.route.0 as usize == r_idx)
     };
     let route_idx = |name: &str| plan.routes.iter().position(|r| plan.str(r.name) == name);
-    let mut cols = vec![0usize; stack.len()];
-    let mut col = 0usize;
-    let mut prev_base: Option<usize> = None;
-    let mut col_owner: [Option<usize>; 3] = [None; 3];
+    let mut column = 0;
+    let mut owner = None;
+    let mut previous = None;
+    let mut found = None;
     for (i, entry) in stack.iter().enumerate() {
-        let Some(r_idx) = visit_route_name(entry).and_then(route_idx) else {
-            continue;
-        };
-        if i > 0 && col < 2 {
-            if let Some(prev) = prev_base {
-                if split_for(prev).is_some()
-                    && is_ancestor_route(plan, prev, r_idx)
-                    && col_owner[col] == Some(prev)
-                {
-                    col += 1;
-                }
+        let route = visit_route_name(entry).and_then(route_idx);
+        if let Some(index) = route {
+            // Only a column's first route can open the next column.
+            if column < 2
+                && previous == owner
+                && previous.is_some_and(|prev| {
+                    split_for(prev).is_some() && is_ancestor_route(plan, prev, index)
+                })
+            {
+                column += 1;
+                owner = None;
             }
+            owner.get_or_insert(index);
+            previous = route;
         }
-        cols[i] = col;
-        if col_owner[col].is_none() {
-            col_owner[col] = Some(r_idx);
-        }
-        prev_base = Some(r_idx);
-    }
-    let max_col = cols.iter().copied().max().unwrap_or(0);
-    for (i, entry) in stack.iter().enumerate() {
-        if visit_key(entry).as_deref() == Some(key) {
-            let is_top = i + 1 == stack.len();
-            let c = cols[i];
-            let spec = visit_route_name(entry)
-                .and_then(route_idx)
-                .and_then(split_for)
-                .filter(|_| is_top || c < max_col)
-                .map(|s| (s.width, threshold(s)));
-            let fold_hide = !embed && !is_top && spec.is_some() && c == 0 && max_col >= 2;
-            return Some((spec, c, fold_hide));
+        if found.is_none() && visit_key(entry).as_deref() == Some(key) {
+            found = Some((i + 1 == stack.len(), route.map_or(0, |_| column), route));
         }
     }
-    None
+    let (top, selected, route) = found?;
+    let spec = route
+        .filter(|_| top || selected < column)
+        .and_then(split_for)
+        .map(|s| (s.width, threshold(s)));
+    let fold_hide = !embed && !top && spec.is_some() && selected == 0 && column >= 2;
+    Some((spec, selected, fold_hide))
 }
 
 pub(crate) fn append_cold_split_attrs(

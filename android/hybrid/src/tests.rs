@@ -15,7 +15,7 @@ impl Session {
         renewed: &[u32],
         force_whole: bool,
     ) {
-        self.encode_delta_with_ids(rev, renewed, &[], force_whole);
+        self.encode_delta_with_ids(rev, renewed, &[], force_whole, false);
     }
 }
 

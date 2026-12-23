@@ -44,8 +44,14 @@ impl LayoutJob {
             let slices = LayoutCheckpoints::default();
             let mut counts = RevalidationResult::default();
             let answer = {
-                let mut task =
-                    core::pin::pin!(self.run_isolated(node, solver, kind, &slices, &mut counts));
+                let mut task = core::pin::pin!(self.run_isolated(
+                    node,
+                    solver,
+                    kind,
+                    None,
+                    &slices,
+                    &mut counts
+                ));
                 loop {
                     let mut budget = Budget::new(u32::MAX);
                     match slices.poll(task.as_mut(), &mut budget) {

@@ -106,16 +106,26 @@ impl ViewFunctions {
             return self.declare("_,k", body);
         }
         let env = environment(plan, scope);
-        // Keep the joined router's packed row vectors byte-stable.
-        let packed = scope.component_def.is_none() && crate::routes::joined(plan);
+        // A route's text and styles can mention a row name. Treating them as
+        // reads gives otherwise shared startup functions different signatures.
+        let mut used: Vec<_> = env.iter().filter(|n| body.contains(*n)).cloned().collect();
+        if !used.is_empty() && scope.uses_route_frames(plan) {
+            let names: Vec<_> = used.iter().map(String::as_str).collect();
+            used = crate::chunk_api::missing_session_helpers(&format!("()=>{{{body}}}"), &names)
+                .unwrap_or(used);
+        }
         let locals = env
             .iter()
             .enumerate()
-            // A substring match can keep an extra local but never drops a reference.
-            .filter(|(_, name)| packed || body.contains(name.as_str()))
+            .filter(|(_, name)| used.contains(name))
             .map(|(at, name)| format!("const {name}=env.at(-{});", env.len() - at))
             .collect::<String>();
-        self.declare("_,k,env", &format!("{locals}{body}"))
+        let params = if locals.is_empty() && crate::routes::joined(plan) {
+            "_,k"
+        } else {
+            "_,k,env"
+        };
+        self.declare(params, &format!("{locals}{body}"))
     }
 
     pub fn read(&mut self, plan: &Plan, scope: &crate::expr::Scope, expr: &str) -> String {

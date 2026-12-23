@@ -51,7 +51,9 @@ struct MacRouteHeight {
 }
 
 @MainActor func fitRouteContent(_ host: SessionView, _ parent: NSView, _ node: UInt32) {
-  guard let pane = parent as? AppRoutePane, let sheet = pane.window as? MacRouteSheet,
+  guard let pane = parent as? AppRoutePane else { return }
+  pane.applyAdjustment(host.snapshot?.row(node, .controllermargins))
+  guard let sheet = pane.window as? MacRouteSheet,
     sheet.host === host, sheet.route == node,
     sheet.sizing.followsContent
   else { return }

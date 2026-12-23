@@ -1,10 +1,8 @@
 use super::*;
 use core::ops::Range;
-use exact_core::SlotId;
 use exact_core_plan::RouteLinks;
-use exact_plan::{EventKind, Value};
 use exact_route::{Router, StackPresentation, ViewportGeometry};
-use exact_scene::{Entry, Presentation, Rows};
+use exact_scene::Rows;
 
 #[derive(Default)]
 pub(super) struct Entries {

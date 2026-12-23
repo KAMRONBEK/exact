@@ -142,7 +142,7 @@ pub(super) fn place_simple_abs_children(
         let item = cold.place_absolute(ctx, &containing, (ch, solver), &abs, answer, child.size);
         placed.push_retained(item);
         if let Some(port) = port {
-            bounds.include_positioned(child.overflow, item.offset, child.size, port, [false; 2]);
+            bounds.include_reachable(child.overflow, item.offset, port, [false; 2]);
         } else {
             bounds.include(child.overflow, item.offset);
         }

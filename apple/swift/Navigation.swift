@@ -112,7 +112,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     #if BACK_GUARDS
       if backGuardsActive { return GuardedNavigationController(outlet: outlet) }
     #endif
-    return UINavigationController()
+    return RouteStack()
   }
   func entriesForPop(_ outlet: UInt32, column: UInt32? = nil) -> [ExactSceneEntry] {
     (entryGroups()[outlet] ?? []).filter {

@@ -131,11 +131,15 @@ fn decode_reply(
                 );
                 format!("(v=>{{if(![{words}].includes(v))throw Error('expected an enum member');return v}})({value})")
             }
-            Form::Scalar(t) => format!(
-                "{}({value},'{}')",
-                if strict { "$scalar" } else { "scalar" },
-                t
-            ),
+            Form::Scalar(t) => {
+                let scalar = if strict {
+                    "$scalar"
+                } else {
+                    plan.facts.scalar_decoder.set(true);
+                    "scalar"
+                };
+                format!("{scalar}({value},'{t}')")
+            }
             Form::Option => {
                 let elem = row.elem.ok_or("option element")?;
                 if plan.type_(elem).kind == TypeKind::Option {
@@ -153,7 +157,12 @@ fn decode_reply(
                         .unwrap_or_default();
                     format!("pageList($array({value}),v=>{item},charge{bound})")
                 } else {
-                    let array = if strict { "$array" } else { "array" };
+                    let array = if strict {
+                        "$array"
+                    } else {
+                        plan.facts.array_decoder.set(true);
+                        "array"
+                    };
                     let list =
                         crate::list_maximum::limit(plan, ty, &format!("{array}({value})"), path);
                     format!("{list}.map(v=>{item})")
@@ -284,13 +293,10 @@ fn spent(
     } else {
         "forced.clear();"
     };
-    let reschedule = if plan.mutations.iter().any(|m| {
+    let queued = plan.mutations.iter().any(|m| {
         m.mode == exact_plan::MutationMode::Queue && (m.then.is_some() || recovery && reuse)
-    }) {
-        "scan(false);schedule();"
-    } else {
-        ""
-    };
+    });
+    let reschedule = pick(queued, "scan(false);schedule();");
     let on_refusal = format!("{restore}{reschedule}verdict=");
     let lists = crate::viewport_list::enabled(plan);
     // A drawing turn closes the journal in its finally block.
@@ -387,16 +393,13 @@ fn spent(
 pub(crate) const GATES_END: &str = "/*resource.gates.end*/";
 
 pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
-    let admission = if !plan.mutations.is_empty()
+    let requests = !plan.mutations.is_empty()
         || plan.resources.iter().any(|row| {
             !platform(plan, row)
                 && !crate::world::resource(plan, row)
                 && !crate::app_data::esm::resource(plan, row)
-        }) {
-        "if(!r.isConnected)return 'OwnerGone';"
-    } else {
-        ""
-    };
+        });
+    let admission = pick(requests, "if(!r.isConnected)return 'OwnerGone';");
     let mounted = replace_once(template, "/*resource.mount*/", admission)?;
     if plan.fetches.is_empty() || !reads_failure(plan) {
         return Ok(mounted);
@@ -1135,27 +1138,7 @@ pub(crate) fn resource(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<S
     )
 }
 pub(crate) fn value(v: &exact_plan::Value) -> Checked<String> {
-    use exact_plan::Value::*;
-    Ok(match v {
-        Number(n) if n.is_finite() => serde_json::to_string(n).map_err(|e| e.to_string())?,
-        Number(_) => return Err("resource placeholder needs finite numbers".into()),
-        Bool(b) => b.to_string(),
-        Unit => "undefined".into(),
-        Option(None) => "null".into(),
-        Option(Some(v)) => value(v)?,
-        List(items) | Record(items) => format!(
-            "[{}]",
-            items
-                .iter()
-                .map(value)
-                .collect::<Checked<Vec<_>>>()?
-                .join(",")
-        ),
-        v => quote(
-            v.as_str()
-                .ok_or("resource placeholder has no source value representation")?,
-        ),
-    })
+    super::script_value::<true>(v)
 }
 
 /// A standalone read with a state-dependent argument has one stable member.
