@@ -1305,7 +1305,7 @@ internal class CanvasAccessibility(
             nativeViewsEnabled: Boolean = EXACT_NATIVE_VIEWS_ENABLED && scene.trackNativeViews,
             includeSentinels: Boolean = false,
         ): Int {
-            if (ROUNDED_CLIPS || INLINE_CONTROLS || EXACT_NATIVE_VIEWS_ENABLED && (nativeViewsEnabled || includeSentinels)) {
+            if (TRANSFORM_HIT_TEST) {
                 return hitVirtualAtWithTransforms(
                     scene,
                     xDp,

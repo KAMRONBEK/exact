@@ -3,14 +3,20 @@ use super::support::{Field, Lower};
 use crate::{vocab::StyleId as S, AdmissionHost};
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::{any::Any, cell};
-use exact_core::keyed::{instances::Instances, schedule::Interval, tree::Node};
+use exact_core::keyed::{
+    instances::Instances,
+    schedule::Interval,
+    tree::{Node, StyleOf},
+};
 use exact_core::{CoreFault, SlotId, Turn};
 use exact_core_regions::template::{component_scopes, Template};
 use exact_plan::{BindingCache, NodesId, Plan, Value};
 
+pub(crate) type RegionStyles<'a> = (&'a crate::StyleUnit, StyleOf<Value>);
+
 pub(crate) type RegionTemplate = fn(
     &Plan,
-    Option<&'static crate::StyleUnit>,
+    Option<RegionStyles<'static>>,
     Option<&'static crate::ColumnLink>,
 ) -> Result<Template, &'static str>;
 
@@ -31,6 +37,7 @@ pub struct RegionTree {
         &mut Instances<Value>,
         Option<&exact_core::keyed::tree::Siblings<Value>>,
         &crate::Repeated<'_>,
+        Option<StyleOf<Value>>,
     ) -> Result<(), CoreFault>,
 }
 
@@ -46,7 +53,7 @@ pub struct RegionLinks {
     pub lower: fn(
         &Plan,
         crate::BodyLink,
-        Option<&'static crate::StyleUnit>,
+        Option<RegionStyles<'static>>,
         Option<&'static crate::ColumnLink>,
         Option<RegionTemplate>,
     ) -> Result<Box<dyn Any>, String>,
@@ -88,7 +95,7 @@ fn unread<const ROWS: u32>(b: &exact_plan::BindingsRow) -> bool {
 fn classify_binding<const LISTS: bool, const ROWS: u32>(
     p: &Plan,
     b: &exact_plan::BindingsRow,
-    unit: Option<&crate::StyleUnit>,
+    styles: Option<RegionStyles<'_>>,
     columns: Option<&'static crate::ColumnLink>,
 ) -> Result<Option<Field>, &'static str> {
     if const { ROWS & crate::HIDDEN_TEXT != 0 } && crate::visibility::declaration(b) {
@@ -100,6 +107,7 @@ fn classify_binding<const LISTS: bool, const ROWS: u32>(
             .then_some(None)
             .ok_or("regions.style-binding.computed");
     }
+    let unit = styles.map(|(unit, _)| unit);
     match crate::rule_of(b, columns) {
         Some(Lower::Metadata) => Ok(None),
         Some(Lower::ControlType) => {
@@ -122,7 +130,7 @@ fn classify_binding<const LISTS: bool, const ROWS: u32>(
             if let Field::Style(property, _) = f {
                 if !scalar {
                     let closed = super::code::guarded_values::<ROWS>(p, b, |v| {
-                        crate::baked::region_value(p, b, property, &v, unit)
+                        crate::baked::region_value(p, b, property, &v, styles)
                     });
                     if closed.is_none()
                         && (super::code::guarded_values::<ROWS>(p, b, |_| Some(())).is_some()
@@ -171,7 +179,7 @@ fn scopes<const ROWS: u32>(p: &Plan) -> Vec<exact_core_regions::template::Compon
 /// and component calls an arm can declare.
 pub(crate) fn shape<const LISTS: bool, const ROWS: u32>(
     p: &Plan,
-    unit: Option<&'static crate::StyleUnit>,
+    styles: Option<RegionStyles<'static>>,
     columns: Option<&'static crate::ColumnLink>,
 ) -> Result<Template, &'static str> {
     let slots = p.bindings.cacheable_len().min(64);
@@ -182,20 +190,20 @@ pub(crate) fn shape<const LISTS: bool, const ROWS: u32>(
         (ROWS & crate::UNREAD_ROWS != 0).then_some(unread::<ROWS>),
         selected_layout_kind::<LISTS, ROWS>,
         move |p, b| {
-            checked
-                .borrow_mut()
-                .get_or_insert_with(*b, || classify_binding::<LISTS, ROWS>(p, b, unit, columns))
+            checked.borrow_mut().get_or_insert_with(*b, || {
+                classify_binding::<LISTS, ROWS>(p, b, styles, columns)
+            })
         },
     )
 }
 
 pub(super) fn check<const LISTS: bool, const ROWS: u32>(
     p: &Plan,
-    styles: Option<&(AdmissionHost, crate::StyleUnit)>,
+    styles: Option<&(AdmissionHost, crate::StyleUnit, StyleOf<Value>)>,
     columns: Option<&'static crate::ColumnLink>,
 ) -> Result<(), &'static str> {
-    let uikit = matches!(styles, Some((AdmissionHost::UIKit, _)));
-    let unit = styles.map(|(_, unit)| unit);
+    let uikit = matches!(styles, Some((AdmissionHost::UIKit, ..)));
+    let styles = styles.map(|(_, unit, read)| (unit, *read));
     let checked = cell::RefCell::new(BindingCache::new(p.bindings.cacheable_len()));
     Template::check(
         p,
@@ -207,9 +215,9 @@ pub(super) fn check<const LISTS: bool, const ROWS: u32>(
             if uikit && b.is_style(S::Filter) {
                 return Ok(None);
             }
-            checked
-                .borrow_mut()
-                .get_or_insert_with(*b, || classify_binding::<LISTS, ROWS>(p, b, unit, columns))
+            checked.borrow_mut().get_or_insert_with(*b, || {
+                classify_binding::<LISTS, ROWS>(p, b, styles, columns)
+            })
         },
     )
 }
@@ -217,7 +225,7 @@ pub(super) fn check<const LISTS: bool, const ROWS: u32>(
 pub(super) fn lower<const ROWS: u32>(
     p: &Plan,
     body: crate::BodyLink,
-    styles: Option<&'static crate::StyleUnit>,
+    styles: Option<RegionStyles<'static>>,
     columns: Option<&'static crate::ColumnLink>,
     template: Option<RegionTemplate>,
 ) -> Result<Box<dyn Any>, String> {
@@ -254,6 +262,10 @@ impl crate::RegionLinks {
 }
 
 impl crate::Links {
+    pub fn region_styles<const SELECT: u32>(&self) -> Option<RegionStyles<'static>> {
+        self.styles.zip(crate::baked::row_literals::<SELECT>())
+    }
+
     pub(super) fn selects_list_shape<const SELECT: u32>(&self, p: &Plan) -> bool {
         SELECT & self.property_mask & crate::LISTS != 0
             && p.nodes

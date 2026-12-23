@@ -753,6 +753,7 @@ impl ChildList {
     /// retaining edges only if the list did not already hold them.
     #[inline]
     pub(crate) fn take_into(&mut self, arena: &FragmentArena) {
+        self.written_in(arena);
         match &mut self.0 {
             Chunks::Empty { .. } => {}
             Chunks::Inline {
@@ -807,12 +808,8 @@ impl ChildList {
             }
         }
     }
-    /// Clone the first `len` children for appending, sharing all full prefix chunks in O(1).
-    pub fn clone_prefix(&self, arena: &FragmentArena, len: usize) -> Self {
-        self.prefix(arena, len)
-    }
     /// Its first `len` children: inline for <= 4, otherwise whole shared chunks plus tail.
-    pub(crate) fn prefix(&self, arena: &FragmentArena, len: usize) -> Self {
+    pub fn prefix(&self, arena: &FragmentArena, len: usize) -> Self {
         if len == 0 {
             return Self::default();
         }

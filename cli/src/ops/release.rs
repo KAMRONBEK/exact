@@ -684,7 +684,36 @@ fn build_target(request: &Request) -> Outcome {
         return build_macos(request, profile, release, dmg, sign_identity);
     }
     if platform == ReleasePlatform::Windows {
-        return usage("No Windows packager is available in this toolchain.");
+        if profile != DistributionProfile::Direct {
+            return usage("Use the direct profile for a Windows build plan.");
+        }
+        for (name, value) in &request.args {
+            if value.is_some() && !matches!(*name, "profile" | "out") {
+                return usage(format!("Windows builds do not accept --{name}."));
+            }
+        }
+        if request.flag("unsigned") || request.flag("allow-unpinned-host-pack") {
+            return usage("Omit --unsigned and --allow-unpinned-host-pack for Windows.");
+        }
+        let missing = "This toolchain has no Windows packager. For a plain preview on Windows, \
+            run `contract build app.contract --target windows -o app.plan` and then \
+            `exact-windows app.plan`. For apps with native integrations or TypeScript, \
+            see host/windows/README.md.";
+        if !request.flag("plan") {
+            let finding = Diagnostic::new(ids::BUILD_PRODUCER_UNAVAILABLE, missing);
+            return package_refusal(host_str, profile, release, finding);
+        }
+        let mut blockers = vec![missing.to_owned()];
+        let mode = plan_host(platform, None, None).map_err(|e| blockers.push(e.reason));
+        return Outcome::new(
+            json!({
+                "target":host_str, "profile":profile.as_str(), "release":release,
+                "permits_native_code_ota":profile.permits_native_code_ota(),
+                "build_mode":mode.ok(), "privacy_manifest":null, "symbol_archive":null,
+                "state":"blocked", "blockers":blockers, "distributable":false,
+            }),
+            format!("build windows --plan blocked. {}", blockers.join(" ")),
+        );
     }
     build_mobile(request, platform, profile, release)
 }
@@ -693,6 +722,25 @@ fn usage(message: impl Into<String>) -> Outcome {
     Outcome::refused(vec![Diagnostic::new(ids::CLI_UNEXPECTED_ARGUMENT, message)
         .lost("No build was started.")
         .fix(super::help::step("build", "Inspect build options"))])
+}
+
+fn package_refusal(
+    host: &str,
+    profile: DistributionProfile,
+    release: bool,
+    finding: Diagnostic,
+) -> Outcome {
+    let mut fix = vec!["exact", "build", host, "--plan", "--json"];
+    if release {
+        fix.extend(["--release", "--profile", profile.as_str()]);
+    }
+    Outcome::refused(vec![finding
+        .lost("No package or symbol archive was produced.")
+        .fix(Fix::command(
+            "Inspect the build plan",
+            Applicability::None,
+            fix,
+        ))])
 }
 
 fn build_mobile(
@@ -837,23 +885,13 @@ fn build_mobile(
         });
     }
     if !plan {
-        let missing = &blockers[0];
-        let mut fix = vec!["exact", "build", host, "--plan", "--json"];
-        if release {
-            fix.extend(["--release", "--profile", profile.as_str()]);
-        }
         let id = if ios && profile != DistributionProfile::AppStore {
             ids::BUILD_RELEASE_REQUIRES_CATALOGUE_LINK
         } else {
             ids::BUILD_PRODUCER_UNAVAILABLE
         };
-        return Outcome::refused(vec![Diagnostic::new(id, missing.clone())
-            .lost("No package or symbol archive was produced.")
-            .fix(Fix::command(
-                "Inspect the build plan",
-                Applicability::None,
-                fix,
-            ))]);
+        let finding = Diagnostic::new(id, blockers.remove(0));
+        return package_refusal(host, profile, release, finding);
     }
     if blockers.is_empty() {
         outcome.text = "Android local APK builder detected. Signing uses a test key.".into();

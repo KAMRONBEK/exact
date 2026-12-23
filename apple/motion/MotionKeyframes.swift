@@ -166,7 +166,7 @@ extension MotionHost: AppleKeyframeTracks {
   // UIKit can defer an animation added below a detached navigation page.
   // In that state neither animation(forKey:) nor removal sees it. Replace
   // the queued track before it can replay on the next occupant of the layer.
-  func removeKeyframe(_ key: String, view: UIView?, paintLayer: CALayer?) {
+  func removeKeyframe(_ key: String, view: UIView?, paintLayer: KeyframePaint) {
     func cancel(_ layer: CALayer) {
       if view?.window == nil, layer.animation(forKey: key) == nil,
         let (_, path) = Self.parseKeyframeKey(key)
@@ -179,7 +179,7 @@ extension MotionHost: AppleKeyframeTracks {
       }
     }
     if let view { cancel(view.layer) }
-    if let paintLayer { cancel(paintLayer) }
+    cancelKeyframePaint(paintLayer, key, cancel)
   }
 
   // Removing a replacement before the transaction commits lets the deferred
@@ -229,6 +229,7 @@ extension MotionHost: AppleKeyframeTracks {
       let restAlpha = restingAlpha(for: id, on: session)
       view?.alpha = restAlpha
       independentLayer(paintLayer, beside: view)?.opacity = Float(restAlpha)
+      keyframeShadows(session, id).forEach { $0.opacity = Float(restAlpha) }
     }
     if oldPose.hasTransform && !newPose.hasTransform {
       let base = baseTransform(for: id, on: session)
@@ -254,6 +255,7 @@ extension MotionHost: AppleKeyframeTracks {
       let clamped = min(max(CGFloat(op), 0), 1)
       view?.alpha = clamped
       independentLayer(paintLayer, beside: view)?.opacity = Float(clamped)
+      keyframeShadows(session, id).forEach { $0.opacity = Float(clamped) }
     }
     if pose.hasTransform {
       let t = makeTransform(for: pose, restTransform: restTransform)
@@ -532,7 +534,7 @@ extension MotionHost: AppleKeyframeTracks {
     ) {
       let key = "exact.keyframe.\(idx).\(path)"
       for (li, target) in targets.enumerated() {
-        let now = cachedNows ? (li == 0 ? now0 : (li == 1 ? now1 : nil)) : nil
+        let now = cachedNows ? (li == 0 ? now0 : siblingTime(li, now1)) : nil
         let (anim, commit) = makeAppleKeyframe(
           spec, path, times, values, timings, target, effectiveDelay, isExit, now: now)
         if commit && li == 0 {

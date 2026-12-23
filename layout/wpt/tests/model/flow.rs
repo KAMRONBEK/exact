@@ -69,25 +69,12 @@ pub(super) fn only_child(doc: &Document<'_>, i: usize) -> Option<usize> {
 
 pub(super) fn local_absolute(
     doc: &Document<'_>,
-    styles: &[Resolved],
     computed: &[parity::Computed],
     i: usize,
 ) -> bool {
     let item = &computed[i].style;
-    // CSS Align 3 §4.4.1.2 can shift an overflowing box back toward the
-    // containing block. The solver represents center and unsafe center alike.
-    let style = &styles[i];
-    let known_alignment = [&style.abspos_align_self, &style.abspos_justify_self]
-        .into_iter()
-        .flatten()
-        .all(|s| {
-            matches!(s.as_str(), "auto" | "normal")
-                || s.starts_with("safe ")
-                || s.starts_with("unsafe ")
-        });
     item.position == Position::Absolute
         && item.inset.into_iter().all(LengthValue::is_nonneg_finite_px)
-        && (item.margin == [LengthValue::Auto; 4] || known_alignment)
         && doc.elements[i].parent.is_some_and(|p| {
             let parent = &computed[p].style;
             parent.position == Position::Relative

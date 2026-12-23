@@ -47,10 +47,7 @@ pub(super) fn to_core_env(sample: &ViewportSample) -> LayoutEnv {
         regions: sample.regions,
         fold: sample.fold,
         keyboard_height: sample.keyboard_height,
-        keyboard_gap: 0.,
-        window_content: None,
-        screen: None,
-        titlebar_area: None,
+        ..Default::default()
     }
 }
 
@@ -883,6 +880,9 @@ pub(super) fn measure_points<const SELECT: u32>(
         let single_run;
         let multi_runs;
         let runs: &[TextRun<'_>] = if r.runs.is_empty() {
+            #[cfg(exact_no_markdown)]
+            let displayed = alloc::borrow::Cow::Borrowed(r.text);
+            #[cfg(not(exact_no_markdown))]
             let displayed = if SELECT & exact_core_plan::CARRIED != 0 && r.markdown {
                 alloc::borrow::Cow::Owned(crate::carried::markdown_text(r.text))
             } else {
@@ -1110,17 +1110,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.host.tier2_handle.as_deref()
     }
 
-    #[cfg(exact_tier2_text)]
     pub fn set_layout_env_revision(&mut self, rev: u64) {
         if let Some(session) = self.session.as_mut() {
             session.set_layout_env_revision(rev);
+            #[cfg(exact_tier2_text)]
             self.view.status.force_whole_projection();
-        }
-    }
-    #[cfg(not(exact_tier2_text))]
-    pub fn set_layout_env_revision(&mut self, rev: u64) {
-        if let Some(session) = self.session.as_mut() {
-            session.set_layout_env_revision(rev);
         }
     }
 

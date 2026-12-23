@@ -88,6 +88,30 @@ fn exact(args: &[&str]) -> (i32, String, String) {
 }
 
 #[test]
+fn seeded_windows_plan_reports_a_blocker_without_claiming_a_package() {
+    let (status, stdout, _) = exact(&["build", "windows", "--plan", "--json"]);
+    let plan: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(status, 0, "{plan}");
+    assert_eq!(plan["verdict"], "pass");
+    let result = &plan["result"];
+    assert_eq!(result["state"], "blocked");
+    assert_eq!(result["target"], "windows");
+    assert_eq!(result["distributable"], false);
+    let blocker = result["blockers"][0].as_str().unwrap();
+    assert!(blocker.contains("exact-windows"));
+    let (status, stdout, _) = exact(&["build", "windows", "--release", "--json"]);
+    let refusal: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(status, 1, "{refusal}");
+    let finding = &refusal["findings"][0];
+    assert_eq!(finding["id"], "build.producer-unavailable");
+    let retry = "exact build windows --plan --json --release --profile direct";
+    let argv = serde_json::json!(retry.split_whitespace().collect::<Vec<_>>());
+    assert_eq!(finding["fixes"][0]["action"]["argv"], argv);
+    let foreign = ["build", "windows", "--plan", "--host-pack", "ios"];
+    assert_eq!(exact(&foreign).0, 2);
+}
+
+#[test]
 fn exit_status_agrees_with_the_verdict_for_every_verb() {
     let cases: &[(&[&str], i32, &str)] = &[
         (&["help"], 0, "pass"),

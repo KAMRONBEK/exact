@@ -1,9 +1,85 @@
 use super::*;
-use exact_core::{scene_delta::StringProperty, SlotId};
 use exact_core_plan::host_facts::NATIVE_SHARE;
-use exact_plan::Value;
-use std::collections::BTreeMap;
 use HostCommand::*;
+
+/// Ordered host command delivered after revision apply (`LLP 1258.001` D3).
+/// A field name becomes a node only after the turn has projected its scene.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShareRequest<Id> {
+    pub origin: Option<u32>,
+    pub title: String,
+    pub text: String,
+    pub url: Option<String>,
+    pub pictures: Vec<Id>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextReplacement {
+    pub text: String,
+    pub range: Option<[u32; 2]>,
+    pub selection: ReplacementSelection,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum ReplacementSelection {
+    Preserve = 0,
+    Select = 1,
+    Start = 2,
+    End = 3,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HostCommand<Id = u32, Target = u32> {
+    SetScheme(u8),
+    Focus(Id),
+    SelectText(Id),
+    ReplaceText(Id, Box<TextReplacement>),
+    TextRange(Id, Box<TextRange>),
+    RemoveAllRanges,
+    Blur,
+    #[cfg(exact_field_commands)]
+    BlurField(Id),
+    FocusWindow,
+    HideWindow,
+    SetWindowOpacity(u32),
+    SetPageZoom(u64),
+    ExitFullscreen,
+    /// Top, right, bottom and left in layout units for the following aligned reveal.
+    RevealInsets(Target, [i32; 4]),
+    Reveal(Target, RevealPosition),
+    /// A refused request still occupies its place in the ordered drain.
+    Share(Option<Box<ShareRequest<Id>>>),
+    /// Named scroll view and signed x/y distances as finite float bits.
+    ScrollBy(Id, [u32; 2]),
+    /// The authored URL. The host checks it, since only the host knows its schemes.
+    OpenUrl(String),
+    #[cfg(exact_mac_text_export)]
+    TextExport(u32, Box<(String, String)>),
+}
+
+pub use exact_scene::selection_payload::RangeMode;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextRange {
+    pub offsets: [u32; 2],
+    pub mode: RangeMode,
+    pub generation: u32,
+    pub revision: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RevealPosition {
+    Align { block: u8, inline: u8, smooth: bool },
+    Offset(u32),
+}
+
+pub(super) enum RevealTarget {
+    Element(String),
+    Row(SlotId),
+}
+
+pub(super) type PendingHostCommand = HostCommand<String, RevealTarget>;
 
 pub(super) struct CommandTarget {
     pub(super) node: u32,

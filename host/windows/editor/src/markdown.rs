@@ -14,15 +14,17 @@ pub enum Format {
     Italic,
     Code,
     Strike,
+    Link,
     Task,
     ToggleTask,
     Heading(u8),
     Bullet,
     Ordered,
     Quote,
+    Indent,
+    Outdent,
 }
 
-#[cfg(windows)]
 pub(super) struct Formatting {
     pub at: Range<usize>,
     pub text: String,
@@ -308,13 +310,33 @@ fn restarts(source: &str, count: usize) -> String {
         .collect()
 }
 
+// Join the shared command's edits into one undoable replacement.
+fn splice(rope: &Rope, base: usize, edit: md::Edit) -> Option<Formatting> {
+    let mut parts = edit.replacements.into_iter();
+    let (first, mut text) = parts.next()?;
+    let start = base + first.start as usize;
+    let mut end = base + first.end as usize;
+    for (span, replacement) in parts {
+        let from = rope.utf16_cu_to_char(end);
+        let to = rope.utf16_cu_to_char(base + span.start as usize);
+        text.extend(rope.slice(from..to).chars());
+        text.push_str(&replacement);
+        end = base + span.end as usize;
+    }
+    Some(Formatting {
+        at: start..end,
+        text,
+        selection: base + edit.selection.start as usize..base + edit.selection.end as usize,
+    })
+}
+
 impl Document {
     pub fn with_markdown(mut self) -> Self {
         self.markdown = Some(Index::new(&self.text));
         self
     }
 
-    /// A complete list continuation or exit. Other positions use a literal break.
+    /// Split, continue or exit one list item. Other positions use a literal break.
     pub fn list_break(&self) -> Option<(Range<usize>, String)> {
         let index = self.markdown.as_ref()?;
         if self.marked.is_some() || !self.selection.is_empty() {
@@ -328,23 +350,27 @@ impl Document {
         // Limit parsing before copying. A contiguous list can span the file.
         let line = crate::content(self.text.line(row));
         let start = self.text.char_to_utf16_cu(self.text.line_to_char(row));
-        if line.len_bytes() > 4096 || start + line.len_utf16_cu() != caret {
+        if line.len_bytes() > 4096 || start + line.len_utf16_cu() < caret {
             return None;
         }
         let source = line.to_string();
         if !md::starts_list_item(&source) {
             return None;
         }
-        let end = (caret - start) as u32;
-        let edit = md::edit(&source, md::Range::caret(end), md::Command::Newline);
-        let [(span, text)] = edit.replacements.as_slice() else {
-            return None;
-        };
-        if span.end == end && span.start == 0 && text.is_empty() {
-            return Some((start..caret, String::new()));
+        let pos = md::Range::caret((caret - start) as u32);
+        let edit = md::edit(&source, pos, md::Command::Newline);
+        let Formatting {
+            at,
+            text,
+            selection,
+        } = splice(&self.text, start, edit)?;
+        if text.is_empty() {
+            return (at == (start..caret)).then_some((at, text));
         }
-        (span.start == end && span.end == end && self.fits(0, text.encode_utf16().count()))
-            .then(|| (caret..caret, text.clone()))
+        let inserted = text.encode_utf16().count();
+        // The host places the caret at the end of a replacement.
+        (text != "\n" && selection.end == at.start + inserted && self.fits(at.len(), inserted))
+            .then_some((at, text))
     }
 
     pub fn markdown(&self) -> Option<Markdown> {
@@ -512,8 +538,7 @@ impl Markdown {
         None
     }
 
-    // Parse from a known restart. Fold the two delimiters and the text
-    // between them into one undoable splice, leaving both margins intact.
+    // Parse from a known restart without touching the margins.
     #[cfg(windows)]
     pub(super) fn format(&self, at: Range<usize>, format: Format) -> Option<Formatting> {
         let block = |p| {
@@ -530,30 +555,18 @@ impl Markdown {
             Format::Italic => md::Command::Italic,
             Format::Code => md::Command::Code,
             Format::Strike => md::Command::Strike,
+            Format::Link => md::Command::Link(String::new()),
             Format::Task => md::Command::Task,
             Format::ToggleTask => md::Command::ToggleTask,
             Format::Heading(level) => md::Command::Heading(level),
             Format::Bullet => md::Command::Bullet,
             Format::Ordered => md::Command::Ordered,
             Format::Quote => md::Command::Quote,
+            Format::Indent => md::Command::Indent,
+            Format::Outdent => md::Command::Outdent,
         };
         let local = md::Range::new((at.start - base) as u32, (at.end - base) as u32);
-        let edit = md::edit(&source, local, command);
-        let start = base + edit.replacements.first()?.0.start as usize;
-        let mut end = start;
-        let mut text = String::new();
-        for (span, replacement) in edit.replacements {
-            let from = self.text.utf16_cu_to_char(end);
-            let to = self.text.utf16_cu_to_char(base + span.start as usize);
-            text.extend(self.text.slice(from..to).chars());
-            text.push_str(&replacement);
-            end = base + span.end as usize;
-        }
-        Some(Formatting {
-            at: start..end,
-            text,
-            selection: base + edit.selection.start as usize..base + edit.selection.end as usize,
-        })
+        splice(&self.text, base, md::edit(&source, local, command))
     }
 
     /// Search the same UTF-16 runs that DirectWrite receives. A caret

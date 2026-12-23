@@ -11,7 +11,7 @@ import { placeStart } from './head.mjs';
 import { publication } from './plain.mjs';
 import { assertNoDevelopment } from './development-scan.mjs';
 import { checkContent, commandsFrom } from '../dev/content.mjs';
-import { localName, pageHeaders, placeOf, seedHeld, withPageContent } from '../dev/place.mjs';
+import { localName, pageHeaders, placeOf, seedHeld, stablePage, withPageContent } from '../dev/place.mjs';
 
 assertBunVersion();
 const { rolldown } = await import('./bundler-pin.mjs');
@@ -19,7 +19,6 @@ const { parseAst } = await import('rolldown/parseAst');
 const { minifySync, Visitor } = await import('rolldown/utils');
 export const { CEILING, TIERS, LINKED, games, selectGame, readPage, pageSeams, assertTierLinks, embedSource } = await import('./pages.mjs');
 export const NIGHTLY = 'nightly-2026-08-21';
-const stablePage = { flags: ['-Zallow-features=checksum-freshness,proc_macro_span', '-Zchecksum-freshness', '--config', 'build.fingerprint="content"'], env: { RUSTC_BOOTSTRAP: '1' } };
 export const NIGHTLY_CARGO = ['-Zchecksum-freshness', '-Zbuild-std=std,panic_abort', '-Zbuild-std-features=optimize_for_size'];
 export const NIGHTLY_RUSTC = ['-Zunstable-options', '-Cpanic=immediate-abort', '-Zlocation-detail=none'];
 export const sourcePathFlags = sysroot => [[homedir(), '/home'], [resolve('.'), '/src'], [sysroot, '/rust/sysroot']].map(([a, b]) => `--remap-path-prefix=${a}=${b}`);
@@ -626,9 +625,8 @@ async function buildPage(argv, game, place) {
   if (toolchain.nightly) for (const [path, component] of [['lib/rustlib/src/rust/library/Cargo.lock', 'rust-src'], ...(process.platform === 'darwin' ? [[`lib/rustlib/${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}-apple-darwin/lib/libLLVM.dylib`, 'llvm-tools']] : [])]) {
     assert(await Bun.file(`${sysroot}/${path}`).exists(), `${toolchain.name} lacks ${component}; fix: rustup component add ${component} --toolchain ${toolchain.name}`);
   }
-  const flags = [...sourcePathFlags(sysroot), ...place.remap, ...(toolchain.nightly ? NIGHTLY_RUSTC : [])];
-  const env = { ...base, ...(!toolchain.nightly && stablePage.env), CARGO_ENCODED_RUSTFLAGS: flags.join('\x1f'), CARGO_TARGET_DIR: target, CARGO_PROFILE_RELEASE_STRIP: 'debuginfo', CARGO_PROFILE_RELEASE_OPT_LEVEL: 'z' };
-  if (cfg) env.CARGO_ENCODED_RUSTFLAGS += `\x1f--cfg=${cfg}`;
+  const flags = [...sourcePathFlags(sysroot), ...place.remap, ...(toolchain.nightly ? NIGHTLY_RUSTC : []), ...(cfg ? [`--cfg=${cfg}`] : [])];
+  const env = { ...base, CARGO_ENCODED_RUSTFLAGS: flags.join('\x1f'), CARGO_TARGET_DIR: target, CARGO_PROFILE_RELEASE_STRIP: 'debuginfo', CARGO_PROFILE_RELEASE_OPT_LEVEL: 'z' };
   const speed = (process.env.EXACT_GAME_WEB_SPEED ?? '').split(',').filter(Boolean).map(p => p.split(':'));
   assert(speed.every(([p, level = '3']) => ['render-core', 'store', 'core'].includes(p) && ['1', '2', '3', 's', 'z'].includes(level)), 'unknown speed package or level');
   const optimizations = development ? [] : speed.flatMap(([p, level = '3']) => ['--config', `profile.release.package.exact-game-${p}.opt-level=${isNaN(Number(level)) ? JSON.stringify(level) : level}`]);
@@ -643,14 +641,16 @@ async function buildPage(argv, game, place) {
       assetFiles.push({ file, raw: (await stat(join(dist, file))).size });
     }
   }
-  const pageExample = name => run(['cargo', 'run', ...stablePage.flags, '--config', 'profile.page.inherits="dev"', '--profile', 'page', '--locked', '--manifest-path', place.manifest, '-p', game.package, '--example', name, '--quiet'], { ...schemaEnv, ...stablePage.env });
+  const examples = await stablePage(schemaEnv, run, place.manifest);
+  const pageExample = name => run(['cargo', 'run', ...examples.flags, '--config', 'profile.page.inherits="dev"', '--profile', 'page', '--locked', '--manifest-path', place.manifest, '-p', game.package, '--example', name, '--quiet'], examples.env);
   const schema = seedHeld(await pageExample('schema'), game);
   const commandLine = schema.match(/^export const developmentCommands = (.+);$/m);
   assert(commandLine, 'the schema must print `export const developmentCommands = [...];` (use exact_game_web::schema::print)');
   const commandMarkers = JSON.parse(commandLine[1]);
   const [shapes, namesLine] = schema.replace(commandLine[0] + '\n', '').split('\nexport const names = ');
   const sidecar = JSON.parse(namesLine.replace(/;$/, ''));
-  const wasmBuild = (example, { manifest, pkg } = { manifest: place.manifest, pkg: game.package }) => pageWasm(['build', '--manifest-path', manifest, '-p', pkg, ...(example ? ['--example', example] : ['--lib']), ...optimizations, '--target', 'wasm32-unknown-unknown', ...(development ? [] : ['--release']), '--locked', ...(toolchain.nightly ? NIGHTLY_CARGO : stablePage.flags)], pkg, example, { ...env, EXACT_GAME_WEB_POST: development || hasPost(sidecar) ? '1' : '0' }, !development, cwd);
+  const wasmCargo = toolchain.nightly ? { flags: NIGHTLY_CARGO, env } : await stablePage(env, run, place.manifest);
+  const wasmBuild = (example, { manifest, pkg } = { manifest: place.manifest, pkg: game.package }) => pageWasm(['build', '--manifest-path', manifest, '-p', pkg, ...(example ? ['--example', example] : ['--lib']), ...optimizations, '--target', 'wasm32-unknown-unknown', ...(development ? [] : ['--release']), '--locked', ...wasmCargo.flags], pkg, example, { ...wasmCargo.env, EXACT_GAME_WEB_POST: development || hasPost(sidecar) ? '1' : '0' }, !development, cwd);
   const sourcePath = await ownCopy(await wasmBuild(game.entry));
   const profile = development ? 'debug' : 'release';
   const compiler = await readFile(sourcePath), compilerModule = await WebAssembly.compile(compiler);

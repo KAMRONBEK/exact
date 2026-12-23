@@ -1201,7 +1201,10 @@ fn check_prepared_mounts(prepend: bool) {
                 format!("row{at}"),
                 1,
                 40,
-                vec![node("inner".into(), 2, height(at), vec![])],
+                vec![
+                    node("inner".into(), 2, height(at), vec![]),
+                    node("tail".into(), 3, 9, vec![]),
+                ],
             ),
         })
         .collect();
@@ -1227,16 +1230,19 @@ fn check_prepared_mounts(prepend: bool) {
         .unwrap();
     assert_eq!(ids.len(), 24);
     for (i, &id) in ids.iter().enumerate() {
-        let child = s.collection(id).unwrap().iter().next().unwrap();
+        let mut children = s.collection(id).unwrap().iter();
+        let child = children.next().unwrap();
+        let tail = children.next().unwrap();
+        assert_eq!(s.layout.row(tail).unwrap().rect.height, 9 * 64);
         assert_eq!(s.layout.row(id).unwrap().rect.height, 40 * 64);
         assert_eq!(
             s.layout.row(child).unwrap().rect.height,
             height(i as u32) * 64
         );
     }
-    // One wrapper, the first child, the different height and its reversal.
-    assert_eq!(s.layout.mount_cascades - before, 4);
-    assert_eq!(reads.get(), 4);
+    // One wrapper, two children, the different height and its reversal.
+    assert_eq!(s.layout.mount_cascades - before, 5);
+    assert_eq!(reads.get(), 5);
 
     let first = rows(&s, ids[0])[0];
     let second = rows(&s, ids[1])[0];

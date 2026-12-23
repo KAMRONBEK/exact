@@ -61,7 +61,21 @@ extension ExactMacAppDelegate {
       while true {
         let top = max(
           0, content.convert(content.bounds, to: nil).maxY - window.contentLayoutRect.maxY)
-        let displayTop = window.screen?.safeAreaInsets.top
+        let display = window.screen
+        let displayTop = display?.safeAreaInsets.top
+        func describe(_ area: NSRect?) -> String {
+          guard let area else { return "0,0,0,0" }
+          let local = host.convert(window.convertFromScreen(area), from: nil)
+          let top = host.isFlipped ? local.minY : host.bounds.maxY - local.maxY
+          return [local.minX, top, local.width, local.height].map {
+            String(Int($0.rounded()))
+          }.joined(separator: ",")
+        }
+        let areas = find("areas").flatMap { host.snapshot?.text($0) } ?? ""
+        let expectedAreas =
+          display.map {
+            describe($0.auxiliaryTopLeftArea) + "/" + describe($0.auxiliaryTopRightArea)
+          } ?? "absent"
         let screen = displayTop ?? 1
         let safe = host.safeAreaInsets.top
         let readout = find("readout").flatMap { host.snapshot?.text($0) } ?? ""
@@ -76,8 +90,8 @@ extension ExactMacAppDelegate {
           window.styleMask.contains(.fullSizeContentView) == cover,
           cover ? top > 0 : top == 0,
           height("content") == Float(top), height("screen") == Float(screen),
-          native == nativeExpected, readout == expectedReadout,
-          height("view") == Float(safe), find("toggle") != nil
+          areas == expectedAreas, native == nativeExpected, readout == expectedReadout,
+          height("view") == Float(max(0, safe)), find("toggle") != nil
         {
           guard let badge = find("badge").flatMap({ host.views[$0] }),
             let sample = find("sample"), host.performAccessiblePress(sample)
@@ -94,7 +108,7 @@ extension ExactMacAppDelegate {
         }
         if Date() > deadline {
           fatalError(
-            "window cover \(cover), session \(String(describing: fit)) expected \(sessionCover ?? cover), native \(native) expected \(nativeExpected), readout \(readout), expected \(top), \(screen), \(safe), got \(height("content")), \(height("screen")), \(height("view"))"
+            "areas \(areas), expected \(expectedAreas), window cover \(cover), session \(String(describing: fit)) expected \(sessionCover ?? cover), native \(native) expected \(nativeExpected), readout \(readout), expected \(top), \(screen), \(safe), got \(height("content")), \(height("screen")), \(height("view"))"
           )
         }
         RunLoop.main.run(until: Date().addingTimeInterval(0.01))
@@ -103,6 +117,21 @@ extension ExactMacAppDelegate {
     func toggle() {
       guard let id = find("toggle"), host.performAccessiblePress(id) else { fatalError("toggle") }
     }
+    verify(false)
+    let origin = window.frame.origin
+    for display in NSScreen.screens {
+      let center = display.visibleFrame
+      window.setFrameOrigin(
+        NSPoint(
+          x: center.midX - window.frame.width / 2, y: center.midY - window.frame.height / 2))
+      precondition(window.screen === display)
+      verify(false)
+      if display.auxiliaryTopLeftArea != nil {
+        window.setFrameOrigin(NSPoint(x: window.frame.minX + 11, y: window.frame.minY - 7))
+        verify(false)
+      }
+    }
+    window.setFrameOrigin(origin)
     verify(false)
     guard let port = find("port").flatMap({ host.views[$0] as? SceneScrollView }),
       let adjust = find("adjust")
@@ -165,6 +194,11 @@ extension ExactMacAppDelegate {
     host.additionalSafeAreaInsets = extra
     verify(true)
     precondition(height("view") != height("content"))
+    host.additionalSafeAreaInsets.top -= host.safeAreaInsets.top + 17
+    verify(true)
+    precondition(host.safeAreaInsets.top == -17 && height("view") == 0)
+    host.additionalSafeAreaInsets = extra
+    verify(true)
     window.toolbar = NSToolbar(identifier: "InsetTest")
     verify(true)
     window.toolbar = nil

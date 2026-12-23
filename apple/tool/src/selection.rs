@@ -528,6 +528,12 @@ pub(crate) fn file_picker(plan: &Plan, canvas: bool, all_controls: bool) -> bool
     !canvas && (all_controls || native(plan, "File"))
 }
 
+pub fn scroll_edge_bar(plan: &Plan) -> bool {
+    plan.router.is_some()
+        && property_values(plan, exact_schema::PropId::Hatch)
+            .any(|code| literal_string(plan, code) == Some("scroll-edge-bar"))
+}
+
 /// Select Swift sources with the complete catalogue. The base catalogue omits Image.
 pub fn native(plan: &Plan, kind: &str) -> bool {
     let Some(want) = exact_scene_images::Kind::named(kind).filter(|k| k.name() == kind) else {
@@ -922,18 +928,7 @@ pub fn typography(plan: &Plan) -> bool {
     })
 }
 
-/// Native dialogs and invokers select their own presentation and input adapter.
-pub fn alerts(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| {
-        b.kind == BindingKind::Prop
-            && match PropId::from_wire(b.id) {
-                Some(PropId::Commandfor | PropId::Popovertarget | PropId::Popover) => true,
-                Some(PropId::SemanticTag) => names_role(plan, b.expr, &["dialog"]),
-                Some(PropId::AccessibilityRole) => names_role(plan, b.expr, &["alertdialog"]),
-                _ => false,
-            }
-    })
-}
+pub use exact_core_plan::needs_dialogs as alerts;
 
 pub fn dialog_sheet(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| {
@@ -1123,7 +1118,7 @@ pub fn hrefs(plan: &Plan) -> bool {
 #[path = "../../inset_readers.rs"]
 pub(crate) mod inset_readers;
 pub(crate) use inset_readers::style_reads;
-use inset_readers::{geometry_observations, reads_local_safe_area, reads_window_safe_area};
+use inset_readers::{reads_local_safe_area, reads_window_safe_area};
 
 pub fn geometry_scroll(plan: &Plan) -> bool {
     reads_resource(plan, "exactGeometry", &["scroll"])
@@ -1131,7 +1126,7 @@ pub fn geometry_scroll(plan: &Plan) -> bool {
 
 pub fn viewport(plan: &Plan) -> bool {
     native_property(plan, &[PropId::ViewportFit])
-        || geometry_observations(plan, false)
+        || reads_resource(plan, "exactGeometry", &["observations"])
         || reads_viewport(
             plan,
             &[
@@ -1178,12 +1173,7 @@ fn reads_viewport(plan: &Plan, names: &[&str]) -> bool {
     reads_resource(plan, "exactViewport", names)
 }
 
-pub fn reads_resource(plan: &Plan, source: &str, names: &[&str]) -> bool {
-    plan.resources.iter().any(|res| {
-        let reads = |id| names.contains(&plan.str(plan.field(id).name));
-        plan.str(res.source) == source && plan.type_(res.ty).fields.iter().any(reads)
-    })
-}
+pub use exact_core_plan::reads_resource;
 
 /// Preferences need reports on trait changes even at a fixed window size.
 pub fn viewport_preferences(plan: &Plan) -> bool {

@@ -1019,10 +1019,13 @@ fn shop_splits_into_authenticated_modules_and_stays_compact() {
             .unwrap()
             .trim_start_matches('/'),
     );
+    let startup = std::fs::read_to_string(&runtime).unwrap();
     assert!(
-        std::fs::read_to_string(&runtime)
-            .unwrap()
-            .contains("__exactLoaded.has("),
+        startup.contains("regionLibrary.start="),
+        "the route modules share one activation"
+    );
+    assert!(
+        startup.contains("__exactLoaded.has("),
         "Shop must defer the unopened tab panels"
     );
     let home = out.join(

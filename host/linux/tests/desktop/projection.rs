@@ -662,7 +662,7 @@ fn worker_frames(
 }
 
 #[test]
-fn seeded_activation_only_marks_the_reply_to_an_accepted_press() {
+fn seeded_activation_advances_only_opening_and_accepted_replies() {
     let (host, target) = counter();
     let frames = replies(
         host,
@@ -681,11 +681,11 @@ fn seeded_activation_only_marks_the_reply_to_an_accepted_press() {
     );
     let turns: Vec<_> = frames
         .iter()
-        .map(|frame| (frame.size.0, frame.activation))
+        .map(|frame| (frame.size.0, frame.expedite))
         .collect();
     assert_eq!(
         turns,
-        [(240, false), (260, false), (260, true), (280, false)]
+        [(240, true), (260, false), (260, true), (280, false)]
     );
 }
 
@@ -764,7 +764,7 @@ fn seeded_desktop_paints_offsets_and_retires_them_on_fractional_motion() {
         let mut surface = host.surface();
         let mut companion = surface.view.companion.clone();
         let root = surface.view.snapshot.roots()[0];
-        let marker = companion.nodes.entry(root).or_default();
+        let marker = std::sync::Arc::make_mut(companion.nodes.entry(root).or_default());
         marker.opacity = 1.;
         marker.id = Some("probe".into());
         surface.view.companion = &companion;

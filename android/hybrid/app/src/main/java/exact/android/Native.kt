@@ -24,9 +24,6 @@ object Native {
         }
     }
 
-    @JvmStatic external fun launchUrls(planBytes: ByteArray, url: String): Array<String>
-    @JvmStatic external fun launchRequests(planBytes: ByteArray, url: String): ByteArray?
-
     @JvmStatic external fun createWithKept(
         planBytes: ByteArray,
         keptBytes: ByteArray?,

@@ -1,6 +1,26 @@
 //! Navigation keys, back guards, scene extent and native rows that depend on several nodes.
 use super::*;
 
+#[cfg(exact_native)]
+pub(super) fn route_insets(
+    node: u32,
+    sides: &mut exact_scene::Sides,
+    edges: [f32; 4],
+    ignores_bottom: bool,
+) {
+    let (policy, _) = sides
+        .controller_margins
+        .entry(node.into())
+        .or_insert_with(|| (exact_scene::ControllerMargins::new(node, 0), String::new()));
+    policy.ignores_bottom = u32::from(ignores_bottom);
+    [
+        policy.additional_top,
+        policy.additional_right,
+        policy.additional_bottom,
+        policy.additional_left,
+    ] = edges;
+}
+
 // An unpainted box normally has no UIView. Give a local region reader a
 // default margin row, replaced below by any authored margin inputs.
 #[cfg(exact_native)]
@@ -126,12 +146,7 @@ impl Keyed {
         self.nodes.contains_key(&node) || self.backs.contains(&node)
     }
     pub(crate) fn walked_with_key(&mut self, host: &HostRow, key: Option<u64>) {
-        if host
-            .row
-            .properties
-            .string(StringProperty::NavigationBack)
-            .is_some()
-        {
+        if has_back_action(&host.row) {
             self.backs.insert(host.node);
         }
         if let (Some(key), Some(outlet)) = (key, host.outlet) {
@@ -165,42 +180,19 @@ pub(crate) fn is_split_placeholder(row: &exact_core::scene_delta::TextNode) -> b
     })
 }
 
+pub(super) fn has_back_action(row: &TextNode) -> bool {
+    row.properties
+        .string(StringProperty::NavigationBack)
+        .is_some()
+}
+
 /// Whether a row carries a navigation key, a back action, or a split placeholder.
 pub(crate) fn navigates(row: &exact_core::scene_delta::TextNode) -> bool {
     row.properties
         .string(StringProperty::NavigationKey)
         .is_some()
-        || row
-            .properties
-            .string(StringProperty::NavigationBack)
-            .is_some()
+        || has_back_action(row)
         || is_split_placeholder(row)
-}
-
-/// A scene's node items and side rows, and the bytes they hold: what comparing or copying
-/// it visits. Development builds read it for the table-work counters.
-#[cfg(debug_assertions)]
-pub(crate) fn extent(t: &Tables) -> (u64, u64) {
-    struct Rows<'a>(&'a exact_scene::Sides, u64, u64);
-    impl exact_scene::Visit for Rows<'_> {
-        fn side<R: exact_scene::Side>(&mut self) {
-            for (_, text) in R::of(self.0).values() {
-                self.1 += 1;
-                self.2 += (core::mem::size_of::<(u64, R, String)>() + text.len()) as u64;
-            }
-        }
-    }
-    let mut rows = Rows(&t.sides, 0, 0);
-    exact_scene::each_side(&mut rows);
-    let items = t.items.len() as u64;
-    let children: usize = t.items.iter().map(|i| i.children.len()).sum();
-    let bytes = items * core::mem::size_of::<Item>() as u64 + 4 * children as u64;
-    (items + rows.1, bytes + rows.2)
-}
-
-#[cfg(not(debug_assertions))]
-pub(crate) fn extent(_: &Tables) -> (u64, u64) {
-    (0, 0)
 }
 
 pub(crate) fn fault(e: exact_core::CoreFault) -> String {
@@ -245,7 +237,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             for &child in &last.tables.items[last.rows.index(row.id)?].children {
                 let id = numbers.id(child)?;
                 let (_, s) = self.site(core, id)?;
-                if crate::stacking::Inputs::child_reads_item(core, &reader.get(id)?, s) {
+                if crate::stacking::child_reads_item(core, &reader.get(id)?, s) {
                     return None;
                 }
             }
@@ -294,6 +286,25 @@ impl Staged {
 impl<const SELECT: u32> Sites<SELECT> {
     pub(crate) fn scene_wide(&self) -> bool {
         self.snap || self.reorder
+    }
+
+    /// A change outside the edited nodes requires a comparison of the whole table.
+    pub(super) fn same_dependent_rows(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
+        numbers: &NodeNumbers,
+        last: &Projection,
+        fresh: &mut exact_scene::Sides,
+    ) -> bool {
+        self.publish_scene_wide(core, numbers, Some(&last.tables.items), fresh);
+        let old = &last.tables.sides;
+        core.table_work().count(|c| {
+            c.entries_compared +=
+                (old.snapports.len() + old.snapareas.len() + old.reorders.len()) as u64
+        });
+        fresh.snapports == old.snapports
+            && fresh.snapareas == old.snapareas
+            && fresh.reorders == old.reorders
     }
 
     /// A snap area depends on every ancestor up to its nearest scroller.
@@ -359,5 +370,16 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
             }
         }
+    }
+}
+
+#[cfg(any(test, exact_android_canvas))]
+pub(super) fn fixed_label(host: &HostRow, sides: &mut exact_scene::Sides, text: String) {
+    if !text.is_empty() {
+        insert(sides, Text::new(host.node), text);
+    }
+    if let Some(layout) = host.row.layout {
+        let size = layout.text.size(layout.font_size);
+        side(sides, Font::new(host.node, size));
     }
 }

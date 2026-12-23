@@ -2271,7 +2271,7 @@ It has no machine-applicable fix: its fixes are steps to complete.
 No package producer is installed. finding, error; emitted by cli.
 
 ```text
-A successful plan can have blockers. A build requires the requested platform packager. Run `exact build android --plan` to inspect the prerequisites.
+A successful plan can have blockers. A build requires the requested platform packager. Run `exact build <host> --plan` with the same target and profile to inspect the prerequisites.
 
 Failing input:
   --- app.contract

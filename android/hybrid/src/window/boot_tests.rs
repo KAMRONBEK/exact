@@ -94,7 +94,7 @@ fn open(store: &Store) -> Session {
 fn open_with_kept(store: &Store, plan: &exact_plan::Plan, kept: Option<&[u8]>) -> Session {
     let mut app = super::AndroidApp::from_bytes(&plan.encode()).unwrap();
     app.settings = Some(preferences(store));
-    Session::new_in_app_with_kept(
+    let session = Session::new_in_app_with_kept(
         &app,
         1,
         true,
@@ -111,7 +111,12 @@ fn open_with_kept(store: &Store, plan: &exact_plan::Plan, kept: Option<&[u8]>) -
         crate::FixedMeasure,
         || {},
     )
-    .unwrap()
+    .unwrap();
+    assert!(std::ptr::eq(
+        app.app.plan().as_ref(),
+        session.engine().plan()
+    ));
+    session
 }
 
 fn press(session: &mut Session, time: u64) -> (u32, u32) {
@@ -635,4 +640,29 @@ fn a_self_moving_inset_warns_on_the_refused_turn() {
     let warning = crate::turn_warning(&session.engine, index).unwrap();
     assert!(warning.starts_with("show refused."));
     assert!(warning.contains("inset") && warning.contains("padding"));
+}
+
+#[test]
+fn the_product_must_link_every_reachable_markup_mode() {
+    for markup in [
+        r#""none""#,
+        r#""markdown""#,
+        r#"(plain ? "none" : "markdown")"#,
+    ] {
+        let src = format!(
+            "component App:\n  state plain = true\n  view:\n    text \"A **word**\" markup={markup}\n"
+        );
+        let bytes = contract::compile(&src).unwrap().encode();
+        use crate::core_engine::decode_with_markdown;
+        assert!(decode_with_markdown(&bytes, true).is_ok(), "{markup}");
+        let reduced = decode_with_markdown(&bytes, false);
+        if markup == r#""none""# {
+            assert!(reduced.is_ok());
+        } else {
+            assert_eq!(
+                reduced.err().as_deref(),
+                Some("Rebuild the Android host with Markdown for this plan.")
+            );
+        }
+    }
 }

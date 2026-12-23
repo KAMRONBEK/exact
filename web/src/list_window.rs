@@ -1,5 +1,5 @@
 //! Plan facts shared by cold projection and the browser window.
-use crate::control_emission::{choose, pick, when};
+use crate::control_emission::{choose, optional, pick, when};
 use crate::events::reach::EdgeMargin;
 use crate::plan::{descendants, first_prop, first_style, scalar_literal, Plan};
 use exact_kernel_style::{Dimension, NodeType, PropId, RowValue, StyleId, StyleProps, StyleValue};
@@ -30,6 +30,7 @@ pub(crate) struct Window {
     pub lazy: bool,
     pub recycle: bool,
     pub item_only_key: bool,
+    images: bool,
     pub row_root: usize,
 }
 
@@ -77,6 +78,7 @@ impl Window {
                 ",windowMargin:true",
             ),
             (self.recycle && mixed(|w| w.recycle), ",windowRecycle:true"),
+            (self.images && mixed(|w| w.images), ",windowImages:true"),
         ] {
             if selected {
                 fields.push_str(property);
@@ -281,6 +283,11 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         lazy,
         recycle,
         item_only_key,
+        images: lazy
+            && (lazy::image(plan, &row, 0)
+                || descendants(plan, parent, row.arm, 0, &|node, depth| {
+                    lazy::image(plan, node, depth)
+                })),
         row_root: root,
     })
 }
@@ -556,6 +563,8 @@ window_flags! {
     pub(crate) patch_items => window.patch_items,
     literal_items => !window.patch_items,
     fragment_children => window.fragment_children,
+    images => window.images,
+    no_images => !window.images,
     pub edge_margin => window.edge_margin,
     no_edge_margin => !window.edge_margin,
     no_recycle => !window.recycle,
@@ -655,6 +664,8 @@ pub(crate) fn runtime(
     let mixed_margin = selection.edge_margin && selection.no_edge_margin;
     let mixed_items = selection.patch_items && selection.literal_items;
     let mixed_recycle = selection.recycle && selection.no_recycle;
+    let images = selection.images && selection.lazy;
+    let mixed_images = images && selection.no_images;
     let lazy_parts = lazy::parts(
         development,
         selection,
@@ -802,10 +813,7 @@ pub(crate) fn runtime(
                 format!("{height_guard}for(const key of state.heights.keys())if(!state.keys.has(key))state.heights.delete(key);")
             } else { String::new() }),
             ("retry-before", keep("const i=state.indexed;")),
-            ("retry-after", &if kept {
-                let identity = crate::route_scroll::RETRY_IDENTITY;
-                format!("i!==state.indexed&&{identity}&&routeScrollRestore(true);")
-            } else { String::new() }),
+            ("retry-after", keep("i!==state.indexed&&retryScroll();")),
             ("leading", &if kept {
                 let document = kept_port("", ",scrollY+offset-actual", ",port===node?undefined:scrollY+offset-actual");
                 let scrolled = kept_port("", "&&scrollY>0", "&&(port===node||scrollY>0)");
@@ -847,7 +855,7 @@ pub(crate) fn runtime(
                 }.as_str(),
             ),
             ("placement-argument", measured(",placing")),
-            ("measured-placement", &if selection.estimated {
+            ("measured-placement", &optional(selection.estimated, || {
                 let count = counter("windowWork.positions++;");
                 let restore = if mixed_extent {
                     "offset=state.restore?.(offset,actual-top,placing)??offset;"
@@ -855,19 +863,15 @@ pub(crate) fn runtime(
                     "offset=state.restore(offset,actual-top,placing);"
                 };
                 format!("{restore}if(placing){{if(changed)for(const [i,slot]of slots){{{count}windowSlotStyle(offsetAt(i),slot);}}if(offset!==actual){correct}return;}}")
-            } else {
-                String::new()
-            }),
+            })),
             (
                 "measured-port",
-                &if selection.estimated {
+                &optional(selection.estimated, || {
                     let guard = variable_extent("if(row.windowEstimate)");
                     format!(
                         "{guard}measuredWindowExtent(state,observer,{width_argument}signal,scrollTarget);"
                     )
-                } else {
-                    String::new()
-                },
+                }),
             ),
             ("observe-document-rail", port_part("", "observer.observe(rail);", "if(port!==node)observer.observe(rail);")),
             ("port-rect", port_part(
@@ -1004,6 +1008,12 @@ pub(crate) fn runtime(
             ("order-pins", pins("for(const pin of pins)if(pin>i&&(!next||pin<Number(next.getAttribute('aria-posinset'))-1))next=slots.get(pin);")),
             ("skip-pin", pins("if(slots.has(i))return;")),
             ("save-pins", pins("state.pins=pins;")),
+            ("image-selection", pick(mixed_images, "fetches:row.windowImages,")),
+            ("fetch-images", match (images, mixed_images) {
+                (_, true) => "if(state.fetches)windowImages(state);",
+                (true, _) => "windowImages(state);",
+                _ => "",
+            }),
             ("queue-edge", match (selection.start, selection.end) {
                 (true, true) => "node._edgeQueue?.();node._startQueue?.();",
                 (true, false) => "node._startQueue?.();",
@@ -1197,7 +1207,7 @@ pub(crate) fn runtime(
                 ),
                 (
                     "approached",
-                    &if selection.measured_end {
+                    &optional(selection.measured_end, || {
                         let count = counter(
                             "const work=node.windowRowWork,key=c?'endChecks':'endPins';work[key]=(work[key]??0)+1;",
                         );
@@ -1205,9 +1215,7 @@ pub(crate) fn runtime(
                         format!(
                             "state.near=(h,m,c)=>{{{count}const a=state.a;return a?.h===h&&a.n>a.o+h+m&&a.n<=a.x+h+m&&a.n;}};"
                         )
-                    } else {
-                        String::new()
-                    },
+                    }),
                 ),
                 ("work-reindex", counter("node.windowRowWork.reindexed++;")),
                 (

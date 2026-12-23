@@ -590,3 +590,21 @@ fn launch_queries_use_the_same_decoder_as_route_reads() {
         crate::routes::query_param("routeTop()", "\"token\"")
     );
 }
+
+#[test]
+fn a_large_built_page_starts_its_reads_before_whole_scripts() {
+    let source = include_str!("../../apps/web-fixture/delivery-turn/startup/app.contract").replace(
+        "button press=mark",
+        "button press=mark -exact-press-haptic=\"selection\"",
+    );
+    let (_temp, mut build) = crate::regressions_tests::fixture(&source);
+    build.development = false;
+    let site = crate::prepare(&build).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    let launch = html.find("<script data-exact-route-requests>").unwrap();
+    let feedback = crate::press_haptic::install("document.currentScript.parentElement");
+    assert!(launch < html.find(&format!("<script>{feedback}</script>")).unwrap());
+    // A saved copy of a built page has no server for a second file.
+    assert!(html.contains("function startupBoundary("));
+    assert!(!html.contains("<script defer src="));
+}

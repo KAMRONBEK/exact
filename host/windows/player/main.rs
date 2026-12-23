@@ -198,7 +198,9 @@ impl Sources for Playlist {
     const TEXT_EXPORT: bool = true;
     const MANIFEST: Option<&'static str> = Some(include_str!("../../../apps/player/app.json"));
     const ROOT_HORIZONTAL: bool = true;
+    const BUTTON_KEYS: bool = true;
     const MEDIA_KEYS: bool = true;
+    const FULL_SCREEN: bool = true;
     const VIDEO: bool = true;
     const MEDIA_TIME: bool = true;
     const MEDIA_SEEK: bool = true;

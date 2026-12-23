@@ -109,8 +109,16 @@ fn seeded_still_provider_filters_coverage_before_opacity_and_keeps_the_crop() {
     assert_eq!(pixel(1, 6), 0xff_bfbf);
     assert_eq!([pixel(0, 7), pixel(1, 7)], [0xff_0000, 0xff_ffff]);
     assert_eq!(pixel(0, 8), 0xff_7f7f);
+    let mut expected = frame.pixels.clone();
     host.pictures_with(Box::new(move |_| provide()));
     assert_eq!(at(&mut host, 2, 1), 0xff_0000);
+    if !cfg!(feature = "smooth-view-pictures") {
+        expected.clone_from(&host.frame().unwrap().pixels);
+    }
+    let view = host.view();
+    let native = paint_native(&view, Surface::default(), &mut |_, _, _| false);
+    assert_eq!(native.frame.pixels, expected);
+    assert_eq!(exact_linux::paint::paint(&view).frame.pixels, expected);
 }
 
 #[test]

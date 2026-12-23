@@ -94,7 +94,7 @@ pub(super) fn try_answer_cold_block_intrinsic(
             || is_inline(cs)
             || cs.float != FloatSide::None
             || cs.writing != Writing::default()
-            || cs.rendered_legend
+            || cs.part == Some(BoxPart::RenderedLegend)
             || cs.display == Display::Table
             || cs.uses_intrinsic_keyword(0)
             || cs.leaf_sizing.is_replaced()
@@ -146,7 +146,8 @@ pub(super) fn try_answer_cold_block_intrinsic(
                 if !matches!(
                     cs.display,
                     Display::Block | Display::Flex | Display::Grid | Display::GridLanes
-                ) || cs.aspect_ratio.is_some()
+                ) || sized_by_tracks(cs)[0]
+                    || cs.aspect_ratio.is_some()
                     || cs.size_containment().is_some()
                     || tree.text_style(ch).properties.is_some()
                 {
@@ -174,20 +175,8 @@ pub(super) fn try_answer_cold_block_intrinsic(
                     if !cold.has_builtin(solver) {
                         return None;
                     }
-                    let child_ctx = StepContext {
-                        prior: None,
-                        tree,
-                        arena: ctx.arena,
-                        node: ch,
-                        key: None,
-                        child: None,
-                        child_proof: None,
-                        provisional: None,
-                        shaping: &[],
-                        inline_cache: None,
-                    };
                     let qk = QuestionKind::Intrinsic(child_inp);
-                    match cold.try_answer(solver, &qk, &child_ctx, None, budget)? {
+                    match cold.try_answer(solver, &qk, &ctx.cold_child(ch), None, budget)? {
                         Ok(FrameAnswer::Intrinsic(v)) => v,
                         _ => return None,
                     }

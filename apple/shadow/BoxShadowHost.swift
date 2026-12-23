@@ -1,6 +1,8 @@
 import ObjectiveC
 import UIKit
 
+private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
+
 /// Session-owned outer and inset shadows (LLP 1258.003 D2).
 @MainActor final class BoxShadowHost {
   private struct Carriers {
@@ -77,6 +79,7 @@ import UIKit
             layer.cornerCurve = .continuous
           } else if let owner = targetHostLayer {
             layer.opacity = owner.opacity
+            inheritShadowKeyframes(owner, layer)
             if let fade = owner.animation(forKey: "exact.opacity") {
               layer.add(fade, forKey: "exact.opacity")
             }

@@ -14,6 +14,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_native)', 'cfg(exact
 bench = false
 
 [dependencies]
+exact-linux-api = { path = "api", optional = true }
 serde_json = { version = "1", optional = true }
 ureq = { version = "=3.5.2", default-features = false, optional = true }
 exact-js-ibex = { path = "../../js/ibex", optional = true }
@@ -62,7 +63,6 @@ exact-partition-writer = { path = "../../engine/partition-writer", optional = tr
 exact-store-file-host = { path = "../../store/file-host", optional = true }
 exact-collection-door = { path = "../../engine/api/collections", optional = true }
 getrandom = { version = "0.4", optional = true }
-exact-linux-api = { path = "api", optional = true }
 exact-image-api = { path = "../../engine/api/images", optional = true }
 exact-store-api = { path = "../../store/api", optional = true }
 exact-store-sqlite = { path = "../../store/sqlite", optional = true }
@@ -107,6 +107,7 @@ serde_json = "1"
 # Only Linux desktop builds link GTK (LLP 1231.000).
 [features]
 smooth-pictures = []
+smooth-view-pictures = ["smooth-pictures"]
 paired-arrows = []
 follow-end = []
 list-seek = ["exact-core-engine/display-list-seek"]
@@ -167,6 +168,8 @@ wayland-desktop = ["desktop", "dep:accesskit", "dep:accesskit_unix", "dep:unicod
 desktop = ["dep:memmap2", "dep:exact-image-api", "dep:exact-vector", "gtk4", "gtk4/v4_14", "dep:pangocairo", "dep:exact-linux-api"]
 http-tls = ["dep:ureq", "ureq/rustls", "ureq/platform-verifier"]
 loopback = ["dep:ureq"]
+# The read carrier without a desktop presenter (LLP 1197 D1).
+web-reads = ["http-tls", "dep:exact-linux-api"]
 loopback-post = ["loopback"]
 post-attention = ["loopback-post"]
 loopback-stream = ["loopback-post", "dep:serde_json"]

@@ -890,11 +890,7 @@ fn prepare_use<'a>(
     ctx.extra_actions
         .extend(actions.into_iter().map(|a| (a, instance)));
     if !children.is_empty() && !c.slot {
-        ctx.refuse(
-            "syntax-no-slot",
-            format!("`{name}` declares no `slot`, so nothing can be indented under it"),
-            children[0].span(),
-        );
+        ctx.refuse("syntax-no-slot", c.no_slot_message(), children[0].span());
     }
     // The fill is the use site's: inlined in this scope, at each
     // `children` node (or named `@slot` placeholder) of the child's view.
@@ -1170,59 +1166,71 @@ fn share_view_props(
     Ok(())
 }
 
-// The least fixed point matters for cycles: a slot reached again through a
-// recursive component only renders a fill if another path reaches `children`.
-// Each component is scanned once per newly proven renderer, so empty fills
-// cannot cause an unbounded recursive search during the depth preflight.
-pub(super) fn discarded_slots(file: &crate::File) -> BTreeSet<String> {
-    let mut rendered = BTreeSet::new();
-    loop {
-        let mut changed = false;
-        for component in &file.components {
-            if component.slot
-                && !rendered.contains(&component.name)
-                && renders_fill(&component.view, &rendered)
-            {
-                rendered.insert(component.name.clone());
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
+impl Component {
+    /// Shared by expansion and the checks on uses that expansion skips.
+    pub fn no_slot_message(&self) -> String {
+        format!(
+            "`{}` declares no `slot`, so nothing can be indented under it",
+            self.declared_name()
+        )
     }
+}
+
+pub(super) fn discarded_slots(file: &File) -> BTreeSet<String> {
+    let rendered = renderers(file, false);
     file.components
         .iter()
-        // A slotless component renders no fill either: its children are an
-        // error (`syntax-no-slot`), refused before they are copied.
-        .filter(|component| !component.slot || !rendered.contains(&component.name))
+        .filter(|component| !rendered.contains(component.name.as_str()))
         .map(|component| component.name.clone())
         .collect()
 }
 
-fn renders_fill(nodes: &[Node], rendered: &BTreeSet<String>) -> bool {
+impl File {
+    /// Components that draw their unnamed children, including through other uses.
+    pub fn child_renderers(&self) -> BTreeSet<&str> {
+        renderers(self, true)
+    }
+}
+
+// A cycle of components passing children to each other draws nothing unless
+// another path reaches a placeholder. Start from the components that draw one
+// directly, then follow forwarding through uses.
+fn renderers(file: &File, children_only: bool) -> BTreeSet<&str> {
+    let mut rendered = BTreeSet::new();
+    loop {
+        let before = rendered.len();
+        for c in &file.components {
+            if c.slot
+                && !rendered.contains(c.name.as_str())
+                && renders_fill(&c.view, &rendered, children_only)
+            {
+                rendered.insert(c.name.as_str());
+            }
+        }
+        if rendered.len() == before {
+            return rendered;
+        }
+    }
+}
+
+fn renders_fill(nodes: &[Node], rendered: &BTreeSet<&str>, children_only: bool) -> bool {
     let mut pending: Vec<_> = nodes.iter().collect();
     while let Some(node) = pending.pop() {
         match node {
-            Node::Children { .. } | Node::Slot { .. } => return true,
-            Node::Element { children, .. }
-            | Node::Let { body: children, .. }
-            | Node::WithStyle { body: children, .. }
-            | Node::Section { body: children, .. } => pending.extend(children),
-            Node::When {
-                then, otherwise, ..
-            } => pending.extend(then.iter().chain(otherwise)),
-            Node::Each { body, .. } => pending.extend(body),
-            Node::Match { some, none, .. } => pending.extend(some.1.iter().chain(none)),
-            Node::MatchArms { arms, .. } => {
-                pending.extend(arms.iter().flat_map(|arm| arm.body.iter()))
-            }
-            Node::Use { name, children, .. } => {
-                if !children.is_empty() && rendered.contains(name) {
-                    pending.extend(children);
+            Node::Children { .. } => return true,
+            Node::Slot { .. } if !children_only => return true,
+            Node::Use { name, children, .. } if !rendered.contains(name.as_str()) => {
+                // A named fill can draw the caller's `children` even when the
+                // callee has no unnamed slot. Its own placeholder is checked separately.
+                if children_only {
+                    pending.extend(
+                        children
+                            .iter()
+                            .filter(|n| matches!(n, Node::Section { .. })),
+                    );
                 }
             }
-            Node::Empty(_) | Node::Hole(_) => {}
+            _ => pending.extend(node.child_lists().flatten()),
         }
     }
     false

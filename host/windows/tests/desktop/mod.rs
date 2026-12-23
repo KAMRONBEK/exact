@@ -15,13 +15,23 @@ use windows_sys::{
     },
 };
 
+#[cfg(all(feature = "reads", feature = "fields"))]
+mod feed;
 #[cfg(feature = "files")]
 mod files;
-#[cfg(any(feature = "player", feature = "files"))]
+#[cfg(any(
+    feature = "player",
+    feature = "files",
+    all(feature = "reads", feature = "fields")
+))]
 mod isolated;
 #[cfg(feature = "player")]
 mod player;
-#[cfg(any(feature = "player", feature = "files"))]
+#[cfg(any(
+    feature = "player",
+    feature = "files",
+    all(feature = "reads", feature = "fields")
+))]
 mod process;
 
 #[cfg(feature = "shortcut-menu")]
@@ -109,6 +119,62 @@ unsafe fn find_window(pid: u32) -> Option<HWND> {
             return Some(hwnd);
         }
     }
+}
+
+#[cfg(any(feature = "player", feature = "files"))]
+fn check_full_screen(exe: &str, argument: &std::path::Path) -> windows_core::Result<()> {
+    use windows::Win32::{Foundation::WAIT_OBJECT_0, System::Threading::WaitForSingleObject};
+    let desktop = isolated::enter()?;
+    unsafe {
+        let (process, pid) = process::start(
+            desktop.as_ref(),
+            exe,
+            &format!(r#""{}""#, argument.display()),
+        )?;
+        let window = until("visible app window", || find_window(pid));
+        let bounds = |r: RECT| [r.left, r.top, r.right, r.bottom];
+        let frame = || {
+            let mut rect = RECT::default();
+            assert_ne!(GetWindowRect(window, &mut rect), 0);
+            let style = GetWindowLongW(window, GWL_STYLE) as u32;
+            (bounds(rect), style & WS_OVERLAPPEDWINDOW, IsZoomed(window))
+        };
+        let mut monitor = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let screen = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+        assert_ne!(GetMonitorInfoW(screen, &mut monitor), 0);
+        let send = |msg, key, data| {
+            let mut answer = 0;
+            assert_ne!(
+                SendMessageTimeoutW(window, msg, key, data, SMTO_ABORTIFHUNG, 5000, &mut answer),
+                0
+            );
+        };
+        let normal = frame();
+        for exit in [VK_ESCAPE, VK_F11] {
+            let before = frame();
+            assert_eq!(before.1, WS_OVERLAPPEDWINDOW);
+            send(WM_KEYDOWN, VK_F11 as usize, 1);
+            let full = frame();
+            assert_eq!(full.1, 0);
+            assert_eq!(full.0, bounds(monitor.rcMonitor));
+            send(WM_KEYDOWN, VK_F11 as usize, 1 | (1 << 30));
+            assert_eq!(frame(), full);
+            send(WM_KEYDOWN, exit as usize, 1);
+            assert_eq!(frame(), before);
+            if exit == VK_ESCAPE {
+                send(WM_SYSCOMMAND, SC_MAXIMIZE as usize, 0);
+                assert_ne!(IsZoomed(window), 0);
+            }
+        }
+        send(WM_SYSCOMMAND, SC_RESTORE as usize, 0);
+        assert_eq!(frame(), normal);
+        assert_ne!(PostMessageW(window, WM_CLOSE, 0, 0), 0);
+        assert_eq!(WaitForSingleObject(*process.0, 8000), WAIT_OBJECT_0);
+    }
+    Ok(())
 }
 
 // Sample near the centre of the source pixel in the stretched bitmap.

@@ -141,6 +141,7 @@ struct AppRouteOwners {
 final class AppRoutePane: NSView {
   override var isFlipped: Bool { true }
   fileprivate let source = SheetSource()
+  var routeAdjustment = NSEdgeInsets()
   var onLayout: (() -> Void)?
 
   var dialog = false

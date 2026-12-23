@@ -31,6 +31,7 @@
     "chrome-scroll",
     "clears-departing-image",
     "closed-dialog-reachable",
+    "coasting-pager-keeps-touch",
     "container-swallows",
     "css-alpha",
     "css-alpha-hit",
@@ -1143,8 +1144,8 @@
         "sheet-not-sheet"
       ],
       "infrastructure": false,
-      "find": "    controller.view = content\n    controller.modalPresentationStyle = r.kind == 3 ? .popover : .pageSheet\n    if let sheet = controller as? SheetController {\n",
-      "replace": "    controller.view = content\n    controller.modalPresentationStyle =\n      r.kind == 3 ? .popover : host.seeded(\"sheet-not-sheet\") ? .fullScreen : .pageSheet\n    if let sheet = controller as? SheetController {\n"
+      "find": "    controller.modalPresentationStyle = r.kind == 3 ? .popover : .pageSheet\n",
+      "replace": "    controller.modalPresentationStyle =\n      r.kind == 3 ? .popover : host.seeded(\"sheet-not-sheet\") ? .fullScreen : .pageSheet\n"
     },
     {
       "file": "Dialogs.swift",
@@ -1639,8 +1640,8 @@
       "file": "ImageLoader.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "    }\n    guard image.bytes <= decodedLimit else { return }\n    while decodedBytes + image.bytes > decodedLimit, !decodedOrder.isEmpty {\n      if let old = decoded.removeValue(forKey: decodedOrder.removeFirst()) {\n",
-      "replace": "    }\n    guard image.bytes <= decodedLimit || unboundedSeed else { return }\n    while !unboundedSeed, decodedBytes + image.bytes > decodedLimit, !decodedOrder.isEmpty {\n      if let old = decoded.removeValue(forKey: decodedOrder.removeFirst()) {\n"
+      "find": "    guard image.bytes <= decodedLimit else { return }\n    trimDecodedCache(to: decodedLimit - image.bytes)\n",
+      "replace": "    if !unboundedSeed {\n      guard image.bytes <= decodedLimit else { return }\n      trimDecodedCache(to: decodedLimit - image.bytes)\n    }\n"
     },
     {
       "file": "ImageLoader.swift",
@@ -2173,6 +2174,15 @@
       "infrastructure": false,
       "find": "    #if RESIDENT\n      return exact_host_scrolled(\n        session, identity, publicationGeneration, &target, offset, maximum, completed)\n    #elseif IMAGE_REPORTS\n      return exact_images_scrolled(session, identity, &target, offset, maximum, completed)\n    #else\n      return exact_session_scrolled(\n        session, identity, publicationGeneration, &target, offset, maximum, completed)\n    #endif\n  }\n",
       "replace": "    #if RESIDENT\n      if argument(\"--host-seed\") != \"uses-core-scroll-target\" {\n        return exact_host_scrolled(\n        session, identity, publicationGeneration, &target, offset, maximum, completed)\n      }\n    #elseif IMAGE_REPORTS\n      if !seeded(\"uses-core-scroll-target\") {\n        #if DEVELOPMENT && FIELD\n          worked(\"image-scroll-post\", target.node)\n        #endif\n        return exact_images_scrolled(session, identity, &target, offset, maximum, completed)\n      }\n    #endif\n    #if DEVELOPMENT && FIELD\n      worked(\"core-scroll-post\", target.node)\n    #endif\n    return exact_session_scrolled(\n        session, identity, publicationGeneration, &target, offset, maximum, completed)\n  }\n"
+    },
+    {
+      "file": "Snap.swift",
+      "seeds": [
+        "coasting-pager-keeps-touch"
+      ],
+      "infrastructure": false,
+      "find": "    return gestureScrollAxes(self) == 2 && gestureScrollAxes(outer) == 1\n",
+      "replace": "    return argument(\"--applier-seed\") != \"coasting-pager-keeps-touch\" && gestureScrollAxes(self) == 2 && gestureScrollAxes(outer) == 1\n"
     },
     {
       "file": "Snap.swift",

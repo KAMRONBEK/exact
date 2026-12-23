@@ -370,6 +370,82 @@ fn worlds_manifest_plist_and_swift_hooks_add_zero_cost_to_hello() {
 }
 
 #[test]
+fn only_a_plan_that_can_request_a_uikit_scene_supports_several() {
+    let supports = |routed: bool, main: &str, child: &str| {
+        let routes = if routed {
+            "routes nav\n  home \"/\"\n    note \"/note\"\n"
+        } else {
+            ""
+        };
+        let source = format!(
+            "{routes}component App\n  state place = \"_blank\"\n  action open()\n    {}\n  action follow(url: string)\n    place = url\n  view\n    main {main}\n      {child}\n",
+            if child.starts_with("button") { "openWindow(\"/note\")" } else { "place = \"\"" },
+        );
+        let plan = contract::compile(&source).unwrap_or_else(|e| panic!("{source}\n{e:?}"));
+        publication::supports_multiple_scenes(&plan)
+    };
+    for (child, expected) in [
+        // The text of a call is not a call.
+        (r#"text "openWindow""#, false),
+        (r#"button "Open" press=open"#, true),
+        (r#"link "Note" href="/note""#, false),
+        (r#"link "Note" href="/note" target="""#, false),
+        (r#"link "Note" href="/note" target="_self""#, false),
+        (r#"link "Note" href="/note" target="_TOP""#, false),
+        // UIKit opens a named target in place.
+        (r#"link "Note" href="/note" target="editor""#, false),
+        (r#"link "Note" href="/note" target="_BLANK""#, true),
+        (r#"link "Note" href="/note" window="reuse""#, true),
+        (r#"link "Note" href="/note" target=place"#, true),
+        (r#"link "Note" href=place target="_blank""#, true),
+        // UIKit hands an external link to the system.
+        (
+            r#"link "Site" href="https://example.org/" target="_blank""#,
+            false,
+        ),
+        (
+            r#"link "Site" href="//example.org/" target="_blank""#,
+            false,
+        ),
+    ] {
+        assert_eq!(supports(true, "", child), expected, "{child}");
+    }
+    let blank = r#"link "Note" href="/note" target="_blank""#;
+    assert!(!supports(
+        true,
+        "navigationKey=`${top(nav).id}` navigate=follow",
+        blank
+    ));
+    // An app without routes has no second screen to open.
+    assert!(!supports(false, "", blank));
+}
+
+#[test]
+fn the_navigation_root_handles_links_in_shared_components() {
+    for (handler, opens) in [("navigate=follow", false), ("", true)] {
+        let source = format!(
+            r#"routes nav
+  home "/"
+  note "/note"
+component App
+  action follow(url: string)
+    nav = push(nav, url)
+  view
+    main navigationKey=`${{top(nav).id}}` {handler}
+      ReadNote()
+      ReadNote()
+component ReadNote
+  view
+    link "Read" href="/note" target="_blank"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(plan.component_uses.len(), 2);
+        assert_eq!(publication::supports_multiple_scenes(&plan), opens);
+    }
+}
+
+#[test]
 fn declared_ios_url_schemes_open_the_app_after_its_own() {
     let manifest = |json| contract::Manifest {
         json,

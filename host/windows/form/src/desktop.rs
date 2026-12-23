@@ -211,6 +211,8 @@ fn engine(
                         Event::Back => form.back()?,
                         Event::Paint(size) => pending = Some(size),
                         #[cfg(feature = "documents")]
+                        Event::Deactivate => saves.expedite(),
+                        #[cfg(feature = "documents")]
                         Event::Save => saves.write(&mut form, false),
                         #[cfg(feature = "documents")]
                         Event::SaveAs(path) => {
@@ -937,6 +939,12 @@ impl Window {
             WM_QUERYENDSESSION => return Ok(LRESULT(1)),
             WM_CLOSE | WM_ENDSESSION if msg == WM_CLOSE || w.0 != 0 => {
                 self.request_close();
+            }
+            #[cfg(feature = "documents")]
+            WM_ACTIVATEAPP if self.document && w.0 == 0 => {
+                if !self.closing() && !self.picker.active() {
+                    self.post(Event::Deactivate)?;
+                }
             }
             #[cfg(feature = "documents")]
             WM_INITMENUPOPUP if self.document && l.0 == 1 => {

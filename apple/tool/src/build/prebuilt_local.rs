@@ -204,8 +204,10 @@ pub(super) fn prepare_for(
     let workspace_root = root();
     let kind = recipe.kind;
     let env: BTreeMap<_, _> = std::env::vars_os().collect();
-    let read =
-        catalogue::ReadFiles::with_cargo_home(&workspace_root, cargo_home(&workspace_root, &env));
+    let read = catalogue::ReadFiles::with_cargo_home(
+        &workspace_root,
+        catalogue::inputs::cargo_home(&workspace_root, &env),
+    );
     let wrapper_source = workspace_root.join(catalogue::REMAP_WRAPPER);
     read.watch(&wrapper_source).map_err(|e| e.to_string())?;
     let wrapper_bytes = catalogue::DeviceWrapper::read(&workspace_root)?;

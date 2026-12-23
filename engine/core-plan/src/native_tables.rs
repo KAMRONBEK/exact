@@ -112,27 +112,40 @@ pub fn literal_string(plan: &Plan, expr: exact_plan::Code) -> Option<&str> {
     crate::direct(&body, Opcode::Str).map(|id| plan.str(StrId(id)))
 }
 
+/// Core opens a new window for these targets on every host that has windows.
+pub fn new_window_target(target: &str) -> bool {
+    target.eq_ignore_ascii_case("_blank") || target.starts_with("_exact_")
+}
+
+/// Whether an AppKit link can open a window.
+pub fn plan_uses_window_links(plan: &Plan) -> bool {
+    window_links(plan, true)
+}
+
+/// Whether a tap on a UIKit link can request a scene. Contract admits `navigate` only on
+/// the navigation root. Core gives that handler every followed link before the link's target,
+/// also in a shared component, whose declaration has no parent chain back to the root.
+pub fn plan_uses_scene_links(plan: &Plan) -> bool {
+    !view_root(plan).is_some_and(|root| crate::handles(plan, &root, EventKind::Navigate))
+        && window_links(plan, false)
+}
+
 // Only internal links send Navigate to Core. A computed href or target can
 // start opening windows after launch, so only rule out known literals here.
-pub fn plan_uses_window_links(plan: &Plan) -> bool {
+fn window_links(plan: &Plan, appkit: bool) -> bool {
     plan.nodes.iter().any(|node| {
         let mut internal = false;
         let mut target = None;
         let mut settings = false;
         for binding in node_bindings(plan, &node) {
-            if binding.kind != BindingKind::Prop {
-                continue;
-            }
-            if binding.id == PropId::Href as u16 {
+            if binding.is_prop(PropId::Href) {
                 internal = literal_string(plan, binding.expr)
                     .is_none_or(|url| url.starts_with('/') && !url.starts_with("//"));
-            } else if binding.id == PropId::Target as u16 {
+            } else if binding.is_prop(PropId::Target) {
                 target = Some(literal_string(plan, binding.expr).is_none_or(|value| {
-                    value.eq_ignore_ascii_case("_blank")
-                        || value.starts_with("_exact_")
-                        || appkit_window_name(value)
+                    new_window_target(value) || appkit && appkit_window_name(value)
                 }));
-            } else if binding.id == PropId::AccessibilityKeyShortcuts as u16 {
+            } else if appkit && binding.is_prop(PropId::AccessibilityKeyShortcuts) {
                 settings = literal_string(plan, binding.expr).is_none_or(appkit_settings_shortcut);
             }
         }
@@ -170,13 +183,9 @@ pub struct KeyListeners {
 /// Preserve declaration identity for admission and host feature selection.
 pub fn listeners(plan: &Plan, event: EventKind) -> impl Iterator<Item = (NodesId, NodesRow)> + '_ {
     (0..)
+        .map(NodesId)
         .zip(plan.nodes.iter())
-        .filter_map(move |(index, node)| {
-            node.handlers
-                .iter()
-                .any(|h| plan.handler(h).event == event)
-                .then_some((NodesId(index), node))
-        })
+        .filter(move |(_, node)| crate::handles(plan, node, event))
 }
 
 pub fn key_listeners(plan: &Plan) -> KeyListeners {
@@ -376,16 +385,19 @@ const SNAP: u8 = 64;
 #[cfg(not(exact_core_no_std))]
 const PRESENTATION: u8 = 128;
 
+fn view_root(plan: &Plan) -> Option<NodesRow> {
+    plan.nodes.iter().find(|node| {
+        node.parent.is_none() && node.arm.is_none() && node.surface.is_none() && node.order == 0
+    })
+}
+
 /// Before the first scene, only a literal on the unconditional root can request cover.
 pub fn opening_viewport_cover(plan: &Plan) -> bool {
-    let Some(root) = plan.nodes.iter().find(|node| {
-        node.parent.is_none() && node.arm.is_none() && node.surface.is_none() && node.order == 0
-    }) else {
-        return false;
-    };
-    node_bindings(plan, &root).any(|b| {
-        b.is_prop(crate::vocab::PropId::ViewportFit)
-            && crate::literal_value(plan, &b).is_some_and(|v| v.as_str() == Some("cover"))
+    view_root(plan).is_some_and(|root| {
+        node_bindings(plan, &root).any(|b| {
+            b.is_prop(PropId::ViewportFit)
+                && crate::literal_value(plan, &b).is_some_and(|v| v.as_str() == Some("cover"))
+        })
     })
 }
 
@@ -485,7 +497,7 @@ macro_rules! native_readers {
             #[cfg(any(not(exact_core_product), not(exact_native), target_os = "linux"))]
             pub(crate) host: Option<crate::AdmissionHost>,
             #[cfg(exact_native)]
-            check: Option<fn(&Plan, bool, &mut crate::Admission)>,
+            check: Option<fn(&Plan, crate::AdmissionHost, &mut crate::Admission)>,
             $(
                 #[cfg(exact_native)]
                 $(#[$attr])*
@@ -589,6 +601,26 @@ impl NativeTables {
         self
     }
 
+    pub(super) fn portable_metadata(&self, key: &str) -> bool {
+        match key {
+            #[cfg(feature = "desktop-audio")]
+            "handlers.event.ended" | "handlers.event.error" => self.desktop_audio,
+            #[cfg(feature = "desktop-audio")]
+            "command.fastSeek" => self.media_seek,
+            #[cfg(feature = "desktop-audio")]
+            "handlers.event.ratechange" => self.media_rate,
+            #[cfg(feature = "desktop-audio")]
+            "handlers.event.timeupdate" | "handlers.event.durationchange" => self.media_time,
+            #[cfg(feature = "before-unload")]
+            "handlers.event.beforeunload" => self.before_unload,
+            #[cfg(feature = "range-text")]
+            "command.setRangeText" => self.range_text,
+            #[cfg(feature = "text-export")]
+            "command.saveFile.text" => self.text_export,
+            _ => false,
+        }
+    }
+
     /// A portable listener for the audio element's source and pause state.
     #[cfg(feature = "desktop-audio")]
     pub const DESKTOP_AUDIO: Self = Self {
@@ -684,7 +716,12 @@ impl NativeTables {
     };
 
     #[cfg(exact_native)]
-    pub(crate) fn admit(self, plan: &Plan, sheet_host: bool, admission: &mut crate::Admission) {
+    pub(crate) fn admit(
+        self,
+        plan: &Plan,
+        sheet_host: crate::AdmissionHost,
+        admission: &mut crate::Admission,
+    ) {
         if let Some(check) = self.check {
             check(plan, sheet_host, admission);
         }
@@ -726,7 +763,7 @@ pub(crate) fn sheet_dialog(plan: &Plan, node: &NodesRow) -> bool {
 #[cfg(not(any(exact_core_no_std, all(exact_native, exact_core_product))))]
 pub(crate) fn check_dialog_bindings(
     plan: &Plan,
-    sheet_host: bool,
+    sheet_host: crate::AdmissionHost,
     admission: &mut crate::Admission,
     _site: &mut impl FnMut(crate::AdmissionSite, &str),
 ) {
@@ -741,7 +778,7 @@ pub(crate) fn check_dialog_bindings(
         }
     }
     #[cfg(not(exact_core_product))]
-    if sheet_host && admission.used.contains_key("prop.popover") {
+    if supports_sheets(sheet_host) && admission.used.contains_key("prop.popover") {
         use crate::sites::{dialog_block, literal_text};
         let Some(calls) = panel_commands(plan, true).filter(|c| !c.is_empty()) else {
             return;
@@ -766,11 +803,33 @@ pub(crate) fn check_dialog_bindings(
 }
 
 #[cfg(not(exact_core_no_std))]
+fn supports_sheets(host: crate::AdmissionHost) -> bool {
+    use crate::AdmissionHost::*;
+    matches!(host, UIKit | AppKit | AndroidCanvas)
+}
+
+#[cfg(not(exact_core_no_std))]
+fn adaptive_panel(plan: &Plan, node: &NodesRow) -> bool {
+    use crate::sites::{dialog_block, literal_text};
+    let prop = |key| literal_text(plan, node, key);
+    node.node_type == NodeType::View as u8
+        && !dialog_block(plan, node)
+        && prop(PropId::Id).is_some_and(|s| !s.is_empty())
+        && prop(PropId::Popover).is_some_and(uikit_panel_mode)
+        && prop(PropId::NavigationDetent)
+            .is_some_and(|s| !s.trim().is_empty() && !s.contains("fit-content"))
+        && node_bindings(plan, node).all(|b| {
+            !b.is_prop(PropId::AccessibilityRole)
+                || crate::code::word_domain::<true>(plan, &b, uikit_panel_role)
+        })
+}
+
+#[cfg(not(exact_core_no_std))]
 fn check_sheet(
     plan: &Plan,
     node: &NodesRow,
     binding: &BindingsRow,
-    sheet_host: bool,
+    sheet_host: crate::AdmissionHost,
     admission: &mut crate::Admission,
 ) {
     use exact_schema::PropId;
@@ -779,8 +838,12 @@ fn check_sheet(
         Some(PropId::NavigationGrabber) => |s| grabber(s).is_some(),
         _ => return,
     };
+    use crate::AdmissionHost::{Portable, UIKit};
     use exact_plan::RoutePresentation::{ModalOnCompact, Sheet};
-    let dialog = sheet_host && sheet_dialog(plan, node);
+    // A portable document keeps its popover and validates the optional sheet metadata.
+    let panel = sheet_host == UIKit || (!cfg!(exact_native) && sheet_host == Portable);
+    let dialog = supports_sheets(sheet_host) && sheet_dialog(plan, node)
+        || panel && adaptive_panel(plan, node);
     let routed = binding.id == PropId::NavigationGrabber as u16
         && !crate::sites::dialog_block(plan, node)
         && node_bindings(plan, node).any(|b| b.is_prop(PropId::NavigationKey))

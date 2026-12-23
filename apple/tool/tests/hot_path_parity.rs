@@ -88,6 +88,7 @@ fn apple_host_hot_path_parity_and_edge_cases() {
             .arg(root.join("scroll-edge/ScrollEdgeHost.swift"))
             .arg(root.join("border/BorderPatterns.swift"))
             .arg(root.join("shadow/BoxShadowHost.swift"))
+            .arg(root.join("motion/ShadowKeyframes.swift"))
             .arg(root.join("vectors/Host.swift"))
             .arg(&harness_path)
             .arg(&vec_obj),
@@ -492,6 +493,12 @@ final class MeasuredScroll: UIScrollView {
   require(ScrollEdgeHost.attached(to: host) == nil, "detach must clear host")
 }
 
+final class TrackCompletion: NSObject, CAAnimationDelegate {}
+
+@MainActor func outerShadowLayers(_ view: SessionView, _ id: UInt32) -> [CALayer] {
+  BoxShadowHost.attached(to: view)?.outerLayers(for: id) ?? []
+}
+
 @MainActor func testBoxShadowHost() {
   let host = SessionView(frame: CGRect(x: 0, y: 0, width: 400, height: 600))
   let snap = host.snapshot!
@@ -586,6 +593,36 @@ final class MeasuredScroll: UIScrollView {
   require(v.layer.sublayers?.isEmpty ?? true, "removed inset layer must detach from host view")
   require(
     outer0.shadowRadius == 2 && outer0.shadowOpacity == 1, "wire replacement left stale paint")
+
+  // A shadow added during playback joins the clock of the running tracks.
+  let completion = TrackCompletion()
+  for path in ["opacity", "transform.translation.y", "backgroundColor"] {
+    let track = CAKeyframeAnimation(keyPath: path)
+    track.values = path == "backgroundColor" ? [UIColor.red.cgColor, UIColor.blue.cgColor] : [0, 1]
+    track.duration = 5
+    track.beginTime = 3
+    track.delegate = completion
+    v.layer.add(track, forKey: "exact.keyframe.0." + path)
+  }
+  let wire3 = makeShadowWire([
+    (inset: false, ox: 1, oy: 1, blur: 4, spread: 0, light: 0x0000_00ff, dark: 0xffff_ffff),
+    (inset: false, ox: 0, oy: 8, blur: 9, spread: 0, light: 0x0000_00ff, dark: 0xffff_ffff),
+  ])
+  snap.boxShadows[7]?.wire_count = UInt32(wire3.length)
+  snap.sideTexts[7] = wire3
+  host.syncBoxShadow(7)
+  let joined = shadowHost.outerLayers(for: 7)
+  require(joined.count == 2 && joined[0] === outer0, "the second shadow must keep the first")
+  for path in ["opacity", "transform.translation.y"] {
+    let track = joined[1].animation(forKey: "exact.keyframe.0." + path) as? CAKeyframeAnimation
+    require(
+      track?.keyPath == path && track?.beginTime == 3 && track?.duration == 5
+        && track?.delegate == nil, "a shadow added during playback missed the \(path) track")
+  }
+  require(
+    joined[1].animation(forKey: "exact.keyframe.0.backgroundColor") == nil,
+    "a shadow must not animate the background")
+
   snap.boxShadows[7] = nil
   host.refreshBoxShadowAppearance()
   require(outer0.superlayer == nil, "removed shadow row stayed mounted")

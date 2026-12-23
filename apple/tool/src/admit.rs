@@ -66,8 +66,8 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("handlers.refresh-target", "attach `refresh=` only on `<scroll>` or `<list>` nodes"),
         ("value.prop.navigationDetent", "use ascending space-separated sheet heights such as `medium large`, `45% large`, `300 large` or `fit-content large` in every branch"),
         ("value.prop.navigationGrabber", "choose `visible`, `hidden` or `auto` in every branch"),
-        ("prop.navigationDetent", "set `navigationDetent` on a dialog sheet or declare `detents` on the modal route"),
-        ("prop.navigationGrabber", "set `navigationGrabber` on a dialog sheet or the keyed root of a sheet route"),
+        ("prop.navigationDetent", "set `navigationDetent` on a dialog sheet or named panel, or declare `detents` on a modal route. An adaptive panel needs explicit sheet heights without fit-content"),
+        ("prop.navigationGrabber", "set `navigationGrabber` on a dialog sheet, an adaptive panel with explicit heights or a keyed sheet route"),
         ("prop.refreshing-target", "attach `refreshing=` only on `<scroll>` or `<list>` nodes"),
     ] {
         return_if!(raw.contains(key) => (Some(key.into()), Some(hint.into())));
@@ -634,6 +634,12 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
         }
         if let Some(ref rb) = role_binding {
             let presented = |role| match role {
+                Role::Toolbar => {
+                    last_prop(plan, &node, PropId::ToolbarPlacement)
+                        .and_then(|b| single_constant_word(plan, &b))
+                        .as_deref()
+                        == Some("bottom")
+                }
                 Role::Combobox | Role::Slider => native_role == Some(role),
                 Role::Menu | Role::Menuitem | Role::Menuitemradio | Role::Menuitemcheckbox => {
                     role.presented(Host::Uikit) && popovers.menus.contains(&node_id)

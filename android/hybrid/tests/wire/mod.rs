@@ -171,7 +171,33 @@ impl Mirror {
         let mut r = Reader { bytes, at: 0 };
         let revision = r.u64();
         let _generation = r.u32();
-        let whole = r.u8() != 0;
+        let frame_kind = r.u8();
+        if frame_kind == 2 {
+            assert_eq!(r.u32(), exact_android::POSN_MAGIC, "POSN frame magic");
+            let count = r.u32() as usize;
+            let mut masks = HashMap::with_capacity(count);
+            for _ in 0..count {
+                let id = r.u32();
+                let x = r.f32();
+                let y = r.f32();
+                let node = self.nodes.get_mut(&id).expect("POSN node exists");
+                node.frame[0] = x;
+                node.frame[1] = y;
+                masks.insert(id, MASK_GEOM);
+            }
+            assert_eq!(r.at, bytes.len(), "POSN frame read to end");
+            self.revision = revision;
+            return Applied {
+                revision,
+                whole: false,
+                encoded: count,
+                removed: 0,
+                masks,
+                #[cfg(all(exact_native, exact_video))]
+                video: None,
+            };
+        }
+        let whole = frame_kind != 0;
         if whole {
             self.nodes.clear();
             self.glyph_lines.clear();

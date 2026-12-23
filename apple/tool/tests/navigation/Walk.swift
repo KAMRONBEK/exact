@@ -73,9 +73,8 @@ extension FrameObserver {
         walkNext += 1
         walkStart = CACurrentMediaTime()
         try drive(step, controller, h, window)
-        if let offset = step["scroll"].flatMap(Double.init) {
-          scroll?.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
-        }
+        if let name = step["press-bar"] { try pressBarItem(name, nav) }
+        moveWalkScroll(step, scroll, h)
         if let id = step["check-safe-frame"] {
           let checkpoint = walkNext - 1
           var positions: [[[Double]]] = []
@@ -796,6 +795,7 @@ extension FrameObserver {
   private func drive(
     _ step: [String: String], _ controller: ScreenController, _ h: SessionView, _ window: UIWindow
   ) throws {
+    changeCaptureTop(step, h)
     let outer = controller.presentedViewController
     if let extra = step["outer-insets"].flatMap(Double.init) {
       outer?.additionalSafeAreaInsets = .init(top: extra, left: 0, bottom: 2 * extra, right: 0)

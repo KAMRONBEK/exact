@@ -2,11 +2,8 @@
 use super::*;
 #[cfg(exact_native)]
 use exact_plan::{BindingKind, NodesId};
-use exact_plan::{EventKind, Value};
 #[cfg(exact_native)]
 use exact_scene::{flag, NativeEvent, Text};
-#[cfg(exact_native)]
-use exact_schema::{NodeType, PropId};
 
 pub(super) fn focus_events(entering: bool) -> (EventKind, EventKind) {
     if entering {
@@ -359,7 +356,6 @@ where
         id: exact_core::SlotId,
         entering: bool,
     ) -> Result<impl Iterator<Item = (exact_core::SlotId, EventKind, Option<Value>)>, Verdict> {
-        use exact_core::scene_delta::StringProperty;
         let (direct, bubble) = focus_events(entering);
         let session = self.session.as_ref().expect("mounted focus target");
         let mut route = Vec::new();

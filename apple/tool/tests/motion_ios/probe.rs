@@ -466,6 +466,7 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
     bad_trailing.push(0x99);
     let held_translation_checks = held_translation::checks();
     let round3_checks = round3::swift_checks();
+    let shadow_checks = include_str!("KeyframeShadows.swift");
     let exit_checks = include_str!("ExitSnapshots.swift");
 
     let harness = format!(
@@ -641,7 +642,7 @@ final class SessionView: UIView {{
   var paintCache: [ObjectIdentifier: (ExactScenePaint, CGSize, Int)] = [:]
   var departingLayers: Set<CALayer> = []
   var shadowTransforms: [UInt32: CATransform3D] = [:]
-  var pressShadows: [UInt32: CALayer] = [:]
+  var outerShadows: [UInt32: [CALayer]] = [:]
   fileprivate var gesture: GestureProbe?
   var activateCount = 0
 
@@ -659,8 +660,11 @@ enum GestureSessionHost {{
   }}
 }}
 {gesture_hooks}
+@MainActor func keyframeShadows(_ view: SessionView, _ id: UInt32) -> [CALayer] {{
+  outerShadowLayers(view, id)
+}}
 @MainActor func outerShadowLayers(_ view: SessionView, _ id: UInt32) -> [CALayer] {{
-  view.pressShadows[id].map {{ [$0] }} ?? []
+  view.outerShadows[id] ?? []
 }}
 @MainActor @inline(__always)
 func syncBoxShadowTransformHook(_ view: SessionView, _ id: UInt32, _ transform: CATransform3D) {{
@@ -699,6 +703,7 @@ func triggerEvent(_ control: UIControl, _ event: UIControl.Event) {{
 }}
 
 {exit_checks}
+{shadow_checks}
 @MainActor
 func runProbe() {{
   let enterWire = {enter_wire:?}
@@ -745,6 +750,8 @@ func runProbe() {{
   window.makeKeyAndVisible()
   let snap = Snapshot()
   session.snapshot = snap
+  checkKeyframeShadows(session, snap, enterWire, pausedWire, negDelayExpiredWire, premulBgWire)
+  let host = MotionHost.attached(to: session)!
 
   for (id, wire, suffix, path) in [
     (UInt32(301), enterWire, "opacity", "opacity"),
@@ -754,6 +761,8 @@ func runProbe() {{
     let detached = DeferredView(frame: CGRect(x: 0, y: 0, width: 80, height: 20))
     let backing = detached.layer as! DeferredLayer
     let paint = DeferredLayer()
+    let shadow = DeferredLayer()
+    session.outerShadows[id] = [shadow]
     session.views[id] = detached
     session.layers[id] = paint
     snap.nodes[id] = ExactSceneNode(node: id, generation: 1, width: 80, height: 20)
@@ -761,7 +770,7 @@ func runProbe() {{
     snap.keyframeWires[id] = Array(wire.utf8)
     session.syncMotionApply([id])
     let key = "exact.keyframe.0." + suffix
-    let targets = suffix == "delay" ? [backing] : [backing, paint]
+    let targets = suffix == "delay" ? [backing] : [backing, paint, shadow]
     for layer in targets {{
       check(layer.queued[key] is CAKeyframeAnimation, "expected a deferred \(path) track")
       check(layer.animation(forKey: key) == nil, "deferred track must be outside the live dictionary")
@@ -770,18 +779,18 @@ func runProbe() {{
       session.retireMotion(id)
     }} else {{
       session.views[id] = nil
-      session.resetRecycledMotionView(id, detached)
+      host.resetRecycled(id, detached, on: session)
     }}
     for layer in targets {{
       let track = layer.queued[key]
       check(track?.keyPath == path && track?.isRemovedOnCompletion == true
         && track?.repeatCount == 0 && (track?.duration ?? 1) < 0.001,
-        "retired \(path) must not replay on the next occupant of either layer")
+        "retired \(path) must not replay on the next occupant of the layer")
     }}
     let extra = CABasicAnimation(keyPath: "position")
     extra.duration = 1
     paint.add(extra, forKey: "existing")
-    session.resetPooledMotionLayer(paint)
+    host.resetPooledLayer(paint)
     check(paint.animation(forKey: "existing") == nil, "pooling must remove unrelated animations")
     if targets.contains(paint) {{
       check(paint.animation(forKey: key) is CABasicAnimation,
@@ -874,7 +883,7 @@ func runProbe() {{
 
   // --- 2. Row Recycling cleans BOTH view.layer AND paintLayer + evicts paintCache ---
   triggerEvent(control, .touchDown)
-  session.resetRecycledMotionView(btnId, control)
+  host.resetRecycled(btnId, control, on: session)
   check(control.layer.animation(forKey: "exact.press.opacity") == nil, "resetRecycled clears view press anim")
   check(paintLayer.animation(forKey: "exact.press.opacity") == nil, "resetRecycled clears paintLayer press anim")
   check(CATransform3DIsIdentity(paintLayer.transform), "resetRecycled resets paintLayer transform")
@@ -887,6 +896,8 @@ func runProbe() {{
   hero.tag = Int(heroId)
   session.addSubview(hero)
   session.views[heroId] = hero
+  let heroShadow = CALayer()
+  session.outerShadows[heroId] = [heroShadow]
   snap.nodes[heroId] = ExactSceneNode(node: heroId, generation: 1, width: 240, height: 80)
   snap.keyframeAnims[heroId] = ExactSceneKeyframeAnim(node: heroId, flags: 1)
   snap.keyframeWires[heroId] = Array(enterWire.utf8)
@@ -917,8 +928,9 @@ func runProbe() {{
   let joined = latePaint.animation(forKey: opacityKey)?.beginTime ?? 0
   check(joined > 0 && joined < restart && joined == hero.layer.animation(forKey: opacityKey)?.beginTime,
     "the paint layer must join the entry without starting its delay again")
+  check(heroShadow.animation(forKey: opacityKey)?.beginTime == joined,
+    "the outer shadow must keep the entry clock when the paint layer changes")
 
-  let host = MotionHost.attached(to: session)!
   if let animObj = hero.layer.animation(forKey: opacityKey),
     let delegate = animObj.delegate
   {{
@@ -928,6 +940,7 @@ func runProbe() {{
   }}
   check(hero.layer.animation(forKey: opacityKey) == nil, "completed entry must leave the view layer")
   check(latePaint.animation(forKey: opacityKey) == nil, "completed entry must leave the paint layer")
+  check(heroShadow.animation(forKey: opacityKey) == nil, "completed entry must leave the shadow")
   check(abs(hero.alpha - 1.0) < 0.01, "completed enter animation committed final opacity 1.0")
   triggerEvent(hero, .touchDown)
   check(abs(hero.alpha - 0.5) < 0.01, "press feedback after completed forwards enter must apply alpha 0.5 without shadowing")
@@ -1083,8 +1096,8 @@ func runProbe() {{
 
   // --- 6. Round-2 Regression: Recycle / Retire / Pool prunes attached activeGhosts (Neon P1) ---
   check(host.activeGhostCount == 1 && ghostLayer!.superlayer === parentView.layer, "ghost currently attached to parentView.layer")
-  session.resetRecycledMotionView(parentId, parentView)
-  check(host.activeGhostCount == 0, "resetRecycledMotionView on parent must strip attached activeGhosts, got \(host.activeGhostCount)")
+  host.resetRecycled(parentId, parentView, on: session)
+  check(host.activeGhostCount == 0, "recycling the parent must remove its exit ghosts, got \(host.activeGhostCount)")
   check(ghostLayer!.superlayer == nil, "pruned ghost must be removed from recycled parent superlayer")
 
   // Also test non-departing retire on parent strips attached ghosts:
@@ -1115,13 +1128,13 @@ func runProbe() {{
   retireParent.removeFromSuperview()
   session.views.removeValue(forKey: retireParentId)
 
-  // Also test resetPooledMotionLayer strips animations + ghosts on a pooled CALayer:
+  // A recycled layer must lose animations and exit ghosts together.
   let pooledLayer = CALayer()
   let dummyLayerAnim = CABasicAnimation(keyPath: "opacity")
   dummyLayerAnim.duration = 5.0
   pooledLayer.add(dummyLayerAnim, forKey: "stale.anim")
-  session.resetPooledMotionLayer(pooledLayer)
-  check(pooledLayer.animationKeys() == nil, "resetPooledMotionLayer must clear animations on pooled layer")
+  host.resetPooledLayer(pooledLayer)
+  check(pooledLayer.animationKeys() == nil, "pooling must clear the layer’s animations")
 
   // --- 7. Round-2 Regression: Exiting <image> captures non-blank pixels before retireImage (Neon P1) ---
   let imgId: UInt32 = 36
@@ -1151,7 +1164,7 @@ func runProbe() {{
   check(px.0 > 200 && px.1 < 30 && px.2 < 30 && px.3 > 200, "image exit ghost must capture non-blank red pixels, got \(px)")
   imgView.removeFromSuperview()
   session.views.removeValue(forKey: imgId)
-  session.resetRecycledMotionView(0, session)
+  host.resetRecycled(0, session, on: session)
 
   // Parent-removed, off-window, and 2048px giant ghost checks:
   let childId: UInt32 = 31
@@ -1345,8 +1358,8 @@ func runProbe() {{
   checkExitSnapshots(session, snap, exitWire, exitBgWire)
 
   // Clean detach releases host and removes all active ghosts.
-  session.detachMotionHost()
-  check(MotionHost.attached(to: session) == nil, "detachMotionHost must release MotionHost")
+  MotionHost.detach(from: session)
+  check(MotionHost.attached(to: session) == nil, "detaching must release MotionHost")
 
   print("MOTION_PROBE_OK")
 }}
@@ -1364,6 +1377,7 @@ MainActor.assumeIsolated {{ runProbe() }}
 
     let motion_host = repo_root().join("apple/motion/MotionHost.swift");
     let shadow_exit = repo_root().join("apple/motion/ShadowExit.swift");
+    let shadows = repo_root().join("apple/motion/ShadowKeyframes.swift");
     let motion_keyframes = repo_root().join("apple/motion/MotionKeyframes.swift");
     let sdk = sim_sdk();
     let target = sim_target();
@@ -1397,6 +1411,7 @@ MainActor.assumeIsolated {{ runProbe() }}
                 .unwrap(),
             motion_host.to_str().unwrap(),
             shadow_exit.to_str().unwrap(),
+            shadows.to_str().unwrap(),
             motion_keyframes.to_str().unwrap(),
             repo_root()
                 .join("apple/motion/GroupedMotion.swift")

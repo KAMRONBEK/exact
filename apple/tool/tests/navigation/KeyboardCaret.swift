@@ -467,6 +467,25 @@
             "a docked field lost its lower edge")
         }
         list.isScrollEnabled = true
+        // Closing the display wraps text above a visible editor. The port grows taller.
+        list.frame.size = CGSize(width: 951, height: 669)
+        list.contentSize = CGSize(width: 951, height: 720)
+        list.contentInset = UIEdgeInsets(top: 82, left: 0, bottom: 264, right: 0)
+        list.contentOffset.y = 315
+        note.frame = CGRect(x: 16, y: 664, width: 300, height: 40)
+        note.selectedRange = NSRange(location: 0, length: 0)
+        note.layoutIfNeeded()
+        note.contentOffset = .zero
+        check(caretVisible(), "the editor must start above the inner keyboard")
+        let narrow = followVisibleCaret(in: body, framing: [8])
+        list.frame.size = CGSize(width: 466, height: 678)
+        list.contentSize = CGSize(width: 466, height: 830)
+        list.contentInset.bottom = 304
+        note.frame.origin.y += 110
+        check(!caretVisible(), "the cover must wrap the rows above the editor")
+        narrow?()
+        check(caretVisible(), "a narrower list left the visible caret behind the keyboard")
+        note.selectedRange = selection
         list.frame = frame
         list.contentSize = size
         list.contentInset = UIEdgeInsets(top: 78, left: 0, bottom: 336, right: 0)

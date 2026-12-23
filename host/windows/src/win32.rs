@@ -25,6 +25,8 @@ pub(crate) mod attention;
 #[cfg(feature = "before-unload")]
 mod closing;
 mod keys;
+#[cfg(feature = "full-screen")]
+mod screen;
 #[cfg(feature = "text-drag")]
 use crate::clipboard;
 #[cfg(feature = "text-drag")]
@@ -99,6 +101,17 @@ pub fn run(plan: Plan) -> Result<(), String> {
 
 pub fn run_program(program: Program) -> Result<(), String> {
     launch(product(program, ()))
+}
+
+/// Launch a loose plan. It can show one input when the `fields` feature is on.
+pub fn run_preview(bytes: &[u8], url: &str) -> Result<(), String> {
+    let plan = crate::preview::decode(bytes)?;
+    #[cfg(feature = "fields")]
+    if crate::preview::has_input(&plan) {
+        let program = Program::checked(plan, url, &crate::Preview)?;
+        return launch(product(program, crate::Preview));
+    }
+    run_program(Program::admit(plan, url)?)
 }
 
 /// Launch the plan built into a product with the provider for this window.
@@ -254,6 +267,8 @@ unsafe fn client_size(hwnd: HWND) -> Result<(u32, u32), String> {
 pub(super) type Drag = std::sync::Arc<std::sync::Mutex<Option<i32>>>;
 
 struct Port {
+    #[cfg(feature = "full-screen")]
+    screen: Option<screen::Screen>,
     #[cfg(feature = "text-drag")]
     outgoing: Option<outgoing::Window>,
     #[cfg(feature = "button-access")]
@@ -269,7 +284,7 @@ struct Port {
     #[cfg(feature = "fields")]
     find_keys: bool,
     #[cfg(feature = "fields")]
-    children: [std::cell::OnceCell<crate::field::Control>; crate::field::LIMIT],
+    children: entry::Children,
     hwnd: HWND,
     targets: Targets,
     tx: Sender<Message>,
@@ -281,14 +296,8 @@ impl Drop for Port {
         #[cfg(feature = "button-access")]
         drop(self.access.take());
         #[cfg(feature = "fields")]
-        if self.children[0].get().is_some() {
-            unsafe {
-                for control in self.controls() {
-                    SetWindowLongPtrW(control.hwnd.0, GWLP_USERDATA, 0);
-                    DestroyWindow(control.hwnd.0);
-                }
-                UnregisterClassW(w!("ExactField"), GetModuleHandleW(null()));
-            }
+        unsafe {
+            self.close_fields();
         }
     }
 }
@@ -365,6 +374,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     #[cfg(feature = "before-unload")]
     let (guard, decisions) = closing::pair(app.program.guarded);
     let port = Box::new(Port {
+        #[cfg(feature = "full-screen")]
+        screen: C::FULL_SCREEN.then(screen::Screen::default),
         #[cfg(feature = "text-drag")]
         outgoing: C::DRAG_TEXT.then(outgoing::Window::default),
         #[cfg(feature = "button-access")]
@@ -763,10 +774,19 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         }
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             let held = modifiers();
+            let repeat = lparam & (1 << 30) != 0;
+            #[cfg(feature = "full-screen")]
+            if message == WM_KEYDOWN && held == Held::default() && hwnd == (*sender).hwnd {
+                if let Some(screen) = &(*sender).screen {
+                    if screen.key(hwnd, wparam as u16, repeat) {
+                        return 0;
+                    }
+                }
+            }
             let Some(name) = keys::name(message, wparam as u16, held) else {
                 return DefWindowProcW(hwnd, message, wparam, lparam);
             };
-            post(Input::Stroke(name, held, lparam & (1 << 30) != 0));
+            post(Input::Stroke(name, held, repeat));
         }
         _ => return DefWindowProcW(hwnd, message, wparam, lparam),
     }

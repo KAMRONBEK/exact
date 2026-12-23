@@ -227,7 +227,7 @@ func openKeyboardMinY(in host: UIView) -> CGFloat? {
   ScreenController()
 }
 
-class ScreenController: LaunchScreen {
+class ScreenController: WindowScreen {
   var location = "exact3:///"
   var isPrimaryScene = true
   var rootedLaunch = false

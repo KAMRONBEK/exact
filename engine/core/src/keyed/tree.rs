@@ -105,7 +105,7 @@ pub struct FieldRun {
     start: u32,
     len: u32,
     stored: u32,
-    kind: LayoutKind,
+    pub kind: LayoutKind,
 }
 
 #[derive(Clone, Copy)]
@@ -276,7 +276,7 @@ fn apply_labels<V>(
     edits: &mut [Placed<V>],
     text: fn(&V) -> &str,
 ) -> Result<bool, CoreFault> {
-    project_labels(turn, parent, edits, text, |edit| {
+    project_labels(turn, parent, edits, text, false, |edit| {
         let Placed::Update { id, node } = edit else {
             return None;
         };
@@ -302,7 +302,7 @@ pub fn update_labels<V>(
     labels: &mut [(SlotId, String, Option<V>)],
     text: fn(&V) -> &str,
 ) -> Result<bool, CoreFault> {
-    project_labels(turn, parent, labels, text, |(id, key, v)| {
+    project_labels(turn, parent, labels, text, true, |(id, key, v)| {
         Some((*id, key, v.as_ref()?, declaration, LayoutKind::Text))
     })
 }
@@ -315,6 +315,7 @@ fn project_labels<V, T>(
     parent: SlotId,
     edits: &mut [T],
     text: fn(&V) -> &str,
+    keep_metadata: bool,
     label: impl Fn(&mut T) -> Option<Label<'_, V>>,
 ) -> Result<bool, CoreFault> {
     let Some(current) = turn.collection(parent) else {
@@ -334,8 +335,7 @@ fn project_labels<V, T>(
             };
             turn.session.arena.contains(id)
                 && row.has_text()
-                && !row.has_test_id()
-                && row.test_id.is_none()
+                && (keep_metadata || !row.has_test_id() && row.test_id.is_none())
                 && row.declaration == declaration
                 && row.kind == kind as u32
                 && matches!(&row.key, Scalar::Utf8(k) if k == key)
@@ -383,7 +383,8 @@ fn project_labels<V, T>(
         if row.text_eq(value) {
             continue;
         }
-        let (declaration, kind) = (row.declaration, row.kind);
+        let (declaration, kind, flags, test_id) =
+            (row.declaration, row.kind, row.flags, row.test_id.clone());
         turn.set_text(id, value)?;
         let text = if value.is_empty() {
             None
@@ -398,10 +399,10 @@ fn project_labels<V, T>(
         let fields = RowFields::Declared(Rc::new(DeclaredRow {
             key: Scalar::Utf8(key),
             text,
-            test_id: None,
+            test_id,
             declaration,
             kind,
-            flags: ROW_HAS_TEXT,
+            flags,
             expanded: Default::default(),
         }));
         let c = turn.session.keyed.edit(parent);
@@ -460,7 +461,7 @@ pub fn place_with<V: Clone>(
     )
 }
 
-type StyleOf<V> = fn(
+pub type StyleOf<V> = fn(
     crate::style_ir::StylePropId,
     &V,
     Option<crate::style_ir::named::NamedStyles>,
@@ -737,7 +738,7 @@ pub fn reconcile<V: Clone>(
     publish: impl Fn(Field, &mut Turn<'_>, SlotId, Option<&V>) -> Result<(), CoreFault> + Copy,
 ) -> Result<(), CoreFault> {
     reconcile_siblings(
-        None, turn, parent, nodes, previous, next, text, same, publish,
+        None, turn, parent, nodes, previous, next, text, same, publish, None,
     )
 }
 
@@ -751,6 +752,7 @@ pub fn reconcile_siblings<V: Clone>(
     text: fn(&V) -> &str,
     same: Same<V>,
     publish: impl Fn(Field, &mut Turn<'_>, SlotId, Option<&V>) -> Result<(), CoreFault> + Copy,
+    literals: Option<StyleOf<V>>,
 ) -> Result<(), CoreFault> {
     descend(
         turn,
@@ -762,7 +764,7 @@ pub fn reconcile_siblings<V: Clone>(
         same,
         publish,
         None::<fn(&str, SlotId) -> bool>,
-        None,
+        literals,
     )
 }
 
@@ -822,31 +824,48 @@ fn matches_values<V>(
     )
 }
 
-/// A single typed child of a just-attached parent is already a complete
-/// receipt. Borrow its strings until the scene owns the text.
-fn populate_one<V>(
+/// The children of a just-attached collection arrive in source order. Check
+/// the complete receipt before mounting, borrowing text until the scene owns it.
+fn begin_children<V>(
     turn: &mut Turn<'_>,
-    base: ReceiptBase,
+    parent: SlotId,
+    nodes: &[Node<V>],
+    text: fn(&V) -> &str,
+) -> Result<(), CoreFault> {
+    turn.table_work()
+        .count(|c| c.keys_compared += 2 * nodes.len() as u64);
+    turn.stage(|s| {
+        u32::try_from(nodes.len()).map_err(|_| CoreFault::IntegerOverflow)?;
+        for node in nodes {
+            let row = &node.row;
+            let len = |v: &V| text(v).len();
+            if [
+                row.key.len(),
+                row.text.as_ref().map_or(0, len),
+                row.test_id.as_ref().map_or(0, len),
+            ]
+            .into_iter()
+            .any(|n| n > u32::MAX as usize)
+            {
+                return Err(CoreFault::TypeMismatch);
+            }
+        }
+        s.begin_keyed(s.collection(parent).ok_or(CoreFault::InvalidPlan)?.base())
+    })
+}
+
+fn append_child<V>(
+    turn: &mut Turn<'_>,
+    parent: SlotId,
     node: &mut Node<V>,
     text: fn(&V) -> &str,
     ids: &mut Vec<SlotId>,
     inline: InlineStyle,
     peer: Option<SlotId>,
-) -> Result<(), CoreFault> {
-    let parent = base.parent;
+) -> Result<SlotId, CoreFault> {
     let row = &mut node.row;
     let label = row.text.as_ref().map_or("", text);
     let name = row.test_id.as_ref().map(text);
-    turn.table_work().count(|c| c.keys_compared += 2);
-    turn.stage(|s| {
-        if [row.key.len(), label.len(), name.map_or(0, str::len)]
-            .into_iter()
-            .any(|n| n > u32::MAX as usize)
-        {
-            return Err(CoreFault::TypeMismatch);
-        }
-        s.begin_keyed(base)
-    })?;
     let id = turn.mount_row(
         parent,
         &mut InsertPoint::Before(parent),
@@ -872,11 +891,11 @@ fn populate_one<V>(
             | (u8::from(row.text.is_some()) * ROW_HAS_TEXT),
         expanded: Default::default(),
     }));
-    let result = turn.install_row(parent, id, 0, fields, Some(ids));
+    let result = turn.install_row(parent, id, ids.len() as u32, fields, Some(ids));
     if let Err(fault) = result {
         turn.fault = Some(fault);
     }
-    result
+    result.map(|()| id)
 }
 
 /// Reconcile each parent's complete children, then theirs. Rows at `region` are counted
@@ -895,11 +914,9 @@ fn descend<V: Clone>(
 ) -> Result<(), CoreFault> {
     // One recent slot per bucket for this walk only. A collision costs a miss.
     let mut peers = [None; 32];
-    // A single entering row has no sibling to reuse its prepared block.
-    let mut blocks: Option<[Option<Prepared>; 8]> =
-        (literals.is_some() && pending.len() > 1).then(|| [const { None }; 8]);
+    let mut blocks: [Option<Prepared>; 8] = [const { None }; 8];
     let mut ids = Vec::new();
-    let mut inserts = Vec::new();
+    let mut prepared = Vec::new();
     let mut replaced = siblings::Replaced::default();
     let partial = pending
         .first()
@@ -909,7 +926,7 @@ fn descend<V: Clone>(
             turn.table_work()
                 .count(|c| c.rows_reconciled += nodes.len() as u64);
         }
-        let mut skip = 0;
+        prepared.clear();
         replaced.record(parts);
         let fresh = turn.collection(parent).is_none();
         if fresh {
@@ -925,15 +942,12 @@ fn descend<V: Clone>(
             let take = |node: &mut Node<V>| take_fields(node, text);
             ids.clear();
             if fresh {
-                let base = turn
-                    .collection(parent)
-                    .ok_or(CoreFault::InvalidPlan)?
-                    .base();
-                if let [node] = nodes.as_mut_slice() {
+                begin_children(turn, parent, &nodes, text)?;
+                for node in &mut nodes {
                     let at = node.declaration as usize;
                     let peer = peers[at % peers.len()];
-                    let block = blocks.as_mut().map(|b| &mut b[at % b.len()]);
-                    let (inline, n) = match (literals, block.as_deref().and_then(Option::as_ref)) {
+                    let block = &mut blocks[at % blocks.len()];
+                    let (mut inline, skip) = match (literals, block.as_ref()) {
                         (_, Some(held))
                             if peer == Some(held.id) && held.matches(node, next, same) =>
                         {
@@ -942,35 +956,21 @@ fn descend<V: Clone>(
                         (Some(read), _) => prepare(turn, node, read, true)?,
                         _ => Default::default(),
                     };
-                    skip = n;
-                    if let Some(block) = block.filter(|_| skip > 0) {
-                        let inline = match inline {
-                            InlineStyle::Owned(values) => InlineStyle::Shared(Rc::from(values)),
-                            style => style,
-                        };
-                        populate_one(turn, base, node, text, &mut ids, inline.clone(), peer)?;
+                    if let InlineStyle::Owned(values) = inline {
+                        inline = InlineStyle::Shared(Rc::from(values));
+                    }
+                    let id =
+                        append_child(turn, parent, node, text, &mut ids, inline.clone(), peer)?;
+                    if skip > 0 {
                         *block = Some(Prepared {
-                            id: ids[0],
+                            id,
                             count: skip,
                             inline,
                         });
-                    } else {
-                        populate_one(turn, base, node, text, &mut ids, inline, peer)?;
                     }
-                    // The style was installed at mount. Keep every field in
-                    // its original position for subsequent updates.
-                    for (field, value) in &node.fields[..skip] {
-                        if *field == Field::Role {
-                            publish(*field, turn, ids[0], value.as_ref())?;
-                        }
+                    if literals.is_some() {
+                        prepared.push(skip);
                     }
-                } else {
-                    turn.populate(
-                        base,
-                        nodes.iter_mut().map(take),
-                        &mut inserts,
-                        Some(&mut ids),
-                    )?;
                 }
             } else {
                 if !turn.update_matching(parent, &mut nodes, compare, take)? {
@@ -987,7 +987,15 @@ fn descend<V: Clone>(
         let mut below = siblings::spans(parts)
             .filter(|part| !part.reuse)
             .flat_map(|part| core::iter::repeat_n(part.below(), part.rows));
+        let mut skips = prepared.iter().copied();
         for (&id, node) in ids.iter().zip(nodes) {
+            let skip = skips.next().unwrap_or_default();
+            // Only the style was installed at mount. Retain the full field history.
+            for (field, value) in &node.fields[..skip] {
+                if *field == Field::Role {
+                    publish(*field, turn, id, value.as_ref())?;
+                }
+            }
             let nested = below.next().unwrap_or_default();
             let Node {
                 declaration,

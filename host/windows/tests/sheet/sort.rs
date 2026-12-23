@@ -238,3 +238,23 @@ fn seeded_sort_and_fill_keep_all_records_at_the_edit_limit() {
     settle(&mut app, &rx);
     assert!(export(&mut app).starts_with(&format!("2{}\n1", "\tA".repeat(11))));
 }
+
+#[test]
+fn seeded_sheet_prompts_keep_the_draft_and_search_fields_in_place() {
+    let (mut app, rx) = open_with_wake("B\nA");
+    let bounds = |app: &Display<Table>| [0, 1].map(|i| app.input_face_at(i).unwrap().0.area);
+    let start = bounds(&app);
+    click(&mut app, "column-A");
+    click(&mut app, "sort");
+    settle(&mut app, &rx);
+    let sorting = bounds(&app);
+    click(&mut app, "ascending");
+    settle(&mut app, &rx);
+    assert!(app.dispatch(Input::Close, |f, _| Ok(f)).unwrap());
+    assert!(app.host.find("discard").is_some());
+    assert_eq!(bounds(&app), start);
+    assert_eq!(sorting, start);
+    click(&mut app, "keep");
+    assert_eq!(bounds(&app), start);
+    assert_eq!(export(&mut app), "A\nB");
+}

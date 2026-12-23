@@ -196,17 +196,16 @@ impl Publication {
     }
 }
 
-/// Whether `plan` uses multi-window routing (`route_windows`, `openWindow`, `link window=`,
-/// or `target="_blank"`), gating `UIApplicationSupportsMultipleScenes` (`LLP 1212.003` D2, `P9`).
+/// Whether a UIKit host can open a second scene of `plan`: a route declares a `window=`
+/// policy, an action calls `openWindow`, or a link asks for a new window. Gates
+/// `UIApplicationSupportsMultipleScenes` (`LLP 1212.003` D2, `P9`).
 pub(super) fn supports_multiple_scenes(plan: &exact_plan::Plan) -> bool {
-    return_if!(!plan.route_windows.is_empty() => true);
-    return_if!(plan.router.is_some()
-        && (0..plan.strings.len()).any(|i| plan.str(exact_plan::StrId(i as u32)) == "openWindow") =>
-        true);
-    let target_prop = exact_schema::PropId::Target as u16;
-    plan.bindings
-        .iter()
-        .any(|b| b.kind == exact_plan::BindingKind::Prop && b.id == target_prop)
+    // Without a router there is no other URL to root a second scene at. A product links no
+    // window host then; a development host does, so the plist holds it to the same answer.
+    plan.router.is_some()
+        && (!plan.route_windows.is_empty()
+            || exact_core_link::plan_uses_open_window(plan)
+            || exact_core_plan::native_tables::plan_uses_scene_links(plan))
 }
 
 /// Derive a per-app RFC-3986 URL scheme from its bundle identifier so multiple
@@ -594,7 +593,8 @@ pub(super) fn prepare_bundle(bundle: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Strip the linked executable, write `Info.plist`, ad-hoc sign simulator bundles, and record the product.
+/// Strip the linked executable, verify any exported provider hooks survive stripping,
+/// write `Info.plist`, ad-hoc sign simulator bundles, and record the product.
 pub(super) fn finalize_bundle(
     out: &Path,
     bundle: PathBuf,
@@ -602,12 +602,40 @@ pub(super) fn finalize_bundle(
     identifier: String,
     plist: &str,
     device: Option<exact_apple_stamp::plist::Entitlements>,
+    exported_hooks: &[String],
 ) -> Result<Product> {
-    crate::run("xcrun", &["strip".into(), executable.display().to_string()])?;
+    let exe = executable.display().to_string();
+    // Bare `strip` removes global exports from an executable's dyld export trie.
+    let strip = if exported_hooks.is_empty() {
+        strings(&["strip", &exe])
+    } else {
+        strings(&["strip", "-S", "-x", &exe])
+    };
+    crate::run("xcrun", &strip)?;
+    verify_stripped_exports(&executable, exported_hooks)?;
     fs::write(bundle.join("Info.plist"), plist)?;
     if device.is_none() {
         native_views::sign_frameworks(&bundle, "-", false)?;
         sign_simulator(&bundle)?;
     }
     record_product(out, bundle, executable, identifier, device)
+}
+
+/// Confirm every exported provider C hook remains dynamically exported in the stripped
+/// Mach-O executable (`dyld_info -exports`) so `dlsym` can resolve it at runtime.
+pub(super) fn verify_stripped_exports(executable: &Path, expected: &[String]) -> Result<()> {
+    return_if!(expected.is_empty() => Ok(()));
+    let exe = executable.display().to_string();
+    let report = crate::run("xcrun", &strings(&["dyld_info", "-exports", &exe]))?;
+    let missing: Vec<_> = expected
+        .iter()
+        .filter(|sym| {
+            !report
+                .lines()
+                .any(|line| line.split_whitespace().next_back() == Some(sym))
+        })
+        .collect();
+    reject_if!(!missing.is_empty() =>
+        "stripped iOS executable lost exported provider hooks {missing:?}; preserve exports through stripping");
+    Ok(())
 }

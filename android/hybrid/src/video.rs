@@ -97,35 +97,18 @@ pub(crate) fn encode_video_tail(
 
 /// Decode an `EXVD` tail block starting at `slice[0..]` (for hostless tests and wire checks).
 pub fn decode_video_tail(slice: &[u8]) -> Option<VideoTail> {
-    if slice.len() < 13 {
-        return None;
-    }
-    let mut r = exact_plan::bytes::Reader::new(slice);
-    if r.u32().ok()? != VIDEO_TAIL_MAGIC {
-        return None;
-    }
-    let whole = r.u8().ok()? != 0;
-    let rem_count = r.u32().ok()? as usize;
-    let mut removals = Vec::with_capacity(rem_count.min(1024));
-    for _ in 0..rem_count {
-        removals.push(r.u32().ok()?);
-    }
-    let upsert_count = r.u32().ok()? as usize;
-    let mut upserts = Vec::with_capacity(upsert_count.min(1024));
-    for _ in 0..upsert_count {
-        let node = r.u32().ok()?;
-        let flags = r.u32().ok()?;
-        let fit = r.u8().ok()?;
-        let len = r.u32().ok()? as usize;
-        let src = std::str::from_utf8(r.bytes(len).ok()?).ok()?.to_owned();
-        upserts.push(VideoTailRow {
-            node,
-            flags,
-            fit,
-            src,
-        });
-    }
-    r.is_empty().then_some(VideoTail {
+    let mut reader = crate::wire::tagged(slice, VIDEO_TAIL_MAGIC)?;
+    let whole = reader.u8().ok()? != 0;
+    let removals = crate::wire::rows(&mut reader, 4, 1024, |row| row.u32().ok())?;
+    let upserts = crate::wire::rows(&mut reader, 13, 1024, |row| {
+        Some(VideoTailRow {
+            node: row.u32().ok()?,
+            flags: row.u32().ok()?,
+            fit: row.u8().ok()?,
+            src: crate::wire::string(row)?,
+        })
+    })?;
+    reader.is_empty().then_some(VideoTail {
         whole,
         upserts,
         removals,

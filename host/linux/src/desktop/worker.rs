@@ -112,7 +112,7 @@ pub(super) struct Frame {
     pub step: Step,
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     pub reload: bool,
-    pub activation: bool,
+    pub expedite: bool,
     #[cfg(feature = "providers")]
     pub view_commands: Vec<crate::providers::ViewCommand>,
     #[cfg(feature = "account")]
@@ -270,12 +270,10 @@ fn project<const MOTION: bool>(
         let item = scene.item(node).unwrap();
         let flags = item.node.flags;
         // The sparse display omits ordinary boxes. Their children remain visible.
-        let mut meta = companion.nodes.get(&node).cloned().unwrap_or_else(|| {
-            exact_core_engine::TerminalNodeMeta {
-                opacity: 1.,
-                ..Default::default()
-            }
-        });
+        let mut meta = companion
+            .node(node)
+            .cloned()
+            .unwrap_or_else(exact_core_engine::TerminalNodeMeta::plain);
         if matches!(kind, Kind::Button | Kind::Pressable) {
             meta.retain_focus = companion.retains_focus(scene, node);
         }
@@ -1097,7 +1095,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     step,
                     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
                     reload: false,
-                    activation,
+                    expedite: receipt.id == 1 || activation,
                     #[cfg(feature = "commands")]
                     epoch,
                     #[cfg(feature = "account")]

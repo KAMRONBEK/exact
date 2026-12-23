@@ -491,7 +491,11 @@ pub fn stage(app: &Path, dir: &Path, plan: &Plan) -> Result<PathBuf> {
     let payload = dir.join("resources");
     let assets = payload.join("assets");
     fs::create_dir_all(&assets).map_err(|e| e.to_string())?;
-    fs::write(assets.join("app.plan"), plan.encode()).map_err(|e| e.to_string())?;
+    let bytes = plan.encode();
+    fs::write(assets.join("app.plan"), &bytes).map_err(|e| e.to_string())?;
+    if let Some(manifest) = exact_loader::exls::encode_for_plan(&bytes) {
+        fs::write(assets.join("launch.exls"), manifest).map_err(|e| e.to_string())?;
+    }
     images(app, plan, Some(&assets.join("app_assets")))?;
     Ok(payload)
 }

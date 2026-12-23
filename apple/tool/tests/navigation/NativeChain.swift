@@ -1019,6 +1019,32 @@ extension FoldHostProbeMain {
     host.snapshot?.minimum = nil
     syncControllerMargins(host, Revision(), true)
     check(controller.viewRespectsSystemMinimumLayoutMargins, "retagged owner kept opt-out")
+    let before = controller.additionalSafeAreaInsets
+    controller.additionalSafeAreaInsets = UIEdgeInsets(top: 9, left: 1, bottom: 2, right: 3)
+    row.additional_top = 20
+    row.additional_left = 1.5
+    row.additional_bottom = -4
+    row.additional_right = 6
+    apply()
+    check(
+      controller.additionalSafeAreaInsets == UIEdgeInsets(top: 29, left: 2.5, bottom: -2, right: 9),
+      "incorrect physical route edges")
+    controller.additionalSafeAreaInsets.top += 4
+    apply()
+    check(
+      controller.additionalSafeAreaInsets.top == 33, "stable policy changed presenter contribution")
+    for amount: Float in [-20, -200] {
+      row.additional_top = amount
+      apply()
+      check(
+        controller.additionalSafeAreaInsets.top == 13 + CGFloat(amount), "route delta accumulated")
+    }
+    host.snapshot?.minimum = nil
+    syncControllerMargins(host, Revision(), true)
+    check(
+      controller.additionalSafeAreaInsets == UIEdgeInsets(top: 13, left: 1, bottom: 2, right: 3),
+      "removal lost the presenter contribution")
+    controller.additionalSafeAreaInsets = before
     drainOwnerReports()
   }
 

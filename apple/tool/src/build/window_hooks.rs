@@ -413,6 +413,7 @@ func destroySharedExactApp(_ delegate: AppDelegate, _ slot: inout UnsafeMutableR
 pub(crate) struct OwnerPolicy {
     pub arrangement: bool,
     pub route_bar: bool,
+    pub edge_bar: bool,
     pub enabled: bool,
     pub keep_height: bool,
     pub owner_keyboard: bool,
@@ -529,9 +530,13 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         view_geometry: exact_core_plan::geometry_view(plan) || selection::view_region_styles(plan),
         arrangement,
         route_bar,
+        edge_bar: selection::scroll_edge_bar(plan),
         scroll_policy,
         scroll_content_inset,
-        controller_margins: has(PropId::RespectsSystemMinimumLayoutMargins),
+        controller_margins: has(PropId::RespectsSystemMinimumLayoutMargins)
+            || selection::style_reads(plan, |id, _, s| {
+                id == exact_schema::StyleId::SafeArea as u16 && s.starts_with("controller ")
+            }),
         view_margins: selection::native_property(plan, &safe_area::MARGIN_PROPERTIES),
         enabled: chain
             || bar_width
@@ -599,34 +604,19 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         ];
     }
     if policy.samples_bands() {
-        if hooks.live_routes() {
-            out.push_str(
-                r#"@MainActor func wantsReserved(_ view: SessionView) -> Bool {
+        fn fixed_reader(name: &str, value: bool) -> String {
+            format!("@MainActor func {name}(_ view: SessionView) -> Bool {{ {value} }}\n")
+        }
+        swift_sources! { out;
+            hooks.live_routes() => [r#"@MainActor func wantsReserved(_ view: SessionView) -> Bool {
   loadedRoutes(view)?.insets.reserved == true
 }
-"#,
-            );
-        } else {
-            writeln!(
-                out,
-                "@MainActor func wantsReserved(_ view: SessionView) -> Bool {{ {} }}",
-                policy.reserved
-            )
-            .unwrap();
-        }
-        if policy.reloadable {
-            out.push_str(r#"@MainActor func readsNativeHierarchy(_ view: SessionView, routed: Bool = false) -> Bool {
+"#] else &fixed_reader("wantsReserved", policy.reserved);
+            policy.reloadable => [r#"@MainActor func readsNativeHierarchy(_ view: SessionView, routed: Bool = false) -> Bool {
   guard let session = view.session else { return false }
   return exact_session_reads_native_hierarchy(session, routed)
 }
-"#);
-        } else {
-            writeln!(
-                out,
-                "@MainActor func readsNativeHierarchy(_ view: SessionView) -> Bool {{ {} }}",
-                policy.chain
-            )
-            .unwrap();
+"#] else &fixed_reader("readsNativeHierarchy", policy.chain);
         }
         writeln!(
             out,
@@ -669,7 +659,20 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
             else "@inline(__always) func bindSpringLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n";
         arranged || detail => [include_str!("../../../swift/ContentPane.swift")];
         arranged || route_bar => [include_str!("../../../swift/ArrangementBar.swift")];
-        route_bar => [include_str!("../../../swift/RouteBar.swift")];
+        hooks.window_host && (policy.chain || policy.reloadable) => [r#"// UIKit can change the stack's own safe area without moving the visible page.
+class RouteStack: UINavigationController {
+  override func viewSafeAreaInsetsDidChange() {
+    super.viewSafeAreaInsetsDidChange()
+    guard let content = topViewController?.viewIfLoaded as? SceneContent,
+      content.window != nil, let host = content.host, readsNativeHierarchy(host)
+    else { return }
+    host.scheduleOwnerReport(content)
+  }
+}
+"#] else "typealias RouteStack = UINavigationController\n";
+        route_bar => [include_str!("../../../swift/RouteBar.swift")]
+            else "typealias WindowScreen = LaunchScreen\n";
+        policy.edge_bar && hooks.window_host && hooks.scroll => [include_str!("../../../swift/ScrollEdgeBar.swift")];
         arranged => [include_str!("../../../swift/ArrangementHost.swift")];
     }
     let owner = policy.reports_owners();
@@ -1071,16 +1074,12 @@ public func exactUIKitGroupedInsets(
         if self.fold_env {
             self.emit_fold_hooks_body(out);
         }
-        if self.field && self.scroll {
-            out.push_str(
-                r#"@MainActor func prepareEditorReveal(_ owner: SessionView, _ scroll: UIScrollView, _ previous: CGFloat?, _ clearance: CGFloat) -> (() -> Void)? {
-  KeyboardHost.prepareCaretReveal(in: scroll, owner: owner, previous: previous, clearance: clearance)
-}
-"#,
-            );
-        }
         if self.field || self.fold_env || self.native_views {
             swift_sources! { out;
+                self.field && self.scroll && self.viewport => [r#"@MainActor func prepareEditorReveal(_ owner: SessionView, _ scroll: UIScrollView, _ previous: CGFloat?, _ clearance: CGFloat) -> (() -> Void)? {
+  KeyboardHost.prepareCaretReveal(in: scroll, owner: owner, previous: previous, clearance: clearance)
+}
+"#];
                 self.keyboard_geometry => [r#"@MainActor func prepareKeyboardHost(_ screen: ScreenController) {
   KeyboardHost.ensure(on: screen) { view in
     guard let session = view.session else { return }
@@ -1115,15 +1114,14 @@ pub const SCROLL_EDGE_HOOKS: &str = "\
 @MainActor @inline(__always) func closeScrollEdgeHost(_ view: SessionView) { ScrollEdgeHost.detach(from: view) }\n";
 
 pub(crate) fn attach_effect_hosts(
+    hooks: &mut super::SwiftHooks,
     plan: &exact_plan::Plan,
     canvas: bool,
-    resident: bool,
-    dynamic_core: bool,
-    uses_transform: bool,
+    reloadable: bool,
     sources: &mut Vec<PathBuf>,
-) -> (bool, bool, bool) {
-    let reloadable = resident || dynamic_core;
-    if !canvas && (reloadable || exact_core_plan::uses_text_selection(plan)) {
+) {
+    let enabled = |uses: fn(&exact_plan::Plan) -> bool| !canvas && (reloadable || uses(plan));
+    if enabled(exact_core_plan::uses_text_selection) {
         if reloadable || exact_core_plan::uses_selectable_paragraph(plan) {
             let links = reloadable || exact_core_plan::presentation::uses_paragraph_links(plan);
             let file = super::swift(links, "ParagraphLinks", "NoParagraphLinks");
@@ -1136,24 +1134,21 @@ pub(crate) fn attach_effect_hosts(
             sources.group("swift", &["TextSelection", "TextSelectionLayout"]);
         }
     }
-    if !canvas && (reloadable || exact_core_link::plan_uses_gradient(plan)) {
+    if enabled(exact_core_link::plan_uses_gradient) {
         sources.group("gradient", &["NativeGradient", "UIKitGradient"]);
     }
     if reloadable || exact_core_link::plan_uses_border_patterns(plan) {
         sources.push(crate::root().join(BORDER_PATTERNS));
     }
-    sources.swift(
-        !canvas && (reloadable || exact_core_link::plan_paints_accent(plan)),
-        "accent/AccentPaint",
-    );
-    let box_shadow = !canvas && (reloadable || exact_core_link::plan_uses_box_shadow(plan));
-    let transform = !canvas && (reloadable || uses_transform);
-    let scroll_edge = !canvas && (reloadable || exact_core_link::plan_uses_scroll_edge(plan));
-    sources.swift(box_shadow, "shadow/BoxShadowHost");
-    sources.swift(transform, "transform/TransformHost");
-    sources.swift(transform, "transform/TransitionTiming");
-    sources.swift(scroll_edge, "scroll-edge/ScrollEdgeHost");
-    (box_shadow, transform, scroll_edge)
+    let accent = enabled(exact_core_link::plan_paints_accent);
+    sources.swift(accent, "accent/AccentPaint");
+    hooks.box_shadow = enabled(exact_core_link::plan_uses_box_shadow);
+    hooks.transform = !canvas && (reloadable || hooks.uses_transform);
+    hooks.scroll_edge = enabled(exact_core_link::plan_uses_scroll_edge);
+    sources.swift(hooks.box_shadow, "shadow/BoxShadowHost");
+    sources.swift(hooks.transform, "transform/TransformHost");
+    sources.swift(hooks.transform, "transform/TransitionTiming");
+    sources.swift(hooks.scroll_edge, "scroll-edge/ScrollEdgeHost");
 }
 
 #[cfg(test)]

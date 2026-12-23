@@ -90,9 +90,15 @@ fn chrome_nominates_lone_native_root_scroll_and_refuses_drop_seed() -> Result<()
             ),
             (
                 "follow-new-end",
-                "|| (fitted &&",
-                "|| (false && fitted &&",
+                "let pinned = fitted &&",
+                "let pinned = false && fitted &&",
                 "nomination pinned a previously fitting document",
+            ),
+            (
+                "miss-collapse",
+                "abs(pastEnd - collapse)",
+                "abs(pastEnd + collapse)",
+                "during title collapse",
             ),
             (
                 "interrupt-gesture",

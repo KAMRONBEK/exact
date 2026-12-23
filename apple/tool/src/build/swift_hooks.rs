@@ -377,6 +377,7 @@ pub(super) struct SwiftHooks {
     pub date_picker: selection::DatePickers,
     pub material: bool,
     pub box_shadow: bool,
+    pub keyframe_shadows: bool,
     pub transform: bool,
     pub uses_transform: bool,
     pub scroll_edge: bool,

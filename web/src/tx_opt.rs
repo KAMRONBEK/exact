@@ -83,9 +83,26 @@ pub(crate) fn has_cold_interactive_handlers(plan: &Plan) -> bool {
     })
 }
 
+// Use the complete alternative so pruning leaves specialized definitions intact.
+fn definition(signature: &str) -> &'static str {
+    let source = include_str!("mutation.js");
+    let start = source.find(signature).expect("mutation helper");
+    source[start..]
+        .split_once("/*}else{*/")
+        .expect("end of mutation helper")
+        .0
+}
+
+fn decoders(plan: &Plan) -> [(&'static str, bool); 2] {
+    [
+        ("scalar", plan.facts.scalar_decoder.get()),
+        ("array", plan.facts.array_decoder.get()),
+    ]
+}
+
 /// Prune dead empty-resource loops and unused queue/parallel mutation branches inside the
 /// single transactional runtime (matching LLP 1172.011 E16).
-pub(crate) fn prune_dead_mutation_runtime(
+pub(crate) fn prune_runtime(
     plan: &Plan,
     development: bool,
     delivery: bool,
@@ -112,16 +129,6 @@ pub(crate) fn prune_dead_mutation_runtime(
     }
     let newest_only = newest_only_no_resources(plan, development);
 
-    // Remove whole functions before their call sites. Use the complete alternative
-    // from the template so a specialized definition in the runtime stays intact.
-    let definition = |signature: &str| {
-        let source = include_str!("mutation.js");
-        let start = source.find(signature).expect("mutation helper");
-        source[start..]
-            .split_once("/*}else{*/")
-            .expect("end of mutation helper")
-            .0
-    };
     for dead in [
         definition("function reconcile("),
         "function gates(){const before=resources.map(r=>r.enabled);let changed;do{changed=false;for(const r of resources){const enabled=r.gate();if(enabled!==r.enabled){r.enabled=enabled;r.pending=enabled;r.failed=false;r.failure=null;changed=true;}}}while(changed);resources.forEach((r,index)=>{if(!r.enabled){r.pending=false;r.failed=false;r.failure=null;r.active=null;}else if(r.enabled!==before[index]||forced.has(index)){r.pending=true;r.failed=false;r.failure=null;r.active={resource:index,request:r.request(),forced:forced.has(index)||before[index]===false};}});forced.clear();}",
@@ -217,13 +224,10 @@ pub(crate) fn prune_dead_mutation_runtime(
         }
     }
 
-    // Drop decoders with no calls outside their own declaration.
-    for (call, signature) in [
-        ("scalar(", "function scalar("),
-        ("array(", "function array("),
-    ] {
-        if runtime.matches(call).nth(1).is_none() {
-            runtime = runtime.replace(definition(signature), "");
+    // The mutation table can be a decoder's only caller.
+    for (name, used) in decoders(plan) {
+        if !used {
+            runtime = runtime.replace(definition(&format!("function {name}(")), "");
         }
     }
     runtime
@@ -546,20 +550,16 @@ function routeShape(v){{return Object.defineProperties(v,{{stack:{{get(){{return
         String::new()
     };
     let restore_router = choose(expanded, "routeShape(start.router)", "start.router");
-    let url_encode = if plan
+    let parameters = plan
         .routes
         .iter()
-        .any(|r| plan.str(r.pattern).contains(':'))
-    {
-        include_str!("route-url-encode.js").trim()
-    } else {
-        ""
-    };
+        .any(|r| plan.str(r.pattern).contains(':'));
+    let url_encode = pick(parameters, include_str!("route-url-encode.js").trim());
     Ok(format!(
         "{scope_key}{url_encode}{tabs_helpers}\
 const navigation=globalThis.navigation||{{currentEntry:{{key:'0',index:0,getState:()=>history.state}},entries(){{return[this.currentEntry]}},updateCurrentEntry(o){{history.replaceState(o.state,'')}},addEventListener(t,f){{t=='currententrychange'&&addEventListener('popstate',()=>f({{navigationType:'traverse'}}))}},removeEventListener(){{}},traverseTo(){{}}}};\
 const historyEntry=()=>navigation.currentEntry;\
-let record,writing,published,traversing,publishing=0{revision},navMod,navLoad,routeMove,routeCommitFn,routeScrollRestore;\
+let record,writing,published,traversing,publishing=0{revision},navMod,navLoad,routeMove,routeCommitFn;\
 let routeHref=r=>{{{external}if(typeof r!='string'||/\\p{{Cc}}/u.test(r)||(r=r.replace(/^ +| +$/g,''),/^[/\\\\]{{2}}|^(?!(?:https?|mailto|tel):)[^/?#\\\\:]*:/i.test(r)))throw Error('Unsafe href');return /^[/\\\\]/.test(r)?r.replace(/^[^?]*/,p=>p.replace(/\\\\/g,'/')):r;}};\
 const current=()=>record??=readRecord();\
 function readRecord(){{const s=historyEntry().getState();if(!s)return {{}};if(typeof s.scope==='string'&&s.scope.startsWith(scopeKey))return s;const {{scope,router,visitState,focus,focusVisit,focusFrame,scroll,kept,...host}}=s;return host;}}\
@@ -696,7 +696,7 @@ pub(crate) fn cold_nav_intercept(plan: &Plan) -> Result<String, String> {
     let external = crate::routes::external_guard(plan, "a");
     Ok(format!(
         "function routeInput(raw,owner){{{action}turn(()=>{{nav=routeMove('go',nav,raw)}});}}\
-function regionRunLink(event,url,a){{{owner_expr}const guess=regionUrlMap[url.pathname];return (async()=>{{const seq=++regionNavSeq;traversing='link';try{{const [nm]=await Promise.all([loadNav(),guess?regionLoad(guess):null]);event.signal.throwIfAborted();if(seq!==regionNavSeq)return;await nm.handleLink(event,url,owner,seq);}}catch(error){{if(!event.signal.aborted)location.assign(event.destination.url);}}finally{{traversing=false;routeScrollRestore?.(false);}}}})();}}\
+function regionRunLink(event,url,a){{{owner_expr}const guess=regionUrlMap[url.pathname];return (async()=>{{const seq=++regionNavSeq;traversing='link';try{{const [nm]=await Promise.all([loadNav(),guess?regionLoad(guess):null]);event.signal.throwIfAborted();if(seq!==regionNavSeq)return;await nm.handleLink(event,url,owner,seq);}}catch(error){{if(!event.signal.aborted)location.assign(event.destination.url);}}finally{{traversing=false;}}}})();}}\
 function regionEntryChange(e){{if(navMod)return navMod.onEntryChange(e);if(writing){{writing=false;return;}}record=null;if(e.navigationType!=='traverse')return;const seq=++regionNavSeq,guess=regionUrlMap[location.pathname];Promise.all([loadNav(),guess?regionLoad(guess):null]).then(([nm])=>{{if(seq===regionNavSeq&&!hidden)nm.onEntryChange(e);}},()=>{{if(seq===regionNavSeq&&!hidden)location.reload();}});}}\
 navigation.addEventListener('navigate',event=>{{if(publishing||!r.isConnected||!event.canIntercept||event.hashChange||event.downloadRequest!==null||!['push','replace'].includes(event.navigationType))return;\
 const a=event.sourceElement?.closest('a');if(a?.matches('{native}'))return;\
@@ -779,14 +779,6 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     // Use local `_routeMove` inside `onEntryChange` and elsewhere in nav module.
     tail_part = tail_part.replace("routeMove(", "_routeMove(");
 
-    let scroll_assign = pick(
-        tail_part.contains("function routeScrollRestore("),
-        "routeScrollRestore=_routeScrollRestore;",
-    );
-    if !scroll_assign.is_empty() {
-        tail_part = tail_part.replace("routeScrollRestore(", "_routeScrollRestore(");
-    }
-
     let href_code = crate::routes::href_helper(plan)?.replacen(
         "function routeHref(",
         "function _routeHref(",
@@ -795,7 +787,7 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
 
     Ok(format!(
         "(()=>{{{codec_part}{local_decls}{move_part}{write_record_part}{stamp_part}{tail_part}{href_code}\
-routeMove=_routeMove;routeHref=_routeHref;routeCommitFn=_routeCommit;{scroll_assign}\
+routeMove=_routeMove;routeHref=_routeHref;routeCommitFn=_routeCommit;\
 return {{async handleLink(event,url,owner,seq){{let destination;try{{destination=routeURL(url.pathname+url.search).url;}}catch(error){{event.preventDefault?.();routeInput(url.pathname+url.search,owner);return;}}const target=routeURL(destination).row.name;await regionLoad(target);event.signal.throwIfAborted();if(seq!==regionNavSeq)return;routeInput(destination,owner);}},onEntryChange}};}})()"
     ))
 }
@@ -832,7 +824,6 @@ pub(crate) fn prune_constant_record_fields(
     plan: &Plan,
     runner: &exact_core_engine::DevStyleSnapshot,
     folded: &mut BTreeMap<u32, String>,
-    js_value: fn(&exact_plan::Value) -> Option<String>,
 ) {
     if !plan.facts.tx_split || plan.facts.route_arms.is_none() || folded.is_empty() {
         return;
@@ -880,6 +871,7 @@ pub(crate) fn prune_constant_record_fields(
         }
     }
 
+    use crate::resource::js_value;
     use exact_plan::Value;
     for (did, used) in used_fields {
         if escaped.contains(&did) {
@@ -1063,6 +1055,7 @@ pub(crate) fn emit_source_tables(
 pub(crate) fn emit_sibling_mutation_registration(
     plan: &Plan,
     census: &mut crate::census::Census,
+    common: &BTreeSet<String>,
 ) -> Result<String, String> {
     if !newest_only_no_resources(plan, false) || plan.mutations.len() <= 1 {
         return Ok(String::new());
@@ -1083,11 +1076,18 @@ pub(crate) fn emit_sibling_mutation_registration(
         let then_fn = mutation_handler(plan, census, m);
         muts.push(format!("[{m},v=>{dec},{then_fn}]"));
     }
-    Ok(format!(
+    let mut registration = format!(
         "regionRegisterMutations([{}],[{}]);",
         srcs.join(","),
         muts.join(",")
-    ))
+    );
+    // A route can open from any document, including one with no mutation handlers.
+    for (name, used) in decoders(plan) {
+        if used && !common.contains(name) {
+            registration.push_str(definition(&format!("function {name}(")));
+        }
+    }
+    Ok(registration)
 }
 
 #[cfg(test)]

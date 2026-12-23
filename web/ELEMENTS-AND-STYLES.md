@@ -65,6 +65,8 @@ Leave `color-scheme` unset to inherit the scheme. Use `light` or `dark` to fix a
 
 To dim the page behind an open dialog, set `background-color="light-dark(#00000066, #00000099)"` in a `::backdrop` block on the dialog or in its style. A hex color or a Forma color token works too. The backdrop follows the dialog’s scheme without closing the dialog or resetting its fields.
 
+To blur what lies behind a box, name a material: `backgroundMaterial="glass"`, or another name from `contract vocab glass`. The box takes the material’s tint for the page’s color scheme, unless it has its own `background-color`. A material replaces a `backdrop-filter` on the same box. A modal route keeps its opaque ground, so put the material on a box inside it. When the reader asks for reduced transparency or forced colors, the box loses the blur and its default tint becomes the opaque page color.
+
 Use `::selection` with `color` and `background-color` on the editor that owns a selection theme. For a scrolling panel, `scrollbar-color="rail.ink transparent"` sets the thumb and track. These colors accept Forma color tokens, inherit through the subtree and yield to forced colors.
 
 To change a hover color with selection, declare a Forma token such as `tool-hover` with values for `selection=idle` and `selection=selected`. Set `-exact-mode=(on ? "selection=selected" : "selection=idle")` on the button and use `background-color="var(--tool-hover)"` in its `:hover` block.
@@ -146,8 +148,8 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `-exact-mode` | Forma mode selection |
 | `-exact-hit-slop-bottom`, `-exact-hit-slop-left`, `-exact-hit-slop-right`, `-exact-hit-slop-top`, `-exact-hit-slop`, `::placeholder color` | Literal color on the control’s CSS state or part |
 | `press_background_color`, `press_color`, `press_cursor`, `press_scale` | No direct style attribute |
-| `-exact-content-transition`, `-exact-control-size`, `-exact-corner-style`, `-exact-glass-tint`, `-exact-hover-effect`, `-exact-safe-area-ignore`, `-exact-safe-area`, `-exact-scroll-edge-effect-hidden`, `-exact-scroll-edge-effect-style`, `-exact-scroll-edge-effect`, `-exact-smart-invert`, `-exact-symbol-effect` | Refused by the CSS projector (a native host's behaviour, with no CSS property) |
-| `-exact-symbol-palette`, `-exact-symbol-rendering`, `-exact-symbol-value`, `-exact-tint-adjustment` | Refused by the CSS projector (a native host's behaviour, with no CSS property) |
+| `-exact-additional-safe-area`, `-exact-content-transition`, `-exact-control-size`, `-exact-corner-style`, `-exact-glass-tint`, `-exact-hover-effect`, `-exact-safe-area-ignore`, `-exact-safe-area-padding`, `-exact-safe-area`, `-exact-scroll-edge-effect-hidden`, `-exact-scroll-edge-effect-style`, `-exact-scroll-edge-effect` | Refused by the CSS projector (a native host's behaviour, with no CSS property) |
+| `-exact-smart-invert`, `-exact-symbol-effect`, `-exact-symbol-palette`, `-exact-symbol-rendering`, `-exact-symbol-value`, `-exact-tint-adjustment` | Refused by the CSS projector (a native host's behaviour, with no CSS property) |
 | `-exact-press-opacity-to`, `-exact-press-opacity` | Refused by the CSS projector (a pressed look the host applies while a press is held) |
 | `shape-outside` | Refused by the CSS projector (a structured value needing a dedicated CSS printer and browser cases) |
 | `wrap-flow` | Refused by the CSS projector (absolute exclusions need layout integration; Chrome does not implement wrap-flow) |

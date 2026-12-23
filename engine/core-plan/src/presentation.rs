@@ -844,7 +844,7 @@ fn dataset_key<const PRESENCE: bool>(
 pub fn uses_native_panes(dataset: &str) -> bool {
     matches!(
         exact_core_eval::native_props::string_property(dataset, "pane-layout").as_deref(),
-        None | Some("automatic" | "split" | "horizontal" | "vertical" | "overlay")
+        None | Some("automatic" | "split" | "horizontal" | "vertical" | "vertical-fit" | "overlay")
     )
 }
 

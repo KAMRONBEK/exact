@@ -186,6 +186,18 @@ impl Expr {
         }
     }
 
+    pub fn initializer(plan: &Plan, code: Code) -> Checked<Self> {
+        crate::plan::scalar_literal(plan, code)
+            .or_else(|| crate::bindings::evaluate(plan, code))
+            .and_then(Self::from_value)
+            .ok_or_else(|| {
+                // Preserve the specific diagnostic for an unsupported call.
+                lower(plan, code)
+                    .err()
+                    .unwrap_or_else(|| "active state needs a constant scalar initializer".into())
+            })
+    }
+
     pub fn js(&self) -> String {
         self.js_at(&BTreeSet::new())
     }

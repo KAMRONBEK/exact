@@ -941,6 +941,7 @@ impl Control {
         if let Some(style) = match (ctrl, shift, key) {
             (true, false, VK_B) => Some(Format::Bold),
             (true, false, VK_I) => Some(Format::Italic),
+            (true, false, VK_K) => Some(Format::Link),
             (true, true, VK_T) => Some(Format::Task),
             (true, true, VK_RETURN) => Some(Format::ToggleTask),
             _ => None,

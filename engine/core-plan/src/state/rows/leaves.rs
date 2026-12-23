@@ -127,7 +127,11 @@ impl Rows {
                 && !old.first_else
                 && turn.declaration(*id) == Some(label.declaration)
                 && turn.collection(*id).is_none()
-                && same_fields(previous.fields(*id), &label.fields)
+                && previous
+                    .fields(*id)
+                    .iter()
+                    .map(|(f, _)| f)
+                    .eq(&label.fields)
         }) {
             return Ok(None);
         }
@@ -141,22 +145,29 @@ impl Rows {
         let mut total = self.bytes;
         #[cfg(test)]
         let mut eager = total;
+        let current = turn.collection(parent).ok_or(CoreFault::StaleBase)?;
         for (index, row) in self.kept.iter().enumerate() {
-            let ((key, text, budget), mut reads) = reading_with(scope, empty, |scope| {
-                label.refresh(
-                    p,
-                    &self.context,
-                    scope,
-                    &row.item,
-                    index,
-                    &self.path,
-                    &row.identity,
-                )
+            let slot = row.slots[0];
+            let old = current.row(slot).ok_or(CoreFault::StaleSlot)?;
+            let (text, mut reads) = reading_with(scope, empty, |scope| {
+                label.refresh(p, &self.context, scope, &row.item, index)
             })
             .map_err(at_region)?;
-            let bytes = budget
-                .checked_add(row.key_bytes)
+            // Paths and invariant fields keep their original charge. If the row
+            // overflows, render in declaration order to report the failing binding.
+            let bytes = row
+                .bytes
+                .checked_sub(old.label_bytes()?)
+                .and_then(|b| b.checked_add(text.as_ref().map_or(0, Value::text_len)))
                 .ok_or(CoreFault::IntegerOverflow)?;
+            let budget = bytes
+                .checked_sub(row.key_bytes)
+                .ok_or(CoreFault::IntegerOverflow)?;
+            if budget > exact_plan::strings::MAX_STRING {
+                return Ok(None);
+            }
+            let mut key = exact_core_regions::template::address(&self.path, &row.identity);
+            key.push_str("/0");
             total = total
                 .checked_sub(row.bytes)
                 .and_then(|t| t.checked_add(bytes))
@@ -168,7 +179,7 @@ impl Rows {
                     return Err(at_region(Trap::ValueTooLarge { pc: 0 }).into());
                 }
             }
-            edits.push((row.slots[0], key, text));
+            edits.push((slot, key, text));
             if reads != *row.reads {
                 patch
                     .kept
@@ -205,6 +216,7 @@ impl Rows {
         } else {
             // A refused binding can remove the text field. Keep the exact value
             // and read set from this evaluation on the ordinary placement path.
+            let current = turn.collection(parent).ok_or(CoreFault::StaleBase)?;
             let updates = edits
                 .into_iter()
                 .map(|(id, key, text)| Placed::Update {
@@ -213,7 +225,10 @@ impl Rows {
                         row: exact_core::keyed::text::Row {
                             key,
                             text,
-                            test_id: None,
+                            test_id: current
+                                .row(id)
+                                .and_then(|r| r.text_role()?.1)
+                                .map(Value::str),
                         },
                         declaration: label.declaration,
                         kind: exact_core::layout_seam::LayoutKind::Text,

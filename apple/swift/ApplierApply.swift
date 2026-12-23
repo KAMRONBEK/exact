@@ -300,7 +300,7 @@ extension SessionView {
       try snapshot.apply(revision)
     #endif
     snapshot.updateGrid(revision, traitCollection.displayScale, &geometry)
-    if geometry.isEmpty && applyTransformOnlyHook(self, revision, header.tables, whole) {
+    if applyTransformOnlyHook(self, revision, header.tables, whole || !geometry.isEmpty) {
       settleFoldDisplay(self)
       return []
     }
@@ -736,6 +736,7 @@ extension SessionView {
         changed: chromeChanged, coverage: coverage, itemRoutes: itemRoutes, gates: gates,
         nodesRemoved: !removed.isEmpty, touched: touched, ancestors: ancestors)
       syncRouteBarSettings(self, revision, navChanged)
+      syncScrollEdgeBars(self, revision, chromeChanged || !reordered.isEmpty || !removed.isEmpty)
       #if SCROLL && VIEWPORT
         for (id, list, position) in barReaders where views[id] === list {
           restoreBarReader(list, position)
@@ -1454,6 +1455,7 @@ private func setSceneTraits<T: UIView>(_: T, _ view: UIView, _ traits: UIAccessi
 }
 private func stripBacking(_: some UIView, _ frame: CGRect) -> CGRect { frame }
 private func syncRouteBarSettings(_: some UIView, _: Revision, _: Bool) {}
+private func syncScrollEdgeBars(_: some UIView, _: Revision, _: Bool) {}
 private func syncArrangements(_: some UIView, _: Revision) {}
 private func arrangedParent(_: some UIView, _: UInt32) -> UIView? { nil }
 private func applySystemBars(_: some UIView, _: Revision) {}

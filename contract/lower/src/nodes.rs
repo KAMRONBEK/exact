@@ -744,7 +744,7 @@ impl Lowerer<'_> {
             if let Err(e) = self.attr(
                 tag,
                 payload_control,
-                a,
+                (a, expanded),
                 scope,
                 locals,
                 &mut bindings,
@@ -1271,7 +1271,7 @@ impl Lowerer<'_> {
                 self.attr(
                     tag,
                     None,
-                    a,
+                    (a, attrs),
                     scope,
                     locals,
                     &mut bindings,

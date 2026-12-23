@@ -9,7 +9,6 @@ use super::draw_records::{CanvasKey, DrawRecords};
 #[cfg(exact_app_calls)]
 use super::draw_resources::Resources;
 use super::*;
-use std::collections::BTreeSet;
 
 /// Inert until the owner commits the verified drawing release.
 pub struct DrawingPresentation<const DATA: bool, const SELECT: u32> {
@@ -86,7 +85,6 @@ struct SurfacePlanCache {
 
 impl SurfacePlanCache {
     fn new(plan: &Plan, drawers: &BTreeSet<String>) -> Self {
-        use exact_core_plan::vocab::NodeType;
         let (mut canvas_decls, mut in_component) = (Vec::new(), false);
         for (idx, node) in plan.nodes.iter().enumerate() {
             if node.node_type != NodeType::Canvas as u8
@@ -696,7 +694,6 @@ where
             .site(core, slot)
             .and_then(|(_, s)| engine.plan.nodes.get(s.declaration as usize))
             .is_some_and(|node| {
-                use exact_core_plan::vocab::PropId;
                 use exact_plan::{BindingKind, Opcode, StrId};
                 let plan = &engine.plan;
                 node.bindings.iter().any(|b_id| {
@@ -737,11 +734,7 @@ where
         } else {
             self.wake_ready();
         }
-        #[cfg(debug_assertions)]
-        let force_layout = self.draws.seed_scan;
-        #[cfg(not(debug_assertions))]
-        let force_layout = false;
-        if force_layout || !self.observe.laid_out {
+        if !self.observe.laid_out {
             let core = &self.core;
             self.draws.laid_out(core.platform_dark(), |key| {
                 Self::drawing_inputs_for(core, key, self.platform_accent)
@@ -800,16 +793,6 @@ where
     #[cfg(debug_assertions)]
     pub fn draw_counts(&self) -> [usize; 7] {
         self.draws.counts
-    }
-
-    #[cfg(debug_assertions)]
-    pub fn draw_visits(&self) -> [usize; 3] {
-        self.draws.visits
-    }
-
-    #[cfg(debug_assertions)]
-    pub fn seed_retained_draw_scan(&mut self) {
-        self.draws.seed_scan = true;
     }
 
     /// Apply native placement before drawing the committed frame.

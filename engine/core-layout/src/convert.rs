@@ -211,6 +211,13 @@ impl CoreLayoutDriver {
             },
             _ => LeafSizing::Intrinsic,
         };
+        if (LeafSizing::Replaced {
+            ratio_from_host: true,
+        }) == leaf_sizing
+        {
+            // The leaf answers with the natural ratio, or else with this one.
+            aspect_ratio = None;
+        }
         // A block or grid parent also reads preferred sizes. Only the basis
         // belongs to the flex item and requires a flex parent.
         let mut preferred = |value| match value {
@@ -266,6 +273,13 @@ impl CoreLayoutDriver {
                 Align::Start => AlignItems::Start,
                 Align::Center => AlignItems::Center,
                 Align::End => AlignItems::End,
+                // The initial value is `normal`, which a grid does not stretch
+                // images or boxes with a ratio for (CSS Grid 2 §6.2).
+                Align::Stretch
+                    if display == Display::Grid && !style.written(StylePropId::ALIGN) =>
+                {
+                    AlignItems::Normal
+                }
                 Align::Stretch => AlignItems::Stretch,
                 Align::FlexStart => AlignItems::FlexStart,
                 Align::FlexEnd => AlignItems::FlexEnd,

@@ -809,3 +809,64 @@ fn seeded_grid_tracks_logical_width_and_keeps_the_active_column() {
     key(&mut app, "ArrowRight", false);
     assert_eq!(app.host.text("address").as_deref(), Some("K512"));
 }
+
+#[test]
+fn seeded_paging_keeps_the_column_and_extends_by_the_visible_rows() {
+    let mut app = open(&"x\ty\tz\n".repeat(60));
+    let address = |app: &Display<Table>, cell: &str| {
+        assert_eq!(app.host.text("address").as_deref(), Some(cell));
+        let node = app.host.find(cell).expect(cell);
+        let frame = app.host.presented().unwrap();
+        let rect = frame.controls.iter().find(|b| b.node == node).unwrap().rect;
+        assert!(rect.h >= 34, "{cell} clipped");
+        let first = app.host.find("column-B").unwrap();
+        let header = frame
+            .controls
+            .iter()
+            .find(|b| b.node == first)
+            .unwrap()
+            .rect;
+        assert_eq!(
+            (rect.y - header.y - header.h - 1) % 35,
+            0,
+            "{cell} split a row"
+        );
+        assert_eq!(app.host.unanswered(), 0);
+    };
+    for dpi in [96, 120, 144, 192] {
+        let resize = |app: &mut Display<Table>, height: u32| {
+            let size = (640 * dpi / 96, height * dpi / 96);
+            app.dispatch(Input::Resize(size, dpi), |f, _| Ok(f))
+                .unwrap();
+        };
+        resize(&mut app, 480);
+        for stroke in ["Home", "ArrowRight", "ArrowDown", "ArrowDown"] {
+            key(&mut app, stroke, false);
+        }
+        address(&app, "B3");
+        let ctrl = Held {
+            control: true,
+            ..Held::default()
+        };
+        app.dispatch(Input::Stroke("PageDown", ctrl, false), |f, _| Ok(f))
+            .unwrap();
+        address(&app, "B3");
+        key(&mut app, "PageDown", false);
+        address(&app, "B8");
+        key(&mut app, "PageDown", true);
+        address(&app, "B13");
+        assert_eq!(app.host.text("range").as_deref(), Some("B8:B13"));
+        resize(&mut app, 760);
+        key(&mut app, "PageDown", true);
+        address(&app, "B26");
+        assert_eq!(app.host.text("range").as_deref(), Some("B8:B26"));
+        key(&mut app, "PageUp", false);
+        address(&app, "B13");
+        assert!(app.host.find("range").is_none());
+        key(&mut app, "PageUp", false);
+        address(&app, "B1");
+        key(&mut app, "End", false);
+        key(&mut app, "PageDown", false);
+        address(&app, "C60");
+    }
+}

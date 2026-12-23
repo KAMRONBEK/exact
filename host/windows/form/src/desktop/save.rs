@@ -294,6 +294,10 @@ impl Saves {
         }
     }
 
+    pub fn expedite(&mut self) {
+        self.deadline = self.deadline.map(|_| Instant::now());
+    }
+
     pub fn wait(&self) -> Option<Duration> {
         self.deadline
             .map(|when| when.saturating_duration_since(Instant::now()))

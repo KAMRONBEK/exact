@@ -33,7 +33,7 @@ fn seeded_composition_refresh_reads_the_current_visit_without_an_edit() {
     assert_eq!(frames.len(), 2);
     let frame = &frames[1];
     assert_eq!(frame.edit, 0);
-    assert!(!frame.activation);
+    assert!(!frame.expedite);
     let title = frame.controls.iter().find(|c| c.target == field).unwrap();
     assert_eq!(title.title, "draft");
 }

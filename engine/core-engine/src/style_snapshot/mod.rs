@@ -577,6 +577,10 @@ pub struct DevStyleSnapshot {
     /// Dense table indexed by `(view - 1) as usize`.
     sites: Vec<(NodesId, SharedFrames)>,
     tokens: HashMap<(ViewId, StyleId), SharedToken>,
+    /// Safe-area padding in layout units by mounted view, separate from waiver bits.
+    pub safe_padding: HashMap<ViewId, [u16; 4]>,
+    /// Signed adjustments in layout units. The ordinary style byte carries the waiver.
+    pub additional: HashMap<ViewId, [i16; 4]>,
     /// Sparse non-zero mode tuples (`view_tuple_at` defaults to 0).
     tuples: HashMap<ViewId, u32>,
     collections: HashMap<ViewId, SsrCollection>,
@@ -1000,9 +1004,11 @@ fn build_snapshot(
     eval: EvalState,
     journal: &[String],
     root_font: Option<f32>,
+    auto_padding: f32,
     row_ordinals: bool,
 ) -> Result<DevStyleSnapshot, String> {
     let mut builder = Builder::new(&plan, index, &eval);
+    builder.auto_padding = auto_padding;
     builder.row_ordinals = row_ordinals;
     builder.journal.extend_from_slice(journal);
     builder.build_roots();
@@ -1017,6 +1023,8 @@ fn build_snapshot(
     let Builder {
         sites,
         tokens,
+        safe_padding,
+        additional,
         tuples,
         collections,
         active_regions,
@@ -1030,6 +1038,8 @@ fn build_snapshot(
         mapping: NodeMapping::Identity(max_view),
         sites,
         tokens,
+        safe_padding,
+        additional,
         tuples,
         collections,
         active_regions,
@@ -1098,6 +1108,9 @@ where
             eval,
             session.journal(),
             Some(session.core().body_font().points()),
+            self.links
+                .style_column
+                .map_or(0., exact_core_plan::vocab::safe_area_padding),
             false,
         )?;
         let view_count = snap.sites.len();
@@ -1306,7 +1319,7 @@ pub fn project_document(
             row.late && !slot_overrides.iter().any(|(name, _)| overrides(row, name))
         });
     }
-    build_snapshot(Arc::clone(plan), index, eval, &[], None, row_ordinals)
+    build_snapshot(Arc::clone(plan), index, eval, &[], None, 0., row_ordinals)
 }
 
 /// Project a static [`Plan`] (at its initial state, or with explicit root slot overrides) into a

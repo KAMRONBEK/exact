@@ -15,7 +15,18 @@ impl StyleTarget {
     ) -> Result<(), CoreFault> {
         let Self(site, field, forms, view, binding) = self;
         let value = value.ok_or(CoreFault::TypeMismatch)?;
-        let result = forms.publish(plan, paint, turn, *site, *field, value, journal, *view);
+        let result = forms.publish(
+            value,
+            crate::StyleWrite {
+                plan,
+                paint,
+                turn,
+                site: *site,
+                field: *field,
+                journal,
+                view: *view,
+            },
+        );
         if result == Err(CoreFault::MalformedStyle) || crate::field::unreadable(*field, result) {
             refused.set(Some(*binding));
         }
@@ -566,6 +577,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     region_reads = Some(RegionChange::Unread(locals));
                 } else if inputs_changed || !locals.is_empty() {
                     let mut image = Image::<DATA>::new(state, &candidate.changes);
+                    image.selecting = locals.is_empty()
+                        && questions.is_empty()
+                        && changed
+                            .iter()
+                            .all(|&id| self.plan.slots.get(id).is_some_and(|s| s.owner.is_none()));
                     image.questions = Some(&questions);
                     // A family aggregate and each page projection read the
                     // value cell of the resource whose draft they consult.
@@ -575,7 +591,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         }
                     }
                     let base = region.kept_links.map(|links| {
-                        let mut program = rows::Program::new(
+                        let mut program = rows::Program::new::<SELECT>(
                             state,
                             links,
                             region.program::<SELECT>(),

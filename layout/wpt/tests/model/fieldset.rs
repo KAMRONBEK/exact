@@ -32,7 +32,7 @@ pub(super) fn prepare(
             if doc.elements[parent].name != "fieldset" {
                 return Err("legend parent".into());
             }
-            style.rendered_legend = true;
+            style.part = Some(BoxPart::RenderedLegend);
         } else if !atomic(styles[parent].display)
             || style.flex_item_keywords != FlexItemKeywords::default()
             || style.min_size[1] != LengthValue::Auto
@@ -79,7 +79,11 @@ impl Build<'_, '_, '_> {
             .children
             .iter()
             .filter_map(|child| match child {
-                Child::Element(id) if self.computed[*id].style.rendered_legend => Some(*id),
+                Child::Element(id)
+                    if self.computed[*id].style.part == Some(BoxPart::RenderedLegend) =>
+                {
+                    Some(*id)
+                }
                 _ => None,
             });
         let legend = legends.next().ok_or("fieldset legend")?;

@@ -172,6 +172,7 @@ selection_flags! {
         geometry_observers: true [input] from handles(plan, &[Resize, Intersect]),
         host_requires_std: true,
         paint_order: true,
+        positions: false,
         ibex_carrier: false from (!config.store || !config.store_sources.is_empty())
             && exact_core_plan::has_app_sources(plan),
         app_http: false,
@@ -239,6 +240,7 @@ selection_flags! {
         window_content_insets: true,
         screen_insets: true,
         native_chain: true from selection::native_chain(plan),
+        auxiliary_areas: true from exact_core_plan::geometry_auxiliary(plan),
         opening_cover: false,
         window_page: true from plan.resources.iter()
             .any(|row| exact_core_plan::host_facts::reads_window(plan, row, None)),
@@ -454,7 +456,12 @@ pub(crate) fn select_with_modules(
     s.dialog_sheets = s.dialogs && selection::dialog_sheet(plan);
     s.prompt_fields = s.dialogs && s.field && selection::prompt_fields(plan);
     (s.layout_transitions, s.transitions, s.transform) = selection::appkit::motion(plan);
-    (s.window_content_insets, s.screen_insets) = selection::appkit_window_insets(plan);
+    s.native_chain |= s.auxiliary_areas;
+    (s.window_content_insets, s.screen_insets) = if s.auxiliary_areas {
+        (true, true)
+    } else {
+        selection::appkit_window_insets(plan)
+    };
     s.viewport = s.page_zoom
         || s.system_scheme
         || s.window_content_insets

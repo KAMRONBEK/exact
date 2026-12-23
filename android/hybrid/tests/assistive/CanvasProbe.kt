@@ -1,5 +1,6 @@
 package exact.android
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Context
@@ -185,7 +186,8 @@ class CanvasProbe : Instrumentation() {
             Intent(targetContext, Activity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
         val ready = CountDownLatch(1)
-        val frames = CountDownLatch(4)
+        // Without animations a quick tap paints its layer once and clears it.
+        val frames = CountDownLatch(if (ValueAnimator.areAnimatorsEnabled()) 4 else 2)
         var recordings = 0
         var presses = 0
         lateinit var view: ExactCanvasView

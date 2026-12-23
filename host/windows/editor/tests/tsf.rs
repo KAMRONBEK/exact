@@ -185,6 +185,33 @@ fn seeded_formatting_is_one_edit_or_leaves_the_field_alone() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "markdown")]
+#[test]
+fn seeded_indent_keeps_task_states_and_undo_restores_the_range() -> Result<()> {
+    use exact_windows_editor::Format;
+    let source = "🚲\n\n- [x] Ride\n- [ ] Swim\nHome";
+    let nested = "🚲\n\n  - [x] Ride\n  - [ ] Swim\nHome";
+    let store = Store::multiline(
+        HWND::default(),
+        field().projection(source).unwrap().with_markdown(),
+    );
+    store.enable_history();
+    let start = "🚲\n\n- [x] ".encode_utf16().count();
+    let at = start..start + "Ride\n- [ ] Swim".len();
+    store.select_span(at.clone())?;
+    assert!(store.format(Format::Indent)?);
+    assert_eq!(store.value()?, nested);
+    assert_eq!(store.selected_text()?, "Ride\n  - [ ] Swim");
+    assert!(store.format(Format::Outdent)?);
+    assert_eq!(store.value()?, source);
+    assert!(store.undo()?);
+    assert_eq!(store.value()?, nested);
+    assert!(store.undo()?);
+    assert_eq!(store.value()?, source);
+    assert_eq!(store.selection(), at);
+    Ok(())
+}
+
 #[test]
 fn seeded_range_text_preserves_marked_input() -> Result<()> {
     use exact_windows_editor::tsf::AfterReplacement::End;

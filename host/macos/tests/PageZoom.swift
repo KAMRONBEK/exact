@@ -74,10 +74,13 @@ let readsWindowContent = true
 let readsScreen = true
 let readsNativeChain = true
 struct ExactWindowRect { var x, y, width, height: Float }
+let readsAuxiliary = false
 struct ExactWindowFrames {
   var session, content, display: ExactWindowRect
   var content_safe: ExactSafeAreaInsets
   let page_zoom: Double
+  let auxiliary: (ExactWindowRect, ExactWindowRect)
+  let reads_auxiliary: Bool
 }
 func reportWindowInsets(
   _ raw: UnsafeMutableRawPointer, _: Float, _: Float, _: Float, _: ExactSafeAreaInsets, _: Bool,

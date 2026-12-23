@@ -41,7 +41,7 @@ import Foundation
 import UIKit
 
 typealias LaunchAppDelegate = UIResponder
-typealias LaunchScreen = UIViewController
+typealias WindowScreen = UIViewController
 func observeLaunchForeground(_ screen: ScreenController) {}
 func prepareAppTransport(_ screen: ScreenController) {}
 func installAppTransport(_ screen: ScreenController, _ view: SessionView) {}
@@ -1229,6 +1229,12 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
             "guard owner.views[id] === scroll,",
             "guard owner.views[id] === scroll, !endsAtKeyboard(scroll),",
             "a shorter port must reveal the caret without a second inset",
+        ),
+        (
+            "keyboard_narrower_list",
+            "reflow || scroll.bounds.height < size.height",
+            "(atEdge && reflow) || scroll.bounds.height < size.height",
+            "a narrower list left the visible caret behind the keyboard",
         ),
         (
             "keyboard_resized_inset_list",

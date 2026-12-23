@@ -29,6 +29,36 @@ fn plan(root: &std::path::Path) -> String {
 }
 
 #[test]
+fn route_errors_name_the_declared_component_and_all_required_slots() {
+    let dir = Dir::new("route-slots");
+    dir.write(
+        "page.contract",
+        "component Home(@head: view, @footer: view):\n  view:\n    column:\n      @head\n      @footer\n",
+    );
+    let root = dir.write(
+        "app.contract",
+        r#"use Home as Page from "./page.contract"
+routes nav:
+  home "/" Page
+  notfound Home
+component App:
+  view:
+    column:
+      outlet
+component Home:
+  view:
+    text "404"
+"#,
+    );
+    let err = contract::compile_path(&root).err().unwrap();
+    assert_eq!(err.id, "type-missing-slot");
+    assert_eq!(
+        err.message,
+        "`Home` needs `@head`, `@footer`. Routes cannot fill named slots. Declare `@head?: view`, `@footer?: view`"
+    );
+}
+
+#[test]
 fn animation_keywords_are_never_keyframes_names() {
     let dir = Dir::new("keywords");
     dir.write(

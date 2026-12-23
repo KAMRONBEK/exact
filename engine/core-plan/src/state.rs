@@ -97,6 +97,8 @@ struct State {
     #[cfg(test)]
     force_whole: bool,
     #[cfg(test)]
+    disable_selection: bool,
+    #[cfg(test)]
     evaluations: usize,
     data: Option<Box<dyn exact_core_data::Book>>,
     baked: BTreeMap<usize, data::Baked>,
@@ -220,9 +222,9 @@ pub(crate) mod scheduled;
 mod settlement;
 mod splits;
 pub use geometry::{
-    geometry_bar, geometry_chrome, geometry_hierarchy, geometry_keyboard, geometry_keyboard_guide,
-    geometry_keyboard_tracking, geometry_reserved, geometry_view, NativeBand, NativeReport,
-    NativeSnapshot, ReservedRegion,
+    geometry_auxiliary, geometry_bar, geometry_chrome, geometry_hierarchy, geometry_insets,
+    geometry_keyboard, geometry_keyboard_guide, geometry_keyboard_tracking, geometry_view,
+    reads_resource, GeometryInsets, NativeBand, NativeReport, NativeSnapshot, ReservedRegion,
 };
 pub use splits::OwnerBlock;
 mod timers;
@@ -756,6 +758,8 @@ impl MountedRegion {
         sites: Option<&core::cell::RefCell<list::forest::Sites<'_>>>,
         publish: &crate::Repeated<'_>,
     ) -> Result<(RegionChange, usize), rows::Failure> {
+        #[cfg(exact_positions)]
+        turn.retire_positions();
         let keyed = program
             .filter(|_| self.rows.is_some())
             .and_then(|p| (p.links.rows)(p.program));
@@ -795,6 +799,7 @@ impl MountedRegion {
                 &mut live,
                 image.siblings.as_deref(),
                 publish,
+                crate::baked::row_literals::<SELECT>(),
             )?;
         }
         let rows = kept.map(|(links, mut rows)| {
@@ -1048,6 +1053,7 @@ struct Image<'a, const DATA: bool, const SELECT: u32 = 0> {
     state: &'a State,
     siblings: Option<Box<Siblings<Value>>>,
     deriving: u32,
+    selecting: bool,
     questions: Option<&'a BTreeMap<usize, exact_core_data::Question>>,
     changes: &'a BTreeMap<usize, Value>,
     reads: BTreeSet<usize>,
@@ -1063,6 +1069,7 @@ impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
             context: Default::default(),
             siblings: None,
             deriving: u32::MAX,
+            selecting: false,
             questions: None,
             turn: Default::default(),
             changes,
@@ -1081,6 +1088,20 @@ impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
     }
 }
 impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
+    fn slot_changes(&self) -> Option<exact_core_eval::SlotChanges<'_>> {
+        #[cfg(test)]
+        if self.state.disable_selection {
+            return None;
+        }
+        // A scroll can mount rows against a direct write before it settles.
+        #[cfg(not(exact_core_no_std))]
+        if !self.state.pending_direct_slots.is_empty() {
+            return None;
+        }
+        self.selecting
+            .then_some((&self.state.graph.slots, self.changes))
+    }
+
     fn siblings(&mut self) -> Option<(&mut Siblings<Value>, &mut BTreeSet<usize>)> {
         Some((self.siblings.as_deref_mut()?, &mut self.reads))
     }
@@ -1193,7 +1214,8 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         callee.turn = core::mem::take(&mut self.turn);
         callee.call_depth = self.call_depth + 1;
         let (action, args) = resolve_action_prop(plan, &mut callee, prop, args).map_err(trap)?;
-        callee.evaluate(plan, action, &args).map_err(trap)?;
+        let call = actions::Call::new(plan, action, &args).map_err(trap)?;
+        callee.evaluate(plan, call).map_err(trap)?;
         self.turn = callee.turn;
         Ok(())
     }

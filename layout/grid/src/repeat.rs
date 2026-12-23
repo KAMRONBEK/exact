@@ -56,10 +56,9 @@ impl RepeatPlan {
         let [min, max] = geometry.repeat_limits[axis];
         let ceiling = geometry.basis[axis].or((max != LayoutUnit::MAX).then_some(max));
         let limit = ceiling.or((min != LayoutUnit::ZERO).then_some(min));
-        let gap = resolve_length(style.gap[axis], limit, calc)
-            .map_err(LayoutRefusal::InvalidLength)?
-            .unwrap_or_default()
-            .max(LayoutUnit::ZERO);
+        // A limit is no basis for a percentage gap (CSS Align 3 §8.3).
+        let gap = used_gap(style.gap[axis], geometry.basis[axis], calc)
+            .map_err(LayoutRefusal::InvalidLength)?;
         let Some(limit) = limit else {
             self.expanded = repeat.tracks.len();
             return Ok(true);
@@ -78,7 +77,10 @@ impl RepeatPlan {
             let repetitions = if ceiling.is_some() {
                 free / self.repeat_size
             } else {
-                (free + self.repeat_size - 1) / self.repeat_size
+                // Chromium counts copies in units of 1/64, and rounds a smaller remainder
+                // off.
+                let copies = free.saturating_mul(64) / self.repeat_size;
+                (copies + 63) / 64
             };
             let repetitions = repetitions.max(1) as usize;
             if repetitions > room / repeat.tracks.len() {

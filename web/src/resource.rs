@@ -1,4 +1,5 @@
 //! The asynchronous slice is held to Engine::deliver until LLP 1172.011 step 3a.
+use crate::control_emission::{choose, optional, pick};
 use crate::events::Template;
 pub(crate) use crate::expr::expr;
 use crate::expr::{lower, Scope};
@@ -8,7 +9,7 @@ use crate::projection::props;
 use crate::tx_opt::is_unconditional_static_keep as keep_static;
 use crate::{active, census::Census, plan::Plan, projection::Page, routes::plain_link};
 use exact_kernel_style::{NodeType, PropId, StyleId};
-use exact_plan::{ArmsId, BindingKind, Code, NodesId};
+use exact_plan::{ArmsId, BindingKind, Code, NodesId, Value};
 type Checked<T> = Result<T, String>;
 #[path = "range-rows.rs"]
 pub(crate) mod range_rows;
@@ -30,6 +31,53 @@ pub(crate) fn comma(items: impl IntoIterator<Item = impl std::fmt::Display>) -> 
 pub(crate) fn quote(s: &str) -> String {
     crate::sanitize::escape_inline_script(&serde_json::to_string(s).unwrap())
 }
+
+pub(crate) fn js_value(v: &Value) -> Option<String> {
+    script_value::<false>(v).ok()
+}
+
+// Placeholders keep JSON number and string spellings. Folded derives use
+// JavaScript number spelling and preserve negative zero.
+fn script_value<const PLACEHOLDER: bool>(v: &Value) -> Checked<String> {
+    let mut out = String::new();
+    push_js_value::<PLACEHOLDER>(v, &mut out)?;
+    Ok(out)
+}
+
+fn push_js_value<const PLACEHOLDER: bool>(v: &Value, out: &mut String) -> Checked<()> {
+    match v {
+        Value::Unit => out.push_str("undefined"),
+        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Value::Number(n) if !n.is_finite() => {
+            return Err("resource placeholder needs finite numbers".into())
+        }
+        Value::Number(n) if PLACEHOLDER => {
+            out.push_str(&serde_json::to_string(n).map_err(|e| e.to_string())?)
+        }
+        Value::Number(n) if *n == 0.0 && n.is_sign_negative() => out.push_str("-0"),
+        Value::Number(n) => out.push_str(&exact_core_eval::format_number(*n)),
+        exact_plan::str_value!()
+            if PLACEHOLDER || v.text().contains(['<', '>', '\u{2028}', '\u{2029}']) =>
+        {
+            out.push_str(&quote(v.text()));
+        }
+        exact_plan::str_value!() => exact_plan::value::quote_json(v.text(), out),
+        Value::Option(None) => out.push_str("null"),
+        Value::Option(Some(inner)) => return push_js_value::<PLACEHOLDER>(inner, out),
+        Value::List(items) | Value::Record(items) => {
+            out.push('[');
+            for (idx, item) in items.iter().enumerate() {
+                if idx > 0 {
+                    out.push(',');
+                }
+                push_js_value::<PLACEHOLDER>(item, out)?;
+            }
+            out.push(']');
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn link_color(plan: &Plan, b: &exact_plan::BindingsRow, tag: &str) -> bool {
     b.id == exact_kernel_style::StyleId::TextColor as u16
         && tag == "a"
@@ -483,11 +531,11 @@ impl<'a> NodeContext<'a> {
         let mut base = String::new();
         if pressable {
             attrs.push("type:\"button\"".into());
-            let reset = crate::projection::RESET;
+            let reset = props::pressable_reset(plan, id);
             base.push_str(if implied {
                 reset.strip_suffix("color:inherit;").unwrap()
             } else {
-                reset
+                &reset
             });
         }
         if demand.pin {
@@ -816,7 +864,6 @@ impl<'a> NodeContext<'a> {
                 styles,
                 style_prefix_len,
                 live_styles,
-                link_ink.is_some(),
                 &mut attrs,
             );
         }
@@ -947,19 +994,12 @@ impl<'a> NodeContext<'a> {
                     } else {
                         "e.stopPropagation();"
                     };
-                    format!(
-                        "e=>{{{stop}{}{turn}}}",
-                        if control_result
-                            || matches!(
-                                h.event,
-                                EventKind::Reachstart | EventKind::Reachend | EventKind::Hover
-                            )
-                        {
-                            "return "
-                        } else {
-                            ""
-                        }
-                    )
+                    let answers = matches!(
+                        h.event,
+                        EventKind::Reachstart | EventKind::Reachend | EventKind::Hover
+                    );
+                    let result = pick(control_result || answers, "return ");
+                    format!("e=>{{{stop}{result}{turn}}}")
                 }
             };
             if captures_row {
@@ -1136,13 +1176,11 @@ impl<'a> NodeContext<'a> {
             let focus = crate::focus::row(plan, id);
             let media = crate::media::row_field(plan, &node, inner_scope)?;
             let native_view = crate::modules::view_row_field(plan, &node, inner_scope)?;
+            let namespace_field = optional(namespace == crate::projection::nodes::SVG, || {
+                props::artwork::namespace(namespace, &node, census.defer_art)
+            });
             let row = format!(
-                "{{tag:'{tag}'{}{},{fields},{content}{interaction}{event}{inert}{split_row}{scroll_frame}{choice}{pins}{pin}{window}{focus}{media}{native_view}}}",
-                if namespace == crate::projection::nodes::SVG {
-                    props::artwork::namespace(namespace, &node, census.defer_art)
-                } else {
-                    String::new()
-                },
+                "{{tag:'{tag}'{namespace_field}{},{fields},{content}{interaction}{event}{inert}{split_row}{scroll_frame}{choice}{pins}{pin}{window}{focus}{media}{native_view}}}",
                 ["", ",control:1", ",control:2"][control as usize]
             );
             let row = props::artwork::wrap(plan, &node, row);
@@ -1323,11 +1361,9 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
             .map(|a| expr(plan, plan.arg(a).expr))
             .collect::<Checked<Vec<_>>>()?;
         // An absent gate state is unevaluated; false is the engine's sleeping state.
-        let source = if extended || !plan.refusals.is_empty() {
+        let source = optional(extended || !plan.refusals.is_empty(), || {
             format!("source:{},", quote(plan.str(r.source)))
-        } else {
-            String::new()
-        };
+        });
         js.push_str(&format!("{{{source}value:{initial},pending:false,failed:false,failure:null,gate:{},decode:v=>{},{request}}},",crate::mutation::resource_gate(&gate,&initial),decode(plan,r.ty,&sources::selected(plan,fetch.pointer,"v"),extended.then(|| plan.str(r.name)))?));
         let key = format!("resource {id}");
         if !census.drops(&key) {
@@ -1396,11 +1432,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         js.push_str(runtime);
     }
     if page.cold.actions() {
-        js.push_str(if turned {
-            "drain(verdict!=='Accepted');"
-        } else {
-            "drain();"
-        });
+        js.push_str(choose(turned, "drain(verdict!=='Accepted');", "drain();"));
     }
     js.push_str("})();</script>");
     census.handler_count(plan, census.emitted_handlers)?;

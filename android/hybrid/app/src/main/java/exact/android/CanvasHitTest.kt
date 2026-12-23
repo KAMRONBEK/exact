@@ -64,6 +64,13 @@ internal data class CanvasHitResult(
     fun live(scene: SceneState, id: Int) =
         candidates.any { it.id == id && scene.nodes[id]?.generation == it.generation }
 
+    fun canScrollAny(scene: SceneState): Boolean = candidates.any { c ->
+        val n = scene.nodes[c.id]
+        n != null && n.generation == c.generation && n.isScrollable && !n.inert &&
+            ((c.axes and ExactCanvasView.SCROLL_AXIS_X != 0 && n.canScrollX) ||
+                (c.axes and ExactCanvasView.SCROLL_AXIS_Y != 0 && n.canScrollY))
+    }
+
     fun choose(scene: SceneState, dx: Float, dy: Float): ExactCanvasView.ScrollAxisLock {
         val axis = if (dx > dy) ExactCanvasView.SCROLL_AXIS_X else ExactCanvasView.SCROLL_AXIS_Y
         val valid = candidates.filter { c ->

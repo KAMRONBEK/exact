@@ -89,7 +89,7 @@ pub mod terminal_reload;
 pub mod terminal_surface;
 pub mod viewport;
 pub use book::{Book, MutationEffects, ResourceRows};
-pub use exact_core_eval::Demand;
+pub use exact_core_eval::{same, Demand};
 use mutations::MutationChanges;
 pub use mutations::{Due, Send};
 pub use pages::projection;

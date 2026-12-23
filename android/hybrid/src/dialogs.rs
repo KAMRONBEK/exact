@@ -505,75 +505,21 @@ fn push_str(buf: &mut Vec<u8>, s: &str) {
 /// Decode an `EXDG` tail block starting at `slice[0..]` (for hostless tests and wire checks).
 pub fn decode_dialog_tail(slice: &[u8]) -> Option<DialogTail> {
     let (tail, consumed) = decode_dialog_tail_prefix(slice)?;
-    if consumed != slice.len() {
-        return None;
-    }
-    Some(tail)
+    (consumed == slice.len()).then_some(tail)
 }
 
 /// Decode a framed `EXDG` dialog tail from the start of `slice`, returning the parsed tail and
 /// the exact byte count consumed so callers can parse trailing blocks after `EXDG`.
 pub fn decode_dialog_tail_prefix(slice: &[u8]) -> Option<(DialogTail, usize)> {
-    let mut off = 0usize;
-    let take_u8 = |off: &mut usize| -> Option<u8> {
-        let v = *slice.get(*off)?;
-        *off += 1;
-        Some(v)
-    };
-    let take_u32 = |off: &mut usize| -> Option<u32> {
-        let end = off.checked_add(4)?;
-        let v = u32::from_le_bytes(slice.get(*off..end)?.try_into().ok()?);
-        *off = end;
-        Some(v)
-    };
-    let take_str = |off: &mut usize| -> Option<String> {
-        let len = take_u32(off)? as usize;
-        let end = off.checked_add(len)?;
-        let s = std::str::from_utf8(slice.get(*off..end)?).ok()?.to_owned();
-        *off = end;
-        Some(s)
-    };
-    if take_u32(&mut off)? != DIALOG_TAIL_MAGIC {
-        return None;
-    }
-    let count = take_u32(&mut off)? as usize;
-    if count > slice.len().saturating_sub(off) / 13 {
-        return None;
-    }
-    let mut dialogs = Vec::with_capacity(count.min(256));
-    for _ in 0..count {
-        let node = take_u32(&mut off)?;
-        let generation = take_u32(&mut off)?;
-        let kind = take_u8(&mut off)?;
-        let commanded = take_u8(&mut off)? != 0;
-        let closedby = take_u8(&mut off)?;
-        let presentation = take_u8(&mut off).filter(|&value| value <= 2)?;
-        let grabber = take_u8(&mut off).filter(|&value| value <= 2)?;
-        let title = take_str(&mut off)?;
-        let detents = take_str(&mut off)?;
-        let message = take_str(&mut off)?;
-        let act_count = take_u32(&mut off)? as usize;
-        if act_count > slice.len().saturating_sub(off) / 10 {
-            return None;
-        }
-        let mut actions = Vec::with_capacity(act_count.min(64));
-        for _ in 0..act_count {
-            let act_node = take_u32(&mut off)?;
-            let act_gen = take_u32(&mut off)?;
-            let style = take_u8(&mut off)?;
-            let enabled = take_u8(&mut off)? != 0;
-            let act_title = take_str(&mut off)?;
-            let act_test_id = take_str(&mut off)?;
-            actions.push(DialogTailAction {
-                node: act_node,
-                generation: act_gen,
-                style,
-                enabled,
-                title: act_title,
-                test_id: act_test_id,
-            });
-        }
-        dialogs.push(DialogTailRow {
+    let mut reader = crate::wire::tagged(slice, DIALOG_TAIL_MAGIC)?;
+    let dialogs = crate::wire::rows(&mut reader, 29, 256, |row| {
+        let node = row.u32().ok()?;
+        let generation = row.u32().ok()?;
+        let kind = row.u8().ok()?;
+        let commanded = row.u8().ok()? != 0;
+        let closedby = row.u8().ok()?;
+        let presentation = row.u8().ok().filter(|&value| value <= 2)?;
+        Some(DialogTailRow {
             node,
             generation,
             kind,
@@ -582,27 +528,29 @@ pub fn decode_dialog_tail_prefix(slice: &[u8]) -> Option<(DialogTail, usize)> {
             open: presentation != 0,
             #[cfg(any(exact_popovers, not(exact_core_product)))]
             popover: presentation == 2,
-            grabber,
-            title,
-            detents,
-            message,
-            actions,
-        });
-    }
-    let open_count = take_u32(&mut off)? as usize;
-    if open_count > slice.len().saturating_sub(off) / 4 {
-        return None;
-    }
-    let mut open_stack = Vec::with_capacity(open_count.min(64));
-    for _ in 0..open_count {
-        open_stack.push(take_u32(&mut off)?);
-    }
+            grabber: row.u8().ok().filter(|&value| value <= 2)?,
+            title: crate::wire::string(row)?,
+            detents: crate::wire::string(row)?,
+            message: crate::wire::string(row)?,
+            actions: crate::wire::rows(row, 18, 64, |action| {
+                Some(DialogTailAction {
+                    node: action.u32().ok()?,
+                    generation: action.u32().ok()?,
+                    style: action.u8().ok()?,
+                    enabled: action.u8().ok()? != 0,
+                    title: crate::wire::string(action)?,
+                    test_id: crate::wire::string(action)?,
+                })
+            })?,
+        })
+    })?;
+    let open_stack = crate::wire::rows(&mut reader, 4, 64, |row| row.u32().ok())?;
     Some((
         DialogTail {
             dialogs,
             open_stack,
         },
-        off,
+        reader.position(),
     ))
 }
 

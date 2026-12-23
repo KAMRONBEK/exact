@@ -678,7 +678,7 @@ impl WindowState {
         let receipt = receipt.filter(|_| ground.can_present());
         ground.pending.set(receipt);
         self.ground.queue_draw();
-        if frame.activation {
+        if frame.expedite {
             native::draw_input(self.window.upcast_ref());
         }
         Ok(())

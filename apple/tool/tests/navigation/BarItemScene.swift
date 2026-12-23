@@ -780,6 +780,34 @@ struct ChromeBarItemsMain {
     check(
       detailVC.navigationItem.leftBarButtonItems == nil, "hidden bar must clear leftBarButtonItems")
 
+    // A toolbar can be the only bar on a page. A removed item cannot dispatch.
+    snap.kids[20] = [21, 40]
+    snap.kids[40] = [41, 42]
+    snap.covered[40] = ExactSceneCovered(node: 40, whole: 1)
+    snap.chromeItems[41] = ExactSceneChromeItem(
+      node: 41, route: 20, header: 40, ordinal: 0, flags: (1 << 6) | (1 << 7))
+    snap.chromeItems[42] = ExactSceneChromeItem(
+      node: 42, route: 20, header: 40, ordinal: 1, flags: 1 << 6)
+    snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | 42] = "5:Press0:0:"
+    session.applyNavigationChrome(changed: true, coverage: [40])
+    let bottomItems = detailVC.toolbarItems ?? []
+    check(
+      !nav.isToolbarHidden && bottomItems.count == 2 && bottomItems.last?.title == "Press"
+        && detailVC.navigationItem.leftBarButtonItems == nil,
+      "bottom tools must appear once below a page with a hidden title")
+    let presses = session.pressed.count
+    bottomItems.last?.primaryAction?.performWithSender(nil, target: nil)
+    check(session.pressed.last?.0 == 42, "bottom action must keep its authored target")
+    snap.kids[20] = [21]
+    snap.covered[40] = nil
+    snap.chromeItems[41] = nil
+    snap.chromeItems[42] = nil
+    session.applyNavigationChrome(changed: true, coverage: [40])
+    bottomItems.last?.primaryAction?.performWithSender(nil, target: nil)
+    check(
+      nav.isToolbarHidden && detailVC.toolbarItems == nil && session.pressed.count == presses + 1,
+      "removed toolbar must leave no item or action")
+
     // Only the overlay and the outlet share a parent. A scroll view owns
     // the order of its document relative to the native edge and indicators.
     let overlay = UIView()

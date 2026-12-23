@@ -425,7 +425,7 @@ pub(super) fn input_key(
     let files = run("git", &args)?;
     hash_files(&mut hash, workspace, &files, &read)?;
     let env: BTreeMap<std::ffi::OsString, std::ffi::OsString> = std::env::vars_os().collect();
-    let cargo_home = cargo_home(workspace, &env);
+    let cargo_home = catalogue::inputs::cargo_home(workspace, &env);
     hash_build_inputs(&mut hash, workspace, &env, cargo_home.as_deref(), &read)?;
     let sdk = sdk_tool("xcrun", &strings(&["--sdk", sdk_name, "--show-sdk-path"]))?;
     for identity in [
@@ -450,19 +450,6 @@ pub(super) fn input_key(
             .to_string_lossy()
             .into_owned(),
     })
-}
-
-fn cargo_home(
-    workspace: &Path,
-    env: &BTreeMap<std::ffi::OsString, std::ffi::OsString>,
-) -> Option<PathBuf> {
-    env.get(std::ffi::OsStr::new("CARGO_HOME"))
-        .map(PathBuf::from)
-        .or_else(|| {
-            env.get(std::ffi::OsStr::new("HOME"))
-                .map(|path| PathBuf::from(path).join(".cargo"))
-        })
-        .map(|path| workspace.join(path))
 }
 
 fn hash_build_inputs(

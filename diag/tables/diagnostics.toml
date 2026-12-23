@@ -878,7 +878,7 @@ class = "finding"
 severity = "error"
 title = "No package producer is installed"
 rule = """
-A successful plan can have blockers. A build requires the requested platform packager. Run `exact build android --plan` to inspect the prerequisites.
+A successful plan can have blockers. A build requires the requested platform packager. Run `exact build <host> --plan` with the same target and profile to inspect the prerequisites.
 """
 
 [[diagnostic]]

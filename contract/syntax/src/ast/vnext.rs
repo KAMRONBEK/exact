@@ -143,7 +143,7 @@ pub struct VNextSyntax {
     /// Component-local pure `fragment` declarations keyed by `(component, fragment)`.
     pub fragments: BTreeMap<(String, String), FragmentDecl>,
     /// Named `@section` slots declared by custom components.
-    pub named_slots: BTreeMap<String, Vec<String>>,
+    pub named_slots: BTreeMap<String, Vec<NamedSlot>>,
     /// Pure upward `chrome` declarations keyed by component name.
     pub chrome: BTreeMap<String, ChromeDecl>,
     /// Compile-time normalizing assertions (`assert lhs === rhs` / `assert expr`).
@@ -170,6 +170,15 @@ pub struct VNextSyntax {
     pub external_paths: ExternalPaths,
 }
 
+/// A slot a component declares by name (`@footer: view` or `slot footer`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedSlot {
+    /// Its name, without the `@`.
+    pub name: String,
+    /// Whether every use must fill it: declared `@footer: view`, without `?`.
+    pub required: bool,
+}
+
 /// Parts of this origin served by other sites.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ExternalPaths {
@@ -187,6 +196,17 @@ impl ExternalPaths {
 }
 
 impl VNextSyntax {
+    /// A header and a member can name the same slot. An optional declaration
+    /// cannot cancel a required one.
+    pub(crate) fn declare_slot(&mut self, component: &str, name: String, required: bool) {
+        let slots = self.named_slots.entry(component.to_owned()).or_default();
+        if let Some(slot) = slots.iter_mut().find(|s| s.name == name) {
+            slot.required |= required;
+        } else {
+            slots.push(NamedSlot { name, required });
+        }
+    }
+
     /// Merge another file's vNext metadata into this one.
     pub fn extend(&mut self, other: Self) {
         self.element_media |= other.element_media;
@@ -534,6 +554,13 @@ impl crate::File {
     /// Explicit `app Root uses [...]` header, when declared.
     pub fn app_decl(&self) -> Option<&AppDecl> {
         self.vnext().and_then(|v| v.app.as_ref())
+    }
+
+    /// The slots `component` declares by name, in order.
+    pub fn named_slots(&self, component: &str) -> &[NamedSlot] {
+        self.vnext()
+            .and_then(|v| v.named_slots.get(component))
+            .map_or(&[], Vec::as_slice)
     }
 
     /// Spans of dev-only typed holes (`?`) written in this file.

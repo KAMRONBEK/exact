@@ -259,6 +259,10 @@ impl Snapshot {
             let (n, b, at) = (h.revision, h.base, held.revision);
             return Err(format!("revision {n} on base {b} does not follow the held {at}; publish against the last acknowledged"));
         }
+        #[cfg(exact_native)]
+        if !r.positions.is_empty() {
+            return self.apply_positions(r);
+        }
         if whole && !r.removals.is_empty() {
             return Err("a whole snapshot removes nothing; send removals in a change".into());
         }

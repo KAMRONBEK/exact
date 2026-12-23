@@ -71,74 +71,6 @@ final class KeyboardHost: NSObject {
       Self.revealInsertionPoint(input, in: session, keyboardMoved: true)
     }
 
-    // Ignore the text view tracking its own selection tap. Enclosing scrolls still take priority.
-    private static func isScrolling(_ input: UIView) -> Bool {
-      sequence(first: input, next: { $0.superview }).dropFirst().contains { view in
-        guard let scroll = view as? UIScrollView else { return false }
-        return scroll.isTracking || scroll.isDragging || scroll.isDecelerating
-      }
-    }
-
-    fileprivate static func inlineEditor(in owner: SessionView, search: Bool) -> (
-      UIView & UITextInput
-    )? {
-      guard let window = owner.window, window.isKeyWindow, !window.isHidden,
-        let screen = window.rootViewController as? ScreenController,
-        let input = attached(to: screen)?.activeEditor(in: window, search: search)
-          as? (UIView & UITextInput),
-        owns(input, in: owner), !nativeSearchField(input), !isScrolling(input)
-      else { return nil }
-      return input
-    }
-
-    fileprivate enum CaretPosition {
-      case hidden, visible, lowerEdge
-    }
-
-    fileprivate static func caretPosition(
-      _ input: UIView & UITextInput, in scroll: UIScrollView, owner: SessionView,
-      resizing: Bool = false
-    ) -> CaretPosition {
-      let clip = scroll.bounds.inset(by: scroll.adjustedContentInset)
-        .inset(by: credit(scroll, in: owner))
-      let field = input.convert(input.bounds, to: scroll)
-      guard !clip.isEmpty, !field.isEmpty else { return .hidden }
-      if resizing, field.height <= clip.height, field.minX >= clip.minX, field.maxX <= clip.maxX {
-        let tolerance = 0.5 / max(1, scroll.traitCollection.displayScale)
-        if abs(field.maxY - clip.maxY) <= tolerance,
-          let id = UInt32(exactly: scroll.tag), owner.scrollInsets.applied[id]?.keyboard == true
-        {
-          return .lowerEdge
-        }
-        if #available(iOS 17.4, *), field.maxY > clip.maxY,
-          let port = scroll as? ViewportScroll, port.isScrollAnimating, port.animatedReveal == field
-        {
-          return .lowerEdge
-        }
-      }
-      // Only a partially clipped editor needs a text layout query.
-      guard clip.intersects(field) else { return .hidden }
-      if clip.contains(field) { return .visible }
-      guard let end = input.selectedTextRange?.end else { return .hidden }
-      let caret = input.convert(input.caretRect(for: end), to: scroll)
-      return !caret.isEmpty && clip.contains(caret) ? .visible : .hidden
-    }
-
-    static func prepareCaretReveal(
-      in scroll: UIScrollView, owner: SessionView, previous: CGFloat?, clearance: CGFloat
-    ) -> (() -> Void)? {
-      guard previous != clearance, scroll.isScrollEnabled,
-        let input = inlineEditor(in: owner, search: true),
-        input.isDescendant(of: scroll),
-        caretPosition(input, in: scroll, owner: owner) != .hidden
-      else { return nil }
-      return {
-        guard inlineEditor(in: owner, search: false) === input, input.isDescendant(of: scroll)
-        else { return }
-        reveal(input, in: scroll, owner: owner)
-      }
-    }
-
     static func revealInsertionPoint(
       _ input: UIView & UITextInput, in owner: SessionView, keyboardMoved: Bool = false
     ) {
@@ -221,25 +153,6 @@ final class KeyboardHost: NSObject {
     private static func credit(_ view: UIView, in owner: SessionView) -> UIEdgeInsets {
       guard let id = UInt32(exactly: view.tag), owner.views[id] === view else { return .zero }
       return reorderCredit(owner, id)
-    }
-
-    fileprivate static func reveal(
-      _ input: UIView & UITextInput, in scroll: UIScrollView, owner: SessionView
-    ) {
-      guard scroll.isScrollEnabled, let end = input.selectedTextRange?.end else { return }
-      let paid = credit(scroll, in: owner)
-      let visible = scroll.bounds.inset(by: scroll.adjustedContentInset).inset(by: paid)
-      let caret = input.convert(input.caretRect(for: end), to: scroll)
-      guard !visible.isEmpty, !caret.isEmpty, !visible.contains(caret) else { return }
-      // Fit the editor around the caret vertically and reveal only the caret horizontally.
-      let field = input.convert(input.bounds, to: scroll)
-      let height = min(visible.height, field.height)
-      let top = min(max(field.minY, caret.midY - height / 2), field.maxY - height)
-      // Include edges cleared by document padding without extending native scroll travel.
-      let target = CGRect(
-        x: caret.minX - paid.left, y: top - paid.top,
-        width: caret.width + paid.left + paid.right, height: height + paid.top + paid.bottom)
-      scroll.scrollRectToVisible(target, animated: false)
     }
   #endif
 
@@ -553,6 +466,95 @@ final class KeyboardHost: NSObject {
 }
 
 #if FIELD && SCROLL && VIEWPORT
+  extension KeyboardHost {
+    // Ignore the text view tracking its own selection tap. Enclosing scrolls still take priority.
+    private static func isScrolling(_ input: UIView) -> Bool {
+      sequence(first: input, next: { $0.superview }).dropFirst().contains { view in
+        guard let scroll = view as? UIScrollView else { return false }
+        return scroll.isTracking || scroll.isDragging || scroll.isDecelerating
+      }
+    }
+
+    fileprivate static func inlineEditor(in owner: SessionView, search: Bool) -> (
+      UIView & UITextInput
+    )? {
+      guard let window = owner.window, window.isKeyWindow, !window.isHidden,
+        let screen = window.rootViewController as? ScreenController,
+        let input = attached(to: screen)?.activeEditor(in: window, search: search)
+          as? (UIView & UITextInput),
+        owns(input, in: owner), !nativeSearchField(input), !isScrolling(input)
+      else { return nil }
+      return input
+    }
+
+    fileprivate enum CaretPosition {
+      case hidden, visible, lowerEdge
+    }
+
+    fileprivate static func caretPosition(
+      _ input: UIView & UITextInput, in scroll: UIScrollView, owner: SessionView,
+      resizing: Bool = false
+    ) -> CaretPosition {
+      let clip = scroll.bounds.inset(by: scroll.adjustedContentInset)
+        .inset(by: credit(scroll, in: owner))
+      let field = input.convert(input.bounds, to: scroll)
+      guard !clip.isEmpty, !field.isEmpty else { return .hidden }
+      if resizing, field.height <= clip.height, field.minX >= clip.minX, field.maxX <= clip.maxX {
+        let tolerance = 0.5 / max(1, scroll.traitCollection.displayScale)
+        if abs(field.maxY - clip.maxY) <= tolerance,
+          let id = UInt32(exactly: scroll.tag), owner.scrollInsets.applied[id]?.keyboard == true
+        {
+          return .lowerEdge
+        }
+        if #available(iOS 17.4, *), field.maxY > clip.maxY,
+          let port = scroll as? ViewportScroll, port.isScrollAnimating, port.animatedReveal == field
+        {
+          return .lowerEdge
+        }
+      }
+      // Only a partially clipped editor needs a text layout query.
+      guard clip.intersects(field) else { return .hidden }
+      if clip.contains(field) { return .visible }
+      guard let end = input.selectedTextRange?.end else { return .hidden }
+      let caret = input.convert(input.caretRect(for: end), to: scroll)
+      return !caret.isEmpty && clip.contains(caret) ? .visible : .hidden
+    }
+
+    static func prepareCaretReveal(
+      in scroll: UIScrollView, owner: SessionView, previous: CGFloat?, clearance: CGFloat
+    ) -> (() -> Void)? {
+      guard previous != clearance, scroll.isScrollEnabled,
+        let input = inlineEditor(in: owner, search: true),
+        input.isDescendant(of: scroll),
+        caretPosition(input, in: scroll, owner: owner) != .hidden
+      else { return nil }
+      return {
+        guard inlineEditor(in: owner, search: false) === input, input.isDescendant(of: scroll)
+        else { return }
+        reveal(input, in: scroll, owner: owner)
+      }
+    }
+
+    fileprivate static func reveal(
+      _ input: UIView & UITextInput, in scroll: UIScrollView, owner: SessionView
+    ) {
+      guard scroll.isScrollEnabled, let end = input.selectedTextRange?.end else { return }
+      let paid = credit(scroll, in: owner)
+      let visible = scroll.bounds.inset(by: scroll.adjustedContentInset).inset(by: paid)
+      let caret = input.convert(input.caretRect(for: end), to: scroll)
+      guard !visible.isEmpty, !caret.isEmpty, !visible.contains(caret) else { return }
+      // Fit the editor around the caret vertically and reveal only the caret horizontally.
+      let field = input.convert(input.bounds, to: scroll)
+      let height = min(visible.height, field.height)
+      let top = min(max(field.minY, caret.midY - height / 2), field.maxY - height)
+      // Include edges cleared by document padding without extending native scroll travel.
+      let target = CGRect(
+        x: caret.minX - paid.left, y: top - paid.top,
+        width: caret.width + paid.left + paid.right, height: height + paid.top + paid.bottom)
+      scroll.scrollRectToVisible(target, animated: false)
+    }
+  }
+
   // A port that ends at the docked keyboard already paid for it in its frame.
   @MainActor private func endsAtKeyboard(_ scroll: UIScrollView) -> Bool {
     guard let screen = scroll.window?.rootViewController as? ScreenController,
@@ -603,13 +605,13 @@ final class KeyboardHost: NSObject {
     return {
       guard KeyboardHost.inlineEditor(in: owner, search: false) === input else { return }
       for (id, scroll, size, atEdge) in ports {
-        guard owner.views[id] === scroll, input.isDescendant(of: scroll)
+        guard owner.views[id] === scroll, input.isDescendant(of: scroll), scroll.isScrollEnabled
         else { continue }
+        let reflow = size.width != scroll.bounds.width
+        guard reflow || scroll.bounds.height < size.height else { continue }
         // The old animation can still be heading for a row below the
         // new document end. Finish the same reveal at its new position.
-        if atEdge, scroll.isScrollEnabled, size.width != scroll.bounds.width,
-          owner.scrollInsets.applied[id]?.keyboard == true
-        {
+        if atEdge, reflow, owner.scrollInsets.applied[id]?.keyboard == true {
           let inset = scroll.adjustedContentInset
           let opening = scroll.bounds.inset(by: inset).inset(by: reorderCredit(owner, id))
           let field = input.convert(input.bounds, to: scroll)
@@ -621,7 +623,6 @@ final class KeyboardHost: NSObject {
             continue
           }
         }
-        guard scroll.bounds.height < size.height else { continue }
         KeyboardHost.reveal(input, in: scroll, owner: owner)
       }
     }

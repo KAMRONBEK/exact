@@ -727,7 +727,7 @@ fn assert_replay(make: fn() -> Host) {
     let follow = next();
     worker.join().unwrap().unwrap();
     assert!(sent.try_recv().is_err());
-    assert!(changed.activation);
+    assert!(changed.expedite);
     let target = completion.get().copied().flatten().unwrap();
     let retained = changed
         .controls
@@ -735,7 +735,7 @@ fn assert_replay(make: fn() -> Host) {
         .find(|c| c.target == target)
         .unwrap();
     assert_eq!(retained.title, "Book Room 50");
-    assert!(!follow.activation);
+    assert!(!follow.expedite);
     assert_eq!(follow.size.0, 324);
     for frame in [changed, follow] {
         let view = frame.controls[0]

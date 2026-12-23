@@ -1,6 +1,11 @@
 //! Single changes that the bar item walk must detect.
 pub(super) const SEEDS: &[(&str, &str, &str)] = &[
         (
+            "let hidden = page.toolbarItems?.isEmpty != false",
+            "let hidden = true",
+            "bottom tools must appear once below a page with a hidden title",
+        ),
+        (
             "nav.setNavigationBarHidden(hidden, animated: animated)",
             "nav.setNavigationBarHidden(hidden, animated: false)",
             "pop left the Back button over the root",

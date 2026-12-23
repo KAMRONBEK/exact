@@ -59,7 +59,7 @@ pub(super) fn checks() -> String {
       "the new sibling missed the release curve for \(key)")
   }}
   let newShadow = gesture.hostSession.shadow
-  session.pressShadows[btnId] = newShadow
+  session.outerShadows[btnId] = [newShadow]
   session.syncMotionApply([btnId])
   checkRelease(newShadow, "exact.press.transform")
   check(newShadow.animation(forKey: "exact.press.opacity") == nil,
@@ -234,7 +234,7 @@ pub(super) fn checks() -> String {
   checkAngle(30, "authored change")
   snap.gestures.removeValue(forKey: btnId)
   session.gesture = nil
-  session.pressShadows.removeValue(forKey: btnId)
+  session.outerShadows.removeValue(forKey: btnId)
   motion.reduceMotionOverride = nil
   snap.keyframeAnims.removeValue(forKey: btnId)
   snap.keyframeWires.removeValue(forKey: btnId)

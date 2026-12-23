@@ -1081,3 +1081,41 @@ fn an_undimmed_sheet_keeps_only_the_exposed_stack_tops_live() {
     update(6, &[(7, 5, 7, true)], &[3, 4, 6, 7]);
     update(7, &[(5, 3, 5, false), (6, 4, 5, false), (7, 5, 7, true)], &[6, 7]);
 }
+
+#[cfg(exact_native)]
+#[test]
+fn bottom_item_crosses_only_its_own_toolbar_cover() {
+    let route = node_item(1, 1, 0., 0, vec![2]);
+    let tools = node_item(2, 1, 0., 0, vec![3]);
+    let mut action = node_item(3, 1, 0., flag::PRESSABLE, vec![]);
+    action.node.kind = Kind::Button as u32;
+    let tool = 1 << 6;
+    for (role, flags, enabled) in [
+        (Role::Toolbar, tool, true),
+        (Role::Group, tool, false),
+        (Role::Toolbar, 0, false),
+        (Role::Toolbar, tool | 2, false),
+        (Role::Toolbar, tool | (1 << 7), false),
+    ] {
+        let mut sides = Sides::default();
+        sides.chrome.insert(1, (Chrome { node: 1, bar: 2, ..Chrome::default() }, String::new()));
+        sides.roles.insert(
+            2,
+            (Authored { node: 2, role: role as u32, ..Authored::default() }, String::new()),
+        );
+        sides.covered.insert(2, (Covered::new(2, 1), String::new()));
+        sides.chrome_items.insert(3, (ChromeItem::new(3, 1, 2, 0, flags, 0), String::new()));
+        let h = Header {
+            schema: SCHEMA,
+            session: 1,
+            generation: 1,
+            revision: 1,
+            whole: 1,
+            ..Header::default()
+        };
+        let rev = encode(h, &[1], &[&route, &tools, &action], &sides, vec![]).unwrap();
+        let mut snap = Snapshot::default();
+        snap.apply(&rev).unwrap();
+        assert_eq!(snap.accepts_target(&Target { revision: 1, node: 3, generation: 1 }), enabled);
+    }
+}

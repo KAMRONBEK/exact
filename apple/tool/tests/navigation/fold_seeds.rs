@@ -153,7 +153,7 @@ pub fn viewport_seeds(
         ),
         (
             "title_on_resize",
-            "previousTop != newValue.minY",
+            "previous.minY != newValue.minY",
             "true",
             "bottom clearance invalidated the large title",
         ),

@@ -439,7 +439,11 @@ fn exercise_inspector(worker: bool) {
     let source = include_str!("inspector.contract");
     let plain = source
         .lines()
-        .filter(|line| !line.contains("exactNativeChain(") && !line.contains("firstTop(chain)"))
+        .filter(|line| {
+            !line.contains("exactNativeChain(")
+                && !line.contains("exactGeometry(")
+                && !line.contains("firstTop(chain)")
+        })
         .collect::<Vec<_>>()
         .join("\n");
     let padded = source.replace(
@@ -534,7 +538,10 @@ type ScrollReading = { adjustedContentInset: Insets, frameLayoutGuide: Rect, con
 fn describeRect(r: Rect) -> string = `${round(r.x)},${round(r.y)},${round(r.width)},${round(r.height)}`
 type ScrollBox = { scroll: ScrollReading? }
 fn describe(e: Insets) -> string = `${e.top},${e.right},${e.bottom},${e.left}`
-type Box = { available: bool, generation: number, frame: Rect? }
+type Areas = { auxiliaryTopLeftArea: Rect?, auxiliaryTopRightArea: Rect? }
+type Box = { available: bool, generation: number, frame: Rect?, chrome: Areas? }
+fn area(r: Rect?) -> string = match r { case some(f) => describeRect(f), case none => "missing" }
+fn areas(b: Box) -> string = match b.chrome { case some(c) => area(c.auxiliaryTopLeftArea) + "/" + area(c.auxiliaryTopRightArea), case none => "absent" }
 fn heightOf(b: Box) -> number = match b.frame { case some(r) => r.height, case none => -1 }
 component App
   resource port = exactGeometry("measured") as shape ScrollBox
@@ -558,6 +565,7 @@ component App
       column id="sa-mac-screen" height="var(--exact-screen-safe-area-inset-top, 1px)" testId="screen"
       text `${round(heightOf(content))},${round(heightOf(screen))}` testId="readout"
       text `${round(relationTop(chain, "window-content"))},${round(relationTop(chain, "screen"))},${round(firstTop(chain))},${round(relationTop(chain, "root"))}` testId="native"
+      text areas(content) testId="areas"
       column height="env(safe-area-inset-top)" testId="view"
       column width=100 height=80 scale=0.5 translate="10% 25%"
         column id="badge" width=40 height=20 translate="6px 4px" rotate="90deg" testId="badge"

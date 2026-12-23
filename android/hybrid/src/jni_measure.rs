@@ -27,11 +27,7 @@ pub(crate) trait MeasureOps {
 
 #[inline]
 pub(crate) fn fallback_metrics(font_size: f32) -> Metrics {
-    Metrics {
-        width: 0.0,
-        height: font_size * 1.25,
-        baseline: font_size,
-    }
+    Metrics::new(0.0, font_size * 1.25, font_size)
 }
 
 /// Invoke `TextMeasurer.measure` through `ops`, clearing any pending Java exception and
@@ -64,11 +60,7 @@ pub(crate) fn guarded_measure<O: MeasureOps>(
         ops.clear_exception();
         return fallback_metrics(style.font_size);
     }
-    Metrics {
-        width: out[0],
-        height: out[1],
-        baseline: out[2],
-    }
+    Metrics::new(out[0], out[1], out[2])
 }
 
 /// Minimal operations required to invoke `AuthFenceWaker.onAuthFenceWake()` safely across JNI.

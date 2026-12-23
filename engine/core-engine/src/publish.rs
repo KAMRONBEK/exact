@@ -181,6 +181,23 @@ where
         );
         let session = self.session.as_ref().expect("a booted session");
         let core = &session.style_reader();
+        #[cfg(exact_positions)]
+        let allowed = if let Some((base, next)) = core.pending_positions() {
+            let direct =
+                allowed && !self.receiver.needs_text_comparison() && !self.view.status.routed();
+            if let (Some(next), Some(last)) = (next.filter(|_| direct), &mut self.view.last) {
+                let scene = &mut self.view.scene;
+                let first = next.first + 1;
+                if let Some(r) =
+                    scene.publish_positions(&mut last.tables, first, &base.values, &next.values)?
+                {
+                    return self.finish_native_delta(Some(r));
+                }
+            }
+            false
+        } else {
+            allowed
+        };
         let sites = &self.view.sites;
         let entries = &self.view.entries;
         // A snap delta reads each edit, projects it and may check its paint
@@ -191,7 +208,7 @@ where
                 !sites.snap
                     || visits * (core.pending_edit_count() as usize) < last.tables.items.len()
             });
-        let (change, structural, stacking) =
+        let (mut change, structural, stacking) =
             self.view
                 .pending_projection::<EDITS>(core, &self.view.numbers, based);
         let direct = based
@@ -206,12 +223,13 @@ where
         let direct_update =
             direct && !sites.navigation && self.view.last.as_ref().is_some_and(|l| l.nav.is_none());
         if direct_update && !structural {
-            if let (Some(change), Some(last)) = (change.as_ref(), &mut self.view.last) {
+            if let (Some(change), Some(last)) = (change.as_mut(), &mut self.view.last) {
+                let original = change.updated.len();
                 if let Some(mut staged) = sites.update_in_place(
                     core,
                     &self.view.numbers,
                     last,
-                    change.updated.clone(),
+                    &mut change.updated,
                     EDITS,
                     self.view.scene.snapshot(),
                 )? {
@@ -236,6 +254,8 @@ where
                     sites.update_stacking_inputs(last, &[], stacking_updates);
                     return self.finish_native_delta(next);
                 }
+                // The fallback computes its own dependent rows.
+                change.updated.truncate(original);
             }
         }
         // Number a staged copy on fallback walks: a refused publication leaves host numbers intact.
@@ -304,7 +324,7 @@ where
                         let mut numbers = self.view.numbers.clone();
                         let mut next = last.clone();
                         core.table_work()
-                            .count(|c| c.bytes_copied += publication::extent(&last.tables).1);
+                            .count(|c| c.bytes_copied += last.tables.extent().1);
                         built.install(core, &mut numbers, &mut next, pushed, plan)?;
                         let tables = &mut next.tables;
                         let items = Some(tables.items.as_slice());
@@ -388,7 +408,7 @@ where
         {
             let restored = self.view.scene.snapshot().tables();
             core.table_work().count(|c| {
-                let (entries, bytes) = publication::extent(&restored);
+                let (entries, bytes) = restored.extent();
                 self.view.held.0 = entries;
                 c.bytes_copied += bytes;
             });
@@ -402,12 +422,12 @@ where
         let retired = self.receiver.hold_text(&mut tables, &numbers, session);
         let overlay = matches!(tables, alloc::borrow::Cow::Owned(_));
         let base = self.view.last.as_ref().map(|last| &last.tables);
-        let (entries, bytes) = publication::extent(&projection.tables);
+        let (entries, bytes) = projection.tables.extent();
         core.table_work().count(|c| {
             c.bytes_copied += bytes * (1 + u64::from(overlay));
             let held = if self.view.scene.based() && self.view.scene.acknowledged_tables().is_none()
             {
-                base.map_or(0, |tables| publication::extent(tables).0)
+                base.map_or(0, |tables| tables.extent().0)
             } else {
                 self.view.held.0
             };
@@ -418,6 +438,8 @@ where
         let mut next = self.view.scene.walk_projection(base, tables)?;
         if next.is_none() {
             self.view.held.0 = self.view.held.1;
+            #[cfg(exact_positions)]
+            session.settle_positions();
         }
         #[cfg(not(target_os = "android"))]
         self.attach_row_pairs(next.as_mut(), &numbers);
@@ -440,6 +462,10 @@ where
             .map_err(|e| format!("freeze published core epoch: {e:?}"))?;
         if ROUTES || cfg!(exact_native) {
             self.view.covered.forget();
+        }
+        #[cfg(exact_positions)]
+        if next.is_some_and(|r| !r.nodes.is_empty()) {
+            session.mount_positions(self.view.scene.snapshot());
         }
         // Release bulk pending record pools and idle scratch pages while the take still pays for
         // the size of this revision.
@@ -524,13 +550,16 @@ where
             return Ok(next);
         }
         let updates = change.filter(|_| !structural).map(|c| c.updated);
-        if let (Some(updates), Some(last)) = (updates, &self.view.last) {
+        if let (Some(mut updates), Some(last)) = (updates, &self.view.last) {
             #[cfg(test)]
             let before = self.view.numbers.clone();
-            let staged =
-                self.view
-                    .sites
-                    .update_in_place(core, &self.view.numbers, last, updates, EDITS)?;
+            let staged = self.view.sites.update_in_place(
+                core,
+                &self.view.numbers,
+                last,
+                &mut updates,
+                EDITS,
+            )?;
             if let Some(mut staged) = staged {
                 #[cfg(test)]
                 match self.tests.seed {
@@ -566,10 +595,10 @@ where
         }
         // Number a staged copy: a refused publication leaves the host numbers.
         let (projection, numbers) = self.view.project::<EDITS>(core)?;
-        let (entries, _) = publication::extent(&projection.tables);
+        let (entries, _) = projection.tables.extent();
         let held = self.view.last.as_ref().map(|l| &l.tables);
         core.table_work().count(|c| {
-            c.entries_compared += entries + held.map_or(0, |t| publication::extent(t).0);
+            c.entries_compared += entries + held.map_or(0, |t| t.extent().0);
             c.whole_projections += u64::from(self.view.scene.based() && held.is_some());
         });
         #[allow(unused_mut)]
@@ -635,7 +664,8 @@ impl<const SELECT: u32> publication::Sites<SELECT> {
             }
             order.visit(inputs);
         }
-        order.publish(&mut next.tables, core);
+        let compared = order.publish(&mut next.tables);
+        core.table_work().count(|c| c.entries_compared += compared);
         next.stacking_inputs = (!retained.is_empty()).then(|| alloc::rc::Rc::new(retained));
         Ok(())
     }

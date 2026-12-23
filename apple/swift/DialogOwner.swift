@@ -1,10 +1,11 @@
 import UIKit
 
 @MainActor func bindDialogOwner(
-  _ host: SessionView, _ sheet: DialogHost.SheetController, _ id: UInt32, _ generation: UInt32
+  _ host: SessionView, _ panel: DialogHost.ContentController, _ id: UInt32
 ) {
-  watchOwnerEdge(sheet.view) { [weak sheet] in sheet?.scheduleReport() }
-  sheet.report = { [weak host] controller in
+  guard let generation = host.snapshot?.node(id)?.generation else { return }
+  watchOwnerEdge(panel.view) { [weak panel] in panel?.scheduleReport() }
+  panel.report = { [weak host] controller in
     guard let host, let session = host.session, host.dialogues.controllers[id] === controller,
       let node = host.snapshot?.node(id), node.generation == generation,
       let content = controller.viewIfLoaded
@@ -33,12 +34,12 @@ import UIKit
 
 @MainActor func refreshDialogKeyboards(_ host: SessionView) {
   guard usesOwnerKeyboard(host) else { return }
-  for case let sheet as DialogHost.SheetController in host.dialogues.controllers.values
+  for case let sheet as DialogHost.ContentController in host.dialogues.controllers.values
   where sheet.measured {
     sheet.scheduleReport()
   }
 }
 
 @MainActor func refreshPresentedDialog(_ child: UIViewController) {
-  (child as? DialogHost.SheetController)?.scheduleReport()
+  (child as? DialogHost.ContentController)?.scheduleReport()
 }

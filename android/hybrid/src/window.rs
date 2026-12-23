@@ -19,7 +19,7 @@ pub struct AndroidApp {
 
 impl AndroidApp {
     pub fn from_bytes(plan_bytes: &[u8]) -> Result<Self, String> {
-        let plan = exact_plan::Plan::decode(plan_bytes).map_err(|e| e.to_string())?;
+        let plan = crate::core_engine::decode(plan_bytes)?;
         Ok(Self {
             app: exact_core_engine::ExactApp::new(plan),
             #[cfg(any(test, exact_root_settings))]
@@ -60,6 +60,62 @@ pub(crate) fn url_named(url: &str) -> String {
 #[cfg(test)]
 #[path = "window_url_tests.rs"]
 mod url_tests;
+
+#[cfg(all(feature = "tier2-text", exact_tier2_text))]
+fn tier2_hook(
+    app: &AndroidApp,
+    bridge: impl exact_text_android::AndroidShaperBridge + 'static,
+) -> impl FnOnce(&mut crate::core_engine::CoreEngine) -> Result<(), String> {
+    let plan = app.app.plan().clone();
+    move |engine| {
+        crate::tier2_text::install_with_bridge(engine, Some(&plan), bridge);
+        Ok(())
+    }
+}
+
+// All four constructors share the window arguments. Kept answers and
+// bytecode precede the viewport, while the optional text bridge comes last.
+macro_rules! window_constructor {
+    ($(#[$attr:meta])* $name:ident($($input:ident: $ty:ty),*)
+        $(with $bridge:ident: $bound:path)?) => {
+        $(#[$attr])*
+        #[allow(clippy::too_many_arguments)]
+        pub fn $name<M: AndroidMeasure $(, B: $bound + 'static)?>(
+            app: &AndroidApp,
+            session_id: u64,
+            is_primary: bool,
+            rooted: bool,
+            initial_url: &str,
+            saved_nav: Option<&[u8]>,
+            $($input: $ty,)*
+            viewport: Viewport,
+            insets: SafeAreaInsets,
+            measure: M,
+            wake: impl Fn() + Send + Sync + 'static,
+            $($bridge: B,)?
+        ) -> Result<Self, String> {
+            Self::new_in_app_with_hook(
+                app,
+                session_id,
+                is_primary,
+                rooted,
+                initial_url,
+                saved_nav,
+                crate::BootInputs {
+                    $($input,)*
+                    ..Default::default()
+                },
+                viewport,
+                insets,
+                measure,
+                wake,
+                window_constructor!(@hook $(app, $bridge)?),
+            )
+        }
+    };
+    (@hook) => { |_| Ok(()) };
+    (@hook $app:ident, $bridge:ident) => { tier2_hook($app, $bridge) };
+}
 
 impl Session {
     /// Apply one window sample and return the padding used by the native view.
@@ -117,142 +173,27 @@ impl Session {
         Some(bottom)
     }
 
-    /// Boot a multi-window session attached to a shared `AndroidApp` instance (`LLP 1212.003` D3).
-    /// A refusal names which step refused: the plan at boot, or the window opening its URL.
-    #[allow(clippy::too_many_arguments)]
-    pub fn new_in_app<M: AndroidMeasure>(
-        app: &AndroidApp,
-        session_id: u64,
-        is_primary: bool,
-        rooted: bool,
-        initial_url: &str,
-        saved_nav: Option<&[u8]>,
-        viewport: Viewport,
-        insets: SafeAreaInsets,
-        measure: M,
-        wake: impl Fn() + Send + Sync + 'static,
-    ) -> Result<Self, String> {
-        Self::new_in_app_with_kept(
-            app,
-            session_id,
-            is_primary,
-            rooted,
-            initial_url,
-            saved_nav,
-            None,
-            viewport,
-            insets,
-            measure,
-            wake,
-        )
+    window_constructor! {
+        /// Boot a multi-window session attached to a shared `AndroidApp` (LLP 1212.003 D3).
+        /// A refusal names whether the plan or the initial URL failed.
+        new_in_app()
     }
 
-    /// Boot a multi-window session with an optional persisted `EXKP` kept-answers image
-    /// (`LLP 1240.002` D4). Secondary/rooted windows ignore kept images (`P12`).
-    #[allow(clippy::too_many_arguments)]
-    pub fn new_in_app_with_kept<M: AndroidMeasure>(
-        app: &AndroidApp,
-        session_id: u64,
-        is_primary: bool,
-        rooted: bool,
-        initial_url: &str,
-        saved_nav: Option<&[u8]>,
-        kept: Option<&[u8]>,
-        viewport: Viewport,
-        insets: SafeAreaInsets,
-        measure: M,
-        wake: impl Fn() + Send + Sync + 'static,
-    ) -> Result<Self, String> {
-        Self::new_in_app_with_kept_and_ibc(
-            app,
-            session_id,
-            is_primary,
-            rooted,
-            initial_url,
-            saved_nav,
-            kept,
-            None,
-            viewport,
-            insets,
-            measure,
-            wake,
-        )
+    window_constructor! {
+        /// Boot with optional persisted `EXKP` answers (LLP 1240.002 D4).
+        /// Secondary and rooted windows ignore kept answers (P12).
+        new_in_app_with_kept(kept: Option<&[u8]>)
     }
 
-    /// Boot a multi-window session with optional kept-answers and optional precompiled `app.ibc`.
-    #[allow(clippy::too_many_arguments)]
-    pub fn new_in_app_with_kept_and_ibc<M: AndroidMeasure>(
-        app: &AndroidApp,
-        session_id: u64,
-        is_primary: bool,
-        rooted: bool,
-        initial_url: &str,
-        saved_nav: Option<&[u8]>,
-        kept: Option<&[u8]>,
-        ibc: Option<Vec<u8>>,
-        viewport: Viewport,
-        insets: SafeAreaInsets,
-        measure: M,
-        wake: impl Fn() + Send + Sync + 'static,
-    ) -> Result<Self, String> {
-        Self::new_in_app_with_hook(
-            app,
-            session_id,
-            is_primary,
-            rooted,
-            initial_url,
-            saved_nav,
-            crate::BootInputs {
-                kept,
-                ibc,
-                ..Default::default()
-            },
-            viewport,
-            insets,
-            measure,
-            wake,
-            |_| Ok(()),
-        )
+    window_constructor! {
+        /// Boot with optional kept answers and precompiled `app.ibc` bytecode.
+        new_in_app_with_kept_and_ibc(kept: Option<&[u8]>, ibc: Option<Vec<u8>>)
     }
 
-    /// Boot a multi-window Tier-2 session attached to a shared `AndroidApp` with an explicit
-    /// `AndroidShaperBridge`, installing Tier-2 before `engine.open` (`LLP 1236.000` D4).
-    #[cfg(all(feature = "tier2-text", exact_tier2_text))]
-    #[allow(clippy::too_many_arguments)]
-    pub fn new_in_app_tier2_with_bridge<
-        M: AndroidMeasure,
-        B: exact_text_android::AndroidShaperBridge + 'static,
-    >(
-        app: &AndroidApp,
-        session_id: u64,
-        is_primary: bool,
-        rooted: bool,
-        initial_url: &str,
-        saved_nav: Option<&[u8]>,
-        viewport: Viewport,
-        insets: SafeAreaInsets,
-        measure: M,
-        wake: impl Fn() + Send + Sync + 'static,
-        bridge: B,
-    ) -> Result<Self, String> {
-        let app_plan = app.app.plan().clone();
-        Self::new_in_app_with_hook(
-            app,
-            session_id,
-            is_primary,
-            rooted,
-            initial_url,
-            saved_nav,
-            Default::default(),
-            viewport,
-            insets,
-            measure,
-            wake,
-            move |engine| {
-                crate::tier2_text::install_with_bridge(engine, Some(&app_plan), bridge);
-                Ok(())
-            },
-        )
+    window_constructor! {
+        /// Install the Tier-2 text bridge before opening the window (LLP 1236.000 D4).
+        #[cfg(all(feature = "tier2-text", exact_tier2_text))]
+        new_in_app_tier2_with_bridge() with bridge: exact_text_android::AndroidShaperBridge
     }
 
     #[allow(clippy::too_many_arguments)]

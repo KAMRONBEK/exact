@@ -566,8 +566,13 @@ pub(super) fn call(
                 helper.require(plan);
             }
             let option = optional_result(f);
+            let scalar_text = f == Stdlib::ToString && args[0].scalar_text;
+            let bool_text = f == Stdlib::ToString && args[0].bool_val;
             Ok(Entry {
                 option,
+                text_bound: scalar_text.then_some(32),
+                number_text: scalar_text && !bool_text,
+                bool_text,
                 ..entry(print(form, &args), !option && !list)
             })
         }
@@ -576,8 +581,21 @@ pub(super) fn call(
             Ok(entry(print("$selectIds(r,{0})", &args), false))
         }
         Disposition::Elsewhere(_) if plan.router.is_some() && f != Stdlib::PerformanceNow => {
-            let mut args = args.into_iter().map(|a| a.js).collect();
-            Ok(entry(crate::routes::call(plan, f, &mut args)?, false))
+            if f == Stdlib::EncodeRouteSegment && (args[0].number_text || args[0].bool_text) {
+                let mut e = args.into_iter().next().unwrap();
+                if e.number_text {
+                    e.js = format!("{}.replace('+','%2B')", e.js);
+                    // Only `+` in scientific notation (`1e+21`) escapes to `%2B` (+2 bytes).
+                    e.text_bound = e.text_bound.map(|b| b + 2);
+                }
+                e.number_text = false;
+                e.bool_text = false;
+                e.scalar = true;
+                Ok(e)
+            } else {
+                let mut args = args.into_iter().map(|a| a.js).collect();
+                Ok(entry(crate::routes::call(plan, f, &mut args)?, false))
+            }
         }
         _ => Err(format!("resource standard function:{f:?}")),
     }?;
@@ -586,7 +604,12 @@ pub(super) fn call(
     // The escape helper checks expansion before allocating its output on every path.
     if ordered && f == Stdlib::EscapeHtml {
         *traps = true;
-    } else if ordered && super::calls::check(f) == super::calls::CallCheck::StringExtent {
+    } else if ordered
+        && super::calls::check(f) == super::calls::CallCheck::StringExtent
+        && value
+            .text_bound
+            .is_none_or(|b| b > exact_plan::strings::MAX_STRING)
+    {
         Helper::CheckedText.require(plan);
         *traps = true;
         value.js = format!(

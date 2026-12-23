@@ -2,6 +2,7 @@ use crate::selection;
 use crate::{artifact, ledger, root, run, run_swift, sdk_tool, strings, Failure, Result};
 use exact_op::Outcome;
 use exact_plan::EventKind;
+use exact_scene::{EXGL_SWIFT, MOTION_SWIFT, SHADOW_SWIFT};
 use prebuilt::ResidentKind;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -88,7 +89,7 @@ mod world;
 mod world_target;
 pub use canvas::typecheck_caltrain_canvas_inputs;
 pub use world::{check_worlds, link_swift_product, world_surface_selector};
-pub use world_target::{build_target_world_archive, build_target_world_archive_with_options};
+pub use world_target::build_target_world_archive_with_options;
 pub(crate) mod button_metrics;
 mod captured_inputs;
 pub use captured_inputs::{emit_installers, CapturedInputs, LinkSelection};
@@ -111,7 +112,7 @@ pub use origin::{admit_ios_collection, collection_declaration_range, fixed_answe
 mod list_placement;
 mod origin_product;
 pub use origin_product::{
-    build as build_origin_product, build_probe as build_origin_probe, build_target_origin_archive,
+    build as build_origin_product, build_probe as build_origin_probe,
     build_target_origin_archive_with_options, identifiers as origin_identifiers,
     origin_session_links,
 };
@@ -659,7 +660,8 @@ fn build_at(
         }
         let account_images = origin.as_ref().is_some_and(|o| o.account_images);
         let account = origin.as_ref().is_some_and(|o| o.account.is_some());
-        let companion = !canvas && !own.is_core() && !account && (images || vectors);
+        let companion =
+            !canvas && !(own.is_core() || dynamic_core || account) && (images || vectors);
         let dialogs =
             captured_inputs::DialogEntries::for_plan(&plan, canvas, is_resident, companion);
         (flags.dialog_commands, flags.back_guards) =
@@ -749,7 +751,7 @@ fn build_at(
             || exact_core_link::plan_uses_button_face(&plan)
             || hooks.padded_fields
             || hooks.native_views
-            || hooks.hatches
+            || own.config.hatches
             || hooks.material
             || hooks.transform
             || (dedicated && !own.is_core() && buttons);
@@ -795,7 +797,7 @@ fn build_at(
         }
         multiple_scenes = publication::supports_multiple_scenes(&plan);
         let appearance = canvas
-            || hooks.hatches
+            || own.config.hatches
             || dynamic_core
             || hooks.colour_scopes
             || hooks.hover
@@ -847,7 +849,7 @@ fn build_at(
         );
         piece = if companion && !is_resident && reports {
             "image_reports"
-        } else if vectors && clock && !own.is_core() {
+        } else if vectors && clock && companion {
             "vectors"
         } else if companion {
             swift(clock, "images", "images_shown")
@@ -928,21 +930,19 @@ fn build_at(
             && !selection::requires_label_breaks(&plan)
             && dialogs.is_none()
             && selected_inputs.is_some();
-        let dialog_sheet = hooks.alerts
-            && !canvas
-            && origin.is_none()
-            && !worker_engine
-            && enabled(selection::dialog_sheet);
-        sources.swift(dialog_sheet, "swift/DialogOwner");
+        let measure = hooks.alerts && !canvas && origin.is_none() && !worker_engine;
+        let sheet = measure && enabled(selection::dialog_sheet);
+        let dialog_owner = sheet || measure && enabled(exact_apple_stamp::popovers::has_panel);
+        sources.swift(dialog_owner, "swift/DialogOwner");
         own.config.sheet_return =
-            dialog_sheet && enabled(|p| selection::has_node(p, exact_schema::NodeType::List));
+            sheet && enabled(|p| selection::has_node(p, exact_schema::NodeType::List));
         if own.config.sheet_return {
             header += "void *exact_clock_shown_list_anchor(void *, const ExactSceneTarget *);\n\
                        void exact_clock_shown_release_anchor(void *);\n\
                        bool exact_clock_shown_resolve_anchor(void *, const void *, ExactSceneTarget *, double *);\n";
             registry += include_str!("../../swift/SheetReturn.swift");
         }
-        if dialog_sheet || (owner.reports_owners() && navigation) {
+        if dialog_owner || (owner.reports_owners() && navigation) {
             sources.push(root().join("apple/swift/ControllerSample.swift"));
             let opening = enabled(|p| {
                 selection::style_reads(p, |_, _, value| {
@@ -966,13 +966,7 @@ fn build_at(
             );
         }
         own.emit_wall_clock(session_archive, worker_engine, &mut header, &mut registry);
-        own.emit_image_sizes(
-            images,
-            selected_inputs,
-            worker_engine,
-            &mut header,
-            &mut registry,
-        );
+        own.emit_image_sizes(selected_inputs, worker_engine, &mut header, &mut registry);
         let captured_inputs = selected_inputs.filter(|_| origin.is_none());
         let captured = captured_inputs.is_some();
         let placement = list_placement::select(&plan, captured, is_resident, &mut sources)?;
@@ -992,7 +986,7 @@ fn build_at(
                     accessible: hooks.accessibility,
                     navigation,
                     live_routes: hooks.live_routes(),
-                    dialog_sheet,
+                    dialog_owner,
                     core_in_app: navigation && own.is_core(),
                     styled: text_styles,
                     worker: worker_engine,
@@ -1204,7 +1198,7 @@ fn build_at(
             "tool/tests/images/MixedChecks",
         );
         sources.swift(
-            hooks.gestures || hooks.layout_pan.is_some() || flags.back_guards,
+            hooks.gestures || hooks.layout_pan.is_some() || flags.back_guards || hooks.snap,
             "swift/GestureScroll",
         );
         hooks.attach_optional_bridges(
@@ -1372,19 +1366,20 @@ fn build_at(
             images || companion,
         );
         fs::write(out.join("Scene.h"), scene_h).map_err(|e| e.to_string())?;
-        fs::write(out.join("Scene.swift"), scene_swift).map_err(|e| e.to_string())?;
-        motion::emit_wire_sources(
-            &out,
-            own.is_tier2(),
-            hooks.box_shadow,
-            hooks.motion,
-            &mut sources,
-        )?;
-        sources.push(out.join("Scene.swift"));
-        sources.group(
-            "swift",
-            &["Applier", "ApplierTake", "ApplierApply", "Snapshot"],
-        );
+        for (selected, name, text) in [
+            (own.is_tier2(), "ExglWire.swift", EXGL_SWIFT),
+            (hooks.box_shadow, "ShadowWire.swift", SHADOW_SWIFT),
+            (hooks.motion, "MotionWire.swift", MOTION_SWIFT),
+            (true, "Scene.swift", scene_swift),
+        ] {
+            if selected {
+                let file = out.join(name);
+                fs::write(&file, text).map_err(|e| e.to_string())?;
+                sources.push(file);
+            }
+        }
+        let appliers = ["Applier", "ApplierTake", "ApplierApply", "Snapshot"];
+        sources.group("swift", &appliers);
         sources.push(root().join("apple/scene/SceneReads.swift"));
         if simulator_dev && own.packages.selected() && !own.packages.can_reuse_host() && !hooks.sdui
         {

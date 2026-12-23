@@ -918,7 +918,9 @@ pub fn convert_with_overrides(
         if let Some(ref raw) = styles[index].abspos_align_self {
             let align = values::parse_grid_alignment(raw)?;
             style.style.grid_item.align_self = align;
-            if let GridAlignment::Standard(a) | GridAlignment::Safe(a) = align {
+            if let GridAlignment::Standard(a) | GridAlignment::Safe(a) | GridAlignment::Unsafe(a) =
+                align
+            {
                 style.style.align_self = a;
             }
         }

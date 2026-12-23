@@ -47,7 +47,7 @@ fn a_keyword_basis_stretch_size_or_intrinsic_limit_requires_general_sizing() {
         );
         let arena = FragmentArena::default();
         let generation = tree.natural_gen().unwrap();
-        let result = can_simple_flex_subtree(&tree, &arena, root, MAX_INLINE_DEPTH, allowed);
+        let result = can_simple_flex_subtree(&tree, &arena, root, 32, allowed);
         assert_eq!(
             matches!(result, SubtreeCheck::Yes(_)),
             simple,
@@ -66,9 +66,10 @@ fn a_keyword_basis_stretch_size_or_intrinsic_limit_requires_general_sizing() {
                 0,
                 tree.children(node),
                 None,
-                MAX_INLINE_DEPTH,
+                32,
                 allowed,
                 true,
+                false,
             );
             let eligible = if node == root {
                 min == Auto && basis == Auto

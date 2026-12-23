@@ -13,10 +13,9 @@ use crate::tracks::{unit, Breadth, SmallBuf, Track};
 use exact_layout::*;
 use support::{
     accumulate_simple_col, can_reuse_prebuilt, check_auto_min_col, col_span_area_x,
-    init_simple_cols, insert_grid_fragment, insert_or_reuse_childless, is_simple_space,
-    pack_margin, parse_simple_placement, positioned_offset_parts, read_container_frag,
-    record_grid_child_obs, simple_item_geometry, solve_childless_item, step_sparse_place,
-    unpack_margin, ItemNat, PlacedGridItem, PrebuiltGuard,
+    init_simple_cols, insert_or_reuse_childless, is_simple_space, parse_simple_placement,
+    positioned_item_offset, record_grid_child_obs, simple_item_geometry, solve_childless_item,
+    step_sparse_place, ItemNat, PlacedGridItem, PrebuiltGuard,
 };
 
 const MAX_SIMPLE_COLS: usize = 32;
@@ -79,9 +78,21 @@ impl BoxGeometry {
     }
 }
 
+/// Whether an item in flow has none of the features that need the general solver.
+#[inline]
+pub(crate) fn plain_item(info: &NodeInfo<'_>) -> bool {
+    let style = info.style;
+    matches!(style.position, Position::Static | Position::Relative)
+        && style.order == 0
+        && style.writing == Writing::default()
+        && style.block.is_none()
+        && !info.has_text
+        && info.deps.nan_lengths == 0
+}
+
 /// The initial layout and a patch must agree on which items can be
 /// solved without measuring intrinsic keywords or reviewing columns.
-struct ItemSolvers {
+pub(crate) struct ItemSolvers {
     block: bool,
     flex: bool,
     leaf: bool,
@@ -89,13 +100,50 @@ struct ItemSolvers {
 }
 
 impl ItemSolvers {
-    fn new(cold: &mut ColdContext<'_>, parent: &BoxStyle) -> Self {
+    pub(crate) fn new(cold: &mut ColdContext<'_>, parent: &BoxStyle) -> Self {
         Self {
             block: cold.has_builtin(Solver::Block),
             flex: cold.has_builtin(Solver::Flex),
             leaf: cold.has_builtin_leaf(),
             default_align: default_item_alignment(parent),
         }
+    }
+
+    /// Whether the item has a cold solver: `(has_kids, is_leaf)` when it does.
+    #[inline]
+    pub(crate) fn supports(
+        &self,
+        tree: &dyn LayoutTree,
+        node: NodeKey,
+        info: &NodeInfo<'_>,
+    ) -> Option<(bool, bool)> {
+        let style = info.style;
+        let has_kids = !info.children.is_empty();
+        let is_leaf = !has_kids && info.has_leaf;
+        let solver = match style.display {
+            Display::Block => self.block,
+            Display::Flex => self.flex,
+            Display::Grid | Display::GridLanes => true,
+            _ => return None,
+        };
+        let supported = if has_kids {
+            solver && !info.has_leaf
+        } else if is_leaf {
+            self.leaf
+                && style.aspect_ratio.is_none()
+                && !style.leaf_sizing.is_replaced()
+                && !matches!(style.leaf_sizing, LeafSizing::Block { .. })
+                && tree.text_style(node).properties.is_none()
+                && tree
+                    .leaf_source(node)
+                    .flatten()
+                    .is_some_and(|src| src.natural_block_is_final())
+        } else {
+            solver
+                && (style.aspect_ratio.is_none() || style.display == Display::Block)
+                && !childless_needs_tracks(style)
+        };
+        (supported && non_scrolling_overflow(style)).then_some((has_kids, is_leaf))
     }
 
     fn eligible(
@@ -119,54 +167,15 @@ impl ItemSolvers {
         info: &NodeInfo<'_>,
     ) -> Option<(bool, bool, [AlignSelf; 2], [bool; 2])> {
         let style = info.style;
-        if !matches!(style.position, Position::Static | Position::Relative)
-            || style.order != 0
-            || style.writing != Writing::default()
-            || style.block.is_some()
+        if !plain_item(info)
             || style.grid_container.projected_subgrid
             || style.uses_intrinsic_keyword(0)
             || style.has_intrinsic_bounds(1)
-            || info.has_text
-            || info.deps.nan_lengths != 0
             || row_dependent_ratio(style, calc).ok()?.is_some()
         {
             return None;
         }
-        let has_kids = !info.children.is_empty();
-        let is_leaf = !has_kids && info.has_leaf;
-        let supported = match style.display {
-            Display::Block => self.block,
-            Display::Flex => self.flex,
-            Display::Grid | Display::GridLanes => true,
-            _ => return None,
-        };
-        if has_kids {
-            if !supported || info.has_leaf || !non_scrolling_overflow(style) {
-                return None;
-            }
-        } else {
-            if !non_scrolling_overflow(style) {
-                return None;
-            }
-            if is_leaf {
-                if !self.leaf
-                    || style.aspect_ratio.is_some()
-                    || style.leaf_sizing.is_replaced()
-                    || matches!(style.leaf_sizing, LeafSizing::Block { .. })
-                    || tree.text_style(node).properties.is_some()
-                    || !tree
-                        .leaf_source(node)
-                        .flatten()
-                        .is_some_and(|src| src.natural_block_is_final())
-                {
-                    return None;
-                }
-            } else if !supported
-                || (style.aspect_ratio.is_some() && style.display != Display::Block)
-            {
-                return None;
-            }
-        }
+        let (has_kids, is_leaf) = self.supports(tree, node, info)?;
         let auto = GridAlignment::default();
         let alignments = if style.grid_item.justify_self == auto
             && style.grid_item.align_self == auto
@@ -191,77 +200,6 @@ impl ItemSolvers {
             [alignments[0].1, alignments[1].1],
         ))
     }
-}
-
-/// Only a matching slot in the previous grid can skip a new observation.
-/// A patch can also supply a prior child for recursive layout on a cache miss.
-#[inline]
-fn layout_container(
-    ctx: &StepContext<'_>,
-    (node, info): (NodeKey, &NodeInfo<'_>),
-    space: ConstraintSpace,
-    slot: Option<(FragmentId, usize)>,
-    prior: Option<FragmentId>,
-    cold: &mut ColdContext<'_>,
-    budget: &mut Budget,
-) -> Option<(FragmentId, u64, bool)> {
-    let arena = ctx.arena;
-    if let Some((parent, index)) = slot.filter(|_| !cold.has_patched(node)) {
-        if let Some(id) = arena.reuse_child_if_matches(
-            parent, index, node, info.epoch, &space, info.deps, info.hints,
-        ) {
-            return Some((id, 0, true));
-        }
-    }
-    let solver = info.style.display.child_solver();
-    if let Some(id) = cold.lookup_cached(
-        arena, node, solver, &space, info.deps, info.hints, info.epoch,
-    ) {
-        return Some((id, 0, false));
-    }
-    let previous = prior.or_else(|| {
-        let (parent, index) = slot?;
-        arena.prev_child_at(parent, index, node).map(|(id, _)| id)
-    });
-    let child = StepContext {
-        prior: None,
-        tree: ctx.tree,
-        arena,
-        node,
-        key: None,
-        child: None,
-        child_proof: None,
-        provisional: ctx.provisional,
-        shaping: &[],
-        inline_cache: None,
-    };
-    let question = QuestionKind::Layout(space);
-    let Ok(FrameAnswer::Layout(id)) =
-        cold.try_answer(solver, &question, &child, previous, budget)?
-    else {
-        return None;
-    };
-    let serial = if cold.recording_obs() {
-        cold.last_serial()
-    } else {
-        0
-    };
-    Some((id, serial, false))
-}
-
-#[inline(never)]
-pub(crate) fn try_answer_cold_grid(
-    kind: &QuestionKind,
-    ctx: &StepContext<'_>,
-    cold: &mut ColdContext<'_>,
-    budget: &mut Budget,
-) -> Option<Result<FrameAnswer, LayoutRefusal>> {
-    let obs_mark = cold.obs_mark();
-    let res = try_answer_cold_grid_inner(kind, ctx, cold, budget);
-    if !matches!(res, Some(Ok(_))) {
-        cold.truncate_obs(obs_mark);
-    }
-    res
 }
 
 #[inline(never)]
@@ -298,15 +236,10 @@ fn try_answer_cold_grid_intrinsic(
         if cs.display == Display::None {
             continue;
         }
-        if !matches!(cs.position, Position::Static | Position::Relative)
-            || cs.order != 0
-            || cs.writing != Writing::default()
-            || cs.block.is_some()
+        if !plain_item(&cinfo)
             || cs.grid_container.projected_subgrid
             || cs.uses_intrinsic_keyword(0)
             || cs.leaf_sizing.is_replaced()
-            || cinfo.has_text
-            || cinfo.deps.nan_lengths != 0
             || row_dependent_ratio(cs, calc).ok()?.is_some()
             || matches!(
                 item_alignment(s, cs, 0).0,
@@ -354,8 +287,8 @@ fn try_answer_cold_grid_intrinsic(
     Some(Ok(FrameAnswer::Intrinsic(out)))
 }
 
-#[inline(always)]
-fn try_answer_cold_grid_inner(
+#[inline(never)]
+pub(crate) fn try_answer_cold_grid(
     kind: &QuestionKind,
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
@@ -377,8 +310,8 @@ fn try_answer_cold_grid_inner(
     let node = ctx.node;
     let info = tree.node_info(node);
     let s = info.style;
-    if sp.is_some() && s.display.is_grid_lanes() {
-        return crate::lanes::incremental::try_answer_cold_grid_lanes(kind, ctx, cold, budget);
+    if let Some(sp) = sp.filter(|_| s.display.is_grid_lanes()) {
+        return crate::lanes::incremental::try_answer_cold_grid_lanes(kind, sp, ctx, cold, budget);
     }
     if s.display != Display::Grid
         || s.writing != Writing::default()
@@ -404,9 +337,11 @@ fn try_answer_cold_grid_inner(
         return None;
     }
     if sp.is_some() && cold.prev.is_some() && kids.len() >= 4 {
-        if let Some(res) = patch::try_patch_prev_grid(kind, ctx, cold, budget) {
-            return Some(res);
+        let obs_mark = cold.obs_mark();
+        if let Some(id) = patch::try_patch_prev_grid(kind, ctx, cold, budget) {
+            return Some(Ok(FrameAnswer::Layout(id)));
         }
+        cold.truncate_obs(obs_mark);
     }
     if s.grid_container.auto_flow.packing != GridPacking::Sparse {
         return None;
@@ -549,36 +484,35 @@ fn try_answer_cold_grid_inner(
             it.safe,
             [(area_x, col_w), (0, LayoutUnit::ZERO)],
             true,
+            None,
             calc,
         )?;
-        it.margin = pack_margin(mgeo.margin);
-
         if it.has_kids {
             if mgeo.fit_inline {
                 return None;
             }
             let probe_fixed_x = mgeo.space.fixed[0];
-            let (cid, serial, reused) = layout_container(
+            let (cid, serial, reused) = cold.layout_child(
                 ctx,
                 (it.node, &cinfo),
                 mgeo.space,
                 prev.map(|id| (id, idx)),
                 None,
-                cold,
                 budget,
             )?;
             it.obs_serial = serial;
             it.obs_reused_prev = reused;
-            let (sz, ov, bl, pr) = read_container_frag(ctx.arena, cid, cs)?;
+            let child = ctx.arena.read_child(cid, cs)?;
             guard.set(idx, cid);
-            it.nat_size = [sz.width, sz.height];
-            it.nat_proof = pr;
+            it.nat_size = [child.size.width, child.size.height];
+            it.nat_proof = child.proof;
             it.nat = ItemNat::Container {
-                overflow: ov,
-                baselines: bl,
+                overflow: child.overflow,
+                baselines: child.baselines,
                 probe_fixed_x,
             };
         } else {
+            let fitted = mgeo.fit_inline;
             let (w, h, pad, bl, pr) =
                 solve_childless_item(tree, it.node, cs, &mut mgeo, it.is_leaf, cold.leaf_memos)?;
             it.nat_size = [w, h];
@@ -587,6 +521,7 @@ fn try_answer_cold_grid_inner(
                 padding: pad,
                 baseline: bl,
                 fixed_x: mgeo.space.fixed[0],
+                fitted,
             };
         }
         let mb = mgeo.margin[1][0].unwrap_or_default() + mgeo.margin[1][1].unwrap_or_default();
@@ -596,7 +531,7 @@ fn try_answer_cold_grid_inner(
                 contrib_h
             } else {
                 let edges_y = box_edges(cs, Some(col_w), calc).ok()?[1];
-                let min_b = resolve_length(cs.min_size[1], None, calc)
+                let min_b = resolve_minimum(cs.min_size[1], None, calc)
                     .ok()?
                     .map_or(edges_y, |v| cs.specified_border_size(v, 1, edges_y));
                 min_b + mb
@@ -617,26 +552,7 @@ fn try_answer_cold_grid_inner(
 
     // 6. Pass 4: Finalize (re-layout only stretched/dependent containers) and place children.
     let rec_obs = cold.recording_obs();
-    let prev_keep_serial = if rec_obs {
-        prev.and_then(|pf| {
-            let norm = sp.normalize_for(info.deps, info.hints);
-            let ok = ctx.arena.with(pf, |f| {
-                f.node == node
-                    && f.children.len() == items.len()
-                    && f.out_of_flow.is_empty()
-                    && f.provisional == ctx.provisional
-                    && ctx.arena.space(f.key.0) == norm
-            });
-            ok.then(|| cold.prev_serial(node)).flatten()
-        })
-    } else {
-        None
-    };
-    let my_serial = if rec_obs {
-        prev_keep_serial.unwrap_or_else(|| cold.alloc_serial())
-    } else {
-        0
-    };
+    let (my_serial, keeps_run) = cold.start_run(ctx, (node, &info), sp, item_len);
     let mut placed = ChildList::with_hint(items.len());
     let mut overflow = border_box(total_size);
     let mut scroll_content = s.is_scroll_container().then(ScrollContent::default);
@@ -655,223 +571,116 @@ fn try_answer_cold_grid_inner(
         let row_y = rows[row_i].start + i64::from(geom.start[1].raw());
         let row_h = rows[row_i].base;
 
-        let fast_reused = if cs.aspect_ratio.is_none() && row_basis_independent(cinfo.deps) {
-            let margin = unpack_margin(it.margin);
-            let avail = |axis: usize, track: LayoutUnit| {
-                (track - margin[axis][0].unwrap_or_default() - margin[axis][1].unwrap_or_default())
-                    .max(LayoutUnit::ZERO)
-            };
-            let stretch_y = !margin[1].contains(&None)
-                && cs.size[1] == LengthValue::Auto
-                && matches!(it.align[1], AlignSelf::Stretch | AlignSelf::Normal);
+        let area = [(area_x, col_w), (row_y, row_h)];
+        let measured_x = match it.nat {
+            ItemNat::Container { probe_fixed_x, .. } => Some(probe_fixed_x),
+            ItemNat::Childless { fixed_x, .. } => Some(fixed_x),
+            _ => None,
+        };
+        let mut fgeo = simple_item_geometry(
+            (&geom, s),
+            (cs, it.is_leaf),
+            it.align,
+            it.safe,
+            area,
+            false,
+            measured_x,
+            calc,
+        )?;
+        let slot = prev.map(|pf| (pf, idx));
+        // A width the measuring pass fitted is fixed here.
+        let fitted = fgeo.fit_inline || matches!(it.nat, ItemNat::Childless { fitted: true, .. });
+        let (cid, child_run, in_slot, child) = if it.has_kids {
+            if fgeo.fit_inline {
+                return None;
+            }
             match it.nat {
                 ItemNat::Container {
-                    overflow: ov,
-                    baselines: bls,
-                    ..
-                } if it.has_kids
-                    && guard.ids[idx].is_some()
-                    && (!stretch_y
-                        || (avail(1, row_h) == it.nat_size[1]
-                            && natural_grid_item(tree, it.node, cs))) =>
+                    overflow,
+                    baselines,
+                    probe_fixed_x,
+                } if can_reuse_prebuilt(
+                    tree,
+                    it.node,
+                    &cinfo,
+                    probe_fixed_x,
+                    &fgeo.space,
+                    it.nat_size[1],
+                ) =>
                 {
-                    let cid = guard.take(idx).unwrap();
-                    let sz = LayoutSize {
-                        width: it.nat_size[0],
-                        height: it.nat_size[1],
+                    let child = ChildSummary {
+                        size: LayoutSize {
+                            width: it.nat_size[0],
+                            height: it.nat_size[1],
+                        },
+                        overflow,
+                        baselines,
+                        proof: it.nat_proof,
+                        ..Default::default()
                     };
-                    Some((cid, sz, ov, bls, it.nat_proof, margin))
+                    let id = guard.take(idx).unwrap();
+                    (id, it.obs_serial, it.obs_reused_prev, child)
                 }
+                _ => {
+                    let (id, run, in_slot) =
+                        cold.layout_child(ctx, (it.node, &cinfo), fgeo.space, slot, None, budget)?;
+                    (id, run, in_slot, ctx.arena.read_child(id, cs)?)
+                }
+            }
+        } else {
+            let solved = match it.nat {
                 ItemNat::Childless {
                     padding,
                     baseline,
                     fixed_x,
-                } if !it.has_kids
-                    && !stretch_y
+                    ..
+                } if fgeo.space.fixed[1].is_none()
                     && cs.size[1] == LengthValue::Auto
-                    && !cs.leaf_sizing.is_replaced() =>
+                    && cs.aspect_ratio.is_none()
+                    && row_basis_independent(cinfo.deps) =>
                 {
-                    let fspace = ConstraintSpace {
-                        available: [
-                            Available::Definite(avail(0, col_w)),
-                            Available::Definite(avail(1, row_h)),
-                        ],
-                        fixed: [fixed_x, None],
-                        percent_basis: [Some(col_w), Some(row_h)],
-                        new_formatting_context: true,
-                        writing: Writing::default(),
-                        env: geom.env,
-                        ..Default::default()
-                    };
-                    let solved = (
+                    fgeo.space.fixed[0] = fixed_x;
+                    (
                         it.nat_size[0],
                         it.nat_size[1],
                         padding,
                         baseline,
                         it.nat_proof,
-                    );
-                    let (cid, sz, ov, bls, serial, reused_p) = insert_or_reuse_childless(
-                        ctx.arena,
-                        cold,
-                        prev.map(|pf| (pf, idx)),
-                        (it.node, &cinfo, it.is_leaf),
-                        &fspace,
-                        solved,
-                        rec_obs,
-                    );
-                    it.obs_serial = serial;
-                    it.obs_reused_prev = reused_p;
-                    Some((cid, sz, ov, bls, it.nat_proof, margin))
-                }
-                _ => None,
-            }
-        } else {
-            None
-        };
-
-        let (cid, f_size, f_ov, f_bls, f_proof, f_margin) = if let Some(fast) = fast_reused {
-            fast
-        } else {
-            let area = [(area_x, col_w), (row_y, row_h)];
-            let mut fgeo = simple_item_geometry(
-                (&geom, s),
-                (cs, it.is_leaf),
-                it.align,
-                it.safe,
-                area,
-                false,
-                calc,
-            )?;
-
-            let (cid, f_size, f_ov, f_bls, f_proof) = if it.has_kids {
-                if fgeo.fit_inline {
-                    return None;
-                }
-                let reused_prebuilt = match it.nat {
-                    ItemNat::Container {
-                        overflow,
-                        baselines,
-                        probe_fixed_x,
-                    } if guard.ids[idx].is_some() => {
-                        let margin = unpack_margin(it.margin);
-                        let probe_avail_x = Available::Definite(
-                            (col_w
-                                - margin[0][0].unwrap_or_default()
-                                - margin[0][1].unwrap_or_default())
-                            .max(LayoutUnit::ZERO),
-                        );
-                        can_reuse_prebuilt(
-                            tree,
-                            it.node,
-                            &cinfo,
-                            (probe_avail_x, probe_fixed_x, Some(col_w)),
-                            &fgeo.space,
-                            it.nat_size[1],
-                        )
-                        .then(|| (guard.take(idx).unwrap(), overflow, baselines))
-                    }
-                    _ => None,
-                };
-                if let Some((cid, ov, bls)) = reused_prebuilt {
-                    (
-                        cid,
-                        LayoutSize {
-                            width: it.nat_size[0],
-                            height: it.nat_size[1],
-                        },
-                        ov,
-                        bls,
-                        it.nat_proof,
                     )
-                } else {
-                    let (cid, serial, reused) = layout_container(
-                        ctx,
-                        (it.node, &cinfo),
-                        fgeo.space,
-                        prev.map(|id| (id, idx)),
-                        None,
-                        cold,
-                        budget,
-                    )?;
-                    it.obs_serial = serial;
-                    it.obs_reused_prev = reused;
-                    let (sz, ov, bl, pr) = read_container_frag(ctx.arena, cid, cs)?;
-                    (cid, sz, ov, bl, pr)
                 }
-            } else {
-                let solved = match it.nat {
-                    ItemNat::Childless {
-                        padding,
-                        baseline,
-                        fixed_x,
-                    } if fgeo.space.fixed[1].is_none()
-                        && cs.size[1] == LengthValue::Auto
-                        && cs.aspect_ratio.is_none()
-                        && row_basis_independent(cinfo.deps) =>
-                    {
-                        fgeo.space.fixed[0] = fixed_x;
-                        (
-                            it.nat_size[0],
-                            it.nat_size[1],
-                            padding,
-                            baseline,
-                            it.nat_proof,
-                        )
-                    }
-                    _ => solve_childless_item(
-                        tree,
-                        it.node,
-                        cs,
-                        &mut fgeo,
-                        it.is_leaf,
-                        cold.leaf_memos,
-                    )?,
-                };
-                let (cid, sz, ov, bls, serial, reused_p) = insert_or_reuse_childless(
-                    ctx.arena,
-                    cold,
-                    prev.map(|pf| (pf, idx)),
-                    (it.node, &cinfo, it.is_leaf),
-                    &fgeo.space,
-                    solved,
-                    rec_obs,
-                );
-                it.obs_serial = serial;
-                it.obs_reused_prev = reused_p;
-                (cid, sz, ov, bls, solved.4)
+                _ => {
+                    solve_childless_item(tree, it.node, cs, &mut fgeo, it.is_leaf, cold.leaf_memos)?
+                }
             };
-            (cid, f_size, f_ov, f_bls, f_proof, fgeo.margin)
+            let node = (it.node, &cinfo);
+            insert_or_reuse_childless(ctx.arena, cold, slot, node, &fgeo.space, solved)
         };
 
-        let Some((offset, oy)) = positioned_offset_parts(
-            it.align,
-            it.safe,
-            f_margin,
-            [area_x, row_y],
-            [col_w, row_h],
-            cs,
-            f_size,
-            calc,
-        ) else {
+        let Some((offset, flow)) = positioned_item_offset(&fgeo, cs, child.size, calc) else {
             ctx.arena.release(cid);
             return None;
         };
-        record_baselines(&mut baselines, idx, item_len - 1, oy, f_size.height, f_bls);
-        proved &= f_proof != HeightProof::Unproved;
+        record_baselines(
+            &mut baselines,
+            idx,
+            item_len - 1,
+            flow[1],
+            child.size.height,
+            child.baselines,
+        );
+        proved &= child.proof != HeightProof::Unproved;
 
         if let Some(scroll) = &mut scroll_content {
-            let margin = LayoutSides {
-                top: f_margin[1][0].unwrap_or_default(),
-                right: f_margin[0][1].unwrap_or_default(),
-                bottom: f_margin[1][1].unwrap_or_default(),
-                left: f_margin[0][0].unwrap_or_default(),
-            };
-            scroll.include_flow(offset, f_size, margin, geom.padding, [false, false]);
-            scroll.include_in_flow(f_ov, offset, s.scrollport(total_size), [false, false]);
+            scroll.include_reachable(
+                child.overflow,
+                offset,
+                s.scrollport(total_size),
+                [false, false],
+            );
         } else {
-            overflow = union(overflow, f_ov, offset);
+            overflow = union(overflow, child.overflow, offset);
         }
-        if rec_obs && (prev_keep_serial.is_none() || !it.obs_reused_prev) {
+        if rec_obs {
             let row_auto = rows[row_i].min == Breadth::Auto || rows[row_i].max == Breadth::Auto;
             record_grid_child_obs(
                 ctx.arena,
@@ -880,7 +689,8 @@ fn try_answer_cold_grid_inner(
                 (it.node, cs.display),
                 cols,
                 (c0, c1, row_auto),
-                (cid, it.obs_serial),
+                (cid, child_run),
+                (fitted, keeps_run && in_slot),
             );
         }
         placed.push_retained(
@@ -927,14 +737,14 @@ fn try_answer_cold_grid_inner(
         .map_or(overflow, |sc| sc.border_overflow(total_size));
     let proof = if geom.definite_block && geom.basis[1] == Some(inner_y) {
         HeightProof::Definite
-    } else if proved {
+    } else if proved && inner_y < geom.limits[1][1] {
+        // At its maximum height the rows would share that height once it is given.
         HeightProof::Measured
     } else {
         HeightProof::Unproved
     };
     let frag = Fragment {
         node,
-        key: ctx.key.unwrap_or_default(),
         size: total_size,
         children: placed,
         baselines,
@@ -946,7 +756,7 @@ fn try_answer_cold_grid_inner(
         provisional: ctx.provisional,
         ..Default::default()
     };
-    let id = insert_grid_fragment(ctx, sp, &info, frag);
+    let id = ctx.arena.insert_box(ctx.key, sp, &info, frag);
     if rec_obs {
         cold.set_last_serial(my_serial);
     }

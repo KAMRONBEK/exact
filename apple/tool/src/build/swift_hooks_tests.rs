@@ -1459,36 +1459,41 @@ fn the_launch_hooks_open_a_session_only_through_the_part_the_reference_app_omits
 }
 
 #[test]
-fn viewport_scroll_keeps_the_selected_gesture_base() {
+fn viewport_scroll_selects_the_gesture_base_and_editor_reveal() {
     for (scroll, viewport, touch) in [
         (false, true, false),
         (true, false, true),
         (true, true, true),
         (true, true, false),
     ] {
-        let mut links = String::new();
-        SwiftHooks {
-            scroll,
-            viewport,
-            button: true,
-            scroll_touch: touch,
-            ..Default::default()
+        for field in [false, true] {
+            let mut links = String::new();
+            SwiftHooks {
+                scroll,
+                viewport,
+                field,
+                button: true,
+                scroll_touch: touch,
+                ..Default::default()
+            }
+            .emit(&mut links);
+            for alias in ["SceneControlBase = UIControl", "SceneButtonBase = UIButton"] {
+                assert_eq!(links.contains(alias), !touch, "{alias}");
+            }
+            let base = if touch {
+                "SceneTapScroll"
+            } else {
+                "UIScrollView"
+            };
+            let active = scroll && viewport;
+            assert_eq!(links.contains("typealias ViewportScrollBase"), active);
+            let reveal = links.contains("KeyboardHost.prepareCaretReveal");
+            assert_eq!(reveal, active && field);
+            if active {
+                assert!(links.contains(&format!("typealias ViewportScrollBase = {base}")));
+            }
+            let expected = if active { "ViewportScroll" } else { base };
+            assert!(links.contains(&format!("typealias PlatformScroll = {expected}")));
         }
-        .emit(&mut links);
-        for alias in ["SceneControlBase = UIControl", "SceneButtonBase = UIButton"] {
-            assert_eq!(links.contains(alias), !touch, "{alias}");
-        }
-        let base = if touch {
-            "SceneTapScroll"
-        } else {
-            "UIScrollView"
-        };
-        let active = scroll && viewport;
-        assert_eq!(links.contains("typealias ViewportScrollBase"), active);
-        if active {
-            assert!(links.contains(&format!("typealias ViewportScrollBase = {base}")));
-        }
-        let expected = if active { "ViewportScroll" } else { base };
-        assert!(links.contains(&format!("typealias PlatformScroll = {expected}")));
     }
 }

@@ -1,4 +1,4 @@
-use super::{Libraries, Pin};
+use super::{manifest, Libraries, Pin, Requests};
 use crate::native_views::{
     sdk_tests::{resource_app, run},
     stage_android_native_views,
@@ -22,6 +22,36 @@ fn seeded_shared_maven_pins_name_both_import_chains_on_conflict() {
             err.contains("local/one -> example:Scan:1 -> example:Leaf:1")
                 && err.contains("local/two -> example:Scan:1 -> example:Leaf:"),
             "{err}"
+        );
+    }
+}
+
+/// Read the rule itself. Staging an app for each spelling costs a unit's whole processor bound.
+#[test]
+fn seeded_aar_minimum_preserves_decimal_spellings() {
+    for (value, want) in [
+        (" 29 ", None),
+        ("00000000029", None),
+        ("+29", None),
+        ("2_9", None),
+        (" 030 ", Some("requires API 30")),
+        ("invalid", Some("literal API level")),
+        ("_29", Some("literal API level")),
+    ] {
+        let xml = format!(
+            r#"<manifest package="example.widgets"><uses-sdk xmlns:android="http://schemas.android.com/apk/res/android" android:minSdkVersion="{value}"/></manifest>"#
+        );
+        let mut errors = Vec::new();
+        let source = "widgets.aar!/AndroidManifest.xml".to_owned();
+        manifest((source, xml.into()), 29, &mut Requests::new(), &mut errors);
+        assert_eq!(
+            errors.len(),
+            usize::from(want.is_some()),
+            "{value:?}: {errors:?}"
+        );
+        assert!(
+            want.is_none_or(|text| errors[0].contains(text)),
+            "{value:?}: {errors:?}"
         );
     }
 }

@@ -12,7 +12,7 @@ final class SceneImageView: UIImageView {
       return super.point(inside: point, with: event)
     }
   #endif
-  weak var edgeBinding: NSLayoutConstraint?
+  var edgeBindings: [NSLayoutConstraint] = []
   private var backdrop: (UIView, UIImageView)?
   var imageEdges: UInt32 = 0 {
     didSet { if imageEdges != oldValue { remountEdges() } }
@@ -46,6 +46,9 @@ final class SceneImageView: UIImageView {
     if imageEdges != 0 { remountEdges() }
   }
   private func remountEdges() {
+    // Offset anchors can outlive the old backdrop during a navigation transition.
+    NSLayoutConstraint.deactivate(edgeBindings)
+    edgeBindings = []
     backdrop?.0.removeFromSuperview()
     backdrop = mountImageEdges(self, imageEdges)
     backdrop?.1.preferredSymbolConfiguration = preferredSymbolConfiguration
@@ -259,7 +262,7 @@ final class SceneImageView: UIImageView {
     }
   }
   override func layoutSubviews() {
-    if backdrop != nil && edgeBinding?.isActive != true { remountEdges() }
+    if edgeBindings.contains(where: { !$0.isActive }) { remountEdges() }
     super.layoutSubviews()
     #if VECTORS
       if kind == 2, !source.isEmpty, let icon = template(bounds.size), displayedImage !== icon {

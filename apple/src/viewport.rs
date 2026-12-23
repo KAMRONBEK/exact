@@ -339,11 +339,11 @@ pub unsafe fn native_report<'a>(
         }
     }
     Some(exact_core_plan::NativeReport {
-        bands: rows(chain, count)?,
         reserved: match regions.as_ref() {
             Some(list) => Some(rows(list.rows, list.count)?),
             None => None,
         },
+        ..exact_core_plan::NativeReport::chain(rows(chain, count)?)
     })
 }
 

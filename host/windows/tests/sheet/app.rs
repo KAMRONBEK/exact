@@ -527,14 +527,16 @@ fn seeded_running_totals_still_bound_unshared_reads_and_deep_references() {
         .unwrap();
     assert_eq!(app.host.text("value-B512").as_deref(), Some("#LIMIT!"));
 
-    let mut chain = String::from("1\t=SUM(A1:A1)\t=C2\n");
-    for row in 3..=33 {
-        chain.push_str(&format!("\t\t=C{row}\n"));
+    for aggregate in ["SUM(A1:A1)", "COUNTIF(A1:A1,1)"] {
+        let mut chain = format!("1\t={aggregate}\t=C2\n");
+        for row in 3..=33 {
+            chain.push_str(&format!("\t\t=C{row}\n"));
+        }
+        chain.push_str(&format!("\t\t={aggregate}"));
+        let app = open(&chain);
+        assert_eq!(app.host.text("value-C1").as_deref(), Some("#LIMIT!"));
+        assert_eq!(app.host.text("value-C2").as_deref(), Some("1"));
     }
-    chain.push_str("\t\t=SUM(A1:A1)");
-    let app = open(&chain);
-    assert_eq!(app.host.text("value-C1").as_deref(), Some("#LIMIT!"));
-    assert_eq!(app.host.text("value-C2").as_deref(), Some("1"));
 }
 
 #[test]

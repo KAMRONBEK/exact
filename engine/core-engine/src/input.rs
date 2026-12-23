@@ -1,7 +1,5 @@
 use super::*;
-use exact_core::{scene_delta::StringProperty, SlotId};
 use exact_core_plan::WINDOWS;
-use exact_plan::{EventKind, SlotsId, Value};
 use exact_scene::Snapshot;
 #[cfg(exact_native)]
 use exact_scene::{NativeDecision, Observed};
@@ -743,7 +741,6 @@ where
                 };
                 // Field Return goes through submit_field. A native view
                 // supplies its own Submit. Only images can signal an image error.
-                use exact_core_plan::vocab::NodeType;
                 let (node, image) = match self.view.sites.site(session.core(), id) {
                     Some((k, n)) => (Some(k), n.node_type == NodeType::Image as u8),
                     None => (None, false),
@@ -1054,10 +1051,7 @@ where
             && exact_core_plan::native_tables::appkit_window_name(link_target)
             && url.starts_with('/')
             && !url.starts_with("//");
-        if !named
-            && !link_target.eq_ignore_ascii_case("_blank")
-            && !link_target.starts_with("_exact_")
-        {
+        if !named && !exact_core_plan::native_tables::new_window_target(link_target) {
             return None;
         }
         let session = self.session.as_ref()?;
@@ -1299,21 +1293,36 @@ where
         Some(ScrollPosition { offset, maximum })
     }
 
+    /// A desktop host with no pending input can move a buffered list in place.
+    #[cfg(not(exact_core_no_std))]
+    pub fn move_quiet_window(&mut self, node: u32, offset: f64) -> bool {
+        if const { SELECT & WINDOWS == 0 } {
+            return false;
+        }
+        let Some((session, id)) = self.mounted_node(node) else {
+            return false;
+        };
+        let within = |(_, max)| (0.0..=max).contains(&offset);
+        if self.covers(id, node) || !session.window_position(id).is_some_and(within) {
+            return false;
+        }
+        let moved = self.session.as_mut().unwrap().move_quiet_window(id, offset);
+        if moved {
+            self.view.forget_frames();
+        }
+        moved
+    }
+
     /// Safe scroll-offset interval over which active drag/deceleration frames
     /// need not wake the engine.
     pub fn scroll_quiet_interval(&self, node: u32) -> Option<(f64, f64)> {
         let (session, id) = self.mounted_node(node)?;
-        if !matches!(
-            self.view.sites.site(session.core(), id),
-            Some((Kind::Scroll, _))
-        ) || session.handler(id, EventKind::Scroll).is_some()
-        {
+        let (kind, _) = self.view.sites.site(session.core(), id)?;
+        if kind != Kind::Scroll || session.handler(id, EventKind::Scroll).is_some() {
             return None;
         }
-        if const { SELECT & WINDOWS != 0 } {
-            if session.window_position(id).is_some() {
-                return session.window_quiet_interval(id);
-            }
+        if const { SELECT & WINDOWS != 0 } && session.window_position(id).is_some() {
+            return session.window_quiet_interval(id);
         }
         Some((f64::NEG_INFINITY, f64::INFINITY))
     }

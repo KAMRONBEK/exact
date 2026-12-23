@@ -280,6 +280,20 @@ struct NativeRootScrollProbeMain {
     check(
       explicit.contentOffset == CGPoint(x: 24, y: -150),
       "nomination pinned a previously fitting document to its end")
+    for shift in [CGFloat(37), 35] {
+      explicit.band = 42
+      explicit.contentOffset.y = -42
+      nav.navigationBar.bounds.size.height = 91
+      routeVC.onSelection = {
+        $0.band = 150
+        nav.navigationBar.bounds.size.height = 54
+        $0.contentOffset.y = -98 + shift
+      }
+      host.applyNavigationChrome(changed: true, coverage: [])
+      check(
+        explicit.contentOffset == CGPoint(x: 24, y: shift == 37 ? -150 : -98 + shift),
+        "nomination lost the top or overwrote a distinct offset during title collapse")
+    }
     routeVC.onSelection = nil
 
     // 4. Two native scroll containers -> ambiguous, returns nil.

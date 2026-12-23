@@ -1,7 +1,7 @@
 //! Windows presentation trial (LLP 1197 D1 and D4). One engine per window.
 use display::host::ExactApp;
 pub use display::paint::{Effect, Quad};
-pub use display::{Answer, Calls, Frame, Held, Host};
+pub use display::{Answer, Calls, Frame, Held};
 #[cfg(feature = "player")]
 pub use display::{AudioEvent, AudioTrack};
 /// An off-thread interpreter for packaged TypeScript functions.
@@ -61,7 +61,7 @@ pub use win32::run_desktop;
 #[cfg(all(windows, feature = "picker-result"))]
 pub use win32::run_picker;
 #[cfg(windows)]
-pub use win32::{run, run_program, run_with_calls, with_window};
+pub use win32::{run, run_preview, run_program, run_with_calls, with_window};
 
 #[cfg(all(windows, feature = "directwrite"))]
 mod labels;
@@ -71,7 +71,14 @@ pub use labels::hardware::DeviceText;
 pub use labels::{Labels, Measurer as LabelMeasurer, Style as LabelStyle};
 #[cfg(feature = "button-access")]
 pub mod buttons;
+mod preview;
+#[cfg(feature = "fields")]
+pub use preview::Preview;
+mod reads;
+pub use reads::Host;
 mod viewport;
+#[cfg(feature = "web-pictures")]
+mod web_pictures;
 #[path = "win32/wheel.rs"]
 mod wheel;
 use display::paint::Effects;
@@ -248,6 +255,9 @@ pub enum MediaFiles {
 
 /// The packaged application supplies both the provider and its allowed sources.
 pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
+    /// Let F11 toggle the window frame and Escape restore it.
+    #[cfg(feature = "full-screen")]
+    const FULL_SCREEN: bool = false;
     /// Expose visible command buttons outside scrolling content.
     #[cfg(feature = "button-access")]
     const COMMAND_BUTTONS: bool = false;
@@ -261,7 +271,7 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     /// through the same data. No step may replace the navigation scope.
     #[cfg(feature = "paired-arrows")]
     const ROOT_ARROWS: bool = false;
-    /// With ROOT_ARROWS, let focused buttons bind the root key action for individual dispatch.
+    /// Let buttons bind the ROOT_ARROWS or ROOT_HORIZONTAL action for individual dispatch.
     #[cfg(feature = "paired-arrows")]
     const BUTTON_KEYS: bool = false;
     /// A permanent root handles plain Left and Right synchronously.
@@ -494,9 +504,7 @@ pub struct Program {
 
 impl Program {
     pub fn decode(bytes: &[u8], url: &str) -> Result<Self, String> {
-        let plan = Plan::decode_admitted::<{ LINKS.admitted_tables_mask() }>(bytes)
-            .map_err(|e| format!("rebuild with contract build --target windows: {e:?}"))?;
-        Self::admit(plan, url)
+        Self::admit(preview::decode(bytes)?, url)
     }
 
     /// Compare native paragraph layout with the default bitmap preview.
@@ -517,23 +525,18 @@ impl Program {
     fn checked<C: Sources>(plan: Plan, url: &str, _calls: &C) -> Result<Self, String> {
         #[cfg(feature = "paired-arrows")]
         wheel::check_arrows::<C>(&plan)?;
-        #[cfg(feature = "picture-preview")]
-        let pictures = !C::NAMES.is_empty() && _calls.preview().is_some();
-        #[cfg(not(feature = "picture-preview"))]
-        let pictures = false;
-        let offline = plan.fetches.is_empty();
+        let pictures = reads::pictures(&plan, _calls);
+        let offline = reads::offline(&plan, _calls);
         #[cfg(feature = "post-attention")]
         if C::POST_ATTENTION.is_some() && (offline || _calls.local_post().is_none()) {
             return Err("post attention requires a packaged POST".into());
         }
         if !offline {
-            #[cfg(not(feature = "loopback"))]
-            return Err("Windows preview has no HTTP carrier".into());
-            #[cfg(feature = "loopback")]
-            _calls
-                .local_get()
-                .ok_or("Windows preview has no HTTP carrier")?
-                .admit(&plan, _calls.local_post())?;
+            match reads::local(_calls) {
+                #[cfg(feature = "loopback")]
+                Some(local) => local.admit(&plan, _calls.local_post())?,
+                _ => reads::admit(&plan)?,
+            }
         }
         let links = if C::NAMES.is_empty() && offline {
             LINKS
@@ -636,7 +639,7 @@ impl Program {
         };
         #[cfg(feature = "fields")]
         if C::INPUTS != 0 {
-            field::admit::permanent(&plan, C::INPUTS)?;
+            field::admit::inputs(&plan, C::INPUTS, C::FIND_KEYS)?;
         }
         let mut caption = false;
         for node in plan.nodes.iter() {
@@ -654,6 +657,7 @@ impl Program {
                 }
                 Some(View | Text | List | Pressable | Control) => (),
                 Some(Image) if pictures => (),
+                Some(Image) => return Err(reads::no_pictures(&plan)),
                 Some(Head) => {
                     if caption
                         || node.arm.is_some()
@@ -686,7 +690,10 @@ impl Program {
                 }
                 #[cfg(feature = "fields")]
                 Some(TextInput) if C::INPUTS != 0 => (),
-                Some(TextInput) => return Err("Windows text services are unavailable".into()),
+                Some(TextInput) => return Err(
+                    "This display has no text field. Build exact-windows with --features fields."
+                        .into(),
+                ),
                 Some(kind) => return Err(format!("Windows preview cannot display {kind:?}")),
                 None => return Err("unknown node type".into()),
             }
@@ -938,11 +945,11 @@ impl<C: Sources> Display<C> {
             .unwrap_or_else(|| Box::new(display::font::Measurer));
         #[cfg(not(all(windows, feature = "directwrite")))]
         let platform = Box::new(display::font::Measurer);
-        let host = if C::NAMES.is_empty() && program.app.plan().fetches.is_empty() {
+        let host = if C::NAMES.is_empty() && reads::offline(program.app.plan(), &calls) {
             Host::boot_window_measured(
                 &program.app,
                 (id, &program.url),
-                (calls, ()),
+                (calls, Default::default()),
                 size,
                 program.links,
                 wake,
@@ -952,22 +959,25 @@ impl<C: Sources> Display<C> {
             let wake = Arc::new(wake);
             let notify = Arc::downgrade(&wake);
             #[cfg(feature = "picture-preview")]
-            let pictures = calls.preview().cloned();
+            let pictures = reads::provider(program.app.plan(), &calls, notify.clone())?;
+            #[cfg(feature = "loopback")]
+            let local = calls.local_get().is_some();
+            let http = reads::open(program.app.plan(), &calls)?;
             let mut host = Host::boot_window_measured(
                 &program.app,
                 (id, &program.url),
-                (calls, ()),
+                (calls, http),
                 size,
                 program.links,
                 move || wake(),
                 platform,
             )?;
             #[cfg(feature = "picture-preview")]
-            if let Some(preview) = pictures {
-                host.smooth_pictures_with(Box::new(move |key| preview.take(key)));
+            if let Some(install) = pictures {
+                install(&mut host);
             }
             #[cfg(feature = "loopback")]
-            if !program.app.plan().fetches.is_empty() {
+            if local {
                 host.loopback_with(program.app.plan())?;
                 #[cfg(feature = "post-attention")]
                 if let Some((gate, success)) = C::POST_ATTENTION {
@@ -1192,7 +1202,9 @@ fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
     mut view: Option<&mut Viewport>,
     mut show: impl FnMut(Frame, Vec<Quad>, (u32, u32), TextLayer) -> Result<(Frame, Vec<Quad>), String>,
 ) -> Result<bool, String> {
-    if (!C::NAMES.is_empty() || cfg!(feature = "loopback")) && !matches!(input, Input::Close) {
+    if (!C::NAMES.is_empty() || cfg!(any(feature = "loopback", feature = "reads")))
+        && !matches!(input, Input::Close)
+    {
         host.settle()?;
     }
     let revision = animation
@@ -1344,10 +1356,7 @@ fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
                 }
                 Effects::Indexed(&a.effects)
             } else {
-                let rows = host
-                    .presentation_offsets()
-                    .map(|(_, rows)| rows)
-                    .unwrap_or_default();
+                let (_, rows) = host.presentation_offsets().unwrap_or_default();
                 Effects::rows(rows, &mut a.effects)
             };
             Some(effects)
@@ -1384,12 +1393,18 @@ fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
                 host.stage_layers::<HARDWARE>(pixels, &mut commands, |id| effects.get(id)),
                 TextLayer::default(),
             ),
-            (None, _) if batch.is_some() => (
-                host.stage_static_layers::<HARDWARE>(pixels, &mut commands),
+            (None, _) => (
+                host.stage_static_layers::<HARDWARE>(
+                    pixels,
+                    batch.is_some().then_some(&mut commands),
+                ),
                 TextLayer::default(),
             ),
-            (None, _) => (host.stage_in(pixels, |_, _, _| false), TextLayer::default()),
         };
+        #[cfg(feature = "fields")]
+        if let Some(v) = view.as_deref_mut() {
+            field::follow(v, host, &painted.controls)?;
+        }
         #[cfg(feature = "fields")]
         let mounted = |node| {
             view.as_ref().is_some_and(|v| {
@@ -1415,7 +1430,7 @@ fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
         if !painted.has_only_readonly_rows()
             && painted.controls.iter().any(|control| {
                 #[cfg(feature = "fields")]
-                if mounted(control.node) {
+                if mounted(control.node) || field::hidden(host.snapshot(), control.node) {
                     return false;
                 }
                 host.snapshot()

@@ -2,7 +2,21 @@
 //! Trees the cold fast path solves inside the root's frame lay out as the general path
 //! lays them out, scroll geometry included (LLP 1186, "Cold layout").
 
+#[path = "cold_coverage/browser.rs"]
+mod browser;
+#[path = "cold_coverage/declined.rs"]
+mod declined;
+#[path = "cold_coverage/edits.rs"]
+mod edits;
+#[path = "cold_coverage/heights.rs"]
+mod heights;
+#[path = "cold_coverage/placement.rs"]
+mod placement;
 mod support;
+#[path = "cold_coverage/widths.rs"]
+mod widths;
+#[path = "cold_coverage/wrapping.rs"]
+mod wrapping;
 use exact_layout::*;
 use exact_layout_flex::{flex_factory, general_flex_factory};
 use support::{container, flat, item, px};
@@ -50,14 +64,9 @@ fn counted(node: NodeKey, q: &QuestionKind) -> Result<Box<dyn SolverFrame>, Layo
     Ok(Box::new(Counted(flex_factory(node, q)?)))
 }
 
-/// Lays out `tree` from `root` in a transaction, either all at once, as a product's
-/// synchronous turn does, or one charge at a time.
-fn turn(tree: SimpleTree, root: NodeKey, flex: SolverFactory, whole: bool) -> CanonicalTree {
-    let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
-    registry.flex = flex;
-    registry.register_measured_leaves();
-    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
-    job.begin_txn();
+/// Finishes the turn `job` has begun, either all at once, as a product's synchronous turn
+/// does, or one charge at a time.
+fn flush(job: &mut LayoutSession, root: NodeKey, whole: bool) {
     let slices = LayoutCheckpoints::default();
     let roots = [(root, ConstraintSpace::default(), Solver::Flex)];
     let mut task = job.txn_revalidate_roots(&roots, &slices);
@@ -73,41 +82,29 @@ fn turn(tree: SimpleTree, root: NodeKey, flex: SolverFactory, whole: bool) -> Ca
     .unwrap();
     drop(task);
     while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
-    canonicalize_fragment_tree(job.arena(), job.accepted_fragment(root).unwrap())
 }
 
-/// Lays out `tree` from `root` in a synchronous turn, sets `node`'s style, and returns
-/// the layout of the turn that revalidates it.
-fn relaid(tree: SimpleTree, root: NodeKey, node: NodeKey, style: BoxStyle) -> CanonicalTree {
-    let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
-    registry.flex = flex_factory;
+/// Lays out `tree` from `root` in a transaction, as [`flush`] does.
+fn turn(tree: SimpleTree, root: NodeKey, flex: SolverFactory, whole: bool) -> CanonicalTree {
+    let block = exact_layout_block::block_factory_with_measured_leaves_and_alignment;
+    let mut registry = SolverRegistry::new(block);
+    registry.flex = flex;
+    registry.register_measured_leaves();
     let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
-    let roots = [(root, ConstraintSpace::default(), Solver::Flex)];
-    for edit in [None, Some(style)] {
-        job.begin_txn();
-        if let Some(style) = edit {
-            job.txn_set_style(node, style);
-        }
-        let slices = LayoutCheckpoints::default();
-        let mut task = job.txn_revalidate_roots(&roots, &slices);
-        slices
-            .run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
-            .unwrap();
-        drop(task);
-        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
-    }
+    job.begin_txn();
+    flush(&mut job, root, whole);
     canonicalize_fragment_tree(job.arena(), job.accepted_fragment(root).unwrap())
 }
 
-/// Each fragment's box, size and children's offsets: a layout without its epochs.
-fn shapes(tree: &CanonicalTree) -> Vec<(NodeKey, LayoutSize, Vec<LayoutPoint>)> {
-    let shape = |f: &Fragment| {
-        (
-            f.node,
-            f.size,
-            f.children.iter().map(|c| c.offset).collect(),
-        )
-    };
+/// A fragment's box, size and children's offsets: a layout without its epochs.
+type Shape = (NodeKey, LayoutSize, Vec<LayoutPoint>);
+
+fn shape(f: &Fragment) -> Shape {
+    let offsets = f.children.iter().map(|c| c.offset).collect();
+    (f.node, f.size, offsets)
+}
+
+fn shapes(tree: &CanonicalTree) -> Vec<Shape> {
     tree.fragments.iter().map(shape).collect()
 }
 
@@ -399,94 +396,13 @@ fn a_childless_positioned_scroll_container_takes_the_fast_path() {
 }
 
 #[test]
-fn a_positioned_box_at_its_static_position_takes_the_fast_path() {
-    // A 10 px box, or an unsized one, with only `left` or only `top` set, or neither, sits
-    // where its flex container would place it as its sole item. An unsized box with
-    // content is sized in the room its static position leaves, and declines.
-    use JustifyContent as J;
-    let mut cases = 0;
-    for direction in [FlexDirection::Row, FlexDirection::Column] {
-        for justify in [J::FlexStart, J::Center, J::FlexEnd, J::SpaceBetween] {
-            for align in [AlignItems::Stretch, AlignItems::Center, AlignItems::FlexEnd] {
-                for (inset, sized) in [(0, true), (1, true), (2, true), (2, false)] {
-                    for (overflow, kids) in [
-                        (Overflow::Visible, false),
-                        (Overflow::Hidden, false),
-                        (Overflow::Visible, true),
-                    ] {
-                        let parent = BoxStyle {
-                            flex_direction: direction,
-                            justify_content: justify,
-                            align_items: align,
-                            position: Position::Relative,
-                            overflow: [overflow; 2],
-                            size: [LengthValue::Px(200.), LengthValue::Px(120.)],
-                            padding: [
-                                LengthValue::Px(3.),
-                                LengthValue::Px(5.),
-                                LengthValue::Px(7.),
-                                LengthValue::Px(9.),
-                            ],
-                            border: LayoutSides {
-                                top: px(1.),
-                                right: px(2.),
-                                bottom: px(3.),
-                                left: px(4.),
-                            },
-                            ..container()
-                        };
-                        let mut placed = BoxStyle {
-                            display: Display::Flex,
-                            position: Position::Absolute,
-                            margin: [
-                                LengthValue::Px(2.),
-                                LengthValue::Px(4.),
-                                LengthValue::Px(6.),
-                                LengthValue::Px(8.),
-                            ],
-                            size: if sized {
-                                [LengthValue::Px(10.); 2]
-                            } else {
-                                [LengthValue::Auto; 2]
-                            },
-                            ..Default::default()
-                        };
-                        if inset == 0 {
-                            placed.inset[3] = LengthValue::Px(-5.);
-                        } else if inset == 1 {
-                            placed.inset[0] = LengthValue::Px(6.);
-                        }
-                        let build = || {
-                            let (mut tree, root) = flat(parent.clone(), &[item(50.)]);
-                            let placed = tree.insert(Some(root), placed.clone());
-                            if kids {
-                                tree.insert(Some(placed), item(20.));
-                            }
-                            (tree, root)
-                        };
-                        let (fast, reference, took_fast) = solve(build);
-                        let case = format!(
-                            "{direction:?} {justify:?} {align:?} inset {inset} sized {sized} {overflow:?} kids {kids}"
-                        );
-                        assert_eq!(fast, reference, "{case}");
-                        assert_eq!(took_fast, sized || !kids, "{case}");
-                        cases += 1;
-                    }
-                }
-            }
-        }
-    }
-    assert_eq!(cases, 288);
-}
-
-#[test]
-fn a_positioned_container_shrinks_to_its_max_content_width_on_the_fast_path() {
+fn a_positioned_container_shrinks_to_fit_on_the_fast_path() {
     // Two 30 px items: a 60 px max-content width that fits a wide containing block
-    // and overflows a narrow one, which needs min-content too.
-    let cases = [(200., true), (50., false)]
+    // and overflows a narrow one, where the box takes its min-content width.
+    let cases = [200., 50.]
         .into_iter()
-        .flat_map(|(w, f)| [LengthValue::Auto, LengthValue::Px(0.)].map(|min| (w, f, min)));
-    for (width, fits, min) in cases {
+        .flat_map(|w| [LengthValue::Auto, LengthValue::Px(0.)].map(|min| (w, min)));
+    for (width, min) in cases {
         for insets in [[5., f32::NAN], [f32::NAN, 7.]] {
             let side = |v: f32| {
                 if v.is_nan() {
@@ -531,51 +447,8 @@ fn a_positioned_container_shrinks_to_its_max_content_width_on_the_fast_path() {
             let (fast, reference, took_fast) = solve(build);
             let case = format!("width {width} min {min:?} insets {insets:?}");
             assert_eq!(fast, reference, "{case}");
-            assert_eq!(took_fast, fits, "{case}");
+            assert!(took_fast, "{case}");
         }
-    }
-}
-
-#[test]
-fn a_shrunk_positioned_container_follows_its_content_after_an_edit() {
-    let parent = BoxStyle {
-        position: Position::Relative,
-        size: [LengthValue::Px(200.), LengthValue::Px(80.)],
-        ..container()
-    };
-    let positioned = BoxStyle {
-        display: Display::Flex,
-        position: Position::Absolute,
-        inset: [
-            LengthValue::Px(3.),
-            LengthValue::Auto,
-            LengthValue::Auto,
-            LengthValue::Px(5.),
-        ],
-        ..Default::default()
-    };
-    let inner = |width: f32| BoxStyle {
-        display: Display::Flex,
-        size: [LengthValue::Px(width), LengthValue::Px(10.)],
-        ..Default::default()
-    };
-    for (before, after) in [(30., 10.), (30., 60.)] {
-        let build = |width| {
-            let (mut tree, root) = flat(parent.clone(), &[item(20.)]);
-            let abs = tree.insert(Some(root), positioned.clone());
-            let edited = tree.insert(Some(abs), inner(width));
-            tree.insert(Some(abs), inner(30.));
-            (tree, root, edited)
-        };
-        let (tree, root, edited) = build(before);
-        let edited_layout = relaid(tree, root, edited, inner(after));
-        let (tree, root, _) = build(after);
-        let fresh = turn(tree, root, general_flex_factory, false);
-        assert_eq!(
-            shapes(&edited_layout),
-            shapes(&fresh),
-            "{before} -> {after}"
-        );
     }
 }
 
@@ -764,51 +637,6 @@ fn an_unshrinkable_item_contributes_its_min_content_width_to_a_row_minimum() {
 }
 
 #[test]
-fn a_zero_basis_item_follows_its_minimum_after_an_edit() {
-    // A box in a zero-basis column grows from 70 to 400 px, past the column's 308 px.
-    let sized = |w: f32| BoxStyle {
-        display: Display::Flex,
-        size: [LengthValue::Px(w), LengthValue::Px(10.)],
-        ..Default::default()
-    };
-    let build = |width: f32| {
-        let row = BoxStyle {
-            flex_direction: FlexDirection::Row,
-            align_items: AlignItems::FlexStart,
-            size: [LengthValue::Px(400.), LengthValue::Auto],
-            ..container()
-        };
-        let (mut tree, root) = flat(row, &[]);
-        tree.insert(
-            Some(root),
-            BoxStyle {
-                size: [LengthValue::Px(92.); 2],
-                ..sized(0.)
-            },
-        );
-        let col = tree.insert(
-            Some(root),
-            BoxStyle {
-                display: Display::Flex,
-                flex_direction: FlexDirection::Column,
-                flex_grow: 1.,
-                flex_basis: LengthValue::Px(0.),
-                ..Default::default()
-            },
-        );
-        let edited = tree.insert(Some(col), sized(width));
-        (tree, root, edited)
-    };
-    let (tree, root, edited) = build(70.);
-    let relaid = relaid(tree, root, edited, sized(400.));
-    let (tree, root, _) = build(400.);
-    assert_eq!(
-        shapes(&relaid),
-        shapes(&turn(tree, root, general_flex_factory, false))
-    );
-}
-
-#[test]
 fn a_row_item_with_a_maximum_width_takes_the_fast_path_unless_its_line_shrinks() {
     // An avatar and a bubble of 200 px text, capped at `max` px, in a row of `width` px:
     // a capped bubble's flex base size, which a shrinking line weighs, is unknown.
@@ -931,60 +759,13 @@ fn a_row_item_with_a_minimum_width_takes_the_fast_path() {
 }
 
 #[test]
-fn a_bounded_row_item_follows_its_content_after_an_edit() {
-    // A bubble between 100 and 200 px wide holds a box whose width an edit changes from
-    // `from` to `to` px: the bubble's width follows, held to its bounds.
-    let cases = [(50., 150.), (150., 250.), (250., 50.), (150., 120.)];
-    for (from, to) in cases {
-        let sized = |width: f32| BoxStyle {
-            display: Display::Flex,
-            size: [LengthValue::Px(width), LengthValue::Px(20.)],
-            flex_shrink: 0.,
-            ..Default::default()
-        };
-        let build = |width: f32| {
-            let row = BoxStyle {
-                flex_direction: FlexDirection::Row,
-                size: [LengthValue::Px(400.), LengthValue::Auto],
-                align_items: AlignItems::FlexStart,
-                ..container()
-            };
-            let (mut tree, root) = flat(row, &[]);
-            let bubble = tree.insert(
-                Some(root),
-                BoxStyle {
-                    display: Display::Flex,
-                    min_size: [LengthValue::Px(100.), LengthValue::Auto],
-                    max_size: [LengthValue::Px(200.), LengthValue::Auto],
-                    ..Default::default()
-                },
-            );
-            let edited = tree.insert(Some(bubble), sized(width));
-            (tree, root, edited)
-        };
-        let (_, _, took_fast) = solve(|| {
-            let (tree, root, _) = build(from);
-            (tree, root)
-        });
-        assert!(took_fast, "from {from}");
-        let (tree, root, edited) = build(from);
-        let relaid = relaid(tree, root, edited, sized(to));
-        let (tree, root, _) = build(to);
-        assert_eq!(
-            shapes(&relaid),
-            shapes(&turn(tree, root, general_flex_factory, false)),
-            "from {from} to {to}"
-        );
-    }
-}
-
-#[test]
 fn a_column_item_with_a_minimum_height_takes_the_fast_path() {
     // A card whose 30 px content is centred, at least `min` px tall, beside a 50 px item
-    // in a column of `height` (or automatic height) that grows it or shrinks it.
+    // in a column of `height` (or automatic height) that grows it or shrinks it. A growth
+    // factor below 1 reads the flex base size, which a card held at its minimum hides.
     for height in [Some(200.), Some(60.), None] {
         for min in [50., 20.] {
-            for grow in [0., 1.] {
+            for grow in [0., 0.5, 1.] {
                 let build = || {
                     let column = BoxStyle {
                         flex_direction: FlexDirection::Column,
@@ -1012,20 +793,133 @@ fn a_column_item_with_a_minimum_height_takes_the_fast_path() {
                 let (fast, reference, took_fast) = solve(build);
                 let case = format!("height {height:?} min {min} grow {grow}");
                 assert_eq!(shapes(&fast), shapes(&reference), "{case}");
-                assert!(took_fast, "{case}");
+                assert!(took_fast || (grow == 0.5 && min == 50.), "{case}");
             }
         }
     }
 }
 
 #[test]
-fn a_shrinking_line_weighs_a_capped_item_by_its_flex_base_size() {
-    // Two 200 px texts with no minimum, the first in a bubble capped at 150 px, share
-    // 260 px: weighed by their 200 px flex base sizes, each is 130 px.
-    let build = || {
+fn a_wrapping_row_sized_by_its_content_breaks_where_an_item_takes_negative_room() {
+    // A box of -3 px and one of 8 px need 5 px on one line, but the second alone needs 8.
+    for direction in [FlexDirection::Row, FlexDirection::Column] {
+        for margins in [[-3., 8.], [8., -3.]] {
+            let build = || {
+                let root = BoxStyle {
+                    flex_direction: direction,
+                    size: [LengthValue::Px(300.), LengthValue::Px(100.)],
+                    ..container()
+                };
+                let (mut tree, root) = flat(root, &[]);
+                let row = BoxStyle {
+                    display: Display::Flex,
+                    flex_wrap: FlexWrap::Wrap,
+                    flex_shrink: 0.,
+                    ..Default::default()
+                };
+                let row = tree.insert(Some(root), row);
+                for margin in margins {
+                    let mut empty = BoxStyle {
+                        display: Display::Flex,
+                        ..Default::default()
+                    };
+                    empty.margin[3] = LengthValue::Px(margin);
+                    tree.insert(Some(row), empty);
+                }
+                (tree, root)
+            };
+            let (fast, reference, _) = solve(build);
+            let case = format!("{direction:?} {margins:?}");
+            assert_eq!(shapes(&fast), shapes(&reference), "{case}");
+        }
+    }
+}
+
+#[test]
+fn a_column_item_reading_percentages_of_its_height_takes_the_fast_path() {
+    // A card sized by its content holds a 20 px box and one that is half as tall as the
+    // card or at most as tall, once the card's height is known. In a 300 px column it is;
+    // in a column of automatic height the percentages stay automatic.
+    let percent = LengthValue::Percent;
+    let cases = [LengthValue::Px(300.), LengthValue::Auto]
+        .into_iter()
+        .flat_map(|h| {
+            [
+                (h, percent(0.5), LengthValue::Auto),
+                (h, LengthValue::Auto, percent(0.4)),
+            ]
+        });
+    for (height, size, max) in cases {
+        let build = || {
+            let column = |height| BoxStyle {
+                flex_direction: FlexDirection::Column,
+                size: [LengthValue::Px(120.), height],
+                ..container()
+            };
+            let (mut tree, root) = flat(column(height), &[item(50.)]);
+            let card = tree.insert(Some(root), column(LengthValue::Auto));
+            let fixed = |size, max| BoxStyle {
+                flex_shrink: 0.,
+                size: [LengthValue::Auto, size],
+                max_size: [LengthValue::Auto, max],
+                ..column(size)
+            };
+            tree.insert(Some(card), fixed(LengthValue::Px(20.), LengthValue::Auto));
+            let reader = tree.insert(Some(card), fixed(size, max));
+            tree.insert(Some(reader), fixed(LengthValue::Px(30.), LengthValue::Auto));
+            (tree, root)
+        };
+        let (fast, reference, took_fast) = solve(build);
+        let case = format!("column {height:?} item {size:?} at most {max:?}");
+        assert_eq!(shapes(&fast), shapes(&reference), "{case}");
+        assert!(took_fast || max != LengthValue::Auto, "{case}");
+    }
+}
+
+#[test]
+fn a_text_wraps_at_a_maximum_narrower_than_its_line() {
+    // 200 px of text, or a column holding it, at most 90 px wide in a column that a row
+    // sizes at max-content.
+    for nested in [false, true] {
+        let build = || {
+            let column = |max| BoxStyle {
+                display: Display::Flex,
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::FlexStart,
+                max_size: [max, LengthValue::Auto],
+                ..Default::default()
+            };
+            let (mut tree, root) = flat(container(), &[column(LengthValue::Auto)]);
+            let mut parent = tree.children(root)[0];
+            let capped = LengthValue::Px(90.);
+            if nested {
+                parent = tree.insert(Some(parent), column(capped));
+            }
+            let text = BoxStyle {
+                display: Display::Block,
+                leaf_sizing: LeafSizing::BlockText,
+                max_size: [capped, LengthValue::Auto],
+                ..Default::default()
+            };
+            let text = tree.insert(Some(parent), text);
+            tree.set_measured_leaf(text, tree.epoch(text), Some(std::rc::Rc::new(Words)))
+                .unwrap();
+            (tree, root)
+        };
+        let (fast, reference, _) = solve(build);
+        assert_eq!(shapes(&fast), shapes(&reference), "nested {nested}");
+    }
+}
+
+#[test]
+fn a_capped_item_flexes_from_its_flex_base_size() {
+    // Two 200 px texts with no minimum, the first in a bubble capped at 150 px. Sharing
+    // 260 px, weighed by their 200 px flex base sizes, each is 130 px. A line with room
+    // freezes the bubble at its maximum before it shares the room out.
+    let build = |width: f32, grow: f32| {
         let row = BoxStyle {
             flex_direction: FlexDirection::Row,
-            size: [LengthValue::Px(260.), LengthValue::Auto],
+            size: [LengthValue::Px(width), LengthValue::Auto],
             align_items: AlignItems::FlexStart,
             ..container()
         };
@@ -1044,19 +938,34 @@ fn a_shrinking_line_weighs_a_capped_item_by_its_flex_base_size() {
             unbounded(BoxStyle {
                 display: Display::Flex,
                 flex_direction: FlexDirection::Column,
+                flex_grow: grow,
                 max_size: [LengthValue::Px(150.), LengthValue::Auto],
                 ..Default::default()
             }),
         );
-        for parent in [bubble, root] {
-            let leaf = tree.insert(Some(parent), text.clone());
+        for (parent, grow) in [(bubble, 0.), (root, grow)] {
+            let leaf = tree.insert(
+                Some(parent),
+                BoxStyle {
+                    flex_grow: grow,
+                    ..text.clone()
+                },
+            );
             tree.set_measured_leaf(leaf, tree.epoch(leaf), Some(std::rc::Rc::new(Words)))
                 .unwrap();
         }
         (tree, root)
     };
-    let (fast, reference, _) = solve(build);
-    assert_eq!(shapes(&fast), shapes(&reference));
+    for (width, grow) in [
+        (260., 0.),
+        (260., 0.5),
+        (500., 0.),
+        (500., 0.25),
+        (500., 1.),
+    ] {
+        let (fast, reference, _) = solve(|| build(width, grow));
+        assert_eq!(shapes(&fast), shapes(&reference), "{width} px, grow {grow}");
+    }
 }
 
 #[test]
@@ -1235,8 +1144,8 @@ fn a_growing_column_item_sized_by_its_content_takes_the_fast_path() {
 #[test]
 fn a_column_item_that_is_not_stretched_fits_its_content_on_the_fast_path() {
     // A box holding a 60 px box and 200 px of text, at the start, centre or end of a
-    // column 300 px wide, or of one 150 px wide, which the text overflows.
-    for (width, fits) in [(300., true), (150., false)] {
+    // column 300 px wide, or of one 150 px wide, where the text wraps.
+    for width in [300., 150.] {
         for align in [
             AlignItems::FlexStart,
             AlignItems::Center,
@@ -1282,7 +1191,7 @@ fn a_column_item_that_is_not_stretched_fits_its_content_on_the_fast_path() {
             let (fast, reference, took_fast) = solve(build);
             let case = format!("width {width} {align:?}");
             assert_eq!(shapes(&fast), shapes(&reference), "{case}");
-            assert_eq!(took_fast, fits, "{case}");
+            assert!(took_fast, "{case}");
         }
     }
 }
@@ -1362,5 +1271,158 @@ fn a_column_sized_at_max_content_lays_out_its_growing_items_on_the_fast_path() {
             assert_eq!(shapes(&fast), shapes(&reference), "{case}");
             assert!(took_fast, "{case}");
         }
+    }
+}
+
+#[test]
+fn a_stretched_item_whose_only_grower_has_a_zero_percent_basis_keeps_its_layout() {
+    // Two columns wrap onto lines of their own. Each stretches to the height it already
+    // has, which becomes definite: a `0%` basis then stops being its content height, and
+    // a percentage height below the grower starts to resolve.
+    for (min, max) in [(0., None), (100., None), (0., Some(50.))] {
+        for (basis, second) in [(0., 0.), (0., 1.), (0.5, 0.)] {
+            for (content, inner) in [
+                (20., LengthValue::Auto),
+                (80., LengthValue::Auto),
+                (20., LengthValue::Percent(0.5)),
+            ] {
+                let build = || {
+                    let row = BoxStyle {
+                        flex_direction: FlexDirection::Row,
+                        flex_wrap: FlexWrap::Wrap,
+                        ..container()
+                    };
+                    let (mut tree, root) = flat(row, &[]);
+                    let boxed = |basis, grow, height| BoxStyle {
+                        display: Display::Flex,
+                        flex_direction: FlexDirection::Column,
+                        flex_basis: basis,
+                        flex_grow: grow,
+                        size: [LengthValue::Auto, height],
+                        min_size: [LengthValue::Px(0.); 2],
+                        ..Default::default()
+                    };
+                    for _ in 0..2 {
+                        let mut style = boxed(LengthValue::Percent(0.), 1., LengthValue::Auto);
+                        style.min_size = [LengthValue::Px(80.), LengthValue::Px(min)];
+                        style.max_size[1] = max.map_or(LengthValue::Auto, LengthValue::Px);
+                        let column = tree.insert(Some(root), style);
+                        let px = LengthValue::Px;
+                        tree.insert(Some(column), boxed(px(30.), second, LengthValue::Auto));
+                        let grower = boxed(LengthValue::Percent(basis), 1., LengthValue::Auto);
+                        let grower = tree.insert(Some(column), grower);
+                        let content =
+                            tree.insert(Some(grower), boxed(LengthValue::Auto, 0., px(content)));
+                        tree.insert(Some(content), boxed(LengthValue::Auto, 0., inner));
+                        tree.insert(Some(grower), boxed(LengthValue::Auto, 0., inner));
+                    }
+                    (tree, root)
+                };
+                let (fast, reference, _) = solve(build);
+                let case = format!("{min} {max:?} {basis} {second} {content} {inner:?}");
+                assert_eq!(shapes(&fast), shapes(&reference), "{case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_scrolling_block_item_takes_the_fast_path_with_its_block_content() {
+    // A block that scrolls fills a column. It holds a box narrower or wider than itself,
+    // placed by its margins, and a row whose block item shrinks to a flex box, under a
+    // positioned block that does.
+    let [auto, px] = [LengthValue::Auto, LengthValue::Px(10.)];
+    for margins in [[auto, auto], [auto, px], [px, auto], [px, px]] {
+        for width in [LengthValue::Px(120.), LengthValue::Px(400.), auto] {
+            for overflow in [Overflow::Auto, Overflow::Visible] {
+                let build = || {
+                    let column = BoxStyle {
+                        flex_direction: FlexDirection::Column,
+                        size: [LengthValue::Px(300.), LengthValue::Px(100.)],
+                        ..container()
+                    };
+                    let (mut tree, root) = flat(column, &[item(10.)]);
+                    let block = |f: &dyn Fn(&mut BoxStyle)| {
+                        let mut s = BoxStyle {
+                            display: Display::Block,
+                            ..Default::default()
+                        };
+                        f(&mut s);
+                        s
+                    };
+                    let scroller = tree.insert(
+                        Some(root),
+                        block(&|s| {
+                            s.flex_grow = 1.;
+                            s.flex_basis = LengthValue::Percent(0.);
+                            s.min_size[1] = LengthValue::Px(0.);
+                            s.overflow = [overflow; 2];
+                            s.padding = [LengthValue::Px(3.); 4];
+                        }),
+                    );
+                    let sized =
+                        |w, h| block(&|s| s.size = [LengthValue::Px(w), LengthValue::Px(h)]);
+                    let placed = tree.insert(
+                        Some(scroller),
+                        block(&|s| {
+                            s.size[0] = width;
+                            s.margin = [auto, margins[1], auto, margins[0]];
+                        }),
+                    );
+                    tree.insert(Some(placed), sized(50., 80.));
+                    let mut row = sized(200., 60.);
+                    row.display = Display::Flex;
+                    row.position = Position::Relative;
+                    let row = tree.insert(Some(scroller), row);
+                    let shrunk = tree.insert(Some(row), block(&|_| ()));
+                    tree.insert(Some(shrunk), sized(70., 20.));
+                    let badge = tree.insert(
+                        Some(row),
+                        block(&|s| {
+                            s.position = Position::Absolute;
+                            s.inset[1] = LengthValue::Px(5.);
+                            s.inset[2] = LengthValue::Px(5.);
+                        }),
+                    );
+                    tree.insert(Some(badge), sized(24., 24.));
+                    (tree, root)
+                };
+                let (fast, reference, took_fast) = solve(build);
+                let case = format!("{margins:?} {width:?} {overflow:?}");
+                assert_eq!(shapes(&fast), shapes(&reference), "{case}");
+                let scrolls = |t: &CanonicalTree| {
+                    let scrolls = t.fragments.iter().map(|f| (f.scroll.clone(), f.overflow));
+                    scrolls.collect::<Vec<_>>()
+                };
+                assert_eq!(scrolls(&fast), scrolls(&reference), "{case}");
+                assert!(took_fast, "{case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_block_with_a_width_shrinks_to_its_content() {
+    // A 90 px block that may shrink, in a 30 px row, is as narrow as the row or as its
+    // `content` px child, whichever is wider (CSS Flexbox 1 §4.5).
+    for content in [10., 50., 120.] {
+        let build = || {
+            let row = BoxStyle {
+                size: [LengthValue::Px(30.), LengthValue::Auto],
+                ..container()
+            };
+            let (mut tree, root) = flat(row, &[]);
+            let sized = |width| BoxStyle {
+                display: Display::Block,
+                size: [LengthValue::Px(width), LengthValue::Auto],
+                ..Default::default()
+            };
+            let block = tree.insert(Some(root), sized(90.));
+            tree.insert(Some(block), sized(content));
+            (tree, root)
+        };
+        let (fast, reference, took_fast) = solve(build);
+        assert_eq!(shapes(&fast), shapes(&reference), "content {content}");
+        assert!(took_fast, "content {content}");
     }
 }

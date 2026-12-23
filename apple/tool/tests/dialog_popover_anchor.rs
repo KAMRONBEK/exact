@@ -1090,7 +1090,8 @@ extension DialogHost {
         guard await require("alert2 dismiss", { root.presentedViewController == nil && !d.moving })
         else { return }
 
-        // 2. Popover keeps nil surface, flexible bounds, live sourceItem tracking, and live resize.
+        // UIKit can correct the first frame during presentation. Check flexibility before it does.
+        let mask = d.controllers[2]?.viewIfLoaded?.autoresizingMask
         d.show(2, invoker: 50, animated: false)
         guard await require("popover1 present", {
           guard let vc = d.controllers[2] else { return false }
@@ -1099,8 +1100,8 @@ extension DialogHost {
         check(vc.view.backgroundColor == nil, "popover must leave backgroundColor nil")
         let bounds1 = vc.view.bounds
         check(
-          abs(bounds1.width - 260) < 1 && abs(bounds1.height - 140) < 1,
-          "first popover bounds mismatch: bounds=\(bounds1) super=\(String(describing: vc.view.superview?.bounds))"
+          mask?.contains([.flexibleWidth, .flexibleHeight]) == true && abs(bounds1.width - 260) < 1 && abs(bounds1.height - 140) < 1,
+          "first popover bounds mismatch: mask=\(String(describing: mask)) bounds=\(bounds1) super=\(String(describing: vc.view.superview?.bounds))"
         )
         func adjacent(_ p: CGRect, _ a: CGRect, _ d: UIPopoverArrowDirection) -> Bool {
           let hitX = p.minX < a.maxX && p.maxX > a.minX

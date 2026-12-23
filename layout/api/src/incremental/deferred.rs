@@ -44,8 +44,14 @@ impl LayoutJob {
             let slices = LayoutCheckpoints::default();
             let mut counts = RevalidationResult::default();
             let answer = {
-                let mut task =
-                    core::pin::pin!(self.run_isolated(node, solver, kind, &slices, &mut counts));
+                let mut task = core::pin::pin!(self.run_isolated(
+                    node,
+                    solver,
+                    kind,
+                    None,
+                    &slices,
+                    &mut counts
+                ));
                 loop {
                     let mut budget = Budget::new(u32::MAX);
                     match slices.poll(task.as_mut(), &mut budget) {
@@ -72,14 +78,7 @@ impl LayoutJob {
                 self.state.arena.release(old_frag);
             }
             self.state.arena.release(old_frag);
-            self.record_observation(
-                None,
-                node,
-                solver,
-                CacheInput::Box(CacheKind::Layout, space_id, self.tree.epoch(node)),
-                FrameAnswer::Layout(new_frag),
-                (self.state.last_root_run_serial != 0).then_some(self.state.last_root_run_serial),
-            );
+            self.record_root(node, solver, space_id, new_frag);
         }
         // The layouts it replaced, which no host holds.
         self.state.drain_releases(usize::MAX);

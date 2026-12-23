@@ -400,6 +400,14 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
         "lost unsent text"
     );
     assert_eq!(app.host.focus(), Some(app.host.find("stay").unwrap()));
+    assert!(saved.try_recv().is_err());
+    let save_draft = invoke("Save draft…");
+    app.deliver(invoke("Save draft…"), show).unwrap();
+    assert_eq!(saved.try_recv().unwrap(), ("Draft.md".into(), "old".into()));
+    assert!(
+        app.host.find("discard").is_some(),
+        "cancel must leave the choice open"
+    );
     assert!(app
         .dispatch(Input::Stroke("Escape", Held::default(), false), show)
         .unwrap());
@@ -421,6 +429,15 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
     app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
     assert!(app.host.find("send").is_none());
     assert!(watch.invoke(send).is_none());
+    assert!(app.dispatch(Input::Close, show).unwrap());
+    app.deliver(save_draft, show).unwrap();
+    assert!(saved.try_recv().is_err(), "saved a replacement draft");
+    press(&mut app, "save-draft");
+    assert_eq!(
+        saved.try_recv().unwrap(),
+        ("Draft.md".into(), question.into())
+    );
+    press(&mut app, "stay");
     press(&mut app, "review");
     app.deliver(pending, show).unwrap();
     assert!(app.host.find("flash-note").is_none());
@@ -691,6 +708,10 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
     assert_eq!(app.host.text("context").as_deref(), Some("Green tea"));
     press(&mut app, "back");
     assert!(app.dispatch(Input::Close, show).unwrap());
+    assert!(
+        app.host.find("save-draft").is_none(),
+        "switch keeps the draft"
+    );
     press(&mut app, "discard");
     assert_eq!(app.host.field_text(face.field.node), "Third");
     press(&mut app, "model-1");
@@ -1309,6 +1330,10 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
     assert_eq!(pane(&app).offset, 0., "a clamp cannot repin the reader");
     press(&mut app, "stop");
     assert!(app.dispatch(Input::Close, show).unwrap());
+    assert!(
+        app.host.find("save-draft").is_none(),
+        "untouched sent question"
+    );
     assert!(app
         .dispatch(Input::Stroke("Tab", Held::default(), false), show)
         .unwrap());

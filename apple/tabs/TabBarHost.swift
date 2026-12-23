@@ -1,6 +1,8 @@
 import ObjectiveC
 import UIKit
 
+@MainActor private func makeTabSlot(_: some UIView) -> UIViewController { UIViewController() }
+
 private final class TabBarHostAssocKey {
   static let token = TabBarHostAssocKey()
 }
@@ -710,7 +712,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       for sec in adoptedSecondaryNavs { Self.detachController(sec) }
       detachInactiveSlotNavs(except: adoptedNav)
       slotControllers = items.map { _ in
-        let vc = UIViewController()
+        let vc = makeTabSlot(session)
         vc.view.backgroundColor = .clear
         return vc
       }

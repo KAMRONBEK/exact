@@ -819,3 +819,34 @@ precondition(keptUnlinked.contains(ObjectIdentifier(childInBoxA2)), "unclaimed c
     );
     run_appkit(&[&harness]);
 }
+
+#[test]
+fn appkit_auxiliary_areas_select_display_updates_without_a_chain_resource() {
+    for field in [
+        "auxiliaryTopLeftArea",
+        "auxiliaryTopRightArea",
+        "verticalBarEdge",
+    ] {
+        let area = field != "verticalBarEdge";
+        let ty = if area { "Rect" } else { "string" };
+        let plan = contract::compile(&format!(
+            r#"
+type Rect = {{ width: number }}
+type Chrome = {{ {field}: {ty}? }}
+type Reading = {{ chrome: Chrome? }}
+component App
+  resource box = exactGeometry("target") as shape Reading
+  view
+    column id="target"
+      text (match box.chrome {{ case some(c) => "reported", case none => "absent" }})
+"#
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Areas"), true);
+        assert_eq!(selected.auxiliary_areas, area);
+        assert_eq!(selected.native_chain, area);
+        assert_eq!(selected.screen_insets, area);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(swift.contains("let readsAuxiliary = true"), area);
+    }
+}
