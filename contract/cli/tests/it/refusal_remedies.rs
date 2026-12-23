@@ -585,7 +585,7 @@ fn an_operator_is_named_as_it_is_written() {
 fn a_type_is_named_as_it_is_written() {
     let app = |guard: &str, tool: &str, view: &str| {
         format!(
-            "enum Sort = Newest | Oldest\nroutes nav:\n  home \"/\" Home{guard}\n  note \"/n/:id: uint\" ?by: Sort = Newest Note\n  help \"/help\" Home\n  notfound Home\ncomponent App:\n  state n = 1\n  tool more writes \"Adds one.\" = add{tool}\n  action add:\n    n = n + 1\n  view:\n    column:\n      outlet\ncomponent Home:\n  view:\n    {view}\ncomponent Note(id: number, by: Sort):\n  view:\n    text \"note\"\n"
+            "enum Sort = Newest | Oldest\nroutes nav:\n  home \"/\" Home{guard}\n  note \"/n/:id: uint\" ?by: Sort = Newest Note\n  help \"/help\" Home\n  notfound Home\ncomponent App:\n  state n = 1\n  tool more writes \"Adds one.\" = add{tool}\n  action add:\n    n = n + 1\n  view:\n    column:\n      outlet\ncomponent Home:\n  view:\n    {view}\ncomponent Note(id: number, by: string):\n  view:\n    text \"note\"\n"
         )
     };
     let home = "link \"Note\" href=path(\"note\", 1, by=\"Oldest\")";
