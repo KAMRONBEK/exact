@@ -18,6 +18,19 @@ pub enum RouteParamKindAst {
     Enum(String),
 }
 
+/// As a `routes` row writes it: `uint`, or the enum's name.
+impl std::fmt::Display for RouteParamKindAst {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Text => "string",
+            Self::SafeUint => "uint",
+            Self::SafeInt => "int",
+            Self::Bool => "bool",
+            Self::Enum(name) => name,
+        })
+    }
+}
+
 /// One typed path parameter extracted from a route pattern (e.g. `:id: uint`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoutePathParamDecl {
