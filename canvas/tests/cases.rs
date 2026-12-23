@@ -369,7 +369,6 @@ fn rust_lists(text: &str) -> Vec<(String, Vec<Vec<u8>>)> {
 /// 1e-9 (the two languages' `sin`/`cos` may differ in the last bit).
 #[test]
 fn the_typescript_recorder_writes_the_rust_recorders_lists() {
-    exact_canvas::color::link_wide();
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let out = std::process::Command::new(std::env::var("BUN").unwrap_or_else(|_| "bun".into()))
         .arg(dir.join("cases.mjs"))
@@ -437,7 +436,6 @@ fn the_typescript_recorder_writes_the_rust_recorders_lists() {
 
 #[test]
 fn the_shared_cases_hold_for_the_rust_recorder() {
-    exact_canvas::color::link_wide();
     let text = include_str!("cases.txt");
     let mut failures = Vec::new();
     let mut ctx = Context2d::new();
@@ -617,9 +615,6 @@ fn arc_to_near_collinear_turns_record_a_line_to_the_corner() {
 #[test]
 fn a_cycled_palette_records_what_a_fresh_parse_records() {
     use exact_canvas::list::{records, Op};
-    // The palette has a wide form (oklch): linked here, not by whichever test
-    // happens to run first (the link is process-wide).
-    exact_canvas::color::link_wide();
     let palette = [
         "#ef4444",
         "rgb(1 2 3 / 50%)",
@@ -672,7 +667,6 @@ fn a_cycled_palette_records_what_a_fresh_parse_records() {
 /// same numbers.
 #[test]
 fn a_display_p3_canvas_records_display_p3_bytes() {
-    exact_canvas::color::link_wide();
     let ctx = context("(display-p3)");
     assert_eq!(ctx.color_space(), exact_canvas::ColorSpace::DisplayP3);
     ctx.set_fill_style_str("red");

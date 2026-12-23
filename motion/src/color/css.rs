@@ -111,7 +111,7 @@ fn parsed(color: exact_color::Parsed) -> Option<Parsed> {
     match color {
         exact_color::Parsed::Current => Some(Parsed::Current),
         exact_color::Parsed::Legacy(c, _) => Some(Parsed::Color(rgba(c))),
-        exact_color::Parsed::Wide(w) => WIDE.get().and_then(|f| f(w)),
+        exact_color::Parsed::Wide(w) => wide(w),
     }
 }
 
@@ -124,17 +124,10 @@ fn rgba(c: exact_color::Rgba8) -> Rgba {
     }
 }
 
-/// The wide forms, once linked ([`link_wide`]).
-static WIDE: std::sync::OnceLock<fn(exact_color::Wide) -> Option<Parsed>> =
-    std::sync::OnceLock::new();
-
-/// Link the wide forms (`lab()`, `lch()`, `oklab()`, `oklch()`,
-/// `color()`): until a host calls this, they do not parse and their
-/// assignments are ignored. Native hosts link them at start; a web artifact
-/// links them when its data crate's source names one (LLP 1047 D2: linked
-/// by use; the web core's budget).
+/// Link the wide forms (`lab()`, `lch()`, `oklab()`, `oklch()`, `color()`) as
+/// motion values, which [`crate::color::parse`] refuses until the compiler
+/// calls this. Only a canvas calls [`parse`], so its styles need no link.
 pub fn link_wide() {
-    let _ = WIDE.set(wide);
     let _ = WIDE_VALUE.set(wide_value);
 }
 
@@ -173,7 +166,6 @@ mod tests {
     use super::*;
 
     fn c(s: &str) -> String {
-        link_wide();
         match parse(s) {
             Some(Parsed::Color(c)) => c.serialize(),
             Some(Parsed::Wide(c, text)) => format!("{text} {}", c.serialize()),
