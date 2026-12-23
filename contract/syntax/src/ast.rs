@@ -1389,14 +1389,17 @@ impl Expr {
         self.site().token()
     }
 
-    /// Whether `?.` reads this: the value it unwrapped, or a field after it.
-    /// Inlining keeps the start of a binder's name when it renames one.
+    /// Generated option binders contain `$`, which cannot occur in an authored
+    /// identifier. Inlining can append a suffix without losing this distinction.
+    pub const OPT_BINDER: &str = "__opt$";
+
+    /// The value unwrapped by `?.` or a field read from that value.
     pub fn in_optional_chain(&self) -> bool {
         let mut e = self;
         while let Expr::Member(obj, ..) = e {
             e = obj;
         }
-        matches!(e, Expr::Ident(name, _) if name.starts_with("__opt_"))
+        matches!(e, Expr::Ident(name, _) if name.starts_with(Self::OPT_BINDER))
     }
 
     pub(crate) fn mark_expression(&mut self, id: NonZeroU32) {

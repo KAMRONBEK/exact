@@ -1,17 +1,12 @@
-//! `x?.field` (LLP 1218.000 D2): the parser writes `match x { case some(v) =>
-//! some(v.field), case none => none }` without knowing the field's type. A
-//! field that is already an option is the read's result as it stands, and the
-//! next `?.` reads through it, so `a?.b?.c` is one option however many of its
-//! fields are.
+//! The parser wraps each chain in `some` before it knows the field types.
+//! Keep an optional field as it is and unwrap it for the next step (LLP 1218.000 D2).
 
 use super::{err_for_type, held, infer, Scope, Shapes, Ty, TypeError};
 use contract_syntax::{Expr, Span};
 use std::collections::BTreeSet;
 
-/// The fields `?.` names that are declared options, by their spans. What
-/// writes the expression out again without types (the Lean embedding,
-/// `contract lean`) asks [`Shapes::reads_option`]; lowering decides by the
-/// type it compiles.
+/// The Lean emitter needs to know which fields were declared optional.
+/// Lowering has the type of each value on the stack.
 #[derive(Debug, Default)]
 pub(crate) struct OptionalReads(BTreeSet<Span>);
 
@@ -23,8 +18,7 @@ impl Shapes {
             .is_ok_and(|reads| reads.0.contains(&span))
     }
 
-    /// Whether `e` is a field `?.` reads, and it or one read before it is an
-    /// option: its value is then an option already.
+    /// A chain yields an option from its first optional field onward.
     pub fn reads_option(&self, mut e: &Expr) -> bool {
         if !e.in_optional_chain() {
             return false;
@@ -39,8 +33,7 @@ impl Shapes {
     }
 }
 
-/// `some(value)`'s type: an option of `value`'s, or that type itself where
-/// `?.` read an option.
+/// Only a generated `some` can pass an option through unchanged.
 pub(crate) fn some(value: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeError> {
     let t = infer(value, scope, shapes)?;
     if matches!(t, Ty::Option(_)) && value.in_optional_chain() {

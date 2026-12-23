@@ -836,12 +836,13 @@ impl Emitter<'_> {
             Expr::Ident(name, _) => format!("(.var {})", string(name)),
             // `?.` after a field that is an option matches it, as lowering does.
             Expr::Member(obj, field, span) if shapes.reads_option(obj) => {
-                let read = format!("(.member (.var \"__opt_\") {})", string(field));
+                let var = string(Expr::OPT_BINDER);
+                let read = format!("(.member (.var {var}) {})", string(field));
                 let some = match shapes.optional_field(*span) {
                     true => read,
                     false => format!("(.some {read})"),
                 };
-                format!("(.matchOpt {} \"__opt_\" {some} .none)", self.expr(obj)?)
+                format!("(.matchOpt {} {var} {some} .none)", self.expr(obj)?)
             }
             Expr::Member(obj, field, _) => {
                 format!("(.member {} {})", self.expr(obj)?, string(field))

@@ -969,9 +969,8 @@ fn compile_opt_match(
     compile_opt_arms(l, asm, arms, ValueScope(scope, locals, motion))
 }
 
-/// `?.field` on an option `?.` read before it, already compiled: the plan of
-/// `match value { case some(v) => some(v.field), case none => none }`, whose
-/// `some` a field that is an option does not take.
+/// The previous step left an option on the stack. Match it before reading
+/// the next field, using the same wrapping rule as the first step.
 #[inline(never)]
 fn compile_optional_field(
     l: &mut Lowerer<'_>,
@@ -982,7 +981,7 @@ fn compile_optional_field(
     scope: &Scope,
     locals: &mut u16,
 ) -> Result<Ty, LowerError> {
-    let var = "__opt_";
+    let var = Expr::OPT_BINDER;
     let value = Box::new(Expr::Ident(var.into(), span));
     let read = Expr::Member(value, field.to_owned(), span);
     let arms = OptArms {

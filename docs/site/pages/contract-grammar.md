@@ -879,8 +879,8 @@ Use the form in braces anywhere an expression goes. For an option, put `case som
 `T?` is a value that can be missing. Contract does not convert between `T` and `T?`:
 
 - Write `some(3)` to store a value in an option (`type-assign`).
-- Read it with `match`, with `x ?? fallback`, or with `x?.field`, which is itself an option. It is `none` if `x` or the field is `none`, so `x?.a?.b` reads through a field `a` that is an option.
-- `?.` reads fields only. To call a method or read `length`, write `match x { case some(v) => some(v.length), case none => none }`.
+- Read it with `match`, `x ?? fallback` or `x?.field`. A chain such as `x?.a?.b` gives one option. It gives `none` if `x`, `a` or `b` is `none`.
+- `?.` reads fields only. Use `match` to call a method or read the length of a string or list. For example, `match x { case some(v) => some(v.length), case none => none }` gives the length when `x` is present.
 - `x.isSome()` and `x.isNone()` test it.
 - `xs.at(i)`, `xs.find(…)` and other lookups return an option. `xs[i]` is refused (`syntax-refused-idiom`).
 

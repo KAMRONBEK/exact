@@ -187,8 +187,8 @@ component App:
     );
     let lean = contract::lean::lean(&source, "OptionalChain").unwrap();
     for part in [
-        r#"(.matchOpt (.var "top") "__opt_0" (.member (.var "__opt_0") "t") .none)"#,
-        r#"(.matchOpt (.member (.var "__opt_1") "mid") "__opt_" (.some (.member (.var "__opt_") "must")) .none)"#,
+        r#"(.matchOpt (.var "top") "__opt$0" (.member (.var "__opt$0") "t") .none)"#,
+        r#"(.matchOpt (.member (.var "__opt$1") "mid") "__opt$" (.some (.member (.var "__opt$") "must")) .none)"#,
     ] {
         assert!(lean.contains(part), "{part}\n{lean}");
     }
@@ -244,6 +244,14 @@ fn each_read_of_a_chain_names_its_shapes_field() {
     let json = contract::symbols_json(&path, None).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     let graph: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert!(
+        graph["definitions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|d| d["kind"] != "local"),
+        "{graph}"
+    );
     for (name, owner) in [("leaf", "Top"), ("v", "Leaf")] {
         let read = graph["references"].as_array().unwrap().iter();
         let read: Vec<_> = read
@@ -252,5 +260,26 @@ fn each_read_of_a_chain_names_its_shapes_field() {
         assert_eq!(read.len(), 1, "{name}: {graph}");
         let field = &graph["definitions"][read[0]["to"].as_u64().unwrap() as usize];
         assert_eq!(field["owner"], owner);
+    }
+}
+
+#[test]
+fn an_authored_name_cannot_turn_some_or_dot_into_an_optional_read() {
+    for (read, id) in [
+        ("__opt_0.t", "type-not-a-record"),
+        ("some(__opt_0)", "type-option-option"),
+        ("some(__opt_0?.t)", "type-option-option"),
+        (
+            "match __opt_0 { case some(__opt_1) => some(__opt_1.t), case none => none }",
+            "type-option-option",
+        ),
+    ] {
+        let source = format!(
+            "{TYPES}component App:\n  state __opt_0: Top? = none\n  derive copy = {read}\n  view:\n    text `${{copy.isSome()}}`\n"
+        );
+        let error = contract::compile(&source)
+            .err()
+            .unwrap_or_else(|| panic!("{read} compiled"));
+        assert_eq!(error.id, id, "{read} gave {error}");
     }
 }
