@@ -203,6 +203,29 @@ fn migrate_reports_nested_files_and_only_rewrites_the_selected_source() {
     assert_ne!(invalid.exit_code, 0);
 }
 
+fn migration_refusals(source: &str) -> Vec<exact_diag::Diagnostic> {
+    let (out, scratch) = super::run(
+        "exact migrate app.contract --write",
+        &[("app.contract", source.as_bytes())],
+    );
+    assert_eq!(out.exit_code, 1);
+    let scan = exact_cli::run(&["migrate".into(), "--from-exact2".into()], &scratch.0);
+    let lines = scan.result["checklist"].as_array().unwrap();
+    for finding in &out.findings {
+        let position = match &finding.range {
+            Some(r) => format!("{}:{}", r.line, r.column),
+            None => String::new(),
+        };
+        let expected = format!("app.contract:{position} {}", finding.message);
+        assert!(lines.iter().any(|line| line == &expected), "{lines:?}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(scratch.0.join("app.contract")).unwrap(),
+        source
+    );
+    out.findings
+}
+
 #[test]
 fn migrate_reports_a_finding_with_a_source_range_for_each_refusal() {
     let source = r#"shape Note
@@ -211,13 +234,7 @@ component App
   view
     text "été" --top="var(--exact-safe-area-inset-top)" --left="var(--exact-safe-area-inset-left)"
 "#;
-    let (out, scratch) = super::run(
-        "exact migrate app.contract --write",
-        &[("app.contract", source.as_bytes())],
-    );
-    assert_ne!(out.exit_code, 0);
-    let found: Vec<_> = out
-        .findings
+    let found: Vec<_> = migration_refusals(source)
         .iter()
         .map(|finding| {
             let range = finding.range.as_ref().unwrap();
@@ -227,41 +244,33 @@ component App
         })
         .collect();
     assert_eq!(found, [("--top", 16), ("--left", 57)]);
-    let scan = exact_cli::run(&["migrate".into(), "--from-exact2".into()], &scratch.0);
-    let lines = scan.result["checklist"].as_array().unwrap();
-    for (finding, (_, column)) in out.findings.iter().zip(found) {
-        let expected = format!("app.contract:5:{column} {}", finding.message);
-        assert!(lines.iter().any(|line| line == &expected), "{lines:?}");
+}
+
+#[test]
+fn migrate_locates_the_end_of_an_unfinished_file() {
+    for source in [
+        "component App",
+        "component App\n",
+        "component App:\n  view:\n    column(id=\"été\",",
+    ] {
+        let errors = migration_refusals(source);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        let eof = exact_diag::Range::in_text("app.contract", source, source.len(), source.len());
+        assert_eq!(errors[0].range.as_ref(), Some(&eof));
     }
-    assert_eq!(
-        std::fs::read_to_string(scratch.0.join("app.contract")).unwrap(),
-        source
-    );
 }
 
 #[test]
 fn migrate_labels_a_converted_position_without_claiming_a_source_range() {
-    let source = b"component App:\n  view:\n    column(--pad=4, gap=2)\n";
-    let (out, scratch) = super::run(
-        "exact migrate app.contract --write",
-        &[("app.contract", source)],
-    );
-    assert_eq!(out.exit_code, 1);
-    let [error] = out.findings.as_slice() else {
-        panic!("{:?}", out.findings);
+    let source = "component App:\n  view:\n    column(id=\"été\", --pad=4, gap=2)\n";
+    let errors = migration_refusals(source);
+    let [error] = errors.as_slice() else {
+        panic!("{errors:?}");
     };
     assert!(error.range.is_none());
     assert!(error.message.starts_with(
-        "[syntax-expected-expression] At line 3, column 12 after the syntax conversion, "
+        "[syntax-expected-expression] At line 3, column 21 after the syntax conversion, "
     ));
-    let scan = exact_cli::run(&["migrate".into(), "--from-exact2".into()], &scratch.0);
-    let expected = format!("app.contract: {}", error.message);
-    let lines = scan.result["checklist"].as_array().unwrap();
-    assert!(lines.iter().any(|line| line == &expected), "{lines:?}");
-    assert_eq!(
-        std::fs::read(scratch.0.join("app.contract")).unwrap(),
-        source
-    );
 }
 
 #[test]

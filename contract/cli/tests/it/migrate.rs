@@ -12,6 +12,18 @@ fn migrate(file: &std::path::Path) {
     assert!(output.status.success(), "{output:?}");
 }
 
+fn refused(app: &App, source: &str) -> String {
+    let path = app.write("app.contract", source);
+    let output = Command::new(env!("CARGO_BIN_EXE_contract"))
+        .args(["migrate", "app.contract"])
+        .current_dir(&app.0)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), source);
+    String::from_utf8(output.stderr).unwrap()
+}
+
 #[test]
 fn migration_distinguishes_a_conditional_mutation_from_a_misplaced_task() {
     let app = App::new("migrate-child-tasks");
@@ -570,19 +582,27 @@ fn migration_refuses_properties_whose_value_or_read_would_move() {
             "{source}: {errors:?}"
         );
     }
-    let source = "component App:\n  state v = \"blue\"\n  view:\n    column --first=\"red\":\n      column --second=v\n";
+    let source = "component App:\n  state v = \"blue\"\n  view:\n    column --first=\"red\":\n      text \"été\" --second=v\n";
     let legacy = format!("shape Meal\n  title: string\n\n{source}");
     let refusal = contract::migrate_source(&legacy).unwrap_err().remove(0);
-    assert_eq!((refusal.span.line, refusal.span.col), (8, 14));
-    let path = app.write("app.contract", source);
-    let output = Command::new(env!("CARGO_BIN_EXE_contract"))
-        .arg("migrate")
-        .arg(&path)
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("5:14"));
-    assert_eq!(std::fs::read_to_string(path).unwrap(), source);
+    assert_eq!((refusal.span.line, refusal.span.col), (8, 20));
+    let error = refused(&app, source);
+    assert!(
+        error.starts_with("app.contract:5:18 [migrate-scoped-property]"),
+        "{error}"
+    );
+}
+
+#[test]
+fn migration_omits_the_source_position_for_a_converted_error() {
+    let app = App::new("migrate-converted");
+    let error = refused(
+        &app,
+        "component App:\n  view:\n    column(--pad=4, gap=2)\n",
+    );
+    assert!(error.starts_with(
+        "app.contract: [syntax-expected-expression] At line 3, column 12 after the syntax conversion, "
+    ), "{error}");
 }
 
 #[test]
@@ -660,19 +680,11 @@ fn migration_limits_inset_diagnostics_and_keeps_the_original_file() {
     for _ in 0..=contract::MAX_DIAGNOSTICS {
         source.push_str("      column --gap=\"var(--exact-safe-area-inset-bottom)\"\n");
     }
-    let path = app.write("app.contract", &source);
-    let output = Command::new(env!("CARGO_BIN_EXE_contract"))
-        .arg("migrate")
-        .arg(&path)
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    let errors = String::from_utf8(output.stderr).unwrap();
+    let errors = refused(&app, &source);
     assert_eq!(
         errors.matches("[migrate-scoped-property]").count(),
         contract::MAX_DIAGNOSTICS
     );
-    assert_eq!(std::fs::read_to_string(path).unwrap(), source);
 }
 
 #[test]

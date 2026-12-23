@@ -23,7 +23,7 @@ pub fn migrate_source(source: &str) -> Result<String, Vec<SyntaxError>> {
         copied = range.end;
     }
     out.push_str(&migrated[copied..]);
-    contract_syntax::parse(&out).map_err(|e| vec![converted(e)])?;
+    contract_syntax::parse(&out).map_err(|e| vec![converted(&out, e)])?;
     Ok(out)
 }
 
@@ -127,7 +127,7 @@ impl crate::CompileSession {
                     if let Some(before) = originals.get(path) {
                         match authored_task(before, &sources.texts[id], task) {
                             Some(span) => warning.span = span,
-                            None => warning = converted(warning),
+                            None => warning = converted(&sources.texts[id], warning),
                         }
                     }
                     let file = relative.to_string_lossy().replace('\\', "/");

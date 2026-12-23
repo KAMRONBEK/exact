@@ -194,7 +194,13 @@ pub fn diagnostic_ranges(
 ) -> impl FnMut(Span) -> Option<exact_diag::Range> + '_ {
     let mut lookup = span_ranges(text);
     move |span| {
-        let (start, end) = lookup(span)?;
+        let Some((start, end)) = lookup(span) else {
+            // The lexer places EOF on the next line even without a final newline.
+            return (span.col == 1
+                && span.end_col == 1
+                && span.line as usize == text.lines().count() + 1)
+                .then(|| exact_diag::Range::in_text(&file, text, text.len(), text.len()));
+        };
         let prefix = text[..start].rsplit('\n').next().unwrap();
         Some(exact_diag::Range {
             file: file.clone(),
