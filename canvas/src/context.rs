@@ -118,7 +118,9 @@ impl Env {
             return c.operands();
         }
         let p3 = match text.and_then(exact_color::parse) {
-            Some(exact_color::Parsed::Wide(w)) => w.display_p3_8(),
+            Some(exact_color::Parsed::Wide(w) | exact_color::Parsed::Legacy(_, w)) => {
+                w.display_p3_8()
+            }
             _ => exact_color::srgb8_to_p3(exact_color::Rgba8 {
                 r: c.r,
                 g: c.g,
@@ -132,7 +134,9 @@ impl Env {
 
 /// Round only on readback. Display P3 drawing needs the full precision.
 fn shown(text: &str) -> String {
-    let Some(exact_color::Parsed::Wide(mut w)) = exact_color::parse(text) else {
+    let Some(exact_color::Parsed::Wide(mut w) | exact_color::Parsed::Legacy(_, mut w)) =
+        exact_color::parse(text)
+    else {
         return text.to_string();
     };
     // Chrome omits alpha if it is opaque before decimal rounding.
@@ -403,10 +407,12 @@ impl Inner {
             let (_, c, text) = self.colors.last().unwrap();
             return Some((*c, text.clone()));
         }
-        let (c, text) = match color::parse(v)? {
+        let current = self.env.current_color.unwrap_or(Rgba::BLACK);
+        let parsed = color::parse(v).or_else(|| color::parse_derived(v, current));
+        let (c, text) = match parsed? {
             Parsed::Color(c) => (c, None),
             Parsed::Wide(c, text) => (c, Some(Arc::<str>::from(text))),
-            Parsed::Current => return Some((self.env.current_color.unwrap_or(Rgba::BLACK), None)),
+            Parsed::Current => return Some((current, None)),
         };
         if self.colors.len() == COLOR_CACHE {
             self.colors.remove(0);
@@ -489,7 +495,8 @@ impl CanvasGradient {
                 format!("The provided value ({offset}) is outside the range (0.0, 1.0)."),
             );
         }
-        let (c, text) = match color::parse(color) {
+        let parsed = color::parse(color).or_else(|| color::parse_derived(color, Rgba::BLACK));
+        let (c, text) = match parsed {
             Some(Parsed::Color(c)) => (c, None),
             Some(Parsed::Wide(c, text)) => (c, Some(text)),
             Some(Parsed::Current) => (Rgba::BLACK, None),
@@ -564,7 +571,12 @@ impl Context2d {
 
     /// Where this context draws: set by the runner before each draw.
     pub fn set_env(&self, env: Env) {
-        self.g().env = env;
+        let mut g = self.g();
+        // A `color-mix()` over `currentColor` was parsed with the old one.
+        if g.env.current_color != env.current_color {
+            g.colors.clear();
+        }
+        g.env = env;
     }
 
     /// The environment's text engine, for a seam that measures on the

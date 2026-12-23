@@ -102,6 +102,21 @@ pub fn parse(input: &str) -> Option<Parsed> {
     })
 }
 
+/// Parse a `color-mix()` or relative colour as a canvas takes it, `current`
+/// standing for `currentColor`, or `None` for any other form.
+pub fn parse_derived(input: &str, current: Rgba) -> Option<Parsed> {
+    let Rgba { r, g, b, a } = current;
+    let current = exact_color::Rgba8 { r, g, b, a };
+    match exact_color::parse_canvas_derived(input, current)? {
+        exact_color::Parsed::Wide(w) => {
+            let mut c = rgba(w.srgb8());
+            c.a = (c.a * 255.0).round() / 255.0;
+            Some(Parsed::Wide(c, w.css()))
+        }
+        color => parsed(color),
+    }
+}
+
 /// Motion interpolates with the original hue precision and unquantized alpha.
 pub fn parse_exact(input: &str) -> Option<Parsed> {
     parsed(exact_color::parse(input)?)
@@ -140,14 +155,10 @@ pub(crate) fn motion_value(w: exact_color::Wide) -> Option<Value> {
     WIDE_VALUE.get().and_then(|f| f(w))
 }
 
-/// The forms Chrome's canvas takes.
-fn admitted(w: &exact_color::Wide) -> bool {
-    !w.space.is_hdr() && w.space != exact_color::Space::DisplayP3Linear
-}
-
-/// A wide colour clipped to sRGB, with its own serialisation.
+/// A wide colour clipped to sRGB, with its own serialisation, in the spaces
+/// Chrome's canvas takes.
 fn wide(w: exact_color::Wide) -> Option<Parsed> {
-    admitted(&w).then(|| Parsed::Wide(rgba(w.srgb8()), w.css()))
+    (!w.space.is_hdr()).then(|| Parsed::Wide(rgba(w.srgb8()), w.css()))
 }
 
 /// A wide colour in premultiplied Oklab, unclipped: a modern colour
@@ -158,7 +169,8 @@ fn wide_value(w: exact_color::Wide) -> Option<Value> {
         exact_color::Space::Oklab => w.c,
         _ => exact_color::linear_to_oklab(w.linear_srgb()),
     };
-    admitted(&w).then(|| Value::oklab(l, a, b, w.alpha))
+    let admitted = !w.space.is_hdr() && w.space != exact_color::Space::DisplayP3Linear;
+    admitted.then(|| Value::oklab(l, a, b, w.alpha))
 }
 
 #[cfg(test)]

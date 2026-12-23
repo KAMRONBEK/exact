@@ -714,6 +714,36 @@ fn a_display_p3_canvas_records_display_p3_bytes() {
     assert_eq!(pixel.to_be_bytes(), [234, 51, 35, 255]);
 }
 
+#[test]
+fn current_color_inside_a_colour_is_the_nodes() {
+    let ctx = Context2d::new();
+    let color = |r, g, b| exact_canvas::Env {
+        current_color: Some(exact_canvas::color::Rgba { r, g, b, a: 1.0 }),
+        ..Default::default()
+    };
+    // The second environment follows the first with the same text.
+    for (env, mixed) in [
+        (color(255, 0, 0), "color(srgb 0.5 0 0.5)"),
+        (color(0, 255, 0), "color(srgb 0 0.5 0.5)"),
+    ] {
+        ctx.set_env(env);
+        ctx.set_fill_style_str("color-mix(in srgb, currentColor, blue)");
+        assert_eq!(ctx.fill_style(), Style::Color(mixed.into()));
+        ctx.set_fill_style_str("rgb(from color-mix(in srgb, currentColor, blue) r g b)");
+        assert_eq!(ctx.fill_style(), Style::Color(mixed.into()));
+    }
+    // A gradient has no node, so its `currentColor` is black.
+    let gradient = ctx.create_linear_gradient(0.0, 0.0, 1.0, 0.0).unwrap();
+    gradient
+        .add_color_stop(0.0, "color-mix(in srgb, currentColor, blue)")
+        .unwrap();
+    let lists = ctx.take_lists();
+    let records = list::records(&lists[0]).unwrap();
+    let stop = records.iter().find(|r| r.op == list::Op::ColorStop);
+    let stop: Vec<f64> = stop.unwrap().operands().skip(2).collect();
+    assert_eq!(stop, [0.0, 0.0, 128.0, 1.0]);
+}
+
 /// WPT `2d.text.drawing.style.letterSpacing.change.font`: a font-relative
 /// spacing follows a later `font`, in what is measured and what is drawn,
 /// and still reads as written. `recorder.test.mjs` holds the TypeScript
