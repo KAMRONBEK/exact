@@ -1,53 +1,169 @@
-//! Named slot fills and placeholders, checked against the slots a component
-//! declares. Inlining looks each one up by name and draws nothing for a name
-//! it does not find, so a name nothing answers is refused here.
+//! Validate named slots on the authored views. Expansion alone cannot report
+//! a misspelled fill because it only visits content a placeholder requests.
 
 use super::{Sink, TypeError};
 use contract_syntax::{ast::vnext::NamedSlot, Component, Expr, File, Node, Span};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
-/// Check every view of the file, whether or not the root reaches it.
+/// Check every view, including components and previews that expansion skips.
 pub(super) fn check(file: &File, index: &HashMap<&str, usize>, sink: &mut Sink) {
-    for c in &file.components {
-        for node in &c.view {
-            check_misplaced(node, false, sink);
+    let renderers = if file.vnext().is_some_and(|v| !v.named_slots.is_empty()) {
+        file.child_renderers()
+    } else {
+        let views = file
+            .components
+            .iter()
+            .map(|c| &c.view)
+            .chain(file.previews().iter().map(|p| &p.body));
+        if !views
+            .flat_map(|nodes| Node::walk(nodes))
+            .any(|n| matches!(n, Node::Section { .. } | Node::Slot { .. }))
+        {
+            return;
         }
-        check_nodes(&c.view, file, index, sink);
-        check_placeholders(c, file, sink);
+        BTreeSet::new()
+    };
+    for c in &file.components {
+        check_nodes(&c.view, Some(c), file, index, &renderers, sink);
     }
     for p in file.previews() {
-        for node in &p.body {
-            check_misplaced(node, false, sink);
-        }
-        check_nodes(&p.body, file, index, sink);
+        check_nodes(&p.body, None, file, index, &renderers, sink);
     }
     check_routes(file, sink);
 }
 
-fn check_nodes(nodes: &[Node], file: &File, index: &HashMap<&str, usize>, sink: &mut Sink) {
-    for node in Node::walk(nodes) {
+fn check_nodes(
+    nodes: &[Node],
+    owner: Option<&Component>,
+    file: &File,
+    index: &HashMap<&str, usize>,
+    renderers: &BTreeSet<&str>,
+    sink: &mut Sink,
+) {
+    let slots = owner.map_or(&[][..], |c| file.named_slots(&c.name));
+    let mut placeholders = Vec::new();
+    let mut drawn = Vec::new();
+    let mut hole = false;
+    // Carry the first use that discards this branch. Even a deeply nested
+    // placeholder belongs to the component that wrote it.
+    let mut pending: Vec<(&Node, Option<&Node>, Option<&str>)> =
+        nodes.iter().rev().map(|n| (n, None, None)).collect();
+    while let Some((node, parent, hidden)) = pending.pop() {
+        let mut hides_children = None;
         match node {
-            Node::Use { .. } => check_use(node, file, index, sink),
-            // Lowering has taken these from a component's view, not from a
-            // preview's.
-            Node::Element { tag, .. } if tag == "list" => {}
-            _ => node
-                .child_lists()
-                .flatten()
-                .for_each(|n| check_misplaced(n, matches!(node, Node::When { .. }), sink)),
+            Node::Use {
+                name,
+                children,
+                span,
+                ..
+            } => {
+                if let Some(&at) = index.get(name.as_str()) {
+                    let callee = &file.components[at];
+                    let draws_children = renderers.contains(name.as_str());
+                    check_use(
+                        callee,
+                        children,
+                        *span,
+                        file.named_slots(name),
+                        draws_children,
+                        sink,
+                    );
+                    if callee.slot && !draws_children && !slots.is_empty() {
+                        hides_children = Some(callee.declared_name());
+                    }
+                }
+            }
+            Node::Slot {
+                name: Some(name),
+                span,
+            } => {
+                placeholders.push((name.as_str(), *span));
+                drawn.push(name.as_str());
+                if let Some(component) = hidden {
+                    sink.push(TypeError::new(
+                        "type-misplaced-slot",
+                        format!("`{component}` does not draw `children`. Move `@{name}` outside this use or into a named fill."),
+                        *span,
+                    ));
+                }
+            }
+            Node::Hole(_) => hole = true,
+            Node::Section {
+                name, body, span, ..
+            } => match parent {
+                Some(Node::Use { .. }) => {}
+                // List sections have already been lowered except in previews.
+                Some(Node::Element { tag, .. }) if tag == "list" => {}
+                _ => {
+                    let conditional = matches!(parent, Some(Node::When { .. }));
+                    check_misplaced(name, *span, body.is_empty(), conditional, sink);
+                    if body.is_empty() {
+                        drawn.push(name.as_str());
+                    }
+                }
+            },
+            _ => {}
+        }
+        for child in node.child_lists().flatten().rev() {
+            let hidden = if matches!(child, Node::Section { .. }) {
+                hidden
+            } else {
+                hidden.or(hides_children)
+            };
+            pending.push((child, Some(node), hidden));
+        }
+    }
+    for (name, span) in placeholders {
+        if slots.iter().any(|s| s.name == name)
+            || sink
+                .errors
+                .iter()
+                .any(|e| e.id == "type-misplaced-slot" && e.span == span)
+        {
+            continue;
+        }
+        let message = match owner {
+            None => format!("A preview has no `@{name}` to draw. Indent content under `@{name}:` at a component use."),
+            Some(c) => {
+                let mut message = format!("`@{name}` belongs in a component that declares `slot {name}`");
+                if c.slot {
+                    message.push_str("; ");
+                    message.push_str(&choices(c.declared_name(), name, slots, &mut drawn));
+                }
+                message
+            }
+        };
+        sink.push(TypeError::new(
+            "syntax-children-without-slot",
+            message,
+            span,
+        ));
+    }
+    // A typed hole stands for a view still to be written.
+    if let Some(c) = owner.filter(|_| !hole) {
+        let undrawn = slots
+            .iter()
+            .filter(|s| !drawn.contains(&s.name.as_str()))
+            .map(|s| format!("`@{}`", s.name))
+            .collect::<Vec<_>>();
+        if !undrawn.is_empty() {
+            sink.push(TypeError::new(
+                "type-undrawn-slot",
+                format!(
+                    "`{}` declares {} but never draws {} in its view",
+                    c.declared_name(),
+                    undrawn.join(", "),
+                    if undrawn.len() == 1 { "it" } else { "them" }
+                ),
+                c.span,
+            ));
         }
     }
 }
 
 /// A section anywhere but directly under a use or a `list` has no slot.
-fn check_misplaced(node: &Node, conditional: bool, sink: &mut Sink) {
-    let Node::Section {
-        name, body, span, ..
-    } = node
-    else {
-        return;
-    };
-    let fix = if body.is_empty() {
+fn check_misplaced(name: &str, span: Span, empty: bool, conditional: bool, sink: &mut Sink) {
+    let fix = if empty {
         format!(
             "; to draw this component's own slot on a condition, put `@{name}` alone in an `if`"
         )
@@ -59,138 +175,90 @@ fn check_misplaced(node: &Node, conditional: bool, sink: &mut Sink) {
     sink.push(TypeError::new(
         "type-misplaced-slot",
         format!("`@{name}` must stand directly under the component's use or `list` it fills{fix}"),
-        *span,
+        span,
     ));
 }
 
-/// The placeholders of a component's own view, against the slots it declares.
-fn check_placeholders(c: &Component, file: &File, sink: &mut Sink) {
-    // Without any `slot`, expansion refuses the placeholder.
-    if !c.slot {
-        return;
-    }
-    let slots = file.named_slots(&c.name);
-    let placeholders: Vec<(&str, Span)> = Node::walk(&c.view)
-        .filter_map(|n| match n {
-            Node::Slot { name, span } => Some((name.as_deref()?, *span)),
-            _ => None,
-        })
-        .collect();
-    // The slots spoken for: a misspelled placeholder explains the one it left
-    // undrawn, and a section with nothing in it is a placeholder misplaced.
-    let mut drawn: Vec<&str> = Node::walk(&c.view)
-        .filter_map(|n| match n {
-            Node::Slot { name, .. } => name.as_deref(),
-            Node::Section { name, body, .. } if body.is_empty() => Some(name),
-            _ => None,
-        })
-        .collect();
-    for (name, span) in &placeholders {
-        if slots.iter().any(|s| s.name == *name) {
-            continue;
-        }
-        sink.push(TypeError::new(
-            "syntax-children-without-slot",
-            format!(
-                "`@{name}` belongs in a component that declares `slot {name}`; {}",
-                choices(&c.name, name, slots, &drawn)
-            ),
-            *span,
-        ));
-        drawn.extend(near(name, slots, &drawn));
-    }
-    // A typed hole stands for view still to be written.
-    if Node::walk(&c.view).any(|n| matches!(n, Node::Hole(_))) {
-        return;
-    }
-    let undrawn = slots
-        .iter()
-        .filter(|s| !drawn.contains(&s.name.as_str()))
-        .map(|s| format!("`@{}`", s.name))
-        .collect::<Vec<_>>();
-    if !undrawn.is_empty() {
-        sink.push(TypeError::new(
-            "type-undrawn-slot",
-            format!(
-                "`{}` declares {} but never draws it in its view",
-                c.name,
-                undrawn.join(", ")
-            ),
-            c.span,
-        ));
-    }
-}
-
 /// The fills under one use, and the slots it must fill.
-fn check_use(node: &Node, file: &File, index: &HashMap<&str, usize>, sink: &mut Sink) {
-    let Node::Use {
-        name: component,
-        children,
-        span,
-        ..
-    } = node
-    else {
+fn check_use(
+    callee: &Component,
+    children: &[Node],
+    span: Span,
+    slots: &[NamedSlot],
+    draws_children: bool,
+    sink: &mut Sink,
+) {
+    if !callee.slot {
+        if children
+            .iter()
+            .any(|n| matches!(n, Node::Section { .. } | Node::Slot { .. }))
+        {
+            sink.push(TypeError::new(
+                "syntax-no-slot",
+                callee.no_slot_message(),
+                children[0].span(),
+            ));
+        }
         return;
-    };
-    // An unknown component, or anything under one that declares no `slot`, has
-    // its own refusal.
-    let Some(callee) = index
-        .get(component.as_str())
-        .map(|&at| &file.components[at])
-        .filter(|c| c.slot)
-    else {
-        return;
-    };
-    let slots = file.named_slots(component);
-    let fills: Vec<(&str, Span)> = children
+    }
+    let component = callee.declared_name();
+    let mut filled: Vec<&str> = children
         .iter()
         .filter_map(|n| match n {
-            Node::Section { name, span, .. } => Some((name.as_str(), *span)),
+            Node::Section { name, .. } => Some(name.as_str()),
             _ => None,
         })
         .collect();
-    // The slots spoken for. A misspelled fill already explains the one it
-    // left empty.
-    let mut filled: Vec<&str> = fills.iter().map(|(name, _)| *name).collect();
-    for (name, at) in &fills {
-        if slots.iter().any(|s| s.name == *name) {
-            continue;
-        }
-        sink.push(TypeError::new(
-            "type-unknown-slot",
-            format!(
-                "`{component}` has no slot `@{name}`; {}",
-                choices(component, name, slots, &filled)
-            ),
-            *at,
-        ));
-        filled.extend(near(name, slots, &filled));
-    }
-    // Written with nothing under it, `@footer` is the enclosing component's
-    // placeholder, which joins the callee's `children`.
     for node in children {
-        let Node::Slot {
-            name: Some(name),
-            span,
+        let Node::Section {
+            name, body, span, ..
         } = node
         else {
             continue;
         };
-        let lost = |s: &NamedSlot| {
-            s.name == *name
-                && (s.required
-                    || !Node::walk(&callee.view).any(|n| matches!(n, Node::Children { .. })))
-        };
-        if !filled.contains(&name.as_str()) && slots.iter().any(lost) {
+        if let Some(slot) = slots.iter().find(|s| s.name == *name) {
+            if slot.required && body.iter().all(|n| matches!(n, Node::Empty(_))) {
+                sink.push(TypeError::new(
+                    "type-misplaced-slot",
+                    format!(
+                        "Indent content under `@{name}` to fill the required slot of `{component}`"
+                    ),
+                    *span,
+                ));
+            }
+        } else {
             sink.push(TypeError::new(
-                "type-misplaced-slot",
+                "type-unknown-slot",
                 format!(
-                    "`@{name}` fills the slot of `{component}` only with content indented under \
-                     `@{name}:`; to pass this component's own slot on, that content is `@{name}`"
+                    "`{component}` has no slot `@{name}`; {}",
+                    choices(component, name, slots, &mut filled)
                 ),
                 *span,
             ));
-            filled.push(name);
+        }
+    }
+    // A bare placeholder joins the unnamed children, even under a condition.
+    for child in children {
+        if let Node::Slot {
+            name: Some(name),
+            span,
+        } = child
+        {
+            if !filled.contains(&name.as_str())
+                && slots
+                    .iter()
+                    .any(|s| s.name == *name && (s.required || !draws_children))
+            {
+                sink.push(TypeError::new(
+                    "type-misplaced-slot",
+                    format!(
+                        "`@{name}` fills the slot of `{component}` only with content indented under \
+                         `@{name}:`; to pass this component's own slot on, that content is `@{name}`"
+                    ),
+                    *span,
+                ));
+                filled.push(name);
+            }
         }
     }
     let missing = slots
@@ -202,7 +270,7 @@ fn check_use(node: &Node, file: &File, index: &HashMap<&str, usize>, sink: &mut 
         sink.push(TypeError::new(
             "type-missing-slot",
             format!("`{component}` needs {}", missing.join(", ")),
-            *span,
+            span,
         ));
     }
 }
@@ -239,17 +307,13 @@ fn check_routes(file: &File, sink: &mut Sink) {
     }
 }
 
-/// The unfilled slot `name` most plausibly meant.
-fn near<'a>(name: &str, slots: &'a [NamedSlot], filled: &[&str]) -> Option<&'a str> {
-    let open = slots
-        .iter()
-        .map(|s| s.name.as_str())
-        .filter(|s| !filled.contains(s));
-    contract_syntax::suggestion(name, open.collect::<Vec<_>>())
-}
-
-/// The slots `component` declares, and the one `name` most plausibly meant.
-fn choices(component: &str, name: &str, slots: &[NamedSlot], filled: &[&str]) -> String {
+/// Suggest an open slot only once. The spelling error explains why it is missing.
+fn choices<'a>(
+    component: &str,
+    name: &str,
+    slots: &'a [NamedSlot],
+    filled: &mut Vec<&'a str>,
+) -> String {
     if slots.is_empty() {
         return format!("`{component}` declares no named slots");
     }
@@ -258,8 +322,14 @@ fn choices(component: &str, name: &str, slots: &[NamedSlot], filled: &[&str]) ->
         .map(|s| format!("`@{}`", s.name))
         .collect::<Vec<_>>()
         .join(", ");
-    let hint = near(name, slots, filled)
-        .map(|n| format!("; did you mean `@{n}`?"))
-        .unwrap_or_default();
-    format!("available slots: {names}{hint}")
+    let open = slots
+        .iter()
+        .map(|s| s.name.as_str())
+        .filter(|s| !filled.contains(s));
+    let mut message = format!("available slots: {names}");
+    if let Some(n) = contract_syntax::suggestion(name, open) {
+        filled.push(n);
+        message.push_str(&format!("; did you mean `@{n}`?"));
+    }
+    message
 }

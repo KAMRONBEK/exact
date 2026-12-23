@@ -1421,7 +1421,6 @@ fn check_with_sites(
         // Unexpanded action calls still look like unknown host commands.
         return (Err(sink.errors), sink.holes);
     }
-    slots::check(&called, &uses::component_index(&called), &mut sink);
     vnext::check_children(&called, &mut types, &mut sink);
     // The root is checked against its inlined view, so a handler's real call
     // site (behind a child's prop) types the action's parameters.

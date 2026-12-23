@@ -956,21 +956,20 @@ fn source(
                 let args =
                     args(p.component, file, shapes, compiler, inert, &c.values).unwrap_or_default();
                 let _ = writeln!(s, "          {}({})", c.component, args.join(", "));
-                // A slot's sample: a tinted block that says so, so a component whose slot is its
-                // whole content (a menu's group) shows something inside its frame.
+                // Give each slot visible content even when it fills the entire component.
                 let mut sample = |slot: Option<&str>| {
-                    let pad = match slot {
+                    let (pad, sample_id) = match slot {
                         Some(name) => {
                             let _ = writeln!(s, "            @{name}");
-                            "              "
+                            ("              ", format!("{id}-slot-{name}"))
                         }
-                        None => "            ",
+                        None => ("            ", format!("{id}-slot")),
                     };
                     let name = slot.unwrap_or("slot");
                     let _ = writeln!(
                         s,
                         "{pad}column testId={} min-width=24 min-height=24 background-color=\"-exact-fill\" align-items=\"center\" justify-content=\"center\"",
-                        literal(&format!("{id}-{name}"))
+                        literal(&sample_id)
                     );
                     let _ = writeln!(
                         s,

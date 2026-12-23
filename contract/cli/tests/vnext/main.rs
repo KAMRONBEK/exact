@@ -696,6 +696,39 @@ preview \"row\":
     );
 }
 
+#[test]
+fn named_slots_are_checked_even_where_expansion_does_not_run() {
+    let src = r#"component App:
+  view:
+    text "A"
+component Plain:
+  view:
+    text "Plain"
+component Unused:
+  view:
+    column:
+      @footer
+      Plain():
+        @footer:
+          text "lost"
+preview "p":
+  Plain():
+    @footer:
+      text "lost"
+  @footer
+"#;
+    let errors = refusals(src);
+    for expected in [
+        "10:7 [syntax-children-without-slot]",
+        "12:9 [syntax-no-slot]",
+        "16:5 [syntax-no-slot]",
+        "18:3 [syntax-children-without-slot]",
+    ] {
+        assert!(errors.iter().any(|e| e.starts_with(expected)), "{errors:?}");
+    }
+    assert_eq!(errors.len(), 4);
+}
+
 /// A component draws each slot it declares, under an `if` for a condition.
 /// Otherwise every fill of it is lost.
 #[test]
@@ -714,7 +747,7 @@ component Row(@head?: view, @footer: view):
     };
     assert_eq!(
         refusals(&app("      text \"row\"\n")),
-        ["4:1 [type-undrawn-slot] `Row` declares `@head`, `@footer` but never draws it in its view"]
+        ["4:1 [type-undrawn-slot] `Row` declares `@head`, `@footer` but never draws them in its view"]
     );
     assert_eq!(
         refusals(&app("      @head\n      if on:\n        @footer\n")),
@@ -776,6 +809,15 @@ fn a_required_slot_is_filled_at_every_use() {
         let (_plan, r) = boot(&app(bare, header, members), EmptySource);
         assert_eq!(text_of(&r, "row"), "row");
     }
+    let empty = app(
+        "      Row():\n        @footer when shown:\n",
+        "(@head?: view, @footer: view)",
+        "",
+    );
+    assert_eq!(
+        refusals(&empty),
+        ["6:9 [type-misplaced-slot] Indent content under `@footer` to fill the required slot of `Row`"]
+    );
     // A fill counts whatever its condition reads.
     let conditional = "      Row():
         @footer when shown:
@@ -831,17 +873,17 @@ component Row(@footer: view):
 /// of the unnamed children, not a fill.
 #[test]
 fn a_placeholder_under_a_use_is_not_a_fill() {
-    let app = |footer: &str, row: &str| {
+    let app = |outer: &str, child: &str, footer: &str, row: &str| {
         format!(
             "component App:
   view:
     Outer():
-      @footer:
+      @{outer}:
         text(\"foot\", testId=\"foot\")
-component Outer(@footer: view):
+component Outer(@{outer}: view):
   view:
     Row():
-      @footer
+      {child}
 component Row({footer}: view):
 {row}      @footer
 "
@@ -851,7 +893,7 @@ component Row({footer}: view):
     let both = "  slot\n  view:\n    column:\n      children\n";
     for (footer, row) in [("@footer", named), ("@footer?", named), ("@footer", both)] {
         assert_eq!(
-            refusals(&app(footer, row)),
+            refusals(&app("footer", "@footer", footer, row)),
             [
                 "9:7 [type-misplaced-slot] `@footer` fills the slot of `Row` only with content \
                  indented under `@footer:`; to pass this component's own slot on, that content is \
@@ -860,7 +902,31 @@ component Row({footer}: view):
             "{footer}"
         );
     }
-    let (_plan, r) = boot(&app("@footer?", both), EmptySource);
+    // An enclosing slot can have a different name and sit inside a condition.
+    for child in [
+        "@end",
+        "if true:\n        @end",
+        "@end\n      @footer:\n        text \"other\"",
+    ] {
+        let errors = refusals(&app("end", child, "@footer?", named));
+        assert_eq!(errors.len(), 1, "{child}: {errors:?}");
+        assert!(
+            errors[0].contains("[type-misplaced-slot] `Row` does not draw `children`"),
+            "{errors:?}"
+        );
+    }
+    let wrapped = |body: &str| {
+        app("end", "@end", "@footer?", named).replace(
+            "component Row(",
+            &format!("component Row:\n  slot\n  view:\n    Inner():\n{body}\ncomponent Inner("),
+        )
+    };
+    let hidden = refusals(&wrapped("      children"));
+    assert_eq!(hidden.len(), 1);
+    assert!(hidden[0].starts_with("9:7 [type-misplaced-slot]"));
+    let (_, r) = boot(&wrapped("      @footer:\n        children"), EmptySource);
+    assert_eq!(text_of(&r, "foot"), "foot");
+    let (_plan, r) = boot(&app("footer", "@footer", "@footer?", both), EmptySource);
     assert_eq!(text_of(&r, "foot"), "foot");
 }
 
