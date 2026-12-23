@@ -16,11 +16,11 @@ pub fn run(request: &Request) -> Outcome {
         Err(e) => return io_error("read", e),
     };
     let canonical = request.flag("canonical");
-    let formatted = contract::format_source_at(&path, &src, canonical, |_| Ok(()));
-    let formatted = match formatted {
+    let formatted = match contract::format_source_at(&path, &src, canonical, |_| Ok(())) {
         Ok(out) => out,
         Err(err) => {
-            let mut diag = super::check::located(target, &src, &err);
+            let mut finding = super::check::located(target, &src);
+            let mut diag = finding(&err);
             if err.file.as_deref().is_some_and(|source| source != path) {
                 diag.range = None;
             }

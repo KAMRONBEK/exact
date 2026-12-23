@@ -2,7 +2,7 @@
 mod css;
 
 use contract_syntax::lex_raw::{scan_raw, RawKind};
-use contract_syntax::migrate::converted;
+use contract_syntax::migrate::{converted, is_retired, migrate_checked, press_property};
 use contract_syntax::{Attr, Expr, File, Node, Span, SyntaxError, TemplatePart};
 use css::Scope;
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,10 +11,7 @@ use std::path::{Path, PathBuf};
 
 /// Migrate retired syntax and scoped style values in one file.
 pub fn migrate_source(source: &str) -> Result<String, Vec<SyntaxError>> {
-    let check = |repaired: &str| scoped_edits(repaired).map(drop);
-    let migrated = contract_syntax::migrate::migrate_checked(source, check)?;
-    let edits =
-        scoped_edits(&migrated).map_err(|es| es.into_iter().map(converted).collect::<Vec<_>>())?;
+    let (migrated, edits) = migrate_checked(source, scoped_edits)?;
     if edits.is_empty() {
         return Ok(migrated);
     }
@@ -28,6 +25,21 @@ pub fn migrate_source(source: &str) -> Result<String, Vec<SyntaxError>> {
     out.push_str(&migrated[copied..]);
     contract_syntax::parse(&out).map_err(|e| vec![converted(e)])?;
     Ok(out)
+}
+
+/// Render refusals with the same character columns as the structured findings.
+pub fn migration_refusals(file: &str, source: &str, errors: Vec<SyntaxError>) -> Vec<String> {
+    let mut locate = crate::edits::diagnostic_ranges(file.into(), source);
+    errors
+        .into_iter()
+        .map(|error| {
+            let site = match locate(error.span) {
+                Some(r) => format!("{file}:{}:{}", r.line, r.column),
+                None => format!("{file}:"),
+            };
+            format!("{site} [{}] {}", error.id, error.message)
+        })
+        .collect()
 }
 
 impl crate::CompileSession {
@@ -119,9 +131,14 @@ impl crate::CompileSession {
                         }
                     }
                     let file = relative.to_string_lossy().replace('\\', "/");
+                    let site = if warning.span.line == 0 {
+                        file
+                    } else {
+                        format!("{file}:{}", warning.span)
+                    };
                     warnings.push(format!(
-                        "{file}:{}: warning [{}] {}",
-                        warning.span, warning.id, warning.message
+                        "{site}: warning [{}] {}",
+                        warning.id, warning.message
                     ));
                 }
             }
@@ -203,8 +220,14 @@ fn scoped_edits(source: &str) -> Result<Edits, Vec<SyntaxError>> {
     {
         return Ok(Vec::new());
     }
-    let file = contract_syntax::parse_source_partial_raw(source, 0)
-        .map_err(|mut p| vec![p.errors.remove(0)])?;
+    // The parser keeps the original call and its extent beside a method repair.
+    let file = match contract_syntax::parse_source_partial_raw(source, 0) {
+        Ok(file) => file,
+        Err(partial) => match partial.file {
+            Some(file) if partial.errors.iter().all(|e| is_retired(e.id)) => *file,
+            _ => return Err(partial.errors),
+        },
+    };
     let mut editor = Editor::new(source, &file);
     let mut errors = Vec::new();
     match editor.file(&mut errors) {
@@ -425,7 +448,7 @@ impl<'a> Editor<'a> {
                 }
                 // A retired press row is refused under its authored name, before it moves.
                 let row = property_name(&attr.name);
-                let row = contract_syntax::migrate::press_property(row).unwrap_or(row);
+                let row = press_property(row).unwrap_or(row);
                 if contract_lower::tags::style(row) {
                     self.expression(&attr.value, scopes)?;
                 }

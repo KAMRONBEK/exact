@@ -227,8 +227,39 @@ component App
         })
         .collect();
     assert_eq!(found, [("--top", 16), ("--left", 57)]);
+    let scan = exact_cli::run(&["migrate".into(), "--from-exact2".into()], &scratch.0);
+    let lines = scan.result["checklist"].as_array().unwrap();
+    for (finding, (_, column)) in out.findings.iter().zip(found) {
+        let expected = format!("app.contract:5:{column} {}", finding.message);
+        assert!(lines.iter().any(|line| line == &expected), "{lines:?}");
+    }
     assert_eq!(
         std::fs::read_to_string(scratch.0.join("app.contract")).unwrap(),
+        source
+    );
+}
+
+#[test]
+fn migrate_labels_a_converted_position_without_claiming_a_source_range() {
+    let source = b"component App:\n  view:\n    column(--pad=4, gap=2)\n";
+    let (out, scratch) = super::run(
+        "exact migrate app.contract --write",
+        &[("app.contract", source)],
+    );
+    assert_eq!(out.exit_code, 1);
+    let [error] = out.findings.as_slice() else {
+        panic!("{:?}", out.findings);
+    };
+    assert!(error.range.is_none());
+    assert!(error.message.starts_with(
+        "[syntax-expected-expression] At line 3, column 12 after the syntax conversion, "
+    ));
+    let scan = exact_cli::run(&["migrate".into(), "--from-exact2".into()], &scratch.0);
+    let expected = format!("app.contract: {}", error.message);
+    let lines = scan.result["checklist"].as_array().unwrap();
+    assert!(lines.iter().any(|line| line == &expected), "{lines:?}");
+    assert_eq!(
+        std::fs::read(scratch.0.join("app.contract")).unwrap(),
         source
     );
 }

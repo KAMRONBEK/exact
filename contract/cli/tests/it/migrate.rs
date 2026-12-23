@@ -678,7 +678,6 @@ fn migration_limits_inset_diagnostics_and_keeps_the_original_file() {
 #[test]
 fn migration_places_a_refusal_on_its_own_occurrence_of_repeated_or_rewritten_text() {
     // `@` surrounds the reported text, which also stands elsewhere in the converted file.
-    // Turning a call into a method moves its name and leaves its parentheses in place.
     for body in [
         r##"
     column width=`${wide}`
@@ -700,7 +699,14 @@ fn migration_places_a_refusal_on_its_own_occurrence_of_repeated_or_rewritten_tex
         r##"
     text "a" color=length(trim(wide))
     column --pad="4px"
-      text "é" opacity=length@(trim(wide))@
+      text "é" opacity=@length(trim(wide))@
+"##,
+        r##"
+    text "a" color=length(trim(wide))
+    column --pad="4px"
+      text "é" opacity=@length@(
+        trim(wide)
+      )
 "##,
         r##"
     button press=go -exact-press-color=wide
@@ -741,21 +747,5 @@ fn migration_writes_an_inlined_control_character_as_an_escape_contract_reads() {
     assert_eq!(
         contract::migrate_source(source).unwrap(),
         "component App:\n  view:\n    column:\n      text \"a\" font-family=\"a\\u{8}b\"\n"
-    );
-}
-
-#[test]
-fn migration_gives_no_source_position_to_an_error_in_the_converted_text() {
-    let source = "component App:\n  view:\n    column(--pad=\"4px\", gap=2):\n      text(\"a\", padding=\"var(--pad)\")\n";
-    let errors = contract::migrate_source(source).unwrap_err();
-    let [error] = errors.as_slice() else {
-        panic!("{errors:?}");
-    };
-    assert_eq!(error.span, contract_syntax::Span::default());
-    assert!(
-        error
-            .message
-            .starts_with("At line 3, column 12 after the syntax conversion, "),
-        "{error:?}"
     );
 }

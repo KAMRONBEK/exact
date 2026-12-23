@@ -82,7 +82,7 @@ type Note = {
 }
 ```
 
-If part of the file needs a manual edit, the command leaves the file unchanged and reports the line and column to edit. Make the edit and run the command again.
+If migration stops, the file stays unchanged. Fix each reported problem and run the command again. With `--json`, each finding has a `range` in the original file. If an error appears only after conversion, the message gives the converted line and column and `range` is `null`.
 
 Then check the app for each platform you ship. A check without a host can pass even when every target refuses the app. For example, check the iOS build with this command.
 

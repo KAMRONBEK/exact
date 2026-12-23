@@ -229,12 +229,17 @@ fn compiler_diagnostic(id: Id, err: &contract::CompileError) -> Diagnostic {
     }
 }
 
-/// A finding for an error in `text`, with its range there.
-pub(super) fn located(file: &str, text: &str, err: &contract::CompileError) -> Diagnostic {
-    let mut diag = compiler_diagnostic(ids::CHECK_FINDING, err);
-    diag.range = contract::edits::span_byte_range(text, err.span)
-        .map(|(start, end)| Range::in_text(file, text, start, end));
-    diag
+/// Share the source index across findings for one file.
+pub(super) fn located<'a>(
+    file: &str,
+    text: &'a str,
+) -> impl FnMut(&contract::CompileError) -> Diagnostic + 'a {
+    let mut locate = contract::edits::diagnostic_ranges(file.into(), text);
+    move |err| {
+        let mut diag = compiler_diagnostic(ids::CHECK_FINDING, err);
+        diag.range = locate(err.span);
+        diag
+    }
 }
 
 pub(super) fn check_source(
@@ -348,21 +353,11 @@ pub(super) fn check_source(
 
     let mut ranges = std::collections::BTreeMap::<&Path, _>::new();
     let mut locate = |file, text, span: contract_syntax::Span| {
-        let (relative, lookup) = ranges.entry(file).or_insert_with_key(|path| {
-            (
-                rel_display(&request.cwd, &path.to_string_lossy()),
-                contract::edits::span_ranges(text),
-            )
+        let lookup = ranges.entry(file).or_insert_with_key(|path| {
+            let name = rel_display(&request.cwd, &path.to_string_lossy());
+            contract::edits::diagnostic_ranges(name, text)
         });
-        let (start, end) = lookup(span)?;
-        let prefix = text[..start].rsplit('\n').next().unwrap();
-        Some(Range {
-            file: relative.clone(),
-            start,
-            end,
-            line: span.line as usize,
-            column: prefix.chars().count() + 1,
-        })
+        lookup(span)
     };
     for item in &report.diagnostics {
         let err = &item.error;
