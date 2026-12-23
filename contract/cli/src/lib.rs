@@ -63,7 +63,7 @@ use lowered::{
 };
 mod manifest;
 mod migrate_styles;
-pub use migrate_styles::migrate_source;
+pub use migrate_styles::{migrate_source, migration_refusals};
 mod preflight;
 pub use preflight::{module_findings, preflight, PreflightDiagnostic};
 /// Multi-file preview listing and hostless layout + a11y verification (`LLP 1223.003` D3).
@@ -136,7 +136,7 @@ pub use manifest::{
     Widget, WEB_FIX, WEB_OUTPUT_DIRECTORIES, WEB_PATHS,
 };
 pub use map::{
-    compile_path_mapped_inline, compile_path_mapped_with_omissions,
+    binding_declarations, compile_path_mapped_inline, compile_path_mapped_with_omissions,
     compile_path_mapped_with_omissions_and_warnings, contract_revision, contract_revision_label,
     paint_row, plan_digest, ComponentLocations, DevelopmentLocation, DevelopmentTable, SourceMap,
 };

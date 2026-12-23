@@ -1,35 +1,50 @@
 #[test]
-fn uikit_button_advisory_updates_use_the_selected_property() {
-    let (prop, field) = if cfg!(exact_advisory) {
-        ("aria-description", r#"aria-description="Field hint""#)
-    } else {
-        ("title", "")
-    };
-    let plan = contract::compile(&format!(
+fn advisory_updates_use_the_selected_property() {
+    let plan = contract::compile(
         r#"component App:
   state count = 0
+  state hint = "First"
+  state enabled = true
   action step:
+    hint = count == 0 ? "Second" : ""
     count = count + 1
   view:
     column:
-      button "Share" {prop}=(count == 0 ? "First" : "Second") press=step
-      input aria-label="Name" {field}
+      button "Share" testId="button" title=(count == 0 ? "Share" : "Send") aria-description=hint press=step
+      input aria-label="Name" testId="field" title="Editor" aria-description=hint
+      input type="checkbox" switch bind=enabled aria-label="Daily reminder" testId="switch" aria-description=hint
+      text "Guide" href="/guide" testId="link" aria-description=hint
+      column role="img" aria-label="Chart" testId="image" aria-description=hint
 "#,
-    ))
+    )
     .unwrap();
-    let (mut engine, mut scene, _) = mount(plan, &[]);
-    let rows = &scene.tables().sides.advisory_titles;
-    assert_eq!(rows.len(), 1);
-    let (&key, (_, text)) = rows.iter().next().unwrap();
-    assert_eq!(text, "First");
-    let node = key as u32;
-    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
-    assert_eq!(engine.run(), Verdict::Accepted);
-    apply_next(&mut engine, &mut scene);
-    assert_eq!(
-        scene.row::<exact_scene::AdvisoryTitle>(node).unwrap().1,
-        "Second"
-    );
+    let names = ["button", "field", "switch", "link", "image"];
+    let (mut engine, mut scene, nodes) = mount(plan, &names);
+    for (step, hint) in [Some("First"), Some("Second"), None]
+        .into_iter()
+        .enumerate()
+    {
+        if step > 0 {
+            assert_eq!(
+                engine.post(Event::Press { node: nodes[0] }),
+                Verdict::Queued
+            );
+            assert_eq!(engine.run(), Verdict::Accepted);
+            apply_next(&mut engine, &mut scene);
+        }
+        for (&node, name) in nodes.iter().zip(names) {
+            let expected = match name {
+                _ if cfg!(exact_advisory) => hint,
+                "button" => Some(if step == 0 { "Share" } else { "Send" }),
+                "field" => Some("Editor"),
+                _ => None,
+            };
+            let actual = scene
+                .row::<exact_scene::AdvisoryTitle>(node)
+                .map(|r| r.1.as_str());
+            assert_eq!(actual, expected, "{name} at step {step}");
+        }
+    }
 }
 
 #[test]

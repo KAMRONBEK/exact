@@ -1,5 +1,4 @@
 use super::*;
-use crate::api::Range;
 use crate::test_faults::Release;
 use exact_engine_api::{FailureKind, Reply};
 use std::path::PathBuf;
@@ -384,23 +383,22 @@ test "ordinary release"
   expect tree missing "failure"
 "#;
     let tests = parse(&dir.0, script, CompileMode::Development).unwrap();
-    let suite = crate::startup::SuitePlan::new(true, None);
+    let plan = crate::startup::ordinary(&dir.0, CompileMode::Development).unwrap();
+    let suite = SuitePlan::new(plan, true, None);
+    let carrier = crate::built_carrier();
+    let app = TestApp {
+        suite: Some(&suite),
+        ..TestApp::new(&dir.0, &carrier)
+    };
     for (index, test) in tests.iter().enumerate() {
-        run_case(
-            (&dir.0, &dir.0),
-            crate::built_carrier(),
-            test,
-            CompileMode::Development,
-            Some(&suite),
-            |_, run| {
-                assert!(run.hits.is_empty() && run.assertions.is_empty(), "{run:?}");
-                assert_eq!(run.failures.len(), usize::from(index == 0), "{run:?}");
-                if index == 0 {
-                    assert!(run.failures[0].contains("matched no release"), "{run:?}");
-                }
-                Ok(())
-            },
-        )
+        app.run(test, CompileMode::Development, |_, run| {
+            assert!(run.hits.is_empty() && run.assertions.is_empty(), "{run:?}");
+            assert_eq!(run.failures.len(), usize::from(index == 0), "{run:?}");
+            if index == 0 {
+                assert!(run.failures[0].1.contains("matched no release"), "{run:?}");
+            }
+            Ok(())
+        })
         .unwrap();
         // An edit between cases belongs to the next invocation, not this suite.
         std::fs::write(dir.0.join("app.contract"), "invalid").unwrap();
@@ -475,11 +473,11 @@ fn an_aborted_test_reports_its_unused_failure() {
         |client, result| {
             assert_eq!(result.failures.len(), 2, "{result:?}");
             assert!(
-                result.failures[0].contains("matched no release"),
+                result.failures[0].1.contains("matched no release"),
                 "{result:?}"
             );
             assert!(
-                result.failures[1].contains("no control \"missing\""),
+                result.failures[1].1.contains("no control \"missing\""),
                 "{result:?}"
             );
             assert!(
@@ -659,11 +657,10 @@ fn card_app(card: &str) -> Dir {
 
 /// The failures of each test the outcome reports, by name.
 fn failures(outcome: &exact_op::Outcome) -> Vec<(String, Vec<String>)> {
-    let rows = outcome.result["tests"]
+    outcome.result["tests"]
         .as_array()
-        .cloned()
-        .unwrap_or_default();
-    (rows.iter())
+        .into_iter()
+        .flatten()
         .map(|row| {
             let failed = row["failures"].as_array().unwrap().iter();
             let failed = failed.map(|f| f.as_str().unwrap().to_owned());
@@ -949,13 +946,12 @@ component App:
                 assert_eq!(observed.assertions.len(), 1, "{condition}: {observed:?}");
                 if condition == "visits == \"1\"" {
                     assert_eq!(
-                        observed.assertions[0],
+                        observed.assertions[0].1,
                         r#"state visits: expected == "1", got 1"#
                     );
                 }
-                assert!(
-                    observed.assertions[0].contains(condition.split_whitespace().next().unwrap())
-                );
+                let path = condition.split_whitespace().next().unwrap();
+                assert!(observed.assertions[0].1.contains(path));
                 Ok(())
             },
         )
@@ -1018,7 +1014,7 @@ component App:
         |_, observed| {
             assert!(observed.failures.is_empty(), "{observed:?}");
             assert_eq!(
-                observed.assertions,
+                messages(observed.assertions),
                 [
                     "state rows.length: expected == 3, got 2",
                     r#"state rows.length: expected == "2", got 2"#,
@@ -1112,7 +1108,7 @@ test "a container supplies no text baseline":
             assert!(result.failures.is_empty(), "{result:?}");
             if let Some(expected) = expected {
                 assert_eq!(result.assertions.len(), 1, "{result:?}");
-                assert!(result.assertions[0].contains(expected), "{result:?}");
+                assert!(result.assertions[0].1.contains(expected), "{result:?}");
             } else {
                 assert!(result.assertions.is_empty(), "{result:?}");
             }
@@ -1220,26 +1216,25 @@ test "second"
         typescript: |input| build(input.app, input.declarations, input.sources),
         rust: |_, _| Ok(None),
     };
-    let suite = crate::startup::SuitePlan::new(true, Some(build));
     let mode = CompileMode::Authored;
+    let plan = crate::startup::ordinary(&dir.0, mode).unwrap();
+    let suite = SuitePlan::new(plan, true, Some(build));
     let tests = parse(&dir.0, source, mode).unwrap();
     assert_eq!(tests.len(), 2);
+    let carrier = crate::built_carrier();
+    let app = TestApp {
+        suite: Some(&suite),
+        ..TestApp::new(&dir.0, &carrier)
+    };
     for (index, test) in tests.iter().enumerate() {
-        run_case(
-            (&dir.0, &dir.0),
-            crate::built_carrier(),
-            test,
-            mode,
-            Some(&suite),
-            |_, result| {
-                assert!(
-                    result.failures.is_empty() && result.assertions.is_empty(),
-                    "{result:?}"
-                );
-                assert_eq!(result.carrier_asks, 1);
-                Ok(())
-            },
-        )
+        app.run(test, mode, |_, result| {
+            assert!(
+                result.failures.is_empty() && result.assertions.is_empty(),
+                "{result:?}"
+            );
+            assert_eq!(result.carrier_asks, 1);
+            Ok(())
+        })
         .unwrap();
         if index == 0 {
             std::fs::remove_file(dir.0.join("app.ts")).unwrap();

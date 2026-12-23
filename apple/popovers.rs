@@ -877,6 +877,10 @@ pub fn anchored<'p>(
     }
 }
 
+pub fn has_panel(plan: &Plan) -> bool {
+    panel_nodes(plan).is_some_and(|nodes| !nodes.is_empty())
+}
+
 /// The engine resolves ordinary invocations by id. A repeated route or a
 /// second matching name needs the visit-aware menu resolver instead.
 fn panel_nodes(plan: &Plan) -> Option<BTreeSet<NodesId>> {

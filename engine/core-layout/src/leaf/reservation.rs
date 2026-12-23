@@ -65,13 +65,7 @@ impl CoreLeaf {
             let (mut cand, pts) = measurer
                 .unwrapped(line, font, i32::MAX)
                 .map_err(|_| LeafFailure::InvalidReply)?;
-            if let Some(p) = pts {
-                if p[0] >= 0. {
-                    if let Ok(u) = LayoutUnit::from_f64(f64::from(p[0]), Rounding::Ceil) {
-                        cand.width = cand.width.max(u.raw());
-                    }
-                }
-            }
+            round_unwrapped_width(&mut cand.width, pts);
             if cand.width < 0 || cand.height < 0 {
                 return Err(LeafFailure::InvalidReply);
             }

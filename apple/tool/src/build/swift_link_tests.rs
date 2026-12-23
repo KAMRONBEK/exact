@@ -51,11 +51,11 @@ fn macos_release_passes_options_to_the_right_driver_stage() {
         for flag in [
             "-dead_strip_dylibs",
             "-no_exported_symbols",
-            "-objc_stubs_small",
             "-no_function_starts",
         ] {
             assert!(passes(flag), "{link:?}");
         }
+        assert!(!passes("-objc_stubs_small"), "{link:?}");
         assert_eq!(passes("-no_adhoc_codesign"), !unsigned);
         // Preserve DWARF for dsymutil and the Rust thread-local zero-fill layout.
         assert!(!link
@@ -1411,7 +1411,7 @@ fn only_observed_editors_link_selection_beside_a_search_field() {
             let links = emitted(hooks);
             assert_eq!(links.contains("struct TextAreaSelections"), !observed);
             assert_eq!(links.contains("extension SearchClear"), observed);
-            assert_eq!(links.contains("r.selection_change"), observed);
+            assert_eq!(links.contains("r.editor_events"), observed);
         }
     }
 }

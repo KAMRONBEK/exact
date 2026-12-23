@@ -479,7 +479,8 @@ final class SessionView: UIView {
     onAppearance?()
   }
   func updateShortcutMenu(_: Revision, _: Bool, _: [UInt32]) {}
-  func applyButtonHint(_: UIView, _: ExactSceneNode, _: Snapshot) {}
+  func applyViewlessHint(_: ExactSceneNode, _: Snapshot) {}
+  func applyControlHint(_: UIView, _: ExactSceneNode, _: Snapshot) {}
   func updateDocumentTitle(contextChanged: Bool, revision: SceneRevision) {}
   func headingFont(_ id: UInt32) -> UIFont? { nil }
   func styledFont(_ id: UInt32, _ font: UIFont) -> UIFont { font }

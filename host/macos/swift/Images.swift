@@ -567,7 +567,7 @@ final class MacImageLoader {
   }
 
   private var assetWaiters: [CacheKey: [(Result<MacLoadedImage, Error>) -> Void]] = [:]
-  private lazy var appFiles = ImagePixels.AppFiles(
+  private lazy var appFiles = ExactAppFiles(
     home: NSHomeDirectory(), mac: (Bundle.main.bundleIdentifier ?? "", NSTemporaryDirectory()))
 
   var hasPendingLoads: Bool { !flights.isEmpty || !assetWaiters.isEmpty }
@@ -643,7 +643,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   private var lastSymbolBounds: CGSize { symbolDrawing?.size ?? .zero }
   var axHidden = false
   private let imageLayer = CALayer()
-  weak var edgeBinding: NSLayoutConstraint?
+  var edgeBindings: [NSLayoutConstraint] = []
   private var backdrop: NSView?
   var imageEdges: UInt32 = 0 { didSet { if oldValue != imageEdges { remountEdges() } } }
   override func viewDidMoveToWindow() {
@@ -667,6 +667,9 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   // Non-interactive images pass clicks through to enclosing buttons (`apps/shop`, `apps/apple-images`).
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   private func remountEdges() {
+    // Offset anchors can outlive the old backdrop during a navigation transition.
+    NSLayoutConstraint.deactivate(edgeBindings)
+    edgeBindings = []
     imageLayer.removeFromSuperlayer()
     backdrop?.removeFromSuperview()
     let pair = mountImageEdges(self, imageEdges)
@@ -869,8 +872,10 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     // Feeding the placed frame into AppKit's measurement can make the next frame grow.
     var cfg = NSImage.SymbolConfiguration(pointSize: drawing.pointSize, weight: drawing.weight)
     if let paint = drawing.paint { cfg = cfg.applying(paint) }
+    let icon = macTemplateIcon(name, drawing.pointSize)
     guard
-      let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: axLabel)?
+      let img = icon
+        ?? NSImage(systemSymbolName: symbolName, accessibilityDescription: axLabel)?
         .withSymbolConfiguration(cfg)
     else {
       if currentImage == nil { onNatural?(nil) }
@@ -885,7 +890,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       ?? (drawing.appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         ? Self.darkSymbolInk : Self.lightSymbolInk)
     if let cg = symbolBitmap(
-      img, size: targetSize, tint: drawing.paint == nil ? effectiveTint : nil)
+      img, size: targetSize, tint: icon != nil || drawing.paint == nil ? effectiveTint : nil)
     {
       (symbolDrawing, currentImage) = (drawing, cg)
       displayImage(img.size)
@@ -927,7 +932,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   }
 
   override func layout() {
-    if backdrop != nil && edgeBinding?.isActive != true { remountEdges() }
+    if edgeBindings.contains(where: { !$0.isActive }) { remountEdges() }
     super.layout()
     updateDisplayScale()
     edgeLayers?.layout(self)

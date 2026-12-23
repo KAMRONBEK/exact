@@ -10,14 +10,14 @@ use std::sync::{mpsc, Arc, Mutex};
 struct Read {
     url: String,
     accept: String,
-    #[cfg(any(feature = "sends", feature = "loopback-post"))]
+    #[cfg(any(feature = "sends", feature = "web-writes", feature = "loopback-post"))]
     body: Option<Vec<u8>>,
     answer: Answer,
 }
 
 enum Answer {
     Data(HttpAnswer),
-    #[cfg(all(target_os = "linux", feature = "reads"))]
+    #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
     Png(Box<dyn FnOnce(Option<exact_linux_api::Raster>) + Send>),
 }
 
@@ -30,6 +30,30 @@ impl Reads {
     #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
     pub fn open() -> Result<Self, String> {
         Self::workers(&agent(), 4, 16, response)
+    }
+
+    /// Fetch and decode a still. False means the URL is refused or the queue is full.
+    #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
+    pub fn picture(
+        &self,
+        url: String,
+        answer: Box<dyn FnOnce(Option<exact_linux_api::Raster>) + Send>,
+    ) -> bool {
+        exact_linux_api::read_url(&url)
+            && self
+                .0
+                .try_send(Read {
+                    url,
+                    accept: "image/png, image/jpeg, image/webp".into(),
+                    #[cfg(any(
+                        feature = "sends",
+                        feature = "web-writes",
+                        feature = "loopback-post"
+                    ))]
+                    body: None,
+                    answer: Answer::Png(answer),
+                })
+                .is_ok()
     }
 
     fn workers(
@@ -50,7 +74,11 @@ impl Reads {
                     let next = rx.lock().unwrap().recv();
                     let Ok(job) = next else { break };
                     let request = || {
-                        #[cfg(any(feature = "sends", feature = "loopback-post"))]
+                        #[cfg(any(
+                            feature = "sends",
+                            feature = "web-writes",
+                            feature = "loopback-post"
+                        ))]
                         if let Some(body) = &job.body {
                             return submit(agent.post(&job.url), body);
                         }
@@ -60,7 +88,10 @@ impl Reads {
                     match job.answer {
                         Answer::Data(data) if !data.closed() => data.give(read()),
                         Answer::Data(_) => (),
-                        #[cfg(all(target_os = "linux", feature = "reads"))]
+                        #[cfg(any(
+                            feature = "web-reads",
+                            all(target_os = "linux", feature = "reads")
+                        ))]
                         Answer::Png(done) => done(match read() {
                             Reply::Response { body, .. } => exact_linux_api::raster(&body).ok(),
                             _ => None,
@@ -81,17 +112,7 @@ impl Http for Reads {
         url: String,
         answer: Box<dyn FnOnce(Option<exact_linux_api::Raster>) + Send>,
     ) -> bool {
-        exact_linux_api::read_url(&url)
-            && self
-                .0
-                .try_send(Read {
-                    url,
-                    accept: "image/png, image/jpeg, image/webp".into(),
-                    #[cfg(any(feature = "sends", feature = "loopback-post"))]
-                    body: None,
-                    answer: Answer::Png(answer),
-                })
-                .is_ok()
+        self.picture(url, answer)
     }
 
     fn submit(&mut self, work: &Work<Capability>, answer: HttpAnswer) {
@@ -108,7 +129,7 @@ impl Http for Reads {
             url: work.url.clone(),
             accept: accept.clone(),
             answer: Answer::Data(answer),
-            #[cfg(any(feature = "sends", feature = "loopback-post"))]
+            #[cfg(any(feature = "sends", feature = "web-writes", feature = "loopback-post"))]
             body: None,
         };
         self.queue(job);
@@ -126,8 +147,34 @@ impl Http for Option<Reads> {
     }
 }
 
+/// An embedding chooses the carrier when it opens the window.
+#[cfg(feature = "web-writes")]
+impl Http for Option<Box<dyn Http>> {
+    fn submit(&mut self, work: &Work<Capability>, answer: HttpAnswer) {
+        match self {
+            Some(http) => http.submit(work, answer),
+            None => answer.give(refused("this session has no HTTP provider")),
+        }
+    }
+
+    fn dispatch<'a>(
+        &mut self,
+        owner: &dyn Fn(&Capability) -> Option<exact_core_engine::HttpOwner<'a>>,
+    ) {
+        if let Some(http) = self {
+            http.dispatch(owner);
+        }
+    }
+
+    fn finished(&mut self, capability: &Capability) {
+        if let Some(http) = self {
+            http.finished(capability);
+        }
+    }
+}
+
 impl Reads {
-    #[cfg(any(feature = "sends", feature = "loopback-post"))]
+    #[cfg(any(feature = "sends", feature = "web-writes", feature = "loopback-post"))]
     pub(crate) fn post_json(&self, url: String, body: Vec<u8>, answer: HttpAnswer) {
         self.queue(Read {
             url,
@@ -144,7 +191,7 @@ impl Reads {
             };
             match job.answer {
                 Answer::Data(data) => data.give(refused("HTTP read queue unavailable")),
-                #[cfg(all(target_os = "linux", feature = "reads"))]
+                #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
                 Answer::Png(_) => (),
             }
         }
@@ -296,7 +343,7 @@ impl Loopback {
         self.reads.queue(Read {
             url: work.url.clone(),
             accept: "application/json".into(),
-            #[cfg(any(feature = "sends", feature = "loopback-post"))]
+            #[cfg(any(feature = "sends", feature = "web-writes", feature = "loopback-post"))]
             body: None,
             answer: Answer::Data(answer),
         });
@@ -323,7 +370,7 @@ fn single_json(reply: Response) -> Result<Reply, ureq::Error> {
     response(reply)
 }
 
-#[cfg(all(target_os = "linux", feature = "sends"))]
+#[cfg(any(feature = "web-writes", all(target_os = "linux", feature = "sends")))]
 pub(crate) fn send(
     agent: &ureq::Agent,
     method: &str,
@@ -333,12 +380,12 @@ pub(crate) fn send(
     let request = match method {
         "POST" => agent.post(url),
         "PATCH" => agent.patch(url),
-        _ => return Ok(refused("unsupported Linux submission")),
+        _ => return Ok(refused("unsupported submission")),
     };
     submit(request, body).and_then(response)
 }
 
-#[cfg(any(feature = "sends", feature = "loopback-post"))]
+#[cfg(any(feature = "sends", feature = "web-writes", feature = "loopback-post"))]
 fn submit(
     request: ureq::RequestBuilder<ureq::typestate::WithBody>,
     body: &[u8],

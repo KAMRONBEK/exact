@@ -1,6 +1,7 @@
 //! Project the scene into GTK widgets. Each activation belongs to one shown target.
 pub(super) mod aim;
 use super::*;
+use accesskit::Role as Ak;
 use exact_scene::{state, Role};
 use gtk4::{
     accessible::State, AccessibleRole as Ar, AccessibleTristate as Tri, InputHints, InputPurpose,
@@ -92,49 +93,6 @@ pub(super) fn wheel_step(
 ) -> bool {
     // A shifted document still needs its rows from the worker.
     shift == 0 && events.any(|(unit, stop)| unit == gdk::ScrollUnit::Wheel && !stop)
-}
-
-// An input arriving just after paint can miss the next refresh.
-// Advance only the pending clock source. GTK still runs layout and paint.
-pub(super) fn draw_input(widget: &Widget) {
-    use glib::translate::{from_glib_none, ToGlibPtr};
-    let context = glib::MainContext::default();
-    let Some(clock) = widget.frame_clock().filter(|_| context.is_owner()) else {
-        return;
-    };
-    // SAFETY: GTK owns the clock and its sources on this thread. Keep the
-    // clock live and take a source reference before returning to the loop.
-    let source: Option<glib::Source> = unsafe {
-        from_glib_none(glib::ffi::g_main_context_find_source_by_user_data(
-            context.to_glib_none().0,
-            clock.as_ptr().cast(),
-        ))
-    };
-    if let Some(source) = source {
-        let now = glib::monotonic_time();
-        advance_frame(&source, now, clock.refresh_info(now).0);
-    }
-}
-
-fn advance_frame(source: &glib::Source, now: i64, interval: i64) {
-    let remaining = source.ready_time().saturating_sub(now);
-    // After an idle paint GTK can add a 60 Hz period on a faster display.
-    let limit = interval.saturating_add(interval.max(16_667));
-    if interval <= 0 || !(1..=limit).contains(&remaining) {
-        return;
-    }
-    // Source names are implementation details. Leave unknown schedulers alone.
-    let expected = match source.name().as_deref() {
-        Some("[gtk] gdk_frame_clock_flush_idle") => glib::ffi::G_PRIORITY_DEFAULT + 1,
-        Some("[gtk] gdk_frame_clock_paint_idle") => gdk::PRIORITY_REDRAW as i32,
-        _ => return,
-    };
-    if source.priority() == expected {
-        use glib::translate::ToGlibPtr;
-        // SAFETY: the reference keeps the source alive. Zero makes it ready
-        // for normal dispatch without calling GTK reentrantly.
-        unsafe { glib::ffi::g_source_set_ready_time(source.to_glib_none().0, 0) };
-    }
 }
 
 glib::wrapper! {
@@ -445,64 +403,69 @@ impl WidgetImpl for GroupData {
     }
 }
 
-pub(super) fn structure(role: Role) -> Option<Ar> {
+/// How each presenter names the roles that say how a box's contents belong together.
+pub(super) fn structures(role: Role) -> Option<(Ar, Ak)> {
     Some(match role {
-        Role::Alert => Ar::Alert,
-        Role::Alertdialog => Ar::AlertDialog,
-        Role::Application => Ar::Application,
-        Role::Article => Ar::Article,
-        Role::Banner => Ar::Banner,
-        Role::Blockquote => Ar::BlockQuote,
-        Role::Caption => Ar::Caption,
-        Role::Cell => Ar::Cell,
-        Role::Columnheader => Ar::ColumnHeader,
-        Role::Comment => Ar::Comment,
-        Role::Dialog => Ar::Dialog,
-        Role::Document => Ar::Document,
-        Role::Feed => Ar::Feed,
-        Role::Form => Ar::Form,
-        Role::Grid => Ar::Grid,
-        Role::Gridcell => Ar::GridCell,
-        Role::Group => Ar::Group,
-        Role::Heading => Ar::Heading,
-        Role::List => Ar::List,
-        Role::Listbox => Ar::ListBox,
-        Role::Listitem => Ar::ListItem,
-        Role::Log => Ar::Log,
-        Role::Main => Ar::Main,
-        Role::Marquee => Ar::Marquee,
-        Role::Math => Ar::Math,
-        Role::Menu => Ar::Menu,
-        Role::Menubar => Ar::MenuBar,
-        Role::Navigation => Ar::Navigation,
-        Role::Note => Ar::Note,
-        Role::Option => Ar::Option,
-        Role::Paragraph => Ar::Paragraph,
-        Role::Radiogroup => Ar::RadioGroup,
-        Role::Row => Ar::Row,
-        Role::Rowgroup => Ar::RowGroup,
-        Role::Rowheader => Ar::RowHeader,
-        Role::Search => Ar::Search,
-        Role::Separator => Ar::Separator,
-        Role::Status => Ar::Status,
-        Role::Table => Ar::Table,
-        Role::Tablist => Ar::TabList,
-        Role::Tabpanel => Ar::TabPanel,
-        Role::Time => Ar::Time,
-        Role::Timer => Ar::Timer,
-        Role::Toolbar => Ar::Toolbar,
-        Role::Tooltip => Ar::Tooltip,
-        Role::Tree => Ar::Tree,
-        Role::Treegrid => Ar::TreeGrid,
-        Role::Treeitem => Ar::TreeItem,
-        Role::Complementary
-        | Role::Code
-        | Role::Contentinfo
-        | Role::Region
-        | Role::Searchbox
-        | Role::Meter => Ar::Group,
+        Role::Alert => (Ar::Alert, Ak::Alert),
+        Role::Alertdialog => (Ar::AlertDialog, Ak::AlertDialog),
+        Role::Application => (Ar::Application, Ak::Application),
+        Role::Article => (Ar::Article, Ak::Article),
+        Role::Banner => (Ar::Banner, Ak::Banner),
+        Role::Blockquote => (Ar::BlockQuote, Ak::Blockquote),
+        Role::Caption => (Ar::Caption, Ak::Caption),
+        Role::Cell => (Ar::Cell, Ak::Cell),
+        Role::Columnheader => (Ar::ColumnHeader, Ak::ColumnHeader),
+        Role::Comment => (Ar::Comment, Ak::Comment),
+        Role::Dialog => (Ar::Dialog, Ak::Dialog),
+        Role::Document => (Ar::Document, Ak::Document),
+        Role::Feed => (Ar::Feed, Ak::Feed),
+        Role::Form => (Ar::Form, Ak::Form),
+        Role::Grid => (Ar::Grid, Ak::Grid),
+        Role::Gridcell => (Ar::GridCell, Ak::GridCell),
+        Role::Group => (Ar::Group, Ak::Group),
+        Role::Heading => (Ar::Heading, Ak::Heading),
+        Role::List => (Ar::List, Ak::List),
+        Role::Listbox => (Ar::ListBox, Ak::ListBox),
+        Role::Listitem => (Ar::ListItem, Ak::ListItem),
+        Role::Log => (Ar::Log, Ak::Log),
+        Role::Main => (Ar::Main, Ak::Main),
+        Role::Marquee => (Ar::Marquee, Ak::Marquee),
+        Role::Math => (Ar::Math, Ak::Math),
+        Role::Menu => (Ar::Menu, Ak::Menu),
+        Role::Menubar => (Ar::MenuBar, Ak::MenuBar),
+        Role::Navigation => (Ar::Navigation, Ak::Navigation),
+        Role::Note => (Ar::Note, Ak::Note),
+        Role::Option => (Ar::Option, Ak::ListBoxOption),
+        Role::Paragraph => (Ar::Paragraph, Ak::Paragraph),
+        Role::Radiogroup => (Ar::RadioGroup, Ak::RadioGroup),
+        Role::Row => (Ar::Row, Ak::Row),
+        Role::Rowgroup => (Ar::RowGroup, Ak::RowGroup),
+        Role::Rowheader => (Ar::RowHeader, Ak::RowHeader),
+        Role::Search => (Ar::Search, Ak::Search),
+        Role::Separator => (Ar::Separator, Ak::Splitter),
+        Role::Status => (Ar::Status, Ak::Status),
+        Role::Table => (Ar::Table, Ak::Table),
+        Role::Tablist => (Ar::TabList, Ak::TabList),
+        Role::Tabpanel => (Ar::TabPanel, Ak::TabPanel),
+        Role::Time => (Ar::Time, Ak::Time),
+        Role::Timer => (Ar::Timer, Ak::Timer),
+        Role::Toolbar => (Ar::Toolbar, Ak::Toolbar),
+        Role::Tooltip => (Ar::Tooltip, Ak::Tooltip),
+        Role::Tree => (Ar::Tree, Ak::Tree),
+        Role::Treegrid => (Ar::TreeGrid, Ak::TreeGrid),
+        Role::Treeitem => (Ar::TreeItem, Ak::TreeItem),
+        Role::Complementary => (Ar::Group, Ak::Complementary),
+        Role::Contentinfo => (Ar::Group, Ak::ContentInfo),
+        Role::Region => (Ar::Group, Ak::Region),
         _ => return None,
     })
+}
+
+pub(super) fn structure(role: Role) -> Option<Ar> {
+    match role {
+        Role::Code | Role::Searchbox | Role::Meter => Some(Ar::Group),
+        role => structures(role).map(|(role, _)| role),
+    }
 }
 
 fn standalone_image(c: &Control) -> bool {
@@ -733,11 +696,11 @@ pub(super) fn restack<'a>(
     }
 }
 
-mod content;
+pub(super) mod content;
 mod hints;
 mod rows;
 use content::replace_entry;
-pub(super) use content::replace_text;
+pub(super) use content::{draw_input, mark_paint, replace_text};
 pub(super) use rows::{plain as plain_row, Mounts};
 #[cfg(feature = "commands")]
 pub(super) mod history;
@@ -963,24 +926,6 @@ impl Native {
                 || self.widget.is::<ProgressBar>() == (c.state & state::VALUED != 0))
     }
 
-    pub fn create(
-        c: &Control,
-        tx: Sender<Action>,
-        serial: Rc<Cell<u64>>,
-        mounts: &Mounts,
-        #[cfg(feature = "providers")] views: &views::Registry,
-    ) -> Result<Self, String> {
-        Self::bind(
-            c,
-            tx,
-            serial,
-            mounts,
-            None,
-            #[cfg(feature = "providers")]
-            views,
-        )
-    }
-
     pub(super) fn bind(
         c: &Control,
         tx: Sender<Action>,
@@ -1098,6 +1043,7 @@ impl Native {
             Kind::Text => {
                 let text = label(gtk4::Align::Fill);
                 text.set_xalign(0.);
+                content::keep_measured(&text);
                 text.upcast()
             }
             Kind::Progress if c.state & state::VALUED != 0 => ProgressBar::new().upcast(),

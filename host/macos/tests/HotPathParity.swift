@@ -637,6 +637,7 @@ func macRetainsFocus(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func forwardBoxWheelToScrollOwner(_ v: NSView, _ e: NSEvent) -> Bool { false }
 func removeAppMaterialFromBox(_ box: SceneBoxView, savingFor host: SessionView? = nil) {}
 func macGlassContent(_ v: NSView) -> NSView? { nil }
+func macBackdropRadius(_ box: SceneBoxView) -> CGFloat? { nil }
 func macGlassOwner(_ v: NSView) -> UInt32? { nil }
 func appContextClick(_ box: SceneBoxView) -> Bool { false }
 func isLocalDropHit(_ box: SceneBoxView) -> Bool { false }

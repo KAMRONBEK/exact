@@ -575,7 +575,9 @@ test('small labels have at least 4.5:1 contrast in light and dark (WCAG 1.4.3)',
     await page.getByTestId('search-open').click();
     await page.locator('#search-hits a.exact-search-hit').first().waitFor();
     const inDialog = await ratios(['Get started', 'Navigate', 'Open', 'Close', 'Search by'].map(text => ['dialog', text]));
-    expect([colorScheme, [...onPage, ...inDialog].filter(([, ratio]) => !(ratio >= 4.5))]).toEqual([colorScheme, []]);
+    await visit(page, '/');
+    const landing = await ratios([['#landing-actions', 'Learn more'], ['.metrics', 'Minimum'], ['thead', 'Median LCP'], ['tbody', 'Home']]);
+    expect([colorScheme, [...onPage, ...inDialog, ...landing].filter(([, ratio]) => !(ratio >= 4.5))]).toEqual([colorScheme, []]);
   });
 });
 
@@ -1171,6 +1173,7 @@ test('landing page links and copy control have no underline at rest or hover and
   const controls = page.locator('#landing-header a[href], #landing-actions a[href], #landing-actions button');
   expect(await controls.evaluateAll(items => items.map(item => item.getAttribute('href') ?? item.innerText))).toEqual([
     'https://github.com/expo/exact', '/docs', 'https://github.com/expo/exact/stargazers', '/docs', 'Try it',
+    '#design-principles',
   ]);
   for (const link of await controls.all()) {
     const label = await link.innerText();

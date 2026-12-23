@@ -58,7 +58,7 @@ private fun SceneState.inlineFragments(node: SceneNode, view: ExactCanvasView?, 
     if (layout == null && glyphs == null) return
     val edges = node.fieldHints
     var offset = 0
-    textRuns(node, accessible = false) { run ->
+    textRuns(node, accessible = false) { run, _ ->
         val start = offset
         offset += if (glyphs == null) run.text.length else run.text.encodeToByteArray().size
         var action = run

@@ -146,6 +146,7 @@ impl ItemSolvers {
         (supported && non_scrolling_overflow(style)).then_some((has_kids, is_leaf))
     }
 
+    /// What [`Self::supports`] says of an item, and its alignment in each axis.
     fn eligible(
         &self,
         tree: &dyn LayoutTree,
@@ -153,19 +154,7 @@ impl ItemSolvers {
         calc: &CalcTable,
         node: NodeKey,
         info: &NodeInfo<'_>,
-    ) -> Option<(bool, bool)> {
-        let (has_kids, is_leaf, _, _) = self.eligible_aligned(tree, parent, calc, node, info)?;
-        Some((has_kids, is_leaf))
-    }
-
-    fn eligible_aligned(
-        &self,
-        tree: &dyn LayoutTree,
-        parent: &BoxStyle,
-        calc: &CalcTable,
-        node: NodeKey,
-        info: &NodeInfo<'_>,
-    ) -> Option<(bool, bool, [AlignSelf; 2], [bool; 2])> {
+    ) -> Option<((bool, bool), [(AlignSelf, bool); 2])> {
         let style = info.style;
         if !plain_item(info)
             || style.grid_container.projected_subgrid
@@ -175,7 +164,7 @@ impl ItemSolvers {
         {
             return None;
         }
-        let (has_kids, is_leaf) = self.supports(tree, node, info)?;
+        let solved = self.supports(tree, node, info)?;
         let auto = GridAlignment::default();
         let alignments = if style.grid_item.justify_self == auto
             && style.grid_item.align_self == auto
@@ -193,12 +182,7 @@ impl ItemSolvers {
                 return None;
             }
         }
-        Some((
-            has_kids,
-            is_leaf,
-            [alignments[0].0, alignments[1].0],
-            [alignments[0].1, alignments[1].1],
-        ))
+        Some((solved, alignments))
     }
 }
 
@@ -259,9 +243,7 @@ fn try_answer_cold_grid_intrinsic(
                 input.env,
                 calc,
                 cold.leaf_memos,
-                cols,
-                col_start,
-                col_end,
+                &mut cols[col_start..col_end],
             )?;
         }
         item_len += 1;
@@ -381,8 +363,7 @@ pub(crate) fn try_answer_cold_grid(
         if cs.display == Display::None {
             continue;
         }
-        let (has_kids, is_leaf, align, safe) =
-            solvers.eligible_aligned(tree, s, calc, ch, &cinfo)?;
+        let ((has_kids, is_leaf), align) = solvers.eligible(tree, s, calc, ch, &cinfo)?;
         let place =
             parse_simple_placement(cs.grid_item.placement[0], cs.grid_item.placement[1], ncols)?;
         let (row, col_start, col_end) = step_sparse_place(place, ncols, &mut cur_row, &mut cur_col);
@@ -395,9 +376,7 @@ pub(crate) fn try_answer_cold_grid(
                 sp.env,
                 calc,
                 cold.leaf_memos,
-                cols,
-                col_start,
-                col_end,
+                &mut cols[col_start..col_end],
             )?;
         }
         has_containers |= has_kids;
@@ -407,7 +386,6 @@ pub(crate) fn try_answer_cold_grid(
             col_start: col_start as u8,
             col_end: col_end as u8,
             align,
-            safe,
             has_kids,
             is_leaf,
             ..PlacedGridItem::default()
@@ -481,7 +459,6 @@ pub(crate) fn try_answer_cold_grid(
             (&geom, s),
             (cs, it.is_leaf),
             it.align,
-            it.safe,
             [(area_x, col_w), (0, LayoutUnit::ZERO)],
             true,
             None,
@@ -512,6 +489,7 @@ pub(crate) fn try_answer_cold_grid(
                 probe_fixed_x,
             };
         } else {
+            let fitted = mgeo.fit_inline;
             let (w, h, pad, bl, pr) =
                 solve_childless_item(tree, it.node, cs, &mut mgeo, it.is_leaf, cold.leaf_memos)?;
             it.nat_size = [w, h];
@@ -520,6 +498,7 @@ pub(crate) fn try_answer_cold_grid(
                 padding: pad,
                 baseline: bl,
                 fixed_x: mgeo.space.fixed[0],
+                fitted,
             };
         }
         let mb = mgeo.margin[1][0].unwrap_or_default() + mgeo.margin[1][1].unwrap_or_default();
@@ -529,7 +508,7 @@ pub(crate) fn try_answer_cold_grid(
                 contrib_h
             } else {
                 let edges_y = box_edges(cs, Some(col_w), calc).ok()?[1];
-                let min_b = resolve_length(cs.min_size[1], None, calc)
+                let min_b = resolve_minimum(cs.min_size[1], None, calc)
                     .ok()?
                     .map_or(edges_y, |v| cs.specified_border_size(v, 1, edges_y));
                 min_b + mb
@@ -543,6 +522,14 @@ pub(crate) fn try_answer_cold_grid(
 
     // 5. Finalize row heights and positions (matching `AxisSizing`).
     let inner_y = finalize_simple_tracks(rows, row_gap, &geom, 1);
+    if let (Some(first), Some(last)) = (rows.first(), rows.last()) {
+        if geom.shrinks_rows(
+            inner_y,
+            last.start + i64::from(last.base.raw()) - first.start,
+        ) {
+            return None;
+        }
+    }
     let total_size = LayoutSize {
         width: inner_x + geom.edges[0],
         height: inner_y + geom.edges[1],
@@ -579,13 +566,14 @@ pub(crate) fn try_answer_cold_grid(
             (&geom, s),
             (cs, it.is_leaf),
             it.align,
-            it.safe,
             area,
             false,
             measured_x,
             calc,
         )?;
         let slot = prev.map(|pf| (pf, idx));
+        // A width the measuring pass fitted is fixed here.
+        let fitted = fgeo.fit_inline || matches!(it.nat, ItemNat::Childless { fitted: true, .. });
         let (cid, child_run, in_slot, child) = if it.has_kids {
             if fgeo.fit_inline {
                 return None;
@@ -629,6 +617,7 @@ pub(crate) fn try_answer_cold_grid(
                     padding,
                     baseline,
                     fixed_x,
+                    ..
                 } if fgeo.space.fixed[1].is_none()
                     && cs.size[1] == LengthValue::Auto
                     && cs.aspect_ratio.is_none()
@@ -666,7 +655,7 @@ pub(crate) fn try_answer_cold_grid(
         proved &= child.proof != HeightProof::Unproved;
 
         if let Some(scroll) = &mut scroll_content {
-            scroll.include_in_flow(
+            scroll.include_reachable(
                 child.overflow,
                 offset,
                 s.scrollport(total_size),
@@ -675,7 +664,7 @@ pub(crate) fn try_answer_cold_grid(
         } else {
             overflow = union(overflow, child.overflow, offset);
         }
-        if rec_obs && !(keeps_run && in_slot) {
+        if rec_obs {
             let row_auto = rows[row_i].min == Breadth::Auto || rows[row_i].max == Breadth::Auto;
             record_grid_child_obs(
                 ctx.arena,
@@ -685,6 +674,7 @@ pub(crate) fn try_answer_cold_grid(
                 cols,
                 (c0, c1, row_auto),
                 (cid, child_run),
+                (fitted, keeps_run && in_slot),
             );
         }
         placed.push_retained(
@@ -729,13 +719,7 @@ pub(crate) fn try_answer_cold_grid(
     let final_overflow = scroll
         .as_deref()
         .map_or(overflow, |sc| sc.border_overflow(total_size));
-    let proof = if geom.definite_block && geom.basis[1] == Some(inner_y) {
-        HeightProof::Definite
-    } else if proved {
-        HeightProof::Measured
-    } else {
-        HeightProof::Unproved
-    };
+    let proof = geom.height_proof(inner_y, proved, false);
     let frag = Fragment {
         node,
         size: total_size,

@@ -142,8 +142,11 @@ fn seeded_a_branch_checks_its_hidden_field_before_the_window_opens() {
     show(&mut app, Input::Expose);
     press(&mut app, "toggle");
     assert_eq!(draft(&app).0.max_length, Some(20));
+    let mut app = open(&BRANCH.replace(" maxlength=20", "")).unwrap();
+    show(&mut app, Input::Expose);
+    press(&mut app, "toggle");
+    assert_eq!(draft(&app).0.max_length, Some(4096));
     for (invalid, reason) in [
-        (BRANCH.replace(" maxlength=20", ""), "maxlength"),
         (
             BRANCH.replace("maxlength=20", "maxlength=5000"),
             "maxlength",

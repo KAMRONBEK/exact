@@ -580,8 +580,32 @@ fn two_pages(tab: &str, declarations: &str, state: &str, body: &str) -> String {
     )
 }
 
+/// The names that a script reads and that neither it nor the browser defines. A read behind
+/// `typeof` is safe.
+fn undefined_names(script: &str) -> Vec<String> {
+    const BROWSER: &str = "AbortController Array Blob Boolean CSS Date Element Error Event \
+        Infinity JSON Map Math MouseEvent MutationObserver NaN Node Number Object Promise Request \
+        ResizeObserver Set String Symbol TextDecoder URL URLSearchParams WeakMap WeakSet \
+        addEventListener cancelAnimationFrame clearTimeout console crypto decodeURIComponent \
+        document encodeURIComponent fetch getComputedStyle globalThis history innerHeight \
+        innerWidth isFinite location matchMedia navigation navigator parseInt performance \
+        queueMicrotask removeEventListener requestAnimationFrame scrollTo scrollX scrollY self \
+        setTimeout structuredClone undefined window";
+    let allocator = oxc_allocator::Allocator::default();
+    let parsed = oxc_parser::Parser::new(&allocator, script, oxc_span::SourceType::mjs()).parse();
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    let built = oxc_semantic::SemanticBuilder::new().build(&parsed.program);
+    let names = built.semantic.scoping().root_unresolved_references();
+    let names = names.iter().map(|(name, _)| name.as_str().to_owned());
+    names
+        .filter(|name| !BROWSER.split_whitespace().any(|known| known == name))
+        .filter(|name| !script.contains(&format!("typeof {name}")))
+        .collect()
+}
+
 /// A split prints each route from a selection of the app. The selection carries the app's
 /// modules, media and control styles, and each document's patch can read all of its rows.
+/// Every name that a published script reads is in reach.
 #[test]
 fn each_split_route_publishes_what_its_view_uses() {
     let manifest = r#"{"app":{"id":"test.store","name":"Store"},"grants":["clipboard.write"]}"#;
@@ -598,6 +622,16 @@ fn each_split_route_publishes_what_its_view_uses() {
                 !script.contains("keep:1") || script.contains("if(row.keep)"),
                 "{file} leaves out rows that its patch needs"
             );
+            let page = read(file);
+            for inline in page.split("<script>").skip(1) {
+                let script = inline.split_once("</script>").unwrap().0;
+                assert_eq!(undefined_names(script), [""; 0], "{file}");
+            }
+        }
+        for chunk in std::fs::read_dir(out.join("regions")).unwrap() {
+            let path = chunk.unwrap().path();
+            let script = std::fs::read_to_string(&path).unwrap();
+            assert_eq!(undefined_names(&script), [""; 0], "{}", path.display());
         }
         let template = read(regions["templates"]["second"].as_str().unwrap());
         assert!(
@@ -633,6 +667,13 @@ fn each_split_route_publishes_what_its_view_uses() {
         "        video src=\"/movie.mp4\" paused=!playing\n        button \"Play\" press=play\n",
     ));
     assert!(video.contains("media:{src:"));
+    let material = template(&two_pages(
+        "",
+        "",
+        "  state on = false\n  action toggle:\n    on = !on\n",
+        "        button \"Toggle\" press=toggle\n        column backgroundMaterial=(on ? \"glass\" : \"none\"):\n          text \"Bar\"\n",
+    ));
+    assert!(material.contains("blur(20px) saturate(150%)"));
     let hover = template(&two_pages(
         "",
         "type Window = { pointer: string }\nstyle Tool:\n  :hover:\n    background-color=\"#ff0000\"\n",
@@ -668,6 +709,32 @@ fn each_split_route_publishes_what_its_view_uses() {
         "  state count = 0\n  action next:\n    count = count + 1\n",
         "        button \"Next\" press=next\n        column:\n          for i in range(5) key=i:\n            text `row ${i} of ${count}`\n",
     ));
+    // With every route under one root, the router names that root, and only the list asks for
+    // the scope functions.
+    let list = two_pages(
+        "",
+        "",
+        "  state count = 0\n  action next:\n    count = count + 1\n",
+        "        button \"Next\" press=next\n        for i in range(5) key=i:\n          text `row ${i} of ${count}`\n",
+    );
+    template(&list.replace("\n  second", "\n    second"));
+    // Rows that show a writable string update through `leaf`, which only their page's view uses.
+    let words = two_pages(
+        "",
+        "",
+        "  state word = \"a\"\n  action next:\n    word = word + \"b\"\n",
+        "        button \"Next\" press=next\n        for i in range(5) key=i:\n          text word\n",
+    );
+    for words in [words.replace("\n  second", "\n    second"), words] {
+        template(&words);
+    }
+    // Without a resource, nothing asks which requests a send replaced.
+    template(&two_pages(
+        "",
+        "type Saved = { ok: bool }\nsource save(count: number) -> Saved:\n  url \"https://api.example/save\"\n  method \"POST\"\n  body json\n",
+        "  state count = 0\n  mutation liked as shape Saved\n  mutation seen as shape Saved parallel\n  action like:\n    send liked = save(count)\n    count = count + 1\n  action see:\n    send seen = save(count)\n",
+        "        button \"Like\" press=like\n        button \"See\" press=see\n        text `${count}`\n",
+    ));
     let mut selection = two_pages(
         "tab ",
         "",
@@ -677,6 +744,81 @@ fn each_split_route_publishes_what_its_view_uses() {
     // A variable range can use the selection patch only outside the route guard.
     selection.push_str("      column:\n        for i in range(count) key=i:\n          text (selected == i ? \"Selected\" : \"Other\")\n");
     assert!(template(&selection).contains("pickRange("));
+}
+
+/// A page redraws for a string only where one of its own components takes it.
+#[test]
+fn a_page_ignores_what_the_components_of_other_pages_read() {
+    let mut source = two_pages(
+        "tab ",
+        "",
+        "  state word = \"a\"\n  action next:\n    word = word + \"b\"\n",
+        "        button \"Next\" press=next\n        Badge(label=word)\n        Badge(label=\"fixed\")\n",
+    );
+    source.push_str("      if page == \"home\":\n        for i in range(5) key=i:\n          text word\ncomponent Badge(label: string):\n  view:\n    text label\n");
+    let app = r#"{"app":{"id":"test.store","name":"Store"}}"#;
+    let (dir, built) = crate::tests::build_app(app, &source, false);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let root_reads_word = |file: &str| {
+        let page = std::fs::read_to_string(dir.path().join("out").join(file)).unwrap();
+        let root = page.split("kept('n0',k,[").nth(1).unwrap();
+        root.split(']')
+            .next()
+            .unwrap()
+            .split(',')
+            .any(|v| v == "s0")
+    };
+    assert!(!root_reads_word("index.html"));
+    assert!(root_reads_word("second/index.html"));
+}
+
+/// Both pages show the string. Only the second repeats it in a list, so only its rows leave the
+/// string to a leaf. The first page redraws for it.
+#[test]
+fn only_a_page_with_a_list_leaves_a_string_to_a_leaf() {
+    let mut source = two_pages(
+        "tab ",
+        "",
+        "  state word = \"a\"\n  action next:\n    word = word + \"b\"\n",
+        "        for w in [\"x\", \"y\"] key=w:\n          text word\n",
+    );
+    source.push_str(
+        "      button \"Next\" press=next\n      if page == \"home\":\n        text word\n",
+    );
+    let publish = |source: &str| {
+        let app = r#"{"app":{"id":"test.store","name":"Store"}}"#;
+        let (dir, built) = crate::tests::build_app(app, source, false);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let out = dir.path().join("out");
+        let read = |path| std::fs::read_to_string(path).unwrap();
+        let regions = std::fs::read_dir(out.join("regions")).unwrap();
+        (
+            read(out.join("index.html")),
+            read(out.join("second/index.html")),
+            regions
+                .map(|file| read(file.unwrap().path()))
+                .collect::<String>(),
+        )
+    };
+    let (first, second, _) = publish(&source);
+    assert!(first.contains("function leaf("));
+    assert!(!first.contains("leaf('n"));
+    assert!(second.contains("leaf('n"));
+
+    // Both pages show a row for it, so neither leaves it to a leaf, and the script stays out.
+    source.push_str("      text word\n");
+    let (first, second, regions) = publish(&source);
+    for script in [&first, &second, &regions] {
+        assert!(!script.contains("leafInputs"));
+    }
+    assert!(regions.contains("coldPatch"));
+
+    // Each page has a list of its own, so the row is a leaf on both.
+    source.push_str(
+        "      if page == \"home\":\n        for i in range(2) key=i:\n          text word\n",
+    );
+    let (first, second, _) = publish(&source);
+    assert!(first.contains("leaf('n") && second.contains("leaf('n"));
 }
 
 /// Only the second route shows the resource, and it starts the request on entry.
@@ -730,4 +872,57 @@ source fetchItem(id: string) -> Item:
             && reason.contains("handler "),
         "{reason}"
     );
+}
+
+#[test]
+fn split_routes_keep_the_decoders_their_mutations_call() {
+    let source = two_pages(
+        "",
+        r#"source save() -> number[2]:
+  url "https://shop.example/array(1)"
+  method "POST"
+"#,
+        r#"  mutation first as shape number[2]
+  mutation second as shape number[2]
+  action sendFirst:
+    send first = save()
+  action sendSecond:
+    send second = save()
+"#,
+        r#"        button "Save first" press=sendFirst
+        button "Save second" press=sendSecond
+"#,
+    );
+    let manifest =
+        r#"{"app":{"id":"test.shop","name":"Shop"},"grants":["net.fetch https://shop.example"]}"#;
+    for (src, list) in [
+        (source.replace("number[2]", "number"), false),
+        (source, true),
+    ] {
+        let (dir, built) = crate::tests::build_app(manifest, &src, false);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let regions = &built.result["regions"];
+        let read = |file: &str| {
+            std::fs::read_to_string(dir.path().join("out").join(file.trim_start_matches('/')))
+                .unwrap()
+        };
+        let boot = |file: &str| read(regions["entries"][file]["boot"].as_str().unwrap_or(file));
+        let home = boot("index.html");
+        let second = boot("second/index.html");
+        let template = read(regions["templates"]["second"].as_str().unwrap());
+        assert!(!home.contains("function array(") && !home.contains("function scalar("));
+        assert!(second.contains("function scalar("));
+        assert!(template.contains("regionRegisterMutations("));
+        for script in [&second, &template] {
+            assert_eq!(
+                script.contains("function array("),
+                list,
+                "array in the URL is data"
+            );
+        }
+        let missing =
+            crate::chunk_api::missing_session_helpers(&template, &["array", "scalar", "$max"])
+                .unwrap();
+        assert!(missing.is_empty(), "unbound decoders {missing:?}");
+    }
 }

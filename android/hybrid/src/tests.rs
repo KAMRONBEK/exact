@@ -1322,7 +1322,7 @@ fn reparented_subtree_between_unchanged_scopes_invalidates_inherited_colours_and
     let mut tracked = crate::dynamic_colours::DynamicColourState::default();
     for id in 1..=8 {
         crate::material::record_whole_scope(&snap, id, &mut sent_scopes);
-        crate::dynamic_colours::record_whole_accent_text(&snap, id, &mut tracked);
+        crate::dynamic_colours::update_surface_chain(&snap, id, &mut tracked);
     }
     assert_eq!(
         tracked.accent_text_nodes.get(&6).map(Vec::as_slice),
@@ -1334,7 +1334,7 @@ fn reparented_subtree_between_unchanged_scopes_invalidates_inherited_colours_and
     assert!(crate::dynamic_colours::collect_role_invalidations(
         &snap,
         &empty,
-        &[],
+        [],
         &[],
         &mut tracked
     )
@@ -1385,11 +1385,11 @@ fn reparented_subtree_between_unchanged_scopes_invalidates_inherited_colours_and
     let role_inv = crate::dynamic_colours::collect_role_invalidations(
         &snap,
         &move_rev,
-        &inv.scheme,
+        inv.scheme,
         &[4],
         &mut tracked,
     );
-    assert!(role_inv.contains(&6));
+    assert!(role_inv.contains(&(6, MASK_PAINT | MASK_TEXT_STYLE)));
     assert_eq!(
         tracked.accent_text_nodes.get(&6).map(Vec::as_slice),
         Some(&[6, 4, 3, 1][..])

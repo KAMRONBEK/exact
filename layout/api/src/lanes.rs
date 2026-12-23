@@ -86,23 +86,6 @@ impl LaneItemList {
             }
         }
     }
-
-    pub fn truncate(&mut self, new_len: usize) {
-        if new_len >= self.len {
-            return;
-        }
-        let full_chunks = new_len / LANE_CHUNK_SIZE;
-        let rem = new_len % LANE_CHUNK_SIZE;
-        if rem == 0 {
-            self.chunks.truncate(full_chunks);
-        } else {
-            self.chunks.truncate(full_chunks + 1);
-            if let Some(last) = self.chunks.last_mut() {
-                Rc::make_mut(last).truncate(rem);
-            }
-        }
-        self.len = new_len;
-    }
 }
 
 /// Sparse checkpoint of Grid Lanes running state right before `item_idx`.
@@ -116,17 +99,9 @@ pub struct LaneCheckpoint {
     pub baselines: Baselines,
 }
 
-/// Saved incremental state for a Grid Lanes container's last completed layout.
-/// Holds no retained `FragmentId` references (matched against `prev_frag` by ID).
+/// What places the items of column lanes besides the tracks and the items themselves.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LanesRecord {
-    pub fragment: FragmentId,
-    pub space: SpaceId,
-    pub run_serial: u64,
-    /// Track axis: `0` for column lanes (stacking vertically), `1` for row lanes.
-    pub grid_axis: u8,
-    pub track_starts: Vec<i64>,
-    pub track_sizes: Vec<LayoutUnit>,
+pub struct LanesShape {
     pub grid_gap: LayoutUnit,
     pub stack_gap: LayoutUnit,
     /// The content size the items' percentages resolve against in the stacking axis.
@@ -137,6 +112,17 @@ pub struct LanesRecord {
     pub border: LayoutSides,
     pub justify_items: GridAlignment,
     pub align_items: AlignItems,
+}
+
+/// Saved incremental state for the last completed layout of a container of column lanes.
+/// Holds no retained `FragmentId` references (matched against `prev_frag` by ID).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LanesRecord {
+    pub fragment: FragmentId,
+    pub space: SpaceId,
+    pub shape: LanesShape,
+    /// The start and size of each track.
+    pub tracks: Vec<(i64, LayoutUnit)>,
     /// Sparse checkpoints every `LANE_CHECKPOINT_STRIDE` items (shared via `Rc` for O(1) clone).
     pub checkpoints: Vec<Rc<LaneCheckpoint>>,
     /// True when every placed item's overflow lies strictly inside the container border-box

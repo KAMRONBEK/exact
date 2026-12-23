@@ -447,6 +447,6 @@ Return `false` on `.cancel`. If the destination is missing or the write fails, t
 ## Known limits
 
 - Only Macs with Apple silicon. There is no Intel build.
-- Keyframe animations support `opacity`, `translate` and rotation about the z axis (`rotate`) with fixed timing choices. `exact check macos` refuses other tracks, such as `scale`.
+- Keyframe animations support `opacity`, `translate`, `scale` and rotation about the z axis (`rotate`) with fixed timing choices. `exact check macos` refuses other tracks, such as `background-color`.
 - `exact check macos` refuses tactile press feedback (`-exact-press-opacity` or `:active` scale, opacity or background).
 - Unsupported `input` types, AppKit roles outside the presented set and non-planar (x/y) rotations are also refused by `exact check macos`.

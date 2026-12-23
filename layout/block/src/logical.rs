@@ -19,6 +19,9 @@ pub(crate) fn line_offset(mode: WritingMode, span: U, offset: U) -> U {
 
 #[inline]
 pub(crate) fn physical_axis_sides(writing: Writing, s: LayoutSides) -> [[U; 2]; 2] {
+    if writing == Writing::default() {
+        return [[s.left, s.right], [s.top, s.bottom]];
+    }
     let edges = [s.top, s.right, s.bottom, s.left];
     [writing.axis_sides(0), writing.logical_sides(1)].map(|pair| pair.map(|i| edges[i]))
 }
@@ -134,17 +137,12 @@ pub(crate) fn rebuild_vertical_overflow_and_scroll(
     let reverse = style.writing.reversed_physical_axes();
     let mut scroll = flow.map(|s| s.vertical_to_physical(parent_physical.width, reverse[0]));
     for child in children.iter() {
-        let (node, f_size, r) = arena.with(child.fragment, |f| {
+        let r = arena.with(child.fragment, |f| {
             let cs = tree.style(f.node);
-            (f.node, f.size, f.overflow_for_parent(cs))
+            f.overflow_for_parent(cs)
         });
-        let cs = tree.style(node);
         if let Some(sc) = &mut scroll {
-            if matches!(cs.position, Position::Absolute | Position::Fixed) {
-                sc.include_positioned(r, child.offset, f_size, port, reverse);
-            } else {
-                sc.include_in_flow(r, child.offset, port, reverse);
-            }
+            sc.include_reachable(r, child.offset, port, reverse);
         } else if has_scrollable_area(r) {
             super::geometry::extend_overflow(&mut overflow, r, child.offset);
         }

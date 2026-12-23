@@ -48,28 +48,6 @@ fn link_notebook(options: Options, action: BuildAction<'_>) -> Result<Product> {
 /// Build the `exact-apple-origin` staticlib archive for a specific target triple (`aarch64-apple-darwin`
 /// on macOS) with the plan's selected scene catalogue (`vectors`, `images`, `native_hints`,
 /// `typography`, `scene_admission`) and return its path (`LLP 1252` Slice 2).
-#[allow(clippy::too_many_arguments)]
-pub fn build_target_origin_archive(
-    out: &Path,
-    target: &str,
-    deployment_target: Option<&str>,
-    envelope: &[u8],
-    timer: bool,
-    catalogue: &str,
-    images: bool,
-    literal_colours: bool,
-) -> Result<(PathBuf, String, String)> {
-    let plan = CoreArchivePlan {
-        target: target.into(),
-        deployment_target: deployment_target.map(str::to_owned),
-        catalogue: catalogue.into(),
-        images,
-        literal_colours,
-        ..Default::default()
-    };
-    build_target_origin_archive_with_options(out, envelope, timer, &plan)
-}
-
 pub fn build_target_origin_archive_with_options(
     out: &Path,
     envelope: &[u8],
@@ -124,7 +102,7 @@ pub fn build_target_origin_archive_with_options(
         args.push("--config".into());
         args.push("profile.release.debug=\"line-tables-only\"".into());
     }
-    flags.extend_from_slice(macos_release_flags(&plan.target, plan.development));
+    flags.extend_from_slice(release_size_flags(&plan.target, plan.development));
     push_rustflags(&mut args, &flags);
     args.push("--message-format=json-render-diagnostics".into());
     let mut cargo = catalogue::device_cargo(&root(), Path::new(dir_str), &mut args)?;

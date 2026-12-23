@@ -3,10 +3,11 @@
 
 #![allow(dead_code)]
 
+use exact_android::fields::CARET_COLOURED_BIT;
 use std::collections::{HashMap, HashSet};
 
 const MASK_GEOM: u8 = 1 << 0;
-const MASK_PAINT: u8 = 1 << 1;
+pub const MASK_PAINT: u8 = 1 << 1;
 const MASK_TEXT_STYLE: u8 = 1 << 2;
 const MASK_CLIP: u8 = 1 << 3;
 const MASK_SCROLL: u8 = 1 << 4;
@@ -52,11 +53,17 @@ pub struct Node {
     pub content_width: f32,
     pub content_height: f32,
     pub background: u32,
+    pub light_icons: Option<bool>,
+    pub shadow: Option<([f32; 4], u32)>,
+    pub backdrop: f32,
+    pub solid: u32,
+    pub radii: [f32; 4],
     pub border_widths: [f32; 4],
     pub border_colors: [u32; 4],
     pub text_color: u32,
     pub has_text_color: bool,
     pub text_flags: u8,
+    pub text_align: u8,
     pub letter_spacing: f32,
     pub max_lines: u32,
     pub pointer_none: bool,
@@ -71,6 +78,7 @@ pub struct Node {
     pub picker: Option<(u8, i32, i32)>,
     pub field_insets: [f32; 4],
     pub field_margins: [f32; 2],
+    pub caret_color: Option<u32>,
     pub field_hints: Option<exact_android::fields::DecodedFieldHints>,
 }
 
@@ -112,6 +120,20 @@ pub struct Mirror {
     pub dialogs: Option<exact_android::dialogs::DialogTail>,
     #[cfg(all(exact_native, exact_native_views))]
     pub native_views: Option<exact_android::native_views::NativeViewTail>,
+}
+
+pub(super) fn field_hints_len(bytes: &[u8]) -> usize {
+    let len = match bytes[0] {
+        0 => 0,
+        1 | 2 => 8,
+        3 | 7 => 24,
+        4 | 5 => 16,
+        6 => 32,
+        tag => panic!("unexpected field_hints tag {tag}"),
+    };
+    let caret = matches!(bytes[0], 1 | 3 | 5 | 6)
+        && u32::from_le_bytes(bytes[1..5].try_into().unwrap()) & CARET_COLOURED_BIT != 0;
+    1 + len + if caret { 4 } else { 0 }
 }
 
 struct Reader<'a> {
@@ -267,13 +289,16 @@ impl Mirror {
                 node.background = r.u32();
                 node.border_widths = std::array::from_fn(|_| r.f32());
                 node.border_colors = [r.u32(), r.u32(), r.u32(), r.u32()];
-                r.take(16);
+                node.radii = std::array::from_fn(|_| r.f32());
+                node.backdrop = 0.0;
+                node.solid = 0;
             }
             if mask & MASK_TEXT_STYLE != 0 {
                 // Colour, size, weight, line height, alignment, text flags, opacity, fit, font_family.
                 node.text_color = r.u32();
                 r.take(4 + 2 + 4);
                 let alignment = r.u8();
+                node.text_align = alignment & 0x7f;
                 node.text_flags = r.u8();
                 node.has_text_color = (node.text_flags & 16) != 0;
                 node.pointer_none = (node.text_flags & 32) != 0;
@@ -314,11 +339,30 @@ impl Mirror {
                 node.test_id = r.string();
                 node.image_url = r.string();
                 node.placeholder = r.string();
-                let has_hints = r.u8();
+                let mut has_hints = r.u8();
+                node.light_icons = match has_hints {
+                    0x40 | 0x41 => {
+                        let light = has_hints == 0x41;
+                        has_hints = r.u8();
+                        Some(light)
+                    }
+                    _ => None,
+                };
+                node.shadow = (has_hints == 0x80).then(|| {
+                    let shadow = (std::array::from_fn(|_| r.f32()), r.u32());
+                    has_hints = r.u8();
+                    shadow
+                });
                 node.picker = None;
+                node.caret_color = None;
                 node.field_hints = match has_hints {
                     0 | 4 => None,
-                    1 | 3 | 5 | 6 => Some(exact_android::fields::unpack_traits(r.u32(), r.u32())),
+                    1 | 3 | 5 | 6 => {
+                        let traits = r.u32();
+                        let hints = exact_android::fields::unpack_traits(traits, r.u32());
+                        node.caret_color = (traits & CARET_COLOURED_BIT != 0).then(|| r.u32());
+                        Some(hints)
+                    }
                     2 => {
                         node.picker = Some((has_hints, r.u32() as i32, r.u32() as i32));
                         None
@@ -422,6 +466,17 @@ impl Mirror {
             expected_valued.len(),
             "missing AXVL tail for valued nodes"
         );
+        if bytes[r.at..].starts_with(b"BLUR") {
+            r.take(4);
+            for _ in 0..r.u32() {
+                let id = r.u32();
+                assert_ne!(masks[&id] & MASK_PAINT, 0);
+                let node = self.nodes.get_mut(&id).unwrap();
+                node.backdrop = r.f32();
+                node.solid = r.u32();
+                assert_eq!(node.solid >> 24, 255);
+            }
+        }
         if r.at + 4 <= bytes.len()
             && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == GLYPH_TAIL_MAGIC
         {
@@ -459,6 +514,7 @@ impl Mirror {
                 let _id = r.u32();
                 let _flags = r.u32();
                 let _fit = r.u8();
+                let _volume_rate_position = [r.f32(), r.f32(), r.f32()];
                 let _src = r.string();
             }
         }

@@ -479,10 +479,6 @@ impl<const SELECT: u32> Session<true, SELECT> {
             .map_or_else(Vec::new, |d| d.take_cancelled())
     }
 
-    pub fn work_events(&mut self) -> Events {
-        self.take_work_events()
-    }
-
     /// The result type from the issuing record of a live app call.
     pub fn call_type(&self, cap: Capability) -> Option<exact_plan::TypesId> {
         let data = self.data()?;
@@ -759,20 +755,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         through: f64,
         visit: impl FnMut(&mut Self, f64, Due) -> bool,
     ) -> bool {
-        self.visit_due_bounded(through, true, visit)
+        self.visit_clock_due(through, true, false, visit)
     }
 
-    /// Like [`Self::visit_due`], capping either total fires (`limit_total = true`, live clock)
-    /// or consecutive fires at the same timestamp (`limit_total = false`, seek clock).
-    pub fn visit_due_bounded(
-        &mut self,
-        through: f64,
-        limit_total: bool,
-        visit: impl FnMut(&mut Self, f64, Due) -> bool,
-    ) -> bool {
-        self.visit_clock_due(through, limit_total, false, visit)
-    }
-
+    /// Cap total fires for a live clock or consecutive fires at one timestamp for a seek.
     /// Recheck publication after each action. Even a timer in this batch
     /// can create a new update before the next timer is considered.
     pub fn visit_clock_due(
@@ -782,24 +768,19 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         live: bool,
         mut visit: impl FnMut(&mut Self, f64, Due) -> bool,
     ) -> bool {
-        self.visit_clock_batch(through, limit_total, live, 0, |session, at, due, _| {
-            visit(session, at, due)
-        })
+        Self::visit_clock_batch_on(
+            self,
+            |s| s,
+            through,
+            limit_total,
+            live,
+            0,
+            |session, at, due, _| visit(session, at, due),
+        )
     }
 
     /// A host can shorten the cutoff to finish the current deadline, then
     /// resume with the fires already charged to the same advance.
-    pub fn visit_clock_batch(
-        &mut self,
-        through: f64,
-        limit_total: bool,
-        live: bool,
-        fires: usize,
-        visit: impl FnMut(&mut Self, f64, Due, &mut f64) -> bool,
-    ) -> bool {
-        Self::visit_clock_batch_on(self, |s| s, through, limit_total, live, fires, visit)
-    }
-
     /// Lend the caller its entire engine between firings so it can present
     /// each turn and deliver the layout observations the next action reads.
     pub fn visit_clock_batch_on<T>(
@@ -924,7 +905,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 
     /// Drained work events for turn records; empty on products without data links.
-    pub fn take_work_events(&mut self) -> Events {
+    pub fn work_events(&mut self) -> Events {
         self.data_mut()
             .map_or_else(Events::default, |d| d.take_events())
     }

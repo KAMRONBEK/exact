@@ -389,9 +389,7 @@ fn split_tx(
 
     // 3. Emit one template expression per route (including proved static routes so live
     // sessions can SPA-navigate into them with live root state intact).
-    let (derives_flag, bindings_flag) = crate::bindings::selection(plan);
-    let binding_graph =
-        bindings_flag || resource::sources::platforms(plan) || crate::mode::retained(plan);
+    crate::bindings::select_graph(plan);
     let instances = crate::bindings::scoped(plan) || routes::expanded(plan);
     let flat = !plan.regions.is_empty();
     let reached_len = resource::slots(plan).len();
@@ -421,8 +419,7 @@ fn split_tx(
         selected_plan.facts.tx_split = true;
         selected_plan.facts.release_single_session = true;
         selected_plan.facts.authored_tab_keys = tabs.authored.clone();
-        selected_plan.facts.derive_cache.set(derives_flag);
-        selected_plan.facts.binding_graph.set(binding_graph);
+        crate::bindings::share_graph(plan, &selected_plan);
         selected_plan.facts.flat_view.set(flat);
         selected_plan.facts.tx_constant_derives = constant_derives(&selected_plan, &runner);
         selected_plan
@@ -457,8 +454,11 @@ fn split_tx(
             let val_install = optional(!reg_vals.is_empty(), || {
                 format!("regionRegisterValidators([{}]);", reg_vals.join(","))
             });
-            let mut_install =
-                crate::tx_opt::emit_sibling_mutation_registration(&selected_plan, &mut local)?;
+            let mut_install = crate::tx_opt::emit_sibling_mutation_registration(
+                &selected_plan,
+                &mut local,
+                &common_bound,
+            )?;
             any_hoisted_mutations |= !mut_install.is_empty();
             let rows = selected_plan.facts.live_rows.take();
             if rows.has_artwork() {
@@ -488,12 +488,13 @@ fn split_tx(
                     serde_json::to_string(&css_pairs).unwrap()
                 )
             });
+            let materials = crate::projection::props::install_materials(&selected_plan);
             let tab_install = tabs
                 .script
                 .and(all_tabs.script)
                 .map(tab_keys::idempotent_inline_install)
                 .unwrap_or_default();
-            Ok(format!("(()=>{{{css_install}{tab_install}{tables}{row_tables}{helpers}{derives}{val_install}{mut_install}{view_code}return ()=>({view_expr});}})()"))
+            Ok(format!("(()=>{{{css_install}{materials}{tab_install}{tables}{row_tables}{helpers}{derives}{val_install}{mut_install}{view_code}return ()=>({view_expr});}})()"))
         })();
         census.css_sheet = std::mem::take(&mut local.css_sheet);
         unshown.retain(|node| !regions::emitted_node(&selected_plan, node));
@@ -508,10 +509,10 @@ fn split_tx(
 
     const NAV_MODULE_KEY: &str = "__tx_nav__";
     if defer_nav {
-        raw_templates.insert(
-            NAV_MODULE_KEY.to_owned(),
-            crate::tx_opt::build_nav_module(plan)?,
-        );
+        let mut router = plan.route_selection(false);
+        router.facts.tx_split = true;
+        let module = crate::tx_opt::build_nav_module(&router)?;
+        raw_templates.insert(NAV_MODULE_KEY.to_owned(), module);
     }
 
     // 4. Close every template (plus optional deferred nav module) over the common session

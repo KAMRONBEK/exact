@@ -65,6 +65,8 @@ Leave `color-scheme` unset to inherit the scheme. Use `light` or `dark` to fix a
 
 To dim the page behind an open dialog, set `background-color="light-dark(#00000066, #00000099)"` in a `::backdrop` block on the dialog or in its style. A hex color or a Forma color token works too. The backdrop follows the dialog’s scheme without closing the dialog or resetting its fields.
 
+To blur what lies behind a box, name a material: `backgroundMaterial="glass"`, or another name from `contract vocab glass`. The box takes the material’s tint for the page’s color scheme, unless it has its own `background-color`. A material replaces a `backdrop-filter` on the same box. A modal route keeps its opaque ground, so put the material on a box inside it. When the reader asks for reduced transparency or forced colors, the box loses the blur and its default tint becomes the opaque page color.
+
 Use `::selection` with `color` and `background-color` on the editor that owns a selection theme. For a scrolling panel, `scrollbar-color="rail.ink transparent"` sets the thumb and track. These colors accept Forma color tokens, inherit through the subtree and yield to forced colors.
 
 To change a hover color with selection, declare a Forma token such as `tool-hover` with values for `selection=idle` and `selection=selected`. Set `-exact-mode=(on ? "selection=selected" : "selection=idle")` on the button and use `background-color="var(--tool-hover)"` in its `:hover` block.

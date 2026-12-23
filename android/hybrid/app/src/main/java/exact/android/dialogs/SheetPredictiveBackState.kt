@@ -303,10 +303,11 @@ internal fun computeSheetPredictiveBackFrame(
     density: Float,
     centered: Boolean,
     popover: Boolean = false,
+    navigationInsetPx: Int = 0,
 ): ExactDialogHost.Companion.SheetFrame {
     val eased = easeSheetProgress(rawProgress)
     val w = cardWidthPx.coerceAtLeast(1f)
-    val h = cardHeightPx.coerceAtLeast(1f)
+    val h = (cardHeightPx - navigationInsetPx).coerceAtLeast(1f)
     val dim = ExactDialogHost.DEFAULT_SHEET_DIM * (1f - 0.35f * eased)
     return if (centered) {
         val edgeSign = if (swipeEdge == 1) -1f else 1f

@@ -14,6 +14,7 @@ mod baselines;
 pub(crate) mod block_in_inline;
 mod buttons;
 pub(crate) mod containment;
+pub(crate) mod containment_copies;
 pub(crate) mod first_line;
 pub(crate) mod flex_basis;
 pub(crate) mod flex_lines;
@@ -21,6 +22,7 @@ pub(crate) mod flex_percentages;
 pub(crate) mod flex_relayout;
 pub(crate) mod flex_text_fields;
 pub(crate) mod grid_position;
+pub(crate) mod image_load;
 mod margins;
 pub(crate) mod overflow;
 mod replaced;
@@ -33,6 +35,14 @@ pub(crate) mod track_resizing;
 
 const AHEM: &str = r#"<link rel="stylesheet" href="/fonts/ahem.css">"#;
 const READY: &str = "<script>document.fonts.ready.then(()=>checkLayout('#t'))</script>";
+
+pub(crate) const FLEX_FIELDSET: &str = r#"<style>
+    fieldset {display:flex;flex-flow:column;justify-content:center;align-items:center;
+              width:200px;min-height:200px;padding:0;border:1px solid;position:relative}
+    </style><fieldset id="t" data-expected-height="202">
+    <div style="width:100px;height:100px" data-offset-x="50" data-offset-y="0"
+         data-expected-height="100"></div>
+    </fieldset>"#;
 
 pub(crate) const STRETCHED_CAPTION: &str = r#"<style>table {border-spacing:0} td {padding:0}
             caption {block-size:stretch}</style>
@@ -930,6 +940,33 @@ fn redundant_body_start_must_leave_the_parsed_document_unchanged() {
         refuse(&page.replace("<body>", tag), "", "HTML parse error");
     }
 }
+
+#[test]
+fn a_late_body_start_is_read_as_the_explicit_body_it_parses_to() {
+    let page = LATE_BODY;
+    admit(page, "");
+    let run = fixture(
+        &page.replace("=\"20\"", "=\"21\""),
+        "",
+        crate::seeds::HARNESS,
+    );
+    assert!(
+        matches!(&run.outcome, Outcome::Differs(d) if d.got == "20"),
+        "{:?}",
+        run.outcome
+    );
+    for (from, to) in [
+        ("<body onload", "<body style='margin:0' onload"),
+        ("<body onload", "</span><body onload"),
+        ("<div ", "<body><div "),
+    ] {
+        refuse(&page.replace(from, to), "", "HTML parse error");
+    }
+}
+
+/// The body start tag follows a paragraph that has already implied the body.
+pub(crate) const LATE_BODY: &str = r#"<p>Label</p><body onload="checkLayout('#t')">
+    <div id="t" style="width:20px" data-expected-width="20"></div>"#;
 
 #[test]
 fn seeded_aspect_ratio_requires_a_ratio_after_auto() {

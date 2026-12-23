@@ -3,7 +3,6 @@
 use exact_engine_api::FailureKind;
 use exact_loader::{Exchange, Request, Transport};
 use exact_plan::launch_set::LaunchSet;
-use exact_plan::Plan;
 use std::collections::BTreeMap;
 
 /// Outbound HTTP request emitted by the engine loader for Android's transport, with the
@@ -188,13 +187,14 @@ pub fn preload_stands_in(method: &str, headers: &[(String, String)]) -> bool {
 
 /// Derive bare unconditional launch `GET` URLs directly from a compiled plan before boot.
 pub fn launch_urls(plan_bytes: &[u8], url: &str) -> Vec<String> {
-    let Ok(plan) = Plan::decode(plan_bytes) else {
+    let Ok(input) = crate::core_engine::decode(plan_bytes) else {
         return Vec::new();
     };
-    let set = LaunchSet::derive(&plan);
+    let plan = input.plan();
+    let set = LaunchSet::derive(plan);
     let mut out = Vec::new();
     for row in &set.rows {
-        if let Some(req) = exact_loader::launch::resolve(&plan, row, url) {
+        if let Some(req) = exact_loader::launch::resolve(plan, row, url) {
             if req.body.is_empty()
                 && preload_stands_in(&req.method, &req.headers)
                 && !out.contains(&req.url)

@@ -354,13 +354,25 @@ pub fn hyphenated_name(name: &str) -> bool {
             .all(|word| !word.is_empty() && word.bytes().all(|c| c.is_ascii_lowercase()))
 }
 
+/// Scraper caches the class list on the element. Rebuild it before
+/// editing the attributes so the next selector sees the new classes.
+pub fn element_for_class_edit(node: &mut scraper::Node) -> Option<&mut scraper::node::Element> {
+    let scraper::Node::Element(element) = node else {
+        return None;
+    };
+    let mut updated = scraper::node::Element::new(element.name.clone(), vec![]);
+    updated.attrs = std::mem::take(&mut element.attrs);
+    *element = updated;
+    Some(element)
+}
+
 pub fn default_display(name: &str) -> Option<Display> {
     Some(match name {
         "head" | "style" | "script" | "title" | "meta" | "link" => Display::None,
         "table" => Display::Table,
         "tbody" | "tr" => Display::TableRow,
         "td" => Display::TableCell,
-        "caption" => Display::Block,
+        "caption" | "option" | "ul" | "li" => Display::Block,
         _ if form_control(name) => Display::InlineBlock,
         "html" | "body" | "div" | "p" | "section" | "article" | "main" | "header" | "footer"
         | "aside" | "nav" | "hgroup" | "search" | "figure" | "figcaption" | "form" | "h1"
@@ -457,6 +469,14 @@ fn tag(element: ElementRef<'_>, markers: &mut BTreeSet<String>) -> Result<(), St
     if ns != "http://www.w3.org/1999/xhtml" || default_display(name).is_none() {
         return Err(format!("element {name}"));
     }
+    if name == "li"
+        && !element
+            .parent()
+            .and_then(ElementRef::wrap)
+            .is_some_and(|p| p.value().name() == "ul")
+    {
+        return Err("element li".into());
+    }
     if name == "label" && element.child_elements().next().is_some() {
         return Err("label content".into());
     }
@@ -486,7 +506,7 @@ fn tag(element: ElementRef<'_>, markers: &mut BTreeSet<String>) -> Result<(), St
             | ("img", "src" | "width" | "height" | "alt")
             | ("canvas" | "div", "width" | "height")
             | ("a", "href")
-            | ("body", "onload")
+            | ("body" | "img", "onload")
             | ("script", "src" | "type")
             | ("style", "media" | "type")
             | ("link", "rel" | "href" | "media" | "type")
@@ -621,6 +641,37 @@ fn redundant_tag(html: &Html, source: &str) -> bool {
     })
 }
 
+// HTML §13.2.6.4.7 copies missing attributes onto the implied body.
+// Moving its start tag must preserve the entire tree, including whitespace.
+fn implied_body_load(html: &Html, source: &str) -> bool {
+    static PARAGRAPH: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)<p[\t\n\x0c\r >]").unwrap());
+    // A quoted handler can hold the character that ends a tag.
+    static BODY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r#"(?ix) <body [\t\n\x0c\r\x20]+ onload [\t\n\x0c\r\x20]* = [\t\n\x0c\r\x20]*
+            (?: "[^"]*" | '[^']*' | [^\t\n\x0c\r\x20"'<=>`]+ ) [\t\n\x0c\r\x20]* >"#,
+        )
+        .unwrap()
+    });
+    let (Some(first), Some(tag)) = (PARAGRAPH.find(source), BODY.find(source)) else {
+        return false;
+    };
+    if tag.start() < first.start() {
+        return false;
+    }
+    let explicit = Html::parse_document(&format!(
+        "{}{}{}{}",
+        &source[..first.start()],
+        tag.as_str(),
+        &source[first.start()..tag.start()],
+        &source[tag.end()..]
+    ));
+    explicit.errors.is_empty()
+        && explicit.quirks_mode == html.quirks_mode
+        && preorder(&explicit).eq(preorder(html))
+}
+
 fn implied_row_starts(html: &Html, source: &str) -> bool {
     // HTML §13.2.6.4 inserts a row when a cell starts in a table body.
     // The second parse checks the insertion. Selectors use the original DOM.
@@ -704,6 +755,14 @@ impl<'a> Document<'a> {
         })
     }
 
+    pub fn loading_image(&self) -> Option<usize> {
+        // A style edit would rebuild the box from markup that still lacks src.
+        match self.actions.as_slice() {
+            [ScriptAction::LoadImage { index, .. }, ScriptAction::Check { .. }] => Some(*index),
+            _ => None,
+        }
+    }
+
     pub fn harness_log(&self) -> Option<usize> {
         self.elements
             .iter()
@@ -716,12 +775,8 @@ impl<'a> Document<'a> {
         !self.rules.iter().any(Rule::reads_later_siblings) && self.harness_log().is_none()
     }
 
-    pub fn parse(html: &'a Html, source: &str, path: &str, files: &Files) -> Result<Self, String> {
-        let quirks = html.quirks_mode != Html::new_document().quirks_mode;
-        if quirks && !only_doctype_error(html, source) {
-            return Err("quirks mode".into());
-        }
-        let mut result = Self {
+    fn new(html: &'a Html, quirks: bool) -> Self {
+        Self {
             quirks,
             rules: vec![],
             elements: vec![],
@@ -734,7 +789,25 @@ impl<'a> Document<'a> {
             inline_call: false,
             constructed: Default::default(),
             html: Cow::Borrowed(html),
-        };
+        }
+    }
+
+    /// A template sample uses the original rules and call count. The
+    /// checker visits only the copies, so the sample has no checked nodes.
+    pub fn measurement_tree<'b>(&self, tree: &'b Html) -> Document<'b> {
+        let mut sample = Document::new(tree, self.quirks);
+        sample.rules.clone_from(&self.rules);
+        sample.calls = self.calls;
+        sample.push(tree.root_element(), None);
+        sample
+    }
+
+    pub fn parse(html: &'a Html, source: &str, path: &str, files: &Files) -> Result<Self, String> {
+        let quirks = html.quirks_mode != Html::new_document().quirks_mode;
+        if quirks && !only_doctype_error(html, source) {
+            return Err("quirks mode".into());
+        }
+        let mut result = Self::new(html, quirks);
         let mut stack = vec![(html.root_element(), 1)];
         while let Some((element, depth)) = stack.pop() {
             if depth > 128 {
@@ -780,7 +853,11 @@ impl<'a> Document<'a> {
                 script_characters(value)?;
                 match parse_script(value) {
                     Ok((when, found, is_setup)) => {
-                        if found.is_empty() || is_setup || when.installs_load_handler() {
+                        if name == "img"
+                            || found.is_empty()
+                            || is_setup
+                            || when.installs_load_handler()
+                        {
                             return Err("script event handler".into());
                         }
                         let handler = if when.waits_for_fonts() {
@@ -795,7 +872,12 @@ impl<'a> Document<'a> {
                             if onload_fn.is_some() {
                                 return Err("script event handler".into());
                             }
-                            onload_fn = Some(fn_call);
+                            let image = if name == "img" {
+                                Some(element.attr("id").ok_or("script event handler")?)
+                            } else {
+                                None
+                            };
+                            onload_fn = Some((fn_call, image));
                         } else {
                             return Err(e);
                         }
@@ -883,6 +965,7 @@ impl<'a> Document<'a> {
             0 => (),
             1 if quirks => (),
             1 if redundant_tag(html, source) => (),
+            1 if implied_body_load(html, source) => (),
             n if n == HARNESS.len() && harness_after_head(html, source) => (),
             _ if implied_row_starts(html, source) => (),
             _ => return Err("HTML parse error".into()),
@@ -905,12 +988,17 @@ impl<'a> Document<'a> {
         if let Some((tree, selectors, construction)) = constructed {
             result.push(tree.root_element(), None);
             result.html = Cow::Owned(tree);
-            result.constructed = construction;
-            inline_time = Some(When::Here);
-            calls.push(Call {
+            let call = Call {
                 selectors,
                 done: true,
-            });
+            };
+            if construction.measurements.is_some() {
+                load_calls.push((When::Load, vec![call]));
+            } else {
+                inline_time = Some(When::Here);
+                calls.push(call);
+            }
+            result.constructed = construction;
         } else if !raw_inline_scripts.is_empty() {
             if quirks || !calls.is_empty() || raw_inline_scripts.len() != 1 {
                 return Err("script".into());
@@ -934,8 +1022,14 @@ impl<'a> Document<'a> {
                 {
                     return Err("script".into());
                 }
-                result.inline_call = true;
-                let parsed = mutations::flex::before_load(&source, &result)
+                let image = if !font_sheet {
+                    mutations::image::before_load(&source, &result)
+                } else {
+                    None
+                };
+                result.inline_call = image.is_none();
+                let parsed = image
+                    .or_else(|| mutations::flex::before_load(&source, &result))
                     .or_else(|| match found.as_slice() {
                         [Call {
                             selectors,
@@ -945,7 +1039,19 @@ impl<'a> Document<'a> {
                     })
                     .ok_or("script")?;
                 (When::Load, parsed)
-            } else if let Some(handler) = onload_fn {
+            } else if let Some((handler, Some(id))) = onload_fn {
+                if !in_body
+                    || last_layout_input != Some(script_index)
+                    || setup
+                    || style_change_loaded
+                    || font_sheet
+                {
+                    return Err("script".into());
+                }
+                let parsed =
+                    mutations::image::on_load(&source, &result, id, &handler).ok_or("script")?;
+                (When::Load, parsed)
+            } else if let Some((handler, None)) = onload_fn {
                 let parsed =
                     mutations::parse_script(body, Some(&handler), style_change_loaded, &result)?;
                 let when = if handler.waits_fonts {
@@ -1210,12 +1316,7 @@ impl<'a> Document<'a> {
         let mut html = self.html.as_ref().clone();
         let id = original.clone().nth(index)?.id();
         let mut node = html.tree.get_mut(id)?;
-        let scraper::Node::Element(element) = node.value() else {
-            return None;
-        };
-        // Scraper memoizes the list of classes on the element.
-        let mut updated = scraper::node::Element::new(element.name.clone(), vec![]);
-        updated.attrs = std::mem::take(&mut element.attrs);
+        let updated = element_for_class_edit(node.value())?;
         // Both edits select a classed element, even when the body has no
         // attributes yet. Reuse the parser's qualified name for its class.
         let target = original.clone().nth(*targets.first()?)?;
@@ -1230,7 +1331,6 @@ impl<'a> Document<'a> {
             let (_, names) = updated.attrs.iter_mut().find(|(key, _)| key == class)?;
             *names = classes.into();
         }
-        *element = updated;
         let changed = html
             .root_element()
             .descendants()

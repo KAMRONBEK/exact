@@ -63,6 +63,7 @@ pub(crate) fn package(
     let key = dir.join("development.p12");
     development_key(sdk, &key, "365")?;
     let opts = HybridVerifyOptions {
+        host_dev: true,
         from_host_jars,
         precompiled_host: stage.is_some(),
         apk: sign_aligned(sdk, dir, &key)?,
@@ -238,11 +239,13 @@ fn compile_only_classes(src: &Path) -> impl Iterator<Item = &'static str> {
     let commands =
         src.join("FieldCommandsStub.kt").is_file() && src.join("ListRevealsStub.kt").is_file();
     "ImageEventsStubKt images/ImageResultsStubKt images/ImageSizesStubKt images/ImageSizesStub
-        InlineControlsStubKt RoundedClipsStubKt VirtualHitTestStubKt
-        SettingsStubKt ScrollSnapStubKt PopoverStubKt TextBoxStubKt TextDecorationStubKt TextDecorationKt
+        InlineControlsStubKt ExactControlsStubKt RoundedClipsStubKt VirtualHitTestStubKt
+        StatusBarStubKt BoxShadowStubKt
+        SettingsStubKt ScrollSnapStubKt LayoutPanStubKt PopoverStubKt TextBoxStubKt TextDecorationStubKt TextDecorationKt
         orientation/ScreenActivityStubKt power/WakeActivityStubKt OpenUrlStubKt ExactGradientsStubKt
-        ExactPickerHostStubKt FieldCommandsStubKt ChildOrderStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
-        ExactLocalCallsStubKt ExactWallClockStubKt OffsetWakeStubKt ExactPageStubKt ExactNativeViewHostStubKt GrowingFieldStubKt InputEditTextStubKt"
+         ExactPickerHostStubKt CaretStubKt FieldCommandsStubKt ChildOrderStubKt MaterialBackdropStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
+         ExactLocalCallsStubKt ExactWallClockStubKt OffsetWakeStubKt ExactPageStubKt MotionPreferenceStubKt
+         ExactNativeViewHostStubKt GrowingFieldStubKt InputEditTextStubKt"
         .split_whitespace()
         .chain(placement.then_some("PlacementStub"))
         .chain(placement.then_some("PlacementNative"))
@@ -250,18 +253,7 @@ fn compile_only_classes(src: &Path) -> impl Iterator<Item = &'static str> {
 }
 
 fn copy_dex(source: &Path, payload: &Path) -> std::io::Result<()> {
-    use std::io::Error;
-    let mut dex = Vec::new();
-    for file in fs::read_dir(source)? {
-        let name = file?.file_name();
-        if let Some(name) = name.to_str().filter(|n| n.ends_with(".dex")) {
-            let index =
-                dex_entry_index(name).ok_or_else(|| Error::other("invalid DEX filename"))?;
-            dex.push((index, name.to_owned()));
-        }
-    }
-    order_dex(&mut dex).map_err(Error::other)?;
-    for (_, name) in dex {
+    for name in dex_files(source)? {
         fs::copy(source.join(&name), payload.join(name))?;
     }
     Ok(())

@@ -1,7 +1,13 @@
-# Windows desktop preview
+# The Windows desktop host
 
-The Win32 host runs a compiled Contract plan in one resizable window. It uses
-the shared engine and defaults to the CPU painter. The Windows x64 developer toolchain and this
+To develop an app for Windows, use `exact check windows`, `exact dev windows` and
+`exact build windows` ([guide](../../docs/site/pages/platforms/windows.md),
+[LLP 1271](../../llp/1271-windows-as-an-app-target.research.md)). Those commands copy a
+prebuilt program from [`app/`](app). [`api/`](api) decides which apps it accepts.
+
+This page covers the library under that program, and the executables that are each
+built for one app. The host runs a compiled Contract plan in one resizable window. It
+uses the shared engine and defaults to the CPU painter. The Windows x64 developer toolchain and this
 app host have separate release criteria.
 
 For remote checks, [reuse one SSH connection](../../llp/1197.001-reusing-ssh-for-windows-tests.research.md)
@@ -9,19 +15,32 @@ for the build, tests and file transfers. Wait on Windows. Interactive
 tests need the signed-in desktop and run one at a time. Record
 [private desktop and foreground results separately](../../llp/1197-the-windows-host-in-exact3.rfc.md#d7-native-windows-msvc-ci-by-capability-class-and-m3-platform-order).
 
-## Build an app from source
+## Open one compiled plan
 
-Run `exact build windows --plan --json` to check packaging offline.
-A successful check can report `state: blocked`. The toolchain has no
-Windows packager. For a plain preview with the Contract compiler and
-the Windows runner, run these commands in your app directory.
+The checkout's own Hello builds differently, into one executable. From `apps/hello`
+in the checkout that built the CLI, use Windows x64 MSVC with the Windows SDK and
+Cargo dependencies cached locally.
+
+```powershell
+exact build windows --plan --json
+exact build windows
+.\.exact\build\windows\Hello.exe
+```
+
+Copy just `Hello.exe` to run it elsewhere. It contains the compiled plan.
+Use `--out DIR` to choose another output directory. The executable is
+unsigned and for local development only. A blocked plan lists prerequisites
+and builds nothing. Installed toolchains and release builds of Hello remain blocked.
+
+For a plain preview of a compiled plan with the Contract compiler and
+the small runner, run these commands in your app directory.
 
 ```powershell
 contract build app.contract --target windows -o app.plan
 exact-windows app.plan
 ```
 
-Apps with native integrations or TypeScript need their own host.
+These apps call Windows directly, so each has its own executable.
 Each guide below includes the build command.
 
 | App | Edit the interface | Edit the logic |
@@ -94,6 +113,29 @@ when an edit arrives. Windows checks the native draft revision again
 before exiting. Finish text composition or a save before retrying Close.
 This hook covers ordinary window close requests. A crash or Windows
 shutdown can still lose work.
+
+## Share the title bar with the page
+
+Enable the `titlebar` feature, which selects DirectWrite text, and set
+`COMMAND_BUTTONS` and `TITLE_BAR` to `true` in your
+[`Sources` implementation](chat/service.rs). The page then starts at the top of
+the window, as in [Local Chat](../../apps/local-chat/app.contract). A build with
+`quads` or `warp` keeps the usual title bar. Windows still draws and handles its
+own Minimize, Maximize and Close buttons. On Windows 11 they sit on the colour
+of the page beside them. Earlier versions show a dark or a light frame there.
+
+Drag or double-click the space beside your buttons to move or maximize the
+window. Use only named buttons in this row, because the host reads their
+places from the buttons it exposes to UI Automation. Leave about 140 pixels
+free at the right for the system buttons and eight at the top for resizing.
+The taskbar still shows the [window title](#name-a-display-window).
+
+On a signed-in desktop, compare the shared title bar with the one Windows
+reports before the change:
+
+```powershell
+cargo test -p exact-windows --features titlebar --test titlebar -- --ignored
+```
 
 ## Follow the Windows colour scheme
 
@@ -682,6 +724,14 @@ stricter rules below.
 ```powershell
 cargo run -p exact-windows --features reads,fields -- target/feed.plan
 ```
+
+Enable `web-pictures` to show images named by URL as well. It includes
+`reads` and follows the same address rule. Pictures use
+[their own workers](src/web_pictures.rs), so they cannot delay a
+source. A picture is requested once while it is on screen. The window
+keeps up to 32 MiB of decoded pictures for rows that scroll back. A
+failed picture is tried again after ten seconds at the earliest. A
+display whose `Sources` supplies `preview` keeps that provider.
 
 ### Declare a local request
 
@@ -1635,10 +1685,13 @@ pointer. Filtering, changing pages and Refresh clear the range.
 While editing the filter, Ctrl+A and Ctrl+C act on its text.
 
 Select a file and choose **Preview** to read UTF-8 text up to 12 KiB
-or see a still PNG, JPEG or WebP. Choose an image up to 8 MiB,
-8,192 pixels per side and 4,194,304 pixels in total. Files also
-accepts sequential JPEGs up to 16,777,216 pixels in grayscale or
-RGB. The dimensions above the preview include rotation and describe
+or see a still PNG, JPEG, WebP, HEIC or AVIF. HEIC and AVIF require
+the corresponding Windows codecs. If one is missing, the thumbnail
+stays blank and the preview shows an error. Choose an image up to
+8 MiB and 8,192 pixels per side. The total limit is 4,194,304 pixels
+for PNG, WebP and progressive JPEG, or 16,777,216 pixels for HEIC,
+AVIF and sequential grayscale or RGB JPEG.
+The dimensions above the preview include rotation and describe
 the original image.
 Select the file with the arrows and press Enter. Press Enter again
 or Escape to close the preview. Choose **Clear** to deselect the file.
@@ -1732,15 +1785,17 @@ Bind the key to one `image` with explicit dimensions and
 `object-fit="contain"`, as in [Files](../../apps/files/app.contract).
 Each publication replaces any unclaimed snapshot. The painter holds
 the displayed picture until it unmounts. Ask for a fresh snapshot
-when reopening the preview. When you resize the window, the painter
-uses bilinear filtering for scaled stills, including thumbnails.
-It weights colours by alpha so transparent pixels leave no fringe.
-At the original size it copies pixels directly.
+when reopening the preview. The painter copies pixels directly at the
+original size. When each displayed pixel covers at least eight source
+pixels on both axes, it averages an eight-by-eight grid of samples.
+Other sizes use bilinear filtering. Both filters weight colours by
+alpha so transparent pixels leave no fringe.
 
 For user-selected local files, enable `local-photos` and construct
 the preview with `PicturePreview::local_files()`. Large sequential
 JPEGs can then decode at a reduced size for the preview and each
-thumbnail. Keep reads on the directory worker. Embedded images
+thumbnail, and HEIC and AVIF stills decode with the installed Windows
+codecs. Keep reads on the directory worker. Embedded images
 and `PicturePreview::default()` keep the ordinary pixel limit.
 
 For groups of up to four thumbnails, call `begin_thumbnails` with
@@ -1806,8 +1861,8 @@ disabled states. See [Files](../../apps/files/app.contract).
 Enable `fields` and set `const SINGLE_INPUT: bool = true;` in the
 packaged app's [Sources](files/main.rs) implementation. The loose
 runner selects this itself for a plan with an input. Put one
-input or textarea outside the list. Give it a label and a
-maximum length of 1 to 4,096 UTF-16 units. Bind its value to a local
+input or textarea outside the list. Give it a label. Its length is
+at most 4,096 UTF-16 units, or `maxlength` if that is less. Bind its value to a local
 string. The input action alone writes that string. Its first statement
 must assign the argument directly to the bound state, before any reset.
 
@@ -2327,7 +2382,11 @@ The focus outline switches the frame to the software painter.
 Move the window to a display with a different scale.
 Text and buttons should redraw at the new resolution. A change of scale
 alone should preserve the line breaks at the same logical window size.
-The display-only build defaults to the bitmap font. Use the [combined preview](#open-a-form-and-a-routed-app-with-one-executable) to edit text.
+The display-only build defaults to the bitmap font. To use
+`overflow-wrap="break-word"` or `overflow-wrap="anywhere"` with that font,
+build `exact-windows` with `--features bitmap-wrap`. The DirectWrite preview
+supports both values with `--features directwrite` alone. Use the
+[combined preview](#open-a-form-and-a-routed-app-with-one-executable) to edit text.
 
 ## Compare Windows presentation on the tally
 
@@ -3430,8 +3489,9 @@ cargo test --release -p exact-windows-editor --test shaping -- --include-ignored
 Use trusted local plans. The preview checks the plan before creating a
 window, including controls behind conditions and unopened routes.
 The loose display accepts one text input with `fields`. The default `exact-windows-form`
-build opens fixed forms. Enable `apps` for routes, conditional fields
-and the general display. Loose plans cannot supply native providers
+build opens fixed forms. Enable `apps` for native menus on fixed forms,
+routes, conditional fields and the general display. A focused editor handles
+its editing shortcuts before the menu. Loose plans cannot supply native providers
 or call `copyText`. A user can still copy selected text from a form.
 
 The form links the carrier's `fields` feature. Its

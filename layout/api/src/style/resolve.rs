@@ -3,6 +3,13 @@ use super::*;
 use crate::MinMaxSizes;
 
 impl BoxStyle {
+    /// A parent can read the host's ratio before it measures the leaf.
+    /// Size containment suppresses that ratio at both reads (CSS Containment 2 §3.1).
+    pub fn preferred_ratio(&self) -> Result<Option<AspectRatio>, UnitDiagnostic> {
+        Ok(AspectRatio::preferred(self.aspect_ratio)?
+            .filter(|_| !self.leaf_sizing.ratio_from_host() || self.size_containment().is_none()))
+    }
+
     /// Transfer a border-box size through the preferred ratio in the
     /// authored sizing box. A posted gutter lies inside that box.
     pub fn transfer_border_size(
@@ -56,11 +63,85 @@ impl BoxStyle {
             || self.min_size[axis].is_stretch()
             || self.max_size[axis].is_stretch()
     }
+
+    /// Before a flex item merges its preferred sizes with flex-specific keywords,
+    /// both representations can require intrinsic measurement.
+    pub fn has_item_keywords(&self) -> bool {
+        self.flex_item_keywords != FlexItemKeywords::default()
+            || self.uses_intrinsic_keyword(0)
+            || self.size[1].is_intrinsic_keyword()
+    }
+
+    #[inline]
+    pub fn needs_general_sizing(&self) -> bool {
+        // An intrinsic block limit can depend on the distributed main size.
+        self.uses_stretch(0)
+            || self.size[1].is_stretch()
+            || matches!(self.min_size[1], LengthValue::Keyword(_))
+            || matches!(self.max_size[1], LengthValue::Keyword(_))
+            || matches!(self.flex_basis, LengthValue::Keyword(_))
+    }
+
+    /// Whether no scrollbar gutter takes room, and no scroll container aligns baselines.
+    #[inline]
+    pub fn has_no_gutter(&self) -> bool {
+        self.gutter_extent(0) == LayoutUnit::ZERO
+            && self.gutter_extent(1) == LayoutUnit::ZERO
+            && !(self.is_scroll_container() && self.align_items == AlignItems::Baseline)
+    }
+
+    /// Whether the cold flex path can lay out a container of this style, whatever it holds.
+    pub fn is_simple_flex(&self) -> bool {
+        self.display == Display::Flex
+            && self.writing == Writing::default()
+            && matches!(self.flex_wrap, FlexWrap::Nowrap | FlexWrap::Wrap)
+            && self.has_no_gutter()
+            && self.block.is_none()
+            && !self.uses_intrinsic_keyword(0)
+            && !self.needs_general_sizing()
+    }
+
+    /// Whether the cold flex path can place and size an in-flow item of this style.
+    pub fn is_plain_item(&self) -> bool {
+        matches!(self.position, Position::Static | Position::Relative)
+            && self.order == 0
+            && self.float == FloatSide::None
+            && self.writing == Writing::default()
+            && self.block.is_none()
+            && !self.has_item_keywords()
+            && !self.needs_general_sizing()
+    }
+
+    /// The yes answers of `is_simple_flex` and `is_plain_item` that one short look at a style
+    /// proves, for `SubtreeHints::node_flags`. Every style write pays for it.
+    #[inline]
+    pub(crate) fn cold_flex_flags(&self) -> u8 {
+        let keyword = |v: &LengthValue| matches!(v, LengthValue::Keyword(_));
+        let keywords = keyword(&self.size[0])
+            | keyword(&self.size[1])
+            | keyword(&self.min_size[0])
+            | keyword(&self.min_size[1])
+            | keyword(&self.max_size[0])
+            | keyword(&self.max_size[1])
+            | keyword(&self.flex_basis);
+        if keywords | self.block.is_some() || self.writing != Writing::default() {
+            return 0;
+        }
+        let flex = self.display == Display::Flex
+            && self.flex_wrap != FlexWrap::WrapReverse
+            && self.has_no_gutter();
+        let item = matches!(self.position, Position::Static | Position::Relative)
+            & (self.order == 0)
+            & (self.float == FloatSide::None)
+            & (self.flex_item_keywords == FlexItemKeywords::default());
+        (u8::from(flex) * SubtreeHints::NODE_SIMPLE_FLEX)
+            | (u8::from(item) * SubtreeHints::NODE_PLAIN_ITEM)
+    }
 }
 
 pub fn min_block_is_zero_or_unresolved(style: &BoxStyle, calc: &CalcTable) -> bool {
     matches!(
-        resolve_length(style.min_size[1], None, calc),
+        resolve_minimum(style.min_size[1], None, calc),
         Ok(None) | Ok(Some(LayoutUnit::ZERO))
     )
 }
@@ -103,6 +184,26 @@ impl MinMaxSizes {
         ]
     }
 
+    /// Bound each content size by the box's limits. A `fit-content` limit is the content
+    /// size itself (CSS Sizing 3 §5.1).
+    pub fn contribution(
+        self,
+        style: &BoxStyle,
+        limits: [LayoutUnit; 2],
+        ignore_bounds: bool,
+        preferred: Option<SizeKeyword>,
+        specified: Option<LayoutUnit>,
+    ) -> Self {
+        let at = |offer| {
+            let limits = self.inline_limits(style, limits, Some(offer), ignore_bounds);
+            self.constrained(limits, preferred, specified)
+        };
+        Self {
+            min_content: at(self.min_content).min_content,
+            max_content: at(self.max_content).max_content,
+        }
+    }
+
     /// A preferred min-content or max-content collapses the range to one
     /// size. Fit-content keeps both endpoints until the offer is known.
     pub fn constrained(
@@ -133,12 +234,18 @@ impl crate::IntrinsicInput {
         limits: [LayoutUnit; 2],
         specified: Option<LayoutUnit>,
     ) -> MinMaxSizes {
-        let limits = sizes.inline_limits(style, limits, None, self.ignore_inline_bounds);
-        if self.ignore_preferred_inline_size {
-            sizes.constrained(limits, None, None)
+        let (preferred, specified) = if self.ignore_preferred_inline_size {
+            (None, None)
         } else {
-            sizes.constrained(limits, style.size[0].intrinsic_keyword(), specified)
-        }
+            (style.size[0].intrinsic_keyword(), specified)
+        };
+        sizes.contribution(
+            style,
+            limits,
+            self.ignore_inline_bounds,
+            preferred,
+            specified,
+        )
     }
 }
 
@@ -356,15 +463,33 @@ impl crate::ConstraintSpace {
         edges: LayoutUnit,
         calc: &CalcTable,
     ) -> Result<[LayoutUnit; 2], UnitDiagnostic> {
-        let limit = |v| self.border_size(style, axis, v, edges, calc);
         Ok([
-            limit(style.min_size[axis])?.unwrap_or(edges),
-            limit(style.max_size[axis])?.unwrap_or(LayoutUnit::MAX),
+            self.border_minimum(style, axis, edges, calc)?
+                .unwrap_or(edges),
+            self.border_size(style, axis, style.max_size[axis], edges, calc)?
+                .unwrap_or(LayoutUnit::MAX),
         ])
     }
 
+    /// The minimum size to the border box.
+    #[inline]
+    pub fn border_minimum(
+        &self,
+        style: &BoxStyle,
+        axis: usize,
+        edges: LayoutUnit,
+        calc: &CalcTable,
+    ) -> Result<Option<LayoutUnit>, UnitDiagnostic> {
+        let value = style.min_size[axis];
+        if let (LengthValue::Calc(_), None) = (value, self.percent_basis[axis]) {
+            let size = resolve_minimum(value, None, calc)?;
+            return Ok(size.map(|v| style.specified_border_size(v, axis, edges)));
+        }
+        self.border_size(style, axis, value, edges, calc)
+    }
+
     /// Resolve a preferred size or limit to the border box (CSS Sizing 4 §3.2).
-    #[inline(never)]
+    #[inline(always)]
     pub fn border_size(
         &self,
         style: &BoxStyle,
@@ -376,6 +501,18 @@ impl crate::ConstraintSpace {
         if value == LengthValue::Auto {
             return Ok(None);
         }
+        self.border_size_given(style, axis, value, edges, calc)
+    }
+
+    #[inline(never)]
+    fn border_size_given(
+        &self,
+        style: &BoxStyle,
+        axis: usize,
+        value: LengthValue,
+        edges: LayoutUnit,
+        calc: &CalcTable,
+    ) -> Result<Option<LayoutUnit>, UnitDiagnostic> {
         let basis = self.percent_basis[axis];
         if value.is_stretch() {
             if let Some(room) = self.stretch_fit[axis] {
@@ -472,6 +609,26 @@ fn resolve_length_slow(
     LayoutUnit::saturating_from_f64(px, Rounding::Trunc).map(Some)
 }
 
+/// A minimum size. Without a basis the percentage in a sum counts as zero and the rest
+/// still holds (CSS Sizing 3 §5.2.1).
+#[inline]
+pub fn resolve_minimum(
+    value: LengthValue,
+    basis: Option<LayoutUnit>,
+    calc: &CalcTable,
+) -> Result<Option<LayoutUnit>, UnitDiagnostic> {
+    let cyclic = basis.is_none() && matches!(value, LengthValue::Calc(_));
+    resolve_length(
+        value,
+        if cyclic {
+            Some(LayoutUnit::ZERO)
+        } else {
+            basis
+        },
+        calc,
+    )
+}
+
 /// Resolve each length against its own axis basis.
 #[inline]
 pub fn resolve_lengths<const N: usize>(
@@ -488,29 +645,90 @@ pub fn resolve_lengths<const N: usize>(
     Ok(resolved)
 }
 
+/// An edge length: signed for a margin, and otherwise never below zero.
+#[inline(always)]
+fn held<const SIGNED: bool>(value: LayoutUnit) -> LayoutUnit {
+    if SIGNED {
+        value
+    } else {
+        value.max(LayoutUnit::ZERO)
+    }
+}
+
+#[inline(always)]
+fn resolve_edge_px<const SIGNED: bool>(px: f32) -> Result<LayoutUnit, UnitDiagnostic> {
+    LayoutUnit::saturating_from_f64(f64::from(px), Rounding::Trunc).map(held::<SIGNED>)
+}
+
 #[inline]
-fn resolve_nonneg_one(
+fn resolve_edge<const SIGNED: bool>(
     value: LengthValue,
     basis: Option<LayoutUnit>,
     calc: &CalcTable,
 ) -> Result<LayoutUnit, UnitDiagnostic> {
-    match value {
-        LengthValue::Auto => Ok(LayoutUnit::ZERO),
-        LengthValue::Px(px) if (px.to_bits() & 0x7fff_ffff) == 0 => Ok(LayoutUnit::ZERO),
-        LengthValue::Px(px) => Ok(
-            LayoutUnit::saturating_from_f64(f64::from(px), Rounding::Trunc)?.max(LayoutUnit::ZERO),
-        ),
+    let basis = match value {
+        LengthValue::Auto => return Ok(LayoutUnit::ZERO),
+        LengthValue::Px(px) => return resolve_edge_px::<SIGNED>(px),
         // CSS Box Sizing 3 §5.2.1: a cyclic percentage in an edge resolves against 0
         // during intrinsic sizing, so `calc()` keeps its fixed length terms.
-        LengthValue::Calc(_) if basis.is_none() => {
-            Ok(resolve_length_slow(value, Some(LayoutUnit::ZERO), calc)?
-                .unwrap_or(LayoutUnit::ZERO)
-                .max(LayoutUnit::ZERO))
+        LengthValue::Calc(_) => basis.or(Some(LayoutUnit::ZERO)),
+        _ => basis,
+    };
+    let resolved = resolve_length_slow(value, basis, calc)?;
+    Ok(held::<SIGNED>(resolved.unwrap_or(LayoutUnit::ZERO)))
+}
+
+#[inline(always)]
+fn resolve_edges<const SIGNED: bool>(
+    values: &[LengthValue; 4],
+    basis: Option<LayoutUnit>,
+    calc: &CalcTable,
+) -> Result<[LayoutUnit; 4], UnitDiagnostic> {
+    if let [LengthValue::Px(t), LengthValue::Px(r), LengthValue::Px(b), LengthValue::Px(l)] =
+        *values
+    {
+        let [tb, rb, bb, lb] = [t, r, b, l].map(f32::to_bits);
+        if ((tb | rb | bb | lb) & 0x7fff_ffff) == 0 {
+            return Ok([LayoutUnit::ZERO; 4]);
         }
-        other => Ok(resolve_length_slow(other, basis, calc)?
-            .unwrap_or(LayoutUnit::ZERO)
-            .max(LayoutUnit::ZERO)),
+        let top = resolve_edge_px::<SIGNED>(t)?;
+        if tb == bb {
+            if tb == rb && tb == lb {
+                return Ok([top; 4]);
+            }
+            if rb == lb {
+                let side = resolve_edge_px::<SIGNED>(r)?;
+                return Ok([top, side, top, side]);
+            }
+        }
+        return Ok([
+            top,
+            resolve_edge_px::<SIGNED>(r)?,
+            resolve_edge_px::<SIGNED>(b)?,
+            resolve_edge_px::<SIGNED>(l)?,
+        ]);
     }
+    resolve_edges_slow::<SIGNED>(values, basis, calc)
+}
+
+#[cold]
+#[inline(never)]
+fn resolve_edges_slow<const SIGNED: bool>(
+    values: &[LengthValue; 4],
+    basis: Option<LayoutUnit>,
+    calc: &CalcTable,
+) -> Result<[LayoutUnit; 4], UnitDiagnostic> {
+    Ok([
+        resolve_edge::<SIGNED>(values[0], basis, calc)?,
+        resolve_edge::<SIGNED>(values[1], basis, calc)?,
+        resolve_edge::<SIGNED>(values[2], basis, calc)?,
+        resolve_edge::<SIGNED>(values[3], basis, calc)?,
+    ])
+}
+
+#[inline]
+pub fn all_zero_edges(edges: &[LengthValue; 4]) -> bool {
+    edges[0].is_zero_px() && edges[1].is_zero_px() && edges[2].is_zero_px() && edges[3].is_zero_px()
 }
 
 /// Resolve four non-negative edge lengths (such as padding) against a shared basis.
@@ -520,71 +738,17 @@ pub fn resolve_nonneg_edges(
     basis: Option<LayoutUnit>,
     calc: &CalcTable,
 ) -> Result<[LayoutUnit; 4], UnitDiagnostic> {
-    if let [LengthValue::Px(t), LengthValue::Px(r), LengthValue::Px(b), LengthValue::Px(l)] =
-        *values
-    {
-        let tb = t.to_bits();
-        let rb = r.to_bits();
-        let bb = b.to_bits();
-        let lb = l.to_bits();
-        if ((tb | rb | bb | lb) & 0x7fff_ffff) == 0 {
-            return Ok([LayoutUnit::ZERO; 4]);
-        }
-        let top =
-            LayoutUnit::saturating_from_f64(f64::from(t), Rounding::Trunc)?.max(LayoutUnit::ZERO);
-        if tb == bb {
-            if tb == rb && tb == lb {
-                return Ok([top, top, top, top]);
-            }
-            if rb == lb {
-                let side = LayoutUnit::saturating_from_f64(f64::from(r), Rounding::Trunc)?
-                    .max(LayoutUnit::ZERO);
-                return Ok([top, side, top, side]);
-            }
-        }
-        return Ok([
-            top,
-            LayoutUnit::saturating_from_f64(f64::from(r), Rounding::Trunc)?.max(LayoutUnit::ZERO),
-            LayoutUnit::saturating_from_f64(f64::from(b), Rounding::Trunc)?.max(LayoutUnit::ZERO),
-            LayoutUnit::saturating_from_f64(f64::from(l), Rounding::Trunc)?.max(LayoutUnit::ZERO),
-        ]);
-    }
-    resolve_nonneg_edges_slow(values, basis, calc)
+    resolve_edges::<false>(values, basis, calc)
 }
 
-#[cold]
+/// Resolve four signed edge lengths (such as margin, with `auto` mapped to zero) against a shared basis.
 #[inline(never)]
-fn resolve_nonneg_edges_slow(
+pub fn resolve_signed_edges(
     values: &[LengthValue; 4],
     basis: Option<LayoutUnit>,
     calc: &CalcTable,
 ) -> Result<[LayoutUnit; 4], UnitDiagnostic> {
-    Ok([
-        resolve_nonneg_one(values[0], basis, calc)?,
-        resolve_nonneg_one(values[1], basis, calc)?,
-        resolve_nonneg_one(values[2], basis, calc)?,
-        resolve_nonneg_one(values[3], basis, calc)?,
-    ])
-}
-
-#[inline]
-fn resolve_signed_one(
-    value: LengthValue,
-    basis: Option<LayoutUnit>,
-    calc: &CalcTable,
-) -> Result<LayoutUnit, UnitDiagnostic> {
-    match value {
-        LengthValue::Auto => Ok(LayoutUnit::ZERO),
-        LengthValue::Px(px) if (px.to_bits() & 0x7fff_ffff) == 0 => Ok(LayoutUnit::ZERO),
-        LengthValue::Px(px) => LayoutUnit::saturating_from_f64(f64::from(px), Rounding::Trunc),
-        // CSS Box Sizing 3 §5.2.1: a cyclic percentage in an edge resolves against 0
-        // during intrinsic sizing, so `calc()` keeps its fixed length terms.
-        LengthValue::Calc(_) if basis.is_none() => {
-            Ok(resolve_length_slow(value, Some(LayoutUnit::ZERO), calc)?
-                .unwrap_or(LayoutUnit::ZERO))
-        }
-        other => Ok(resolve_length_slow(other, basis, calc)?.unwrap_or(LayoutUnit::ZERO)),
-    }
+    resolve_edges::<true>(values, basis, calc)
 }
 
 /// Used physical margins. CSS Box 4 §3.3 truncates adjoining margins before
@@ -604,56 +768,4 @@ pub fn resolve_margins(
         }
     }
     Ok(margins)
-}
-
-/// Resolve four signed edge lengths (such as margin, with `auto` mapped to zero) against a shared basis.
-#[inline(never)]
-pub fn resolve_signed_edges(
-    values: &[LengthValue; 4],
-    basis: Option<LayoutUnit>,
-    calc: &CalcTable,
-) -> Result<[LayoutUnit; 4], UnitDiagnostic> {
-    if let [LengthValue::Px(t), LengthValue::Px(r), LengthValue::Px(b), LengthValue::Px(l)] =
-        *values
-    {
-        let tb = t.to_bits();
-        let rb = r.to_bits();
-        let bb = b.to_bits();
-        let lb = l.to_bits();
-        if ((tb | rb | bb | lb) & 0x7fff_ffff) == 0 {
-            return Ok([LayoutUnit::ZERO; 4]);
-        }
-        let top = LayoutUnit::saturating_from_f64(f64::from(t), Rounding::Trunc)?;
-        if tb == bb {
-            if tb == rb && tb == lb {
-                return Ok([top, top, top, top]);
-            }
-            if rb == lb {
-                let side = LayoutUnit::saturating_from_f64(f64::from(r), Rounding::Trunc)?;
-                return Ok([top, side, top, side]);
-            }
-        }
-        return Ok([
-            top,
-            LayoutUnit::saturating_from_f64(f64::from(r), Rounding::Trunc)?,
-            LayoutUnit::saturating_from_f64(f64::from(b), Rounding::Trunc)?,
-            LayoutUnit::saturating_from_f64(f64::from(l), Rounding::Trunc)?,
-        ]);
-    }
-    resolve_signed_edges_slow(values, basis, calc)
-}
-
-#[cold]
-#[inline(never)]
-fn resolve_signed_edges_slow(
-    values: &[LengthValue; 4],
-    basis: Option<LayoutUnit>,
-    calc: &CalcTable,
-) -> Result<[LayoutUnit; 4], UnitDiagnostic> {
-    Ok([
-        resolve_signed_one(values[0], basis, calc)?,
-        resolve_signed_one(values[1], basis, calc)?,
-        resolve_signed_one(values[2], basis, calc)?,
-        resolve_signed_one(values[3], basis, calc)?,
-    ])
 }

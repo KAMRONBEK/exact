@@ -1150,6 +1150,9 @@ impl List {
         let mut item_comparisons = 0;
         let mut children = Vec::with_capacity(window.len());
         let mut scratch = exact_core_eval::Scratch::default();
+        let selected = (!self.duplicates && self.subject.is_disjoint(changed))
+            .then(|| program.forest()?.selected_keys(p, self.site.region, scope))
+            .flatten();
         for child in window {
             let prior = prior_mount(child);
             let held = prior.map(|at| &old.mounted[at]);
@@ -1180,6 +1183,9 @@ impl List {
                         || enclosing_changed
                         || self.row_written(b, writes)
                         || (!changed.is_empty()
+                            && selected
+                                .as_ref()
+                                .is_none_or(|keys| keys.contains(&self.row(b).identity))
                             && held.is_some_and(|m| {
                                 m.facts.changed(self, b, p, scope, &mut scratch, changed)
                             }))

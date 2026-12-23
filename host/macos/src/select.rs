@@ -60,7 +60,7 @@ macro_rules! selection_flags {
         }
 
         /// Full-capability selection for the cached dynamic-core `ExactDevHost.app` template.
-        pub(crate) fn dynamic_dev_selection(minimum_os: &str) -> SelectedPlan {
+        pub fn dynamic_dev_selection(minimum_os: &str) -> SelectedPlan {
             SelectedPlan {
                 $($flag: $enabled,)*
                 archive_plan: CoreArchivePlan {
@@ -164,6 +164,7 @@ selection_flags! {
         mac_reader: false,
         mac_table: false,
         selection_events: true,
+        composition: false,
         mac_replacements: false,
         mac_text_export: false [shown] from exact_core_plan::text_export_required(plan),
         mac_export_check: false derived(base.archive_plan.mac_text_export
@@ -172,6 +173,7 @@ selection_flags! {
         geometry_observers: true [input] from handles(plan, &[Resize, Intersect]),
         host_requires_std: true,
         paint_order: true,
+        positions: false,
         ibex_carrier: false from (!config.store || !config.store_sources.is_empty())
             && exact_core_plan::has_app_sources(plan),
         app_http: false,
@@ -255,6 +257,7 @@ selection_flags! {
         recipient_fields: true from node_has(plan, NodeType::TextInput, PropId::Multiple),
         markdown_editor: true [hint, standard_library] from selection::markdown_editor(plan),
         textarea: true from selection::textarea(plan),
+        editor_padding: true [hint] derived(base.textarea && selection::inset_readers::inset_readers(plan).scroll_credit),
         growing_textarea: true [hint] from selection::growing_textarea(plan),
         form_controls: true [shown] from plan_uses_form_controls(plan),
         tab_strips: true from plan_uses_segments(plan, "tablist", "tab", AccessibilitySelected),
@@ -263,6 +266,7 @@ selection_flags! {
             AccessibilityChecked, AccessibilityPressed, AccessibilitySelected,
         ]),
         vectors: true from selection::native(plan, "Svg"),
+        template_icons: true from exact_apple_stamp::vectors::has_templates(plan),
         vector_metrics: true derived(base.vectors && exact_core_plan::native_tables::bound_vector_metrics(plan)),
         transport: true from !plan.fetches.is_empty(),
         clock: true from selection::clock(plan),
@@ -299,6 +303,7 @@ selection_flags! {
         range_frame: true from exact_core_plan::uses_range_frame(plan),
         replace_text: true,
         context_menus: true [shown],
+        menu_titles: true from !crate::menu_titles::for_language(&config.lang).is_empty(),
         multi_window: true [standard_library] => "macosHasMultiWindow" from exact_core_link::plan_uses_open_window(plan)
             || !plan.route_windows.is_empty()
             || plan_uses_window_links(plan),
@@ -311,6 +316,7 @@ selection_flags! {
         page_zoom: true from uses_page_zoom(plan),
         nav_chrome: true [hint] => "macosHasNavChrome" from selection::navigation_chrome(plan),
         navigation_scroll: true,
+        hidden_bars: true from selection::hidden_bars(plan),
         header_search: true derived(base.nav_chrome && base.field && selection::header_search(plan)),
         hrefs: true [shown] => "macosHasHrefs" from selection::hrefs(plan),
         drag_links: true from selection::drag_links(plan),
@@ -332,6 +338,7 @@ selection_flags! {
         pointer: true [input],
         wheel: true from handles(plan, &[Wheel]),
         history_swipe: true from handles(plan, &[Historyswipe]),
+        field_paste: true [shown] derived(base.field && handles(plan, &[Paste])),
         mouse_press: true [input] => "macMouseValues" from plan.takes_mouse_record(),
         field_keys: true [input] derived(base.key_capture || handles(plan, &[Key, Focus, Blur, Focusin, Focusout])),
         editor_keys: true,
@@ -360,7 +367,7 @@ impl SelectedPlan {
             self.tier2,
             self.native_hints.then_some(self.scene_admission),
             development,
-            &mut Vec::new(),
+            &mut Default::default(),
         )
     }
 

@@ -35,8 +35,18 @@ pub(crate) struct CoreLeaf {
     // A natural size can be known before the first minimum-width question.
     intrinsic: Cell<Option<(Measurement, Option<i32>)>>,
     /// The first line's baseline from the content top as the host last measured it,
-    /// which the box's own baseline (held inside its height) does not state.
+    /// which a control's own baseline (held inside its height) does not state.
     pub(crate) first_line: Cell<i32>,
+}
+
+// Round up to the 1/64 px grid so a fit-content width never forces an extra wrap.
+#[inline]
+fn round_unwrapped_width(width: &mut i32, points: Option<[f32; 3]>) {
+    if let Some(p) = points.filter(|p| p[0] >= 0.) {
+        if let Ok(unit) = LayoutUnit::from_f64(f64::from(p[0]), Rounding::Ceil) {
+            *width = (*width).max(unit.raw());
+        }
+    }
 }
 
 impl CoreLeaf {
@@ -91,15 +101,7 @@ impl CoreLeaf {
             .map(|r| r.map(|m| (m, None)))
             .unwrap_or_else(|| measurer.unwrapped(&self.text, font, i32::MAX))
             .map_err(|_| LeafFailure::InvalidReply)?;
-        if let Some(p) = pts {
-            // Ceil float unwrapped width onto the 1/64 px grid so a fit-content
-            // container never offers a rounded-down width that forces an extra wrap.
-            if p[0] >= 0. {
-                if let Ok(u) = LayoutUnit::from_f64(f64::from(p[0]), Rounding::Ceil) {
-                    nat.width = nat.width.max(u.raw());
-                }
-            }
-        }
+        round_unwrapped_width(&mut nat.width, pts);
         Ok(nat)
     }
 
@@ -123,7 +125,11 @@ impl CoreLeaf {
         };
         let with_baseline = |w, h, baseline: LayoutUnit| {
             let mut m = constrained(w, h);
-            m.baseline = Some(baseline.min(m.size[1]));
+            m.baseline = Some(if self.baseline_stays_in_box() {
+                baseline.min(m.size[1])
+            } else {
+                baseline
+            });
             m
         };
         let control = |w, h| with_baseline(u(w), u(h), u(h));
@@ -307,6 +313,8 @@ impl CoreLeaf {
             _ => {}
         }
 
+        let text_line = |width| u(if self.text_can_overflow() { width } else { 0 });
+
         // Plain Text (or hostless AbsentText): fast path when inline width is already known.
         if let Some(w) = known[0] {
             let m = if let Some(cached) = self.cached_at_width(w, typography, runs.is_none()) {
@@ -323,7 +331,9 @@ impl CoreLeaf {
                 m
             };
             self.first_line.set(m.baseline);
-            return Ok(with_baseline(w, u(m.height), u(m.baseline)));
+            let mut out = with_baseline(w, u(m.height), u(m.baseline));
+            out.widest_line = text_line(m.width);
+            return Ok(out);
         }
 
         let (nat, min_w) = if let Some((nat, Some(min))) = self.intrinsic.get() {
@@ -360,12 +370,12 @@ impl CoreLeaf {
         self.first_line.set(nat.baseline);
         let mut out = with_baseline(u(nat.width), u(nat.height), u(nat.baseline));
         out.contributions[0].min_content = u(min_w);
+        out.widest_line = text_line(nat.width);
         Ok(out)
     }
 }
 
-/// A line within one layout unit of its offer fits (LLP 1186). Ask the host
-/// at that allowance while keeping the offered width for the box.
+/// Ask the host for the lines that fit while keeping the offered width for the box.
 pub(super) fn text_at_width(
     text: &DriverText,
     measurer: &TextSource,
@@ -373,7 +383,7 @@ pub(super) fn text_at_width(
     width: i32,
     reservation: impl FnOnce() -> Result<Option<(i32, i32)>, LeafFailure>,
 ) -> Result<Measurement, LeafFailure> {
-    let offer = width.saturating_add(1);
+    let offer = exact_scene::text::line_offer(width);
     let mut m = if font.runs.is_none() {
         text.measure(measurer, font, offer)
             .unwrap_or_else(|| measurer.receipt(text, font, offer).map(|r| r.0))
@@ -438,7 +448,13 @@ impl MeasureLeaf for CoreLeaf {
         Ok(self
             .at_width
             .get()
+            // The box does not tell how far a wider line reaches.
+            .filter(|(w, m)| m.width <= w.saturating_add(1))
             .map(|(w, m)| [w, m.height, m.baseline].map(LayoutUnit::from_raw)))
+    }
+
+    fn text_can_overflow(&self) -> bool {
+        matches!(self.kind, LayoutKind::Text | LayoutKind::AbsentText)
     }
 
     fn first_line(&self) -> i32 {
@@ -449,6 +465,10 @@ impl MeasureLeaf for CoreLeaf {
         use LayoutKind::{Image, NativeView, Svg, Video, WebView};
         !matches!(self.kind, Image | Svg | WebView | Video | NativeView)
             && !self.measurer.borrow().uses_custom_measurer()
+    }
+
+    fn baseline_stays_in_box(&self) -> bool {
+        !matches!(self.kind, LayoutKind::Text | LayoutKind::AbsentText)
     }
 
     fn width_invariant_from(&self) -> Option<LayoutUnit> {
@@ -737,6 +757,8 @@ impl super::CoreLayoutDriver {
             && meta.style.shrink() == 0.0
             && meta.style.flex_basis == exact_core::style_ir::StyleValue::Auto
             && meta.style.align_self == 0
+            // Text that shows past its box extends the scroller around it.
+            && !meta.style.overflow.contains(&0)
             // A baseline-aligned parent can read a different baseline at the same size.
             && !meta.parent.and_then(|p| self.nodes.find(&super::slot_key(p)))
                 .is_some_and(|pm| pm.style.align == exact_core::style_ir::Align::Baseline)

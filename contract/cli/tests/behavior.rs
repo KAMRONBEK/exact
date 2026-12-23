@@ -28,11 +28,35 @@ mod action_bodies;
 #[path = "behavior/duo_lab.rs"]
 mod duo_lab;
 
+#[path = "behavior/route_detents.rs"]
+mod route_detents;
+
 #[test]
 fn watch_buttons_can_disable_reset_at_zero() {
     let source = include_str!("../../../host/trials/watchos/Counter.contract");
     let counter = contract_syntax::parse(source).unwrap();
     contract::watch::check(&counter).unwrap();
+}
+
+#[test]
+fn only_the_phone_calls_the_workouts_typescript_source() {
+    let app = std::path::Path::new("../../host/trials/watchos/workout");
+    let phone = contract::compile_path(&app.join("app.contract")).unwrap();
+    assert_eq!(exact_core_plan::app_sources(&phone), ["totalReps"]);
+
+    let (manifest, entries) =
+        contract::snapshot::compile_entries_for_build(app, "watch", None).unwrap();
+    let entries = entries.unwrap();
+    let watch = &entries["watch"].plan;
+    assert_eq!(watch.app_id, phone.app_id);
+    assert!(!exact_core_plan::has_app_sources(watch));
+
+    let mut entry = manifest.watch().unwrap().unwrap();
+    entry.source = "app.contract".into();
+    entry.component = "App".into();
+    let errors = contract::compile_watch(app, &entry).unwrap_err();
+    assert_eq!(errors[0].id, "contract-typescript-unsupported");
+    assert!(errors[0].message.contains("totalReps"));
 }
 
 #[test]

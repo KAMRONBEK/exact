@@ -10,7 +10,7 @@ import UIKit
 #endif
 
 #if BACK_GUARDS
-  class GuardedNavigationController: UINavigationController {
+  class GuardedNavigationController: RouteStack {
     let outlet: UInt32
 
     init(outlet: UInt32) {
@@ -54,6 +54,11 @@ import UIKit
           interactiveContentPopGestureRecognizer, guarded: guarded || content.stack != nil)
       }
     }
+  }
+
+  // Changing Back does not lay out the navigation view, so the guard needs its own update.
+  @MainActor func refreshPopGuard(_ controller: UIViewController) {
+    (controller.navigationController as? GuardedNavigationController)?.updatePopGuard()
   }
 
   private final class PopGuard: NSObject, UIGestureRecognizerDelegate {

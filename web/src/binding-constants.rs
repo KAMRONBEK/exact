@@ -4,7 +4,7 @@ use exact_core_eval::{lower, run, ResourcePart, Scope, Step, Trap};
 use exact_plan::{Code, Opcode, SlotsId, Stdlib, Value};
 use std::collections::HashSet;
 
-pub(super) fn evaluate(plan: &Plan, code: Code) -> Option<Value> {
+pub(crate) fn evaluate(plan: &Plan, code: Code) -> Option<Value> {
     Constants {
         plan,
         slots: vec![Value::Unit; plan.slots.len()],
@@ -25,10 +25,15 @@ struct Constants<'a> {
 /// that set traps, so the caller keeps the live expression.
 #[derive(Default)]
 pub(crate) struct ConstantScope<'a> {
+    /// Only the proof that checks every derive body may execute it at a read.
+    pub plan: Option<&'a exact_plan::Plan>,
     pub slots: &'a [Value],
     pub derives: &'a [Option<Value>],
     pub resources: &'a [Option<Value>],
+    pub params: &'a [Value],
     pub item: Option<(u16, Value)>,
+    /// When set, `LoadDerive` evaluates uncached derives on demand up to depth 64.
+    pub lazy_derives: Option<(usize, std::collections::BTreeMap<u32, Value>)>,
 }
 
 impl Scope for ConstantScope<'_> {
@@ -40,10 +45,31 @@ impl Scope for ConstantScope<'_> {
     }
 
     fn derive(&mut self, index: u32, pc: usize) -> Result<Value, Trap> {
-        self.derives
+        if let Some(val) = self.derives.get(index as usize).and_then(Clone::clone) {
+            return Ok(val);
+        }
+        let (Some(plan), Some((depth, values))) = (self.plan, self.lazy_derives.as_mut()) else {
+            return Err(Trap::Malformed { pc });
+        };
+        if let Some(value) = values.get(&index).cloned() {
+            return Ok(value);
+        }
+        if *depth >= 64 {
+            return Err(Trap::CallDepth { pc });
+        }
+        let body = plan
+            .derives
             .get(index as usize)
-            .and_then(|v| v.clone())
-            .ok_or(Trap::Malformed { pc })
+            .ok_or(Trap::Malformed { pc })?
+            .body;
+        let steps = lower(plan.code(body)).map_err(|_| Trap::Malformed { pc })?;
+        *depth += 1;
+        let result = run(&steps, plan, self);
+        let (depth, values) = self.lazy_derives.as_mut().unwrap();
+        *depth -= 1;
+        let value = result?;
+        values.insert(index, value.clone());
+        Ok(value)
     }
 
     fn resource(&mut self, index: u32, part: ResourcePart, pc: usize) -> Result<Value, Trap> {
@@ -64,8 +90,20 @@ impl Scope for ConstantScope<'_> {
         }
     }
 
-    fn executable(&self, _id: u32) -> Option<std::rc::Rc<[Step]>> {
-        None
+    fn param(&self, index: u16, pc: usize) -> Result<Value, Trap> {
+        self.params
+            .get(index as usize)
+            .cloned()
+            .ok_or(Trap::BadParam { pc, index })
+    }
+
+    fn executable(&self, id: u32) -> Option<std::rc::Rc<[Step]>> {
+        if self.lazy_derives.is_some() {
+            return None;
+        }
+        let plan = self.plan?;
+        let body = plan.derives.get(id as usize)?.body;
+        Some(lower(plan.code(body)).ok()?.into())
     }
 
     fn cut(&self, _region: Option<u32>) -> Option<u16> {
@@ -105,6 +143,7 @@ impl Constants<'_> {
         self.evaluating.remove(&code);
         let steps = lower(plan.code(code)).ok()?;
         let mut scope = ConstantScope {
+            plan: Some(plan),
             slots: &self.slots,
             derives: &self.derives,
             ..Default::default()
@@ -115,16 +154,7 @@ impl Constants<'_> {
 
 fn pure(f: Stdlib) -> bool {
     use Stdlib::*;
-    // Routing and locale-sensitive calls still need the web publisher's own checks.
+    // The evaluator traps localized calls outside the default locale.
     exact_core_eval::calls::pure(f)
-        && !matches!(
-            f,
-            EncodeRouteSegment
-                | FormatTime
-                | FormatDate
-                | FormatDay
-                | FormatNumber
-                | FormatDecimal
-                | CalendarDiff
-        )
+        && !matches!(f, EncodeRouteSegment | FormatDecimal | CalendarDiff)
 }

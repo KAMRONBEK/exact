@@ -84,9 +84,9 @@ pub(super) fn place_simple_abs_children(
 
         let solver = cs.display.child_solver();
         let answer = (cid, child_run, in_slot);
-        let item = cold.place_absolute(ctx, &containing, (ch, solver), &abs, answer, child.size);
+        let item = cold.place_absolute(&containing, (ch, solver), &abs, answer, child.size);
         if let Some((content, port)) = &mut scroll {
-            content.include_positioned(child.overflow, item.offset, child.size, *port, [false; 2]);
+            content.include_reachable(child.overflow, item.offset, *port, [false; 2]);
         } else if has_scrollable_area(child.overflow) {
             extend_overflow(overflow, child.overflow, item.offset);
         }

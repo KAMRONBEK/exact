@@ -14,6 +14,36 @@ import android.view.View.MeasureSpec
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
+internal fun checkRunBackground(draw: CanvasPrimitives) {
+    val scene = SceneState()
+    val label = SceneNode(1).apply {
+        kind = KIND_TEXT
+        children = intArrayOf(2, 3, 4)
+    }
+    for (id in intArrayOf(2, 5, 4)) {
+        scene.nodes[id] = SceneNode(id).apply {
+            kind = KIND_TEXT
+            text = "M M"
+            parentId = if (id == 5) 3 else 1
+        }
+    }
+    scene.nodes[3] = SceneNode(3).apply {
+        kind = KIND_TEXT
+        parentId = 1
+        children = intArrayOf(5)
+        bgColor = Color.CYAN
+    }
+    val bitmap = Bitmap.createBitmap(512, 128, Bitmap.Config.ARGB_8888)
+    draw.drawParagraph(Canvas(bitmap), scene, label, bitmap.width.toFloat(), Color.BLACK)
+    val layout = checkNotNull(label.cachedLayout)
+    fun middle(offset: Int): Int {
+        val x = (layout.getPrimaryHorizontal(offset) + layout.getPrimaryHorizontal(offset + 1)) / 2
+        return bitmap.getPixel(x.toInt(), layout.height / 2)
+    }
+    check(middle(1) == Color.TRANSPARENT && middle(4) == Color.CYAN && middle(7) == Color.TRANSPARENT)
+    bitmap.recycle()
+}
+
 class LineHeightTest : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         Native.ensureLoaded()
@@ -24,6 +54,7 @@ class LineHeightTest : Instrumentation() {
             for (registry in listOf(fonts, null)) {
                 val measurer = TextMeasurer(density, registry)
                 val draw = CanvasPrimitives(density, measurer, ExactVectorRenderer(context.assets), ExactThemeState())
+                checkRunBackground(draw)
                 val scene = measure(plan, measurer)
                 val nodes = scene.nodes.values.filter { it.kind == KIND_TEXT || it.kind == KIND_FIELD }
                 check(nodes.size == 15)

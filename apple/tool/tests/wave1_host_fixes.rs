@@ -702,7 +702,11 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
 const DISPOSE_HARNESS_SWIFT: &str = r#"
 import UIKit
 
-enum SceneTable: UInt32 { case dialog = 1, dialogpart = 2, invocation = 3 }
+enum SceneTable: UInt32 { case dialog = 1, dialogpart = 2, invocation = 3, paint = 4 }
+struct ExactScenePaint {
+  var background_light: UInt32 = 0
+  var background_dark: UInt32 = 0
+}
 enum SceneKind: UInt32 { case box = 1, text = 2, button = 3, field = 4 }
 enum SceneFlag { static let disabled: UInt32 = 1 << 4, editable: UInt32 = 1 << 1 }
 enum SceneNativeEvent: UInt32 { case activate = 1, close = 2, requestclose = 3 }
@@ -716,6 +720,7 @@ final class RadioGroups {
 }
 struct NativeTarget { var target: ExactSceneTarget }
 struct ExactSceneNode {
+  var frame: CGRect { CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)) }
   var node: UInt32 = 0; var generation: UInt32 = 1; var kind: UInt32 = 1; var flags: UInt32 = 0
   var width: Float = 0; var height: Float = 0
 }
@@ -768,7 +773,7 @@ extension SessionView: UINavigationControllerDelegate, UITextFieldDelegate {
   func hostViewController(for view: UIView? = nil) -> UIViewController? { nil }
   var viewportOutlet: UInt32? { nil }
   func fieldCompletionAcknowledged(_ accepted: Bool) {}
-  func take() {}
+  func take(resizingDialog: Bool = false) {}
   func presentDocumentTitle() {}
   func publishWindowActivity() {}
   func presentWaitingModals() {}
@@ -1160,8 +1165,8 @@ const TAB_SWITCH_SEEDS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "forces-stack-layout",
-        "          nav.view.frame = container.view.bounds",
-        "          nav.view.frame = container.view.bounds\n          nav.view.layoutIfNeeded()",
+        "if page.frame != frame { page.frame = frame }",
+        "if page.frame != frame { page.frame = frame }\n    page.layoutIfNeeded()",
         "resize: forced child layout",
     ),
     (
@@ -1288,12 +1293,17 @@ fn pan_reports_incremental_window_points_and_one_release() {
 
 #[test]
 fn outgoing_video_pauses_without_losing_its_frame() {
+    // The probe's session view stands in for the scene that `syncVideoFace` reads.
     let (view, _) = include_str!("../../video/VideoView.swift")
-        .split_once("extension SessionView {")
+        .split_once("  func clipVideoCorners(")
         .unwrap();
+    let files = include_str!("../../image-pipeline/ExactAppFiles.swift");
     let clip = include_bytes!("../../../host/macos/tests/mail/clip.mp4");
     let probe = include_str!("VideoRetirement.swift").replace("CLIP_BYTES", &format!("{clip:?}"));
-    check_simulator_probe(&format!("{view}\n{probe}"), "video retirement passed");
+    check_simulator_probe(
+        &format!("{view}}}\n{files}\n{probe}"),
+        "video retirement passed",
+    );
 }
 
 #[path = "wave1_host_fixes/scroll_position.rs"]

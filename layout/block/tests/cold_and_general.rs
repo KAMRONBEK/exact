@@ -3,6 +3,21 @@
 use exact_layout::*;
 use std::rc::Rc;
 
+#[path = "cold_and_general/flex_bases.rs"]
+mod flex_bases;
+#[path = "cold_and_general/keyword_heights.rs"]
+mod keyword_heights;
+#[path = "cold_and_general/lanes.rs"]
+mod lanes;
+#[path = "cold_and_general/positioned.rs"]
+mod positioned;
+#[path = "cold_and_general/ratios.rs"]
+mod ratios;
+#[path = "cold_and_general/scroll.rs"]
+mod scroll;
+#[path = "cold_and_general/tracks.rs"]
+mod tracks;
+
 fn px(n: f32) -> LengthValue {
     LengthValue::Px(n)
 }
@@ -38,12 +53,17 @@ impl MeasureLeaf for Words {
     fn natural_block_is_final(&self) -> bool {
         true
     }
+    fn text_can_overflow(&self) -> bool {
+        true
+    }
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
         let width = known[0].unwrap_or(units(200));
         let fit = (width.raw() / 64 / 40).max(1);
         let natural = units(16 * ((5 + fit - 1) / fit));
         let mut metrics = LeafMetrics::fixed([width, known[1].unwrap_or(natural)]);
         metrics.contributions[1] = MinMaxSizes::fixed(natural);
+        metrics.baseline = Some(units(16));
+        metrics.widest_line = width.max(units(40));
         if known[0].is_none() {
             metrics.contributions[0].min_content = units(40);
         }
@@ -52,6 +72,15 @@ impl MeasureLeaf for Words {
 }
 
 struct Node(BoxStyle, bool, Vec<Node>);
+
+/// An image of 40 by 20.
+fn image(mut s: BoxStyle) -> Node {
+    s.aspect_ratio = Some(AspectRatio::new(2., 1.));
+    s.leaf_sizing = LeafSizing::Replaced {
+        ratio_from_host: true,
+    };
+    Node(s, true, vec![])
+}
 
 fn text(mut s: BoxStyle) -> Node {
     s.display = Display::Block;
@@ -67,8 +96,15 @@ fn insert(tree: &mut SimpleTree, parent: Option<NodeKey>, node: &Node) -> NodeKe
     let key = tree.insert(parent, node.0.clone());
     if node.1 {
         let epoch = tree.epoch(key);
-        tree.set_measured_leaf(key, epoch, Some(Rc::new(Words)))
-            .unwrap();
+        let source: Rc<dyn MeasureLeaf> = if node.0.leaf_sizing.is_replaced() {
+            let mut image = LeafMetrics::fixed([40, 20].map(units));
+            image.has_natural_size = true;
+            image.ratio = Some(2.);
+            Rc::new(image)
+        } else {
+            Rc::new(Words)
+        };
+        tree.set_measured_leaf(key, epoch, Some(source)).unwrap();
     }
     for child in &node.2 {
         insert(tree, Some(key), child);
@@ -77,7 +113,8 @@ fn insert(tree: &mut SimpleTree, parent: Option<NodeKey>, node: &Node) -> NodeKe
 }
 
 fn registry() -> SolverRegistry {
-    let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+    let mut registry =
+        SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves_and_alignment);
     registry.flex = exact_layout_flex::flex_factory;
     exact_layout_grid::register_grid(&mut registry);
     registry.register_measured_leaves();
@@ -94,8 +131,18 @@ fn viewport() -> ConstraintSpace {
     }
 }
 
+/// `calc(10% + 6px)`, once it is the first expression of a tree's table.
+fn tenth_and_six(table: &mut CalcTable) -> LengthValue {
+    LengthValue::Calc(table.insert(CalcExpression {
+        px: 6.,
+        percent: "10".parse().unwrap(),
+        ..Default::default()
+    }))
+}
+
 fn solve(root: &Node, budget: u32) -> CanonicalTree {
     let mut tree = SimpleTree::default();
+    tenth_and_six(&mut tree.calc);
     let key = insert(&mut tree, None, root);
     let solver = tree.style(key).display.child_solver();
     let mut job = LayoutReleases::default().into_job(1, 1, tree, registry());
@@ -456,6 +503,349 @@ fn a_maximum_height_that_cuts_the_content_keeps_the_last_margin_in() {
             ],
         );
     }
+}
+
+/// The first row holds only an empty item, so the second one takes all 80px. Chromium does
+/// not stop it at 11px and share the rest, as CSS Grid 2 §12.5.1 has it.
+#[test]
+fn a_spanning_item_grows_a_fit_content_row_past_its_limit() {
+    let mut grid = columns(Display::Grid, &[100., 100.]);
+    grid.grid.rows = [39., 11.].map(|v| GridTrackSize::FitContent(px(v))).into();
+    let mut tall = style(Display::Block);
+    tall.size[1] = px(80.);
+    tall.grid_item.placement[1] = [GridLine::Line(1), GridLine::Line(3)];
+    let items = vec![node(tall, vec![]), node(style(Display::Block), vec![])];
+    assert_boxes(
+        node(grid, items),
+        &[
+            [0., 0., 320., 80.],
+            [0., 0., 100., 80.],
+            [100., 0., 100., 0.],
+        ],
+    );
+}
+
+/// Items in one flexible row are sized together with those over several, stage by stage
+/// (CSS Grid 2 §12.5, step 4). The 2px border comes first and the content's 66px are shared.
+#[test]
+fn one_flexible_row_is_sized_with_the_rows_an_item_spans() {
+    let mut grid = columns(Display::Grid, &[100., 100.]);
+    grid.grid_container.auto_tracks[1] = vec![GridTrackSize::MinMax(Box::new((
+        GridTrackSize::MaxContent,
+        GridTrackSize::Fr(1.),
+    )))];
+    let mut content = style(Display::Block);
+    content.size[1] = px(68.);
+    let mut tall = style(Display::Block);
+    tall.grid_item.placement[1] = [GridLine::Span(3), GridLine::Auto];
+    let mut low = style(Display::Block);
+    low.border.top = LayoutUnit::from_raw(128);
+    let items = vec![node(tall, vec![node(content, vec![])]), node(low, vec![])];
+    assert_boxes(
+        node(grid, items),
+        &[
+            [0., 0., 320., 72.],
+            [0., 0., 100., 72.],
+            [0., 0., 100., 68.],
+            [100., 0., 100., 24.],
+        ],
+    );
+}
+
+/// A `min-content` or `max-content` minimum stays above a smaller maximum, and adds nothing
+/// to a larger width (CSS Sizing 3 §5.2).
+#[test]
+fn a_keyword_minimum_width_sets_the_items_contribution() {
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = vec![GridTrackSize::Auto; 2];
+    grid.justify_content = JustifyContent::FlexStart;
+    let mut item = style(Display::Block);
+    item.min_size[0] = LengthValue::Keyword(SizeKeyword::MaxContent);
+    item.max_size[0] = px(60.);
+    let items = vec![
+        node(item, vec![text(style(Display::Block))]),
+        node(style(Display::Block), vec![]),
+    ];
+    assert_boxes(
+        node(grid.clone(), items),
+        &[
+            [0., 0., 320., 16.],
+            [0., 0., 200., 16.],
+            [0., 0., 200., 16.],
+            [200., 0., 0., 16.],
+        ],
+    );
+    let mut item = style(Display::Grid);
+    item.min_size[0] = LengthValue::Keyword(SizeKeyword::MinContent);
+    item.size[0] = px(65.);
+    grid.justify_content = JustifyContent::Normal;
+    let items = vec![node(style(Display::Block), vec![]), node(item, vec![])];
+    assert_boxes(
+        node(grid, items),
+        &[
+            [0., 0., 320., 0.],
+            [0., 0., 127.5, 0.],
+            [127.5, 0., 65., 0.],
+        ],
+    );
+}
+
+/// A negative bottom margin takes a box's margin box back to its top edge at most, so the
+/// end padding follows that edge (CSS Overflow 3 §2.2, as in Chromium).
+#[test]
+fn a_negative_end_margin_keeps_the_scrollable_overflow_at_the_box() {
+    let mut scroller = style(Display::Block);
+    scroller.overflow = [Overflow::Hidden; 2];
+    (scroller.size[1], scroller.padding[2]) = (px(5.), px(20.));
+    let mut child = style(Display::Block);
+    child.size[1] = px(10.);
+    (child.margin[0], child.margin[2]) = (px(6.), px(-14.));
+    let height = |f: &Fragment| f.scroll.as_ref().unwrap().overflow.height;
+    assert_root(node(scroller, vec![node(child, vec![])]), height, units(26));
+}
+
+/// A grid's max-content width holds an item over automatic columns in their growth limits.
+/// Chromium does not raise their base sizes to it as well (CSS Grid 2 §12.5, step 3), so
+/// the first column's 200px suffice for 200px over three, and 43px over three add only 1px
+/// to each of the others: its column starts at 41px, with 40px from its text's longest word.
+#[test]
+fn a_max_content_grid_keeps_spanning_items_out_of_base_sizes() {
+    let mut over_three = style(Display::Block);
+    over_three.grid_item.placement[0] = [GridLine::Span(3), GridLine::Auto];
+    let fitted = |items| {
+        node(
+            style(Display::Flex),
+            vec![node(style(Display::Grid), items)],
+        )
+    };
+    assert_boxes(
+        fitted(vec![text(over_three.clone()), text(style(Display::Block))]),
+        &[
+            [0., 0., 320., 32.],
+            [0., 0., 200., 32.],
+            [0., 0., 200., 16.],
+            [0., 16., 200., 16.],
+        ],
+    );
+    over_three.size[0] = px(43.);
+    assert_boxes(
+        fitted(vec![text(style(Display::Block)), node(over_three, vec![])]),
+        &[
+            [0., 0., 320., 16.],
+            [0., 0., 202., 16.],
+            [0., 0., 200., 16.],
+            [0., 16., 43., 0.],
+        ],
+    );
+}
+
+/// A relative offset moves a box after layout, so the baselines of the box around it stay
+/// (CSS Positioned Layout 3 §3.3).
+#[test]
+fn a_relative_offset_leaves_the_parents_baseline() {
+    let mut flex = style(Display::Flex);
+    flex.align_items = AlignItems::Baseline;
+    let mut shifted = style(Display::Block);
+    shifted.position = Position::Relative;
+    shifted.inset[0] = px(5.);
+    let block = node(
+        style(Display::Block),
+        vec![node(shifted, vec![text(style(Display::Block))])],
+    );
+    assert_boxes(
+        node(flex, vec![block, node(style(Display::Block), vec![])]),
+        &[
+            [0., 0., 320., 16.],
+            [0., 0., 200., 16.],
+            [0., 5., 200., 16.],
+            [0., 0., 200., 16.],
+            [200., 16., 0., 0.],
+        ],
+    );
+}
+
+/// Content that ends above its start through a negative margin has no height to align
+/// (CSS Align 3 §5.1.1).
+#[test]
+fn content_that_ends_above_its_start_leaves_no_more_free_space() {
+    for (height, child, y) in [(None, 0., 8.), (Some(20.), 0., 28.), (Some(20.), 6., 25.)] {
+        let mut block = style(Display::Block);
+        block.align_content = AlignContent::FlexEnd;
+        (block.padding[0], block.padding[2]) = (px(8.), px(10.));
+        block.size[1] = height.map_or(LengthValue::Auto, px);
+        let mut last = style(Display::Block);
+        (last.size[1], last.margin[2]) = (px(child), px(-3.));
+        assert_boxes(
+            node(block, vec![node(last, vec![])]),
+            &[
+                [0., 0., 320., 18. + height.unwrap_or(0.)],
+                [0., y, 320., child],
+            ],
+        );
+    }
+}
+
+/// `justify-self` other than `normal` fits a block to its content (CSS Align 3 §6.2), a text
+/// with a keyword minimum or maximum too.
+#[test]
+fn an_aligned_text_with_a_keyword_limit_fits_its_content() {
+    use SizeKeyword::{MaxContent, MinContent};
+    let end = |width, min: Option<SizeKeyword>, max: Option<SizeKeyword>, text_box| {
+        let mut block = style(Display::Block);
+        block.size[0] = px(width);
+        let mut child = style(Display::Block);
+        child.grid_item.justify_self = GridAlignment::Standard(AlignSelf::End);
+        child.min_size[0] = min.map_or(LengthValue::Auto, LengthValue::Keyword);
+        child.max_size[0] = max.map_or(LengthValue::Auto, LengthValue::Keyword);
+        let [_, _, _, height] = text_box;
+        assert_boxes(
+            node(block, vec![text(child)]),
+            &[[0., 0., width, height], text_box],
+        );
+    };
+    end(300., Some(MinContent), None, [100., 0., 200., 16.]);
+    end(100., Some(MinContent), None, [0., 0., 100., 48.]);
+    end(100., Some(MaxContent), None, [-100., 0., 200., 16.]);
+    end(100., None, Some(MaxContent), [0., 0., 100., 48.]);
+}
+
+/// An item that stretches along row lanes keeps the height its row was sized for (CSS Grid 3
+/// §3.4): five lines at its maximum width of 75px, though one line would do at 320px.
+#[test]
+fn an_item_stretched_along_its_lanes_keeps_its_height() {
+    let mut lanes = style(Display::GridLanes);
+    lanes.grid.rows = vec![GridTrackSize::Auto];
+    let mut item = justify(style(Display::Block), AlignSelf::Stretch);
+    item.max_size[0] = px(75.);
+    for align in [AlignSelf::Stretch, AlignSelf::Start] {
+        item.grid_item.align_self = GridAlignment::Standard(align);
+        assert_boxes(
+            node(lanes.clone(), vec![text(item.clone())]),
+            &[[0., 0., 320., 80.], [0., 0., 320., 80.]],
+        );
+    }
+}
+
+/// A percentage gap counts as zero in a repetition count unless the box's own size is
+/// definite (CSS Align 3 §8.3): 207px as a maximum holds three rows of 56px, and as a
+/// height two, 20.7px apart.
+#[test]
+fn a_percentage_gap_takes_no_room_in_a_repetition_counted_from_a_limit() {
+    let filled = |size, min, max, row| {
+        let mut grid = style(Display::Grid);
+        grid.size[1] = size;
+        grid.min_size[1] = min;
+        grid.max_size[1] = max;
+        grid.gap[1] = LengthValue::Percent(0.1);
+        grid.grid_container.auto_repeat[1] = Some(GridAutoRepeat {
+            at: 0,
+            tracks: vec![GridTrackSize::Length(px(row))],
+            fit: false,
+        });
+        node(grid, vec![node(style(Display::Block), vec![])])
+    };
+    let auto = LengthValue::Auto;
+    let boxes = |height, row| [[0., 0., 320., height], [0., 0., 320., row]];
+    assert_boxes(filled(auto, auto, px(207.), 56.), &boxes(168., 56.));
+    assert_boxes(filled(auto, px(219.), auto, 65.), &boxes(260., 65.));
+    assert_boxes(filled(px(207.), auto, auto, 56.), &boxes(207., 56.));
+}
+
+/// An item over no `auto` column has no automatic minimum (CSS Grid 2 §6.6), so it counts
+/// after the items over one. 40px over the last two columns take 20px of the second, and
+/// the text over the first two shares its other 20px between them. A last column that
+/// holds no item of its own has no growth limit yet, and takes 30px alone.
+#[test]
+fn an_item_over_min_content_columns_has_no_automatic_minimum() {
+    let grid = |overflow, width, singles: i32| {
+        let over = |from, to| {
+            let mut item = style(Display::Block);
+            item.grid_item.placement[0] = [GridLine::Line(from), GridLine::Line(to)];
+            item
+        };
+        let mut words = over(1, 3);
+        words.overflow = [overflow; 2];
+        let mut wide = over(2, 4);
+        wide.size[0] = px(width);
+        let mut items = vec![text(words), node(wide, vec![])];
+        items.extend((1..=singles).map(|n| node(over(n, n + 1), vec![])));
+        let mut grid = style(Display::Grid);
+        grid.grid.columns = vec![
+            GridTrackSize::MinContent,
+            GridTrackSize::MinContent,
+            GridTrackSize::Auto,
+        ];
+        node(grid, items)
+    };
+    for overflow in [Overflow::Visible, Overflow::Hidden] {
+        for (container, all) in [(Display::Flex, 60.), (Display::Block, 320.)] {
+            assert_boxes(
+                node(style(container), vec![grid(overflow, 40., 3)]),
+                &[
+                    [0., 0., 320., 80.],
+                    [0., 0., all, 80.],
+                    [0., 0., 40., 80.],
+                    [10., 80., 40., 0.],
+                    [0., 80., 10., 0.],
+                    [10., 80., 30., 0.],
+                    [40., 80., all - 40., 0.],
+                ],
+            );
+        }
+        assert_boxes(
+            node(style(Display::Flex), vec![grid(overflow, 30., 2)]),
+            &[
+                [0., 0., 320., 80.],
+                [0., 0., 70., 80.],
+                [0., 0., 40., 80.],
+                [20., 80., 30., 0.],
+                [0., 80., 20., 0.],
+                [20., 80., 20., 0.],
+            ],
+        );
+    }
+}
+
+/// A percentage of an indefinite size counts as zero in a gap, but not the pixels `calc()`
+/// adds to it (CSS Align 3 §8.3). A grid resolves the gap again at the size that gives,
+/// 26px and 46px here. Lanes do not.
+#[test]
+fn a_calc_gap_keeps_its_pixels_while_the_size_is_indefinite() {
+    let gap = [tenth_and_six(&mut CalcTable::default()); 2];
+    let boxes = |display, second| {
+        let mut item = style(Display::Block);
+        item.size[1] = px(10.);
+        let mut container = style(display);
+        container.gap = gap;
+        assert_boxes(
+            node(
+                container,
+                vec![node(item.clone(), vec![]), node(item, vec![])],
+            ),
+            &[
+                [0., 0., 320., 26.],
+                [0., 0., 320., 10.],
+                [0., second, 320., 10.],
+            ],
+        );
+    };
+    boxes(Display::Grid, 18.59375);
+    boxes(Display::GridLanes, 16.);
+    let mut grid = columns(Display::Grid, &[20., 20.]);
+    grid.gap = gap;
+    let empty = || node(style(Display::Block), vec![]);
+    assert_boxes(
+        node(
+            style(Display::Flex),
+            vec![node(grid, vec![empty(), empty()])],
+        ),
+        &[
+            [0., 0., 320., 0.],
+            [0., 0., 46., 0.],
+            [0., 0., 20., 0.],
+            [30.59375, 0., 20., 0.],
+        ],
+    );
 }
 
 /// `auto-fill` repeats until the tracks reach the minimum height (CSS Grid 2 §7.2.3.2).
@@ -1027,4 +1417,55 @@ fn a_negative_margin_takes_the_gap_after_a_grid_lanes_item() {
             [0., 12., 100., 0.],
         ],
     );
+}
+
+#[test]
+fn a_text_fills_a_flow_root() {
+    assert_boxes(
+        node(style(Display::FlowRoot), vec![text(BoxStyle::default())]),
+        &[[0., 0., 320., 16.], [0., 0., 320., 16.]],
+    );
+}
+
+/// A flex line gives an item held at a limit that size and shares the rest among the others,
+/// a shrinking one by the items' sizes, and factors below one take only their part (CSS
+/// Flexbox 1 §9.7).
+#[test]
+fn a_flex_line_shares_what_its_items_limits_leave() {
+    let item = |base: f32, min: f32, max: f32, grow: f32| {
+        let mut item = style(Display::Block);
+        item.size = [px(base), px(10.)];
+        item.min_size[0] = px(min);
+        item.max_size[0] = px(max);
+        item.flex_grow = grow;
+        item
+    };
+    for (width, items, used) in [
+        (
+            100.,
+            vec![
+                item(10., 0., 20., 1.),
+                item(10., 0., 32., 1.),
+                item(10., 0., 100., 1.),
+            ],
+            vec![20., 32., 48.],
+        ),
+        (
+            60.,
+            vec![item(80., 50., 90., 1.), item(40., 0., 90., 1.)],
+            vec![50., 10.],
+        ),
+        (100., vec![item(0., 0., 100., 0.25)], vec![25.]),
+    ] {
+        let mut line = style(Display::Flex);
+        line.size[0] = px(width);
+        let mut boxes = vec![[0., 0., width, 10.]];
+        let mut at = 0.;
+        for size in used {
+            boxes.push([at, 0., size, 10.]);
+            at += size;
+        }
+        let items = items.into_iter().map(|item| node(item, vec![])).collect();
+        assert_boxes(node(line, items), &boxes);
+    }
 }

@@ -1,6 +1,37 @@
 use super::*;
 
 #[test]
+fn an_invalid_window_url_refuses_the_link_or_the_whole_command_turn() {
+    let plan = contract::compile(
+        r#"routes nav:
+  home "/"
+  item "/item/:id" window=reuse
+component App:
+  state url = "/item/1?a=1&a=2"
+  action visit:
+    nav = push(nav, "/item/2")
+    openWindow(url)
+  view:
+    column:
+      link "Link" href=url window="auto" testId="link"
+      button "Command" press=visit testId="command"
+"#,
+    )
+    .unwrap();
+    let (mut h, _) = host(&plan);
+    for (id, verdict) in [
+        ("link", Verdict::AppRefused),
+        ("command", Verdict::CommitRefused),
+    ] {
+        let node = h.node(id);
+        assert_eq!(h.engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(h.engine.run(), verdict, "{id}");
+        assert_eq!(h.engine.url(), "/");
+        assert!(h.engine.take_window_intents().is_empty());
+    }
+}
+
+#[test]
 fn pressing_an_internal_link_uses_the_nearest_navigate_handler_or_the_router() {
     let open = |target_id: Option<&str>, reuse| {
         Some(WindowIntent::Open {

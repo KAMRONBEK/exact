@@ -104,7 +104,7 @@ pub struct Sites {
     pub binding_spans: Option<BindingSpans>,
     /// Names of root tool declarations, in plan order, for host admission.
     pub tool_names: Box<[Span]>,
-    /// Authored sheet heights on modal routes, for host admission.
+    /// Selected sheet height fields on modal routes, for host admission.
     pub modal_detents: Box<[Span]>,
     /// First read of the click count, for hosts that cannot supply it.
     pub mouse_detail: Option<Span>,
@@ -351,6 +351,7 @@ impl Sites {
         file: &contract_syntax::File,
         ex: &Expanded,
         capture: CaptureSites,
+        android_target: bool,
     ) -> Sites {
         let root = &ex.root;
         let declared = |name: &str, span: Span, instance: u32| Declared {
@@ -404,9 +405,8 @@ impl Sites {
                             Some("modal" | "modal-on-compact")
                         )
                     })
-                    .flat_map(|row| &row.fields)
-                    .filter(|field| field.name == "detents")
-                    .map(|field| field.span)
+                    .filter_map(|row| crate::routes::detents(row, android_target))
+                    .map(|(_, span)| span)
                     .collect()
             } else {
                 Box::default()

@@ -49,7 +49,7 @@ impl Node {
     }
     fn html(
         &self,
-        site: Option<usize>,
+        site: Option<(usize, &str)>,
         serial: &mut usize,
         links: &mut Option<(&Plan, &mut Vec<String>)>,
     ) -> String {
@@ -61,7 +61,9 @@ impl Node {
         }
         let n = *serial;
         *serial += 1;
-        let key = site.map_or(String::new(), |site| format!(" data-k=\"m{site}-{n}\""));
+        let key = site.map_or(String::new(), |(site, suffix)| {
+            format!(" data-k=\"m{site}-{n}{suffix}\"")
+        });
         let attrs = self
             .attrs
             .iter()
@@ -123,7 +125,7 @@ impl Content {
 
     pub(crate) fn html(
         &self,
-        site: Option<usize>,
+        site: Option<(usize, &str)>,
         mut links: Option<(&Plan, &mut Vec<String>)>,
     ) -> String {
         let mut serial = 0;

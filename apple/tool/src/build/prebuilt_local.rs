@@ -223,7 +223,7 @@ pub(super) fn prepare_for(
     let building = if host.exists() {
         None
     } else {
-        reject_if!(kind == ResidentKind::Core && !recipe.live_transport && super::catalogue::declared("cache:apple-resident") =>
+        reject_if!(kind == ResidentKind::Core && !recipe.stampable && super::catalogue::declared("cache:apple-resident") =>
             Failure::environment(format!("resident simulator host {key} was not published; rerun the resident_host publisher")));
         claim_host_build(&host, &key)?
     };
@@ -272,8 +272,8 @@ pub(super) fn prepare_for(
         "--config",
         &format!("build.rustflags={}", recipe.rust_flags(true, None)),
     ]));
-    if kind == ResidentKind::Calls {
-        rust_args.extend(strings(&["--features", "app-calls"]));
+    if let Some(features) = recipe.rust_features() {
+        rust_args.extend(strings(&["--features", features]));
     }
     let archive_started = Instant::now();
     let frozen_home = read.freeze_cargo_home(&work)?;
@@ -305,7 +305,7 @@ pub(super) fn prepare_for(
     let product = app_product_at(
         Options::development(true),
         ("host", &root().join("apple/development/app.contract")),
-        recipe.live_transport,
+        recipe.stampable,
         false,
         Some(("host", &work, &recipe)),
         BuildAction::RecordSwift {

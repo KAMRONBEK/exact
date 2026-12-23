@@ -41,14 +41,17 @@ fn own_with(body: &[u8], allow_index: bool) -> bool {
         match instruction(&mut reader) {
             Ok((Opcode::LoadItem, [0, ..])) => {}
             Ok((Opcode::LoadIndex, [0, ..])) if allow_index => {}
-            Ok((Opcode::Call, [call, ..]))
-                if Stdlib::from_wire(call as u8).is_some_and(calls::pure) => {}
-            Ok((Opcode::Unit | Opcode::Return, _)) => {}
-            Ok((op, _)) if local_expression(op) => {}
+            Ok((op, [arg, ..])) if pure(op, arg as u32) => {}
             _ => return false,
         }
     }
     true
+}
+
+pub(super) fn pure(op: Opcode, arg: u32) -> bool {
+    matches!(op, Opcode::Unit | Opcode::Return)
+        || local_expression(op)
+        || op == Opcode::Call && Stdlib::from_wire(arg as u8).is_some_and(calls::pure)
 }
 
 impl Forest {

@@ -354,7 +354,7 @@ impl Unmatched {
     }
 }
 
-struct Children {
+pub(crate) struct Children {
     old: Option<FragmentId>,
     new: Option<FragmentId>,
     index: usize,
@@ -437,26 +437,26 @@ pub struct ReceiptDiffJob {
     base: Option<FragmentId>,
     root: FragmentId,
     ops: Operations,
-    initial: Option<Pair>,
+    started: bool,
     lists: Vec<Children>,
-    old_lists: usize,
-    new_lists: usize,
+    old_lists: u32,
+    new_lists: u32,
     unmatched: Unmatched,
     finished: bool,
 }
 impl ReceiptDiffJob {
     #[inline(always)]
     fn push_list(&mut self, children: Children) {
-        self.old_lists += usize::from(children.old.is_some());
-        self.new_lists += usize::from(children.new.is_some());
+        self.old_lists += u32::from(children.old.is_some());
+        self.new_lists += u32::from(children.new.is_some());
         self.lists.push(children);
     }
 
     #[inline(always)]
     fn pop_list(&mut self) {
         if let Some(children) = self.lists.pop() {
-            self.old_lists -= usize::from(children.old.is_some());
-            self.new_lists -= usize::from(children.new.is_some());
+            self.old_lists -= u32::from(children.old.is_some());
+            self.new_lists -= u32::from(children.new.is_some());
         }
     }
 
@@ -465,57 +465,63 @@ impl ReceiptDiffJob {
             arena.retain(id)
         }
         arena.retain(root);
-        let visit = |id| Visit {
-            id,
-            place: Placement::default(),
-        };
         Self {
             arena: arena.clone(),
             base,
             root,
             ops: Operations::default(),
-            initial: Some(Pair {
-                old: base.map(visit),
-                new: Some(visit(root)),
-            }),
-            lists: vec![],
+            started: false,
+            lists: core::mem::take(&mut arena.store.borrow_mut().receipt_walk),
             old_lists: 0,
             new_lists: 0,
             unmatched: Unmatched::default(),
             finished: false,
         }
     }
-    /// Compare against the current boundary replacements, borrowing them in place.
-    pub(crate) async fn diff_with_patches(
-        arena: &FragmentArena,
+    /// Compare against the current boundary replacements, borrowing them in place. `resized`
+    /// is for a new width of a root, which changes about as many boxes as the last one did:
+    /// the receipt starts with the room that one needed.
+    pub(crate) fn diff_with_patches<'a>(
+        arena: &'a FragmentArena,
         base: Option<FragmentId>,
         root: FragmentId,
-        live: &PatchedLive,
-        above: &Pages<u32>,
-        slices: &LayoutCheckpoints,
-    ) -> (LayoutReceipt, Vec<NodeKey>) {
-        if base.is_none() && live.is_empty() {
-            if let Some(receipt) = slices
-                .advance(|budget| {
-                    let store = arena.store.borrow();
-                    Some(Self::emit_fresh_tree(&store, root, budget))
-                })
-                .await
-            {
-                return (receipt, Vec::new());
-            }
-        }
+        live: &'a PatchedLive,
+        above: &'a Pages<u32>,
+        resized: bool,
+        slices: &'a LayoutCheckpoints,
+    ) -> impl core::future::Future<Output = (LayoutReceipt, Vec<NodeKey>)> + 'a {
         let mut diff = Self::new(arena, base, root);
-        let mut consumed = Vec::new();
-        let mut patches = (!live.is_empty()).then_some(DiffOverrides {
-            live,
-            above,
-            consumed: &mut consumed,
-        });
-        let receipt = slices
-            .advance(|budget| diff.step_patched(budget, &mut patches))
-            .await;
-        (receipt, consumed)
+        if resized {
+            let room = arena.store.borrow().receipt_len;
+            diff.ops.tail.reserve_exact(room);
+        }
+        async move {
+            if diff.base.is_none() && live.is_empty() {
+                if let Some(receipt) = slices
+                    .advance(|budget| {
+                        let store = diff.arena.store.borrow();
+                        Some(Self::emit_fresh_tree(&store, diff.root, budget))
+                    })
+                    .await
+                {
+                    return (receipt, Vec::new());
+                }
+            }
+            let mut consumed = Vec::new();
+            let mut patches = (!live.is_empty()).then_some(DiffOverrides {
+                live,
+                above,
+                consumed: &mut consumed,
+            });
+            let receipt = slices
+                .advance(|budget| diff.step_patched(budget, &mut patches))
+                .await;
+            if resized {
+                diff.arena.store.borrow_mut().receipt_len =
+                    receipt.ops.len().min(Operations::CHUNK);
+            }
+            (receipt, consumed)
+        }
     }
 
     #[inline(never)]
@@ -807,8 +813,14 @@ impl ReceiptDiffJob {
         direct: bool,
         limit: usize,
     ) {
-        if let Some(pair) = self.initial.take() {
-            self.compare(pair, store, patches, direct);
+        if !core::mem::replace(&mut self.started, true) {
+            let place = Placement::default();
+            let old = self.base.map(|id| Visit { id, place });
+            let new = Some(Visit {
+                id: self.root,
+                place,
+            });
+            self.compare(Pair { old, new }, store, patches, direct);
         }
         let mut work = 0usize;
         while work < limit {
@@ -824,148 +836,142 @@ impl ReceiptDiffJob {
             };
             let (old_id, new_id, mut idx) = (last.old, last.new, last.index);
             let (Some(oid), Some(nid)) = (old_id, new_id) else {
-                let (pid, is_old) = match (old_id, new_id) {
-                    (Some(oid), None) => (oid, true),
-                    (None, Some(nid)) => (nid, false),
-                    _ => unreachable!(),
-                };
+                let (pid, is_old) = (old_id.or(new_id).unwrap(), old_id.is_some());
                 self.step_one_sided(pid, idx, is_old, store, patches, direct, &mut work, limit);
                 continue;
             };
-            let (old_p, new_p) = (frag(store, oid), frag(store, nid));
-            let (old_key, new_key) = (key(old_p), key(new_p));
-            let (old_len, new_len) = (old_p.children.len(), new_p.children.len());
-            let len = old_len.max(new_len);
-            let same_parent = old_key == new_key;
-            let old_has_patch = patches
-                .as_ref()
-                .is_some_and(|ov| ov.above.contains_key(&old_p.node));
-            let (mut descended, mut split, mut tail) = (None, None, None);
-            while work < limit && idx < len {
-                if idx % CHUNK_SIZE == 0
-                    && !old_has_patch
-                    && old_p
-                        .children
-                        .chunk_ptr_eq(&new_p.children, idx / CHUNK_SIZE)
-                {
-                    idx += CHUNK_SIZE;
-                    work += 1;
-                    continue;
-                }
-                if idx >= old_len || idx >= new_len {
-                    let is_old = idx < old_len;
-                    let cur_idx = idx;
-                    idx += 1;
-                    work += 1;
-                    let (ch, pkey) = if is_old {
-                        (*old_p.children.get(cur_idx).unwrap(), old_key)
-                    } else {
-                        (*new_p.children.get(cur_idx).unwrap(), new_key)
-                    };
-                    let (fid, f) = if is_old {
-                        resolve_old(store, patches, ch.fragment)
-                    } else {
-                        (ch.fragment, frag(store, ch.fragment))
-                    };
-                    let place = Placement {
-                        parent: Some(pkey),
-                        ordinal: cur_idx,
-                        offset: ch.offset,
-                    };
-                    tail = Some((key(f), Visit { id: fid, place }, is_old));
-                    break;
-                }
-                let (oslice, o_in) = child_slice(&old_p.children, idx);
-                let (nslice, n_in) = child_slice(&new_p.children, idx);
-                let run = (oslice.len() - o_in)
-                    .min(nslice.len() - n_in)
-                    .min(old_len - idx)
-                    .min(new_len - idx)
-                    .min(limit - work);
-                let base_idx = idx;
-                for k in 0..run {
-                    let cur_idx = base_idx + k;
-                    idx = cur_idx + 1;
-                    work += 1;
-                    let (oc, nc) = (oslice[o_in + k], nslice[n_in + k]);
-                    let old_fid = if patches.is_some() {
-                        resolve_old(store, patches, oc.fragment).0
-                    } else {
-                        oc.fragment
-                    };
-                    if old_fid == nc.fragment
-                        && oc.offset == nc.offset
-                        && same_parent
-                        && patches.is_none()
+            // The pair being walked is off the stack, and goes back with children left.
+            self.pop_list();
+            let (mut old, mut new) = ((oid, frag(store, oid)), (nid, frag(store, nid)));
+            let (mut split, mut tail) = (None, None);
+            loop {
+                let ((oid, old_p), (nid, new_p)) = (old, new);
+                let parent = key(new_p);
+                debug_assert_eq!(key(old_p), parent);
+                let (old_len, new_len) = (old_p.children.len(), new_p.children.len());
+                let len = old_len.max(new_len);
+                let old_has_patch = patches
+                    .as_ref()
+                    .is_some_and(|ov| ov.above.contains_key(&old_p.node));
+                let mut next = None;
+                while work < limit && idx < len {
+                    if idx % CHUNK_SIZE == 0
+                        && len > crate::child_list::INLINE_LIST_CAP
+                        && !old_has_patch
+                        && old_p
+                            .children
+                            .chunk_ptr_eq(&new_p.children, idx / CHUNK_SIZE)
                     {
+                        idx += CHUNK_SIZE;
+                        work += 1;
                         continue;
                     }
-                    let nf = frag(store, nc.fragment);
-                    let nk = key(nf);
-                    let of = if old_fid == nc.fragment {
-                        nf
-                    } else {
-                        frag(store, old_fid)
-                    };
-                    let ok = key(of);
-                    if ok == nk {
-                        if !same_parent || oc.offset != nc.offset {
-                            let op = ReceiptOp::Replace {
-                                key: nk,
-                                parent: Some(new_key),
-                                offset: nc.offset,
-                            };
-                            self.ops.push(direct, op);
-                        }
-                        let go_down = if old_fid == nc.fragment {
-                            !nf.children.is_empty()
-                                && patches
-                                    .as_ref()
-                                    .is_some_and(|ov| ov.above.contains_key(&nf.node))
+                    if idx >= old_len || idx >= new_len {
+                        let is_old = idx < old_len;
+                        let cur_idx = idx;
+                        idx += 1;
+                        work += 1;
+                        let from = if is_old { old_p } else { new_p };
+                        let ch = *from.children.get(cur_idx).unwrap();
+                        let (fid, f) = if is_old {
+                            resolve_old(store, patches, ch.fragment)
                         } else {
-                            if !geometry_eq(of, nf) {
-                                let op = ReceiptOp::Update {
+                            (ch.fragment, frag(store, ch.fragment))
+                        };
+                        let place = Placement {
+                            parent: Some(parent),
+                            ordinal: cur_idx,
+                            offset: ch.offset,
+                        };
+                        tail = Some((key(f), Visit { id: fid, place }, is_old));
+                        break;
+                    }
+                    let (oslice, o_in) = child_slice(&old_p.children, idx);
+                    let (nslice, n_in) = child_slice(&new_p.children, idx);
+                    let run = (oslice.len() - o_in)
+                        .min(nslice.len() - n_in)
+                        .min(old_len - idx)
+                        .min(new_len - idx)
+                        .min(limit - work);
+                    let base_idx = idx;
+                    let pairs = oslice[o_in..][..run].iter().zip(&nslice[n_in..][..run]);
+                    for (k, (oc, nc)) in pairs.enumerate() {
+                        let cur_idx = base_idx + k;
+                        idx = cur_idx + 1;
+                        work += 1;
+                        let old_fid = if patches.is_some() {
+                            resolve_old(store, patches, oc.fragment).0
+                        } else {
+                            oc.fragment
+                        };
+                        if old_fid == nc.fragment && oc.offset == nc.offset && patches.is_none() {
+                            continue;
+                        }
+                        let nf = frag(store, nc.fragment);
+                        let nk = key(nf);
+                        let of = if old_fid == nc.fragment {
+                            nf
+                        } else {
+                            frag(store, old_fid)
+                        };
+                        let ok = key(of);
+                        if ok == nk {
+                            if oc.offset != nc.offset {
+                                let op = ReceiptOp::Replace {
                                     key: nk,
-                                    geometry: Geometry::from(nf),
+                                    parent: Some(parent),
+                                    offset: nc.offset,
                                 };
                                 self.ops.push(direct, op);
                             }
-                            !of.children.is_empty() || !nf.children.is_empty()
-                        };
-                        if go_down {
-                            descended = Some(Children {
-                                old: Some(old_fid),
-                                new: Some(nc.fragment),
-                                index: 0,
-                            });
+                            let go_down = if old_fid == nc.fragment {
+                                !nf.children.is_empty()
+                                    && patches
+                                        .as_ref()
+                                        .is_some_and(|ov| ov.above.contains_key(&nf.node))
+                            } else {
+                                if !geometry_eq(of, nf) {
+                                    let op = ReceiptOp::Update {
+                                        key: nk,
+                                        geometry: Geometry::from(nf),
+                                    };
+                                    self.ops.push(direct, op);
+                                }
+                                !of.children.is_empty() || !nf.children.is_empty()
+                            };
+                            if go_down {
+                                next = Some(((old_fid, of), (nc.fragment, nf)));
+                                break;
+                            }
+                        } else {
+                            let mk = |offset, id| Visit {
+                                id,
+                                place: Placement {
+                                    parent: Some(parent),
+                                    ordinal: cur_idx,
+                                    offset,
+                                },
+                            };
+                            split =
+                                Some((ok, mk(oc.offset, old_fid), nk, mk(nc.offset, nc.fragment)));
                             break;
                         }
-                    } else {
-                        let mk = |parent, offset, id| Visit {
-                            id,
-                            place: Placement {
-                                parent: Some(parent),
-                                ordinal: cur_idx,
-                                offset,
-                            },
-                        };
-                        split = Some((
-                            ok,
-                            mk(old_key, oc.offset, old_fid),
-                            nk,
-                            mk(new_key, nc.offset, nc.fragment),
-                        ));
+                    }
+                    if next.is_some() || split.is_some() {
                         break;
                     }
                 }
-                if descended.is_some() || split.is_some() {
-                    break;
+                if idx < len {
+                    self.push_list(Children {
+                        old: Some(oid),
+                        new: Some(nid),
+                        index: idx,
+                    });
                 }
+                let Some(child) = next else { break };
+                ((old, new), idx) = (child, 0);
             }
-            self.advance_list(idx, len);
-            if let Some(child) = descended {
-                self.push_list(child);
-            } else if let Some((ok, ov, nk, nv)) = split {
+            if let Some((ok, ov, nk, nv)) = split {
                 self.unmatched(ok, ov, true, store, patches, direct);
                 self.unmatched(nk, nv, false, store, patches, direct);
                 work += 3 * self.unmatched.take_page_changes();
@@ -1016,9 +1022,9 @@ impl ReceiptDiffJob {
             && patches.is_none()
             && direct
             && self.ops.tail.is_empty()
-            && self.initial.is_some()
+            && !self.started
         {
-            self.initial = None;
+            self.started = true;
             let mut ops = Vec::with_capacity(store.fragments.len());
             emit_fresh_tree(&store, self.root, Placement::default(), &mut ops, 0);
             let charges = (ops.len().saturating_sub(1) / 256 + 1) as u32;
@@ -1056,6 +1062,8 @@ impl Drop for ReceiptDiffJob {
             core::mem::take(&mut self.unmatched).retire(&self.arena);
             self.arena
                 .retire_values(core::mem::take(&mut self.ops.chunks));
+        } else if self.lists.capacity() <= 64 {
+            self.arena.store.borrow_mut().receipt_walk = core::mem::take(&mut self.lists);
         }
         if let Some(id) = self.base {
             self.arena.release(id)

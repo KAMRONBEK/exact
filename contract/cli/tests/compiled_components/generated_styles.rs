@@ -250,7 +250,7 @@ fn generated_prop_fed_styles_have_inline_plan_and_scene_semantics() {
                 }
             };
             if let (Outcome::Refused(id), _) | (_, Outcome::Refused(id)) = &pair {
-                last_refusal = Some((*id).into());
+                last_refusal = Some(id.clone());
             }
             if let (Outcome::Accepted(compiled), Outcome::Accepted(inline)) = &pair {
                 let settled = |plan: &exact_plan::Plan| -> Result<_, String> {

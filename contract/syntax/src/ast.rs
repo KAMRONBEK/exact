@@ -241,8 +241,8 @@ impl File {
 }
 /// `routes <slot>` with rows in declaration order. @ref LLP 1038 D2.
 pub use crate::ast_routes::{
-    RouteDecl, RouteGuardDecl, RouteParamKindAst, RoutePathParamDecl, RouteQueryParamDecl,
-    RouteRedirectDecl, RoutesDecl,
+    RouteDecl, RouteGuardDecl, RouteParam, RouteParamKindAst, RoutePathParamDecl,
+    RouteQueryParamDecl, RouteRedirectDecl, RoutesDecl,
 };
 /// A declared font family: its faces, each one file at a weight or a weight
 /// range, and a style.
@@ -1387,6 +1387,19 @@ impl Expr {
     /// The existing token range used by diagnostics and source identities.
     pub fn span(&self) -> Span {
         self.site().token()
+    }
+
+    /// Generated option binders contain `$`, which cannot occur in an authored
+    /// identifier. Inlining can append a suffix without losing this distinction.
+    pub const OPT_BINDER: &str = "__opt$";
+
+    /// The value unwrapped by `?.` or a field read from that value.
+    pub fn in_optional_chain(&self) -> bool {
+        let mut e = self;
+        while let Expr::Member(obj, ..) = e {
+            e = obj;
+        }
+        matches!(e, Expr::Ident(name, _) if name.starts_with(Self::OPT_BINDER))
     }
 
     pub(crate) fn mark_expression(&mut self, id: NonZeroU32) {

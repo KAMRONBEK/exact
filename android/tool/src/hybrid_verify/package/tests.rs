@@ -215,6 +215,36 @@ const VISUALS: &str = r##"column padding=24 background-color="#ffffff" gap=16:
       text "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" width=180 font-size=18 overflow-wrap="anywhere""##;
 
 #[test]
+fn only_translucent_glass_selects_the_backdrop_renderer() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (body, expected) in [
+        (r#"text "Hello""#, false),
+        (r#"box backgroundMaterial="glass""#, false),
+        (
+            r##"box backgroundMaterial="glass" -exact-glass-tint="#345678""##,
+            false,
+        ),
+        (
+            r##"box backgroundMaterial="glass" -exact-glass-tint="#34567880""##,
+            true,
+        ),
+        (
+            r##"box backgroundMaterial="glass-clear" -exact-glass-tint="light-dark(#345678, #34567880)""##,
+            true,
+        ),
+    ] {
+        let plan = hello_plan(dir.path(), body);
+        let sources = Features::for_plan(&plan)
+            .kotlin_sources(&root, dir.path())
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("MaterialBackdrop.kt"), expected, "{body}");
+        assert_eq!(has("MaterialBackdropStub.kt"), !expected, "{body}");
+    }
+}
+
+#[test]
 fn seeded_source_selects_visuals_independently() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
@@ -663,6 +693,8 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
 
     fs::remove_file(placement).unwrap();
     let plain = omitted();
+    assert!(plain.contains("StatusBarStubKt"));
+    assert!(plain.contains("BoxShadowStubKt"));
     assert!(!plain.contains("PlacementNative"));
     assert!(!plain.contains("PlacementStub"));
     for file in [field, list] {
@@ -935,6 +967,7 @@ fn seeded_source_selects_kotlin_sources_by_plan() {
         for name in [
             "ImageStore.kt",
             "AppFiles.kt",
+            "AppImages.kt",
             "ImageDiskCache.kt",
             "ExactSymbolRenderer.kt",
             "ImageResultsStub.kt",
@@ -1068,6 +1101,11 @@ fn only_images_missing_an_axis_select_natural_size_reporting() {
         ("height=36 aspect-ratio=2", false),
         (r#"height=36 aspect-ratio="2 / 1""#, false),
         (r#"width="100%" aspect-ratio="3 / 4""#, false),
+        (r#"width="100%" height=36"#, false),
+        (r#"width="100%" height="52%" aspect-ratio="4 / 3""#, false),
+        (r#"width="100%" height="52%""#, true),
+        (r#"width=150 height="52%""#, true),
+        (r#"width=150 height="calc(52% - 1px)""#, true),
         ("height=36", true),
         ("width=150", true),
         ("", true),
@@ -1080,7 +1118,7 @@ fn only_images_missing_an_axis_select_natural_size_reporting() {
         (r#"width=" min-content " height=36"#, true),
         (r#"height=36 aspect-ratio="Auto 2 / 1""#, true),
     ] {
-        let body = format!(r#"image "assets/logo.png" {dimensions}"#);
+        let body = format!("column:\n      image \"assets/logo.png\" {dimensions}");
         let plan = hello_plan(dir.path(), &body);
         let features = Features::for_plan(&plan);
         let root = crate::workspace().unwrap().join(android::KOTLIN);
@@ -1106,6 +1144,45 @@ fn only_images_missing_an_axis_select_natural_size_reporting() {
                 .contains("Java_exact_android_images_ImageNative_report;"),
             needs_size,
             "{dimensions}"
+        );
+    }
+}
+
+#[test]
+fn percentage_images_only_follow_explicit_heights_in_normal_flow() {
+    let root = r#"main height="100%""#;
+    for (outer, container, measure) in [
+        (root, "column flex=1", true),
+        (root, r#"column position="absolute" top=0 bottom=0"#, true),
+        (root, r#"column position="absolute" height="100%""#, true),
+        (root, r#"dialog id="sheet" height="100%""#, true),
+        (root, r#"column popover="auto" height="100%""#, true),
+        (r#"row height=100 flex-wrap="wrap""#, "column", true),
+        (r#"view height=100 display="grid""#, "column", true),
+        (root, r#"column width="100%" aspect-ratio="4 / 3""#, true),
+        (root, r#"column height=(fixed ? 100 : "auto")"#, true),
+        (root, "column height=(fixed ? 100 : 150)", true),
+        (root, r#"column height="calc(50% + 10px)""#, true),
+        (root, r#"column height="100%""#, false),
+        (root, "column height=100", false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state fixed = false
+  view:
+    {outer}:
+      {container}:
+        image "assets/card.jpg" width="100%" height="52%"
+        text "Caption"
+"#,
+        ))
+        .unwrap();
+        assert_eq!(
+            Features::for_plan(&plan)
+                .link_flags
+                .contains(&"--cfg=exact_android_image_sizes"),
+            measure,
+            "{outer} / {container}"
         );
     }
 }

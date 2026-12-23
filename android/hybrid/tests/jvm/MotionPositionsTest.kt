@@ -563,7 +563,7 @@ internal fun testPackedPositionsAndSimpleLeaf() {
     val axTfScene = SceneState()
     axTfScene.applyDelta(buildInitDelta())
     axTfScene.enableAccessibilityTracking()
-    fun buildExtfDelta(rev: Long, txPct: Float, angle: Float): ByteArray {
+    fun buildExtfDelta(rev: Long, txPct: Float, angle: Float, id: Int = 3): ByteArray {
         val buf = ByteBuffer.allocate(128).order(ByteOrder.LITTLE_ENDIAN)
         buf.putLong(rev).putInt(1).put(0.toByte())
         buf.putInt(1).putInt(1) // roots=[1]
@@ -571,7 +571,7 @@ internal fun testPackedPositionsAndSimpleLeaf() {
         buf.putInt(0) // 0 nodes
         repeat(4) { buf.putInt(0) } // gestures, removed gestures, styles, reorders
         buf.putInt(0x45585446).put(2.toByte()).putInt(0).putInt(1) // EXTF with angles
-        buf.putInt(3).putFloat(0f).putFloat(0f).putFloat(txPct).putFloat(0f).putFloat(0f).putFloat(angle)
+        buf.putInt(id).putFloat(0f).putFloat(0f).putFloat(txPct).putFloat(0f).putFloat(0f).putFloat(angle)
         return buf.array().copyOf(buf.position())
     }
     axTfScene.applyDelta(buildExtfDelta(2L, txPct = 50f, angle = 0f))
@@ -585,4 +585,19 @@ internal fun testPackedPositionsAndSimpleLeaf() {
     axTfScene.axTopologyChanged = false
     axTfScene.applyDelta(buildExtfDelta(5L, txPct = 100f, angle = 45f))
     requireHybridTrue(!axTfScene.axTopologyChanged) { "unchanged EXTF row must leave axTopologyChanged false" }
+
+    val native = SceneState().apply {
+        trackNativeViews = true
+        applyDelta(buildInitDelta())
+    }
+    val child = native.nodes.getValue(3).apply { kind = KIND_NATIVE_VIEW }
+    var previous = 0f
+    for (percent in listOf(25f, 50f, 50f, 0f)) {
+        val before = native.nativeViewLayoutSeq
+        native.applyDelta(buildExtfDelta(native.revision + 1, percent, 0f, child.parentId))
+        requireHybridEquals(percent != previous, native.nativeViewLayoutSeq != before, "native layout invalidation")
+        val box = checkNotNull(projectNativeViewGeometryCore(native, child))
+        requireHybridEquals(120f * percent / 100f, box.leftDp, "native translation")
+        previous = percent
+    }
 }

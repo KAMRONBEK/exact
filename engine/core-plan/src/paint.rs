@@ -2,7 +2,6 @@
 //! its reader directly, so a product links only the readers its declarations use.
 use crate::sites::node_bindings;
 use crate::{Declaration, StyleLink};
-use alloc::borrow::Cow;
 use alloc::collections::BTreeMap;
 use alloc::{boxed::Box, format, string::String, vec::Vec};
 use core::cell::{Cell, OnceCell, RefCell};
@@ -145,7 +144,6 @@ pub type Gradient = alloc::sync::Arc<LinearFill>;
 #[derive(Default)]
 pub struct PaintInputs<'a> {
     pub shadows: &'a [ShadowLayer],
-    pub owned_shadows: Option<ShadowList>,
     pub background: [u32; 2],
     pub gradient: Option<Gradient>,
     /// One plus the schema colour role of the background and each physical side.
@@ -192,8 +190,8 @@ pub struct PaintInputs<'a> {
     pub press_opacity_to: Option<f32>,
     pub press_scale: Option<f32>,
     pub press_background_color: Option<[u32; 2]>,
-    /// Enter and exit tracks borrow a compiled list or own a dynamic result.
-    pub animations: [Cow<'a, [AnimEntry]>; 2],
+    /// Enter and exit tracks borrow the selected operation, including dynamic choices.
+    pub animations: [&'a [AnimEntry]; 2],
     pub scroll_edge_effect: u16,
     pub scroll_edge_hidden: u8,
 }
@@ -525,6 +523,12 @@ enum Source {
     Translate(u16, PaintField),
 }
 
+// Only preview can mount an open filter. A design edit rebuilds the paint
+// table, so its indices cannot identify a radius across two frames.
+fn preview_filter(ordinal: u16) -> bool {
+    cfg!(not(exact_core_product)) && ordinal == crate::vocab::StyleId::Filter as u16
+}
+
 pub(super) fn translate_kind(ordinal: u16) -> Option<PaintField> {
     use crate::vocab::StyleId;
     match ordinal {
@@ -844,6 +848,17 @@ impl PaintRows {
                 Value::Option(None) => Declaration::Clear,
                 _ => (self.parse)(plan, binding, value)?,
             };
+            if preview_filter(id) {
+                return match decl {
+                    Declaration::Paint(PaintOp {
+                        field: PaintField::ForegroundBlur,
+                        value: PaintValue::Points(bits),
+                        ..
+                    }) => Some(bits),
+                    Declaration::Clear => Some(u32::MAX),
+                    _ => None,
+                };
+            }
             self.dynamic_ops.push(Op::from(decl)?)
         };
         let mut cache = self.cache.borrow_mut();
@@ -984,8 +999,31 @@ pub struct PaintUnit {
     pub(crate) rotation: Option<&'static crate::presentation::RotationChecks>,
     #[cfg(not(exact_core_no_std))]
     pub(crate) scale_origin: Option<fn(&Plan, &exact_plan::NodesRow, &BindingsRow) -> bool>,
+    pub(crate) filter: Option<&'static crate::sites::FilterChecks>,
     pub(crate) bind: Option<crate::computed::Bind>,
 }
+
+pub(crate) fn filter_calls(p: &Plan, b: &BindingsRow) -> bool {
+    exact_plan::bytecode::input_instructions(p, &p.code_at(b.expr))
+        .any(|step| step.is_ok_and(|s| s.op == exact_plan::Opcode::Call))
+}
+
+/// A visible call already selects the guard. Otherwise a derive or an
+/// instance initializer can hide one, so the product needs the input walk.
+pub fn direct_filter_calls(p: &Plan, b: &BindingsRow) -> Option<bool> {
+    use exact_plan::Opcode;
+    let mut direct = true;
+    for step in crate::code::Scan::instructions(&p.code_at(b.expr)) {
+        match step.op {
+            Opcode::Call => return Some(true),
+            Opcode::LoadDerive => direct = false,
+            Opcode::LoadSlot if p.slots[step.args[0] as usize].owner.is_some() => direct = false,
+            _ => {}
+        }
+    }
+    direct.then_some(false)
+}
+
 pub const FIXED: PaintUnit = fixed_with::<0>();
 pub const BOUND: PaintUnit = bound_with::<0>();
 /// [`FIXED`] for a plan that declares the rows with no unit `ROWS` names
@@ -997,6 +1035,7 @@ pub const fn fixed_with<const ROWS: u32>() -> PaintUnit {
         rotation: None,
         #[cfg(not(exact_core_no_std))]
         scale_origin: None,
+        filter: None,
         bind: None,
     }
 }
@@ -1004,7 +1043,7 @@ pub const fn fixed_with<const ROWS: u32>() -> PaintUnit {
 pub const fn bound_with<const ROWS: u32>() -> PaintUnit {
     PaintUnit {
         prepare: prepare::<true, false, ROWS>,
-        bind: Some(bind::<false, ROWS>),
+        bind: Some(bind::<ROWS, false, false>),
         ..FIXED
     }
 }
@@ -1012,9 +1051,19 @@ pub const fn bound_with<const ROWS: u32>() -> PaintUnit {
 pub const fn dynamic_bound_with<const ROWS: u32>() -> PaintUnit {
     PaintUnit {
         prepare: prepare::<true, true, ROWS>,
-        bind: Some(bind::<true, ROWS>),
+        bind: Some(bind::<ROWS, true, true>),
         ..FIXED
     }
+}
+
+/// Product preflight uses the loader's colour and scalar readers, but a filter
+/// must have a finite paint table before the archive can select its presenter.
+pub const fn loader_with<const ROWS: u32, const PREVIEW: bool>() -> PaintUnit {
+    PaintUnit {
+        bind: Some(bind::<ROWS, true, PREVIEW>),
+        ..dynamic_bound_with::<ROWS>()
+    }
+    .filter_checks::<true, true, true>()
 }
 
 fn corner_index(ordinal: u16) -> Option<usize> {
@@ -1047,10 +1096,12 @@ fn may_read_body(p: &Plan, b: BindingsRow) -> bool {
 }
 
 fn parse_literal_op(rows: &PaintRows, p: &Plan, b: &BindingsRow, v: &Value) -> Option<Op> {
+    // Keep a number token’s name so the parser can distinguish it from numeric text.
     let token = v
         .as_str()
-        .and_then(|s| crate::theme::any_token(p, s))
-        .map(Value::str);
+        .and_then(|s| crate::theme::entry(p, s))
+        .filter(|row| row.kind != 2)
+        .map(|row| Value::str(p.str(row.value)));
     let value = token.as_ref().unwrap_or(v);
     rows.metric
         .and_then(|(m, col)| m(p, b, value, col))
@@ -1122,6 +1173,13 @@ fn read<'a, const BOUND: bool>(
                 };
                 rows.ops.get(index)?
             }
+            Source::Dynamic(o) if BOUND && preview_filter(o) => {
+                out.foreground_blur = props
+                    .style_choice(o)
+                    .filter(|&bits| bits != u32::MAX)
+                    .map(f32::from_bits);
+                continue;
+            }
             Source::Dynamic(o) if BOUND => {
                 let Some(op) = props.style_choice(o).and_then(|i| rows.dynamic_ops.get(i)) else {
                     continue;
@@ -1153,8 +1211,8 @@ fn read<'a, const BOUND: bool>(
             Op::Shadows(s) => (s.read)(s, &mut out),
             #[cfg(not(exact_core_no_std))]
             Op::Transition(list) => out.transition = Some(list),
-            Op::Anims(a) => out.animations[usize::from(a.is_exit())] = Cow::Borrowed(a.entries()),
-            Op::ClearAnims(exit) => out.animations[usize::from(*exit)] = Cow::Borrowed(&[]),
+            Op::Anims(a) => out.animations[usize::from(a.is_exit())] = a.entries(),
+            Op::ClearAnims(exit) => out.animations[usize::from(*exit)] = &[],
             Op::Empty => {}
         }
     }
@@ -1165,73 +1223,60 @@ type Literal<'a> = exact_core::style_ir::literal::Literal<'a>;
 
 #[path = "paint_choices.rs"]
 mod choice;
+use crate::StyleWrite;
 use choice::{Choices, Keys};
 
 impl crate::BoundStyle for (Keys, Choices) {
-    fn publish(
-        &self,
-        _: &Plan,
-        _: Option<&PaintRows>,
-        turn: &mut Turn<'_>,
-        site: SlotId,
-        field: Field,
-        value: &Value,
-        _: &mut Vec<String>,
-        _: u32,
-    ) -> Result<(), CoreFault> {
-        let Field::HostStyle(field) = field else {
+    fn publish(&self, value: &Value, write: StyleWrite<'_, '_>) -> Result<(), CoreFault> {
+        let Field::HostStyle(field) = write.field else {
             return Err(CoreFault::InvalidPlan);
         };
         let index = self.0.index(&self.1, value).ok_or(CoreFault::InvalidPlan)?;
-        turn.set_style_choice(site, field, index)
+        write.turn.set_style_choice(write.site, field, index)
     }
 }
 
 struct DynamicChoice(BindingsRow);
 
 impl crate::BoundStyle for DynamicChoice {
-    fn publish(
-        &self,
-        plan: &Plan,
-        paint: Option<&PaintRows>,
-        turn: &mut Turn<'_>,
-        site: SlotId,
-        field: Field,
-        value: &Value,
-        journal: &mut Vec<String>,
-        view: u32,
-    ) -> Result<(), CoreFault> {
-        let Field::HostStyle(ordinal) = field else {
+    fn publish(&self, value: &Value, write: StyleWrite<'_, '_>) -> Result<(), CoreFault> {
+        let Field::HostStyle(ordinal) = write.field else {
             return Err(CoreFault::InvalidPlan);
         };
+        let paint = write.paint.ok_or(CoreFault::InvalidPlan)?;
         if let Some(kind) = translate_kind(ordinal) {
-            return paint.ok_or(CoreFault::InvalidPlan)?.publish_translate(
-                plan,
+            return paint.publish_translate(
+                write.plan,
                 &self.0,
                 ordinal,
                 kind,
                 value,
-                turn,
-                site,
-                Some((journal, view)),
+                write.turn,
+                write.site,
+                Some((write.journal, write.view)),
             );
         }
         let idx = paint
-            .and_then(|rows| rows.intern_binding(plan, &self.0, value))
+            .intern_binding(write.plan, &self.0, value)
             .ok_or(CoreFault::InvalidPlan)?;
-        turn.set_style_choice(site, ordinal, idx)
+        write.turn.set_style_choice(write.site, ordinal, idx)
     }
 }
 
-fn bind<const DYNAMIC: bool, const ROWS: u32>(
+fn bind<const ROWS: u32, const DYNAMIC: bool, const OPEN_FILTERS: bool>(
     p: &Plan,
     b: &BindingsRow,
     parse: StyleLink,
+    _: Option<crate::Mounted<'_>>,
 ) -> Option<Box<dyn crate::BoundStyle>> {
+    use crate::{vocab::StyleId, BindingKey};
     let mut keys = Keys::default();
     if let Some((range, _)) = keys.add::<ROWS>(p, b, parse, true, 0) {
         Some(Box::new((keys, range)))
-    } else if DYNAMIC && dynamic_paint::<ROWS>(p, b) {
+    } else if DYNAMIC
+        && (OPEN_FILTERS || !b.is_style(StyleId::Filter))
+        && dynamic_paint::<ROWS>(p, b)
+    {
         Some(Box::new(DynamicChoice(*b)))
     } else {
         None
@@ -1394,7 +1439,14 @@ impl<'a> Reader<'a> {
             size,
             row,
         };
-        (paint.read)(paint, self.plan, declaration, basis)
+        let input = (paint.read)(paint, self.plan, declaration, basis);
+        #[cfg(exact_positions)]
+        if let Some(offset) = self.core.position(row.id) {
+            let mut input = input?;
+            input.translate = Some(offset);
+            return Some(input);
+        }
+        input
     }
 }
 

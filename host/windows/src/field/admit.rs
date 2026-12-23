@@ -367,9 +367,8 @@ fn check_hidden(plan: &Plan, node: NodesRow) -> Result<(), String> {
         Some(Ok(op)) if op.op == Opcode::Number => Some(op.number),
         _ => None,
     };
-    if !literal(PropId::Maxlength)
-        .and_then(number)
-        .is_some_and(|n| (1. ..=4096.).contains(&n))
+    if literal(PropId::Maxlength)
+        .is_some_and(|code| !number(code).is_some_and(|n| (1. ..=4096.).contains(&n)))
     {
         return Err("set maxlength between 1 and 4096 on the input".into());
     }

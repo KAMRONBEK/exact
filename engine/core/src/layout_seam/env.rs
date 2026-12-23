@@ -134,11 +134,6 @@ impl ViewportFold {
             .flatten()
     }
 
-    /// True iff this fold separates horizontally across columns (`cols >= 2`).
-    pub const fn is_vertical_split(&self) -> bool {
-        self.cols >= 2
-    }
-
     /// Canonical side-by-side vertical split bounds `(left_w, right_x, right_w)` in points
     /// when this fold separates two horizontal columns (`cols >= 2 && separating`), preserving
     /// zero-width separating creases and fractional segment widths. Returns `None` on continuous

@@ -2,10 +2,8 @@
 
 use super::*;
 use crate::carried::owned_text as carried_str;
-use exact_core::scene_delta::{columns::Value as ColValue, ReaderProjection, StringProperty};
-use exact_core::{keyed::Scalar, SlotId};
-use exact_core_plan::vocab::{NodeType, PropId};
-use exact_plan::Value;
+use exact_core::keyed::Scalar;
+use exact_core::scene_delta::{columns::Value as ColValue, ReaderProjection};
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>

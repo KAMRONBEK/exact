@@ -60,6 +60,10 @@ final class ExactWindow: NSWindow {
 @MainActor func exact_session_viewport_cover(_ raw: UnsafeMutableRawPointer) -> Bool { false }
 @MainActor func refreshNavigationInsets(_ view: SessionView) {}
 @MainActor func installMacDocumentCommands() { print("menu") }
+@MainActor func addMacServices(to menu: NSMenu) {}
+@MainActor func identifyMacMenu(_ item: NSMenuItem, _ name: String) {}
+func macMenuTitle(_ name: String) -> String { name }
+func macAppMenuTitle(_ verb: String) -> String { verb }
 @MainActor func addMacPlainPaste(to menu: NSMenu) {}
 @MainActor func closeMacUpdates(_ app: ExactMacAppDelegate) {}
 @MainActor func reviewMacQuit() -> NSApplication.TerminateReply { .terminateNow }

@@ -49,14 +49,28 @@ pub(super) fn plain_align(a: GridAlignment) -> bool {
     )
 }
 
+/// Unlike `normal`, `stretch` fixes the width of a box with a ratio, which only the
+/// general solver does.
+pub(super) fn unaligned(a: GridAlignment) -> bool {
+    matches!(
+        a,
+        GridAlignment::Standard(AlignSelf::Auto | AlignSelf::Normal)
+    )
+}
+
+#[inline]
+pub(super) fn plain_justify_items(s: &BoxStyle) -> bool {
+    !s.grid_container.legacy_text_align && unaligned(s.grid_container.justify_items)
+}
+
 /// Placement inputs shared by cold block layout and incremental row reuse.
 #[inline]
 pub(super) fn plain_placement(s: &BoxStyle) -> bool {
-    !s.rendered_legend
+    s.part != Some(BoxPart::RenderedLegend)
         && s.float == FloatSide::None
         && s.clear == ClearSide::None
         && s.writing == Writing::default()
-        && plain_align(s.grid_item.justify_self)
+        && unaligned(s.grid_item.justify_self)
 }
 
 pub(crate) fn join(a: MarginStrut, b: MarginStrut) -> MarginStrut {
@@ -84,7 +98,7 @@ pub fn positioned(s: &BoxStyle) -> bool {
 /// floats. The parent can also isolate it, for example as a flex item.
 pub fn separate(s: &BoxStyle) -> bool {
     positioned(s)
-        || s.rendered_legend
+        || s.part == Some(BoxPart::RenderedLegend)
         || s.float != FloatSide::None
         // CSS Box Alignment 3 §5.1: a block container with content
         // alignment establishes an independent formatting context.
@@ -134,6 +148,18 @@ pub(crate) fn extend_overflow(acc: &mut LayoutRect, r: LayoutRect, offset: Layou
     };
 }
 
+/// Extends `acc` by a border box at its origin.
+#[inline]
+pub(crate) fn extend_to_box(acc: &mut LayoutRect, size: LayoutSize) {
+    let [x, y] = [acc.x.min(Z), acc.y.min(Z)];
+    *acc = LayoutRect {
+        x,
+        y,
+        width: (acc.x + acc.width).max(size.width) - x,
+        height: (acc.y + acc.height).max(size.height) - y,
+    };
+}
+
 pub(crate) fn left(side: FloatSide, dir: Direction) -> bool {
     matches!(
         (side, dir),
@@ -178,6 +204,27 @@ impl Metrics {
             HeightProof::Measured
         }
     }
+    /// The height that percentages of a table cell's `child` resolve against, as in the pinned
+    /// browser: that of the cell's contents, `inner`, but the cell's own height for an image.
+    /// A box that scrolls has no height yet while the row is sized.
+    #[inline]
+    pub(crate) fn cell_basis(
+        &self,
+        cell: &BoxStyle,
+        child: &BoxStyle,
+        inner: Option<U>,
+        calc: &CalcTable,
+    ) -> Option<U> {
+        if self.min[1] <= self.edges[1] || !cell.has_cell_height(calc) {
+            return inner;
+        }
+        if child.leaf_sizing.is_replaced() {
+            return Some(self.min[1] - self.edges[1]);
+        }
+        let scrolls = matches!(child.overflow[1], Overflow::Auto | Overflow::Scroll)
+            && child.size[1].reads_basis(calc);
+        inner.or(scrolls.then_some(Z))
+    }
     /// The border-box block bounds resolved in this layout offer.
     pub(crate) fn block_bounds(&self) -> [U; 2] {
         [self.min[1], self.max[1]]
@@ -221,7 +268,7 @@ impl Metrics {
         s: &BoxStyle,
         sp: &ConstraintSpace,
     ) -> Result<(), UnitDiagnostic> {
-        let Some(r) = AspectRatio::preferred(s.aspect_ratio)? else {
+        let Some(r) = s.preferred_ratio()? else {
             return Ok(());
         };
         let edges = self.edges;
@@ -232,7 +279,7 @@ impl Metrics {
                 self.definite[0] = self.definite[1];
                 self.grows[0] = s.automatic_content_minimum(0);
             }
-        } else if self.size == [None; 2] && !sp.ignore_own_bounds[0] {
+        } else if self.size == [None; 2] && !sp.ignore_own_size[0] {
             if s.min_size[1] != LengthValue::Auto {
                 self.min[0] = self.clamp(0, raw(self.min[1], 0));
             }
@@ -246,7 +293,7 @@ impl Metrics {
         }) {
             self.size[1] = Some(block);
             self.definite[1] |= self.definite[0];
-        } else if let [Some(w), None] = self.size {
+        } else if let ([Some(w), None], false) = (self.size, sp.ignore_own_size[1]) {
             self.size[1] = Some(self.clamp(1, raw(w, 1)));
             self.definite[1] = self.definite[0];
             self.grows[1] = sp.ratio_block_grows_to_content(s);
@@ -260,16 +307,20 @@ impl Metrics {
         sp: &ConstraintSpace,
         calc: &CalcTable,
     ) -> Result<Self, UnitDiagnostic> {
-        let padding = sides(s.padding, sp.padding_basis(), calc)?;
-        let border = s.padding_edge_inset();
-        let pad = crate::logical::physical_axis_sides(s.writing, padding);
-        let brd = crate::logical::physical_axis_sides(s.writing, border);
+        let brd = crate::logical::physical_axis_sides(s.writing, s.padding_edge_inset());
         // Logical inline-low and block-start insets from the container's own edges.
-        let start = point(pad[0][0] + brd[0][0], pad[1][0] + brd[1][0]);
-        let edges = [
-            start.x + pad[0][1] + brd[0][1],
-            start.y + pad[1][1] + brd[1][1],
-        ];
+        let mut start = point(brd[0][0], brd[1][0]);
+        let mut edges = [start.x + brd[0][1], start.y + brd[1][1]];
+        let mut padding = LayoutSides::default();
+        if !all_zero_edges(&s.padding) {
+            padding = sides(s.padding, sp.padding_basis(), calc)?;
+            let pad = crate::logical::physical_axis_sides(s.writing, padding);
+            start = point(pad[0][0] + brd[0][0], pad[1][0] + brd[1][0]);
+            edges = [
+                start.x + pad[0][1] + brd[0][1],
+                start.y + pad[1][1] + brd[1][1],
+            ];
+        }
         let mut metrics = Self {
             padding,
             start,
@@ -278,7 +329,9 @@ impl Metrics {
             max: [U::MAX; 2],
             content_limits: sp.content_block_limits(s),
             contained_block: s.size_containment().map(|c| c.block.unwrap_or(Z)),
-            ..Self::default()
+            size: [None; 2],
+            definite: [false; 2],
+            grows: [false; 2],
         };
         for a in 0..2 {
             if !sp.ignore_own_bounds[a]
@@ -336,7 +389,7 @@ impl Metrics {
         }
     }
     fn inline_transfer(&self, style: &BoxStyle) -> Result<Option<InlineTransfer>, UnitDiagnostic> {
-        Ok(AspectRatio::preferred(style.aspect_ratio)?.map(|ratio| {
+        Ok(style.preferred_ratio()?.map(|ratio| {
             InlineTransfer::new(style, ratio, self.edges, self.size[1], self.block_bounds())
         }))
     }
@@ -360,12 +413,6 @@ impl Metrics {
             self.inline_transfer(style)?
                 .map_or(content_border, |fit| fit.apply(content_border))
         };
-        let limits = content_border.inline_limits(
-            style,
-            [self.min[0], self.max[0]],
-            None,
-            space.ignore_own_bounds[0],
-        );
         let preferred = if space.ignore_own_size[0] {
             None
         } else {
@@ -376,8 +423,18 @@ impl Metrics {
         } else {
             space.border_size(style, 0, style.size[0], self.edges[0], calc)?
         };
-        Ok(content_border.constrained(limits, preferred, specified))
+        Ok(content_border.contribution(
+            style,
+            [self.min[0], self.max[0]],
+            space.ignore_own_bounds[0],
+            preferred,
+            specified,
+        ))
     }
+    pub(super) fn width_without_content(&self) -> Option<U> {
+        self.size[0].filter(|_| !self.grows[0])
+    }
+
     pub(crate) fn resolve_natural_width(
         &self,
         style: &BoxStyle,
@@ -396,6 +453,20 @@ impl Metrics {
             return Ok((self.clamp(0, w), self.definite[0]));
         }
         self.fit_inline(style, space, calc, intrinsic)
+    }
+
+    /// Fit a box to its inline offer, which a ratio must not transfer to its height first.
+    pub fn fit_offer(
+        style: &BoxStyle,
+        space: ConstraintSpace,
+        calc: &CalcTable,
+        content: Option<MinMaxSizes>,
+    ) -> Result<(U, bool), UnitDiagnostic> {
+        let mut unoffered = space;
+        unoffered.available[0] = Available::MaxContent;
+        let metrics = Self::new(style, &unoffered, calc)?;
+        let sizes = content.unwrap_or_else(|| MinMaxSizes::fixed(metrics.edges[0]));
+        metrics.fit_inline(style, &space, calc, sizes)
     }
 
     /// Fit the intrinsic border-box range to the inline offer, preferred size
@@ -470,7 +541,8 @@ impl Metrics {
     /// An intrinsic height limit measures content as for an automatic
     /// height. The actual height still governs which margins pass out.
     pub(crate) fn measures_end_margin(&self) -> bool {
-        self.edges[1] != self.start.y || (self.size[1].is_some() && !self.content_limits.any())
+        self.edges[1] != self.start.y
+            || (self.size[1].is_some() && !self.content_limits.any() && !self.grows[1])
     }
     pub fn empty(&self) -> bool {
         self.edges[1] == Z && self.used(1, Z) == Z
@@ -526,7 +598,7 @@ impl crate::MeasuredBlockFrame {
         let style = ctx.tree.style(n);
         let calc = ctx.tree.calc_table();
         let parent_writing = ctx.tree.style(ctx.node).writing;
-        let m = sides(style.margin, self.metrics.inner(0), calc)?;
+        let m = sides(style.margin, self.inline_basis(), calc)?;
         let [m_inline, _] = crate::logical::physical_axis_sides(parent_writing, m);
         // Reapplying the preferred width loses a replaced leaf's cyclic
         // maximum or a table's column minimums.
@@ -565,7 +637,7 @@ impl crate::MeasuredBlockFrame {
         }
         let mut outer = self.intrinsic_child_contribution(ctx, n, v)?;
         let parent = ctx.tree.style(ctx.node);
-        if style.rendered_legend && self.metrics.size[0].is_none() {
+        if style.part == Some(BoxPart::RenderedLegend) && self.metrics.size[0].is_none() {
             // The anonymous content box measures percentage padding against
             // zero. Only the legend uses the fieldset's resolved padding.
             let fixed_edges = box_edges(parent, Some(Z), ctx.tree.calc_table())?[0];

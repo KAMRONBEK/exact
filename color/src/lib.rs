@@ -6,9 +6,11 @@
 //! colour arithmetic, so host libm rounding cannot change Forma's IR or digests.
 //! Cubes use explicit multiplication rather than `powi`'s unspecified precision.
 
+pub mod calc;
 mod legacy;
 mod mix;
 mod srgb_lut;
+use calc::Kind;
 use exact_num::css_f64 as number;
 use legacy::{
     alpha_arg, alpha_value, args, component, hsl, hwb, trim, trim_start, words, Arg, SPACE,
@@ -147,15 +149,49 @@ pub enum Parsed {
 
 /// Parse a CSS colour, or `None` when it is not one.
 pub fn parse(input: &str) -> Option<Parsed> {
-    parse_inner(input, component)
+    parse_inner(input, component, false)
 }
 
-/// Parse for Canvas 2D, which bounds and wraps polar hues before storing them.
+/// Parse for Canvas 2D, which computes math functions, then bounds and wraps
+/// polar hues before storing them.
 pub fn parse_canvas(input: &str) -> Option<Parsed> {
-    parse_inner(input, canvas_hue)
+    parse_inner(input, canvas_hue, false)
+        .or_else(|| parse_inner(&computed(input)?, canvas_hue, true))
 }
 
-fn parse_inner(input: &str, polar_hue: fn(&str) -> Option<Arg>) -> Option<Parsed> {
+/// Replace each math function in a colour with its value and canonical unit.
+fn computed(input: &str) -> Option<String> {
+    let (name, mut rest) = input.split_once('(')?;
+    if !rest.contains('(') {
+        return None;
+    }
+    let mut out = String::with_capacity(input.len());
+    out.push_str(name);
+    out.push('(');
+    while let Some(open) = rest.find('(') {
+        let ident = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
+        let start = rest.as_bytes()[..open]
+            .iter()
+            .rposition(|&b| !ident(b))
+            .map_or(0, |i| i + 1);
+        let ((value, kind), len) = calc::math(&rest[start..], calc::color_literal)?;
+        // A function ends the word before it and starts a new one after it.
+        out.push_str(&rest[..start]);
+        out.push(' ');
+        exact_num::push_js(value, &mut out);
+        out.push_str(match kind {
+            Kind::NUMBER => " ",
+            Kind::PERCENT => "% ",
+            Kind::ANGLE => "deg ",
+            _ => return None,
+        });
+        rest = &rest[start + len..];
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
+fn parse_inner(input: &str, polar_hue: fn(&str) -> Option<Arg>, computed: bool) -> Option<Parsed> {
     let s = trim(input);
     let b = s.as_bytes();
     if b.is_empty() {
@@ -179,7 +215,7 @@ fn parse_inner(input: &str, polar_hue: fn(&str) -> Option<Arg>) -> Option<Parsed
                 return wide_space(space, &body[end..], polar_hue).map(Parsed::Wide);
             }
             key => {
-                let (rgba, c, missing, space) = legacy::function_key(key, body)?;
+                let (rgba, c, missing, space) = legacy::function_key(key, body, computed)?;
                 let space = match space {
                     legacy::LegacySpace::Srgb => Space::Srgb,
                     legacy::LegacySpace::Hsl => Space::Hsl,

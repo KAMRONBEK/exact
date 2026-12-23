@@ -30,6 +30,7 @@ const SHARED_EXTERNAL_MIN_DOCS: usize = 4;
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Boot {
     pub cold: bool,
+    pub early_actions: bool,
     // Bytes after the split marker, then after its loader once the shim is installed.
     pub split: Option<usize>,
     pub launch: bool,
@@ -366,7 +367,10 @@ fn build_wrap_payload(
     }
     let is_startup = boot.startup.is_some();
     let mut boot_body = boot.body(raw_body, external)?;
+    let mut first_link = String::from("wake().nav?.(e);");
     let ret_tail = if boot.nav.is_some() {
+        let scroll = crate::route_scroll::link_scroll(plan, "u");
+        first_link = format!("const b=wake();e.intercept({{focusReset:'manual',scroll:{scroll},handler:()=>b.rl(e,u,a)}});");
         "return {rl:regionRunLink,ec:regionEntryChange};"
     } else if boot.links != 0 {
         let mut links = boot_body.split_off(boot_body.len() - boot.links);
@@ -384,6 +388,9 @@ fn build_wrap_payload(
         plan.router.is_some(),
         "if(!aw&&(nv?nv.currentEntry?.getState()?.router:history.state?.router))wake();",
     );
+    // The first gesture can reach the recorder before the wake listeners exist.
+    let queued = pick(boot.early_actions, "if(r._log?.length)wake();");
+    let resume = format!("{queued}{resume}");
     if external {
         let kept_wake = match kept_prefix {
             Some(prefix) if is_startup => format!(
@@ -405,6 +412,7 @@ for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wa
             "const r=document.body,iu=location.pathname+location.search;",
             &boot_body,
             &settle_hook,
+            &first_link,
             plan,
         );
         let ext_src = format!("(()=>{{{ext_body}}})();");
@@ -423,7 +431,8 @@ for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wa
     let door_body = build_lazy_door_body(
         "const s=document.currentScript,r=s.parentElement,iu=location.pathname+location.search;s.remove();",
         &boot_body,
-        resume,
+        &resume,
+        &first_link,
         plan,
     );
     Some(BuiltWrap::Inline(door_body))
@@ -514,6 +523,7 @@ fn build_lazy_door_body(
     root_init: &str,
     boot_body: &str,
     settle_hook: &str,
+    first_link: &str,
     plan: &Plan,
 ) -> String {
     let click = crate::active::events::replay_click(plan.takes_mouse_record());
@@ -537,8 +547,10 @@ fn build_lazy_door_body(
     let text = plan.view_nodes().any(|(_, n)| managed_text(plan, &n));
     let (begin, end) = pick(text, ("r._ed=e;try{", "}finally{delete r._ed}"));
     use crate::tx_wake::{HELD_EDITS, NOTE_EDIT, REPLAY_EDITS};
+    // The door forwards the first navigation itself. Listen for it in the same phase as the
+    // session, so the listener that wake installs cannot receive that event a second time.
     let tail = format!(
-        "}}let api,aw=0;const dirty=new Map(),q=[],ac=new AbortController(),sig={{capture:1,signal:ac.signal}},\
+        "}}let api,aw=0;const dirty=new Map(),q=[],ac=new AbortController(),nv=globalThis.navigation,sig={{capture:1,signal:ac.signal}},\
 on=(t,e,f)=>t.addEventListener(e,f,sig),\
 inp='input,textarea,select',btn='button,[role=\"button\"],[role=\"tab\"],[role=\"checkbox\"],[role=\"switch\"],[role=\"radio\"]',\
 ev=(n,t)=>n.dispatchEvent(new Event(t,{{bubbles:1,cancelable:1}}));\
@@ -556,12 +568,10 @@ const mk=e=>{{const t=e.target;if(t?.matches?.(inp)){{{NOTE_EDIT}{begin}wake();{
 on(r,'input',mk);on(r,'change',mk);\
 on(r,'click',e=>{{const t=e.target?.closest?.(btn);if(!t||t.disabled||t.closest('a'))return;{toggle}e.preventDefault();e.stopPropagation();q.push([0,t,e]);wake();}});\
 on(r,'submit',e=>{{if(!e.target)return;e.preventDefault();e.stopPropagation();q.push([1,e.target,e]);wake();}});\
-const nv=globalThis.navigation;\
-if(nv){{\
+sig.capture=0;if(nv){{\
 on(nv,'navigate',e=>{{if(aw||!r.isConnected||!e.canIntercept||e.hashChange||e.downloadRequest!==null||!/^push|replace$/.test(e.navigationType))return;\
 const a=e.sourceElement?.closest('a');if(a?.matches('{native}'))return;\
-const u=new URL(e.destination.url);if(u.origin!==location.origin)return;{external}\
-const b=wake();if(b.nav)return b.nav(e);if(b.rl)e.intercept({{focusReset:'manual',scroll:'manual',handler:()=>b.rl(e,u,a)}});}});\
+const u=new URL(e.destination.url);if(u.origin!==location.origin)return;{external}{first_link}}});\
 on(nv,'currententrychange',e=>{{if(!aw&&e.navigationType==='traverse')wake().ec?.(e);}});\
 }}else on(self,'popstate',()=>{{if(!aw)wake().ec?.({{navigationType:'traverse'}});}});\
 {settle_hook}"
@@ -599,7 +609,15 @@ mod tests {
         assert!(ext.is_empty());
         assert!(wrapped.contains("function _boot(_s,initUrl){"));
         assert!(wrapped.contains("on(r,'pointerdown'"));
+        assert!(wrapped.contains("sig.capture=0;if(nv){on(nv,"));
         assert!(!wrapped.contains("const r=document.currentScript.parentElement;"));
+        // Only a page whose router arrives with the first link intercepts it here. The browser
+        // goes to the part that this link names. The commit places the others.
+        let part = "scroll:u.hash?undefined:'manual'";
+        assert!(!wrapped.contains(part));
+        let nav = "coldPatch=true;let nav=routeAddress();if(start.router)nav=start.router;";
+        let deferred = big_html.replacen("coldPatch=true;", nav, 1);
+        assert!(wrap_document(&plan, &deferred).0.contains(part));
 
         // Startup route-request documents extract to SRI-verified external `<script defer>`.
         let mut startup_html = String::from(
@@ -704,7 +722,7 @@ component App
         let wired = crate::tx_patch::wire_cold_patch(
             dom.to_owned(),
             true,
-            false,
+            None,
             false,
             None,
             "",

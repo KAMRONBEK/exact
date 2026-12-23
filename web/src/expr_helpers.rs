@@ -1,5 +1,5 @@
 //! JavaScript helpers selected by the expressions that reach them.
-use super::{function, Checked, Disposition, Plan, Stdlib};
+use super::{function, Checked, Disposition, Plan, Stdlib, Value};
 
 macro_rules! range_source {
     ($args:literal, $limit:literal, $body:literal) => {
@@ -141,13 +141,19 @@ impl Helper {
     }
 }
 
-pub(crate) fn call_form<'a>(
+/// The printed form of a call, given the arguments the build knows.
+pub(crate) fn call_form(
     f: Stdlib,
-    text: impl Fn(usize) -> Option<&'a str>,
+    known: impl Fn(usize) -> Option<Value>,
 ) -> (Disposition, Option<Helper>) {
     use Helper::*;
-    if f == Stdlib::FormatNumber && (text(1), text(2)) != (Some("decimal"), Some("")) {
+    let is_text = |i: usize, text: &str| known(i).is_some_and(|v| v.as_str() == Some(text));
+    if f == Stdlib::FormatNumber && !(is_text(1, "decimal") && is_text(2, "")) {
         return (Disposition::Lowered("$styled({0},{1},{2})"), Some(Styled));
+    }
+    // The compiler fills in the largest double for an end the call omits.
+    if f == Stdlib::Slice && known(2) == Some(Value::Number(f64::MAX)) {
+        return (Disposition::Lowered("$slice({0},{1})"), Some(Slice));
     }
     let helper = match f {
         Stdlib::Slice => Some(Slice),

@@ -196,6 +196,52 @@ fn android_field_host_source_contracts_and_line_caps_hold() {
     assert!(jni_rs.contains("const FN_NEW_OBJECT_ARRAY: usize = 172;"));
 }
 
+#[test]
+fn input_alignment_preserves_the_resolved_edges_and_native_default() {
+    let plan = compile_plan(
+        r#"component App:
+  view:
+    column:
+      input text-align="left" aria-label="left" testId="left"
+      input text-align="right" aria-label="right" testId="right"
+      input text-align="center" aria-label="center" testId="center"
+      input aria-label="default" testId="default"
+      input text-align="start" aria-label="start" testId="start"
+      textarea text-align="center" aria-label="area-center" testId="area-center"
+      textarea text-align="right" aria-label="area-right" testId="area-right"
+      textarea text-align="start" aria-label="area-start" testId="area-start"
+      input direction="rtl" text-align="end" aria-label="end" testId="end"
+"#,
+    );
+    let mut session = Session::boot(
+        &plan,
+        1,
+        viewport(),
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .unwrap();
+    let mut scene = Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    for (name, align) in [
+        ("default", 0),
+        ("start", 0),
+        ("area-center", 1),
+        ("area-right", 2),
+        ("area-start", 0),
+        ("center", 1),
+        ("right", 2),
+        ("left", 3),
+        ("end", 3),
+    ] {
+        assert_eq!(
+            scene.nodes[&scene.by_test_id(name).unwrap()].text_align,
+            align,
+            "{name}"
+        );
+    }
+}
+
 #[cfg(all(exact_native, exact_android_canvas))]
 #[test]
 fn field_scroll_margins_follow_the_style_without_moving_the_field() {
@@ -826,4 +872,84 @@ component App:
             .expect("toggle back to solid"),
     );
     assert_eq!(mirror.nodes[&dyn_field].background, 0xFFE0_F2FE);
+}
+
+#[cfg(all(debug_assertions, not(any(exact_core_product, exact_caret_color))))]
+#[test]
+fn a_host_without_the_caret_reader_refuses_the_plan() {
+    let plan = contract::compile(
+        "component App\n  view\n    input aria-label=\"Name\" caret-color=\"#123456\"\n",
+    )
+    .unwrap();
+    let error = Session::boot(
+        &plan.encode(),
+        1,
+        viewport(),
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .err()
+    .unwrap();
+    assert!(error.contains("exact_caret_color"), "{error}");
+}
+
+#[cfg(all(exact_native, exact_android_canvas, exact_caret_color))]
+#[test]
+fn caret_colour_follows_the_nearest_scope_and_the_fields_scheme() {
+    let plan = contract::compile(
+        r##"component App:
+  state ink = "light-dark(#123456, #abcdef)"
+  action toggle:
+    ink = ink == "auto" ? "light-dark(#123456, #abcdef)" : "auto"
+  view:
+    column caret-color=ink:
+      input aria-label="Name" testId="name"
+      textarea aria-label="Body" testId="body" color-scheme="dark" padding=4 scroll-margin-bottom=12
+      input aria-label="Hidden" testId="hidden" caret-color="transparent"
+      textarea aria-label="Default" testId="default" caret-color="auto"
+      button "Toggle" press=toggle testId="toggle"
+"##,
+    )
+    .unwrap();
+    exact_core_link::emit(&plan).expect("Android product links");
+    let mut session = Session::boot(
+        &plan.encode(),
+        1,
+        viewport(),
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .unwrap();
+    let mut scene = Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let [name, body, hidden, default, toggle] =
+        ["name", "body", "hidden", "default", "toggle"].map(|id| scene.by_test_id(id).unwrap());
+    let light = Some(0xff12_3456);
+    let dark = Some(0xffab_cdef);
+    assert_eq!(scene.nodes[&name].caret_color, light);
+    assert_eq!(scene.nodes[&body].caret_color, dark);
+    assert_eq!(scene.nodes[&body].field_margins, [0., 12.]);
+    assert_eq!(scene.nodes[&body].field_insets, [4.; 4]);
+    assert_eq!(scene.nodes[&hidden].caret_color, Some(0));
+    assert_eq!(scene.nodes[&default].caret_color, None);
+    assert!(session.set_dark(true));
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(scene.nodes[&name].caret_color, dark);
+    for (time, color) in [(1, None), (2, dark)] {
+        assert!(session.press(
+            scene.revision,
+            toggle,
+            scene.nodes[&toggle].generation,
+            time
+        ));
+        let delta = scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert!(!delta.whole);
+        for id in [name, body] {
+            assert_eq!(scene.nodes[&id].caret_color, color);
+            assert_eq!(delta.masks[&id], 1 << 7);
+        }
+        for id in [hidden, default] {
+            assert!(!delta.masks.contains_key(&id));
+        }
+    }
 }

@@ -25,6 +25,17 @@ pub fn border_box(size: LayoutSize) -> LayoutRect {
     }
 }
 
+/// Whether a child whose own overflow is `ov` stays inside its parent, `size` large, at `off`.
+#[inline]
+pub fn rect_fits_in_box(ov: LayoutRect, off: LayoutPoint, size: LayoutSize) -> bool {
+    i64::from(off.x.raw()) + i64::from(ov.x.raw()) >= 0
+        && i64::from(off.y.raw()) + i64::from(ov.y.raw()) >= 0
+        && i64::from(off.x.raw()) + i64::from(ov.x.raw()) + i64::from(ov.width.raw())
+            <= i64::from(size.width.raw())
+        && i64::from(off.y.raw()) + i64::from(ov.y.raw()) + i64::from(ov.height.raw())
+            <= i64::from(size.height.raw())
+}
+
 fn has_tracks(s: &BoxStyle) -> [bool; 2] {
     let grid = matches!(s.display, Display::Grid | Display::GridLanes);
     let repeats = &s.grid_container.auto_repeat;
@@ -70,6 +81,24 @@ impl FragmentArena {
             return None;
         }
         Some(child)
+    }
+
+    /// Whether the children of `list` before `end` overflow no further down than `height`,
+    /// the height of a patched box that got shorter: what they overflowed was inside it.
+    pub fn holds_overflow(
+        &self,
+        tree: &dyn LayoutTree,
+        list: &ChildList,
+        end: usize,
+        height: LayoutUnit,
+    ) -> bool {
+        list.iter().take(end).all(|c| {
+            let below = self.with(c.fragment, |f| {
+                let r = f.overflow_for_parent(tree.style(f.node));
+                i64::from(r.y.raw()) + i64::from(r.height.raw())
+            });
+            i64::from(c.offset.y.raw()) + below <= i64::from(height.raw())
+        })
     }
 
     /// Inserts `fragment` under the runner's `key`, or under `space` when the parent asked
@@ -140,7 +169,6 @@ impl ColdObs {
     /// its node, solver and run; the child's run is 0 when its answer was reused.
     #[inline]
     pub fn layout(
-        arena: &FragmentArena,
         (parent, parent_solver, parent_run): (NodeKey, Solver, u64),
         (child, child_solver, child_run): (NodeKey, Solver, u64),
         fragment: FragmentId,
@@ -151,13 +179,13 @@ impl ColdObs {
             parent_run,
             child,
             child_solver,
-            child_run: (child_run != 0).then_some(child_run),
+            child_run: core::num::NonZeroU64::new(child_run),
             fragment,
-            space: arena.with(fragment, |f| f.key.0),
             ineligible: false,
             measure_unconstrained_block: false,
             intrinsic_sizes: None,
             max_content_only: false,
+            held: false,
         }
     }
 }
@@ -176,6 +204,7 @@ impl ColdContext<'_> {
         if !self.recording_obs() {
             return (0, false);
         }
+        core::hint::cold_path();
         match self.kept_run(ctx, node, space, children) {
             Some(serial) => (serial, true),
             None => (self.alloc_serial(), false),
@@ -189,52 +218,78 @@ impl ColdContext<'_> {
         space: &ConstraintSpace,
         children: usize,
     ) -> Option<u64> {
-        let norm = space.normalize_for(info.deps, info.hints);
-        let same = ctx.arena.with(self.prev?, |f| {
+        let prev = self.prev.filter(|_| !self.records_anew())?;
+        let same = ctx.arena.with_space(prev, |f, kept| {
             f.node == node
                 && f.children.len() == children
                 && f.out_of_flow.is_empty()
                 && f.provisional == ctx.provisional
-                && ctx.arena.space(f.key.0) == norm
+                && kept.answers(space, info)
         });
         same.then(|| self.prev_serial(node)).flatten()
     }
 
     /// An earlier answer to the same question, retained: from `slot` of a previous
-    /// parent, which returns `true`, or from the cache.
+    /// parent, which returns `true`, or from the cache. Without one, the child's layout
+    /// in `slot`.
     #[inline(always)]
     pub fn reuse_child(
+        &mut self,
+        ctx: &StepContext<'_>,
+        slot: Option<(FragmentId, usize)>,
+        child: (NodeKey, &NodeInfo<'_>),
+        space: &ConstraintSpace,
+    ) -> Result<(FragmentId, bool), Option<FragmentId>> {
+        // A first layout has neither, and asks this of every box.
+        if slot.is_none() && !self.has_caches() {
+            return Err(None);
+        }
+        self.find_child(ctx, slot, child, space)
+    }
+
+    /// The layout in `slot`, an earlier layout and a child's place in it, where the child still
+    /// answers so. The caller releases it.
+    #[inline(always)]
+    pub fn reuse_slot(
         &self,
         arena: &FragmentArena,
         slot: Option<(FragmentId, usize)>,
         child: (NodeKey, &NodeInfo<'_>),
         space: &ConstraintSpace,
-    ) -> Option<(FragmentId, bool)> {
-        // A first layout has neither, and asks this of every box.
-        if slot.is_none() && !self.has_caches() {
-            return None;
+    ) -> Option<FragmentId> {
+        let slot = slot?;
+        core::hint::cold_path();
+        self.reuse_at(arena, slot, child, space).ok()
+    }
+
+    #[inline(never)]
+    fn reuse_at(
+        &self,
+        arena: &FragmentArena,
+        (parent, index): (FragmentId, usize),
+        child: (NodeKey, &NodeInfo<'_>),
+        space: &ConstraintSpace,
+    ) -> Result<FragmentId, Option<FragmentId>> {
+        let id = arena.reuse_child_at(parent, index, child, space)?;
+        if self.outdated(child.0, id) {
+            arena.release(id);
+            return Err(Some(id));
         }
-        self.find_child(arena, slot, child, space)
+        Ok(id)
     }
 
     fn find_child(
-        &self,
-        arena: &FragmentArena,
+        &mut self,
+        ctx: &StepContext<'_>,
         slot: Option<(FragmentId, usize)>,
-        (node, info): (NodeKey, &NodeInfo<'_>),
+        child: (NodeKey, &NodeInfo<'_>),
         space: &ConstraintSpace,
-    ) -> Option<(FragmentId, bool)> {
-        let (deps, hints, epoch) = (info.deps, info.hints, info.epoch);
-        if let Some((parent, index)) = slot.filter(|_| !self.has_patched(node)) {
-            if let Some(id) =
-                arena.reuse_child_if_matches(parent, index, node, epoch, space, deps, hints)
-            {
-                return Some((id, true));
-            }
-        }
-        let solver = info.style.display.child_solver();
-        let id = self.lookup_cached(arena, node, solver, space, deps, hints, epoch)?;
-        Some((id, false))
+    ) -> Result<(FragmentId, bool), Option<FragmentId>> {
+        let in_slot = slot.map_or(Err(None), |at| self.reuse_at(ctx.arena, at, child, space));
+        in_slot.map(|id| (id, true)).or_else(|earlier| {
+            let id = self.lookup_cached(ctx, child, space).ok_or(earlier)?;
+            Ok((id, false))
+        })
     }
 
     /// Lays out a child through its solver's cold path, and returns its run.
@@ -268,14 +323,11 @@ impl ColdContext<'_> {
         prev: Option<FragmentId>,
         budget: &mut Budget,
     ) -> Option<(FragmentId, u64, bool)> {
-        if let Some((id, in_slot)) = self.reuse_child(ctx.arena, slot, child, &space) {
-            return Some((id, 0, in_slot));
-        }
-        let prev = prev.or_else(|| {
-            let (parent, index) = slot?;
-            Some(ctx.arena.prev_child_at(parent, index, child.0)?.0)
-        });
-        let (id, run) = self.ask_child(ctx, child, space, prev, budget)?;
+        let earlier = match self.reuse_child(ctx, slot, child, &space) {
+            Ok((id, in_slot)) => return Some((id, 0, in_slot)),
+            Err(earlier) => earlier,
+        };
+        let (id, run) = self.ask_child(ctx, child, space, prev.or(earlier), budget)?;
         Some((id, run, false))
     }
 }

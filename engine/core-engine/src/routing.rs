@@ -1,10 +1,8 @@
 use super::*;
 use core::ops::Range;
-use exact_core::SlotId;
 use exact_core_plan::RouteLinks;
-use exact_plan::{EventKind, Value};
 use exact_route::{Router, StackPresentation, ViewportGeometry};
-use exact_scene::{Entry, Presentation, Rows};
+use exact_scene::Rows;
 
 #[derive(Default)]
 pub(super) struct Entries {
@@ -287,7 +285,6 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
         let modal_group = item.modal_group.map_or(0, |g| {
             u32::try_from(g.saturating_add(1)).unwrap_or(u32::MAX)
         });
-        #[allow(unused_mut)]
         let mut row = Entry::new(
             item.visit_id,
             0,
@@ -298,10 +295,10 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
             modal_group,
             u32::from(item.column),
         );
+        row.presented_stack = item.presented_stack;
         #[cfg(exact_native)]
         {
             if selected.is_some() {
-                row.presented_stack = item.presented_stack;
                 row.order = if item.presented_stack != 0 {
                     item.order
                 } else {
@@ -328,9 +325,8 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
     if let Some((_, visit)) = pair {
         entries.rows.get_mut(&visit).unwrap().0.presentation = Presentation::Inspector as u32;
     }
-    // Emit an active native `empty=` split placeholder `Entry` keyed by
-    // `PLACEHOLDER_VISIT_BIT | route` when an open split is topmost without a modal
-    // and its `navigationSplit="placeholder"` box is mounted (`LLP 1212.003` D1).
+    // The placeholder starts its own column on the selected tab. Portable
+    // entries count from the first tab, native entries from the selected root.
     if !plan.route_splits.is_empty() {
         let (outlet_x, outlet_w, rtl, has_placeholder) = outlet_geometry(session, geom.width_px);
         if has_placeholder || (cfg!(exact_host_appkit) && pair.is_some()) {
@@ -354,20 +350,19 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
             }
             if let Some((ph_route, ph_col)) = active.placeholder {
                 let placeholder_visit = exact_route::PLACEHOLDER_VISIT_BIT | u64::from(ph_route);
-                #[allow(unused_mut)]
                 let mut row = Entry::new(
                     placeholder_visit,
                     0,
                     0,
-                    0,
+                    active.active_start as u32,
                     Presentation::Push as u32,
                     ph_route,
                     0,
                     u32::from(ph_col),
                 );
+                row.presented_stack = projected[active.active_start].presented_stack;
                 #[cfg(exact_native)]
-                if let Some(tab_idx) = selected {
-                    row.presented_stack = tab_idx as u32 + 1;
+                if selected.is_some() {
                     row.order = 0;
                 }
                 entries.rows.insert(placeholder_visit, (row, String::new()));
@@ -1001,7 +996,7 @@ where
     /// hosts whose native stack pops before notifying the engine) is unaffected.
     #[cfg(exact_back_fence_active)]
     pub fn post_back_fenced(&mut self, expected_visit: Option<u64>) -> Verdict {
-        self.back_fences.2 = Verdict::Idle;
+        self.receiver.dispatched = Verdict::Idle;
         let v = ROUTES
             .then(|| self.post(Event::Back))
             .unwrap_or(Verdict::Dropped);
@@ -1037,9 +1032,9 @@ where
 
     /// Dispatch verdict of the most recent input processed by `run()`, independent of any
     /// unrelated due-timer refusal returned in the same turn.
-    #[cfg(exact_back_fence_active)]
+    #[cfg(exact_dispatch_receipt)]
     pub fn last_dispatch_verdict(&self) -> Verdict {
-        self.back_fences.2
+        self.receiver.dispatched
     }
 
     /// Fence the most recently queued input against pending `showModal` commands at dispatch time
@@ -1060,7 +1055,6 @@ where
 
     #[cfg(exact_back_fence_active)]
     pub(super) fn advance_back_fence_on_pop(&mut self) -> Option<Option<u64>> {
-        self.back_fences.2 = Verdict::Idle;
         if !self.back_fences.1.is_empty() {
             let seq = self.back_fences.0;
             self.back_fences.0 = seq.wrapping_add(1);

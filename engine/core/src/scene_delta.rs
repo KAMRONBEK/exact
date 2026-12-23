@@ -12,6 +12,10 @@ use crate::{
 #[cfg(debug_assertions)]
 use alloc::rc::Rc;
 use alloc::{string::String, vec::Vec};
+#[cfg(exact_positions)]
+mod positions;
+#[cfg(exact_positions)]
+pub use positions::Positions;
 mod directed;
 mod encode;
 #[cfg(debug_assertions)]
@@ -459,6 +463,8 @@ impl<T: Clone> Tree<T> {
 
 #[derive(Clone, Default)]
 pub struct ReaderProjection {
+    #[cfg(exact_positions)]
+    positions: Option<Positions>,
     pub(crate) epoch: u64,
     nodes: Tree<TextNode>,
     directed: Option<DirectedSet>,
@@ -781,6 +787,8 @@ impl EditRecord {
 }
 #[derive(Clone, Default)]
 pub(crate) struct Pending {
+    #[cfg(exact_positions)]
+    positions: Option<Positions>,
     updates: u32,
     /// XOR of the updated slots, naming the remaining original when only one stands.
     updated_slots: u32,
@@ -812,12 +820,21 @@ impl Pending {
         }
     }
     pub fn any(&self) -> bool {
+        #[cfg(exact_positions)]
+        if self.positions.is_some() {
+            return true;
+        }
+        self.has_rows()
+    }
+    fn has_rows(&self) -> bool {
         self.edits.len() != 0 || self.children.as_ref().is_some_and(|t| t.len() != 0)
     }
     pub fn empty_like(&self) -> Self {
         Self {
             updates: 0,
             updated_slots: 0,
+            #[cfg(exact_positions)]
+            positions: None,
             edits: self.edits.empty_like(),
             children: self.children.as_ref().map(Tree::empty_like),
             bytes: 0,

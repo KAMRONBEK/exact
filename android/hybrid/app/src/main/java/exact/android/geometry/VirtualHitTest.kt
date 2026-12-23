@@ -4,6 +4,7 @@ import android.view.accessibility.AccessibilityNodeProvider
 import kotlin.math.cos
 import kotlin.math.sin
 
+internal const val TRANSFORM_HIT_TEST = true
 private const val AX_PAINTED_OVERLAY_SENTINEL = Int.MIN_VALUE + 2
 
 internal fun hitVirtualAtWithTransforms(
@@ -92,7 +93,7 @@ private fun hitVirtualNode(
     nativeViewsEnabled: Boolean = false,
 ): Int {
     val hostId = AccessibilityNodeProvider.HOST_VIEW_ID
-    if (node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.isAxHidden || node.id == hiddenReorderRowId) {
+    if ((NATIVE_CONTROLS && node.nativeControl) || node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.isAxHidden || node.id == hiddenReorderRowId) {
         return hostId
     }
     if (node.inert && !hasActiveModal) return hostId

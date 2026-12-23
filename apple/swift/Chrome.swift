@@ -673,6 +673,7 @@ extension SessionView {
     {
       bar.installLeadingItems(
         replacingProjectedButtons(bar.leftBarButtonItems, with: leftItems) ?? [])
+      refreshPopGuard(controller)
     }
     if projecting || bar.rightBarButtonItems?.contains(where: { $0 is ProjectedBarButton }) == true
     {
@@ -795,23 +796,22 @@ extension SessionView {
       guard let c = controllers[entry.visit] else { continue }
       if column { worked("chrome", entry.node) }
       let r = projectChromeTitle(c, entry.node, in: s, on: nav.navigationBar)
-      let scroll = r.flatMap {
-        $0.scroll != 0 || zeroIsView ? views[$0.scroll] as? UIScrollView : nil
-      }
+      let scroll = (r?.scroll).flatMap { $0 != 0 || zeroIsView ? views[$0] as? UIScrollView : nil }
       if !arrangementOwnsBar(self, c) {
         let reader = scroll ?? nativeRootScrollView(self, views[entry.node] ?? c.viewIfLoaded)
-        // When a fitting document first gains travel, UIKit can anchor its
-        // old bottom to the new bottom. It was resting at the top as well.
+        // UIKit can pin a fitting page to the new end, then shift that
+        // offset by the height released as the large title collapses.
         let top = reader.map { -$0.adjustedContentInset.top }
         let atTop = reader?.contentOffset.y == top
         let fitted = atTop && reader.map { scrollEnd($0) <= $0.contentOffset.y } == true
+        let height = fitted ? nav.navigationBar.bounds.height : 0
         c.setContentScrollView(reader, for: .top)
         if atTop, let reader, !reader.isTracking, !reader.isDragging, !reader.isDecelerating {
           let adjusted = -reader.adjustedContentInset.top
-          if adjusted != top,
-            reader.contentOffset.y == top
-              || (fitted && abs(reader.contentOffset.y - scrollEnd(reader)) <= 0.5)
-          {
+          let collapse = fitted ? max(0, height - nav.navigationBar.bounds.height) : 0
+          let pastEnd = fitted ? reader.contentOffset.y - scrollEnd(reader) : 0
+          let pinned = fitted && (abs(pastEnd) <= 0.5 || abs(pastEnd - collapse) <= 0.5)
+          if adjusted != top, reader.contentOffset.y == top || pinned {
             reader.contentOffset.y = adjusted
           }
         }
@@ -887,6 +887,7 @@ extension SessionView {
 }
 private func projectNativeNavigationItem<T: UIView>(_: T, _: UIViewController) {}
 private func restoreBarEdge(_: some UIViewController) {}
+private func refreshPopGuard(_: some UIViewController) {}
 private func tabBarContentRectHook(_: some UIView) -> CGRect? { nil }
 private func scheduleModalBoundsSyncHook(_: some UIView) {}
 private func inspectorChrome(_: some UIView) -> (UINavigationController, ExactSceneEntry)? { nil }

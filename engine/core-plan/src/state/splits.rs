@@ -376,7 +376,7 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
             if let Some(pane) = saved.get(&id).filter(|p| p.owner.is_some()) {
                 return pane.chain.as_ref();
             }
-            let Some(parent) = self.core.layout_output(id)?.parent else {
+            let Some(parent) = self.core.geometry_box(id)?.1 else {
                 return document;
             };
             id = parent;
@@ -408,16 +408,16 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
     ) -> Option<OwnerFrame> {
         let saved = &self.state.as_ref()?.split_saved_styles.saved;
         let mut id = slot;
-        let mut layout = self.core.layout_output(id)?;
-        let (width, height) = (i64::from(layout.rect.width), i64::from(layout.rect.height));
+        let (mut bounds, mut parent) = self.core.geometry_box(id)?;
+        let (width, height) = (i64::from(bounds.width), i64::from(bounds.height));
         let (mut x, mut y) = (0i64, 0i64);
         let mut consumed = false;
         let mut path = exact_core::layout_seam::driver::PaddingPath::default();
         loop {
-            x += i64::from(layout.rect.x);
-            y += i64::from(layout.rect.y);
+            x += i64::from(bounds.x);
+            y += i64::from(bounds.y);
             let reported = saved.get(&id).and_then(|pane| pane.owner);
-            if reported.is_some() || layout.parent.is_none() {
+            if reported.is_some() || parent.is_none() {
                 let owner = reported.or(document);
                 let rect = [x, y, width, height];
                 return Some(OwnerFrame {
@@ -427,8 +427,8 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
                     consumed,
                 });
             }
-            id = layout.parent?;
-            layout = self.core.layout_output(id)?;
+            id = parent?;
+            (bounds, parent) = self.core.geometry_box(id)?;
             consumed |= self
                 .core
                 .layout_extended(id)
@@ -439,7 +439,7 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
                     .computed_style(id)
                     .and_then(|s| s.safe_area_reservation())
                 {
-                    path.push([x, y], layout.rect.width, layout.rect.height, edges);
+                    path.push([x, y], bounds.width, bounds.height, edges);
                 }
             }
         }

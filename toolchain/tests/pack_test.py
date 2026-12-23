@@ -20,6 +20,26 @@ pack = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pack)
 
 class PackHost(unittest.TestCase):
+    def test_typescript_pack_excludes_the_package_cache_and_native_driver(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "tools"
+            for target, suffix in (("x86_64-unknown-linux-gnu", ""), (pack.WINDOWS_X64, ".exe")):
+                tools = ["bin/esbuild" + suffix, "lib/tsc" + suffix, "lib/lib.es2020.d.ts",
+                         "lib/lib.dom.d.ts", "licenses/NOTICE.txt"]
+                for name in tools + ["bin/exact-ts-build", "node_modules/private", "lib/other.js"]:
+                    path = source / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(name.encode())
+                stage = root / target
+                _, _, options = pack.parse_cli(["origin", "--ts-tools", str(source)])
+                pack.stage_typescript(stage, Path(options["ts_tools"]), target)
+                self.assertEqual({p.relative_to(stage).as_posix(): p.read_bytes()
+                                  for p in stage.rglob("*") if p.is_file()}, {p: p.encode() for p in tools})
+                (source / tools[1]).unlink()
+                with self.assertRaisesRegex(SystemExit, "lib/tsc"):
+                    pack.stage_typescript(root / ("missing-" + target), source, target)
+
     def test_windows_android_part_matches_the_core(self):
         import zipfile
 
@@ -53,13 +73,15 @@ class PackHost(unittest.TestCase):
             with zipfile.ZipFile(recipe) as apk:
                 self.assertEqual(apk.namelist(), ["assets/app.plan"])
                 self.assertEqual(apk.read("assets/app.plan"), b"hello")
-            self.assertFalse((part / "counter").exists())
+            for name in ("counter", "card", "editor"):
+                self.assertFalse((part / name).exists())
             other = Path(tmp) / "plain"
             shutil.copytree(core / "examples", other / "core/examples")
             pack.stage_windows_android(other / "core", other / "part", "exact.exe", "plain")
-            for name in ("counter", "card"):
+            for name in ("counter", "card", "editor"):
                 host = other / "part" / name
                 self.assertEqual((host / "unstripped/libexact_android.so").read_bytes(), name.encode())
+                self.assertEqual((host / "dex/classes.dex").read_bytes(), b"code")
                 recipe = other / "core/android" / name / "unsigned.apk"
                 self.assertEqual(recipe.read_bytes(), (host / "unsigned.apk").read_bytes())
                 with zipfile.ZipFile(recipe) as apk:
@@ -130,7 +152,8 @@ class PackHost(unittest.TestCase):
             core = Path(tmp) / "core"
             pack.stage_mac_sources(core)
             for name in ["modules/apple-runtime/ExactSDK.swift", "host/macos/swift/SessionView.swift",
-                         "apple/include/Session.h", "apple/swift/Clock.c"]:
+                         "apple/include/Session.h", "apple/swift/Clock.c",
+                         "apple/image-pipeline/ExactAppFiles.swift"]:
                 self.assertEqual((core / name).read_bytes(), (pack.ROOT / name).read_bytes())
             self.assertFalse(list(core.rglob("*.rs")))
             kit = Path(tmp) / "kit"
@@ -833,7 +856,8 @@ class ExternalParts(unittest.TestCase):
                 previous = origin / tool.name
                 previous.write_bytes(b"previous bootstrap")
                 args = [str(origin)] + ([] if mode == "without" else ["--managed-rust", str(prepared)])
-                *_, selected = pack.parse_cli(args)
+                _, _, options = pack.parse_cli(args)
+                selected = options["managed_rust"]
                 pins = {}
 
                 def archive(argv, **kwargs):
@@ -926,11 +950,11 @@ class ExternalParts(unittest.TestCase):
                     run()
 
     def test_parse_cli_version_label_validates_semver(self):
-        hourly, selected, ext, ver, _ = pack.parse_cli(["/tmp/origin", "--version", "1.2.3-rc.1"])
+        hourly, selected, options = pack.parse_cli(["/tmp/origin", "--version", "1.2.3-rc.1"])
         self.assertFalse(hourly)
         self.assertEqual(selected, "/tmp/origin")
-        self.assertIsNone(ext)
-        self.assertEqual(ver, "1.2.3-rc.1")
+        self.assertIsNone(options["external_parts"])
+        self.assertEqual(options["version"], "1.2.3-rc.1")
         with self.assertRaisesRegex(SystemExit, "toolchain.version-invalid"):
             pack.parse_cli(["/tmp/origin", "--version", "not-semver"])
 
