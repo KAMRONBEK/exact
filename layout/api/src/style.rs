@@ -58,6 +58,10 @@ impl FlexDirection {
     pub fn is_column(self) -> bool {
         matches!(self, Self::Column | Self::ColumnReverse)
     }
+    #[inline]
+    pub fn is_reverse(self) -> bool {
+        matches!(self, Self::RowReverse | Self::ColumnReverse)
+    }
 }
 impl Display {
     /// Route a child after its parent has checked eligibility for the layout path.

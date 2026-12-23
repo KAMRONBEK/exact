@@ -495,6 +495,7 @@ component App:
         js_for_kind(&Term::Param(2), TypeKind::String),
         "routeTop()[4][2]"
     );
+    assert_eq!(js(&Term::Literal(Value::Number(-1e300))), "(-1e+300)");
 }
 
 #[test]

@@ -99,7 +99,7 @@ pub(super) fn solve_simple_flex(
         cold.mark_transient_decline();
         return None;
     }
-    let a = usize::from(s.flex_direction == FlexDirection::Column);
+    let a = usize::from(s.flex_direction.is_column());
     let b = 1 - a;
 
     let allowed = if validated {

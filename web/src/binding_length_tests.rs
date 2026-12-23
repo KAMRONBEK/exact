@@ -367,6 +367,26 @@ queueMicrotask(() => {
 }
 
 #[test]
+fn length_alternatives_test_the_slot_against_javascript_numbers() {
+    let (_temp, request) = fixture(
+        r#"fn flip(size: number) -> number = size == 1e22 ? 8 : 1e22
+
+component App:
+  state size = 1e21
+  action next:
+    size = flip(size)
+  view:
+    column:
+      button "Next" press=next
+      view width=size
+"#,
+    );
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    assert!(html.contains("(s0===1e+21?"), "{html}");
+}
+
+#[test]
 fn a_windowed_row_reaches_live_length_selection() {
     for virtualized in [false, true] {
         let compiled = contract::compile(&format!(

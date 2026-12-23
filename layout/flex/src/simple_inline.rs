@@ -348,10 +348,10 @@ fn solve_simple_flex_items(
                 // a minimum, it is laid out again at its target in pass 3.
                 let px_min = matches!(cs.min_size[a], LengthValue::Px(_));
                 // In a column, a percentage size that did not resolve is automatic.
-                if (a == 0 && (cs.flex_grow > 0. || cs.size[a] != LengthValue::Auto))
-                    || !(cs.min_size[a] == LengthValue::Auto
-                        || cs.min_size[a].is_zero_px()
-                        || px_min)
+                if a == 0
+                    && (cs.flex_grow > 0.
+                        || cs.size[0] != LengthValue::Auto
+                        || !(px_min || cs.min_size[0] == LengthValue::Auto))
                 {
                     return None;
                 }
@@ -902,7 +902,8 @@ fn solve_simple_flex_items(
     }
 
     // Pass 4: Place children per line and assemble parent fragment.
-    let reversed = s.flex_direction == FlexDirection::RowReverse;
+    let reversed = s.flex_direction.is_reverse();
+    let scroll_axes = support::scroll_axes(s);
     let packing = Packing::justify(s.justify_content, reversed);
     let origin = [c_pad[3] + c_border.left, c_pad[0] + c_border.top];
     let size = LayoutSize {
@@ -930,7 +931,7 @@ fn solve_simple_flex_items(
     let mut baselines = Baselines::default();
     let mut proved = true;
     let mut can_bookmark = cold.recording_obs() && patch::can_bookmark_flex_column(s, m, inner[1]);
-    let [m_before, m_after] = [[3, 1], [0, 2], [1, 3]][if reversed { 2 } else { a }];
+    let [m_before, m_after] = [[3, 1], [0, 2], [1, 3], [2, 0]][a + 2 * usize::from(reversed)];
     let [c_before, c_after] = if b == 0 { [3, 1] } else { [0, 2] };
 
     for (li, line) in lines.as_slice().iter().enumerate() {
@@ -969,7 +970,7 @@ fn solve_simple_flex_items(
             let mut main_pos = main_cursor + main_off;
             if reversed {
                 cold_path();
-                main_pos = i64::from((inner[0] - main_border).raw()) - main_pos;
+                main_pos = i64::from((inner[a] - main_border).raw()) - main_pos;
             }
             auto_idx += usize::from(it.auto_side(m_after));
             main_cursor += i64::from(main_border.raw())
@@ -1151,7 +1152,7 @@ fn solve_simple_flex_items(
                 fragment: child_id,
             });
             if let Some(port) = scroll_port {
-                bounds.include_reachable(child_overflow, offset, port, [false, false]);
+                bounds.include_reachable(child_overflow, offset, port, scroll_axes);
                 bounds.include_flow(
                     flow_offset,
                     LayoutSize {
@@ -1160,7 +1161,7 @@ fn solve_simple_flex_items(
                     },
                     physical_sides(it.margin),
                     physical_sides(c_pad),
-                    [false, false],
+                    scroll_axes,
                 );
             } else {
                 bounds.include(child_overflow, offset);
@@ -1201,7 +1202,7 @@ fn solve_simple_flex_items(
         budget.layout_work.child_questions += total_children as u32;
     }
 
-    let scroll = bounds.finish(s, size, [false, false]);
+    let scroll = bounds.finish(s, size, scroll_axes);
     let overflow = scroll.as_deref().map_or_else(
         || bounds.border_overflow(size),
         |sc| sc.border_overflow(size),

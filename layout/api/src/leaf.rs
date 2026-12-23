@@ -1109,6 +1109,18 @@ fn answer_complex(
                 _ => None,
             };
             let sizes = match (axis, known[1 - axis]) {
+                (_, block) if has_ratio && !replaced => {
+                    let upper = match max[1] {
+                        U::MAX => U::MAX,
+                        max => transfer(1, max)?,
+                    };
+                    InlineTransfer {
+                        size: block.map(|v| transfer(1, v)).transpose()?,
+                        limits: [transfer(1, min[1])?, upper],
+                        content_minimum: style.ratio_can_grow_to_content(0),
+                    }
+                    .apply(answer.contributions[0])
+                }
                 (0, Some(block))
                     if has_ratio
                         && answer.has_natural_size
@@ -1163,7 +1175,7 @@ fn answer_complex(
             known[axis] = known[axis].map(|v| clamp_bounds(axis, min, max, v));
         }
     }
-    if has_ratio && style.leaf_sizing == LeafSizing::BlockText && !style.has_intrinsic_bounds(1) {
+    if has_ratio && style.leaf_sizing == LeafSizing::BlockText {
         // The block solver's steps for a preferred ratio (CSS Sizing 4 §§5.1–5.2).
         let mut size = known;
         let mut grows = [false; 2];
@@ -1207,10 +1219,12 @@ fn answer_complex(
             _ => least,
         };
         let mut measured = read(source, ctx, [Some(width), None])?;
-        let height = match size[1] {
+        let transferred = transfer(0, width)?;
+        let limited = space.fit_ratio_block(style, size[1], [min[1], max[1]], || Some(transferred));
+        let height = match limited.or(size[1]) {
             Some(height) => height,
             None => {
-                let height = clamp(1, transfer(0, width)?);
+                let height = clamp(1, transferred);
                 if space.ratio_block_grows_to_content(style) {
                     height.max(clamp(1, measured.size[1]))
                 } else {

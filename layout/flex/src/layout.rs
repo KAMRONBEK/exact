@@ -342,6 +342,7 @@ impl Layout {
             cross: c.used_inner(1 - c.main, ZERO),
             ratio_block_floor: s.aspect_ratio.is_some()
                 && s.ratio_can_grow_to_content(1)
+                && space.ratio_block_grows_to_content(s)
                 && !s.leaf_sizing.is_replaced(),
             cross_sum: 0,
             resolution: None,

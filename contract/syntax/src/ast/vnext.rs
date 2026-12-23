@@ -513,6 +513,12 @@ impl crate::NameSpans {
     }
 }
 
+/// The declared name of a file's `data`, from a read of it in an expansion
+/// ([`File::filled_default`](crate::File::filled_default) spells some `name@`).
+pub fn data_name(name: &str) -> &str {
+    name.strip_suffix('@').unwrap_or(name)
+}
+
 impl crate::File {
     /// Read-only access to Contract vNext metadata on this file.
     pub fn vnext(&self) -> Option<&VNextSyntax> {
@@ -567,6 +573,27 @@ impl crate::File {
         self.vnext()?
             .prop_defaults
             .get(&(component.to_string(), prop.to_string()))
+    }
+
+    /// Copy the default with free `data` reads spelled `name@`, a name no
+    /// caller can bind. A callback still binds its own parameters.
+    pub fn filled_default(&self, component: &str, prop: &str) -> Option<Expr> {
+        let default = self.prop_default(component, prop)?;
+        if self.data_decls().is_empty() {
+            return Some(default.clone());
+        }
+        // Only build replacements for names in this expression. A literal
+        // default needs none even in a file with many data declarations.
+        let data = default.walk().filter_map(|expr| {
+            let Expr::Ident(name, span) = expr else {
+                return None;
+            };
+            self.data_decls()
+                .iter()
+                .any(|d| d.name == *name)
+                .then(|| (name.clone(), Expr::Ident(format!("{name}@"), *span)))
+        });
+        Some(crate::inline::subst_values(default, &data.collect()))
     }
 
     /// Build-time static `data` declarations in this file (`LLP 1234`).

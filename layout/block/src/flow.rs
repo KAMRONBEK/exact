@@ -342,9 +342,7 @@ impl Child {
                     InlineFit::Child
                 } else if !float
                     && metrics.grows[0]
-                    && s.uses_stretch(1)
-                    && !ctx.tree.has_measured_leaf(node)
-                    && has_children(ctx, node)
+                    && (has_children(ctx, node) || ctx.tree.has_measured_leaf(node))
                 {
                     InlineFit::Measure(metrics.size[1])
                 } else {

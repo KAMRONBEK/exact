@@ -269,3 +269,28 @@ fn rows_shrink_to_a_height_in_a_column_that_stretches_the_grid() {
         ],
     );
 }
+
+/// The least width of a row is the sum of its items' in either direction.
+#[test]
+fn a_reversed_row_widens_a_flexible_track() {
+    let mut grid = style(Display::Grid);
+    grid.size[0] = px(30.);
+    grid.grid.columns = vec![GridTrackSize::Fr(1.)];
+    let mut row = style(Display::Flex);
+    row.flex_direction = FlexDirection::RowReverse;
+    let item = || {
+        let mut item = style(Display::Block);
+        item.size = [px(20.), px(10.)];
+        item.flex_shrink = 0.;
+        node(item, vec![])
+    };
+    assert_boxes(
+        node(grid, vec![node(row, vec![item(), item()])]),
+        &[
+            [0., 0., 30., 10.],
+            [0., 0., 40., 10.],
+            [20., 0., 20., 10.],
+            [0., 0., 20., 10.],
+        ],
+    );
+}

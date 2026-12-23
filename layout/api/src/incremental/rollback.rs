@@ -99,6 +99,9 @@ impl LayoutJob {
                 self.cancel();
                 self.state.txn.retired.clear();
                 self.state.deferred.drop_turn(&self.state.arena);
+                if let Some(work) = &mut self.state.spare_work {
+                    work.memos_of = Default::default();
+                }
                 // What an abandoned revalidation kept goes with the turn's releases.
                 self.retire_isolated();
                 let count = self.state.txn.undo.len();
@@ -233,6 +236,11 @@ impl LayoutJob {
         };
         if let Some(mut obs) = current {
             obs.release_all(&self.state.arena);
+        }
+        // An edit held below the box leaves its epoch, so a later layout of the turn may have
+        // cached answers at the epoch it has again.
+        if let Some(cache) = self.state.caches.get_mut(&key) {
+            cache.evict_older_epochs(Epoch(u64::MAX));
         }
     }
 

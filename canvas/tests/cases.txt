@@ -103,11 +103,15 @@ ellipse(0, 0, 1, -1, 0, 0, 1) ! IndexSizeError
 arcTo(0, 0, 1, 1, -1) ! IndexSizeError
 arc(NaN, 0, -1, 0, 1)
 arc(0, 0, 5, 0, 1)
+scale(0, 0)
+arcTo(0, 0, 1, 1, -1) ! IndexSizeError
 
 ## roundRect's radii list is checked
 roundRect(0, 0, 10, 10, [-1]) ! RangeError
 roundRect(0, 0, 10, 10, [1, 2, 3, 4, 5]) ! RangeError
 roundRect(0, 0, 10, 10, []) ! RangeError
+roundRect(NaN, 0, 10, 10, [1, 2, 3, 4, 5]) ! RangeError
+roundRect(NaN, 0, 10, 10, [-1])
 roundRect(0, 0, 10, 10, [NaN])
 roundRect(0, 0, 10, 10, [1, {x: 2, y: 3}])
 
@@ -337,6 +341,16 @@ letterSpacing = "bad"
 wordSpacing = "-1.5px"
 ? wordSpacing => -1.5px
 
+## letterSpacing and wordSpacing ignore a length with spaces round it
+letterSpacing = "4px"
+letterSpacing = " 2px"
+letterSpacing = "2px "
+letterSpacing = "\t2px\n"
+? letterSpacing => 4px
+wordSpacing = "4px"
+wordSpacing = " 1em "
+? wordSpacing => 4px
+
 ## font and spacing read and write numbers as CSS does
 font = "0 serif"
 ? font => 0px serif
@@ -503,6 +517,7 @@ fillStyle = g
 ? fillStyle => [object CanvasGradient]
 fillRect(0, 0, 10, 10)
 createImageData(0, 3) ! IndexSizeError
+createImageData(0, NaN) ! TypeError
 createImageData(NaN, 3) ! TypeError
 createImageData(65536, 65536) ! RangeError
 createImageData(4294967295, 1) ! TypeError

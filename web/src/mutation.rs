@@ -905,15 +905,8 @@ pub(crate) fn script(
         pick(retire, "retireEvents(node);"),
         crate::media::retire_surface_hooks(plan),
     );
-    let conditional = plan.regions.iter().any(|region| {
-        region.kind == exact_plan::RegionKind::When
-            && crate::active::reads_state(plan, region.subject)
-    });
-    // A viewport list places rows through its own cursor, which the stable
-    // placement of a focused row does not know.
-    let stable = conditional && !viewport_lists;
-    let mut row_hooks = controls.rows(&remove_tree, stable);
-    row_hooks.stable_focus |= variable_address && !viewport_lists;
+    let mut row_hooks = controls.rows(&remove_tree);
+    row_hooks.stable_focus = crate::active::focus_placement(plan) || variable_address;
     // A managed field stops accepting events at controlDrop. Deliver its blur
     // before retirement when the patch owns focus loss.
     if patch_guard && row_hooks.control_drop && !retire && focus_loss {

@@ -337,6 +337,14 @@ fn columns_take_their_widths_from_the_cells() {
         (0, &[&[wide_box], &[TWO, ONE]], &[3712, 2343, 1241]),
         (0, &[&[wide_box], &[ONE]], &[3712, 3712]),
         (
+            86,
+            &[
+                &[wide_box],
+                &[share(&[], 30), px(&[], StylePropId::WIDTH, 20)],
+            ],
+            &[5248, 1536, 3584],
+        ),
+        (
             200,
             &[&[wide(share(&[32], 50)), ONE], &[ONE, TWO, ONE]],
             &[6271, 6145, 2126, 4017, 6145],
@@ -629,5 +637,110 @@ fn column_percentages_widen_a_nested_table_only_when_it_fits_itself() {
             .unwrap();
         let rect = session.reader().get(table).unwrap().layout.unwrap().rect;
         assert_eq!(rect.width, width, "state {at}");
+    }
+}
+
+/// A table's first baseline is the furthest content edge of the cells that start in its
+/// first row, within that row, and never its caption. The numbers are Chromium's: where the
+/// bottom of a box beside the table stands.
+#[test]
+fn a_row_of_cells_without_a_baseline_uses_their_content_edges() {
+    use LayoutKind::{Container, Table, TableCaption, TableCell, TableRow};
+    let high = |property| px(property, 40);
+    let baseline = rule(StylePropId::ALIGN, StyleValue::Align(Align::Baseline));
+    let flex = rule(StylePropId::DISPLAY, StyleValue::Display(Display::Flex));
+    let padded = [px(StylePropId::PAD_BOTTOM, 7), px(StylePropId::PAD_TOP, 3)];
+    let cases: [(&[(Option<usize>, LayoutKind, &[StyleRule], u32)], i32); 5] = [
+        (
+            &[(Some(2), TableRow, &[], 1), (Some(3), TableCell, &[], 1)],
+            3,
+        ),
+        (
+            &[
+                (Some(2), TableRow, &[], 1),
+                (Some(3), TableCell, &padded, 1),
+            ],
+            5,
+        ),
+        (
+            &[
+                (Some(2), TableCaption, &[], 1),
+                (Some(2), TableRow, &[], 1),
+                (Some(4), TableCell, &[high(StylePropId::HEIGHT)], 1),
+            ],
+            41,
+        ),
+        // The wide cell counts only as far as its first row reaches.
+        (
+            &[
+                (Some(2), TableRow, &[], 1),
+                (Some(3), TableCell, &[], 2),
+                (Some(3), TableCell, &[], 1),
+                (Some(2), TableRow, &[], 1),
+                (Some(6), TableCell, &[high(StylePropId::HEIGHT)], 1),
+            ],
+            3,
+        ),
+        // A row without cells has its baseline at its top.
+        (
+            &[
+                (Some(2), TableRow, &[], 1),
+                (Some(2), TableRow, &[], 1),
+                (Some(4), TableCell, &[], 1),
+            ],
+            2,
+        ),
+    ];
+    for (at, (table, expected)) in cases.into_iter().enumerate() {
+        let tall = [px(StylePropId::WIDTH, 5), px(StylePropId::HEIGHT, 100)];
+        let before = [
+            (None, Container, &[flex.clone(), baseline.clone()][..], 1),
+            (Some(0), Container, &tall[..], 1),
+            (Some(0), Table, &[][..], 1),
+        ];
+        let boxes = boxes(&[&before[..], table].concat());
+        assert_eq!(100 * 64 - boxes[2].y, expected * 64, "case {at}");
+    }
+}
+
+/// A flex basis leaves a table's caption out, like the table's height, and in a column the
+/// caption is added to it. The numbers are Chromium's.
+#[test]
+fn a_flex_container_adds_the_caption_to_the_height_of_a_table() {
+    use LayoutKind::{Container, Table, TableCaption, TableCell, TableRow};
+    let flex = rule(StylePropId::DISPLAY, StyleValue::Display(Display::Flex));
+    let column = StyleValue::FlexDirection(FlexDirection::Column);
+    let column = rule(StylePropId::FLEX_DIRECTION, column);
+    let height = |of| px(StylePropId::HEIGHT, of);
+    let cases: [(&[StyleRule], &[StyleRule], i32); 5] = [
+        (&[flex.clone()], &[height(80)], 5760),
+        (&[flex.clone(), column.clone()], &[height(80)], 5760),
+        (
+            &[flex.clone(), column.clone(), height(60)],
+            &[height(80)],
+            2880,
+        ),
+        (
+            &[flex.clone(), column.clone()],
+            &[px(StylePropId::FLEX_BASIS, 40)],
+            3200,
+        ),
+        (
+            &[flex, column],
+            &[height(80), px(StylePropId::MAX_HEIGHT, 40)],
+            2560,
+        ),
+    ];
+    for (at, (parent, table, expected)) in cases.into_iter().enumerate() {
+        let boxes = boxes(&[
+            (None, Container, parent, 1),
+            (Some(0), Table, table, 1),
+            (Some(1), TableCaption, &[], 1),
+            (Some(2), Container, &[height(10)], 1),
+            (Some(1), TableRow, &[], 1),
+            (Some(4), TableCell, &[], 1),
+            (Some(0), Container, &[height(30)], 1),
+        ]);
+        assert_eq!(boxes[1].height, expected, "case {at}");
     }
 }

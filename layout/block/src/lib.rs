@@ -547,9 +547,16 @@ impl MeasuredBlockFrame {
     fn border_box_size(&self, writing: Writing) -> LayoutSize {
         physical_size(writing, [self.metrics.used(0, self.width), self.height])
     }
+    /// The width that percentages inside resolve against. While the content is measured
+    /// for the minimum of a width from the ratio, that width is not known.
+    fn inline_basis(&self) -> Option<U> {
+        self.metrics
+            .inner(0)
+            .filter(|_| !(self.intrinsic() && self.metrics.grows[0]))
+    }
     fn child_percent_basis(&self) -> [Option<U>; 2] {
         [
-            self.metrics.inner(0),
+            self.inline_basis(),
             if self.column_content() {
                 self.space.percent_basis[1]
             } else {

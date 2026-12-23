@@ -191,7 +191,7 @@ fn spread(columns: &mut [Column], cell: &CellWidths, gap: i64) {
             });
         }
     }
-    let least = fit(columns, cell.min - gaps, cell.sized);
+    let least = fit(columns, cell.min - gaps, true);
     for (column, min) in columns.iter_mut().zip(least) {
         column.min = column.min.max(min);
     }

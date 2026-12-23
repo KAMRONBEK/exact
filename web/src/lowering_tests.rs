@@ -252,3 +252,49 @@ component Card(label: string, alpha: number):
         "{html}"
     );
 }
+
+#[test]
+fn only_the_default_slice_end_is_omitted() {
+    let ids = ["rest", "after", "before"].map(String::from);
+    for route in ["", BUILD_ROUTE] {
+        let source = format!(
+            r#"{route}component App:
+  state words = "one two three"
+  state from = 4
+  action next:
+    from = from + 4
+  view:
+    column:
+      text words.slice(from) testId="rest"
+      text words.slice(from + 1) testId="after"
+      text words.slice(0, from) testId="before"
+      button "Next" press=next
+"#
+        );
+        let html = build(&source).unwrap_or_else(|e| panic!("{e}\n{source}"));
+        let labels = engine(&source, &ids);
+        assert_eq!(labels["rest"], "two three");
+        assert_eq!(labels["before"], "one ");
+        for id in &ids {
+            assert!(html.contains(&format!(">{}<", labels[id])), "{id}: {html}");
+        }
+        for call in ["$slice(s0,s1)", "$slice(s0,(s1+1))", "$slice(s0,0,s1)"] {
+            assert!(html.contains(call), "{call}: {html}");
+        }
+    }
+}
+
+#[test]
+fn a_live_literal_takes_an_exponent_where_javascript_does() {
+    let html = build(
+        r#"component App:
+  state n = 1
+  action next:
+    n = n * 1e300 + 0.000000001
+  view:
+    button `Next ${n}` press=next
+"#,
+    )
+    .unwrap();
+    assert!(html.contains("(s0*1e+300)+1e-9"), "{html}");
+}

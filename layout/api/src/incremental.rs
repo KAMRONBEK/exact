@@ -1081,6 +1081,19 @@ impl LayoutJob {
         if !work.record_observations && !deferred {
             self.state.deferred.roots.push(node);
         }
+        let env = match &kind {
+            QuestionKind::Layout(space) | QuestionKind::Measure(space) => space.env,
+            QuestionKind::Intrinsic(input) => input.env,
+        };
+        let turn = self.tree.turn();
+        let (made, made_env) = work.memos_of;
+        // A turn that only resizes a root changes the content width of no other box.
+        let resizes = self.state.deferred.collecting.is_some() && made.0 + 1 == turn.0;
+        let kept = env == made_env && (made == turn || resizes);
+        work.keep_memos(&self.state.arena, kept, (turn, env));
+        if resizes {
+            work.intrinsic_memos.remove(&node);
+        }
         let root_q = Question { solver, node, kind };
         if self.state.bookmarks.get(&node).is_some()
             && !self.tree.style(node).display.is_grid_lanes()

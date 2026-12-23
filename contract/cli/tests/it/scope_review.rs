@@ -472,6 +472,34 @@ fn a_fn_t_in_scope_is_called_as_the_checker_calls_it() {
 }
 
 #[test]
+fn previews_check_and_render_translated_prop_defaults() {
+    let dir = Dir::new("preview-default");
+    dir.write("strings/en.json", r#"{"greeting":"Hello"}"#);
+    let root = dir.write(
+        "app.contract",
+        r#"component App
+  view
+    Row(label="App")
+component Row(label: string = t("greeting"))
+  view
+    text label
+preview "Override":
+  Row(label="Custom")
+preview "Default":
+  Row()
+"#,
+    );
+    let report = contract::verify_previews_path_json(&root, None, None).unwrap();
+    assert_eq!(report["ok"], true, "{report}");
+    for (i, label) in ["Custom", "Hello"].iter().enumerate() {
+        assert_eq!(
+            report["previews"][i]["a11y_tree"][0]["label"], *label,
+            "{report}"
+        );
+    }
+}
+
+#[test]
 fn default_catalog_lowers_fixed_messages_as_literals() {
     let dir = Dir::new("fixed-messages");
     dir.write(

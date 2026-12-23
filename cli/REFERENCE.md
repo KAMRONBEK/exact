@@ -1165,7 +1165,7 @@ Arguments:
 Flags:
   --pick            Open an interactive iOS Simulator picker before launching iOS.
   --no-interactive  Disable TTY single-key controls and interactive pickers.
-  --once            Build, resolve the simulator for iOS, and exit.
+  --once            Build for the selected host (default web) and exit without launching.
   --lan             Share the web preview on a trusted private IPv4 network.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns, device.

@@ -296,6 +296,12 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
             "a leading menu bypassed disabled Back",
         ),
         (
+            "stale-pop-guard",
+            "      refreshPopGuard(controller)\n",
+            "",
+            "removing disabled Back kept UIKit's swipe blocked",
+        ),
+        (
             "ignore-back-on-title-refresh",
             "notifyNavigationObservers(controller)",
             "projectNativeNavigationItem(self, controller)",

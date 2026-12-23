@@ -195,7 +195,7 @@ impl TableTracks {
                 QuestionKind::Layout(space) | QuestionKind::Measure(space) => space.fixed[1],
                 QuestionKind::Intrinsic(_) => None,
             };
-            let inside = given.is_some() && style.size[1].is_auto_or_intrinsic();
+            let inside = given.is_some();
             Self::Rows(TableRows::new(count, inside))
         })
     }

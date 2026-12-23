@@ -28,6 +28,11 @@ pub(crate) fn when(enabled: bool) -> impl Fn(&str) -> &str {
 const AUDIT: bool = option_env!("EXACT_CONTROL_AUDIT").is_some();
 pub(crate) const ROW_PLACEMENT: &str =
     "if(node!==cursor)parent.insertBefore(node,cursor);else cursor=cursor.nextElementSibling;";
+/// A browser drops focus from a node that is moved. Leave the row that holds focus in
+/// place and move the others around it.
+pub(crate) const FOCUSED_PLACEMENT: &str =
+    "if(node===cursor||!fresh&&node.contains(focus===undefined?focus=document.activeElement:focus))cursor=node.nextElementSibling;else parent.insertBefore(node,cursor);";
+pub(crate) const FOCUSED_CURSOR: &str = "let cursor=parent.firstElementChild,focus;";
 pub(crate) const PAYLOAD: &str = if AUDIT {
     "e.target./*control*/value"
 } else {
@@ -131,7 +136,7 @@ row_hooks! {
 impl RowHooks {
     pub(crate) fn placement(&self) -> &'static str {
         if self.stable_focus {
-            "if(node===cursor||!fresh&&node.contains(focus===undefined?focus=document.activeElement:focus))cursor=node.nextElementSibling;else parent.insertBefore(node,cursor);"
+            FOCUSED_PLACEMENT
         } else {
             ROW_PLACEMENT
         }

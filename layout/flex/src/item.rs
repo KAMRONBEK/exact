@@ -4,6 +4,23 @@ use crate::geometry::*;
 use crate::no_std_prelude::*;
 use exact_layout::*;
 
+/// The height of a table's captions, which its own height and flex basis leave out: what
+/// its first row is moved down by.
+#[cold]
+fn captions_height(ctx: &StepContext<'_>, table: FragmentId, style: &BoxStyle) -> U {
+    ctx.arena.with(table, |f| {
+        let row = f.children.iter().find(|child| {
+            let node = ctx.arena.with(child.fragment, |f| f.node);
+            ctx.tree.style(node).part != Some(BoxPart::TableCaption)
+        });
+        let gap = resolve_length(style.gap[1], None, ctx.tree.calc_table());
+        let gap = gap.ok().flatten().unwrap_or_default();
+        row.map_or(ZERO, |row| {
+            row.offset.y - f.border.top - f.padding.top - gap
+        })
+    })
+}
+
 pub(crate) fn intrinsic_input(
     tree: &dyn LayoutTree,
     node: NodeKey,
@@ -143,8 +160,10 @@ impl Item {
         let auto_basis = s.flex_basis == LengthValue::Auto && keywords.basis().is_none();
         let base = explicit.or(specified.filter(|_| auto_basis));
         let measure_cross = leaf_fits_bounds(s, other);
+        // A table's height does not cover its caption, or cells that need more.
+        let sizes_itself = other == 1 && s.display == Display::Table;
         let cross = metrics.size[other]
-            .filter(|_| !measure_cross)
+            .filter(|_| !measure_cross && !sizes_itself)
             .map(|v| metrics.clamp(other, v));
         let transfer_cross = cross.or_else(|| {
             let line = stretch_line(c, stretch && !measure_cross, single_line)?;
@@ -155,7 +174,10 @@ impl Item {
         // automatic main minimum stays zero (LLP 1186.000 S5.2).
         let automatic = s.size_containment().is_none() && s.automatic_content_minimum(axis);
         let no_ratio = s.aspect_ratio.is_none() && !s.leaf_sizing.is_replaced();
+        // A table in a column is measured for its caption too.
+        let captioned = axis == 1 && s.display == Display::Table;
         let deferred = automatic
+            && !captioned
             && base.is_some_and(|b| {
                 specified.is_some_and(|sp| sp == b || (no_ratio && sp <= b))
                     || (no_ratio && metrics.max[axis].is_some_and(|m| m - metrics.edges[axis] <= b))
@@ -856,6 +878,13 @@ impl Item {
                 let a = self.axis;
                 let measured = logical_size(s.writing, ctx.arena.with(id, |f| f.size))[a];
                 let mut size = measured;
+                if let Some(base) = self
+                    .base
+                    .as_mut()
+                    .filter(|_| a == 1 && s.display == Display::Table)
+                {
+                    *base = *base + captions_height(ctx, id, s);
+                }
                 if self.measures_main_limits(s) {
                     let m = &mut self.metrics;
                     // Keep the target the descendants read before the content

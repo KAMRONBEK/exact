@@ -85,6 +85,8 @@ fn insert(tree: &mut SimpleTree, parent: Option<NodeKey>, node: &Node, all: &mut
 enum Edit {
     Style(usize, BoxStyle),
     Text(usize, i32),
+    /// One turn, laid out after each edit and then rolled back.
+    Undone(Vec<Edit>),
 }
 
 type Boxes = Vec<(NodeKey, LayoutPoint, LayoutSize, LayoutRect)>;
@@ -133,6 +135,7 @@ fn turns(space: &ConstraintSpace, root: &Node, edits: &[Edit], how: Lay) -> (Vec
                     let epoch = tree.epoch(all[*i]);
                     tree.set_measured_leaf(all[*i], epoch, words(*n)).unwrap();
                 }
+                Edit::Undone(_) => {}
             }
         }
     }
@@ -141,38 +144,53 @@ fn turns(space: &ConstraintSpace, root: &Node, edits: &[Edit], how: Lay) -> (Vec
     let after = if fresh { &[] } else { edits };
     for edit in core::iter::once(None).chain(after.iter().map(Some)) {
         job.begin_txn();
-        match edit {
-            None => {}
-            Some(Edit::Style(i, s)) => job.txn_set_style(all[*i], s.clone()),
-            Some(Edit::Text(i, n)) => job.txn_set_leaf(all[*i], words(*n)),
-        }
-        let solver = job.tree().style(all[0]).display.child_solver();
-        let (roots, slices) = (
-            [(all[0], space.clone(), solver)],
-            LayoutCheckpoints::default(),
-        );
-        let mut task = job.txn_revalidate_roots(&roots, &slices);
+        let (now, undone) = match edit {
+            None => (&[][..], false),
+            Some(Edit::Undone(edits)) => (&edits[..], true),
+            Some(edit) => (core::slice::from_ref(edit), false),
+        };
         let mut charges = 0;
-        if in_steps {
-            loop {
-                charges += 1;
-                if let std::task::Poll::Ready(result) =
-                    slices.poll(task.as_mut(), &mut Budget::new(1))
-                {
-                    result.unwrap();
-                    break;
-                }
+        for edit in core::iter::once(None)
+            .chain(now.iter().map(Some))
+            .skip(now.len().min(1))
+        {
+            match edit {
+                None => {}
+                Some(Edit::Style(i, s)) => job.txn_set_style(all[*i], s.clone()),
+                Some(Edit::Text(i, n)) => job.txn_set_leaf(all[*i], words(*n)),
+                Some(Edit::Undone(_)) => unreachable!(),
             }
-        } else {
-            let mut budget = Budget::new(u32::MAX);
-            slices
-                .run_to_completion(task.as_mut(), &mut budget)
-                .unwrap();
-            charges = u32::MAX - budget.remaining;
+            let solver = job.tree().style(all[0]).display.child_solver();
+            let (roots, slices) = (
+                [(all[0], space.clone(), solver)],
+                LayoutCheckpoints::default(),
+            );
+            let mut task = job.txn_revalidate_roots(&roots, &slices);
+            if in_steps {
+                loop {
+                    charges += 1;
+                    if let std::task::Poll::Ready(result) =
+                        slices.poll(task.as_mut(), &mut Budget::new(1))
+                    {
+                        result.unwrap();
+                        break;
+                    }
+                }
+            } else {
+                let mut budget = Budget::new(u32::MAX);
+                slices
+                    .run_to_completion(task.as_mut(), &mut budget)
+                    .unwrap();
+                charges += u32::MAX - budget.remaining;
+            }
+            drop(task);
         }
-        drop(task);
         work.push(charges);
-        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        if undone {
+            while job.rollback_txn(&mut Budget::new(u32::MAX)).is_none() {}
+        } else {
+            while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        }
         let mut now = vec![];
         let accepted = job.accepted_fragment(all[0]).unwrap();
         boxes(&job, accepted, LayoutPoint::default(), &mut now);
@@ -888,6 +906,27 @@ fn an_edit_that_one_line_absorbs_costs_the_same_beside_more_lines() {
     assert_eq!(work(1), work(24));
 }
 
+fn wide_column(width: f32) -> BoxStyle {
+    BoxStyle {
+        size: [px(width), LengthValue::Auto],
+        ..flex(FlexDirection::Column)
+    }
+}
+
+/// The turn's first edit stops at the block round it, so the outer block keeps its epoch. The
+/// second gives the outer block a width that it is given again after the rollback.
+#[test]
+fn a_contained_edit_that_is_rolled_back_leaves_no_answer() {
+    let outer = block(vec![block(vec![block(vec![])])]);
+    let tree = block(vec![node(wide_column(300.), vec![outer])]);
+    let narrower = || Edit::Style(1, wide_column(200.));
+    let contained = Edit::Style(4, sized(px(90.), LengthValue::Auto));
+    assert_fresh(
+        tree,
+        &[Edit::Undone(vec![contained, narrower()]), narrower()],
+    );
+}
+
 /// Each level is laid out once by itself and once by the level above, not once by every
 /// level above.
 #[test]
@@ -940,4 +979,20 @@ fn a_scroll_container_limited_to_its_content_keeps_that_limit_in_a_shorter_grid(
             Edit::Style(0, of(px(40.))),
         ],
     );
+}
+
+/// `stretch` gives a text with a ratio the width of its parent, not one from its height.
+#[test]
+fn a_stretched_text_with_a_ratio_keeps_its_width_after_an_edit() {
+    let square = |padding| BoxStyle {
+        aspect_ratio: Some(AspectRatio::new(1., 1.)),
+        padding: [px(0.), px(0.), px(0.), px(padding)],
+        size: [LengthValue::Auto, px(74.)],
+        ..style(Display::Block)
+    };
+    let mut parent = style(Display::Block);
+    parent.grid_container.justify_items = GridAlignment::Standard(AlignSelf::Stretch);
+    let edited = text(square(0.), 1).0;
+    let tree = node(parent, vec![text(square(7.), 1)]);
+    assert_fresh(tree, &[Edit::Style(1, edited)]);
 }

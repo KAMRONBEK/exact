@@ -56,6 +56,11 @@ import UIKit
     }
   }
 
+  // Changing Back does not lay out the navigation view, so the guard needs its own update.
+  @MainActor func refreshPopGuard(_ controller: UIViewController) {
+    (controller.navigationController as? GuardedNavigationController)?.updatePopGuard()
+  }
+
   private final class PopGuard: NSObject, UIGestureRecognizerDelegate {
     private weak var platform: UIGestureRecognizerDelegate?
 
