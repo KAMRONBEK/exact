@@ -57,7 +57,7 @@ pub(crate) const TEXT_CALLS: &str = r#"component App:
       text n.toFixed(2) testId="fixed"
       text name.toUpperCase() testId="upper"
       text slug testId="slug"
-      text name.replaceAll("s", "[$&]") testId="marked"
+      text name.replaceAll("t", "[$&]") testId="marked"
       text name.replaceAll("", "|") testId="split"
       text encodeURIComponent(name) testId="encoded"
       button "Edit" press=edit testId="run"
@@ -83,6 +83,29 @@ fn live_text_calls_publish_with_the_runners_labels() {
     }
     let plain = build(&TEXT_CALLS.replace("n.toFixed(2)", "n.toString()")).unwrap();
     assert!(!plain.contains("$fixed"), "{plain}");
+}
+
+/// A page keeps the script it had when one of these calls sits beside something the small
+/// script cannot print, and a routed page keeps its length check.
+#[test]
+fn text_calls_leave_the_scripts_of_other_pages_alone() {
+    let count = |body: &str| {
+        format!("component App:\n  state word = \"a b\"\n  state n = 0\n{body}      text `${{n}}`\n")
+    };
+    let add = "  action add(v: string):\n    n = n + 1\n    word = v\n";
+    let only_n = "  action add:\n    n = n + 1\n";
+    let fixed = count(&format!("{only_n}  view:\n    column:\n      button \"Add\" press=add aria-label=word.toUpperCase()\n"));
+    assert!(build(&fixed).unwrap().contains("aria-label=\"A B\""));
+    let derive = "  derive caption = word.toUpperCase() + word\n";
+    let field = "  view:\n    column:\n      input value=word input=add aria-label=\"Word\"\n      text caption\n";
+    let split = "      text word.split(\" \").length.toString()\n";
+    for source in [
+        count(&format!("{derive}{add}{field}{split}")),
+        format!("{BUILD_ROUTE}{}", count(&format!("{derive}{add}{field}"))),
+    ] {
+        let html = build(&source).unwrap_or_else(|e| panic!("{e}\n{source}"));
+        assert!(html.contains("67108864"), "{html}");
+    }
 }
 
 // Stored text can feed its own growth on the next turn. A label cannot.

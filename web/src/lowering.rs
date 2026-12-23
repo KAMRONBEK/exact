@@ -332,6 +332,7 @@ struct Lowering {
     used: BTreeMap<usize, usize>,
     // Include depth so reuse cannot bypass the expansion limit.
     pure: HashMap<(u32, usize), Expr>,
+    live: bool,
 }
 
 pub(crate) fn lower(plan: &Plan, code: Code) -> Checked<Body> {
@@ -349,6 +350,15 @@ pub(crate) fn parameters(plan: &Plan, code: Code, args: &[Expr]) -> Checked<Body
     lower_at(plan, code, Some(args), 0, &mut Lowering::default())
 }
 
+/// Lower for the script of a page without a router, which also prints the calls in `live_call`.
+pub(crate) fn live(plan: &Plan, code: Code, args: Option<&[Expr]>) -> Checked<Body> {
+    let mut ctx = Lowering {
+        live: plan.router.is_none(),
+        ..Lowering::default()
+    };
+    lower_at(plan, code, args, 0, &mut ctx)
+}
+
 fn scalar_slot(plan: &Plan, id: u32) -> bool {
     let slot = &plan.slots[id as usize];
     !slot.persist
@@ -364,11 +374,20 @@ fn callable(f: Stdlib) -> bool {
         f,
         IsEmpty | StartsWith | EndsWith |
         ToString | Trim | EscapeHtml | Length | IndexOf | Slice | Includes
-        | ToLowerCase | ToUpperCase | ReplaceAll | EncodeURIComponent | ToFixed
         // The runner rounds and compares as JavaScript's Math does.
         | Floor | Ceil | Round | Max | Min
     );
     (scalar || f.localized()) && matches!(expr::function(f), Disposition::Lowered(_))
+}
+
+/// Calls that `lower` refuses and `live` prints. What `lower` refuses also decides which script
+/// a page gets, so accepting them there would refuse pages that publish.
+fn live_call(f: Stdlib) -> bool {
+    use Stdlib::*;
+    matches!(
+        f,
+        ToLowerCase | ToUpperCase | ReplaceAll | EncodeURIComponent | ToFixed
+    )
 }
 
 pub(crate) fn extended(plan: &Plan, code: Code) -> bool {
@@ -391,7 +410,7 @@ pub(crate) fn extended(plan: &Plan, code: Code) -> bool {
         })
 }
 
-fn known_refusal(plan: &Plan, i: &Instruction) -> Option<String> {
+fn known_refusal(plan: &Plan, i: &Instruction, live: bool) -> Option<String> {
     match i.op {
         Opcode::Number if !i.number.is_finite() => Some("nonfinite literal".into()),
         Opcode::LoadSlot | Opcode::StoreSlot if !scalar_slot(plan, i.args[0] as u32) => {
@@ -399,7 +418,7 @@ fn known_refusal(plan: &Plan, i: &Instruction) -> Option<String> {
         }
         Opcode::Call => {
             let f = Stdlib::from_wire(i.args[0] as u8)?;
-            (!callable(f)).then(|| format!("Call lowering ({f:?})"))
+            (!callable(f) && !(live && live_call(f))).then(|| format!("Call lowering ({f:?})"))
         }
         Opcode::Number
         | Opcode::Str
@@ -429,7 +448,7 @@ pub(crate) fn refusals(plan: &Plan, code: Code, first: String) -> String {
     reasons.extend(
         crate::active::walk(plan, vec![code])
             .iter()
-            .filter_map(|i| known_refusal(plan, i)),
+            .filter_map(|i| known_refusal(plan, i, plan.router.is_none())),
     );
     reasons.into_iter().collect::<Vec<_>>().join("; ")
 }
@@ -570,7 +589,7 @@ fn lower_at(
                 next.op == Opcode::Call && next.args[0] == Stdlib::Length as u64
             });
         if !list_length {
-            if let Some(why) = known_refusal(plan, i) {
+            if let Some(why) = known_refusal(plan, i, ctx.live) {
                 return Err(why);
             }
         }
