@@ -131,7 +131,9 @@ Without one of the two, a reviewer refuses the change.
   waiver. A package directory that is a schema and a reducer double with no native code is not a
   package. Last commit holding the 49 retired schema-only stub package directories: `700ac3ab9`.
 
-## Recorded beta waivers (2026-12-04, amended 2026-12-20)
+## Recorded beta waivers (2026-12-04, amended 2026-12-23)
+
+- **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the MapKit camera and read settled bounds on iOS and macOS.
 
 - **Web workspace routes** (LLP 1172.011 §1, LLP 1212.002 D3). The panel
   granted a narrow beta waiver on 2026-12-19 pending owner ratification.
@@ -165,9 +167,8 @@ Without one of the two, a reviewer refuses the change.
   registration and installation remain outside this waiver.
 
 - **HTTP from a stateless TypeScript mutation** (LLP 1209.001 D1).
-  The panel granted this narrow beta waiver under the owner's delegation
-  on 2026-12-20. Owner ratification is pending. It is not yet the owner
-  waiver required by LLP 1207 D8. A Contract action may `send` a
+  The owner waiver of 2026-12-23 covers text, headers and binary bodies
+  on iOS and macOS. A Contract action may `send` a
   non-durable mutation whose TypeScript source uses `exact:http` only
   for origins in the app's `net.fetch` grants. The engine never retries
   the write automatically. The waiver ends when an actor can own request

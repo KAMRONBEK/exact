@@ -359,7 +359,7 @@ internal inline fun isNodeOccludedByOpaqueChild(
     for (cid in node.children) {
         if (pbOutId != 0 && cid == pbOutId) continue
         val child = scene.nodeById(cid) ?: continue
-        if (child.isCovered || child.isDialogRoot || child.opacity < 0.999f || scene.transforms.hasTransform(child.id)) continue
+        if ((NATIVE_CONTROLS && child.nativeControl) || child.isCovered || child.isDialogRoot || child.opacity < 0.999f || scene.transforms.hasTransform(child.id)) continue
         if (nativeViewsEnabled && child.kind == KIND_NATIVE_VIEW) continue
         if (EXACT_NATIVE_VIEWS_ENABLED) {
             val cgt = transformFor(child.id)
@@ -553,7 +553,7 @@ internal fun OverScroller.releaseScroll(
         across -> finalX / density
         else -> finalY / density
     }
-    val target = scene.snapTarget(node, across, projected)
+    val target = scene.keyboardMotion.settled { scene.snapTarget(node, across, projected) }
     if (target == projected) return coast
     val delta = (target * density).roundToInt() - (if (across) x else y)
     if (delta == 0) {

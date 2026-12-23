@@ -169,7 +169,6 @@ impl ColdObs {
     /// its node, solver and run; the child's run is 0 when its answer was reused.
     #[inline]
     pub fn layout(
-        arena: &FragmentArena,
         (parent, parent_solver, parent_run): (NodeKey, Solver, u64),
         (child, child_solver, child_run): (NodeKey, Solver, u64),
         fragment: FragmentId,
@@ -180,13 +179,13 @@ impl ColdObs {
             parent_run,
             child,
             child_solver,
-            child_run: (child_run != 0).then_some(child_run),
+            child_run: core::num::NonZeroU64::new(child_run),
             fragment,
-            space: arena.with(fragment, |f| f.key.0),
             ineligible: false,
             measure_unconstrained_block: false,
             intrinsic_sizes: None,
             max_content_only: false,
+            held: false,
         }
     }
 }
@@ -206,6 +205,9 @@ impl ColdContext<'_> {
             return (0, false);
         }
         core::hint::cold_path();
+        if self.records_anew() {
+            return (self.alloc_serial(), false);
+        }
         match self.kept_run(ctx, node, space, children) {
             Some(serial) => (serial, true),
             None => (self.alloc_serial(), false),
@@ -350,5 +352,22 @@ impl<'a> StepContext<'a> {
             shaping: &[],
             inline_cache: None,
         }
+    }
+}
+
+/// The baseline of a leaf's box, whose content starts `top` below its border edge. A scroll
+/// container's stays in its border box (CSS Align 3 §9.1).
+pub fn leaf_baseline(
+    tree: &dyn LayoutTree,
+    node: NodeKey,
+    height: LayoutUnit,
+    top: LayoutUnit,
+    line: LayoutUnit,
+) -> LayoutUnit {
+    let line = line + top;
+    if line > height && tree.style(node).is_scroll_container() {
+        height
+    } else {
+        line
     }
 }

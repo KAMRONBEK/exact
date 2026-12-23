@@ -118,11 +118,21 @@ impl LeafMetrics {
         }
     }
 
-    /// Whether lines reach past the box. One within a unit of its offer fits.
+    /// How far the lines reach across. One within a unit of its offer fits.
+    #[inline]
+    fn reach(&self) -> U {
+        let past = self.widest_line > self.size[0] + U::from_raw(1);
+        if past {
+            self.widest_line
+        } else {
+            self.size[0]
+        }
+    }
+
+    /// Whether lines reach past the box.
     #[inline]
     fn overflows(&self) -> bool {
-        self.widest_line > self.size[0] + U::from_raw(1)
-            || self.contributions[1].max_content > self.size[1]
+        self.reach() > self.size[0] || self.contributions[1].max_content > self.size[1]
     }
 
     fn cacheable(&self, width: Option<U>) -> bool {
@@ -326,7 +336,9 @@ impl SimpleTree {
             .set(node, source.map(Some));
         if was != present {
             self.set_node_has_leaf(node, present);
-            self.refresh_node_flags(node, None);
+            if !present {
+                self.refresh_node_flags(node, None);
+            }
         }
         if was != present || old_final != new_final {
             self.bump_natural_gen();
@@ -513,18 +525,15 @@ pub fn measure_leaf_cached(
         .get(&node)
         .filter(|m| m.epoch == epoch && m.env == env)
         .and_then(|m| lookup_memo(m, Some(src), known, false));
-    let m = hit.or_else(|| {
-        let m = src.measure(known).ok().filter(|m| m.cacheable(known[0]))?;
-        if m.overflows() && shows_overflow(src, tree, node) {
-            return None;
-        }
+    let fits = |m: &LeafMetrics| !(m.overflows() && shows_overflow(src, tree, node));
+    let measure = || {
+        let m = src.measure(known).ok();
+        let m = m.filter(|m| m.cacheable(known[0]) && fits(m))?;
         let inv = known[0].and_then(|_| invariant_from(src, tree, node, m.widest_line));
         record_memo(leaf_memos.current(node, epoch, env), known, &m, inv);
         Some(m)
-    })?;
-    if m.overflows() && shows_overflow(src, tree, node) {
-        return None;
-    }
+    };
+    let m = hit.or_else(measure).filter(fits)?;
     Some((
         known[0].unwrap_or(m.contributions[0].min_content),
         known[0].unwrap_or(m.contributions[0].max_content),
@@ -1210,7 +1219,7 @@ fn answer_complex(
         // The block solver's steps for a preferred ratio (CSS Sizing 4 §§5.1–5.2).
         let mut size = known;
         let mut grows = [false; 2];
-        if size == [None; 2] && !space.ignore_own_bounds[0] {
+        if size == [None; 2] && !space.ignore_own_size[0] {
             if style.min_size[1] != LengthValue::Auto {
                 min[0] = clamp_bounds(0, min, max, transfer(1, min[1])?);
             }
@@ -1378,7 +1387,7 @@ fn text_overflow(
     measured: &LeafMetrics,
 ) -> LayoutRect {
     let inset = style.padding_edge_inset();
-    let width = measured.widest_line.max(measured.size[0]);
+    let width = measured.reach();
     let text = LayoutSize {
         width,
         height: measured.contributions[1].max_content,

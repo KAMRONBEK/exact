@@ -52,6 +52,7 @@ pub(crate) struct Modules {
     clipboard: Option<String>,
     needs_activation: bool,
     pub(crate) file_picker: bool,
+    pub(crate) file_input: bool,
     pub(crate) account_sources: bool,
     file_drop: bool,
     /// Native view tag -> `(extension, view_name)` for both package views and app-owned `modules/web/`.
@@ -204,12 +205,16 @@ impl Modules {
         let file_drop = plan
             .view_handlers()
             .any(|h| h.event == EventKind::Drop && plan.action(h.action).params.len > h.args.len);
-        let file_picker = file_drop
-            || trusted
-                && plan.view_nodes().any(|(site, node)| {
-                    node.node_type == NodeType::Control as u8
-                        && props::literal(plan, site, PropId::Type).as_deref() == Some("file")
-                });
+        let mut inputs = plan
+            .view_nodes()
+            .filter(|(site, node)| is_file_input(plan, *site, node))
+            .peekable();
+        let file_picker = file_drop || trusted && inputs.peek().is_some();
+        let file_input = trusted
+            && inputs.any(|(_, node)| {
+                plan.events(&node)
+                    .any(|event| matches!(event, EventKind::Input | EventKind::Change))
+            });
 
         let account = crate::admission::auth::declared(plan);
         let mut account_sources = false;
@@ -321,6 +326,7 @@ impl Modules {
         Ok(Self {
             account_sources,
             file_picker: file_picker && loaders.contains_key("app"),
+            file_input,
             file_drop,
             loaders,
             configs,
@@ -333,15 +339,12 @@ impl Modules {
     }
 
     pub(crate) fn admits_view(&self, plan: &Plan, node: &NodesRow) -> bool {
-        self.enabled()
-            && node.node_type == NodeType::NativeView as u8
-            && native_view_tag(plan, node).is_some_and(|tag| self.views.contains_key(tag))
+        self.view_tag(plan, node).is_some()
     }
 
     pub(crate) fn view_tag<'a>(&self, plan: &'a Plan, node: &NodesRow) -> Option<&'a str> {
-        self.admits_view(plan, node)
-            .then(|| native_view_tag(plan, node))
-            .flatten()
+        self.enabled().then_some(())?;
+        native_view_tag(plan, node).filter(|tag| self.views.contains_key(*tag))
     }
 
     pub(crate) fn has_operation(&self, source: &str) -> bool {
@@ -528,6 +531,11 @@ pub(crate) fn resource(plan: &Plan, row: &ResourcesRow) -> bool {
     plan.facts.modules.is_local(plan, plan.str(row.source))
 }
 
+pub(crate) fn is_file_input(plan: &Plan, site: usize, node: &NodesRow) -> bool {
+    node.node_type == NodeType::Control as u8
+        && props::literal(plan, site, PropId::Type).as_deref() == Some("file")
+}
+
 pub(crate) fn handler(
     plan: &Plan,
     h: &exact_plan::HandlersRow,
@@ -575,10 +583,12 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
     );
     let grants = quote(&m.grants);
     let host_url = import("exact-modules.mjs");
-    let picker = optional(m.file_picker, || {
-        crate::routes::select_template(include_str!("file-picker.js"), "drop", m.file_drop)
+    let picker = optional(m.file_input || m.file_drop, || {
+        use crate::routes::select_template;
+        let picker = select_template(include_str!("file-picker.js"), "input", m.file_input);
+        let picker = select_template(&picker, "drop", m.file_drop);
+        crate::events::compact_script(&select_template(&picker, "login", m.account_sources))
     });
-    let picker = crate::routes::select_template(&picker, "login", m.account_sources);
     let login = pick(m.account_sources, ",login:accountSource");
     let command = if m.account_sources {
         "function moduleCommand([ext,op,args]){const gen=accountGen;if(accountHold)return;\
@@ -589,8 +599,10 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
     let view_helpers = pick(m.has_views(), "function $modDispatch(node,name,payload){const h=node._modEvents?.[name];if(h){const args=h.moduleArgs?$modHost.decode(payload,h.moduleArgs):null;if(h.moduleArgs&&!args)return;h({args,target:node,key:payload,data:payload,value:payload,payload,type:name==='hover'?(payload?'pointerenter':'pointerleave'):name,stopPropagation(){}});}}\
         function $modMountView(node,spec){if(!spec)return;const [tag,props]=spec;node._modSpec=spec;const emit=(n,p)=>$modDispatch(node,n,p);if($modHost){$modHost.mountView(node,tag,props,emit);}else{$modReady.then(h=>{if(!hidden&&node.isConnected&&node._modSpec)h.mountView(node,node._modSpec[0],node._modSpec[1],emit);},()=>{});}}\
         function $modUnmountView(node){if(node._modSpec)delete node._modSpec;$modHost?.unmountView(node);if(node.children)for(const c of node.children)$modUnmountView(c);}");
+    // V8 reads the whole function around an `import()` again for its position, so this one has a
+    // function of its own.
     format!(
-        "let $modHost=null;const $modReady=import({host_url}).then(m=>{{const pinned=m.pinned;$modHost=m.modules({{}},{{{bound}}},{views},{{}},{{configs:{configs},grants:{grants}{login}}});$modHost(r);return $modHost;}});\
+        "let $modHost=null;const $modReady=(()=>import({host_url}))().then(m=>{{const pinned=m.pinned;$modHost=m.modules({{}},{{{bound}}},{views},{{}},{{configs:{configs},grants:{grants}{login}}});$modHost(r);return $modHost;}});\
         {command}\
         function moduleSend(idx,ext,op,args,command){{send(idx,[ext,op,command],args);}}\
         function moduleRequest(ext,op,args){{return {{module:[ext,op],args}};}}\
@@ -683,12 +695,7 @@ pub(crate) fn view_row_field(
     let Some(tag) = plan.facts.modules.view_tag(plan, node) else {
         return Ok(String::new());
     };
-    let props_binding = node.bindings.iter().find_map(|id| {
-        let b = plan.binding(id);
-        (b.kind == exact_plan::BindingKind::Prop
-            && b.id == exact_kernel_style::PropId::NativeViewProps as u16)
-            .then_some(b)
-    });
+    let props_binding = crate::plan::first_prop(plan, node, PropId::NativeViewProps);
     let props_js = match props_binding {
         Some(b) => crate::expr::dataset::collect_native_props(plan, b.expr, scope)?,
         None => "{}".into(),
@@ -756,7 +763,10 @@ component App
         // Pay-for-use: unused packages and auth callback are not emitted.
         assert!(!out.join("exact-pkg/oauth").exists());
         assert!(!out.join(".exact/auth/callback").exists());
-        assert!(html.contains("./exact-modules.mjs"), "{html}");
+        assert!(
+            html.contains(r#"(()=>import("./exact-modules.mjs"))()"#),
+            "{html}"
+        );
         assert!(html.contains("./exact-pkg/keyboard/keyboard.mjs"), "{html}");
         assert!(
             html.contains("./exact-pkg/clipboard/clipboard.mjs"),

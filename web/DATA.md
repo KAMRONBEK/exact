@@ -31,7 +31,7 @@ All routes in a live, whole document share the session. A routed account page ke
 
 Until the session check commits, Exact holds declared HTTP and app source reads and refuses sends. A login change clears their answers and discards late replies. A confirmed signed-out visitor can still run public sources.
 
-On an account page, install the TypeScript tools even for default-mode `app.ts` sources. Use literal import paths. Exact bundles the source entry and its helpers, including lazy imports, into one factory. Calls share an instance until the login ends. The first call after the next confirmation creates a fresh instance, even if the same person signs in again.
+An account page with app sources needs the TypeScript tools, even for a default-mode `app.ts`. Exact fetches them if the installed toolchain pins them. Otherwise, [install the tools locally](../docs/site/pages/start.md#typescript-tools). Use literal import paths. Exact bundles the source entry and its helpers, including lazy imports, into one factory. Calls share an instance until the login ends. The first call after the next confirmation creates a fresh instance, even if the same person signs in again.
 
 The web publisher refuses app-owned views, game surfaces and package providers alongside account operations. Their instances can outlive a login. This includes local package imports in `app.ts`, standard package operations and the clipboard adapter for `copyText`. Use built-in elements and declared HTTP or app sources on these pages.
 
@@ -86,6 +86,8 @@ Use one filename directly under `fs.directories.data` or `fs.directories.cache`.
 `writeFile` and `atomicWriteFile` replace one file. `appendFile` creates it if absent and serializes concurrent appends. Each accepts an `ArrayBuffer` or `Uint8Array` and resolves after its transaction commits. Keep queues bounded because appending copies the current file. Handle quota and permission failures before reporting success. Browser storage can be cleared or evicted. Keep credentials out of them.
 
 To supply a separate web implementation, export `implementation()` from `modules/web/index.mjs` and return an object with a method for each app source. The presence of `modules/web` disables the `app.ts` bundle. An `index.js` page module alone cannot provide app sources. Return any `pickFiles` and `saveFile` handlers on the same object as the source methods. To use the TypeScript bundle instead, move `modules/web` outside the app and export the handlers and sources by name from `app.ts`.
+
+To receive each choice, bind `change=receive` to an `input type="file"` and declare `action receive(files: Picked[])`. The picker clears after each choice so a person can choose the same file twice. The browser then says that no file is chosen. Show the file name in the app.
 
 For a file drop, bind `drop=receive` to the target and declare `action receive(e: DragEvent)`. The browser passes the dropped files to `pickFiles` as an array of `File` objects. Return one picked record per file in order. The action receives each record’s `path` in `e.files`. If the action takes no event, it needs no picker. Text drops keep their browser behavior.
 

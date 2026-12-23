@@ -374,7 +374,7 @@ pub(crate) fn dataset_mentions(plan: &Plan, binding: &BindingsRow, word: &str) -
     dataset(binding) && mentions(plan, binding, word)
 }
 
-fn mentions(plan: &Plan, binding: &BindingsRow, word: &str) -> bool {
+pub(crate) fn mentions(plan: &Plan, binding: &BindingsRow, word: &str) -> bool {
     exact_plan::bytecode::instructions(plan.code(binding.expr)).any(|ins| {
         ins.is_ok_and(|i| {
             i.op == exact_plan::Opcode::Str && plan.str(exact_plan::StrId(i.args[0] as u32)) == word
@@ -485,7 +485,7 @@ fn runtime_for(
         .filter(|k| {
             multi
                 || extended(*k)
-                || (input && *k == EventKind::Input)
+                || ((input || hooks.file_input) && *k == EventKind::Input)
                 || (hooks.native_views && *k == EventKind::Press)
         })
         .filter_map(|k| admit_for(k, true).ok().map(|row| row.attachment))
@@ -786,14 +786,12 @@ pub(crate) fn retirement_turn(
     // The staged focus actions must be queued before a removed node's blur.
     let (before, after) = if dialog { ("", blur) } else { (blur, "") };
     let release = format!("{before}{}", if hover { "releaseHover();" } else { "" });
-    for (anchor, body) in [
+    runtime.patch_all(&[
         ("/*events.begin*/", reset.as_str()),
         ("/*events.commit*/", release.as_str()),
         ("/*events.after-dialog*/", after),
         ("/*events.refuse*/", reset.as_str()),
-    ] {
-        runtime.patch(anchor, body)?;
-    }
+    ])?;
     Ok(runtime)
 }
 
@@ -847,7 +845,7 @@ pub(crate) fn row_wire(
         "if(node.onclick!==(row.press?node._door:null))",
     );
     click.push_str(press);
-    if rows.native_views || kinds.iter().any(|kind| multi || extended(*kind)) {
+    if rows.native_views || rows.file_input || kinds.iter().any(|kind| multi || extended(*kind)) {
         click = attachment(multi, &click, rows.retain_events, rows.native_views);
     }
     Ok((helper, rows.runtime("", &click, inert)?))

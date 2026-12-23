@@ -63,20 +63,20 @@ impl AbsoluteParent {
     ) -> Option<AbsoluteBox> {
         let cb = self.containing_block;
         let [width, height] = [cb.width, cb.height].map(Some);
-        let insets = resolve_lengths(style.inset, [height, width, height, width], calc).ok()?;
-        let margin = resolve_signed_edges(&style.margin, width, calc).ok()?;
-        let padding = resolve_nonneg_edges(&style.padding, width, calc).ok()?;
-        let mut room = simple_positioned_room(cb, insets, margin);
+        let (mut insets, mut margin) = ([Some(U::ZERO); 4], [U::ZERO; 4]);
+        let mut room = [cb.width.max(U::ZERO), cb.height.max(U::ZERO)];
+        if !all_zero_edges(&style.inset) || !all_zero_edges(&style.margin) {
+            insets = resolve_lengths(style.inset, [height, width, height, width], calc).ok()?;
+            margin = resolve_signed_edges(&style.margin, width, calc).ok()?;
+            room = simple_positioned_room(cb, insets, margin);
+        }
+        let (padding, edges) = pad_and_edges(&style.padding, style.border, width, calc).ok()?;
         let mut space = ConstraintSpace {
             percent_basis: [width, height],
             new_formatting_context: true,
             env: self.env,
             ..Default::default()
         };
-        let edges = [
-            padding[3] + padding[1] + style.border.left + style.border.right,
-            padding[0] + padding[2] + style.border.top + style.border.bottom,
-        ];
         let ends = [(3, 1, cb.x, cb.width), (0, 2, cb.y, cb.height)];
         for (axis, (low, high, origin, extent)) in ends.into_iter().enumerate() {
             match (insets[low], insets[high]) {
@@ -158,12 +158,13 @@ impl ColdContext<'_> {
         // The border-box size of `content`, and whether its style or its insets give it.
         let used = |axis: usize, content: U| {
             let edges = edges[axis];
-            let given = match space.fixed[axis] {
-                Some((size, _)) => Some(size),
-                None => space
-                    .border_size(style, axis, style.size[axis], edges, calc)
-                    .ok()?,
-            };
+            // `resolve` has clamped it.
+            if let Some((size, _)) = space.fixed[axis] {
+                return Some((size, true));
+            }
+            let given = space
+                .border_size(style, axis, style.size[axis], edges, calc)
+                .ok()?;
             let [min, max] = space.border_limits(style, axis, edges, calc).ok()?;
             let size = given.unwrap_or(content + edges).min(max).max(min);
             Some((size, given.is_some()))
@@ -223,7 +224,6 @@ impl ColdContext<'_> {
     #[inline(never)]
     pub fn place_absolute(
         &mut self,
-        ctx: &StepContext<'_>,
         parent: &AbsoluteParent,
         (node, solver): (NodeKey, Solver),
         child: &AbsoluteBox,
@@ -234,7 +234,7 @@ impl ColdContext<'_> {
             let parent = (parent.node, parent.solver, parent.run.0);
             self.record_obs(ColdObs {
                 ineligible: child.shrinks,
-                ..ColdObs::layout(ctx.arena, parent, (node, solver, run), fragment)
+                ..ColdObs::layout(parent, (node, solver, run), fragment)
             });
         }
         PlacedChild {

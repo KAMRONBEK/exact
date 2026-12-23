@@ -92,6 +92,13 @@ pub(crate) struct BoxGeometry {
 }
 
 impl BoxGeometry {
+    /// Whether a flex column of automatic height gives the grid an `inner` height below the
+    /// `rows`. They are then sized in that height, but keep their sizes at the grid's own
+    /// maximum height, as in the pinned browser.
+    pub(super) fn shrinks_rows(&self, inner: LayoutUnit, rows: i64) -> bool {
+        self.limits[1] == [inner; 2] && inner < self.repeat_limits[1][1] && unit(rows) > inner
+    }
+
     /// Whether nothing keeps the block size below the content's.
     pub(super) fn block_holds_content(&self) -> bool {
         self.basis[1].is_none() && self.limits[1][1] == LayoutUnit::MAX
@@ -173,15 +180,8 @@ impl BoxGeometry {
             }
         }
         let writing = space.writing;
-        let padding = if all_zero_edges(&style.padding) {
-            LayoutSides::default()
-        } else {
-            physical_sides(resolve_nonneg_edges(
-                &style.padding,
-                space.padding_basis(),
-                calc,
-            )?)
-        };
+        let padding = resolve_nonneg_edges(&style.padding, space.padding_basis(), calc)?;
+        let padding = physical_sides(padding);
         let border = style.padding_edge_inset();
         let padding_sides = logical_sides(writing, padding);
         let border_sides = logical_sides(writing, border);
@@ -207,15 +207,21 @@ impl BoxGeometry {
                     .map(|size| size.map(|v| (v - edges[axis]).max(LayoutUnit::ZERO)))
             };
             // Even an unclamped intrinsic contribution counts complete
-            // repeats against definite limits (CSS Grid 2 §7.2.3.2).
+            // repeats against definite limits (CSS Grid 2 §7.2.3.2). A
+            // percentage of a height is none.
             let constrain = !space.ignore_own_size[axis] && !space.ignore_own_bounds[axis];
             if constrain || style.grid_container.auto_repeat[axis].is_some() {
+                let counts =
+                    |limit: &LengthValue| constrain || axis == 0 || !limit.reads_basis(calc);
                 let min = space
                     .border_minimum(style, axis, box_edges[axis], calc)?
+                    .filter(|_| counts(&style.min_size[axis]))
                     .map_or(LayoutUnit::ZERO, |v| {
                         (v - edges[axis]).max(LayoutUnit::ZERO)
                     });
-                let max = resolve(style.max_size[axis])?.unwrap_or(LayoutUnit::MAX);
+                let max = resolve(style.max_size[axis])?
+                    .filter(|_| counts(&style.max_size[axis]))
+                    .unwrap_or(LayoutUnit::MAX);
                 repeat_limits[axis] = [min, max.max(min)];
                 if constrain {
                     limits[axis] = repeat_limits[axis];
@@ -615,7 +621,10 @@ impl ItemGeometry {
                         }
                     }
                 }
-                space.fixed[child_axis] = Some((size.min(max).max(min), Definite(true)));
+                let definite = child_axis == 0
+                    || style.part != Some(BoxPart::TableCell)
+                    || style.has_cell_height(calc);
+                space.fixed[child_axis] = Some((size.min(max).max(min), Definite(definite)));
             }
             space.available[child_axis] = Available::Definite(available_size);
         }
@@ -899,11 +908,6 @@ pub(crate) fn axis_offset(
     origin + before_raw + adjust
 }
 
-#[inline]
-pub(crate) fn all_zero_edges(edges: &[LengthValue; 4]) -> bool {
-    edges[0].is_zero_px() && edges[1].is_zero_px() && edges[2].is_zero_px() && edges[3].is_zero_px()
-}
-
 pub(super) fn ratio_column_inline(
     style: &BoxStyle,
     space: &ConstraintSpace,
@@ -1114,6 +1118,9 @@ impl GridFrame {
         index: usize,
     ) -> Result<ItemGeometry, UnitDiagnostic> {
         let mut geometry = self.item_geometry(ctx, item, None)?;
+        if let Some((height, definite)) = &mut geometry.space.fixed[1] {
+            definite.0 |= self.table_grows_cell(item.node, *height);
+        }
         let input = self.next_column(index).map(|c| c.input);
         if !geometry.space.orthogonal_flow || geometry.baseline_preference(1).is_some() {
             return Ok(geometry);

@@ -8,7 +8,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.widget.EditText
-import android.widget.FrameLayout
 import exact.android.ExactFieldHost.ExactEditText
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -76,9 +75,13 @@ internal class FieldFocus(private val id: Int, private val generation: Int) {
     private var marginBottom = 0f
     private val heights = HashMap<Int, Pair<Int, Float>>(2)
 
-    inline fun reveal(scene: SceneState, root: Int, scroll: (SceneNode, Float) -> Unit): Boolean {
+    inline fun reveal(scene: SceneState, root: Int, crossinline scroll: (SceneNode, Float) -> Unit): Boolean {
         if (revision == scene.revision) return false
         revision = scene.revision
+        return scene.keyboardMotion.settled { fit(scene, root) { node, y -> scroll(node, y) } }
+    }
+
+    private inline fun fit(scene: SceneState, root: Int, scroll: (SceneNode, Float) -> Unit): Boolean {
         val field = scene.nodes[id] ?: return false
         if (!field.isEditable || field.isDisabled || field.width <= 0f || field.height <= 0f ||
             !isCanvasTargetLive(scene, id, generation, root)
@@ -149,7 +152,7 @@ internal class HandoffTarget(node: SceneNode) {
 
 // Keep the stream on the common parent once the canvas takes it. Scrolling can
 // move the original editor under a footer and remove it before the finger lifts.
-internal open class FieldScrollLayout(context: Context) : FrameLayout(context) {
+internal open class FieldScrollLayout(context: Context) : ControlLayout(context) {
     private var fields: SparseArray<ArrayList<ExactEditText>>? = null
 
     fun assignPort(edit: ExactEditText, port: Int) {

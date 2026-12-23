@@ -313,12 +313,7 @@ class ExactActivity : MotionActivity() {
             onGestureCommit = { rev, node, gen, wireKind, payload ->
                 dispatchGestureCommitOnOwner(canvasView, rev, node, gen, wireKind, payload)
             },
-            onLocalScroll = {
-                syncNativeFields()
-                syncSceneImages()
-                if (::videoHost.isInitialized) videoHost.sync()
-                if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.syncNativeViewHost()
-            },
+            onLocalScroll = { syncOverlays() },
         )
         if (LIST_PLACEMENT) scene.placements.attach({ report ->
             owner.post {
@@ -343,6 +338,11 @@ class ExactActivity : MotionActivity() {
         scene.layoutMotion.onFrame {
             canvasView.layoutFrame()
             if (::dialogHost.isInitialized) dialogHost.layoutFrame()
+        }
+        scene.keyboardMotion.attach(rootLayout) {
+            if (activityDestroyed) return@attach
+            canvasView.layoutFrame()
+            syncOverlays()
         }
         canvasView.isDarkMode = darkMode
         canvasView.isAnnouncementSurfaceActive = {
@@ -485,7 +485,8 @@ class ExactActivity : MotionActivity() {
                 view.isClickable = false
             }
         }
-        setContentView(rootLayout)
+        if (NATIVE_CONTROLS) scene.controls = mountControls(rootLayout, scene, canvasView, ::dispatchPressOnOwner)
+        setContentView(if (NATIVE_CONTROLS) scene.controls ?: rootLayout else rootLayout)
         canvasView.requestFocus()
 
         foldBridge = ExactFoldBridge(this) { geom ->
@@ -527,6 +528,7 @@ class ExactActivity : MotionActivity() {
             isSurfaceActive = isSurfaceActive,
             fonts = fonts,
             onDispatchText = { nodeId, rev, gen, value, secure, onSettled ->
+                if (NATIVE_CONTROLS) scene.controls?.interrupt()
                 checkInputFrame()
                 owner.post {
                     val h = sessionHandle
@@ -653,6 +655,7 @@ class ExactActivity : MotionActivity() {
     }
 
     override fun onPause() {
+        if (NATIVE_CONTROLS) scene.controls?.interrupt()
         activityPaused = true
         activityResumed = false
         if (ExactClipboardWriter.selected) clipboard?.setResumed(false)
@@ -791,6 +794,7 @@ class ExactActivity : MotionActivity() {
             return Api34PredictiveBack.create(
                 onStarted = { edge, touchY ->
                     if (gen != backCallbackGen || !backCallbackRegistered) return@create
+                    if (NATIVE_CONTROLS) scene.controls?.interrupt()
                     canvasView.onPredictiveBackStarted(
                         edge,
                         touchY,
@@ -818,6 +822,7 @@ class ExactActivity : MotionActivity() {
     }
 
     private fun dispatchInvokedBack() {
+        if (NATIVE_CONTROLS) scene.controls?.interrupt()
         if (::dialogHost.isInitialized && dialogHost.hasOpenDialog()) {
             canvasView.cancelPredictiveBackImmediate(clearGestureFence = true)
             return
@@ -942,6 +947,7 @@ class ExactActivity : MotionActivity() {
     // A plan without `viewport-fit="cover"` is laid out inside the system bars, as on iOS:
     // the session sees the safe size and no insets (set on the owner thread, which reads it),
     // and the root's padding places the canvas and native fields in the same rectangle.
+    // While the keyboard moves, the canvas continues behind it.
     // A revision can change the plan's `viewport-fit`, so it is read again after each delta.
     // Only the owner thread reads the session. Each resize posts its matching padding.
     private var inSafeArea = false
@@ -952,7 +958,7 @@ class ExactActivity : MotionActivity() {
         val bottom = Native.resizeWindow(
             h, z.width, z.height, z.font, z.top, z.right, z.bottom, z.left, z.keyboard, nowMs(),
         )
-        if (inSafeArea && bottom.isFinite()) postOwnerResult { padSafeArea(z.copy(bottom = bottom)) }
+        if (inSafeArea && bottom.isFinite()) postOwnerResult { scene.keyboardMotion.pad(z, bottom, ::padSafeArea) }
     }
 
     // Whether the plan moved between cover and the safe area; if so the session is resized
@@ -962,7 +968,10 @@ class ExactActivity : MotionActivity() {
         if (safe == inSafeArea) return false
         inSafeArea = safe
         resizeSession(h)
-        if (!safe) postOwnerResult { windowInsets.unpad(rootLayout) }
+        if (!safe) postOwnerResult {
+            scene.keyboardMotion.unpad()
+            windowInsets.unpad(rootLayout)
+        }
         return true
     }
 
@@ -1101,10 +1110,12 @@ class ExactActivity : MotionActivity() {
             val frameKind = if (delta.size >= 13) headerBuf.get().toInt() and 0xFF else 1
             val whole = frameKind == 1
             val isPosOnly = frameKind == 2
+            val layoutWindow = sized
             postOwnerResult {
                 if (activityDestroyed) return@postOwnerResult
                 // The window and its scene change in one callback, so no frame shows only one.
                 if (APP_SCHEME && scheme >= 0) applyThemeUpdate(scheme == 1, paletteChanged = false)
+                scene.keyboardMotion.hold(layoutWindow)
                 canvasView.syncAccessibilityTrackingBeforeDelta()
                 if (::dialogHost.isInitialized) dialogHost.syncAccessibilityTrackingBeforeDelta()
                 val nvHost = if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost else null
@@ -1122,6 +1133,7 @@ class ExactActivity : MotionActivity() {
                         applied = false
                         null
                     } else {
+                        if (NATIVE_CONTROLS) scene.controls?.clear()
                         if (::canvasView.isInitialized) canvasView.cancelPredictiveBackImmediate()
                         if (::dialogHost.isInitialized) dialogHost.cancelPredictiveBackImmediate()
                         if (EXACT_NATIVE_VIEWS_ENABLED && nvHost != null) {
@@ -1138,6 +1150,8 @@ class ExactActivity : MotionActivity() {
                         null
                     }
                 }
+                // Fields, videos and native views ask what covers them, so the controls go first.
+                if (NATIVE_CONTROLS && applied) scene.controls?.sync()
                 if (applied && nvHost != null) {
                     val err = nvHost.publishNativeViewScene(
                         rev = rev,
@@ -1146,6 +1160,7 @@ class ExactActivity : MotionActivity() {
                         onSyncDialogs = { if (::dialogHost.isInitialized) dialogHost.sync(darkMode, if (FIELD_COMMANDS) commands else null) },
                     )
                     if (err != null) {
+                        if (NATIVE_CONTROLS) scene.controls?.clear()
                         if (::canvasView.isInitialized) canvasView.cancelPredictiveBackImmediate()
                         if (::dialogHost.isInitialized) dialogHost.cancelPredictiveBackImmediate()
                         syncBackCallback()
@@ -1248,6 +1263,7 @@ class ExactActivity : MotionActivity() {
                         }
                     }
                 }
+                scene.keyboardMotion.release()
             }
             ownerSettleWaiters?.takeReadyOnDelta(settledFlightSeq, flightSeq)?.let(::dispatchSettledWaiters)
             return DrainOutcome.DELTA
@@ -1326,6 +1342,13 @@ class ExactActivity : MotionActivity() {
         )
     }
 
+    private fun syncOverlays() {
+        syncNativeFields()
+        syncSceneImages()
+        if (::videoHost.isInitialized) videoHost.sync()
+        if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.syncNativeViewHost()
+    }
+
     /**
      * Synchronize only live editable nodes (`O(#editable * depth)`) via `ExactFieldHost`
      * (`LLP 1246.000` D4).
@@ -1340,6 +1363,10 @@ class ExactActivity : MotionActivity() {
 
     override fun onDestroy() {
         splashExit.finish()
+        if (NATIVE_CONTROLS) {
+            scene.controls?.clear()
+            scene.controls = null
+        }
         presentations.removeCallbacks(restOwner)
         if (DATE_PICKERS) scene.dismissPicker()
         scene.layoutMotion.clear()

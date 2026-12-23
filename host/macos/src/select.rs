@@ -367,7 +367,7 @@ impl SelectedPlan {
             self.tier2,
             self.native_hints.then_some(self.scene_admission),
             development,
-            &mut Vec::new(),
+            &mut Default::default(),
         )
     }
 

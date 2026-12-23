@@ -110,7 +110,7 @@ internal class CanvasHitResult(private val rootOverride: Int = 0) : CanvasHitSta
         val valid = candidates.filterIndexed { i, _ -> scrollerAt(i, scene, axis) != null }
         if (valid.isEmpty()) return ExactCanvasView.ScrollAxisLock(0, ExactCanvasView.SCROLL_AXIS_NONE)
         val ids = IntArray(valid.size) { valid[it].id }
-        return ExactCanvasView.pickScrollAxisLock(scene, ids, ids[0], dx, dy)
+        return pickCanvasScrollAxisLock(scene, ids, ids[0], dx, dy)
     }
 
     fun gestureChain(): IntArray =
@@ -200,7 +200,7 @@ private fun hitTestNode(
     hiddenReorderRowId: Int = 0,
     fieldPath: Set<Int>? = null,
 ): Boolean {
-    if (node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.opacity <= 0f ||
+    if ((NATIVE_CONTROLS && node.nativeControl) || node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.opacity <= 0f ||
         (EXACT_NATIVE_VIEWS_ENABLED && hiddenReorderRowId != 0 && node.id == hiddenReorderRowId)
     ) {
         return false
