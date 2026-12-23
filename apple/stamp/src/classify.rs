@@ -39,7 +39,7 @@ pub struct NativeReason {
 pub fn standalone_sdk(sdk: Option<&str>, unsigned: bool) -> Result<SdkTarget, String> {
     let sdk = SdkTarget::parse(sdk.unwrap_or("simulator")).map_err(|e| e.message)?;
     if (sdk == SdkTarget::Device) != unsigned {
-        return Err("For dataActor use `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` and sign the device bundle separately. Release awaits verification on a physical iPhone.".into());
+        return Err("For a standalone build use `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` and sign the device bundle separately.".into());
     }
     Ok(sdk)
 }
@@ -62,7 +62,7 @@ pub fn standalone_plan(
     .any(|key| request.arg(key).is_some())
         || request.flag("dmg")
     {
-        return Err("dataActor uses the app.json identity. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` and sign the device bundle separately. Release awaits verification on a physical iPhone.".into());
+        return Err("Standalone builds use the app.json identity. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` and sign the device bundle separately.".into());
     }
     let mut result = serde_json::json!({
         "target":"ios","release":false,"profile":"direct","flavor":"development","sdk":sdk.as_str(),
@@ -538,6 +538,7 @@ fn classify_native_key(
 ) {
     let list = value.as_array();
     let (kind, detail) = match key {
+        "frame_health" if !manifest.frame_health_core() => return,
         "rust" if manifest.rust_mode("ios", true).ok() == Some("off") => return,
         "worlds" if value.as_object().is_some_and(|m| m.is_empty()) => return,
         "worlds" if value.is_object() => (

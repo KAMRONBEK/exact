@@ -1312,3 +1312,55 @@ fn seeded_catalogue_and_stamper_agree_on_every_template_row() {
 
 #[path = "build_ios/data_actor.rs"]
 mod data_actor;
+
+#[test]
+fn frame_health_selects_a_standalone_link_only_for_core() {
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
+    fs::write(
+        dir.join("app.contract"),
+        "component App:\n  view:\n    text \"Hello\"\n",
+    )
+    .unwrap();
+    for mode in ["core", "off"] {
+        let manifest = serde_json::json!({
+            "app": {"id": "org.example.health", "name": "Health"},
+            "host": {"ios": {"minimumOS": "18.0"}},
+            "frame_health": {"mode": mode}
+        });
+        fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+        let build = exact_cli::run(
+            &["build", "ios", "--plan", "--sdk", "simulator"].map(String::from),
+            dir,
+        );
+        assert!(build.findings.is_empty(), "{:?}", build.findings);
+        assert_eq!(build.result["stampable"], mode == "off");
+        if mode == "core" {
+            assert_eq!(build.result["build_mode"], "local-xcode");
+            for command in [
+                "check --strict",
+                "check ios --host-pack pack",
+                "check ios --release --profile app-store",
+                "build ios --release --profile app-store --plan",
+                "build ios --release --profile app-drop --plan",
+                #[cfg(not(windows))]
+                "build ios --sdk device --sign-identity test --provisioning-profile test.mobileprovision",
+            ] {
+                let args = command.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+                let out = exact_cli::run(&args, dir);
+                assert!(
+                    out.findings
+                        .iter()
+                        .any(|f| f.message.contains("frame_health")
+                            && f.message.contains("standalone iOS")
+                            && f.message.contains("off")),
+                    "{args:?}: {:?}",
+                    out.findings
+                );
+            }
+            let err =
+                exact_apple_tool::build::resident::Resident::preflight("health", dir).unwrap_err();
+            assert!(err.outcome().findings[0].message.contains("frame_health"));
+        }
+    }
+}

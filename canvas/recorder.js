@@ -8,6 +8,8 @@
 import { M, matrixFromTransform, matrixInit } from "./matrix.js";
 import { double, finite, isObject, long, mustBe, need, sequence, throwDom, toNumber } from "./webidl.js";
 
+import { ANGLE, BASE_SIZE, CSS_NUMBER, F32_MAX, LENGTH, NUMBER, angle, computed, fnum, fontMath, lengthPx } from "./calc.js";
+
 const MAGIC = 0x44324345, VERSION = 1, SEAL = 1 << 20;
 const OP = {
   Save: 1, Restore: 2, Reset: 3, SetTransform: 4,
@@ -67,16 +69,6 @@ function hexColor(hex) {
   if (hex.length === 6 || hex.length === 8) return [p(0), p(2), p(4), (hex.length === 8 ? p(6) : 255) / 255];
   return null;
 }
-const CSS_NUMBER = /^[+-]?(\d+|\d*\.\d+)(e[+-]?\d+)?$/i;
-function angle(t, readNumber) {
-  for (const [unit, scale] of [["deg", 1], ["grad", 0.9], ["rad", 180 / Math.PI], ["turn", 360]]) {
-    if (t.endsWith(unit)) {
-      const value = readNumber(t.slice(0, -unit.length));
-      return value === null ? null : { value, degrees: value * scale };
-    }
-  }
-  return null;
-}
 function component(t, readHue) {
   if (t === "none") return { num: 0 };
   if (t.endsWith("%")) { const v = number(t.slice(0, -1)); return v === null ? null : { pct: v }; }
@@ -105,7 +97,7 @@ function modernArgs(body) {
   const parts = main.trim().split(/\s+/, 4);
   return parts.length === 3 ? [parts, alpha?.trim()] : null;
 }
-function functional(name, body) {
+function functional(name, body, calculated) {
   const legacy = body.includes(",");
   let parts, alpha;
   if (legacy) {
@@ -131,9 +123,8 @@ function functional(name, body) {
   }
   if (name === "hsl" || name === "hsla" || name === "hwb") {
     if (c[0].pct !== undefined) return null;
-    // hsl() clamps its saturation and lightness to 100%; hwb()'s whiteness and blackness
-    // have no upper bound, a sum over 100% scaled down below (CSS Color 4 §7, §8).
-    const top = name === "hwb" ? Infinity : 1;
+    // Chrome converts computed, space-separated hsl() to RGB before clipping.
+    const top = name === "hwb" || (calculated && !legacy) ? Infinity : 1;
     const frac = (x) => (x.pct !== undefined ? Math.min(top, Math.max(0, x.pct / 100)) : !legacy ? Math.min(top, Math.max(0, x.num / 100)) : null);
     const s = frac(c[1]), l = frac(c[2]);
     if (s === null || l === null) return null;
@@ -236,7 +227,8 @@ function operands(c, p3) {
 export function parseColor(input) {
   const raw = String(input);
   // Reject non-CSS whitespace before trim() or split() can consume it.
-  if (/[^\S \t\n\r\f]/.test(raw)) return null;
+  const nonCSS = /[^\S \t\n\r\f]/;
+  if (nonCSS.test(raw) && nonCSS.test(raw.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ""))) return null;
   const s = raw.trim().toLowerCase();
   if (s === "currentcolor") return "current";
   if (s === "transparent") return [0, 0, 0, 0];
@@ -244,9 +236,10 @@ export function parseColor(input) {
   const open = s.indexOf("(");
   if (open >= 0) {
     if (!s.endsWith(")")) return null;
-    const name = s.slice(0, open), body = s.slice(open + 1, -1);
+    const name = s.slice(0, open), args = s.slice(open + 1, -1), body = computed(args);
+    if (body === null) return null;
     const w = wide(name, body);
-    return w === null ? functional(name, body) : w ?? null;
+    return w === null ? functional(name, body, body !== args) : w ?? null;
   }
   const i = NAMED.indexOf(s);
   return i >= 0 && i % 2 === 0 ? hexColor(NAMED[i + 1]) : null;
@@ -276,24 +269,11 @@ const STRETCH = [["ultra-condensed", 50], ["extra-condensed", 62.5], ["condensed
 const ALIGN = ["start", "end", "left", "right", "center"], BASELINE = ["top", "hanging", "middle", "alphabetic", "ideographic", "bottom"];
 const DIRECTION = ["ltr", "rtl", "inherit"];
 const GENERIC_KEYWORDS = ["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "math"];
-const BASE_SIZE = 10;
 const defaultFont = () => ({ style: 0, weight: 400, stretch: 100, caps: 0, size: 10, families: ["sans-serif"] });
-function fnum(t) {
-  if (!CSS_NUMBER.test(t)) return null;
-  return Math.max(-F32_MAX, Math.min(F32_MAX, Number(t)));
-}
 // Keep all six digits in exponential notation (canvas/src/font.rs `push_number`).
 function writtenNumber(value) {
   const text = single(value).toPrecision(6);
   return text.includes("e") ? text : jsNumber(Number(text));
-}
-function lengthPx(t, pct) {
-  t = t.toLowerCase();
-  if (pct && t.endsWith("%")) { const v = fnum(t.slice(0, -1)); return v === null ? null : v * BASE_SIZE / 100; }
-  for (const [u, per] of [["px", 1], ["pt", 4 / 3], ["pc", 16], ["in", 96], ["cm", 96 / 2.54], ["mm", 96 / 25.4], ["q", 96 / 101.6], ["rem", BASE_SIZE], ["em", BASE_SIZE], ["ex", BASE_SIZE / 2], ["ch", BASE_SIZE / 2]]) {
-    if (t.endsWith(u)) { const v = fnum(t.slice(0, -u.length)); return v === null ? null : v * per; }
-  }
-  return null;
 }
 const RESERVED = ["inherit", "initial", "unset", "revert", "revert-layer", "revert-rule", "default"];
 const cssEscape = () => /\\(?:([0-9a-f]{1,6})[ \t\n]?|([^]?))/gi;
@@ -312,6 +292,14 @@ function fontTokens(s) {
       if (c === "\n") return null;
       cur += c;
       if (c === quote) { out.push(cur); cur = quote = ""; }
+    } else if (c === "(") {
+      // Reuse the result when the shorthand tries an angle, weight or size.
+      const start = i - cur.length, fn = fontMath(s.slice(start));
+      if (!fn) return null;
+      (out.math ??= [])[out.length] = fn;
+      i = start + fn.end - 1;
+      out.push(s.slice(start, i + 1));
+      cur = "";
     } else if (c === '"' || c === "'") {
       if (cur) out.push(cur);
       cur = quote = c;
@@ -382,18 +370,22 @@ export function parseFont(input) {
     if (!f.style && (t === "italic" || t === "oblique")) {
       f.style = 1;
       i++;
-      const slant = t === "oblique" && toks[i] ? angle(toks[i].toLowerCase(), fnum) : null;
-      if (slant) {
-        // Chrome checks the range before converting units, then keeps quarter degrees.
-        if (Math.abs(slant.value) > 90) return null;
-        if (slant.degrees < 14 || slant.degrees >= 14.25) f.style = 2;
+      if (t === "italic") continue;
+      const slant = angle(toks[i]?.toLowerCase() ?? "", fnum), calc = toks.math?.[i];
+      if (slant || calc?.kind === ANGLE) {
+        // Only a literal angle outside the range invalidates the shorthand.
+        if (slant && Math.abs(slant.value) > 90) return null;
+        const degrees = slant ? slant.degrees : calc.value;
+        if (degrees < 14 || degrees >= 14.25) f.style = 2;
         i++;
       }
       continue;
     }
     if (!variant && t === "small-caps") { variant = true; f.caps = 1; i++; continue; }
     if (!weight) {
-      const w = t === "bold" || t === "bolder" ? 700 : t === "lighter" ? 100 : fnum(t);
+      const calc = toks.math?.[i];
+      const w = t === "bold" || t === "bolder" ? 700 : t === "lighter" ? 100
+        : calc?.kind === NUMBER ? Math.min(1000, Math.max(1, calc.value)) : fnum(t);
       if (w !== null && w >= 1 && w <= 1000) {
         weight = true;
         f.weight = Math.trunc(w);
@@ -407,15 +399,20 @@ export function parseFont(input) {
   }
   const st = toks[i]; if (st === undefined) return null;
   const KW = { "xx-small": 9, "x-small": 10, small: 13, medium: 16, large: 18, "x-large": 24, "xx-large": 32, "xxx-large": 48, larger: BASE_SIZE * 1.2, smaller: BASE_SIZE / 1.2 };
-  const size = KW[st.toLowerCase()] ?? (fnum(st) === 0 ? 0 : lengthPx(st, true));
+  const calc = toks.math?.[i];
+  const size = calc ? calc.kind === LENGTH ? Math.max(0, calc.value) : null
+    : KW[st.toLowerCase()] ?? (fnum(st) === 0 ? 0 : lengthPx(st, true));
   if (!Number.isFinite(size) || size < 0) return null;
   f.size = Math.min(size, 10000); i++; // canvas/src/font.rs `MAX_SIZE`
   if (toks[i] === "/") {
     const lh = toks[i + 1]; if (lh === undefined) return null;
     const l = lh.toLowerCase();
-    if (l !== "normal") {
-      const height = fnum(l) ?? lengthPx(l, true);
-      if (height === null || height < 0) return null;
+    const height = toks.math?.[i + 1];
+    if (height) {
+      if (height.kind !== NUMBER && height.kind !== LENGTH) return null;
+    } else if (l !== "normal") {
+      const literal = fnum(l) ?? lengthPx(l, true);
+      if (literal === null || literal < 0) return null;
     }
     i += 2;
   }
@@ -477,7 +474,7 @@ const usedSpacing = (s, size) => s[1] + s[2] * size;
 // A path as far as a dashed stroke's question needs it: `null` while no call
 // has added to it, its points in single precision and whether it is closed
 // while it is one subpath of lines, and OTHER after anything else.
-const OTHER = "other", f32 = Math.fround, F32_MAX = 3.4028234663852886e38;
+const OTHER = "other", f32 = Math.fround;
 const single = (v) => f32(Math.max(-F32_MAX, Math.min(F32_MAX, v)));
 const outline = {
   moveTo: (o, x, y) => (o === null || (o !== OTHER && o.p.length === 1 && !o.closed) ? { p: [[single(x), single(y)]], closed: false } : OTHER),

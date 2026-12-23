@@ -84,11 +84,8 @@ pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
     })
 }
 
-fn word_binding_active(p: &Plan, b: &exact_plan::BindingsRow, pred: fn(&str) -> bool) -> bool {
-    if literal_none(p, b) {
-        return false;
-    }
-    any_word(p, b, pred)
+fn word_binding_active(p: &Plan, b: &BindingsRow, pred: fn(&str) -> bool) -> bool {
+    !literal_none(p, b) && any_word(p, b, pred)
 }
 
 fn any_word(p: &Plan, b: &BindingsRow, pred: impl Fn(&str) -> bool) -> bool {
@@ -258,7 +255,7 @@ pub fn plan_uses_text_decoration(p: &Plan) -> bool {
         .any(|b| b.is_style(StyleId::TextDecorationLine) && word_binding_active(p, &b, active_text))
 }
 
-pub(super) fn binds_style(p: &Plan, styles: &[StyleId]) -> bool {
+pub fn binds_style(p: &Plan, styles: &[StyleId]) -> bool {
     p.bindings
         .iter()
         .any(|b| styles.iter().any(|&id| b.is_style(id)))

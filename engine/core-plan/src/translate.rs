@@ -133,7 +133,7 @@ fn binding_in<const SELECT: u32>(
         }
         (Lower::Paint(_), _) if SELECT & STYLE_MASK != 0 => {
             let value = crate::literal_value(plan, binding)?;
-            let value = resolve_theme_literal(plan, links.theme, value);
+            let value = resolve_theme_literal(plan, binding, links.theme, value);
             let decl = links
                 .styles
                 .and_then(|s| s.metric?(plan, binding, &value, links.style_column?))
@@ -175,13 +175,17 @@ fn binding_in<const SELECT: u32>(
                     let named = theme.and_then(|t| {
                         if id == StylePropId::FIELD_SIZING {
                             None
-                        } else if t.contextual || id == StylePropId::COLOR {
-                            (t.colour)(plan, raw)
+                        } else if t.contextual {
+                            crate::theme::token(plan, raw, true)
+                        } else if id == StylePropId::COLOR {
+                            (t.colour)(plan, raw).map(|text| (0, text))
                         } else {
-                            crate::theme::fixed_scalar(plan, raw).map(|(_, text)| text)
+                            crate::theme::fixed_scalar(plan, raw)
                         }
                     });
-                    styles::Literal::Str(named.unwrap_or(raw))
+                    named.map_or(styles::Literal::Str(raw), |token| {
+                        crate::theme::literal(token, crate::theme::takes_number(binding.id))
+                    })
                 }
             };
             if let Some(v) = styles::value_in(id, value, names) {
@@ -211,7 +215,8 @@ fn binding_in<const SELECT: u32>(
                     _ => {}
                 }
             }
-            let original = resolve_theme_literal(plan, theme, crate::literal_value(plan, binding)?);
+            let original =
+                resolve_theme_literal(plan, binding, theme, crate::literal_value(plan, binding)?);
             // The controller supplies outer margins separately. Inside a card
             // the cell and its separator share the platform's text inset.
             let grouped = !binding.written
@@ -488,21 +493,14 @@ pub(super) fn scene<const SELECT: u32>(
 
 fn resolve_theme_literal(
     plan: &Plan,
+    binding: &BindingsRow,
     theme: Option<crate::ThemeLink>,
     value: exact_plan::Value,
 ) -> exact_plan::Value {
-    if let Some(theme) = theme {
-        if let Some(resolved) = value.as_str().and_then(|name| {
-            if theme.contextual {
-                (theme.colour)(plan, name)
-            } else {
-                crate::theme::fixed_literal(plan, name)
-            }
-        }) {
-            return exact_plan::Value::str(resolved);
-        }
+    match theme {
+        Some(t) => (t.themed)(plan, &[], Field::HostStyle(binding.id), value),
+        None => value,
     }
-    value
 }
 
 /// Parents precede children, with siblings in declared order on the validated plan.

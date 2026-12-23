@@ -3,7 +3,7 @@ css/CSS2	18	17	0	1	0	0	fcf2bf4bfacb652b3a2ea391f497c954e2944f05ab62c40bf4b3e27a8
 css/css-align	107	70	0	37	0	0	8bfa9cd472d1c60a12fd2b28fe734de3c1389d468b85d84c9ad17d2129ffeb1e
 css/css-box	8	8	0	0	0	0	29ee2e2d1c95a7bd161c8574e92f4e9275ac41e4fbafb335b16f3d9c4f33ffff
 css/css-display	0	0	0	0	0	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-css/css-flexbox	235	168	0	67	0	0	d1f01a4b16236165199e80acb44c791fa8ec546c73e0285535a26bf89ebb17a7
+css/css-flexbox	235	169	0	66	0	0	5ef939444b13ebbaff94d4eeac757c84ad804384b624fd44a3434e6503bae7fb
 css/css-grid	574	286	0	288	0	0	40eb895038084fa4a3caf6f8dfab104a8335190a56d99aef902cfc021f7207d1
 css/css-position	4	2	0	2	0	0	5e9eec89eb8762d17e74a38feecf97d82c31a01c9591a5c12cbdeecd328aeb3c
 css/css-sizing	100	72	0	28	0	0	c9afe774436aa9f58ee11727d7e777add01a67ed3ce6c73121428dbd85b285e0
@@ -201,6 +201,7 @@ css/css-flexbox/flex-minimum-size-001.html
 css/css-flexbox/flex-minimum-size-002.html
 css/css-flexbox/flex-minimum-size-single-axis-scroll-container.html
 css/css-flexbox/flex-minimum-width-flex-items-014.html
+css/css-flexbox/flex-outer-flexbox-column-recalculate-height-on-resize-001.html
 css/css-flexbox/flex-shorthand-flex-basis-middle.html
 css/css-flexbox/flexbox-ignores-first-letter.html
 css/css-flexbox/flexbox-justify-content-wmvert-002.html

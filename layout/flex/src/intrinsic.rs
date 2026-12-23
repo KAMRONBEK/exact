@@ -83,9 +83,11 @@ impl Intrinsic {
                 item.metrics.min[0] = fitted.min_content.max(edges);
                 item.minimum = Some(item.metrics.min[0] - edges);
             }
-            if !s.ratio_can_grow_to_content(0) {
-                contribution = fitted;
-            }
+            contribution = if s.ratio_can_grow_to_content(0) {
+                item.ratio_sizes(s, sizes)
+            } else {
+                fitted
+            };
         }
         if c.main == 0 {
             item.supply_content(s, sizes.min_content, sizes.max_content);
@@ -342,31 +344,16 @@ pub(crate) fn cold_child_intrinsic(
     node: NodeKey,
     display: Display,
     input: IntrinsicInput,
-    provisional: Option<EstimateRevision>,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
 ) -> Option<MinMaxSizes> {
-    if provisional.is_some() {
-        return None;
-    }
     let solver = display.child_solver();
     if !cold.has_builtin(solver) {
         return None;
     }
-    let child_ctx = StepContext {
-        prior: None,
-        tree: ctx.tree,
-        arena: ctx.arena,
-        node,
-        key: None,
-        child: None,
-        child_proof: None,
-        provisional,
-        shaping: &[],
-        inline_cache: None,
-    };
     let q = QuestionKind::Intrinsic(input);
-    let answer = cold.unrecorded(|cold| cold.try_answer(solver, &q, &child_ctx, None, budget))?;
+    let child = ctx.cold_child(node);
+    let answer = cold.unrecorded(|cold| cold.try_answer(solver, &q, &child, None, budget))?;
     let Ok(FrameAnswer::Intrinsic(sz)) = answer else {
         return None;
     };
@@ -485,7 +472,7 @@ pub(crate) fn simple_min_content_width(
                 ignore_preferred_inline_size: true,
                 ..Default::default()
             };
-            Some(cold_child_intrinsic(ctx, node, s.display, input, None, cold, budget)?.min_content)
+            Some(cold_child_intrinsic(ctx, node, s.display, input, cold, budget)?.min_content)
         }
         _ => None,
     }
@@ -553,7 +540,7 @@ pub(crate) fn simple_max_content_width(
                 max_content_only: true,
                 ..Default::default()
             };
-            Some(cold_child_intrinsic(ctx, node, s.display, input, None, cold, budget)?.max_content)
+            Some(cold_child_intrinsic(ctx, node, s.display, input, cold, budget)?.max_content)
         }
         _ => None,
     }
@@ -904,7 +891,7 @@ fn simple_flex_intrinsic(
                 max_content_only: child_max_only,
                 ..Default::default()
             };
-            cold_child_intrinsic(ctx, ch, cs.display, input, None, cold, budget)?
+            cold_child_intrinsic(ctx, ch, cs.display, input, cold, budget)?
         } else {
             return None;
         };

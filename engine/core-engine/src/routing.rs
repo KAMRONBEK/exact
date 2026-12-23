@@ -998,7 +998,7 @@ where
     /// hosts whose native stack pops before notifying the engine) is unaffected.
     #[cfg(exact_back_fence_active)]
     pub fn post_back_fenced(&mut self, expected_visit: Option<u64>) -> Verdict {
-        self.back_fences.2 = Verdict::Idle;
+        self.receiver.dispatched = Verdict::Idle;
         let v = ROUTES
             .then(|| self.post(Event::Back))
             .unwrap_or(Verdict::Dropped);
@@ -1034,9 +1034,9 @@ where
 
     /// Dispatch verdict of the most recent input processed by `run()`, independent of any
     /// unrelated due-timer refusal returned in the same turn.
-    #[cfg(exact_back_fence_active)]
+    #[cfg(exact_dispatch_receipt)]
     pub fn last_dispatch_verdict(&self) -> Verdict {
-        self.back_fences.2
+        self.receiver.dispatched
     }
 
     /// Fence the most recently queued input against pending `showModal` commands at dispatch time
@@ -1057,7 +1057,6 @@ where
 
     #[cfg(exact_back_fence_active)]
     pub(super) fn advance_back_fence_on_pop(&mut self) -> Option<Option<u64>> {
-        self.back_fences.2 = Verdict::Idle;
         if !self.back_fences.1.is_empty() {
             let seq = self.back_fences.0;
             self.back_fences.0 = seq.wrapping_add(1);

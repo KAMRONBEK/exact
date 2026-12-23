@@ -5629,6 +5629,17 @@ dismissal against the picker window itself.
 an opt-in [DirectWrite reference](../host/windows/src/labels.rs). Measure
 and draw plain labels with the same family, size, weight, slant, direction,
 whitespace and [word wrapping](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/ne-dwrite-dwrite_word_wrapping).
+Use DirectWrite emergency breaks for `overflow-wrap="break-word"` and
+`"anywhere"` when the paragraph allows wrapping. Only `anywhere` permits
+these breaks when measuring the intrinsic minimum (LLP 1231 D5).
+[Check the ink below the first line and the position of the next row](../host/windows/tests/labels.rs)
+with twelve letters in 64 DIPs. Compare the intrinsic minimum of a word
+across two runs under all three policies. For a [form paragraph](../host/windows/form/tests/desktop/labels.rs),
+check the measured height and the ink on each line of an unbroken heading.
+A form label outside `pre-wrap` is painted on one line, so it reserves one line
+at any width. A row can still shrink it to its longest word
+(`seeded_form_labels_reserve_the_lines_they_paint`).
+DirectWrite supplies its own boundaries independently of the bitmap feature.
 By default use the first run for a paragraph. Center a single line on a button.
 Read the first baseline and round the measured extent up to whole layout pixels.
 Use [ink bounds](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/ns-dwrite-dwrite_overhang_metrics)

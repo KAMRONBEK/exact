@@ -166,9 +166,9 @@ pub(crate) struct Container {
     pub inner: [Option<U>; 2],
     block_basis: Option<U>,
     pub definite: [bool; 2],
-    /// The border-box height at which a column breaks its lines: its own height, or else its
-    /// maximum. It holds even while the column is measured for its content height, without
-    /// them.
+    /// The border-box height at which a column breaks its lines: its own height, the one that
+    /// its ratio gives its width, or else its maximum. It holds even while the column is
+    /// measured for its content height, without them.
     pub break_height: Option<U>,
     pub ratio_axis: Option<usize>,
     pub main: usize,
@@ -202,10 +202,7 @@ impl Container {
                     v => !v.is_percentage(),
                 }
         };
-        let height = metrics.size[1]
-            .filter(|_| resolves(s.size[1]))
-            .or(metrics.max[1].filter(|_| resolves(s.max_size[1])));
-        let break_height = height.map(|v| metrics.clamp(1, v));
+        let bounded = metrics;
         for a in 0..2 {
             if space.ignore_own_bounds[a] {
                 metrics.min[a] = metrics.edges[a];
@@ -247,6 +244,11 @@ impl Container {
                 }
             }
         }
+        let break_height = metrics.size[1]
+            .filter(|_| resolves(s.size[1]))
+            .or_else(|| metrics.ratio(s, 1, inner[0]? + metrics.edges[0]))
+            .or(bounded.max[1].filter(|_| resolves(s.max_size[1])))
+            .map(|v| bounded.clamp(1, v));
         if let Some(block) = metrics.fit_inner_block(s, space, inner) {
             inner[1] = Some(block);
             definite[1] |= definite[0];

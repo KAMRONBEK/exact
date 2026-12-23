@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "number_tokens.rs"]
+mod number_tokens;
+
 #[cfg(exact_native)]
 #[test]
 fn rotation_guard_selects_only_the_matching_keyed_arrow() {

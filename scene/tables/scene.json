@@ -3121,6 +3121,9 @@
           ],
           "0 platform default, otherwise kernel ObjectFit discriminant plus one"
         ],
+        ["volume", "f32", [0.0, 1.0]],
+        ["rate", "f32", [0.25, 4.0]],
+        ["position", "f32", "finite", "Seconds. Each new value seeks the player. -1 without a currentTime."],
         [
           "src",
           "str"
@@ -4369,7 +4372,7 @@
           "u32",
           [
             0,
-            11
+            27
           ]
         ],
         [
@@ -4378,7 +4381,7 @@
         ]
       ],
       "rules": {
-        "flags": "Bit 0 marks an explicit Tab rank, including zero. Bit 1 retains focus on a click. Bits 2 and 3 govern Return on descendants, with 0 for inheritance, 1 for platform handling and 2 for activation as with Space."
+        "flags": "Bit 0 marks an explicit Tab rank, including zero. Bit 1 retains focus on a click. Bits 2 and 3 govern Return on descendants, with 0 for inheritance, 1 for platform handling and 2 for activation as with Space. Bit 4 marks a field with a `paste` handler."
       }
     },
     {
@@ -5716,8 +5719,8 @@
   "shortcuts_version_bit": 262144,
   "advisory_version_bit": 524288,
   "markdown_labels_version_bit": 1048576,
-  "native_version": 299,
-  "admission_version": 300,
+  "native_version": 303,
+  "admission_version": 304,
   "field_traits": {
     "content": [
       [
@@ -6200,6 +6203,10 @@
     [
       "file-cancel",
       48
+    ],
+    [
+      "paste",
+      49
     ]
   ],
   "geometry_events": [
@@ -6379,8 +6386,8 @@
   },
   "vector_version": 225,
   "typography_vector_version": 226,
-  "native_vector_version": 301,
-  "admission_vector_version": 302,
+  "native_vector_version": 305,
+  "admission_vector_version": 306,
   "vector_kinds": [
     {
       "name": "Svg",

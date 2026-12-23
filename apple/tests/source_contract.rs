@@ -176,6 +176,7 @@ fn swift_files_are_formatted() {
         "list-placement",
         "tabs",
         "fonts",
+        "frame-health",
         "worker",
     ]
     .into_iter()
@@ -1020,12 +1021,11 @@ print("OK_1240_005")
         fs::write(out_dir.join("Exls.swift"), exls_src).unwrap();
         fs::write(&harness, main_src).unwrap();
         let compile = Command::new("xcrun")
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
             .args([
                 "swiftc",
-                concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/image-pipeline/ImagePixels.swift"
-                ),
+                "image-pipeline/ExactAppFiles.swift",
+                "image-pipeline/ImagePixels.swift",
                 out_dir.join("Disk.swift").to_str().unwrap(),
                 out_dir.join("Sched.swift").to_str().unwrap(),
                 out_dir.join("Exls.swift").to_str().unwrap(),

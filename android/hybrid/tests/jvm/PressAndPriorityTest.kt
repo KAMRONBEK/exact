@@ -42,6 +42,8 @@ internal object PressAndPriorityTest {
 
     fun run() {
         testFirstFrameDrawAndInvalidate()
+        testReleaseHoldsTheWaveForTheAnswer()
+        testFastCores()
         testReducedMotionQuickTapInScrollableList()
         testNonScrollableContainerImmediateFeedback()
         testContentGrowthBeforeFirstDrawDefersRipple()
@@ -148,6 +150,58 @@ internal object PressAndPriorityTest {
         now = 550L
         val (activeDone, alphaDone) = sampleCenterAlpha(ripple)
         requireHybridTrue(!activeDone && alphaDone == 0) { "completed fade-out must deactivate and paint nothing" }
+    }
+
+    private fun testReleaseHoldsTheWaveForTheAnswer() {
+        var now = 100L
+        val host = RecordingRippleHost()
+        val ripple = PressRipple(
+            host = host,
+            density = 1f,
+            nowMs = { now },
+            animatorsEnabled = { true },
+            tapTimeoutMs = { 100L },
+            easeCurve = { it },
+        )
+        val (scene, btn) = buildContainerWithButton(contentHeight = 400f)
+        val hits = hitTestScene(scene, 0, { null }, 60f, 30f)
+        ripple.pressNode(scene, btn, hits, 0xFF000000.toInt(), null)
+        sampleCenterAlpha(ripple)
+        requireHybridEquals(1, host.animationInvalidateCount, "a pressed wave draws every frame")
+
+        now = 160L
+        ripple.release()
+        now = 165L
+        val (heldActive, heldAlpha) = sampleCenterAlpha(ripple)
+        requireHybridTrue(heldActive && heldAlpha > 0) { "a held wave stays painted" }
+        requireHybridEquals(1, host.animationInvalidateCount, "a held wave asks for no frame")
+
+        now = 160L + PressRipple.HOLD_MS
+        val invalidations = host.invalidateCount
+        requireHybridEquals(PressRipple.HOLD_MS, host.delayedCallbacks[0].second, "the wave resumes after the hold")
+        host.delayedCallbacks.removeAt(0).first.run()
+        requireHybridEquals(invalidations + 1, host.invalidateCount, "the wave resumes by itself")
+        sampleCenterAlpha(ripple)
+        requireHybridEquals(2, host.animationInvalidateCount, "a resumed wave draws every frame")
+
+        ripple.pressNode(scene, btn, hits, 0xFF000000.toInt(), null)
+        ripple.release()
+        ripple.pressNode(scene, btn, hits, 0xFF000000.toInt(), null)
+        requireHybridEquals(0, host.delayedCallbacks.size, "a new press drops the last one's resume")
+
+        now += PressRipple.SPREAD_MS.toLong()
+        val frames = host.animationInvalidateCount
+        ripple.release()
+        requireHybridEquals(frames + 1, host.animationInvalidateCount, "a wave that has spread fades at once")
+        requireHybridEquals(0, host.delayedCallbacks.size, "and is not held")
+    }
+
+    private fun testFastCores() {
+        requireHybridEquals(0xC0L, fastCoreMask(List(6) { 452 } + listOf(942, 1024)), "two fast cores of eight")
+        requireHybridEquals(0L, fastCoreMask(List(7) { 452 } + 1024), "a single fast core is left to the UI thread")
+        requireHybridEquals(0L, fastCoreMask(List(6) { 800 } + listOf(1024, 1024)), "no core is slow")
+        requireHybridEquals(0xC0L, fastCoreMask(List(4) { 452 } + listOf(0, 452, 942, 1024)), "a core that is off")
+        requireHybridEquals(0L, fastCoreMask(List(8) { 0 }), "the kernel does not say")
     }
 
     private fun testReducedMotionQuickTapInScrollableList() {

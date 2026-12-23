@@ -123,10 +123,11 @@ refuse lost matches by name, and the ordinary replay names new matches.
   relative sizes and margins. Preformatted blocks preserve whitespace and have
   1 em block margins. The default family on `pre` and `code` is monospace.
   The browser profile uses 16 px proportional and 13 px fixed defaults.
-  The converter does not measure monospace glyphs. Lists with markers
-  are outside admission. Replaced elements with verified dimensions or
-  ratios use measured leaves. A matching `::before` rule stays in the browser
-  reading and generates no layout child on a replaced element.
+  The converter does not measure monospace glyphs. For lists with markers,
+  see [resizing a column](flex-columns.md#resizing-a-column). Replaced
+  elements with verified dimensions or ratios use measured leaves. A matching
+  `::before` rule stays in the browser reading and adds no layout child
+  on a replaced element.
   [HTML §15.3.3–15.3.7](https://html.spec.whatwg.org/multipage/rendering.html#flow-content)
 
   HTML elements named with two or more lowercase ASCII words joined by

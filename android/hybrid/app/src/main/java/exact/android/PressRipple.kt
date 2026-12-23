@@ -78,9 +78,11 @@ internal class PressRipple(
     private var colour = 0
     private var startMs = UNSET_MS
     private var releaseMs = UNSET_MS
+    private var heldUntilMs = UNSET_MS
     private var painted = false
     private var pressHits: CanvasHitResult? = null
     private val begin = Runnable { start(recheckScroller = false) }
+    private val resume = Runnable { host.invalidate() }
     private var waiting = false
 
     val isActive: Boolean
@@ -156,7 +158,6 @@ internal class PressRipple(
 
     /** The finger lifted on the node: the wave finishes spreading, then fades. */
     fun release() {
-        val startedNow = waiting
         if (waiting) start(recheckScroller = false)
         if (startMs == UNSET_MS || releaseMs != UNSET_MS) return
         val reduced = !animatorsEnabled()
@@ -170,12 +171,20 @@ internal class PressRipple(
             return
         }
         releaseMs = nowMs()
-        if (!startedNow) host.postInvalidateOnAnimation()
+        // A wave that has spread draws no frames, and its fade starts at once.
+        heldUntilMs = minOf(releaseMs + HOLD_MS, startMs + SPREAD_MS.toLong())
+        if (heldUntilMs > releaseMs) {
+            host.postDelayed(resume, heldUntilMs - releaseMs)
+        } else {
+            host.postInvalidateOnAnimation()
+        }
     }
 
     /** The press became a scroll or a gesture, or the node went away: no wave. */
     fun cancel() {
         if (waiting) host.removeCallbacks(begin)
+        if (heldUntilMs != UNSET_MS) host.removeCallbacks(resume)
+        heldUntilMs = UNSET_MS
         waiting = false
         if (startMs != UNSET_MS) host.invalidate()
         startMs = UNSET_MS
@@ -273,7 +282,7 @@ internal class PressRipple(
         painted = true
         // A layer painted whole stays whole if animations are enabled before the release.
         if (reducedMotion) startMs = minOf(startMs, now - SPREAD_MS.toLong())
-        if (state.needsNextFrame) {
+        if (state.needsNextFrame && now >= heldUntilMs) {
             host.postInvalidateOnAnimation()
         }
         return true
@@ -292,6 +301,12 @@ internal class PressRipple(
         const val SPREAD_MS = 225f
         const val FADE_OUT_MS = 150f
         const val BOUNDED_EXTRA_DP = 10f
+
+        /**
+         * How long the wave holds still once the finger lifts. A wave drawn on every refresh keeps a
+         * late frame queue full, and the app's answer to the tap would wait behind it.
+         */
+        const val HOLD_MS = 33L
         const val PRESSED_OPACITY = 0.1f
         const val INITIAL_OPACITY = 0.5f
 

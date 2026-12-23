@@ -866,6 +866,40 @@ fn seeded_desktop_audio_requires_its_own_presenter() {
     }
 }
 
+#[test]
+fn android_pan_needs_one_drag_owner() {
+    let source = r#"component App:
+  state x = 0
+  action shift(dx: number, dy: number):
+    x = x + dx
+  view:
+    view pan=shift
+"#;
+    for extra in [
+        "",
+        r#" gesture="swipe(both, knee=28, commit=56)""#,
+        r#" reorderFor="items""#,
+        r#" heightDragFor="sheet""#,
+        r#" transformDragFor="photo""#,
+    ] {
+        let plan =
+            contract::compile(&source.replace("pan=shift", &format!("pan=shift{extra}"))).unwrap();
+        let check = DYNAMIC
+            .admit_on(AdmissionHost::AndroidCanvas, &plan, |_, _| {})
+            .unwrap();
+        if extra.is_empty() {
+            assert!(check.missing.is_empty(), "{:?}", check.missing);
+            assert_eq!(presentation::resolve(&plan)[0].1.touch, 4);
+        } else {
+            assert_eq!(
+                check.missing.get("handlers.pan-target"),
+                Some(&1),
+                "{extra}"
+            );
+        }
+    }
+}
+
 #[cfg(exact_native)]
 #[test]
 fn viewport_fit_can_follow_the_top_route_only_with_valid_results() {

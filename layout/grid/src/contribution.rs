@@ -366,7 +366,14 @@ impl GridFrame {
         if (last || align == AlignSelf::Baseline)
             && self.allows_baseline_sharing(axis, style.display)
             && !logical_edges(parent.writing, style.margin)[axis].contains(&LengthValue::Auto)
-            && !(self.lanes.is_none() && cyclic_baseline(style, child_axis, lines, last, calc))
+            && !self.excludes_baseline(
+                style,
+                [axis, child_axis],
+                &self.range(item, axis),
+                lines,
+                last,
+                calc,
+            )
         {
             let group = |size| {
                 lines.in_axis(

@@ -814,6 +814,22 @@ session_jni!(Java_exact_android_Native_failHttp(
     ))
 });
 
+/// The kernel ignores cores the app may not use, and refuses a mask with no others.
+#[no_mangle]
+pub extern "C" fn Java_exact_android_Native_runOnCores(_: JNIEnv, _: JClass, mask: JLong) {
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    {
+        extern "C" {
+            fn sched_setaffinity(thread: i32, size: usize, mask: *const JLong) -> i32;
+        }
+        // SAFETY: Thread 0 is the caller, and the kernel reads `size` bytes of `mask`.
+        unsafe { sched_setaffinity(0, size_of::<JLong>(), &mask) };
+    }
+    // The host tests link this library on a Mac, which cannot bind a thread to a core.
+    #[cfg(not(any(target_os = "android", target_os = "linux")))]
+    let _ = mask;
+}
+
 // Press, submit and native alert activation all address a target in the presented revision.
 macro_rules! target_jni {
     ($name:ident, $method:ident) => {

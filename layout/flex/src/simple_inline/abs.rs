@@ -67,7 +67,6 @@ pub(super) fn place_simple_abs_children(
     parent_size: LayoutSize,
     [parent_padding, _]: [LayoutSides; 2],
     kids: &[NodeKey],
-    provisional: Option<EstimateRevision>,
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
@@ -129,7 +128,6 @@ pub(super) fn place_simple_abs_children(
                     ch,
                     cs.display,
                     &abs.space,
-                    provisional,
                     ctx,
                     cold,
                     child_prev.map(|(id, _)| id),
@@ -162,7 +160,6 @@ pub(super) fn solve_abs_only_flex(
     s: &BoxStyle,
     space: &ConstraintSpace,
     key: Option<(SpaceId, Epoch)>,
-    provisional: Option<EstimateRevision>,
     kids: &[NodeKey],
     abs_count: usize,
     ctx: &StepContext<'_>,
@@ -190,7 +187,6 @@ pub(super) fn solve_abs_only_flex(
         size,
         [c.metrics.padding, c.metrics.border],
         kids,
-        provisional,
         ctx,
         cold,
         budget,
@@ -223,7 +219,6 @@ pub(super) fn solve_abs_only_flex(
         padding: c.metrics.padding,
         border: s.border,
         children: placed.finish(),
-        provisional,
         ..Default::default()
     };
     let id = ctx

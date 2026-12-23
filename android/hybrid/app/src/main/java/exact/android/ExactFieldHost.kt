@@ -225,7 +225,7 @@ internal class ExactFieldHost(
         }
     }
 
-    internal inner class FieldBinding(val view: GrowingEditText, val defaultKeyListener: KeyListener?) : FieldSettlement {
+    internal inner class FieldBinding(val view: GrowingEditText, val defaultKeyListener: KeyListener?) : CaretBinding(), FieldSettlement {
         var generation: Int = Int.MIN_VALUE
         var leftPx: Int = Int.MIN_VALUE
         var topPx: Int = Int.MIN_VALUE
@@ -248,7 +248,7 @@ internal class ExactFieldHost(
         var isInvalid: Boolean = false
         var isAxHidden: Boolean = false
         var expandedState: Int = AccessibilityNodeInfo.EXPANDED_STATE_UNDEFINED
-        var fieldHints: Int = Int.MIN_VALUE
+        @JvmField var fieldHints: Int = Int.MIN_VALUE
         var acceptsSubmit: Boolean = false
         var isDisabled: Boolean = false
         var isReadonly: Boolean = false
@@ -277,6 +277,7 @@ internal class ExactFieldHost(
     private var focus: FieldFocus? = null
 
     fun sync(darkMode: Boolean) {
+        if (rootLayout is FieldScrollLayout) rootLayout.refreshPendingContact()
         if (scene.editableIds.isEmpty() && bindings.isEmpty()) return
         val density = context.resources.displayMetrics.density
         val rootOverride = canvasView?.renderRootOverride ?: 0
@@ -959,6 +960,7 @@ internal class ExactFieldHost(
             edit.setTextColor(tColor)
         }
         val field = node.fieldHints
+        if (CARET_COLOR) binding.syncCaret(edit, field)
         val hColor = if (field != null && ((field.traits and PLACEHOLDER_COLOURED_BIT) != 0 || field.placeholderColor != 0)) {
             field.placeholderColor
         } else if (darkMode) {

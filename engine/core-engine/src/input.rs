@@ -83,6 +83,7 @@ pub(super) fn native_kind(kind: exact_scene::NativeEvent) -> Option<EventKind> {
         NativeEvent::Message => EventKind::Message,
         NativeEvent::IntrinsicSize => return None,
         NativeEvent::Submit => EventKind::Submit,
+        NativeEvent::Paste => EventKind::Paste,
         NativeEvent::Refresh => EventKind::Refresh,
         NativeEvent::ScrollDragStart => EventKind::Scrolldragstart,
         #[cfg(exact_geometry_observers)]
@@ -217,7 +218,7 @@ where
             Event::Shown { input, .. } => return self.secure(input),
             Event::Native {
                 target,
-                kind: E::Key | E::SelectionChange | E::RangeReplacement,
+                kind: E::Key | E::SelectionChange | E::RangeReplacement | E::Paste,
                 ..
             } => target.node,
             Event::Observed { record, .. }
@@ -292,6 +293,16 @@ where
         while self.run() != Verdict::Idle {}
     }
 
+    #[cfg(exact_native)]
+    fn mounted_item<'a>(
+        scene: &'a exact_scene::Snapshot,
+        t: &Target,
+    ) -> Option<&'a exact_scene::Item> {
+        let item = scene.item(t.node)?;
+        let current = (1..=scene.header.revision).contains(&t.revision);
+        (current && item.node.generation == t.generation).then_some(item)
+    }
+
     /// A navigation's target: as a shown input's, but a link need not take input.
     #[cfg(exact_native)]
     pub(super) fn navigable(
@@ -307,14 +318,10 @@ where
             _ => None,
         };
         let id = self.displayed(target, |scene, t| {
-            let Some(item) = scene.item(t.node) else {
+            let Some(item) = Self::mounted_item(scene, t) else {
                 return false;
             };
             let node = &item.node;
-            let current = (1..=scene.header.revision).contains(&t.revision);
-            if !current || node.generation != t.generation {
-                return false;
-            }
             if finish.is_some() {
                 return true;
             }
@@ -337,10 +344,7 @@ where
     }
 
     pub(super) fn accepts_shown(&self, target: Target, input: &Event) -> bool {
-        #[cfg(all(
-            feature = "form-controls",
-            not(any(exact_core_no_std, exact_native, exact_core_product))
-        ))]
+        #[cfg(all(feature = "form-controls", exact_dynamic_host, not(exact_native)))]
         if let Event::Field { action, .. } = input {
             // Receiving a crossing or a control action need not grant a press.
             use exact_engine_api::{ControlEdit, FieldAction};
@@ -455,9 +459,9 @@ where
             };
         };
         match event {
-            #[cfg(any(exact_core_no_std, exact_native, exact_core_product))]
+            #[cfg(any(not(exact_dynamic_host), exact_native))]
             Event::Field { .. } => Verdict::AppRefused,
-            #[cfg(not(any(exact_core_no_std, exact_native, exact_core_product)))]
+            #[cfg(all(exact_dynamic_host, not(exact_native)))]
             Event::Field { node, action } => self.dispatch_field(*node, action, writes),
             Event::KeyboardHeight { points } => self.posted_keyboard(*points, writes),
             #[cfg(exact_engine_development)]
@@ -811,6 +815,16 @@ where
             }
             #[cfg(exact_host_appkit)]
             NativeEvent::HistorySwipe => self.history_swipe(target, request, value, writes),
+            #[cfg(exact_host_appkit)]
+            NativeEvent::Paste => {
+                let Some(record) = controls::clipboard_event(value).filter(|_| request == 0) else {
+                    return Verdict::AppRefused;
+                };
+                match listener() {
+                    Some(id) => self.deliver_action(id, event_kind, Some(record), writes),
+                    None => Verdict::Dropped,
+                }
+            }
             NativeEvent::Key => {
                 let Some(id) = self.live_native_slot(target, true) else {
                     return Verdict::Dropped;
@@ -834,20 +848,7 @@ where
             }
             NativeEvent::ReorderDrop => self.dispatch_native_reorder_drop(target, value, writes),
             // Only the gesture parser admits the remaining native records.
-            _ => {
-                let Some(args) = gesture_commit::parse_core_gesture_commit(kind, value) else {
-                    return Verdict::AppRefused;
-                };
-                let Some(id) = listener() else {
-                    return Verdict::Dropped;
-                };
-                if kind == NativeEvent::HeightRelease
-                    && !gesture_commit::height_release_allowed(session, id)
-                {
-                    return Verdict::Dropped;
-                }
-                self.deliver_action_args(id, event_kind, &args, writes)
-            }
+            _ => self.dispatch_gesture(target, kind, event_kind, value, writes),
         }
     }
 
@@ -915,6 +916,27 @@ where
         let Some(id) = self.live_native_slot(target, event == EventKind::Press) else {
             return Verdict::Dropped;
         };
+        #[cfg(all(exact_canvas_pans, exact_dialogs, not(exact_core_no_std)))]
+        if event == EventKind::Cancel
+            && self.view.dialogs.live_request == Some(request)
+            && !self.begin_pan_request(false)
+        {
+            return Verdict::Dropped;
+        }
+        #[cfg(all(exact_canvas_pans, exact_dialogs, not(exact_core_no_std)))]
+        if event == EventKind::Cancel && self.view.dialogs.live_request == Some(request) {
+            self.view.dialogs.live_request = None;
+            if !self
+                .with_input_scene(|scene| {
+                    scene
+                        .row::<exact_scene::Dialog>(target.node)
+                        .is_some_and(|(row, _)| row.commanded != 0 && row.closedby != 0)
+                })
+                .unwrap_or(false)
+            {
+                return Verdict::Dropped;
+            }
+        }
         let session = self.session.as_mut().expect("displayed document");
         let has = session.handler(id, event).is_some();
         let (payload, prior_commands, dialog_cmds_before) = match event {
@@ -1061,33 +1083,38 @@ where
             return None;
         }
         let session = self.session.as_ref()?;
-        let reuse_override = match link_target {
-            "_exact_reuse" => Some(true),
-            "_exact_auto" => None,
-            _ => Some(false),
-        };
-        let resolved = if named {
-            Some((Some(format!("exact:window:{link_target}")), true))
+        let (target_id, reuse) = if named {
+            (Some(format!("exact:window:{link_target}")), true)
         } else if link_target.starts_with("_exact_") {
-            let route = if ROUTES { session.route() } else { None };
-            route.and_then(|(routes, _)| {
-                routes
-                    .entity_key(url, reuse_override, self.window.webpage_origin.as_deref())
-                    .ok()
-                    .map(|key| {
-                        let reuse = reuse_override.unwrap_or_else(|| key.is_some());
-                        (key, reuse)
-                    })
-            })
+            let reuse = match link_target {
+                "_exact_reuse" => Some(true),
+                "_exact_auto" => None,
+                _ => Some(false),
+            };
+            let Some(target) = Self::window_target(session, &self.window, url, reuse) else {
+                return Some(Verdict::AppRefused);
+            };
+            target
         } else {
-            Some((None, false))
+            (None, false)
         };
-        if let Some((target_id, reuse)) = resolved {
-            self.push_open_intent(url.to_owned(), target_id, reuse);
-            Some(Verdict::Accepted)
-        } else {
-            Some(Verdict::AppRefused)
-        }
+        self.push_open_intent(url.to_owned(), target_id, reuse);
+        Some(Verdict::Accepted)
+    }
+
+    fn window_target(
+        session: &Session<DATA, SELECT>,
+        window: &WindowState,
+        url: &str,
+        reuse: Option<bool>,
+    ) -> Option<(Option<String>, bool)> {
+        let route = if ROUTES { session.route() } else { None };
+        let (routes, _) = route?;
+        let key = routes
+            .entity_key(url, reuse, window.webpage_origin.as_deref())
+            .ok()?;
+        let reuse = reuse.unwrap_or_else(|| key.is_some());
+        Some((key, reuse))
     }
 
     fn push_open_intent(&mut self, url: String, target_id: Option<String>, reuse: bool) {
@@ -1176,33 +1203,8 @@ where
             self.reproject(self.window.split_geometry());
         }
         let session = self.session.as_mut().expect("committed session");
-        let (reset, opened) =
-            Self::collect_window_commit(session, &mut self.view, &mut self.window, &self.plan);
-        if offset_only {
-            self.view.status.scrolled(session.core());
-        } else {
-            self.view.status.changed(routed);
-        }
-        WindowCommit {
-            routed,
-            reset,
-            opened,
-        }
-    }
-
-    pub(super) fn apply_changes(&mut self, windows: WindowCommit) {
-        self.apply_window_commit(windows.routed, windows.reset, windows.opened);
-    }
-
-    /// Collect and deliver any host commands on action turns.
-    fn collect_window_commit(
-        session: &mut exact_core_plan::Session<DATA, SELECT>,
-        view: &mut PublicationState<SELECT>,
-        window: &mut WindowState,
-        plan: &exact_plan::Plan,
-    ) -> (bool, Vec<(String, Option<String>, bool)>) {
         #[cfg(feature = "display-list-seek")]
-        let display = window.display_list_seek;
+        let display = self.window.display_list_seek;
         #[cfg(not(feature = "display-list-seek"))]
         let display = false;
         if const { SELECT & WINDOWS != 0 && !Self::HOST_REVEALS }
@@ -1214,40 +1216,38 @@ where
             {
                 if let [id, key, _, _, _, _, _] = args.as_slice() {
                     let Some(list_id) = id.as_str() else { continue };
-                    view.forget_frames();
+                    self.view.forget_frames();
                     let _ = session.seek_window_by_id(list_id, key);
                 }
             }
         }
-        let did_reset = session.take_did_reset() && window.record_reset(plan);
+        let reset = session.take_did_reset() && self.window.record_reset(&self.plan);
         // A later timer in this clock batch can already open a URL for the new account.
         #[cfg(not(exact_core_no_std))]
-        if did_reset {
-            Self::discard_android_urls(Some(session), window);
+        if reset {
+            Self::discard_android_urls(Some(session), &mut self.window);
         }
         let commands = session.drain_named_commands("openWindow");
-        let mut opened_windows = Vec::new();
+        let mut opened = Vec::new();
         for args in commands {
             if let Some(url) = args.first().and_then(Value::as_str) {
-                let reuse_override = match args.get(1) {
-                    Some(Value::Bool(b)) => Some(*b),
-                    _ => None,
-                };
-                let route = if ROUTES { session.route() } else { None };
-                let (target_id, reuse) = route
-                    .map(|(routes, _)| {
-                        let key = routes
-                            .entity_key(url, reuse_override, window.webpage_origin.as_deref())
-                            .ok()
-                            .flatten();
-                        let reuse = reuse_override.unwrap_or_else(|| key.is_some());
-                        (key, reuse)
-                    })
-                    .unwrap_or((None, reuse_override.unwrap_or(false)));
-                opened_windows.push((url.to_owned(), target_id, reuse));
+                let reuse_override = args.get(1).and_then(Value::as_bool);
+                let (target_id, reuse) =
+                    Self::window_target(session, &self.window, url, reuse_override)
+                        .unwrap_or((None, reuse_override.unwrap_or(false)));
+                opened.push((url.to_owned(), target_id, reuse));
             }
         }
-        (did_reset, opened_windows)
+        if offset_only {
+            self.view.status.scrolled(session.core());
+        } else {
+            self.view.status.changed(routed);
+        }
+        WindowCommit {
+            routed,
+            reset,
+            opened,
+        }
     }
 
     fn collect_surface_messages(&mut self) {
@@ -1270,20 +1270,15 @@ where
         }
     }
 
-    pub(super) fn apply_window_commit(
-        &mut self,
-        did_route_change: bool,
-        did_reset: bool,
-        opened_windows: Vec<(String, Option<String>, bool)>,
-    ) {
+    pub(super) fn apply_changes(&mut self, windows: WindowCommit) {
         self.collect_surface_messages();
-        if did_route_change {
+        if windows.routed {
             self.sync_window_target();
         }
-        if did_reset {
+        if windows.reset {
             self.broadcast_auth_fence_if_attached();
         }
-        for (url, target_id, reuse) in opened_windows {
+        for (url, target_id, reuse) in windows.opened {
             self.push_open_intent(url, target_id, reuse);
         }
         #[cfg(all(exact_native, not(exact_core_no_std)))]

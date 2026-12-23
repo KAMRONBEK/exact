@@ -280,6 +280,8 @@ fn build_at(
         None => return Err("app source needs a parent directory".into()),
     };
     let manifest = contract::Manifest::read(app_dir).map_err(Failure::check)?;
+    let shared_host = resident.is_some() || options.reference || own.is_shared_host();
+    let frame_health = swift_link::frame_health(&manifest, shared_host)?;
     let manifest_id = publication::manifest_id(&action, &manifest, options)?;
     let versions = manifest_id
         .as_ref()
@@ -480,7 +482,6 @@ fn build_at(
         .then(|| publication::Output::claim(&out))
         .transpose()?;
     let (mut cache, mut jobs) = (matrix, None);
-    let shared_host = resident.is_some() || reference || own.is_shared_host();
     let (names, bundle, executable, stage) = publication::ProductNames::prepare(
         &out,
         &manifest,
@@ -965,6 +966,7 @@ fn build_at(
             );
         }
         own.emit_wall_clock(session_archive, worker_engine, &mut header, &mut registry);
+        registry += frame_health;
         own.emit_image_sizes(selected_inputs, worker_engine, &mut header, &mut registry);
         let captured_inputs = selected_inputs.filter(|_| origin.is_none());
         let captured = captured_inputs.is_some();
@@ -1050,6 +1052,7 @@ fn build_at(
             header += &image_header;
             registry += &image_swift;
         }
+        sources.swift(images || media, "image-pipeline/ExactAppFiles");
         if images {
             images::attach_sources(&mut sources, image_events.any());
         }

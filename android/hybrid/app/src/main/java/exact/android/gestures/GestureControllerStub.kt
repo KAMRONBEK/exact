@@ -6,16 +6,19 @@ import android.view.View
 
 @Suppress("UNUSED_PARAMETER")
 class GestureController(
-    hostView: View,
-    private val scene: SceneState,
-    density: Float,
+    private val hostView: View,
+    internal val scene: SceneState,
+    internal val density: Float,
     touchSlopDp: Float,
-    onCommit: (Int, Int, String) -> Unit,
+    internal val onCommit: (Int, Int, String) -> Unit,
     onAutoScroll: (SceneNode, Boolean) -> Unit,
     onTransformsChanged: () -> Unit,
-) {
+) : CanvasGestureState() {
     class TransformState : GestureTransform()
-    enum class TouchDecision { PASS_THROUGH, CLAIMED }
+    enum class TouchDecision { PASS_THROUGH, CLAIMED, IGNORE_POINTER, RELEASE_HANDOFF, CANCEL_HANDOFF }
+    internal val canvasRoot get() = (hostView as? ExactCanvasView)?.renderRootOverride ?: 0
+    internal val handoffPointerId get() = -1
+    internal val autoScrollListId get() = 0
 
     internal var onTransformUpdated: (() -> Unit)? = null
     val hiddenReorderRowId get() = 0
@@ -38,7 +41,10 @@ class GestureController(
     fun isAnimating() = false
     fun releaseSettlement(id: Int, wireKind: Int): (() -> Unit)? = null
     fun onTouchEvent(event: MotionEvent, chain: IntArray, scrollId: Int) = TouchDecision.PASS_THROUGH
-    fun reserveNamedPan(dx: Float, dy: Float, scrolling: Boolean) = false
+    internal fun retireScrollHandoff(id: Int) = false
+    internal fun claimDrag(
+        hit: CanvasHitResult?, event: MotionEvent, downX: Float, downY: Float, scrolling: Boolean,
+    ) = LAYOUT_PANS && beginLayoutPan(hit, event, downX, downY) {}
     fun isReorderAutoScrolling() = false
     fun drawReorderOverlay(canvas: Canvas, drawRowBody: (Canvas, SceneNode) -> Unit) {}
     fun reorderAvailableActions(handleNode: Int): Array<String>? = null

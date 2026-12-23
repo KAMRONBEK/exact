@@ -64,6 +64,14 @@ pub fn may_hold_column_basis(info: &NodeInfo<'_>) -> bool {
     info.deps.reads_basis(0, false) && info.hints.unproven_natural_height != 0
 }
 
+/// Whether an item of a column asks for the space its siblings leave, from a basis of `0%`. The
+/// only growing one takes it whether that basis is its content height or zero.
+pub fn fills_column(s: &BoxStyle, calc: &CalcTable) -> bool {
+    s.flex_grow >= 1.
+        && s.flex_basis.is_percentage()
+        && resolve_length(s.flex_basis, Some(LayoutUnit::MAX), calc) == Ok(Some(LayoutUnit::ZERO))
+}
+
 /// Whether `s`'s own block-axis properties read its parent's block percentage/calc basis,
 /// attributing `flex_basis` to the parent's main axis rather than `s.flex_direction`.
 pub fn own_reads_block_basis(s: &BoxStyle, parent_col_flex: bool, calc: &CalcTable) -> bool {
