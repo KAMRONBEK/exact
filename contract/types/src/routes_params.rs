@@ -47,10 +47,12 @@ pub(crate) fn check_params(
             let Some(default) = &query.default_value else {
                 continue;
             };
-            // Only text can represent an absent parameter as an empty string.
+            // A same-named path capture can supply the prop instead.
             if default.is_empty()
-                && !props()
-                    .any(|(p, ty)| p.name == query.name && (is_number(ty) || *ty == Ty::Bool))
+                && props().any(|(p, ty)| p.name == query.name && holds_text(ty))
+                && row
+                    .param(&query.name)
+                    .is_some_and(|p| p.is_query && p.span == query.span)
             {
                 continue;
             }
@@ -139,14 +141,19 @@ fn mismatch(row: &RouteDecl, param: RouteParam, prop: &str, ty: &Ty) -> String {
         Ty::Bool if *param.kind != RouteParamKindAst::Bool => Some("bool"),
         _ => None,
     };
-    let fix = match (wanted, ty) {
-        (Some(wanted), Ty::Option(_)) => {
-            format!("write `{name}: {wanted}`, and declare `{prop}: {held}`")
-        }
+    let optional = matches!(ty, Ty::Option(_));
+    let fix = match (wanted, held) {
+        (Some(wanted), Ty::Id(entity, _)) if optional => format!(
+            "write `{name}: {wanted}` and declare `{prop}: {held}`, or declare `{prop}: Id<{entity}>`"
+        ),
         (Some(wanted), Ty::Id(entity, _)) => {
             format!("write `{name}: {wanted}`, or declare `{prop}: Id<{entity}>`")
         }
+        (Some(wanted), _) if optional => {
+            format!("write `{name}: {wanted}`, and declare `{prop}: {held}`")
+        }
         (Some(wanted), _) => format!("write `{name}: {wanted}`, or declare `{prop}: {value}`"),
+        (None, Ty::Id(entity, IdCarrier::String)) => format!("declare `{prop}: Id<{entity}>`"),
         (None, _) if receives(param.kind, held) => format!("declare `{prop}: {held}`"),
         (None, _) => format!("declare `{prop}: {value}`"),
     };

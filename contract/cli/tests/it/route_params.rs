@@ -114,6 +114,18 @@ fn a_mismatch_names_the_edit_that_compiles() {
             "write `:id: uint`, or declare `id: Id<Note>`",
             vec![(path(": uint"), "id: Id<Note, number>", format), (path(""), "id: Id<Note>", open)],
         ),
+        (
+            path(": uint"),
+            "id: Id<Note>?",
+            "declare `id: Id<Note>`",
+            vec![(path(": uint"), "id: Id<Note>", format)],
+        ),
+        (
+            path(": bool"),
+            "id: Id<Note, number>?",
+            "write `:id: uint` and declare `id: Id<Note, number>`, or declare `id: Id<Note>`",
+            vec![(path(": uint"), "id: Id<Note, number>", format), (path(": bool"), "id: Id<Note>", format)],
+        ),
     ] {
         let message = refused(&app(&row, prop, "text(\"item\")"));
         assert!(message.ends_with(fix), "{message}");
@@ -176,13 +188,18 @@ fn every_mistyped_parameter_of_a_path_is_named() {
 
 #[test]
 fn a_query_reports_both_an_incompatible_prop_and_an_invalid_default() {
-    let message = refused(&app(
-        "  item \"/item\" ?page: uint = \"zz\" Item",
-        "page: bool",
-        "text(page ? \"yes\" : \"no\")",
-    ));
-    assert!(message.contains("declare `page: number`"), "{message}");
-    assert!(message.contains("cannot default to \"zz\""), "{message}");
+    for (default, prop, view) in [
+        ("zz", "page: bool", "text(page ? \"yes\" : \"no\")"),
+        ("", "page: number?", "text(\"item\")"),
+    ] {
+        let row = format!("  item \"/item\" ?page: uint = {default:?} Item");
+        let message = refused(&app(&row, prop, view));
+        assert!(message.contains("declare `page: number`"), "{message}");
+        assert!(
+            message.contains(&format!("cannot default to {default:?}")),
+            "{message}"
+        );
+    }
 }
 
 #[test]
@@ -222,8 +239,51 @@ fn a_query_default_is_a_value_of_its_parameters_type() {
         assert!(message.contains(said), "{message}");
     }
     // A route without a component declares the default for its URLs alone.
-    let bare = app("  item \"/item\" ?q: uint = \"zz\"", "q: string", "text(q)");
-    assert!(refusals(&bare).iter().any(|(id, _)| id == ID), "{bare}");
+    for default in ["zz", ""] {
+        let row = format!("  item \"/item\" ?q: uint = {default:?}");
+        refused(&app(&row, "q: string", "text(q)"));
+    }
+    let text = app("  item \"/item\" ?q: string = \"\"", "q: string", "text(q)");
+    assert_eq!(refusals(&text), []);
+}
+
+#[test]
+fn an_empty_typed_default_needs_a_prop_that_reads_the_query_as_text() {
+    let source = |path: &str, prop: &str| {
+        let row = format!("  item \"/item{path}\" ?id: bool = \"\" Item");
+        app(&row, prop, "text(\"item\")")
+    };
+    for prop in ["id: string", "id: Id<Note>"] {
+        assert_eq!(refusals(&source("", prop)), []);
+        refused(&source("/:id: uint", prop));
+    }
+    refused(&source("", "url: string"));
+    refused(&source("/:id: uint", "id: number"));
+}
+
+#[test]
+fn a_visit_preserves_leading_zeroes_in_a_path_id_and_a_default_id() {
+    use crate::exact_runner::from_plan_viewport;
+    use exact_engine_api::{Answered, Engine, Question, DEFAULT_VIEWPORT};
+
+    let source = app(
+        "  item \"/item/:id\" ?related: string = \"007\" Item",
+        "id: Id<Note>, related: Id<Note>",
+        "text(`${formatId(id)}/${formatId(related)}`, testId=\"ids\")",
+    );
+    let plan = contract::compile(&source).unwrap();
+    let mut engine = from_plan_viewport(plan, 1, DEFAULT_VIEWPORT).unwrap();
+    engine.open("/item/001").unwrap();
+    let find = Question::Find {
+        test_id: "ids".into(),
+    };
+    let Answered::Node(Some(node)) = engine.sync(find).unwrap() else {
+        panic!("missing routed IDs");
+    };
+    assert_eq!(
+        engine.sync(Question::Text { node }).unwrap(),
+        Answered::Texts(vec!["001/007".into()])
+    );
 }
 
 #[test]
