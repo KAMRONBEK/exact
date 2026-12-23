@@ -113,9 +113,11 @@ test('getTransform returns the DOMMatrix of a realm that has one', () => {
     const ctx = new Recorder();
     ctx.translate(5, 6);
     const m = ctx.getTransform();
-    console.log(m instanceof DOMMatrix, m.entries.join());
+    m.entries[4] = 0;
+    console.log(m instanceof DOMMatrix, ctx.getTransform().entries.join());
   `], { encoding: 'utf8' });
-  expect(run.stdout.trim() || run.stderr).toBe('true 1,0,0,1,5,6');
+  expect(run.status, run.stderr).toBe(0);
+  expect(run.stdout.trim()).toBe('true 1,0,0,1,5,6');
 });
 
 test('fillStyle and strokeStyle return the object they were given', () => {

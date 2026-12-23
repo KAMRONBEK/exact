@@ -22,9 +22,9 @@ export function need(count, given) {
 }
 export function mustBe(Class, name, v) { if (!(v instanceof Class)) throw new TypeError(`The argument is not of type '${name}'.`); }
 // Web IDL stops at a failed conversion without calling the iterator's return().
-export function sequence(v, convert) {
+export function sequence(v, convert, method) {
   if (!isObject(v)) throw new TypeError("The provided value cannot be converted to a sequence.");
-  const iterator = v[Symbol.iterator]();
+  const iterator = Reflect.apply(method ?? v[Symbol.iterator], v, []);
   if (!isObject(iterator)) throw new TypeError("Expected an iterator object.");
   const next = iterator.next, list = [];
   for (;;) {

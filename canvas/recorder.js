@@ -2,11 +2,10 @@
 // calls, in the executor. It is the Rust recorder (`canvas/src/context.rs`)
 // in JavaScript — the same rules at the call, the same state, the same list
 // bytes (`canvas/src/list.rs`) — and `canvas/tests/cases.txt` holds both to
-// Chrome's answers. The bake bundles it only into a module that exports
-// `draw`. Plain ES2020: it runs under Hermes natively and in the page's
-// module realm on the web.
+// Chrome's answers. The same module runs in a native executor and in the
+// page's realm on the web.
 
-import { DOMMatrixClass, M, matrixInit } from "./matrix.js";
+import { M, matrixFromTransform, matrixInit } from "./matrix.js";
 import { double, finite, isObject, long, mustBe, need, sequence, throwDom, toNumber } from "./webidl.js";
 
 const MAGIC = 0x44324345, VERSION = 1, SEAL = 1 << 20;
@@ -1035,7 +1034,7 @@ export class Recorder {
     if (finite(...m)) this._.replaceTransform(m);
   }
   resetTransform() { this._.replaceTransform(M.identity()); }
-  getTransform() { return new DOMMatrixClass(this._.state.transform); }
+  getTransform() { return matrixFromTransform(this._.state.transform); }
   // Paths
   beginPath() { const g = this._; g.subpath = null; g.outline = null; g.op(OP.BeginPath, []); }
   moveTo(x, y) { need(2, arguments.length); x = +x; y = +y; if (finite(x, y)) this._.moveTo(x, y); }

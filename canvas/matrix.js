@@ -1,5 +1,5 @@
-// `DOMMatrix` and `DOMPoint` (Geometry Interfaces 1) where the realm has none,
-// as in a native executor. A module's `ctx.getTransform()` returns one.
+// Canvas transforms and the Geometry Interfaces Level 1 objects returned
+// by getTransform() and transformPoint() in a native executor.
 
 import { isObject, mustBe, sequence, throwDom, toNumber } from "./webidl.js";
 
@@ -19,223 +19,283 @@ export const M = {
 };
 
 const ENTRIES = [["a", "m11", 1], ["b", "m12", 0], ["c", "m21", 0], ["d", "m22", 1], ["e", "m41", 0], ["f", "m42", 0]];
-/** A `DOMMatrix2DInit`'s six entries, each under either of its names. */
-export function matrixInit(m) {
-  if (m === undefined || m === null) return M.identity();
-  if (!isObject(m)) throw new TypeError("The provided value is not of type 'DOMMatrix2DInit'.");
-  // Web IDL reads and converts dictionary members in lexicographic order.
-  const read = key => { const v = m[key]; return v === undefined ? undefined : +v; };
-  const values = ENTRIES.map(([name]) => read(name));
-  const aliases = ENTRIES.map(([, alias]) => read(alias));
+
+function numberMember(object, key, initial) {
+  const value = object?.[key];
+  return value === undefined ? initial : +value;
+}
+
+// Read inherited dictionary members first. Alias checks wait until the
+// remaining members of DOMMatrixInit have also been converted.
+function read2D(m) {
+  if (m != null && !isObject(m)) throw new TypeError("The provided value is not of type 'DOMMatrix2DInit'.");
+  const values = ENTRIES.map(([name]) => numberMember(m, name));
+  const aliases = ENTRIES.map(([, alias]) => numberMember(m, alias));
+  return { values, aliases };
+}
+
+function resolve2D({ values, aliases }) {
   return ENTRIES.map(([name, alias, initial], i) => {
     const x = values[i], y = aliases[i];
     if (x !== undefined && y !== undefined && x !== y && !Object.is(x, y)) {
       throw new TypeError(`The '${name}' property should equal the '${alias}' property.`);
     }
-    return x ?? y ?? initial;
+    return y ?? x ?? initial;
   });
 }
 
-// --- the sixteen entries, a column at a time: m11 m12 m13 m14 m21 … ----------
-// A value is `{ m, flat }`. `flat` is `is2D`: every entry a 2D matrix has no
-// name for (SOLID) is the identity's.
-
-const CELLS = [1, 2, 3, 4].flatMap((column) => [1, 2, 3, 4].map((row) => `m${column}${row}`));
-const FLAT = ENTRIES.map(([, alias]) => CELLS.indexOf(alias));
-const SOLID = CELLS.map((_, i) => i).filter((i) => !FLAT.includes(i));
-const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-const narrow = (m) => FLAT.map((i) => m[i]);
-const flat = ([a, b, c, d, e, f]) => ({ m: [a, b, 0, 0, c, d, 0, 0, 0, 0, 1, 0, e, f, 0, 1], flat: true });
-
-function product(s, o) {
-  if (s.flat && o.flat) return flat(M.then(narrow(s.m), narrow(o.m)));
-  const m = o.m.map((_, i) => {
-    const row = i % 4, column = i - row;
-    return s.m[row] * o.m[column] + s.m[4 + row] * o.m[column + 1] + s.m[8 + row] * o.m[column + 2] + s.m[12 + row] * o.m[column + 3];
-  });
-  return { m, flat: false };
+export function matrixInit(m) {
+  return m == null ? M.identity() : resolve2D(read2D(m));
 }
 
-function inverse(value) {
-  const { m } = value, none = { m: IDENTITY.map(() => NaN), flat: false };
-  if (value.flat) {
-    const six = M.invert(narrow(m));
-    return six ? flat(six) : none;
+// A realm constructor can retain its input. The fallback can copy straight
+// into its sixteen entries without going through a Web IDL sequence.
+const NativeMatrix = globalThis.DOMMatrix;
+export const matrixFromTransform = NativeMatrix ? m => new NativeMatrix(m.slice()) : installMatrix();
+const DOMPointClass = globalThis.DOMPoint ?? installPoint();
+
+function installMatrix() {
+  // Matrices are column-major. A 2D matrix keeps the identity's entries
+  // outside the six slots named a through f. The is2D flag can stay false
+  // after a 3D operation restores those entries.
+  const CELLS = [1, 2, 3, 4].flatMap((column) => [1, 2, 3, 4].map((row) => `m${column}${row}`));
+  const FLAT = ENTRIES.map(([, alias]) => CELLS.indexOf(alias));
+  const EXTRA = CELLS.map((_, i) => i).filter((i) => !FLAT.includes(i));
+  const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const narrow = (m) => FLAT.map((i) => m[i]);
+  const flat = ([a, b, c, d, e, f]) => ({ m: [a, b, 0, 0, c, d, 0, 0, 0, 0, 1, 0, e, f, 0, 1], flat: true });
+
+  function product(s, o) {
+    if (s.flat && o.flat) return flat(M.then(narrow(s.m), narrow(o.m)));
+    const m = o.m.map((_, i) => {
+      const row = i % 4, column = i - row;
+      return s.m[row] * o.m[column] + s.m[4 + row] * o.m[column + 1] + s.m[8 + row] * o.m[column + 2] + s.m[12 + row] * o.m[column + 3];
+    });
+    return { m, flat: false };
   }
-  const cofactor = (row, column) => {
-    // The other three rows and columns in cyclic order, which keeps the sign.
-    const at = (i, j) => m[((column + j) % 4) * 4 + (row + i) % 4];
-    const minor = at(1, 1) * (at(2, 2) * at(3, 3) - at(2, 3) * at(3, 2))
-      - at(1, 2) * (at(2, 1) * at(3, 3) - at(2, 3) * at(3, 1))
-      + at(1, 3) * (at(2, 1) * at(3, 2) - at(2, 2) * at(3, 1));
-    return (row + column) % 2 ? -minor : minor;
-  };
-  const det = m[0] * cofactor(0, 0) + m[4] * cofactor(0, 1) + m[8] * cofactor(0, 2) + m[12] * cofactor(0, 3);
-  if (det === 0 || !Number.isFinite(det)) return none;
-  return { m: m.map((_, i) => cofactor(Math.floor(i / 4), i % 4) / det), flat: false };
-}
 
-/** A turn of `degrees` about the unit axis, exact at each quarter. */
-function turn(x, y, z, degrees) {
-  degrees %= 360; // Exact, where a large angle in radians is not.
-  const radians = degrees * Math.PI / 180;
-  const [s, c] = degrees % 90 === 0 ? [[0, 1], [1, 0], [0, -1], [-1, 0]][(degrees / 90 + 4) % 4] : [Math.sin(radians), Math.cos(radians)];
-  if (x === 0 && y === 0) return flat([c, z * s, -z * s, c, 0, 0]);
-  const t = 1 - c;
-  return {
-    m: [
-      x * x + (y * y + z * z) * c, x * y * t + z * s, x * z * t - y * s, 0,
-      x * y * t - z * s, y * y + (x * x + z * z) * c, y * z * t + x * s, 0,
-      x * z * t + y * s, y * z * t - x * s, z * z + (x * x + y * y) * c, 0,
-      0, 0, 0, 1,
-    ],
-    flat: false,
-  };
-}
-
-/** A `DOMMatrixInit`'s value. */
-function valueInit(init) {
-  const value = flat(matrixInit(init)), is2D = init?.is2D;
-  for (const i of SOLID) {
-    const v = init?.[CELLS[i]];
-    if (v === undefined) continue;
-    value.m[i] = +v;
-    if (value.m[i] !== IDENTITY[i]) value.flat = false;
-  }
-  if (is2D && !value.flat) throw new TypeError("The is2D member is set to true but the input matrix is a 3d matrix.");
-  if (is2D !== undefined && !is2D) value.flat = false;
-  return value;
-}
-
-function noCss() {
-  throw new TypeError("Only a page can read a CSS transform string. Pass 6 or 16 numbers, or an object to DOMMatrix.fromMatrix().");
-}
-
-class DOMMatrixShim {
-  constructor(init) {
-    let value = flat(M.identity());
-    if (init instanceof DOMMatrixShim) {
-      init.toString(); // A page copies through the string, which a non-finite entry refuses.
-      value = valueInit(init);
-    } else if (init !== undefined) {
-      if (!isObject(init) || init[Symbol.iterator] == null) noCss();
-      const m = sequence(init, toNumber);
-      if (m.length !== 6 && m.length !== 16) {
-        throw new TypeError("The sequence must contain 6 elements for a 2D matrix or 16 elements for a 3D matrix.");
-      }
-      value = m.length === 6 ? flat(m) : { m, flat: false };
+  const singular = () => ({ m: IDENTITY.map(() => NaN), flat: false });
+  function inverse(value) {
+    const { m } = value;
+    if (value.flat) {
+      const six = M.invert(narrow(m));
+      return six ? flat(six) : singular();
     }
-    Object.defineProperty(this, "_", { value });
+    const cofactor = (row, column) => {
+      // The other three rows and columns in cyclic order, which keeps the sign.
+      const at = (i, j) => m[((column + j) % 4) * 4 + (row + i) % 4];
+      const minor = at(1, 1) * (at(2, 2) * at(3, 3) - at(2, 3) * at(3, 2))
+        - at(1, 2) * (at(2, 1) * at(3, 3) - at(2, 3) * at(3, 1))
+        + at(1, 3) * (at(2, 1) * at(3, 2) - at(2, 2) * at(3, 1));
+      return (row + column) % 2 ? -minor : minor;
+    };
+    const det = m[0] * cofactor(0, 0) + m[4] * cofactor(0, 1) + m[8] * cofactor(0, 2) + m[12] * cofactor(0, 3);
+    if (det === 0 || !Number.isFinite(det)) return singular();
+    return { m: m.map((_, i) => cofactor(Math.floor(i / 4), i % 4) / det), flat: false };
   }
-  static fromMatrix(init) { return change(new this(), valueInit(init)); }
-  static fromFloat32Array(m) { mustBe(Float32Array, "Float32Array", m); return new this(m); }
-  static fromFloat64Array(m) { mustBe(Float64Array, "Float64Array", m); return new this(m); }
 
-  get is2D() { return this._.flat; }
-  get isIdentity() { return this._.m.every((v, i) => v === IDENTITY[i]); }
+  /** A turn of `degrees` about the unit axis, exact at each quarter. */
+  function turn(x, y, z, degrees) {
+    degrees %= 360; // Reduce before converting to radians to retain precision.
+    const radians = degrees * Math.PI / 180;
+    const [s, c] = degrees % 90 === 0 ? [[0, 1], [1, 0], [0, -1], [-1, 0]][(degrees / 90 + 4) % 4] : [Math.sin(radians), Math.cos(radians)];
+    if (x === 0 && y === 0) return flat([c, z * s, -z * s, c, 0, 0]);
+    const t = 1 - c;
+    return {
+      m: [
+        c + x * x * t, x * y * t + z * s, x * z * t - y * s, 0,
+        x * y * t - z * s, c + y * y * t, y * z * t + x * s, 0,
+        x * z * t + y * s, y * z * t - x * s, c + z * z * t, 0,
+        0, 0, 0, 1,
+      ],
+      flat: false,
+    };
+  }
 
-  multiplySelf(other) { return post(this, valueInit(other)); }
-  preMultiplySelf(other) { return change(this, product(valueInit(other), this._)); }
-  invertSelf() { return change(this, inverse(this._)); }
-  translateSelf(x = 0, y = 0, z = 0) {
-    x = +x; y = +y; z = +z;
-    const by = flat([1, 0, 0, 1, x, y]);
-    if (z !== 0) { by.m[14] = z; by.flat = false; }
-    return post(this, by);
+  /** A `DOMMatrixInit`'s value. */
+  function valueInit(init) {
+    const entries = read2D(init), is2D = init?.is2D;
+    const m = IDENTITY.slice();
+    for (const i of EXTRA) m[i] = numberMember(init, CELLS[i], IDENTITY[i]);
+    resolve2D(entries).forEach((v, i) => { m[FLAT[i]] = v; });
+    const planar = EXTRA.every(i => m[i] === IDENTITY[i]);
+    if (is2D && !planar) throw new TypeError("The is2D member is set to true but the input matrix is a 3d matrix.");
+    return { m, flat: is2D === undefined ? planar : !!is2D };
   }
-  scaleSelf(x = 1, y, z = 1, originX = 0, originY = 0, originZ = 0) {
-    x = +x; y = y === undefined ? x : +y; z = +z; originX = +originX; originY = +originY; originZ = +originZ;
-    const by = flat([x, 0, 0, y, 0, 0]);
-    if (z !== 1) { by.m[10] = z; by.flat = false; }
-    if (originX === 0 && originY === 0 && originZ === 0) return post(this, by);
-    this.translateSelf(originX, originY, originZ);
-    return post(this, by).translateSelf(-originX, -originY, -originZ);
-  }
-  scale3dSelf(scale = 1, originX, originY, originZ) { return this.scaleSelf(scale, scale, scale, originX, originY, originZ); }
-  rotateSelf(x = 0, y, z) {
-    x = +x;
-    // One angle alone turns about z.
-    const [aboutX, aboutY, aboutZ] = y === undefined && z === undefined ? [0, 0, x] : [x, +(y ?? 0), +(z ?? 0)];
-    if (aboutZ !== 0) post(this, turn(0, 0, 1, aboutZ));
-    if (aboutY !== 0) post(this, turn(0, 1, 0, aboutY));
-    if (aboutX !== 0) post(this, turn(1, 0, 0, aboutX));
-    return this;
-  }
-  rotateFromVectorSelf(x = 0, y = 0) { x = +x; return this.rotateSelf(Math.atan2(+y, x) * 180 / Math.PI); }
-  rotateAxisAngleSelf(x = 0, y = 0, z = 0, angle = 0) {
-    x = +x; y = +y; z = +z; angle = +angle;
-    const length = Math.hypot(x, y, z);
-    return length === 0 ? this : post(this, turn(x / length, y / length, z / length, angle));
-  }
-  skewXSelf(degrees = 0) { return post(this, flat([1, 0, Math.tan(degrees * Math.PI / 180), 1, 0, 0])); }
-  skewYSelf(degrees = 0) { return post(this, flat([1, Math.tan(degrees * Math.PI / 180), 0, 1, 0, 0])); }
-  setMatrixValue() { noCss(); }
 
-  inverse() { return copy(this).invertSelf(); }
-  scaleNonUniform(x = 1, y = 1) { return copy(this).scaleSelf(x, y); }
-  flipX() { return copy(this).scaleSelf(-1, 1); }
-  flipY() { return copy(this).scaleSelf(1, -1); }
-  transformPoint(point) {
-    const { x, y, z, w } = pointInit(point), { m } = this._;
-    const [px, py, pz, pw] = [0, 1, 2, 3].map((row) => m[row] * x + m[4 + row] * y + m[8 + row] * z + m[12 + row] * w);
-    return new DOMPointClass(px, py, pz, pw);
+  function noCss() {
+    throw new TypeError("Only a page can read a CSS transform string. Pass 6 or 16 numbers, or an object to DOMMatrix.fromMatrix().");
   }
-  toFloat32Array() { return new Float32Array(this._.m); }
-  toFloat64Array() { return new Float64Array(this._.m); }
-  toJSON() {
-    const names = [...ENTRIES.map(([name]) => name), ...CELLS, "is2D", "isIdentity"];
-    return Object.fromEntries(names.map((name) => [name, this[name]]));
+
+  function fromNumbers(m, type) {
+    if (type) mustBe(type, type.name, m);
+    if (m.length !== 6 && m.length !== 16) {
+      throw new TypeError("The sequence must contain 6 elements for a 2D matrix or 16 elements for a 3D matrix.");
+    }
+    // The typed array factories read entries directly, ignoring a custom iterator.
+    if (type) m = Array.prototype.slice.call(m);
+    return m.length === 6 ? flat(m) : { m, flat: false };
   }
-  toString() {
-    const entries = this._.flat ? narrow(this._.m) : this._.m;
-    if (!entries.every(Number.isFinite)) throwDom("InvalidStateError", "DOMMatrix cannot be serialized with NaN or Infinity values.");
-    return `${this._.flat ? "matrix" : "matrix3d"}(${entries.join(", ")})`;
+
+  class DOMMatrix {
+    constructor(init) {
+      let value;
+      if (init instanceof DOMMatrix) {
+        init.toString(); // A page copies through the string, which a non-finite entry refuses.
+        value = valueInit(init);
+      } else if (init === undefined) {
+        value = { m: IDENTITY.slice(), flat: true };
+      } else {
+        const iterator = isObject(init) && init[Symbol.iterator];
+        if (typeof iterator !== "function") noCss();
+        value = fromNumbers(sequence(init, toNumber, iterator));
+      }
+      Object.defineProperty(this, "_", { value });
+    }
+    static fromMatrix(init) { return result(valueInit(init)); }
+    static fromFloat32Array(m) { return result(fromNumbers(m, Float32Array)); }
+    static fromFloat64Array(m) { return result(fromNumbers(m, Float64Array)); }
+
+    get is2D() { return this._.flat; }
+    get isIdentity() { return this._.m.every((v, i) => v === IDENTITY[i]); }
+
+    preMultiplySelf(other) { return change(this, product(valueInit(other), this._)); }
+    invertSelf() { return change(this, inverse(this._)); }
+    setMatrixValue() { noCss(); }
+
+    inverse() { return result(inverse(this._)); }
+    scaleNonUniform(x = 1, y = 1) { return this.scale(x, y); }
+    flipX() { return this.scale(-1, 1); }
+    flipY() { return this.scale(1, -1); }
+    transformPoint(point) {
+      const { x, y, z, w } = pointInit(point), { m } = this._;
+      if (this.is2D && z === 0 && w === 1) return new DOMPointClass(...M.apply(narrow(m), x, y));
+      const [px, py, pz, pw] = [0, 1, 2, 3].map((row) => m[row] * x + m[4 + row] * y + m[8 + row] * z + m[12 + row] * w);
+      return new DOMPointClass(px, py, pz, pw);
+    }
+    toFloat32Array() { return new Float32Array(this._.m); }
+    toFloat64Array() { return new Float64Array(this._.m); }
+    toJSON() {
+      const names = [...ENTRIES.map(([name]) => name), ...CELLS, "is2D", "isIdentity"];
+      return Object.fromEntries(names.map((name) => [name, this[name]]));
+    }
+    toString() {
+      const entries = this._.flat ? narrow(this._.m) : this._.m;
+      if (!entries.every(Number.isFinite)) throwDom("InvalidStateError", "DOMMatrix cannot be serialized with NaN or Infinity values.");
+      return `${this._.flat ? "matrix" : "matrix3d"}(${entries.join(", ")})`;
+    }
+    get [Symbol.toStringTag]() { return "DOMMatrix"; }
   }
-  get [Symbol.toStringTag]() { return "DOMMatrix"; }
-}
-const change = (matrix, value) => { Object.assign(matrix._, value); return matrix; };
-/** `matrix`, post-multiplied by `by`. */
-const post = (matrix, by) => change(matrix, product(matrix._, by));
-const copy = (matrix) => change(new DOMMatrixShim(), { m: [...matrix._.m], flat: matrix._.flat });
-for (const name of ["multiply", "translate", "scale", "scale3d", "rotate", "rotateFromVector", "rotateAxisAngle", "skewX", "skewY"]) {
-  const self = DOMMatrixShim.prototype[`${name}Self`];
-  Object.defineProperty(DOMMatrixShim.prototype, name, { value(...args) { return self.apply(copy(this), args); }, writable: true, configurable: true });
-}
-CELLS.forEach((cell, i) => {
-  const accessor = {
-    get() { return this._.m[i]; },
-    set(v) {
-      this._.m[i] = v = +v;
-      if (SOLID.includes(i) && v !== IDENTITY[i]) this._.flat = false;
+  const change = (matrix, value) => { Object.assign(matrix._, value); return matrix; };
+  function result(value) {
+    return Object.defineProperty(Object.create(DOMMatrix.prototype), "_", { value });
+  }
+
+  // Build each operand before reading the receiver. An argument's getter or
+  // valueOf can change the matrix that the operation will use.
+  const transforms = {
+    multiply: valueInit,
+    translate(x = 0, y = 0, z = 0) {
+      const by = flat([1, 0, 0, 1, +x, +y]);
+      z = +z;
+      if (z !== 0) { by.m[14] = z; by.flat = false; }
+      return by;
     },
-    enumerable: true,
-    configurable: true,
+    scale(x = 1, y, z = 1, originX = 0, originY = 0, originZ = 0) {
+      x = +x; y = y === undefined ? x : +y; z = +z;
+      originX = +originX; originY = +originY; originZ = +originZ;
+      const by = flat([x, 0, 0, y, 0, 0]);
+      by.m[10] = z;
+      by.flat = z === 1 && originZ === 0;
+      // T(origin) × S × T(-origin) translates by origin × (1 - scale).
+      if (originX !== 0) by.m[12] = originX * (1 - x);
+      if (originY !== 0) by.m[13] = originY * (1 - y);
+      if (originZ !== 0) by.m[14] = originZ * (1 - z);
+      return by;
+    },
+    scale3d(scale = 1, originX, originY, originZ) {
+      scale = +scale;
+      return transforms.scale(scale, scale, scale, originX, originY, originZ);
+    },
+    rotate(x = 0, y, z) {
+      x = +x;
+      if (y === undefined && z === undefined) return turn(0, 0, 1, x);
+      y = +(y ?? 0); z = +(z ?? 0);
+      let by = turn(0, 0, 1, z);
+      if (y !== 0) by = product(by, turn(0, 1, 0, y));
+      if (x !== 0) by = product(by, turn(1, 0, 0, x));
+      return by;
+    },
+    rotateFromVector(x = 0, y = 0) {
+      x = +x;
+      return turn(0, 0, 1, Math.atan2(+y, x) * 180 / Math.PI);
+    },
+    rotateAxisAngle(x = 0, y = 0, z = 0, angle = 0) {
+      x = +x; y = +y; z = +z; angle = +angle;
+      const length = Math.hypot(x, y, z);
+      return length === 0 ? flat(M.identity()) : turn(x / length, y / length, z / length, angle);
+    },
+    skewX(degrees = 0) { return flat([1, 0, Math.tan(degrees * Math.PI / 180), 1, 0, 0]); },
+    skewY(degrees = 0) { return flat([1, Math.tan(degrees * Math.PI / 180), 0, 1, 0, 0]); },
   };
-  Object.defineProperty(DOMMatrixShim.prototype, cell, accessor);
-  if (FLAT.includes(i)) Object.defineProperty(DOMMatrixShim.prototype, ENTRIES[FLAT.indexOf(i)][0], accessor);
-});
+
+  for (const [name, transform] of Object.entries(transforms)) {
+    for (const self of [false, true]) {
+      Object.defineProperty(DOMMatrix.prototype, self ? name + "Self" : name, {
+        value(...args) {
+          const by = transform(...args);
+          const value = product(this._, by);
+          return self ? change(this, value) : result(value);
+        },
+        writable: true,
+        configurable: true,
+      });
+    }
+  }
+  CELLS.forEach((cell, i) => {
+    const accessor = {
+      get() { return this._.m[i]; },
+      set(v) {
+        v = +v;
+        this._.m[i] = v;
+        if (EXTRA.includes(i) && v !== IDENTITY[i]) this._.flat = false;
+      },
+      enumerable: true,
+      configurable: true,
+    };
+    Object.defineProperty(DOMMatrix.prototype, cell, accessor);
+    if (FLAT.includes(i)) Object.defineProperty(DOMMatrix.prototype, ENTRIES[FLAT.indexOf(i)][0], accessor);
+  });
+
+  globalThis.DOMMatrix = DOMMatrix;
+  return m => result(flat(m));
+}
 
 function pointInit(point) {
   if (point != null && !isObject(point)) throw new TypeError("The provided value is not of type 'DOMPointInit'.");
-  const { w = 1, x = 0, y = 0, z = 0 } = point ?? {};
-  return { w: +w, x: +x, y: +y, z: +z };
-}
-class DOMPointShim {
-  constructor(x = 0, y = 0, z = 0, w = 1) { Object.defineProperty(this, "_", { value: { x: +x, y: +y, z: +z, w: +w } }); }
-  static fromPoint(point) { const { x, y, z, w } = pointInit(point); return new this(x, y, z, w); }
-  matrixTransform(matrix) { return DOMMatrixShim.fromMatrix(matrix).transformPoint(this); }
-  toJSON() { return { ...this._ }; }
-  get [Symbol.toStringTag]() { return "DOMPoint"; }
-}
-for (const name of ["x", "y", "z", "w"]) {
-  Object.defineProperty(DOMPointShim.prototype, name, {
-    get() { return this._[name]; },
-    set(v) { this._[name] = +v; },
-    enumerable: true,
-    configurable: true,
-  });
+  return {
+    w: numberMember(point, "w", 1), x: numberMember(point, "x", 0),
+    y: numberMember(point, "y", 0), z: numberMember(point, "z", 0),
+  };
 }
 
-/** The realm's own where it has them (the web), else the classes above. */
-export const DOMMatrixClass = globalThis.DOMMatrix ??= DOMMatrixShim;
-const DOMPointClass = globalThis.DOMPoint ??= DOMPointShim;
+function installPoint() {
+  const Matrix = globalThis.DOMMatrix;
+  class DOMPoint {
+    constructor(x = 0, y = 0, z = 0, w = 1) { Object.defineProperty(this, "_", { value: { x: +x, y: +y, z: +z, w: +w } }); }
+    static fromPoint(point) { const { x, y, z, w } = pointInit(point); return new DOMPoint(x, y, z, w); }
+    matrixTransform(matrix) { return Matrix.fromMatrix(matrix).transformPoint(this); }
+    toJSON() { return { ...this._ }; }
+    get [Symbol.toStringTag]() { return "DOMPoint"; }
+  }
+  for (const name of ["x", "y", "z", "w"]) {
+    Object.defineProperty(DOMPoint.prototype, name, {
+      get() { return this._[name]; },
+      set(v) { this._[name] = +v; },
+      enumerable: true,
+      configurable: true,
+    });
+  }
+  globalThis.DOMPoint = DOMPoint;
+  return DOMPoint;
+}

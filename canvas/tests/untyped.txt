@@ -241,6 +241,7 @@ getTransform().multiply({a: 2, m11: 3}) ! TypeError
 getTransform().translate(1n) ! TypeError
 
 ## a matrix maps a point
+? getTransform().transformPoint() instanceof DOMPoint => true
 setTransform(1, 2, 3, 4, 5, 6)
 ? JSON.stringify(ctx.getTransform().transformPoint({x: 1, y: 2})) => {"x":12,"y":16,"z":0,"w":1}
 ? JSON.stringify(ctx.getTransform().transformPoint(new DOMPoint(1, 2, 3, 2))) => {"x":17,"y":22,"z":3,"w":2}
@@ -318,3 +319,21 @@ g.m33 = 1
 ? g.is2D => true
 g.m13 = 1
 ? g.is2D => false
+
+## a matrix converts arguments once, before reading the receiver
+g = ctx.getTransform()
+? g.multiply({get a() { g.a = 5; return 4 }}).a => 20
+? g.translate({valueOf() { g.a = 3; return 2 }}).e => 6
+? g.scale3d({n: 1, valueOf() { return ++this.n }}).m33 => 2
+? g.scale3dSelf({n: 1, valueOf() { return ++this.n }}).d => 2
+g.multiply({a: 1, m11: 2, get m44() { throw new RangeError() }}) ! RangeError
+g.transformPoint({x: 1n, get y() { throw new RangeError() }}) ! TypeError
+? new DOMMatrix({get [Symbol.iterator]() { ctx.translate(1, 0); return function*() { yield* [1, 2, 3, 4, 5, 6] } }}) => 1,2,3,4,5,6
+? getTransform().e => 1
+? DOMMatrix.fromFloat32Array(Object.assign(new Float32Array([1, 2, 3, 4, 5, 6]), {[Symbol.iterator]: null})) => 1,2,3,4,5,6
+? Object.is(DOMMatrix.fromMatrix({a: 0, m11: -0}).a, -0) => true
+
+## a full turn keeps the identity and a 2D point stays in the plane
+? getTransform().rotateAxisAngle(1, 1, 0, 360).isIdentity => true
+? getTransform().rotateAxisAngle(1, 1, 0, 0).is2D => false
+? JSON.stringify(ctx.getTransform().transformPoint({x: NaN})) => {"x":null,"y":null,"z":0,"w":1}
