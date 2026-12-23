@@ -408,7 +408,6 @@ fn try_answer_cold_block_inner(
             cold.record_obs(ColdObs {
                 intrinsic_sizes: shrink_intrinsics.get(child_idx).copied().flatten(),
                 ..ColdObs::layout(
-                    ctx.arena,
                     (node, Solver::Block, my_serial),
                     (ch, cs.display.child_solver(), child_run),
                     child_id,

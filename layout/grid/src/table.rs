@@ -175,6 +175,11 @@ pub fn set_part_sizes(part: BoxPart, out: &mut BoxStyle) {
     out.grid_item.justify_self = GridAlignment::default();
 }
 
+/// Whether a cell's own height is definite. The heights of its row and row group are not its own.
+pub(crate) fn has_cell_height(cell: &BoxStyle, calc: &CalcTable) -> bool {
+    cell.min_size[1] != LengthValue::Auto && !cell.min_size[1].reads_basis(calc)
+}
+
 /// The rules for a table's tracks, in place of the grid's (CSS Tables 3 §3.8–3.10).
 pub(crate) enum TableTracks {
     Columns(TableColumns),
@@ -222,8 +227,15 @@ impl GridFrame {
         let range = self.range(item, axis);
         let calc = ctx.tree.calc_table();
         let style = ctx.tree.style(item.node);
+        let sized = ctx.tree.style(ctx.node).size[1] != LengthValue::Auto
+            && self.geometry.as_ref().unwrap().basis[1].is_some();
         match self.axes[axis].as_mut().unwrap().table.as_deref_mut() {
-            Some(TableTracks::Rows(rows)) => rows.read(range, style, calc),
+            Some(TableTracks::Rows(rows)) => {
+                if sized && style.part == Some(BoxPart::TableCell) {
+                    rows.contents.insert(item.node, contribution.min_content);
+                }
+                rows.read(range, style, calc)
+            }
             Some(TableTracks::Columns(columns)) => {
                 if matches!(style.part, None | Some(BoxPart::TableCell)) {
                     let content = MinMaxSizes {
@@ -238,6 +250,15 @@ impl GridFrame {
                 Ok(false)
             }
             None => Ok(true),
+        }
+    }
+
+    /// Whether the table's own height makes a cell higher than its contents. Percentages in
+    /// the cell then have a basis, as in the pinned browser.
+    pub(crate) fn table_grows_cell(&self, cell: NodeKey, height: LayoutUnit) -> bool {
+        match self.axes[1].as_ref().unwrap().table.as_deref() {
+            Some(TableTracks::Rows(rows)) => rows.contents.get(&cell).is_some_and(|v| *v < height),
+            _ => false,
         }
     }
 }

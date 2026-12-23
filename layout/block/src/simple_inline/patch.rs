@@ -134,7 +134,6 @@ pub(super) fn try_patch_prev_block(
         let offset_y = base + lead;
         if let Some(pser) = prev_serial {
             cold.record_obs(ColdObs::layout(
-                ctx.arena,
                 (node, Solver::Block, pser),
                 (ch, cs.display.child_solver(), child_run),
                 child_id,

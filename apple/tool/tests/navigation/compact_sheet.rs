@@ -165,3 +165,61 @@ fn sheet_readings_keep_offscreen_checks_but_exclude_other_presentations() {
         [&rows[2], &rows[3]]
     );
 }
+
+pub(super) fn replay_buttons(
+    device: &super::Simulator,
+    identifier: &str,
+    states: &[Value],
+    custom: bool,
+) -> super::Result<()> {
+    let done = if custom { "done" } else { "medium-done" };
+    let open = if custom { "open" } else { "open-medium" };
+    let large = if custom { "large" } else { "medium-large" };
+    let lower = if custom { "300" } else { "medium" };
+    let mut replay = String::new();
+    for (i, state) in states.iter().enumerate() {
+        let check = |key: &str| {
+            let id = format!("sheet-detents-{key}");
+            let label = state["labels"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|l| l["testId"] == id && l["shown"] == true)
+                .unwrap_or_else(|| panic!("step {i}: missing {id}"));
+            format!("    check(\"{id}\", {})\n", label["frame"])
+        };
+        if i == 0 || i == 4 || custom && i != 2 {
+            replay += &check("behind");
+        } else {
+            replay += "    XCTAssertFalse(behind.exists && behind.isHittable)\n";
+        }
+        if (1..=3).contains(&i) {
+            replay += &check(done);
+        }
+        if let Some(key) = [open, large, lower, done].get(i) {
+            replay += &format!("    app.buttons[\"sheet-detents-{key}\"].tap()\n");
+        }
+    }
+    let source = format!(
+        r#"import XCTest
+final class Observe: XCTestCase {{
+  @MainActor func testSheetButtons() {{
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "{identifier}")
+    app.launchArguments = ["--url", "/safe-areas/sheet-detents"]
+    app.launch()
+    let behind = app.buttons["sheet-detents-behind"]
+    func check(_ id: String, _ expected: [CGFloat]) {{
+      let button = app.buttons[id]
+      XCTAssertTrue(button.waitForExistence(timeout: 5), id)
+      XCTAssertTrue(button.isHittable, id)
+      let frame = button.frame
+      for (actual, wanted) in zip([frame.minX, frame.minY, frame.width, frame.height], expected) {{
+        XCTAssertEqual(actual, wanted, accuracy: 0.5, id)
+      }}
+    }}
+{replay}  }}
+}}"#
+    );
+    super::drag_ui::run_xctest(device, "testSheetButtons", &source)
+}

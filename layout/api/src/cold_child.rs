@@ -169,7 +169,6 @@ impl ColdObs {
     /// its node, solver and run; the child's run is 0 when its answer was reused.
     #[inline]
     pub fn layout(
-        arena: &FragmentArena,
         (parent, parent_solver, parent_run): (NodeKey, Solver, u64),
         (child, child_solver, child_run): (NodeKey, Solver, u64),
         fragment: FragmentId,
@@ -180,13 +179,13 @@ impl ColdObs {
             parent_run,
             child,
             child_solver,
-            child_run: (child_run != 0).then_some(child_run),
+            child_run: core::num::NonZeroU64::new(child_run),
             fragment,
-            space: arena.with(fragment, |f| f.key.0),
             ineligible: false,
             measure_unconstrained_block: false,
             intrinsic_sizes: None,
             max_content_only: false,
+            held: false,
         }
     }
 }

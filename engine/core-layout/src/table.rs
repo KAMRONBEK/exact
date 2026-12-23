@@ -491,16 +491,17 @@ impl CoreLayoutDriver {
         key: NodeKey,
         offset: Option<LayoutPoint>,
     ) -> bool {
-        let Some(tables) = self.tables.as_deref() else {
-            return false;
-        };
-        if !tables.anon_owner.contains_key(&key) {
-            return false;
-        }
-        if let Some(offset) = offset {
+        let tables = self.tables.as_deref();
+        let owned = tables.is_some_and(|t| t.anon_owner.contains_key(&key));
+        if let Some(offset) = offset.filter(|_| owned) {
             self.tables_mut().anon_offsets.insert(key, offset);
         }
-        true
+        owned
+    }
+
+    /// The table that places this cell, row or row group, past the boxes between them.
+    pub(crate) fn table_placing(&self, slot: SlotId) -> Option<SlotId> {
+        Some(self.tables.as_deref()?.placed.get(&slot)?.table)
     }
 
     pub(crate) fn table_anon_offset(
@@ -510,11 +511,8 @@ impl CoreLayoutDriver {
     ) -> Option<LayoutPoint> {
         let key = placed_parent?;
         let tables = self.tables.as_deref()?;
-        if tables.anon_owner.get(&key) == Some(&dom_parent) {
-            Some(tables.anon_offsets.get(&key).copied().unwrap_or_default())
-        } else {
-            None
-        }
+        (tables.anon_owner.get(&key) == Some(&dom_parent))
+            .then(|| tables.anon_offsets.get(&key).copied().unwrap_or_default())
     }
 
     fn cell_spans(&self, slot: SlotId) -> (u32, u32) {

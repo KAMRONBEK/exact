@@ -615,7 +615,10 @@ impl ItemGeometry {
                         }
                     }
                 }
-                space.fixed[child_axis] = Some((size.min(max).max(min), Definite(true)));
+                let definite = child_axis == 0
+                    || style.part != Some(BoxPart::TableCell)
+                    || table::has_cell_height(style, calc);
+                space.fixed[child_axis] = Some((size.min(max).max(min), Definite(definite)));
             }
             space.available[child_axis] = Available::Definite(available_size);
         }
@@ -1114,6 +1117,9 @@ impl GridFrame {
         index: usize,
     ) -> Result<ItemGeometry, UnitDiagnostic> {
         let mut geometry = self.item_geometry(ctx, item, None)?;
+        if let Some((height, definite)) = &mut geometry.space.fixed[1] {
+            definite.0 |= self.table_grows_cell(item.node, *height);
+        }
         let input = self.next_column(index).map(|c| c.input);
         if !geometry.space.orthogonal_flow || geometry.baseline_preference(1).is_some() {
             return Ok(geometry);

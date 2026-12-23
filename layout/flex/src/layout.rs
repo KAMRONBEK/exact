@@ -1,6 +1,6 @@
 use crate::alignment::*;
 use crate::distribution::{Resolution, Target};
-use crate::fast_path::{in_flow, Admission, Bases, Stack};
+use crate::fast_path::{Admission, Bases, Stack};
 use crate::geometry::*;
 use crate::item::*;
 #[cfg(exact_core_no_std)]
@@ -260,7 +260,7 @@ impl Layout {
                         && in_flow(cs)
                         && cs.writing.mode == WritingMode::HorizontalTb
                         && cs.flex_basis == LengthValue::Auto
-                        && !has_item_keywords(cs)
+                        && !cs.has_item_keywords()
                         && cs.aspect_ratio.is_none())
             })
     }
@@ -485,7 +485,7 @@ impl Layout {
                         unreachable!("a block-axis flex basis needs a block measurement")
                     };
                     space.ignore_own_size[1] = false;
-                    space.ignore_own_bounds[1] &= fitted_cross || ctx.prior.is_some();
+                    space.ignore_own_bounds[1] &= fitted_cross;
                     q.kind = QuestionKind::Layout(space);
                 }
                 q

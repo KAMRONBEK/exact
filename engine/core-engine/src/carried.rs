@@ -1281,6 +1281,16 @@ pub(super) fn display_fields(
                 any(not(exact_core_product), exact_date_input)
             )) && matches!(kind, Kind::Date | Kind::Time)),
     )?;
+    // The heading row carries the weight of a system face. Hosts resolve any other family
+    // from the text style row.
+    #[cfg(all(exact_typography, exact_family_headings))]
+    if let (Some(_), Some(text), Some(layout)) =
+        (fields.heading, &mut fields.typography, row.layout)
+    {
+        if text.face.family >= 3 {
+            text.weight = layout.text.scene_weight(false).into();
+        }
+    }
     #[cfg(all(exact_native, any(not(exact_core_product), exact_file_input)))]
     if kind == Kind::File {
         if let Some(set) = row.properties.carried() {

@@ -147,6 +147,11 @@ popover’s preferred size. A fold can change the presentation while
 preserving the controller, anchor and content.
 
 An anchored panel without heights stays a popover and uses the authored size.
+Apply that size when the panel changes and again before showing it.
+Install the presentation delegate before UIKit chooses an adaptation.
+The two `dialog_popover_anchor` tests check reopening, live resizing,
+a moving control and a partially clipped control. They also check that
+an alert has no anchor and that an action sheet has a fallback anchor.
 The HTML popover mode controls light dismissal independently of this
 choice. The portable document validates the sheet settings and keeps
 its popover. Only UIKit adapts the panel. Keep menu and alert
@@ -154,9 +159,13 @@ presentation separate. Reserve intrinsic
 `fit-content` measurement for a sheet with a content-driven height.
 
 Use the immediate presenter for nested sheets. Follow the presented
-controller through detents, adaptation and dismissal. Determine docking
-at the screen controller. A floating keyboard can span a narrower
-child and touch its bottom. Convert the docked rectangle into the
+controller through detents, adaptation and dismissal. When a dialog
+and a modal route overlap, check both orders of presentation. A new
+panel waits for a live presenter. Check that cancelling dismissal keeps
+the original content attached.
+
+Determine docking at the screen controller. A floating keyboard can
+span a narrower child and touch its bottom. Convert the docked rectangle into the
 child’s coordinates before intersecting it with the child’s bounds. When
 the system has already enlarged or moved the sheet, clear only the
 remaining overlap. A 34-point bottom band inside 200 points of docked
@@ -461,4 +470,4 @@ animation, focus or pixels.
 | C47 | Window chrome and screen exclusions can change independently. | `window_content_and_display_do_not_follow_view_clearance`, `window_content_and_screen_insets` and the D14 AppKit check. |
 | C48 | Mobile browser viewport, local overrides and segments follow the browser. | D17. Compare computed edges on the cover and inner screens with a dialog open. |
 | C49, C49a | Other hosts report their own insets. A painted app bar clears content once. | Compare system and app bars separately on Android and test an unobstructed host. |
-| C50 | Modal focus enters and returns. Reached controls expose their visible accessibility frames. | `duo_sheet_buttons_move_the_same_controller` checks published buttons through detent changes. Check focus order and frames with VoiceOver. |
+| C50 | Modal focus enters and returns. Reached controls expose their visible accessibility frames. | `duo_sheet_buttons_move_the_same_controller` requires all four edge readings on the presenter and the sheet, including readings below the fold. Replay the taps from XCTest. Compare the Done button and the accessible presenter button with their UIKit frames within half a point at each stop. Verify that the presenter accepts taps only when exposed. Check VoiceOver focus order separately. |

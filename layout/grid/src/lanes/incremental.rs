@@ -264,7 +264,6 @@ fn record_child_obs(
     if cold.recording_obs() {
         let solver = ctx.tree.style(ch).display.child_solver();
         let obs = ColdObs::layout(
-            ctx.arena,
             (p.node, Solver::Grid, my_serial),
             (ch, solver, solved.child_run),
             solved.id,

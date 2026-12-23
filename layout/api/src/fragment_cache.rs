@@ -466,9 +466,6 @@ impl NodeCache {
         info: &NodeInfo<'_>,
         space: &ConstraintSpace,
     ) -> Option<FragmentId> {
-        let more = self.overflow.as_deref().and_then(|o| o.full.as_deref());
-        let more = more.map_or(&[][..], |full| &full.layouts);
-        let answers = self.layouts.iter().chain(more).flatten();
         let same = |e: &&CacheEntry| {
             e.epoch == info.epoch
                 && e.space_and_solver.get() >> 28 == solver as u32 + 1
@@ -476,7 +473,11 @@ impl NodeCache {
                     .arena
                     .with_space(e.fragment, |_, kept| kept.answers(space, info))
         };
-        answers.into_iter().find(same).map(|e| e.fragment)
+        let find = |entries: &[Option<CacheEntry>]| {
+            let found = entries.iter().flatten().find(same);
+            found.map(|e| e.fragment)
+        };
+        find(&self.layouts).or_else(|| find(&self.overflow.as_deref()?.full.as_deref()?.layouts))
     }
     /// A borrowed cache answer. Retain the id when giving it to another owner.
     #[inline]

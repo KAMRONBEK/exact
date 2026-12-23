@@ -767,14 +767,6 @@ impl FragmentArena {
     pub fn release(&self, id: FragmentId) {
         self.store.borrow_mut().release(id)
     }
-    pub(crate) fn retain_all(&self, ids: impl Iterator<Item = FragmentId>) {
-        let mut s = self.store.borrow_mut();
-        ids.for_each(|id| s.retain(id));
-    }
-    pub(crate) fn release_all(&self, ids: impl Iterator<Item = FragmentId>) {
-        let mut s = self.store.borrow_mut();
-        ids.for_each(|id| s.release(id));
-    }
     /// Release records containing owned allocations alongside the fragment edges: a
     /// step takes one from the iterator and drops it. An iterator that yields at most
     /// eight is drained here.

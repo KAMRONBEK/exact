@@ -795,3 +795,78 @@ fn a_table_does_not_hold_its_dialog() {
     ];
     assert_eq!(boxes(&parts)[0].height, 0);
 }
+
+/// A box in a cell can have a container around the table, which places its cells, rows and
+/// row groups itself. The numbers are those of both browsers compared.
+#[test]
+fn an_absolute_box_leaves_a_cell_for_a_container_around_the_table() {
+    use LayoutKind::{Container, Table, TableBody, TableCell, TableRow};
+    let absolute = rule(StylePropId::POSITION, StyleValue::Keyword(2));
+    let corner = [
+        absolute.clone(),
+        px(StylePropId::TOP, 0),
+        px(StylePropId::LEFT, 0),
+    ];
+    let row = |table| {
+        [
+            (Some(table), TableBody, &[][..], 1),
+            (Some(table + 1), TableRow, &[][..], 1),
+            (Some(table + 2), TableCell, &[][..], 1),
+        ]
+    };
+    for (rules, offsets) in [(&corner[..1], [1, 1]), (&corner[..], [-2, -5])] {
+        let start = [(None, Container, &[][..], 1), (Some(0), Table, &[][..], 1)];
+        let mut parts = [&start[..], &row(1)[..]].concat();
+        for expected in offsets {
+            let cell = parts.len() - 1;
+            parts.push((Some(cell), Container, rules, 1));
+            let found = boxes(&parts).pop().unwrap();
+            assert_eq!(
+                [found.x, found.y],
+                [expected * 64; 2],
+                "{} parts",
+                parts.len()
+            );
+            parts.pop();
+            parts.push((Some(cell), Table, &[][..], 1));
+            parts.extend(row(cell + 1));
+        }
+    }
+}
+
+/// Percentages in a cell read its height if the cell has one of its own, or if that of the
+/// table makes it higher than its contents. The numbers are Chromium's with `border-box`.
+#[test]
+fn a_percentage_in_a_cell_reads_the_height_of_the_cell_or_the_table() {
+    use LayoutKind::{Container, Table, TableBody, TableCell, TableRow};
+    let height = |of| Some(px(StylePropId::HEIGHT, of));
+    let half = |property| rule(property, StyleValue::Percent(5000));
+    let low = Some(px(StylePropId::MIN_HEIGHT, 80));
+    let cases = [
+        ([None, None, None, None], 0),
+        ([height(36), None, None, None], 0),
+        ([height(37), None, None, None], 31),
+        ([height(80), None, None, None], 74),
+        ([low, None, None, None], 0),
+        ([None, height(80), None, None], 0),
+        ([None, None, height(80), None], 0),
+        ([None, None, None, height(80)], 78),
+        ([None, None, None, Some(half(StylePropId::HEIGHT))], 0),
+        (
+            [height(80), None, None, Some(half(StylePropId::HEIGHT))],
+            74,
+        ),
+    ];
+    for (at, (rules, basis)) in cases.into_iter().enumerate() {
+        let [table, body, row, cell] = &rules;
+        let boxes = boxes(&[
+            (None, Table, table.as_slice(), 1),
+            (Some(0), TableBody, body.as_slice(), 1),
+            (Some(1), TableRow, row.as_slice(), 1),
+            (Some(2), TableCell, cell.as_slice(), 1),
+            (Some(3), Container, &[px(StylePropId::HEIGHT, 30)], 1),
+            (Some(3), Container, &[half(StylePropId::MIN_HEIGHT)], 1),
+        ]);
+        assert_eq!(boxes[5].height, basis * 32, "case {at}");
+    }
+}

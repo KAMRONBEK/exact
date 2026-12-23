@@ -1,5 +1,6 @@
 //! Session-scoped cold inline dispatch across registered solvers.
 use super::*;
+use core::num::NonZeroU64;
 
 impl LayoutCheckpoints {
     /// Drive a checkpointed operation synchronously to completion without per-unit
@@ -42,7 +43,7 @@ impl SolverRegistry {
 }
 
 /// One child answer observed by a parent during a synchronous cold-inline run under `TX`.
-/// Holds no arena refcounts: every referenced fragment is retained inside the returned root tree.
+/// Holds no arena refcounts during the run.
 #[derive(Clone, Copy)]
 pub struct ColdObs {
     pub parent: NodeKey,
@@ -52,10 +53,10 @@ pub struct ColdObs {
     pub child_solver: Solver,
     /// `Some(serial)` when `child` was solved fresh inside this cold-inline pass (store
     /// in `NodeCache` and assign `obs.run_serial`); `None` when reused verbatim from `prev`/cache.
-    pub child_run: Option<u64>,
+    pub child_run: Option<NonZeroU64>,
+    /// Its space is the question.
     pub fragment: FragmentId,
-    pub space: SpaceId,
-    /// True if the parent depended on child content beyond `Layout(space)`.
+    /// True if the parent depended on child content beyond that question.
     pub ineligible: bool,
     /// True if the parent also measured this child with an unconstrained block axis
     /// (`fixed[1] = None`, `available[1] = MaxContent`, `ignore_own_size[1] = true`)
@@ -67,6 +68,8 @@ pub struct ColdObs {
     /// The parent read only the max-content width, and `intrinsic_sizes` holds the
     /// lower bound for min-content that a max-content-only question answers.
     pub max_content_only: bool,
+    /// Set for a record that holds its fragment while a resize waits to be recorded.
+    pub held: bool,
 }
 
 #[derive(Default)]
@@ -578,7 +581,7 @@ impl<T: LayoutTree> Asking<'_, T> {
     pub(crate) fn drain_cold_observations(
         &mut self,
         work: &mut Work,
-        kind: CacheKind,
+        (layout, kind): (FragmentId, CacheKind),
         joins: Option<u64>,
     ) -> u64 {
         let serial = work.cold_obs.last_serial;
@@ -615,7 +618,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             *asked = asked.saturating_add(leaves.count() as u32);
         }
         if let Some(root) = self.state.deferred.collecting {
-            self.keep_records(root, records);
+            self.keep_records(root, (layout, serial), base, records);
         } else {
             self.apply_records(&records, shared);
             records.clear();
@@ -665,9 +668,11 @@ impl<T: LayoutTree> Asking<'_, T> {
                 earlier: joins.is_some_and(|run| run <= self.state.txn.run_before),
                 measuring: false,
             });
-            let child_run = rec.child_run.map(|run| shared.with(run).unwrap_or(run));
+            let run = rec.child_run.map(NonZeroU64::get);
+            let child_run = run.map(|run| shared.with(run).unwrap_or(run));
+            let space_id = self.state.arena.with(rec.fragment, |f| f.key.0);
             let space = (rec.intrinsic_sizes.is_some() || rec.measure_unconstrained_block)
-                .then(|| self.state.arena.space(rec.space));
+                .then(|| self.state.arena.space(space_id));
             let intrinsic_input = rec.intrinsic_sizes.map(|sizes| {
                 let space = space.unwrap();
                 let inp = IntrinsicInput {
@@ -725,7 +730,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                 caller,
                 rec.child,
                 rec.child_solver,
-                CacheInput::Box(CacheKind::Layout, rec.space, child_epoch),
+                CacheInput::Box(CacheKind::Layout, space_id, child_epoch),
                 FrameAnswer::Layout(rec.fragment),
                 child_run,
                 rec.ineligible,
@@ -744,7 +749,7 @@ impl<T: LayoutTree> Asking<'_, T> {
         }
         // A box's answer is recorded after what it asked.
         for rec in records.iter().rev() {
-            let Some(run) = rec.child_run.and_then(at) else {
+            let Some(run) = rec.child_run.and_then(|run| at(run.get())) else {
                 continue;
             };
             let joins = at(rec.parent_run).map(|at| shared[at]);
@@ -1146,7 +1151,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                     !self.state.txn.active && !work.record_observations,
                 );
                 if work.record_observations {
-                    let serial = self.drain_cold_observations(work, kind, joins);
+                    let serial = self.drain_cold_observations(work, (id, kind), joins);
                     if work.stack.is_empty() {
                         self.state.last_root_run_serial = serial;
                     } else {

@@ -1125,10 +1125,13 @@ pub fn uses_image_sizes(plan: &Plan) -> bool {
     use exact_schema::StyleId::{AspectRatio, Height, Width};
     plan.nodes.iter().any(|node| {
         let specified = |key| {
+            if key == Height {
+                return crate::style_selection::definite_image_height(plan, node);
+            }
             let bindings = node_bindings(plan, &node).filter(|b| b.is_style(key));
             bindings.last().is_some_and(|b| {
-                // A numeric ratio can be zero. Only widths and heights are fixed by type.
-                key != AspectRatio && !crate::may_return_unit(plan, &b, "")
+                // A numeric ratio can be zero.
+                key == Width && !crate::may_return_unit(plan, &b, "")
                     || crate::lists::every_value(plan, &b, |v| {
                         let parsed = crate::parse_scalar_open(plan, &b, v);
                         matches!(parsed, Some(Set(v)) if specifies_image_size(v))
