@@ -90,7 +90,9 @@ fn live_text_calls_publish_with_the_runners_labels() {
 #[test]
 fn text_calls_leave_the_scripts_of_other_pages_alone() {
     let count = |body: &str| {
-        format!("component App:\n  state word = \"a b\"\n  state n = 0\n{body}      text `${{n}}`\n")
+        format!(
+            "component App:\n  state word = \"a b\"\n  state n = 0\n{body}      text `${{n}}`\n"
+        )
     };
     let add = "  action add(v: string):\n    n = n + 1\n    word = v\n";
     let only_n = "  action add:\n    n = n + 1\n";
