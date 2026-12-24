@@ -102,15 +102,14 @@ fn a_column_retired_at_its_published_offsets_leaves_nothing_pending() {
     assert!(!engine.session.as_ref().unwrap().core().has_revision());
 }
 
-/// A turn that changes every row reads few of the others to find each one's button, and
-/// publishes what a walk of the whole scene does.
+/// A batch of caption edits must match a whole walk without scanning the batch per parent.
 #[cfg(all(exact_native, debug_assertions))]
 #[test]
 fn changed_rows_find_their_buttons_without_reading_every_changed_row() {
     use crate::failure_tests::Op;
     use crate::kept_tests::{booted, present_one};
     // A caption changes alone, aligns its button, or changes beside its button's label.
-    let plan = contract::compile(
+    let mut source = String::from(
         r#"component App
   state n = 0
   action turn
@@ -127,8 +126,22 @@ fn changed_rows_find_their_buttons_without_reading_every_changed_row() {
           text `${n}`
           image "symbol:close"
 "#,
-    )
-    .unwrap();
+    );
+    // Each group changes three captions and two buttons. Tier 2 adds two runs
+    // and their two shared text ancestors, each projected once.
+    let (projected, limit) = if cfg!(exact_tier2_text) {
+        source.push_str(
+            r#"        text
+          text
+            text `${n}`
+            text `${n}`
+"#,
+        );
+        (9, 160)
+    } else {
+        (5, 96)
+    };
+    let plan = contract::compile(&source).unwrap();
     let (mut host, mut whole) = (booted(&plan), booted(&plan));
     whole.engine.tests.seed = crate::Seed::FullProjection;
     for _ in 0..2 {
@@ -139,9 +152,11 @@ fn changed_rows_find_their_buttons_without_reading_every_changed_row() {
         });
         assert!(shown == walked, "the revision differs from the whole walk");
         let after = host.engine.table_work().unwrap();
-        // The three captions and the two buttons that change with them, each once.
-        assert_eq!(after.sites_projected - before.sites_projected, 5 * 512);
+        assert_eq!(
+            after.sites_projected - before.sites_projected,
+            projected * 512
+        );
         let compared = after.entries_compared - before.entries_compared;
-        assert!(compared <= 96 * 512, "{compared} rows compared");
+        assert!(compared <= limit * 512, "{compared} rows compared");
     }
 }

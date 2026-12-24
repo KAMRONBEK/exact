@@ -537,7 +537,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         self.site(core, slot).is_some_and(|(_, site)| site.press)
     }
 
-    /// Sort `updates` by slot, then add the texts around each run in it at the end.
+    /// Structural edits can append parents after the delta's sorted rows.
     #[cfg(exact_tier2_text)]
     fn add_text_ancestors(
         &self,
@@ -560,8 +560,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         updates.extend(extras.into_values());
     }
 
-    /// Add the rows that publish something of a row the delta updates: the texts around a
-    /// run, and the button around a caption.
+    /// A run can change its paragraph's glyphs and a caption can change its button's face.
+    /// Search only the original updates because appended ancestors can have earlier slots.
     #[cfg(exact_native)]
     pub(super) fn add_parents(
         &self,
@@ -575,10 +575,10 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(exact_tier2_text)]
         self.add_text_ancestors(core, updates);
         let reader = core.reader();
-        let mut extras = BTreeMap::new();
+        let mut extras = BTreeSet::new();
         for (row, pid) in updates.iter().filter_map(|r| Some((r, r.layout?.parent?))) {
             if !self.site(core, pid).is_some_and(|(k, _)| k == Kind::Button)
-                || extras.contains_key(&pid)
+                || extras.contains(&pid)
                 || helpers::is_updated(core, &updates[..changed], pid)
             {
                 continue;
@@ -599,12 +599,10 @@ impl<const SELECT: u32> Sites<SELECT> {
                 .and_then(|n| last.tables.sides.button_faces.get(&u64::from(n)))
                 .is_some_and(|(f, _)| f.text_align != 0 || f.line_break != 0);
             if has_image || text_face_styled || had_text_face {
-                if let Some(prow) = reader.get(pid) {
-                    extras.insert(pid, prow);
-                }
+                extras.insert(pid);
             }
         }
-        updates.extend(extras.into_values());
+        updates.extend(extras.into_iter().filter_map(|id| reader.get(id)));
     }
 
     /// The revision `change` makes against `last`, or `None` for a change only a walk can
