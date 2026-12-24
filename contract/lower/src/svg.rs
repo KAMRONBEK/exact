@@ -469,8 +469,11 @@ impl Lowerer<'_> {
                             continue;
                         }
                     };
-                    let hint = crate::style_names::renamed_token(&value, rows)
-                        .map(|(old, new)| format!("`{old}` is spelled `{new}` (LLP 1081)"))
+                    let hint = crate::keyframes::separator(&value)
+                        .or_else(|| {
+                            crate::style_names::renamed_token(&value, rows)
+                                .map(|(old, new)| format!("`{old}` is spelled `{new}` (LLP 1081)"))
+                        })
                         .or_else(|| {
                             colour
                                 .then(|| crate::edits::role_hint(&value, true))

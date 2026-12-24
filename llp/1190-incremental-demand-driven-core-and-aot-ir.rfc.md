@@ -3,7 +3,7 @@
 **Type:** RFC
 **Status:** Implemented, 2026-12-08
 **Systems:** Engine, plan compiler, retained scene, layout receipts, Apple release linking
-**Governs:** `engine/core/`, `engine/core-layout/`, `engine/core-http/`, `engine/core-plan/`, `engine/core-difftest/`, `engine/core-eval/`, `engine/core-cost/`, `engine/core-engine/`, `engine/stdlib/`
+**Governs:** `engine/core/`, `engine/core-layout/`, `engine/core-http/`, `engine/core-plan/`, `engine/list-index/`, `engine/core-difftest/`, `engine/core-eval/`, `engine/core-cost/`, `engine/core-engine/`, `engine/stdlib/`
 **Related:** LLP 1172, LLP 1172.005, LLP 1172.006, LLP 1172.013, LLP 1177.002, LLP 1177.010, LLP 1177.011, LLP 1177.012, LLP 1177.018, LLP 1185, LLP 1185.000
 
 ## Properties
@@ -83,6 +83,8 @@ An eager list in a horizontal flex row accepts `0%` for left and right padding. 
 A vertical virtual list keeps its window when the left or right padding is a literal `0%`. The inset is zero at every containing width. With 80 rows of 40 px in a 200 px port, `window_padding_keeps_only_the_rows_around_each_scroll_position` checks that row 79 is absent at offsets 0 and 600 px and present at the maximum offset of 3,000 px.
 
 The enclosing region and its mounted windows share a 64 MiB render budget. Candidate charges replace superseded charges, and the window that crosses the limit in document order supplies the region for the value-size trap. Window feedback records evaluator traps and their originating regions as action refusals and leaves the refused candidate’s geometry and rows private. A tablist reads candidate panel facts across its enclosing region and windows. A newly selected panel renders at its owning window or enclosing region in the same turn.
+
+Only a product that selects a list window links `exact-list-index`. Each mounted window owns a `SizeIndex` for its keys, measured heights and scroll anchors. Core Plan maps selection through pending membership edits (LLP 1172.002 E3).
 
 A virtual list can take `estimated-item-height` from a numeric literal or a direct read of a settled numeric derive whose body is that literal. The size index needs a stable estimate for unmeasured rows, so both forms require a finite positive value representable in signed 1/64-point units. Before measurement, `derived_row_estimate_requires_a_positive_exact_literal` reads a scroll maximum of 3001.25 points for 80 rows estimated at 40.015625 points in a 200-point port.
 

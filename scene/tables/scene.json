@@ -4289,7 +4289,7 @@
         "android": "Nothing"
       },
       "rules": {
-        "flags": "bit 0 has_enter, bit 1 has_exit; wire is base64-encoded EXKA v1 enter+exit keyframe payload"
+        "flags": "bit 0 has_enter, bit 1 has_exit. Base64 EXKA carries keyframes in v1 and adds a timeline in v2."
       }
     },
     {
@@ -6326,6 +6326,11 @@
     "press_opacity_to": "press_feedback",
     "press_scale": "press_feedback",
     "press_background_color": "press_feedback",
+    "timeline_scope": "keyframe_anim",
+    "scroll_timeline_name": "keyframe_anim",
+    "scroll_timeline_axis": "keyframe_anim",
+    "animation_timeline": "keyframe_anim",
+    "animation_range": "keyframe_anim",
     "animation": "keyframe_anim",
     "exit_animation": "keyframe_anim"
   },

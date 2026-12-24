@@ -476,3 +476,15 @@ fn replace_key_strs_tracks_only_measured_survivors_and_start_paging() {
         .unwrap();
     assert!(!s4.start_paged);
 }
+
+#[test]
+fn seeded_measurement_for_a_replaced_row_is_refused() {
+    let mut index = super::SizeIndex::new(32.).unwrap();
+    index.push_back("old".into()).unwrap();
+    let stale = index.measurement_token_at(0).unwrap();
+    index.pop(false);
+    index.push_back("new".into()).unwrap();
+    let before = index.fingerprint();
+    assert!(!index.set_measured_height_at(0, stale, 64.).unwrap());
+    assert_eq!(index.fingerprint(), before);
+}

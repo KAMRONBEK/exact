@@ -736,24 +736,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         }
                         program
                     });
-                    let sites = windows.map(|windows| {
-                        core::cell::RefCell::new(windows.sites(
-                            base.expect("window link"),
-                            &changed,
-                            &locals,
-                            region.rows.as_ref().map(|(_, kept)| kept.as_ref()),
-                        ))
-                    });
-                    let outer = sites
-                        .as_ref()
-                        .map(|sites| sites.borrow_mut().prepare_turn(turn.table_work()));
-                    let outer = outer.as_ref().unwrap_or(&locals);
-                    let program = base.map(|mut program| {
-                        program.hook = list::forest::row_hook::<SELECT>(sites.as_ref());
-                        program
-                    });
-                    let whole;
-                    if reads_changed || !outer.is_empty() {
+                    let mut render = |sites: Option<&core::cell::RefCell<_>>,
+                                      outer: &LocalWrites<Value>,
+                                      turn: &mut Turn<'_>|
+                     -> Result<bool, CoreFault> {
+                        let program = base.map(|program| rows::Program {
+                            hook: list::forest::row_hook::<SELECT>(sites),
+                            ..program
+                        });
+                        if !reads_changed && outer.is_empty() {
+                            return Ok(false);
+                        }
                         if region.rows.is_none() {
                             image.siblings = Some(region.reads.candidate(&changed, &locals));
                         }
@@ -775,7 +768,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             .map(|patch| (*k, patch)),
                             _ => None,
                         };
-                        whole = kept.is_none();
+                        let whole = kept.is_none();
                         let change = match kept {
                             Some((_k, patch)) => {
                                 #[cfg(test)]
@@ -785,7 +778,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                                 RegionChange::Rows(patch)
                             }
                             None => {
-                                if let Some(sites) = &sites {
+                                if let Some(sites) = sites {
                                     sites.borrow_mut().begin();
                                 }
                                 let (change, rendered) = region
@@ -795,7 +788,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                                         &mut image,
                                         outer,
                                         turn,
-                                        sites.as_ref(),
+                                        sites,
                                         &publish_row,
                                     )
                                     .map_err(|e| region_fault(&self.plan, e, &mut refuse))?;
@@ -806,16 +799,24 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             }
                         };
                         region_reads = Some(change);
-                    } else {
-                        whole = false;
-                    }
-                    if let Some(sites) = sites {
+                        Ok(whole)
+                    };
+                    // Keep the renderer and its rollback code behind the same window bit.
+                    if let (true, Some(windows)) = (SELECT & crate::WINDOWS != 0, windows) {
+                        let sites = core::cell::RefCell::new(windows.sites(
+                            base.expect("window link"),
+                            &changed,
+                            &locals,
+                            region.rows.as_ref().map(|(_, kept)| kept.as_ref()),
+                        ));
+                        let outer = sites.borrow_mut().prepare_turn(turn.table_work());
+                        let whole = render(Some(&sites), &outer, turn)?;
                         let (change, rendered) = region
                             .finish_windows::<DATA, SELECT>(
                                 &self.plan,
                                 base.expect("window link"),
                                 &mut image,
-                                outer,
+                                &outer,
                                 turn,
                                 sites,
                                 &mut region_reads,
@@ -829,6 +830,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             region_reads =
                                 Some(RegionChange::WithWindows(Box::new((region_reads, change))));
                         }
+                    } else {
+                        render(None, &locals, turn)?;
                     }
                     journal.append(&mut image.turn.journal);
                 }

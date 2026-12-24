@@ -61,6 +61,8 @@ pub use exact_core_data::{
     Issued as IssuedCall, IssuedHttp, Target as WorkTarget, TicketState,
 };
 pub use exact_core_eval::{untyped, ReadSite, Trap};
+#[cfg(not(exact_core_no_std))]
+pub use paint::parse_keyframe_animation;
 mod field;
 pub mod icons;
 pub use field::style_refusal;

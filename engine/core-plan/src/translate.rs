@@ -185,6 +185,7 @@ fn binding_in<const SELECT: u32>(
                 Declaration::Palette(_) => PaintField::SymbolPalette,
                 Declaration::Gradient(_) => PaintField::Gradient,
                 Declaration::Shadows(_) => PaintField::Shadows,
+                Declaration::Timeline(t) => t.field(),
                 Declaration::KeyframeAnims(list) if list.is_exit() => PaintField::ExitAnimation,
                 Declaration::KeyframeAnims(_) => PaintField::Animation,
                 #[cfg(not(exact_core_no_std))]

@@ -26,6 +26,7 @@ pub enum Declaration {
     #[cfg(not(exact_core_no_std))]
     Transition(crate::presentation::CssList),
     KeyframeAnims(crate::paint::AnimList),
+    Timeline(crate::paint::Timeline),
     Paint(crate::paint::PaintOp),
     PlaceholderColour([u32; 2]),
     Invalid(String),

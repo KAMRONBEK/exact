@@ -172,6 +172,7 @@ members = [
     "engine/partition-writer",
     "engine/origin-start",
     "engine/origin-state",
+    "engine/list-index",
     "engine/scroll-placement",
     "store/collection-host",
     "store/conformance",

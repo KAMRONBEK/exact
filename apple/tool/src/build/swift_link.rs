@@ -288,12 +288,21 @@ pub(super) fn select_opt_in_hosts(
     hooks.progressive_blur = host(progressive, "progressive-blur")?;
     sources.swift(hooks.progressive_blur, "glass/ProgressiveBlur");
     swift_hooks::window_hooks::attach_effect_hosts(&mut hooks, plan, canvas, reloadable, sources);
-    let motion = link::plan_uses_animations(plan) || link::plan_uses_press_feedback(plan);
+    let animations = link::plan_uses_animations(plan);
+    let motion = animations || link::plan_uses_press_feedback(plan);
     reject_if!(canvas && motion => "UIKit motion is unavailable for Canvas plans");
     hooks.motion = !canvas && (reloadable || motion);
     if hooks.motion {
         let tracks = ["KeyframeTracks", "MotionHost", "MotionKeyframes"];
         sources.group("motion", &tracks);
+        hooks.scroll_timelines = reloadable
+            || animations
+                && plan.bindings.iter().any(|b| {
+                    b.is_style(exact_schema::StyleId::AnimationTimeline)
+                        && b.direct_text(plan)
+                            .is_none_or(|v| v.trim().starts_with("--"))
+                });
+        sources.swift(hooks.scroll_timelines, "motion/ScrollTimelines");
         sources.swift(hooks.box_shadow, "motion/ShadowExit");
         hooks.keyframe_shadows =
             hooks.box_shadow && (reloadable || super::motion::keyframe_shadows(plan));

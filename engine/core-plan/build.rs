@@ -84,8 +84,8 @@ macro_rules! admission {
                 };
                 emit(&format!("prop.{}", prop.name()), rule);
             }
-            let vectors = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
-                || env::var_os("CARGO_CFG_EXACT_VECTORS").is_some();
+            let host_tool = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none();
+            let vectors = host_tool || env::var_os("CARGO_CFG_EXACT_VECTORS").is_some();
             let field = if vectors {
                 paint_field::field::<true>
             } else {
@@ -102,7 +102,7 @@ macro_rules! admission {
                 };
                 if let Some(prop) = text {
                     emit(&format!("style.{name}"), &format!("Style(P::{prop})"));
-                } else if field(name).is_some() {
+                } else if field(name).is_some_and(|f| host_tool || native || !f.is_timeline()) {
                     emit(&format!("style.{name}"), &format!("Paint({})", id as u16));
                 }
             }

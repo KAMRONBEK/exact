@@ -1677,6 +1677,7 @@ grow = [
   [166, "Apple apps can show cached remote images offline, report misses after a resize and fetch the same URL when ordinary loading resumes."],
   [17, "Apps catch custom links their router cannot open before installation and reserve Apple authentication callbacks for selected providers."],
   [92, "The iOS builder admits an app's plan in one function that names what it reads and what it decides."],
+  [286, "An iOS app can drive keyframes from a named scroll offset with point or percentage ranges and piecewise linear easing without sending scroll events to app code."],
 ]
 
 [[piece]]
@@ -1765,7 +1766,7 @@ path = "engine"
 check = "cargo test -p exact-core-engine -p exact-engine-slice -p exact-core-route"
 seeded = "cargo test -p exact-core-route seeded_"
 interface = "engine/api/src/lib.rs"
-ceiling = 63500
+ceiling = 62600
 grow = [
   [41, "Keep compact input on the live sidebar search source while preserving the selected route (LLP 1263.002 D1)."],
   [11, "Retain shown-target checks on primary press replay in the integrated engine (LLP 1231 D11, LLP 1197 D1)."],
@@ -2609,7 +2610,7 @@ grow = [
   [39, "Apple apps can show cached remote images offline, report misses after a resize and fetch the same URL when ordinary loading resumes."],
   [69, "Hostless tests send Back to the active dialog before navigation and respect its dismissal policy even in a recycled list row."],
   [158, "Keyed lists keep timers with each mounted child, run simultaneous callbacks in mount order and present the results in one frame."],
-  [1, "Android apps draw in the light or dark scheme they choose with setScheme, in every window."],
+  [201, "An iOS app can drive keyframes from a named scroll offset with point or percentage ranges and piecewise linear easing without sending scroll events to app code."],
 ]
 
 [[piece]]
@@ -3961,7 +3962,6 @@ grow = [
   [28, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
   [227, "Modal routes with declared heights open as Material bottom sheets on Android."],
   [30, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
-  [82, "Android apps draw in the light or dark scheme they choose with setScheme, in every window."],
 ]
 
 [[piece]]
@@ -5398,6 +5398,13 @@ check = "cargo test --manifest-path game/Cargo.toml -p chronobounce"
 seeded = "cargo test --manifest-path game/Cargo.toml -p chronobounce seeded_"
 interface = "game/fixtures/chronobounce/src/lib.rs"
 ceiling = 2000
+
+[[piece]]
+path = "engine/list-index"
+check = "cargo test -p exact-list-index"
+seeded = "cargo test -p exact-list-index seeded_measurement_for_a_replaced_row_is_refused"
+interface = "engine/list-index/src/lib.rs"
+ceiling = 900
 
 [[piece]]
 path = "engine/scroll-placement"

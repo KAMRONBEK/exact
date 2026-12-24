@@ -8,5 +8,5 @@ exclusive = ["build-directory"]
 
 gate = true
 package = "exact-core"
-paths = ["engine/core-layout", "engine/core", "engine/core-http", "engine/core-eval", "engine/core-link", "engine/core-plan", "engine/core-regions", "engine/core-route", "apps/hello", "plan/tables/format.json", "kernel", "layout/api", "layout/block", "layout/flex", "layout/unit", "text/engine", "text/tables"]
+paths = ["engine/core-layout", "engine/core", "engine/core-http", "engine/core-eval", "engine/core-link", "engine/core-plan", "engine/list-index", "engine/core-regions", "engine/core-route", "apps/hello", "plan/tables/format.json", "kernel", "layout/api", "layout/block", "layout/flex", "layout/unit", "text/engine", "text/tables"]
 reason = "Exercise the shared style parser in Core Plan's paint tests. Check two compiled hello boots, flex row admission, turn rollback, a keyed edit, streamed reply decoding and its token bound, and the normal dependency closure. Compare projected arithmetic with the selected steps and named text sizes with the kernel at every body size through 128 points in 1/64-point steps. Check the turn laws on generated turns and splice lists."
