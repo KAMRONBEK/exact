@@ -82,6 +82,12 @@ impl Deferred {
         self.collecting.is_some() && !self.waiting.is_empty()
     }
 
+    /// Whether this pass follows one of its root with no edit between. It starts from the
+    /// last pass's layout, which holds nothing that a boundary replaced.
+    pub(crate) fn follows(&self) -> bool {
+        (self.collecting).is_some_and(|root| self.waiting.iter().any(|r| r.root == root))
+    }
+
     /// Drops the resizes of a turn that rolls back.
     pub(crate) fn drop_turn(&mut self, arena: &FragmentArena) {
         while let Some(i) = self.waiting.iter().position(|resize| resize.of_turn) {

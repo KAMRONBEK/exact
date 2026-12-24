@@ -9,7 +9,7 @@ use exact_apple_tool::{
     build::{scene_catalogue, CapturedInputs, CoreArchivePlan},
     selection,
 };
-use exact_core_plan::{presentation, BindingKey};
+use exact_core_plan::{presentation, AdmissionHost, BindingKey};
 use exact_plan::{EventKind, Plan};
 use exact_schema::PropId::{AccessibilityChecked, AccessibilityPressed, AccessibilitySelected};
 use exact_schema::{NodeType, PropId, StyleId};
@@ -174,6 +174,8 @@ selection_flags! {
         list_selection: false [input] from exact_core_plan::lists::uses_selection(plan),
         mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),
         selection_events: true,
+        mac_paragraph_menus: true derived(base.text_selection
+            && plan.nodes.iter().any(|node| exact_core_plan::paragraph_context_menu(plan, &node))),
         composition: true [shown] from handles(plan, &[Compositionend]),
         mac_paste: true [shown] derived(base.field && handles(plan, &[Paste])),
         field_length: false,
@@ -363,7 +365,7 @@ selection_flags! {
         box_shadow: true [hint] from exact_core_link::plan_uses_box_shadow(plan),
         gradient: true from exact_core_link::plan_uses_gradient(plan),
         text_selection: true from exact_core_plan::uses_text_selection(plan),
-        paragraph_links: true derived(base.archive_plan.markdown_runs && presentation::uses_paragraph_links(plan)),
+        paragraph_links: true derived(base.archive_plan.markdown_runs && presentation::uses_paragraph_links(plan, AdmissionHost::AppKit)),
         inline_paragraphs: true derived(base.archive_plan.markdown_runs || selection::inline_paragraphs(plan)),
         transform: true [hint],
         fades: true [hint] from exact_core_link::plan_uses_animations(plan),

@@ -200,13 +200,26 @@ fn px_unit(px: f32) -> Option<LayoutUnit> {
     LayoutUnit::saturating_from_f64(f64::from(px), Rounding::NearestAway).ok()
 }
 
-fn white_space(code: u8, inherited: WhiteSpace) -> WhiteSpace {
+fn white_space(code: u8) -> WhiteSpace {
     match code {
         1 => WhiteSpace::PreWrap,
         2 => WhiteSpace::Nowrap,
         3 => WhiteSpace::PreLine,
         4 => WhiteSpace::Pre,
-        _ => inherited,
+        _ => WhiteSpace::Normal,
+    }
+}
+
+fn letter_spacing(px: f32) -> LayoutUnit {
+    let finite = Some(px).filter(|px| px.is_finite());
+    finite.and_then(px_unit).unwrap_or(LayoutUnit::ZERO)
+}
+
+fn overflow_wrap(code: u8) -> OverflowWrap {
+    match code {
+        1 => OverflowWrap::BreakWord,
+        2 => OverflowWrap::Anywhere,
+        _ => OverflowWrap::Normal,
     }
 }
 
@@ -227,17 +240,7 @@ pub(crate) fn text_style(kind: LayoutKind, style: &ComputedStyle) -> TextStyle {
         _ => TextAlign::Start,
     };
     let typo = style.typography();
-    let white_space = white_space(typo.whitespace, WhiteSpace::Normal);
-    let overflow_wrap = match typo.overflow_wrap {
-        1 => OverflowWrap::BreakWord,
-        2 => OverflowWrap::Anywhere,
-        _ => OverflowWrap::Normal,
-    };
-    let spacing_px = f32::from_bits(typo.spacing);
-    let letter_spacing = (spacing_px.is_finite() && spacing_px != 0.0)
-        .then(|| px_unit(spacing_px))
-        .flatten()
-        .unwrap_or(LayoutUnit::ZERO);
+    let white_space = white_space(typo.whitespace);
     let line_height = style
         .text
         .start
@@ -246,8 +249,6 @@ pub(crate) fn text_style(kind: LayoutKind, style: &ComputedStyle) -> TextStyle {
         .and_then(px_unit);
     let text_wrap = if typo.text_wrap_style == 1 {
         TextWrap::Balance
-    } else if white_space == WhiteSpace::Nowrap {
-        TextWrap::Nowrap
     } else {
         TextWrap::Wrap
     };
@@ -260,45 +261,37 @@ pub(crate) fn text_style(kind: LayoutKind, style: &ComputedStyle) -> TextStyle {
         },
         white_space,
         text_wrap,
-        overflow_wrap,
+        overflow_wrap: overflow_wrap(typo.overflow_wrap),
         text_align,
-        letter_spacing,
+        letter_spacing: letter_spacing(f32::from_bits(typo.spacing)),
         line_height,
         ..TextStyle::default()
     }
 }
 
-/// Build a `TextStyle` for one styled span inside a multi-run Tier-2 paragraph.
+/// Build a `TextStyle` for one styled span inside a multi-run Tier-2 paragraph. The core has
+/// given the run what it inherits, so an unset property here is its initial value.
 fn run_text_style(base: &TextStyle, run: &OwnedTextRun) -> TextStyle {
     let size = run.size;
-    let weight = if run.weight != 0 {
-        run.weight
-    } else {
-        base.font.weight
-    };
     let font = if run.face.family != 0 || run.face.slant != 0 {
         face_font_id(run.face, size)
     } else {
         base.font.font.at_size(size)
     };
-    let letter_spacing = (run.letter_spacing.is_finite() && run.letter_spacing != 0.0)
-        .then(|| px_unit(run.letter_spacing))
-        .flatten()
-        .unwrap_or(base.letter_spacing);
     let line_height = run
         .leading
         .filter(|h| h.is_finite() && *h > 0.0)
-        .and_then(px_unit)
-        .or(base.line_height);
+        .and_then(px_unit);
     TextStyle {
         font: FontStyle {
             font,
             size,
-            weight,
+            weight: run.weight,
             features: base.font.features,
         },
-        white_space: white_space(run.whitespace, base.white_space),
-        letter_spacing,
+        white_space: white_space(run.whitespace),
+        overflow_wrap: overflow_wrap(run.overflow_wrap),
+        letter_spacing: letter_spacing(run.letter_spacing),
         line_height,
         ..base.clone()
     }
@@ -650,7 +643,6 @@ impl CoreLayoutDriver {
         if !self.job.tree().text(key).is_empty() {
             self.job.txn_set_text(key, String::new());
         }
-        let para_transform = style.text_transform();
         let inline = self.inline.as_mut().unwrap();
         let previous = inline.run_children.get(&id);
         if self.txn_active && previous.map_or(0, Vec::len) != runs.len() {
@@ -672,7 +664,9 @@ impl CoreLayoutDriver {
         for (&child, run) in children.iter().zip(runs.iter()) {
             self.job
                 .txn_set_text_style(child, run_text_style(&base_ts, run));
-            Self::set_transformed_text(&mut self.job, child, &run.text, para_transform);
+            if self.job.tree().text(child) != run.text {
+                self.job.txn_set_text(child, run.text.clone());
+            }
         }
     }
 
@@ -808,20 +802,12 @@ impl CoreLayoutDriver {
         let default_decorations = meta.style.text_decoration_line() | extra_decorations;
         let rtl = meta.style.direction == exact_core::style_ir::Direction::Rtl;
         let mut run_styles: Vec<RunPresentation> = Vec::new();
-        let para_transform = meta.style.text_transform();
         let source_text: String = if let Some(runs) = runs {
             let mut owned_source = String::with_capacity(runs.iter().map(|r| r.text.len()).sum());
             run_styles.reserve_exact(runs.len());
             for run in runs.iter() {
                 let start = owned_source.len();
-                if para_transform != 0 {
-                    owned_source.push_str(&exact_core::style_ir::apply_text_transform(
-                        &run.text,
-                        para_transform,
-                    ));
-                } else {
-                    owned_source.push_str(&run.text);
-                }
+                owned_source.push_str(&run.text);
                 run_styles.push(RunPresentation {
                     range: start..owned_source.len(),
                     size: run.size,
@@ -830,10 +816,9 @@ impl CoreLayoutDriver {
                 });
             }
             owned_source
-        } else if para_transform != 0 {
-            exact_core::style_ir::apply_text_transform(&meta.text, para_transform).into_owned()
         } else {
-            String::from(&*meta.text)
+            let transform = meta.style.text_transform();
+            exact_core::style_ir::apply_text_transform(&meta.text, transform).into_owned()
         };
         let typo = meta.style.typography();
         let clamp_limit = typo.clamp as usize;

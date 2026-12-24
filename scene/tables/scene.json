@@ -1583,8 +1583,9 @@
           "u32",
           [
             0,
-            1
-          ]
+            2
+          ],
+          "Zero for a label, one for a selectable paragraph, two when its AppKit contextmenu handler also cancels the system text menu."
         ]
       ],
       "presented": true,

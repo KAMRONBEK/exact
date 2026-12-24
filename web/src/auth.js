@@ -146,7 +146,10 @@ function accountReaders(raw){
 function accountFence(error=''){
   if(!accountHold){
     restore(initial);
-    if(typeof routeLocals!=='undefined')routeLocals.clear();
+    if(typeof routeLocals!=='undefined')/*observers{*/{
+      // Keep the mutation indices until the view retires the arms that closed.
+      for(const [key,local] of routeLocals)if(local.mutation===undefined)routeLocals.delete(key);
+    }/*}else{*/routeLocals.clear();/*}observers*/
     if(typeof bindingVersions!=='undefined')bindingVersions=bindingVersions.map(v=>v+1);
   }
   accountGen++;/*esm{*/
@@ -171,9 +174,10 @@ function accountFence(error=''){
     for(const j of row.members||[])Object.assign(resources[j],blank,{value:row.initial()});
   }
   mutations.forEach((m,i)=>{
-    const cancelled=m.waiting?.length||m.active.length||m.failure?.[0]==='login-changed';
+    const cancelled=/*observers{*/mutationPending(m)/*}else{*/m.waiting?.length||m.active.length/*}observers*/||m.failure?.[0]==='login-changed';
     const failure=cancelled?['login-changed','login changed','']:null;
-    m.value=accountUnsent[i];
+    m.value=accountUnsent[i];/*handlers{*/
+    if(m.completed)m.completed=[];/*}else{*//*}handlers*/
     Object.assign(m,{failure,active:[],waiting:[],due:Infinity,next:Infinity,stalled:null});
   });
 }

@@ -390,6 +390,7 @@ pub(crate) struct Facts {
     pub(crate) href_writes: OnceCell<BTreeMap<u32, Vec<exact_plan::Code>>>,
     pub(crate) reached: OnceCell<crate::active::Reached>,
     local_slots: OnceCell<HashMap<exact_plan::ArmsId, Vec<(usize, u32)>>>,
+    conditional_mutations: OnceCell<BTreeMap<u32, usize>>,
     /// Slots a handler's action writes (`active::writable`).
     pub(crate) writable: OnceCell<BTreeSet<u32>>,
     pub(crate) changing_slots: OnceCell<BTreeSet<u32>>,
@@ -1332,6 +1333,23 @@ impl<'p> Plan<'p> {
             .iter()
             .map(|i| (*i, &self.component_uses[*i]))
     }
+    pub(crate) fn conditional_mutations(&self) -> &BTreeMap<u32, usize> {
+        self.facts.conditional_mutations.get_or_init(|| {
+            self.mutations
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| self.slot(m.slot).owner.is_some())
+                .map(|(i, m)| (m.slot.0, i))
+                .collect()
+        })
+    }
+
+    // An arm owns the observer. The mutation table already supplies the single
+    // value for its lifetime, including assignment and reply rollback.
+    pub(crate) fn instance_value(&self, id: u32) -> bool {
+        self.slots[id as usize].owner.is_some() && !self.conditional_mutations().contains_key(&id)
+    }
+
     /// Reached slots in declaration order, with their runtime index and plan id.
     pub(crate) fn local_slots(&self, owner: exact_plan::ArmsId) -> &[(usize, u32)] {
         let by_arm = self.facts.local_slots.get_or_init(|| {

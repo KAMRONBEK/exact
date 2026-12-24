@@ -174,6 +174,11 @@ impl CoreLayoutDriver {
             ));
         }
         let mut ov = style.overflow;
+        // A page hides the lines after a `line-clamp`, so the text can shrink below its longest
+        // word (CSS Overflow 4 §5.1).
+        if style.typography().clamp > 0 && ov == [0, 0] {
+            ov = [1, 1];
+        }
         if kind == LayoutKind::Scroll && !style.written(StylePropId::OVERFLOW_Y) {
             ov[1] = 3;
         }

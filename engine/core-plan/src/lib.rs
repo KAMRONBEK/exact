@@ -835,10 +835,11 @@ pub use exact_core::vm::{Admission, Counts};
 pub use style_selection::{
     binds_focus_or_link, grid_column_count, grid_guard_in_scope, grid_style_links,
     grid_template_id, grid_templates, measures_typography, needs_offset_bases, needs_paint_order,
-    position_choices, selectable_group, selectable_text, selection_binding, style_operand,
-    suppress_focus_ring, typography_style, unread_rows, unread_style, unsupported_blocks,
-    uses_focus_ring_override, uses_selectable_paragraph, uses_selection_group, uses_text_selection,
-    OffsetLink, StyleOptOuts, OFFSET_BASES, POSITIONED_VIEWPORT_GEOMETRY,
+    paragraph_context_menu, paragraph_menu_veto, position_choices, selectable_group,
+    selectable_text, selection_binding, style_operand, suppress_focus_ring, typography_style,
+    unread_rows, unread_style, unsupported_blocks, uses_focus_ring_override,
+    uses_selectable_paragraph, uses_selection_group, uses_text_selection, OffsetLink, StyleOptOuts,
+    OFFSET_BASES, PARAGRAPH_MENUS, POSITIONED_VIEWPORT_GEOMETRY,
 };
 pub use translate::{
     linked_declaration, linked_literal, names_text_style, plan_uses_hrefs, plan_uses_link_role,

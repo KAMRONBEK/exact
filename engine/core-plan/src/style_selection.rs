@@ -220,10 +220,16 @@ fn grouped_inline_run<const SELECT: u32>(mounts: &Mounts<'_, SELECT>, node: &Nod
 }
 
 fn passive(p: &Plan, node: &NodesRow) -> bool {
-    node.handlers
-        .iter()
-        .all(|h| p.handler(h).event == exact_plan::EventKind::Selectionchange)
-        && !binds_focus_or_link(p, node)
+    paragraph_handlers(p, node, false)
+}
+
+fn paragraph_handlers(p: &Plan, node: &NodesRow, menus: bool) -> bool {
+    use exact_plan::EventKind;
+    node.handlers.iter().all(|h| match p.handler(h).event {
+        EventKind::Selectionchange => true,
+        EventKind::Contextmenu => menus,
+        _ => false,
+    }) && !binds_focus_or_link(p, node)
 }
 
 pub fn binds_focus_or_link(p: &Plan, node: &NodesRow) -> bool {
@@ -257,8 +263,8 @@ pub fn uses_selection_group(p: &Plan) -> bool {
             .any(|n| selection_boundary(p, &n) == Some(true))
 }
 
-pub fn uses_selectable_paragraph(p: &Plan) -> bool {
-    (0..p.nodes.len()).any(|i| selectable_text::<{ u32::MAX }>(p, NodesId(i as u32)))
+pub fn uses_selectable_paragraph(p: &Plan, host: AdmissionHost) -> bool {
+    (0..p.nodes.len()).any(|i| selectable_text::<{ u32::MAX }>(p, NodesId(i as u32), host))
 }
 
 impl Links {
@@ -267,7 +273,7 @@ impl Links {
         support::unread_style::<SELECT>(StyleId::UserSelect as u16)
             && self.native.is_some_and(|n| n.selectable_paragraphs)
             && used.contains_key("style.user_select")
-            && uses_selectable_paragraph(p)
+            && uses_selectable_paragraph(p, AdmissionHost::CURRENT)
     }
 }
 
@@ -296,13 +302,35 @@ pub(super) fn selection_boundary(p: &Plan, node: &NodesRow) -> Option<bool> {
 }
 
 /// Whether a native text row should present a read-only selectable paragraph.
-pub fn selectable_text<const SELECT: u32>(p: &Plan, id: NodesId) -> bool {
+pub fn selectable_text<const SELECT: u32>(p: &Plan, id: NodesId, host: AdmissionHost) -> bool {
     support::unread_style::<SELECT>(StyleId::UserSelect as u16) && {
         let node = p.node(id);
         node.node_type == NodeType::Text as u8
             && requests_text_selection(p, &node)
-            && passive(p, &node)
+            && paragraph_handlers(p, &node, host == AdmissionHost::AppKit && PARAGRAPH_MENUS)
     }
+}
+
+pub fn paragraph_context_menu(p: &Plan, node: &NodesRow) -> bool {
+    node.node_type == NodeType::Text as u8
+        && requests_text_selection(p, node)
+        && (crate::handles(p, node, exact_plan::EventKind::Contextmenu)
+            || node_bindings(p, node).any(|b| b.is_prop(PropId::ContextPopover)))
+}
+
+pub const PARAGRAPH_MENUS: bool = cfg!(any(not(exact_core_product), exact_mac_paragraph_menus));
+
+/// A named popover can be unmounted. The text menu still needs a static decision.
+pub fn paragraph_menu_veto(p: &Plan, node: &NodesRow) -> Option<bool> {
+    let Some(handler) = node
+        .handlers
+        .iter()
+        .map(|id| p.handler(id))
+        .find(|h| h.event == exact_plan::EventKind::Contextmenu)
+    else {
+        return Some(false);
+    };
+    crate::wheel_consumption(p, handler.action)
 }
 
 fn literal_none(p: &Plan, b: &BindingsRow) -> bool {

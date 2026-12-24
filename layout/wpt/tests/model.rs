@@ -1384,16 +1384,24 @@ impl Case {
     }
 
     pub fn run(self) -> Result<LaidOut, LayoutRefusal> {
-        let mut registry = SolverRegistry::new(exact_layout_block::block_factory);
-        registry.register_measured_leaves();
-        exact_layout_columns::register_columns(&mut registry);
-        registry.flex = if self.quirks_percentage_heights {
-            exact_layout_flex::quirks_flex_factory
-        } else {
-            exact_layout_flex::balanced_flex_factory
+        let solvers = || {
+            let mut registry = SolverRegistry::new(exact_layout_block::block_factory);
+            registry.register_measured_leaves();
+            exact_layout_columns::register_columns(&mut registry);
+            registry.flex = exact_layout_flex::balanced_flex_factory;
+            exact_layout_grid::register_grid(&mut registry);
+            registry.table = registry.grid;
+            registry
         };
-        exact_layout_grid::register_grid(&mut registry);
-        registry.table = registry.grid;
+        let root = self.nodes[0];
+        let question = [root_question(&self.tree, root)];
+        let tree = crate::fast_path::check(self.tree, &question, solvers, || {
+            Some(Box::new(self.shaper.clone()))
+        });
+        let mut registry = solvers();
+        if self.quirks_percentage_heights {
+            registry.flex = exact_layout_flex::quirks_flex_factory;
+        }
         let (flex, grid) = (registry.flex, registry.grid);
         let metrics = self.shaper.clone();
         let registry = registry.with_configured_factory(move |question| match question.solver {
@@ -1407,10 +1415,9 @@ impl Case {
             Solver::Grid => controls::frame(&self.buttons, question, grid),
             _ => None,
         });
-        let root = self.nodes[0];
         let mut shaper = self.shaper;
         let releases = LayoutReleases::default();
-        let mut job = releases.into_job(1, 1, self.tree, registry);
+        let mut job = releases.into_job(1, 1, tree, registry);
         job.set_shaper(Some(Box::new(shaper.clone())));
         let root_frag = relayout_session(&mut job, root, &mut shaper)?;
         Ok(LaidOut {
@@ -1421,12 +1428,9 @@ impl Case {
     }
 }
 
-pub fn relayout_session(
-    job: &mut LayoutSession,
-    root: NodeKey,
-    shaper: &mut Ahem,
-) -> Result<FragmentId, LayoutRefusal> {
-    let writing = job.tree().style(root).writing;
+fn root_question(tree: &SimpleTree, root: NodeKey) -> (NodeKey, ConstraintSpace, Solver) {
+    let style = tree.style(root);
+    let writing = style.writing;
     let vp = if writing.mode.is_vertical() {
         [VIEWPORT[1], VIEWPORT[0]]
     } else {
@@ -1437,11 +1441,20 @@ pub fn relayout_session(
         EnvRevision(1),
     );
     space.writing = writing;
-    let solver = match job.tree().style(root).display {
+    let solver = match style.display {
         Display::Flex => Solver::Flex,
         Display::Grid => Solver::Grid,
         _ => Solver::Block,
     };
+    (root, space, solver)
+}
+
+pub fn relayout_session(
+    job: &mut LayoutSession,
+    root: NodeKey,
+    shaper: &mut Ahem,
+) -> Result<FragmentId, LayoutRefusal> {
+    let (root, space, solver) = root_question(job.tree(), root);
     job.start(root, space, solver)?;
     for _ in 0..100_000 {
         match job.step(&mut Budget::new(4096)) {

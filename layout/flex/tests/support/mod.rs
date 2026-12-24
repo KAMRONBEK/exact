@@ -1,3 +1,6 @@
+#[path = "../../../api/tests/support/fast_path.rs"]
+mod fast_path;
+
 use exact_layout::*;
 
 pub fn px(v: f32) -> LayoutUnit {
@@ -35,6 +38,23 @@ pub fn run(
 }
 
 pub fn run_with(
+    tree: SimpleTree,
+    root: NodeKey,
+    space: ConstraintSpace,
+    factory: SolverFactory,
+    step: impl FnMut(&mut LayoutJob) -> Poll,
+) -> (CanonicalTree, usize) {
+    let default = || {
+        let mut registry = SolverRegistry::new(|_, _| Err(LayoutRefusal::UnlinkedSolver("block")));
+        registry.flex = exact_layout_flex::balanced_flex_factory;
+        registry
+    };
+    let tree = fast_path::check(tree, &[(root, space, Solver::Flex)], default, || None);
+    run_only(tree, root, space, factory, step)
+}
+
+/// Leaves the epochs of the tree alone, which a check on the fast path advances.
+pub fn run_only(
     tree: SimpleTree,
     root: NodeKey,
     space: ConstraintSpace,

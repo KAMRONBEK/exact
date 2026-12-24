@@ -58,6 +58,10 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
         (plan.literal_colours, "exact_no_scene_colours"),
         (plan.appkit_host, "exact_host_appkit"),
         (
+            plan.appkit_host && plan.mac_paragraph_menus,
+            "exact_mac_paragraph_menus",
+        ),
+        (
             plan.appkit_host && plan.mac_type_select,
             "exact_mac_type_select",
         ),
@@ -95,6 +99,10 @@ pub fn build_target_origin_archive_with_options(
             (plan.images, "-img"),
             (plan.literal_colours, "-lit"),
             (plan.appkit_host, "-mac"),
+            (
+                flags.contains(&"exact_mac_paragraph_menus"),
+                "-paragraph-menus",
+            ),
             (flags.contains(&"exact_mac_type_select"), "-type-select"),
             (flags.contains(&"exact_list_selection"), "-list-selection"),
             (plan.localized, "-localized"),

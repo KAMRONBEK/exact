@@ -391,6 +391,7 @@ fn tier2_multi_run_inline_spans_and_env_revision_invalidation() {
                     },
                     leading: None,
                     letter_spacing: 0.0,
+                    overflow_wrap: 0,
                     color_rgba: 0x007A_FFFF,
                     decorations: 1, // underline
                 },
@@ -406,6 +407,7 @@ fn tier2_multi_run_inline_spans_and_env_revision_invalidation() {
                     },
                     leading: None,
                     letter_spacing: 0.0,
+                    overflow_wrap: 0,
                     color_rgba: 0xFF3B_30FF,
                     decorations: 2, // line-through
                 },
@@ -1118,7 +1120,7 @@ fn tier2_multi_run_survives_display_none_clears_on_set_text_and_set_kind_and_syn
         "glyph_lines must return after display: none -> block"
     );
 
-    // 2. Paragraph style update (`white-space: nowrap`) propagates to synthetic run children.
+    // 2. Paragraph style update (`white-space: nowrap`), which its runs inherit in the core.
     let wrapped_lines = exgl_v2_line_widths(&driver.glyph_lines(text).unwrap())
         .1
         .len();
@@ -1168,15 +1170,15 @@ fn tier2_multi_run_survives_display_none_clears_on_set_text_and_set_kind_and_syn
     let nowrap = style_session.computed_style(nowrap_slot).unwrap().clone();
     driver.begin();
     driver.set_style(text, &nowrap).unwrap();
+    let mut runs = make_runs();
+    runs.iter_mut().for_each(|run| run.whitespace = 2);
+    driver.set_text_runs(text, Some(Box::new(runs))).unwrap();
     let _ = flush(&mut driver);
     commit(&mut driver);
     let nowrap_lines = exgl_v2_line_widths(&driver.glyph_lines(text).unwrap())
         .1
         .len();
-    assert_eq!(
-        nowrap_lines, 1,
-        "paragraph white-space: nowrap must propagate to synthetic inline run children"
-    );
+    assert_eq!(nowrap_lines, 1, "runs with nowrap stay on one line");
 
     // 3. `set_text` removes old synthetic run children instead of leaving them orphaned.
     driver.begin();

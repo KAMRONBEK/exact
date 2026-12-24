@@ -13,6 +13,9 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+mod timings;
+pub use timings::{FrameTimes, Measurement, PassTimes};
+
 /// One script line. A held control describes the initial state. The remaining
 /// steps send device events or encoded game arguments, or draw at a phase.
 #[derive(Clone, Debug, PartialEq)]
@@ -218,6 +221,8 @@ pub(crate) fn timed_input(lines: Vec<(u64, Line)>) -> Result<VecDeque<(u64, Even
 /// and its report; the world's hash.
 pub struct Drawn {
     pub frames: Vec<(u64, f32, u64)>,
+    /// One timing record per entry in frames when requested.
+    pub gpu_timings: Option<Vec<FrameTimes>>,
     pub picture: Option<Vec<u8>>,
     pub report: LookReport,
     /// Counts from the final draw when `--report` was requested.
@@ -363,7 +368,14 @@ pub fn run_on_with<E: crate::Executor, G: Game>(
     window: Option<(Box<dyn Display>, &Receiver<Event>)>,
     time: &mut dyn Time,
 ) -> Result<(World, Drawn), String> {
-    let offscreen = &mut |pixels| Ok(Box::new(E::offscreen(pixels)?) as Box<dyn Display>);
+    let offscreen = &mut |pixels| {
+        let gpu = if command.gpu_timings {
+            E::timed_offscreen(pixels)?
+        } else {
+            E::offscreen(pixels)?
+        };
+        Ok(Box::new(gpu) as Box<dyn Display>)
+    };
     run_on_by(options, command, window, time, offscreen)
 }
 
@@ -461,7 +473,19 @@ pub(crate) fn run_on_by<G: Game>(
             "script tick {at} has run; fix: start the script at tick {start}"
         ));
     }
-    let mut draw = |world: &mut World, phase: f32, read: bool, frames: &mut Vec<_>| {
+    struct History {
+        frames: Vec<(u64, f32, u64)>,
+        timings: Option<Vec<FrameTimes>>,
+    }
+    let mut history = History {
+        frames: vec![],
+        timings: command.gpu_timings.then(Vec::new),
+    };
+    if command.gpu_timings {
+        world.session.take_pass_names();
+        world.display.pass_times();
+    }
+    let mut draw = |world: &mut World, phase: f32, read: bool, history: &mut History| {
         let mut render_workload = None;
         let (mut frame, tick) = (None, now(world));
         let (deadline, skips) = (
@@ -479,7 +503,16 @@ pub(crate) fn run_on_by<G: Game>(
                 })?;
                 match shown {
                     Shown::Done(picture) => {
-                        frames.push((tick, phase, frame.unwrap_or_default()));
+                        if let Some(times) = &mut history.timings {
+                            FrameTimes::shown(
+                                times,
+                                world.session.take_pass_names(),
+                                world.display.pass_times(),
+                            );
+                        }
+                        history
+                            .frames
+                            .push((tick, phase, frame.unwrap_or_default()));
                         return Ok((picture, render_workload));
                     }
                     Shown::Again if events.is_some() => {}
@@ -502,12 +535,12 @@ pub(crate) fn run_on_by<G: Game>(
         }
         Err("the frame was not shown in a held run (one cause is a locked screen, which no public interface reports); fix: run it again in the console session, unlocked".to_string())
     };
-    let mut capture = |stop: u64, frames: &mut Vec<_>| -> Result<Drawn, String> {
+    let mut capture = |stop: u64, history: &mut History| -> Result<Drawn, String> {
         loop {
             while let Some((at, line)) = lines.next_if(|(at, _)| *at == now(&world)) {
                 match line {
                     Line::Draw(phase) => {
-                        draw(&mut world, phase, false, frames)?;
+                        draw(&mut world, phase, false, history)?;
                     }
                     Line::Held { line, .. } => return Err(misplaced(line, "follows another step")),
                     Line::Event(event) => world.apply(event).and_then(|()| world.follow())?,
@@ -547,10 +580,11 @@ pub(crate) fn run_on_by<G: Game>(
                 "script tick {at} is past the run's end at {end}; fix: raise --ticks to {ticks}"
             ));
         }
-        let (picture, render_workload) = draw(&mut world, 1.0, true, frames)?;
+        let (picture, render_workload) = draw(&mut world, 1.0, true, history)?;
         let (report, hash) = (world.session.report(VIEW, 1.0)?, world.session.hash()?);
         Ok(Drawn {
-            frames: std::mem::take(frames),
+            gpu_timings: history.timings.take(),
+            frames: std::mem::take(&mut history.frames),
             picture,
             report,
             render_workload,
@@ -558,14 +592,13 @@ pub(crate) fn run_on_by<G: Game>(
             sound: None,
         })
     };
-    let mut frames = vec![];
     #[cfg(debug_assertions)]
     for &tick in &command.capture_at {
         if tick == command.ticks {
             break;
         }
         // Each stop draws as a run's end does, after the script's events through its tick.
-        let drawn = capture(start + tick, &mut frames)?;
+        let drawn = capture(start + tick, &mut history)?;
         let suffix = |path: &Path| path.with_added_extension(tick.to_string());
         write_capture(
             &drawn,
@@ -574,11 +607,15 @@ pub(crate) fn run_on_by<G: Game>(
             seeded(Seed::ScreenshotFlipped),
         )?;
         println!("exact-inspect {} {:016x}", drawn.report.tick.0, drawn.hash);
-        frames = drawn.frames;
+        history.frames = drawn.frames;
+        history.timings = drawn.gpu_timings;
         // Keep the script's draws in every report. Each shot has its own final draw.
-        frames.pop();
+        history.frames.pop();
+        if let Some(times) = &mut history.timings {
+            times.pop();
+        }
     }
-    let mut drawn = capture(end, &mut frames)?;
+    let mut drawn = capture(end, &mut history)?;
     drawn.sound = world.finish();
     Ok((world, drawn))
 }
@@ -684,12 +721,20 @@ pub fn json(drawn: &Drawn) -> String {
         *counts.entry([p[0], p[1], p[2], p[3]]).or_insert(0u64) += 1;
     }
     let join = |items: Vec<String>| items.join(",");
-    let frames = drawn.frames.iter().map(|(tick, phase, digest)| {
-        format!(
-            "{{\"tick\":{tick},\"phase\":{},\"digest\":\"{digest:016x}\"}}",
-            json_f32(*phase)
-        )
-    });
+    let frames = drawn
+        .frames
+        .iter()
+        .enumerate()
+        .map(|(i, (tick, phase, digest))| {
+            let timing = drawn
+                .gpu_timings
+                .as_ref()
+                .map_or_else(String::new, |times| times[i].json());
+            format!(
+                "{{\"tick\":{tick},\"phase\":{},\"digest\":\"{digest:016x}\"{timing}}}",
+                json_f32(*phase)
+            )
+        });
     let colour = |(rgba, n)| format!("{{\"rgba\":{rgba:?},\"drawn\":{n}}}");
     let colours = counts.iter().map(colour);
     let records = drawn.report.seen.iter().map(|s| {

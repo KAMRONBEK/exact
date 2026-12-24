@@ -4035,6 +4035,7 @@ dependencies = [
  "exact-style",
  "exact-style-api",
  "exact-toolchain",
+ "exact-web-sdui",
  "icu_casemap",
  "icu_normalizer",
  "oxc_allocator",
@@ -4471,6 +4472,10 @@ dependencies = [
  "tempfile",
  "toml",
 ]
+
+[[package]]
+name = "exact-web-sdui"
+version = "0.1.0"
 
 [[package]]
 name = "exact-windows"

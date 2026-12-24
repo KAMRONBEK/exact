@@ -134,6 +134,7 @@ fn shared_inputs<'a>(
     file: &contract_syntax::File,
     family_tokens: &FamilyTokens<'_>,
     keep_ids: bool,
+    styles: &BTreeMap<&str, &[Attr]>,
 ) -> Option<SharedInputs<'a>> {
     use crate::{
         tags::{self, AttrTarget},
@@ -180,6 +181,21 @@ fn shared_inputs<'a>(
             return None;
         }
         for a in attrs {
+            // AppKit decides whether to show the text menu from the caller's action.
+            if a.name == "contextmenu"
+                && tag == "text"
+                && props.values().any(|ty| matches!(ty, Ty::Action(_)))
+            {
+                let style = |name: &str| styles.get(name).copied();
+                let class = crate::class::rows(attrs, &style, &[]).ok()?;
+                let rows = class.as_ref().map_or(&[][..], |(_, rows)| rows.as_slice());
+                if attrs.iter().chain(rows).any(|row| {
+                    row.name == "user-select"
+                        && !matches!(&row.value, Expr::Str(s, _) if s == "none")
+                }) {
+                    return None;
+                }
+            }
             // The web publisher counts literal targets after substituting the caller's props.
             // A shared declaration would hide repeated IDs from that check.
             if keep_ids && a.name == "id" {
@@ -954,7 +970,7 @@ pub(crate) fn prepare_with_expanded_tier(
             }
             // A negative size stops a shared page as it starts, and an expanded page ignores
             // it. Admission can refuse a constant one only if the prop is the number.
-            let inputs = shared_inputs(c, ct, types, file, &family_tokens, keep_ids)
+            let inputs = shared_inputs(c, ct, types, file, &family_tokens, keep_ids, &style_map)
                 .filter(|inputs| !inputs.number_within)
                 .ok_or("literal-input")?;
             Ok((framed, untyped, inputs))
@@ -995,7 +1011,9 @@ pub(crate) fn prepare_with_expanded_tier(
             if !held.contains(c.name.as_str()) || !crate::components_frames::copyable(c, classes) {
                 continue;
             }
-            if let Some(mut inputs) = shared_inputs(c, ct, types, file, &family_tokens, keep_ids) {
+            if let Some(mut inputs) =
+                shared_inputs(c, ct, types, file, &family_tokens, keep_ids, &style_map)
+            {
                 // The body's label would include text that the caller's value hides.
                 if !inputs.hidden_prop {
                     copied.insert(c.name.as_str());

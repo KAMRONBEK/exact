@@ -9,7 +9,6 @@ import android.text.style.MetricAffectingSpan
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.TreeMap
-import kotlin.math.ceil
 
 internal const val INLINE_PARAGRAPHS = true
 
@@ -34,11 +33,11 @@ internal class PlanTextMeasurer(density: Float, fonts: ExactFontRegistry?, shape
             return
         }
         val paint = paintFor(fontSize, fontWeight, fontFamily, italic, tabularNums, spacingDp)
-        val width = if (maxWidth.isFinite()) ceil(maxWidth * density).toInt() else Int.MAX_VALUE
         val styled = styledText(text, runs)
+        val width = offerPx(maxWidth, styled, paint)
         val linePaint = if (FONT_LINES && lineHeight == 0f) linePaint(styled, paint) else null
         val pitch = linePaint?.normalLine(density) ?: lineHeight
-        measureLines(styled, paint, width, pitch, maxLines, out, linePaint ?: paint)
+        measureLines(styled, paint, width, pitch, maxLines, out, linePaint ?: paint, isMinContent(maxWidth))
     }
 
     // Runs that agree on a normal line share it.

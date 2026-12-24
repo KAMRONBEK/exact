@@ -337,8 +337,10 @@ fn natural_box(
         return false;
     }
     if s.display == Display::Grid {
-        // A row gives the grid a width that depends on the height of a column that breaks.
+        // A row gives the grid a width that depends on the height of a column that breaks, or of
+        // a box with a ratio.
         return !finds_wrapping_column(tree, node, &mut 64, false, |_, _| true)
+            && !stretches_a_ratio(tree, node)
             && s.grid_container.auto_repeat[1].is_none()
             && !s.gap[1].reads_basis(calc)
             && row_basis_independent(tree.deps(node))
@@ -589,6 +591,27 @@ pub fn breaks_at_content_height(
     node: NodeKey,
 ) -> bool {
     wrapping_column(tree, arena, node, 7, breaks_at_own_height)
+}
+
+/// Whether the height of `node`, once definite, stretches a box in it whose ratio then gives a
+/// width that widens `node`. Rows and grids pass their height on. A column passes it to an item
+/// that grows, but is not widened by it, and a block passes on none.
+pub fn stretches_a_ratio(tree: &dyn LayoutTree, node: NodeKey) -> bool {
+    let info = tree.node_info(node);
+    let s = info.style;
+    let row =
+        matches!(s.display, Display::Flex | Display::InlineFlex) && !s.flex_direction.is_column();
+    // The hint includes every ratio.
+    info.hints.intrinsic_depends_on_block != 0
+        && (row || s.display.is_grid_like())
+        && info.children.iter().any(|&child| {
+            let cs = tree.style(child);
+            in_flow(cs)
+                && cs.display != Display::None
+                && cs.size[1] == LengthValue::Auto
+                && (cs.aspect_ratio.is_some() && cs.size[0] == LengthValue::Auto
+                    || stretches_a_ratio(tree, child))
+        })
 }
 
 /// Whether an item can be shorter in its layout than while its content width is found, which

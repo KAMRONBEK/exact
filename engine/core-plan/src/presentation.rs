@@ -871,9 +871,9 @@ fn gesture_owner<const PRESENCE: bool>(plan: &Plan, node: &NodesRow) -> Option<D
 const GESTURE: &str = "exact-gesture";
 const MARKDOWN_LINKS: &str = "markdown-links";
 
-pub fn uses_paragraph_links(plan: &Plan) -> bool {
+pub fn uses_paragraph_links(plan: &Plan, host: AdmissionHost) -> bool {
     plan.nodes.iter().enumerate().any(|(i, node)| {
-        crate::selectable_text::<{ u32::MAX }>(plan, NodesId(i as u32))
+        crate::selectable_text::<{ u32::MAX }>(plan, NodesId(i as u32), host)
             && node_bindings(plan, &node).any(|b| {
                 b.is_prop(PropId::Markup)
                     && crate::native_tables::literal_string(plan, b.expr) != Some("none")

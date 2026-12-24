@@ -353,6 +353,7 @@ fn try_answer_cold_block_inner(
     let patching_list = kept.is_some();
     let mut placed = kept.unwrap_or_else(|| ChildList::with_hint(total_kids));
     let mut vis_idx = 0usize;
+    let mut static_tops = Vec::new();
 
     for (i, &ch) in kids.iter().enumerate() {
         let other;
@@ -363,7 +364,12 @@ fn try_answer_cold_block_inner(
             &other
         };
         let cs = cinfo.style;
-        if cs.display == Display::None || cs.position == Position::Absolute {
+        if cs.display == Display::None {
+            continue;
+        }
+        if cs.position == Position::Absolute {
+            let strut = if adjoins { Z } else { sum(pending) };
+            static_tops.push(cursor.saturate_to_unit() + strut);
             continue;
         }
         let child_idx = vis_idx;
@@ -510,6 +516,7 @@ fn try_answer_cold_block_inner(
             size,
             kids,
             visible_kids,
+            (metrics.start.x, &static_tops),
             (my_serial, keeps_run),
             patching_list,
             &mut placed,
@@ -532,11 +539,7 @@ fn try_answer_cold_block_inner(
     if scroll_port.is_some() {
         budget.layout_work.scroll_rectangles += content.visits();
     }
-    let scroll = content.finish(s, size, [false, false]);
-    let overflow = scroll.as_deref().map_or_else(
-        || content.border_overflow(size),
-        |sc| sc.border_overflow(size),
-    );
+    let (scroll, overflow) = content.finish_box(s, size, [false, false]);
 
     budget.charge((total_kids as u32) * 3 + 3);
     #[cfg(debug_assertions)]
@@ -556,6 +559,7 @@ fn try_answer_cold_block_inner(
         bfc_block_offset: Some(sp.bfc_offset.map_or(resolved_leading, |p| p.y)),
         self_collapsing: collapsing,
         end_margin_strut: end_strut,
+        // An unproved child counts here too: a block's own height stretches none of its children.
         proof: metrics.block_proof(height),
         provisional: ctx.provisional,
         ..Default::default()
@@ -669,9 +673,14 @@ fn solve_simple_child(
             }
             (res?, cold.last_serial())
         }
-        Display::Flex | Display::Grid | Display::GridLanes => {
-            cold.ask_child(ctx, (ch, cinfo), child_space.clone(), child_prev, budget)?
-        }
+        Display::Flex | Display::Grid | Display::GridLanes => cold.ask_child(
+            ctx,
+            (ch, cinfo),
+            child_space.clone(),
+            child_prev,
+            depth,
+            budget,
+        )?,
         _ => return None,
     };
     Some((cid, run, ctx.arena.read_child(cid, cs)?))

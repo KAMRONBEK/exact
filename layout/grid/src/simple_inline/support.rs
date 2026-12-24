@@ -785,10 +785,10 @@ pub(super) fn upper_min_content_inline(
     depth: u8,
 ) -> Option<LayoutUnit> {
     let s = info.style;
+    // A height, or padding and borders that make one, gives a width by the ratio.
     let ratio_neutral = s.aspect_ratio.is_none()
-        || (s.size[1] == LengthValue::Auto
-            && s.min_size[1] == LengthValue::Auto
-            && s.max_size[1] == LengthValue::Auto);
+        || [s.size[1], s.min_size[1], s.max_size[1]] == [LengthValue::Auto; 3]
+            && box_edges(s, None, tree.calc_table()).ok()?[1] == LayoutUnit::ZERO;
     let one_column = matches!(s.display, Display::Grid | Display::GridLanes);
     let solvable = match s.display {
         Display::Block => true,

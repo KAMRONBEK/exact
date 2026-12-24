@@ -779,6 +779,8 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         crate::mutation::script(&selected, page, census, census.development, Some(plan))?;
         let materials = selected.facts.materials.take();
         plan.facts.materials.borrow_mut().extend(materials);
+        let part_rules = selected.facts.part_rules.take();
+        plan.facts.part_rules.borrow_mut().extend(part_rules);
         page.route_href |= selected.facts.route_href.get();
         let mut script = std::mem::take(&mut page.activation);
         if !census.refusals.is_empty() {

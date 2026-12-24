@@ -907,13 +907,8 @@ impl Columns {
                 },
             );
         }
-        let scroll = self
-            .scroll
-            .finish(style, self.size, style.writing.reversed_physical_axes());
-        let overflow = scroll.as_deref().map_or_else(
-            || self.scroll.border_overflow(self.size),
-            |scroll| scroll.border_overflow(self.size),
-        );
+        let axes = style.writing.reversed_physical_axes();
+        let (scroll, overflow) = self.scroll.finish_box(style, self.size, axes);
         let id = ctx.arena.insert(Fragment {
             node: ctx.node,
             key: ctx.key.unwrap(),

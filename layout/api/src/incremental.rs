@@ -790,10 +790,11 @@ impl LayoutJob {
         self.state
             .bookmarks
             .restyle(&self.state.arena, &self.tree, key, &style);
-        // An item with new lines or spans can move the others and change the implicit tracks. Its
-        // grid counts as restyled, so that no patch keeps the cells of its earlier layout.
-        let placement = |s: &BoxStyle| s.grid_item.placement;
-        if placement(self.tree.style(key)) != placement(&style) {
+        // An item with new lines or spans can move the others and change the implicit tracks, and
+        // one with a new alignment can take or leave the grid's baseline. Its grid counts as
+        // restyled, so that no patch keeps the cells and baselines of its earlier layout.
+        let in_grid = |s: &BoxStyle| (s.grid_item.placement, s.grid_item.align_self, s.align_self);
+        if in_grid(self.tree.style(key)) != in_grid(&style) {
             if let Some(grid) = self.tree.parent(key) {
                 self.save_fields(grid, false);
                 self.tree.touch_style(grid);

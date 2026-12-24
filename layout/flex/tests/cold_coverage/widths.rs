@@ -279,3 +279,84 @@ fn a_column_item_with_a_negative_margin_inside_holds_its_widest_text() {
     let wrapping = layout.iter().find(|s| s.0 == wrapping).unwrap();
     assert_eq!(wrapping.1.width, px(40.));
 }
+
+/// An item whose content is smaller than its minimum takes no part in the shrinking (CSS
+/// Flexbox 1 §9.7 step 2), so the others shrink more. That shows where a shrink factor is
+/// less than 1. The sizes are Chromium's.
+#[test]
+fn an_item_under_its_minimum_leaves_the_shrinking_to_the_others() {
+    let px = LengthValue::Px;
+    let auto = LengthValue::Auto;
+    let [row_, column_] = [0, 1];
+    // The axis, the line's size and its items: words, shrink factor, basis, minimum and maximum.
+    let cases = [
+        (
+            row_,
+            80.,
+            [40., 40., 120.],
+            [
+                (4, 0.4, auto, auto, auto),
+                (1, 1., auto, auto, auto),
+                (1, 1., auto, px(120.), auto),
+            ],
+        ),
+        // Content as wide as the minimum takes part.
+        (
+            row_,
+            100.,
+            [72., 40., 120.],
+            [
+                (4, 0.4, auto, auto, auto),
+                (1, 1., auto, auto, auto),
+                (3, 1., auto, px(120.), auto),
+            ],
+        ),
+        (
+            row_,
+            60.,
+            [80., 90., 40.],
+            [
+                (6, 0.4, px(400.), px(30.), px(80.)),
+                (1, 0.4, auto, px(90.), auto),
+                (3, 0.3, px(180.), auto, auto),
+            ],
+        ),
+        (
+            column_,
+            20.,
+            [48., 128., 45.609375],
+            [
+                (3, 0.3, auto, px(48.), auto),
+                (5, 0., px(128.), px(48.), auto),
+                (4, 0.4, px(180.), px(0.), auto),
+            ],
+        ),
+    ];
+    for (case, (a, line, expected, items)) in cases.into_iter().enumerate() {
+        let (fast, reference, took_fast) = solve(|| {
+            let mut tree = SimpleTree::default();
+            let style = flex([FlexDirection::Row, FlexDirection::Column][a], |s| {
+                s.size[0] = px(200.);
+                s.size[a] = px(line);
+            });
+            let root = tree.insert(None, style);
+            for (words, shrink, basis, min, max) in items {
+                let item = column(|s| {
+                    (s.flex_shrink, s.flex_basis) = (shrink, basis);
+                    (s.min_size[a], s.max_size[a]) = (min, max);
+                });
+                let item = tree.insert(Some(root), item);
+                text(&mut tree, item, words, |_| {});
+            }
+            (tree, root)
+        });
+        assert_eq!(shapes(&fast), shapes(&reference), "case {case}");
+        assert_eq!(took_fast, a == 0, "case {case}");
+        let children = &fast.fragments[fast.root.0 as usize].children;
+        let sizes: Vec<_> = (children.iter())
+            .map(|c| fast.fragments[c.fragment.0 as usize].size)
+            .map(|size| [size.width, size.height][a].to_f64())
+            .collect();
+        assert_eq!(sizes, expected, "case {case}");
+    }
+}

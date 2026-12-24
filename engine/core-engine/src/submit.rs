@@ -119,9 +119,21 @@ pub(super) fn text_record<const SELECT: u32>(
         && site.node_type == NodeType::Text as u8
         && site.declaration != exact_core_plan::lists::VIEW
     {
-        text.selectable =
-            exact_core_plan::selectable_text::<SELECT>(&sites.plan, NodesId(site.declaration))
-                as u32;
+        let id = NodesId(site.declaration);
+        if exact_core_plan::selectable_text::<SELECT>(
+            &sites.plan,
+            id,
+            exact_core_plan::AdmissionHost::CURRENT,
+        ) {
+            text.selectable = 1;
+            if cfg!(exact_host_appkit)
+                && exact_core_plan::PARAGRAPH_MENUS
+                && exact_core_plan::paragraph_menu_veto(&sites.plan, &sites.plan.node(id))
+                    .expect("conditional context menu veto refused at admission")
+            {
+                text.selectable = 2;
+            }
+        }
     }
     text
 }

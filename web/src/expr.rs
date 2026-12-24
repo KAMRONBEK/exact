@@ -153,9 +153,7 @@ impl Scope {
         })
     }
     pub(crate) fn slot(&self, plan: &Plan, id: u32, index: usize) -> String {
-        if (self.instances || self.component_def.is_some())
-            && plan.slots[id as usize].owner.is_some()
-        {
+        if (self.instances || self.component_def.is_some()) && plan.instance_value(id) {
             if self.flat || self.component_def.is_some() {
                 format!("(routeLocal({index},k).value)")
             } else {
@@ -1282,7 +1280,7 @@ fn lower_checked(
                     }
                     let store = match transactional {
                         _ if (scope.instances || scope.component_def.is_some())
-                            && slot.owner.is_some() =>
+                            && plan.instance_value(id) =>
                         {
                             format!("routeWrite({},k,{value});", state()?)
                         }

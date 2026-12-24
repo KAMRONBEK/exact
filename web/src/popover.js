@@ -22,11 +22,25 @@ function contextPopover(e){
   const trigger=e.target.closest('[data-exact-context]');
   if(!trigger?.dataset.exactContext||!r.contains(trigger))return;
   const root=trigger.getRootNode();
+  /*selection{*/
+  // Focusing a menu item can clear WebKit's document selection.
+  const preserve=()=>{
+    const s=document.getSelection();
+    if(!s||s.isCollapsed||!trigger.contains(s.anchorNode)||!trigger.contains(s.focusNode))return;
+    const {anchorNode:a,anchorOffset:i,focusNode:b,focusOffset:j}=s;
+    return ()=>{
+      if(s.isCollapsed&&a.isConnected&&b.isConnected&&i<=a.length&&j<=b.length)s.setBaseAndExtent(a,i,b,j);
+    };
+  };
+  const restore=preserve();
+  /*}else{*//*}selection*/
   const menu=popoverCommand(['showPopover',trigger.dataset.exactContext,trigger],trigger.dataset.k?.replace(/^n[0-9]+/,''));
   if(!menu)return;
   e.preventDefault();
   if(!menu.contains(root.activeElement))
     menu.querySelector('button:enabled:not([aria-disabled=true]),a[href],[tabindex="0"]')?.focus();
+  /*selection{*/restore?.();
+  /*}else{*//*}selection*/
   contextPress?.abort();
   if(!e.buttons)return;
   // WebKit and Firefox take the release of this press for one outside the menu, and hide the
@@ -53,6 +67,8 @@ function contextPopover(e){
     // If the focus has left the menu meanwhile, the menu stays closed.
     if(held!==focused&&!menu.contains(held))return;
     if(hidden<e.timeStamp||menu.matches(':popover-open'))return;
+    /*selection{*/const again=preserve();
+    /*}else{*//*}selection*/
     const quiet=new AbortController();
     // Inside a shadow root, focus that moves between two of its nodes never reaches the window.
     for(const node of [window,root])for(const type of ['blur','focus','focusin','focusout'])
@@ -65,6 +81,8 @@ function contextPopover(e){
       // A focus listener that the page added earlier can have removed the menu.
       if(menu.isConnected&&menu.popover)menu.showPopover({source:trigger});
       if(root.activeElement!==held)held?.focus({preventScroll:true});
+      /*selection{*/again?.();
+    /*}else{*//*}selection*/
     }finally{quiet.abort();}
     // A `beforetoggle` from here on starts a change of the app's own, which it hears of.
     const told=new AbortController();

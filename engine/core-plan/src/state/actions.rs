@@ -132,8 +132,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let before = s.commands().len();
             let changed = s.invoke(action, &args, context, |_, _| Ok(()))?;
             #[cfg(exact_host_appkit)]
-            if kind == EventKind::Wheel {
-                // AppKit applied the veto at hit testing. Only this turn's veto is spent.
+            if kind == EventKind::Wheel
+                || (crate::PARAGRAPH_MENUS && kind == EventKind::Contextmenu)
+            {
+                // AppKit already applied the veto. Only this turn's veto is spent.
                 s.state
                     .as_mut()
                     .unwrap()
