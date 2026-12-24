@@ -1395,30 +1395,41 @@ Window hooks keep their own accounting. With a 91-item selection projected
 to flags, changing two flags skips 89 three-node rows even when the header
 appears or disappears (`selection_reuses_unchanged_items_beside_a_conditional_header`).
 
-A keyed item can also keep the children of a conditional container.
-The item owns no local slots and contains just one two-way conditional.
-Each arm has one fixed container and can own local slots. When the item
-needs work, evaluate the condition and the selected container again.
-A change of item value or arm discards the saved children. So does any
-local write during this replay, since an event handler can capture an
-enclosing local without reading it for display. A partially rendered
-item keeps its place in the loop and places its changed children inside
-the container. The hover case skips at least 13 nodes on a display
-change beside a conditional header and agrees with a full render after
-switching arms (`a_display_change_after_hover_reuses_clean_children`).
+During a whole render, a keyed item with one container can keep that
+container's children independently. A direct row of plain leaves keeps
+just the row's subscriptions. An item and any chain of conditions
+leading to its container occupy one span in the parent. Evaluate the
+conditions and container again when the item needs work. Place changed
+children in the container's own collection.
+
+When a route loop shares the region with an empty-state condition,
+extending a reply skips the loop over 500 earlier messages. Each press
+runs 22 bindings and makes nine key comparisons
+(`growing_a_reply_skips_the_previous_messages_inside_a_route`).
+When the route loop is the root's only content, the engine still
+renders each changed route entry in full.
+
+A change of item value, position or selected arm discards the saved
+children. A write to a local discards them at the frame that owns the
+local because handlers can capture it without reading it for display.
+Editing one counter leaves the other five mounted with their handlers,
+and moving the page preserves the count at its new position
+(`a_local_edit_skips_the_other_rows_but_rebinds_its_own_buttons`).
+The hover case skips at least 13 nodes on a display change beside a
+conditional header and agrees with a full render after switching arms
+(`a_display_change_after_hover_reuses_clean_children`).
 
 A window beside the loop keeps its own charge and subscriptions. In a
 30-item loop, changing two flags skips the other 28 three-node rows.
-A chain of conditions occupies one span. Follow each selected arm
-while it has no local slots and contains just the next condition or
-one container. The container can keep its children while the full arm
-address matches. Switching arms discards the old subscriptions and
-handler addresses. A page label change skips a header and three
-two-node rows, including after replacing an item or reopening the arm
+A page label change skips a header and three two-node rows, including
+after replacing an item or reopening the arm
 (`a_guard_that_stays_on_the_same_arm_keeps_its_rows`).
-A component with one container can keep its children separately
-if its arguments are lazy or it has no arguments or local
-slots. A window that can affect tab selection still supplies its rows’
+A component call can keep children separately when its body has a
+single container as its root. The call must evaluate its arguments
+lazily or have neither arguments nor local slots. A guarded call
+skips eight labels until the enclosing item changes under the same key
+(`a_guarded_component_reuses_rows_until_the_enclosing_item_changes`).
+A window that can affect tab selection still supplies its rows’
 panel facts. Check reachable component definitions and slot fills at mount.
 
 A mounted window row can recheck up to 16 bindings and conditions in the
@@ -1434,7 +1445,10 @@ When a stateless row has one wrapper with invariant fields and one
 conditional child, a changed cell can leave the wrapper empty. Recheck
 the guard with the current item and index. Keep the wrapper only if the
 guard still selects the empty arm and reads the same cells. A short
-circuit can change those reads while the result stays false. Moving a
+circuit can change those reads while the result stays false. Each row
+records its own first branch. A nested loop's last row can be empty
+while the enclosing page still has content
+(`an_empty_last_row_does_not_make_the_whole_page_empty`). Moving a
 91-page strip from page zero to page one keeps all 88 pages outside both
 preview bands. Check both root shapes against complete scene deltas with
 `cargo test -p exact-core-plan --lib sibling_tests`.
