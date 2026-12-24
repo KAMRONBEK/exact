@@ -905,7 +905,7 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     let field_src = include_str!("../../swift/FieldCommands.swift");
     let focus = include_str!("../../swift/FieldFocus.swift");
     let autofocus = include_str!("../../swift/FieldAutofocus.swift");
-    let search = include_str!("../../swift/HeaderSearch.swift");
+    let search = include_str!("../../search/HeaderSearch.swift");
     let start = search
         .find("@MainActor\nfunc floatingSearchEditor(")
         .unwrap();

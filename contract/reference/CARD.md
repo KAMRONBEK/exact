@@ -6,112 +6,112 @@
 Look up: `contract vocab <name> …`; list: `--all`.
 
 functions: call -> result
-  xs.at(i) -> T?  (-1 is last)
-  back(router) -> Router
-  calendarDiff(from, to, "years"|"months"|"days") -> number?  (YYYY-MM-DD)
-  ceil(n) -> number
-  xs.concat(ys) -> T[]
-  cos(rad) -> number
-  depth(router) -> number
-  elementFromPoint(x, y) -> option<string>
-  elementsFromPoint(x, y) -> string[]
-  encodeRouteSegment(text) -> string
-  encodeURIComponent(text) -> string
-  text.endsWith(suffix) -> bool
-  escapeHtml(text) -> string
-  xs.filter(x => bool) -> T[]
-  first(xs) -> T?
-  xs.flat() -> T[]
-  floor(n) -> number
-  formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow") -> string
-  formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string  (Today)
-  formatDecimal(units, digits) -> string  (cents to "12.34"; literal digits)
-  formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits?) -> string  (99.6%)
-  formatTime(ms, offset, "short"|"2-digit") -> string  ("2:13 PM"; offset: min east of UTC)
-  fragment(entry) -> string
-  frame(id) -> Geometry  (action)
-  go(router, location) -> Router
-  s.includes(x) -> bool  (text or list)
-  s.indexOf(x) -> number
-  s.isEmpty() -> bool
-  xs.join(sep) -> string
-  s.length -> number  (text or list)
-  xs.map(x => U) -> U[]
-  max(a, b) -> number
-  measure("id") -> Geometry  (action)
-  min(a, b) -> number
-  open(router, location) -> Router
-  params(router, parameterName) -> string[]
-  parseNumber(text) -> option<number>  (none for "12px")
-  performanceNow() -> number  (ms since launch)
-  push(router, location) -> Router
-  querySelectorAll(selector) -> string[]
-  range(n) -> number[]
-  rangeFrame(id, start, end) -> Geometry  (action)
-  replace(router, location) -> Router
-  text.replaceAll(find, with) -> string
-  reset(r, url) -> Router
-  round(n) -> number  (half up)
-  searchParam(entry, name) -> string
-  select(router, tabName) -> Router
-  sharedFiles(entry, name) -> SharedFiles
-  sin(rad) -> number
-  s.slice(start, end?) -> text|list
-  sortBy(xs, x => key, "desc"?) -> T[]
-  text.split(separator) -> string[]
-  stack(router) -> Entry[]
-  text.startsWith(prefix) -> bool
-  sum(xs) -> number
-  t("key", name=value) -> string  (localized)
-  n.toFixed(digits) -> string  (literal digits)
-  text.toLowerCase() -> string
-  top(router) -> Entry
-  x.toString() -> string
-  text.toUpperCase() -> string
-  text.trim() -> string
-  pending(subject)  current(resourceOrCollection)  failed(subject)  failure(subject)  path("route", args…)  localId("field")  empty(field=value, …)  some(expr)  DeclaredShape(field=value, …)  pendingMore(feed)  failedMore(feed)  failureMore(feed)  hasMore(feed)  capped(feed)
+xs.at(i) -> T?  (-1 is last)
+back(router) -> Router
+calendarDiff(from, to, "years"|"months"|"days") -> number?  (YYYY-MM-DD)
+ceil(n) -> number
+xs.concat(ys) -> T[]
+cos(rad) -> number
+depth(router) -> number
+elementFromPoint(x, y) -> option<string>
+elementsFromPoint(x, y) -> string[]
+encodeRouteSegment(text) -> string
+encodeURIComponent(text) -> string
+text.endsWith(suffix) -> bool
+escapeHtml(text) -> string
+xs.filter(x => bool) -> T[]
+first(xs) -> T?
+xs.flat() -> T[]
+floor(n) -> number
+formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow") -> string
+formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string  (Today)
+formatDecimal(units, digits) -> string  (cents to "12.34"; literal digits)
+formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits?) -> string  (99.6%)
+formatTime(ms, offset, "short"|"2-digit") -> string  ("2:13 PM"; offset: min east of UTC)
+fragment(entry) -> string
+frame(id) -> Geometry  (action)
+go(router, location) -> Router
+s.includes(x) -> bool  (text or list)
+s.indexOf(x) -> number  (-1 for none)
+s.isEmpty() -> bool
+xs.join(sep) -> string
+s.length -> number  (text or list)
+xs.map(x => U) -> U[]
+max(a, b) -> number
+measure("id") -> Geometry  (action)
+min(a, b) -> number
+open(router, location) -> Router
+params(router, parameterName) -> string[]
+parseNumber(text) -> option<number>  (none for "12px")
+performanceNow() -> number  (ms since launch)
+push(router, location) -> Router
+querySelectorAll(selector) -> string[]
+range(n) -> number[]
+rangeFrame(id, start, end) -> Geometry  (action)
+replace(router, location) -> Router
+text.replaceAll(find, with) -> string
+reset(r, url) -> Router
+round(n) -> number  (half up)
+searchParam(entry, name) -> string
+select(router, tabName) -> Router
+sharedFiles(entry, name) -> SharedFiles
+sin(rad) -> number
+s.slice(start, end?) -> text|list
+sortBy(xs, x => key, "desc"?) -> T[]  (stable)
+text.split(separator) -> string[]
+stack(router) -> Entry[]
+text.startsWith(prefix) -> bool
+sum(xs) -> number
+t("key", name=value) -> string  (localized)
+n.toFixed(digits) -> string  (literal digits)
+text.toLowerCase() -> string
+top(router) -> Entry
+x.toString() -> string
+text.toUpperCase() -> string
+text.trim() -> string
+pending(subject)  current(resourceOrCollection)  failed(subject)  failure(subject)  path("route", args…)  localId("field")  empty(field=value, …)  some(expr)  DeclaredShape(field=value, …)  pendingMore(feed)  failedMore(feed)  failureMore(feed)  hasMore(feed)  capped(feed)
 
-tags: attributes; on events. Every tag also takes CSS style attributes and colour roles (`contract vocab <style>`)
-  view box row column main nav article aside section header footer hr table caption thead tbody tfoot tr th td dl dt dd: id testId role title tabindex; on press hover keydown keyup focus blur contextmenu dblclick
-  text "…": markup; on selectionchange
-  image "…": alt; on load
-  button: disabled buttonStyle destructive; on press
-  link: href; on press
-  input: value type inputmode min max step maxlength placeholder enterkeyhint autocomplete autocapitalize autofocus disabled readonly checked name accept multiple; on input change submit select selectionchange beforeinput
-  textarea: value placeholder maxlength enterkeyhint; on input change select selectionchange beforeinput
-  select: value disabled; on change
-  option "…": value
-  time: datetime format
-  progress: value max start end
-  list: listStyle virtualized refreshing scroll-start; on reachstart reachend refresh
-  scroll: scrollTop navigationScroll keyboardDismissMode; on scroll scrollend
-  dialog: closedby; on cancel close
+tags: attributes; on events. Every tag also takes CSS styles and colour roles (`contract vocab <style>`)
+view box row column main nav article aside section header footer hr table caption thead tbody tfoot tr th td dl dt dd: id testId role title tabindex; on press hover keydown keyup focus blur contextmenu dblclick
+text "…": markup; on selectionchange
+image "…": alt; on load
+button: disabled buttonStyle destructive; on press
+link: href; on press
+input: value type inputmode min max step maxlength placeholder enterkeyhint autocomplete autocapitalize autofocus disabled readonly checked name accept multiple; on input change submit select selectionchange beforeinput
+textarea: value placeholder maxlength enterkeyhint; on input change select selectionchange beforeinput
+select: value disabled; on change
+option "…": value
+time: datetime format
+progress: value max start end
+list: listStyle virtualized refreshing scroll-start; on reachstart reachend refresh
+scroll: scrollTop navigationScroll keyboardDismissMode; on scroll scrollend
+dialog: closedby; on cancel close
 
 parts: use X from "exact:content"; an option is none or some(…)
-  SummaryCard(label="Streak", value="12", detail="days in a row", progress=some(0.4), symbol=some("symbol:star"))
-  StatBar(label="Protein", value="82 g", fraction=0.7, tint=none)
-  RingProgress(label="Steps", value="6,200", fraction=0.62, tint=none)
-  DoneMark(caption="Mon", done=true)
-  EmptyState(symbol="symbol:sparkles", title="No habits yet", message="Add one to start a streak.")
-  RowText(title="Oat milk", detail="2 in stock", value=some("$3.50"))
-  Badge(label="Requested", tint=some("#fdf1d8"), ink=some("#8a5800"))
-  RoundButton(label="Start", tint=some("-exact-system-green"), press=toggle, disabled=false, testId="start")
-  AnswerTile(label="Paris", status="idle", press=pick("Paris"), testId="answer-paris")
+SummaryCard(label="Streak", value="12", detail="days in a row", progress=some(0.4), symbol=some("symbol:star"))
+StatBar(label="Protein", value="82 g", fraction=0.7, tint=none)
+RingProgress(label="Steps", value="6,200", fraction=0.62, tint=none)
+DoneMark(caption="Mon", done=true)
+EmptyState(symbol="symbol:sparkles", title="No habits yet", message="Add one to start a streak.")
+RowText(title="Oat milk", detail="2 in stock", value=some("$3.50"))
+Badge(label="Requested", tint=some("#fdf1d8"), ink=some("#8a5800"))
+RoundButton(label="Start", tint=some("-exact-system-green"), press=toggle, disabled=false, testId="start")
+AnswerTile(label="Paris", status="idle", press=pick("Paris"), testId="answer-paris")
 
-test steps (app.test.contract, see contract/reference/docs/contract-grammar.md)
-  expect refusal "saved"
-  tap "id" (… contextmenu)
-  type "id" "text", type "id" key "Enter"
-  expect text "id" == "…"
-  expect name "id" == "…"
-  expect tree has "id" (missing) · expect disabled "id" (enabled) · expect focused "id" · expect state draft == ""
-  clock data · clock settle · clock +5000 · reload
-  expect layout "row" top == layout "header" bottom + 8 within 0.5
-  size 320x480, resize 500x600
-  back
-  fail fetch "<prefix>", pass fetch …
-  request POST "/items" {…} as grace expect 409
-  at "/item/7#moves", epoch, time-zone, locale, seed, before data
+test steps (app.test.contract; contract/reference/docs/contract-grammar.md)
+expect refusal "saved"
+tap "id" (… contextmenu)
+type "id" "text", type "id" key "Enter"
+expect text "id" == "…"
+expect name "id" == "…"
+expect tree has "id" (missing) · expect disabled "id" (enabled) · expect focused "id" · expect state draft == ""
+clock data · clock settle · clock +5000 · reload
+expect layout "row" top == layout "header" bottom + 8 within 0.5
+size 320x480, resize 500x600
+back
+fail fetch "<prefix>", pass fetch …
+request POST "/items" {…} as grace expect 409
+at "/item/7#moves", epoch, time-zone, locale, seed, before data
 
 ops: exact <verb> [web|ios] (target = test ID)
   open <url> · press <target> · type <target> --text <text> · back · scroll <target> --to end

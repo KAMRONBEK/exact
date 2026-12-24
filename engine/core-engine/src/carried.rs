@@ -1266,13 +1266,40 @@ pub(crate) fn image_edges(
     Ok(dir.image_edges(&text.try_string()?).unwrap_or_default())
 }
 
-/// Returns `true` when carried `PropId::Loading` is `"lazy"` (case-insensitive).
-#[cfg_attr(not(any(exact_canvas_images, feature = "ssr")), allow(dead_code))]
-pub(crate) fn image_is_lazy(props: &Properties) -> bool {
-    props.carried().is_some_and(|set| {
-        column_text(set.as_ref(), PropId::Loading)
-            .is_some_and(|s| s.with_str(|v| v.eq_ignore_ascii_case("lazy")))
-    })
+#[cfg(any(exact_canvas_images, not(exact_core_no_std)))]
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) enum ImageLoading {
+    #[default]
+    Normal,
+    Lazy,
+    CacheOnly,
+}
+
+#[cfg(any(exact_canvas_images, not(exact_core_no_std)))]
+impl ImageLoading {
+    pub fn read(set: Option<&dyn Set>) -> Self {
+        let Some(text) = set.and_then(|s| column_text(s, PropId::Loading)) else {
+            return Self::Normal;
+        };
+        text.with_str(|s| {
+            if s.eq_ignore_ascii_case("lazy") {
+                Self::Lazy
+            } else if s.eq_ignore_ascii_case("only-if-cached") {
+                Self::CacheOnly
+            } else {
+                Self::Normal
+            }
+        })
+    }
+
+    // Image events identify a request by generation, kind and unmodified source.
+    pub fn kind(self, kind: u32) -> u32 {
+        if kind == 0 && self == Self::CacheOnly {
+            3
+        } else {
+            kind
+        }
+    }
 }
 
 /// Computes the scaled `fraction * 1e6` state word for `Kind::Progress` nodes.

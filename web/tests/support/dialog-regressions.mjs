@@ -6,6 +6,8 @@ import {fixtureReady} from './browser.mjs';
 export const dialogCopySource = readFileSync('web/tests/fixtures/dialog-copy.contract', 'utf8');
 export const frameOfDialogs = ({evaluate}) => evaluate(`Array.from(document.querySelectorAll('dialog'), d =>
   [d.dataset.testid, d.id, d.open, d.getAttribute('popover'), ...Array.from(d.querySelectorAll('[commandfor]'), b => b.getAttribute('commandfor'))])`);
+export const dialogRelations = async p => (await frameOfDialogs(p)).map(([name,id,open,popover,...refs]) =>
+  [name, open, popover, refs.length, refs.every(ref => ref === id)]);
 export const openDialogs = async p => (await frameOfDialogs(p)).filter(([, , open]) => open).map(([, id]) => id);
 export const byTestId = name => `[data-testid="${name}"]`;
 

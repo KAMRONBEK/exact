@@ -62,6 +62,7 @@ fn row_raster_hooks_are_absent_unless_opted_in() {
         ..SwiftHooks::default()
     }
     .emit(&mut opted_in);
+    assert!(!opted_in.contains("func rowRasterNeedsImageView("));
     assert!(opted_in.contains("RowRasterHost.prepareApply("));
     assert!(opted_in.contains("RowRasterHost.detach(from: view)"));
     assert!(opted_in.contains("coordinateImageDecodedBudget"));

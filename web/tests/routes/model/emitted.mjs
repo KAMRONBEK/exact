@@ -293,7 +293,15 @@ function splitScript(out, html, launch) {
       if (!modules.has(path)) modules.set(path, load(path));
       return modules.get(path);
     }
-    return new vm.Script(launch, {importModuleDynamically}).runInContext(context);
+    new vm.Script(launch, {importModuleDynamically}).runInContext(context);
+    // The launch script starts the page without a promise. Its modules end when no import adds one.
+    return (async () => {
+      for (let loaded = 0; loaded < modules.size;) {
+        loaded = modules.size;
+        await Promise.all(modules.values());
+        await new Promise(setImmediate);
+      }
+    })();
   }});
 }
 

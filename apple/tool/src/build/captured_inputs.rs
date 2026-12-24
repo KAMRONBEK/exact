@@ -328,15 +328,15 @@ impl super::swift_hooks::SwiftHooks {
         let detail = self.header_search && self.owner.search_detail;
         let search_insets = self.search_field && self.padded_fields;
         sources.swift(self.owner.inspector && self.window_host, "swift/Inspector");
-        sources.swift(self.header_search, "swift/HeaderSearch");
-        sources.swift(self.header_search, "swift/SearchFont");
+        sources.swift(self.header_search, "search/HeaderSearch");
+        sources.swift(self.header_search, "search/SearchFont");
         let controls = self.owner.search_controls || self.owner.reloadable;
         let scopes = controls && self.select_control;
         sources.swift(controls && self.header_search, "controls/SearchControls");
         sources.swift(scopes, "scene/SearchOptions");
         sources.swift(scopes && self.header_search, "controls/HeaderScopes");
         sources.swift(scopes, "controls/SearchSegments");
-        sources.swift(detail, "swift/SearchResults");
+        sources.swift(detail, "search/SearchResults");
         sources.swift(keyboard, "swift/KeyboardHost");
         sources.swift(self.textarea, "swift/TextArea");
         sources.swift(self.decoration_checks, "tool/tests/fields/DecorationChecks");
@@ -344,8 +344,8 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(self.growing_textarea, "swift/GrowingTextArea");
         sources.swift(self.field_selection, "swift/TextAreaSelection");
         sources.swift(self.padded_fields, "swift/InsetTextField");
-        sources.swift(self.search_field, "swift/SearchField");
-        sources.swift(search_insets, "swift/InsetSearchTextField");
+        sources.swift(self.search_field, "search/SearchField");
+        sources.swift(search_insets, "search/InsetSearchTextField");
     }
 }
 

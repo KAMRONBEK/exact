@@ -9,8 +9,10 @@ import {basename, resolve} from 'node:path';
 import {brotliCompressSync, constants as compression} from 'node:zlib';
 import {cdpBrowser} from '../../tools/browser/launch.mjs';
 import {fixtureReady, webPublisher} from './support/browser.mjs';
+import {registerScrollCommands} from './support/scroll-commands.mjs';
 import {
-  byTestId, dialogCopySource, duplicateDialog, frameOfDialogs, openDialogs, outsideDialog, registerDialogRegressions,
+  byTestId, dialogCopySource, dialogRelations, duplicateDialog, frameOfDialogs, openDialogs, outsideDialog,
+  registerDialogRegressions,
 } from './support/dialog-regressions.mjs';
 
 const modes = ['release', 'development'];
@@ -887,7 +889,6 @@ test('publication selects only the requested helpers and records their bytes', a
     })));
 });
 
-
 test('publications without focus helpers match the base publisher digests', async () => {
   const digest = html => createHash('sha256').update(html).digest('hex');
   const fixtures = [
@@ -1209,8 +1210,6 @@ for (const mode of modes) {
 }
 
 const workspace = 'panes-workspace';
-const dialogRelations = async p => (await frameOfDialogs(p)).map(([name,id,open,popover,...refs]) =>
-  [name, open, popover, refs.length, refs.every(ref => ref === id)]);
 const activeDialogOpener = `typeof document.querySelector('${byTestId(workspace + '-open')}')?.onclick==='function'`;
 const dialogScene = async p => [
   await dialogRelations(p),
@@ -1285,6 +1284,7 @@ component Other:
 }
 
 registerDialogRegressions({modes, page, publish, publisher, press, pointerAt, replaceOnce});
+registerScrollCommands({modes, page, publisher:() => publisher, temp:() => temp});
 
 for (const mode of modes) {
   test(`${mode} a nested pane opens and closes only its own dialog`, async () => {

@@ -271,6 +271,7 @@ selection_flags! {
         keep_running: true from config.window.keep_running,
         accessory: true from config.accessory,
         image_data: true,
+        image_cache_only: true from contract::cache_only_image(plan).is_some(),
         image_edges: true from selection::native_property(plan, &[PropId::SafeAreaExtend]),
         symbol_paint: true from has_style(plan, StyleId::SymbolRendering),
         field: true from selection::native(plan, "Field"),

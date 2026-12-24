@@ -91,6 +91,7 @@ pub(crate) struct Page {
     popover_display: bool,
     pub animation_style: String,
     pub paired_paint: bool,
+    pub media_styles: bool,
     pub destructive_ink: props::destructive::Ink,
     pub head: exact_plan_kernel_helpers::head::Head,
     pub hero_preloads: Vec<String>,
@@ -275,6 +276,7 @@ pub(crate) fn project_plan<'p>(
     }
     let mut page = Page {
         cold_control: Some(()),
+        media_styles: live,
         head: runner.head(),
         active,
         root_mode: crate::window_mode::initial(plan, runner),
@@ -284,6 +286,8 @@ pub(crate) fn project_plan<'p>(
     page.cold.routed = plan.router.is_some();
     census.layout_defaults = styles::LayoutDefaults::default();
     census.editable_button_layout = false;
+    census.input = false;
+    census.events_multiple = false;
     census.root_height = false;
     census.local_insets = 0;
     census.paired_paint = false;
@@ -762,6 +766,12 @@ fn open(
     let share = (census.native && census.css_sheet.enabled)
         || crate::css_sheet::can_share_class(plan, site, census);
     let split_prefix = share && hoist == Hoist::Prefix;
+    let share_mode = *live
+        && share
+        && hoist != Hoist::None
+        && !excluded.is_empty()
+        && crate::mode::retained(plan)
+        && crate::mode::folded(plan, site).is_none();
     let label = live
         .then(|| crate::resource::range_rows::plain_label(plan, site, tag))
         .flatten();
@@ -771,7 +781,7 @@ fn open(
         site.0,
         plan,
         census,
-        census.literal_window.map(|_| runner),
+        (census.literal_window.is_some() || share_mode).then_some(runner),
         if split_prefix { Some(&excluded) } else { None },
     );
     let (css, prefix_split) = if census.development {
@@ -795,7 +805,7 @@ fn open(
         .mask
         .iter()
         .any(|id| styles::paired_value(node.style.get(id)));
-    if *live && !page.paired_paint {
+    if *live && !page.paired_paint && crate::bindings::styles::has_live_shadow(plan, site) {
         census.mounted_shadows.insert(site.0 as usize);
     }
     if *live && matches!(node.node_type, NodeType::Control | NodeType::TextInput) && kind != 0 {
@@ -830,7 +840,9 @@ fn open(
     if census.control_paint.contains_key(&(site.0 as usize)) {
         attrs.push_str(&format!(" data-exact-control=\"{}\"", site.0));
     }
-    if let Some(name) = census.pointer.marker(site.0) {
+    if let Some((name, paint)) = census.pointer.marker(site.0) {
+        page.paired_paint |= paint.paired;
+        page.media_styles = true;
         attrs.push_str(&format!(" {name}=\"{}\"", site.0));
     }
     attrs.push_if(
@@ -1167,11 +1179,15 @@ fn open(
     }
     page.html.push_str(&format!("<{tag}{attrs}"));
     if let Some((static_css, dyn_css)) = prefix_split {
-        page.html
-            .push_str(&census.css_sheet.html_prefix_attr(&static_css));
-        page.html
-            .push_str(&styles::html_css(&dyn_css, styles::HtmlCss::Attribute));
-        page.html.push('"');
+        if dyn_css.is_empty() {
+            page.html.push_str(&census.css_sheet.html_attr(&static_css));
+        } else {
+            page.html
+                .push_str(&census.css_sheet.html_prefix_attr(&static_css));
+            page.html
+                .push_str(&styles::html_css(&dyn_css, styles::HtmlCss::Attribute));
+            page.html.push('"');
+        }
     } else if !css.is_empty() {
         if share && hoist == Hoist::Site {
             page.html.push_str(&census.css_sheet.html_attr(&css));

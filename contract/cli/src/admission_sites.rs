@@ -42,6 +42,28 @@ pub fn binding_declarations(
 #[path = "press_detail.rs"]
 mod press_detail;
 
+/// The first image that can request a cache-only read, including an inactive choice.
+pub fn cache_only_image(plan: &Plan) -> Option<usize> {
+    cache_only_images(plan).next()
+}
+
+fn cache_only_images(plan: &Plan) -> impl Iterator<Item = usize> + '_ {
+    use exact_core_plan::{closed_string_words, node_bindings, BindingKey};
+    plan.nodes.iter().enumerate().filter_map(|(index, node)| {
+        let cached = node.node_type == NodeType::Image as u8
+            && node_bindings(plan, &node).any(|b| {
+                if !b.is_prop(PropId::Loading) {
+                    return false;
+                }
+                let mut found = false;
+                !closed_string_words(plan, &b, |v| {
+                    found |= v.eq_ignore_ascii_case("only-if-cached")
+                }) || found
+            });
+        cached.then_some(index)
+    })
+}
+
 fn alert_checkbox_refusal(target: &str, span: Span) -> CompileError {
     let remedy = if target == "ios" {
         "Use a plain `dialog` without `role=\"alertdialog\"` and add `switch` to the checkbox."
@@ -56,27 +78,55 @@ fn alert_checkbox_refusal(target: &str, span: Span) -> CompileError {
     .into()
 }
 
-pub(crate) fn check_saved_host_support(plan: &Plan, target: &str) -> Result<(), Vec<CompileError>> {
-    let mut errors = Vec::new();
+pub(crate) fn check_saved_host_support(
+    plan: &Plan,
+    target: &str,
+    input: &Path,
+    target_result: Result<(), Vec<CompileError>>,
+) -> Result<(), Vec<CompileError>> {
+    let mut errors = image_refusals(plan, target, None);
+    if exact_core_plan::lists::uses_section_reorder(plan) {
+        errors.extend(section_reorder_error(target, Span::default()));
+    }
     if target != "web" && crate::has_mounted_reorder(plan) {
         errors.push(crate::collection::grid_refusal(target, Span::default()).into());
     }
     if !matches!(target, "macos" | "web") && exact_core_plan::alert_checkboxes(plan) {
         errors.push(alert_checkbox_refusal(target, Span::default()));
     }
-    if errors.is_empty() {
-        Ok(())
-    } else {
-        Err(errors)
+    if let Err(other) = target_result {
+        errors.extend(other);
     }
+    for error in &mut errors {
+        error.file.get_or_insert_with(|| input.into());
+    }
+    errors.is_empty().then_some(()).ok_or(errors)
 }
 
-pub(crate) fn section_reorder_error(target: &str, span: Span) -> Option<CompileError> {
+fn section_reorder_error(target: &str, span: Span) -> Option<CompileError> {
     (!matches!(target, "ios" | "web")).then(|| contract_lower::LowerError {
         id: "lower-reorder-collection",
         message: format!("`{target}` cannot reorder a grouped section. Remove `reorderdrop` and `reorderFor` or target iOS or web."),
         span,
     }.into())
+}
+
+fn image_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
+    if matches!(target, "ios" | "macos") {
+        return Vec::new();
+    }
+    cache_only_images(plan).map(|node| {
+        let at = map.and_then(|m| m.named_binding_source(node, "loading"));
+        let mut error = CompileError::from(contract_lower::LowerError {
+            id: "lower-attr-value",
+            message: format!(
+                r#"`{target}` cannot read an image with `loading="only-if-cached"`. Target iOS or macOS, or omit `loading` to allow a download."#
+            ),
+            span: at.map_or_else(Span::default, |(_, span)| span),
+        });
+        error.file = at.map(|(file, _)| file.into());
+        error
+    }).collect()
 }
 
 impl SourceMap {
@@ -91,8 +141,9 @@ impl SourceMap {
         target: &str,
         plan: &Plan,
     ) -> Result<(), Vec<CompileError>> {
-        let sites = self.unpruned().map_or(&self.sites, |(_, map)| &map.sites);
-        let mut errors = Vec::new();
+        let (full, map) = self.unpruned().map_or((plan, self), |(p, m)| (p, m));
+        let sites = &map.sites;
+        let mut errors = image_refusals(full, target, Some(map));
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };

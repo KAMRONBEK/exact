@@ -696,14 +696,14 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
         source.push_str(include_str!("../../controls/FieldLength.swift"));
         source.push_str(include_str!("../../swift/FieldCompletionReturn.swift"));
         source.push_str(include_str!("../../swift/CompositionEnd.swift"));
-        source.push_str(include_str!("../../swift/SearchField.swift"));
+        source.push_str(include_str!("../../search/SearchField.swift"));
         let field = swift.join("Field.swift");
-        let font = swift.join("SearchFont.swift");
+        let font = root().join("apple/search/SearchFont.swift");
         let insets = swift.join("InsetTextField.swift");
         let mut files: Vec<&Path> = vec![&scene, &field, &font, &hooks, &harness];
         if padded {
             files.push(&insets);
-            source.push_str(include_str!("../../swift/InsetSearchTextField.swift"));
+            source.push_str(include_str!("../../search/InsetSearchTextField.swift"));
         } else {
             defines.push("UNPADDED");
         }

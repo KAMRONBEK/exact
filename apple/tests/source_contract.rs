@@ -19,7 +19,7 @@ fn sources(directory: &Path, out: &mut Vec<std::path::PathBuf>) {
 /// Folders of the UIKit host whose files are compiled only for an app that uses the feature.
 /// They keep the source rules of `swift` and share its limit on distinct flags; its limits on
 /// lines and `#if` directives count `swift` alone.
-const OPTIONAL_HOSTS: &[&str] = &["fold"];
+const OPTIONAL_HOSTS: &[&str] = &["fold", "search"];
 
 fn swift_files(folder: &str) -> Vec<std::path::PathBuf> {
     fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(folder))
@@ -501,8 +501,6 @@ fn swift_observers_count_toward_the_host_and_presenters_count_toward_both_limits
         "InlineParagraph.swift",
         "TextMeasurement.swift",
         "Field.swift",
-        "HeaderSearch.swift",
-        "SearchResults.swift",
         "Inspector.swift",
         "SheetReturn.swift",
     ] {

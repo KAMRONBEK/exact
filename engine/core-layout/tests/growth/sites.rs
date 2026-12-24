@@ -325,15 +325,13 @@ fn the_call_that_ends_a_revalidation_frees_its_answers_a_page_a_step_at_65_536_b
 
 /// `text/engine/src/itemize.rs`, a paragraph cancelled while its open brackets are
 /// at their most: the frame holds them in parts of 256, and the release that takes
-/// the frame frees every part, 4,096 of them at 1,048,576 open brackets. That is one
-/// call, and it is under the bound, 105,563 instructions: a part freed is some tens
+/// the frame frees every part, 4,096 of them at 1,048,575 open brackets. That is one
+/// call, and it is under the bound, 127,662 instructions: a part freed is some tens
 /// of them. The stack is seen full and not supposed so: the blocks of a part's size
-/// that one release frees are counted (`resident::waiting`), each 512 polls across the
-/// itemizer's pass, and from the fullest of those the last poll before the pass ends
-/// is searched for, after which a release frees none of them. The cancellation read is
-/// the one there, whose release frees every part the paragraph's brackets fill. The
-/// parts are not handed to the arena, which would add the hand-off to every paragraph
-/// for a call that is a tenth of the bound at the envelope's edge.
+/// that one release frees are counted (`resident::waiting`), each 2,048 polls across the
+/// layout, and the poll with the most of them is searched for around the fullest of
+/// those. The parts are not handed to the arena, which would add the hand-off to every
+/// paragraph for a call that is an eighth of the bound at the envelope's edge.
 #[test]
 #[ignore = "release arm64 macOS instruction readings; run alone"]
 fn a_paragraph_cancelled_with_its_brackets_open_is_released_under_the_bound() {
@@ -343,13 +341,17 @@ fn a_paragraph_cancelled_with_its_brackets_open_is_released_under_the_bound() {
     let size = envelopes::limit("chars:closing-brackets", envelopes::PRODUCT).unwrap() as usize;
     let build = || worlds::open_brackets(size);
     let freed = |polls| scripts::cancelled(build(), polls, PART, &mut Trace::unread());
-    let coarse: Vec<_> = (66_560..80_000)
-        .step_by(512)
+    let coarse: Vec<_> = (0..scripts::first_polls(build()))
+        .step_by(2_048)
         .map(|polls| (freed(polls), polls))
         .collect();
     let &(parts, from) = coarse.iter().max().unwrap();
+    let ahead = coarse
+        .iter()
+        .rfind(|(parts, polls)| *parts == 0 && *polls < from);
+    let ahead = ahead.expect("a poll before the pass").1;
     // Between a poll that leaves the stack at its fullest yet and one that has let it go.
-    let (mut held, mut gone, mut most) = (from, from + 512, parts);
+    let (mut held, mut gone, mut most) = (from, from + 2_048, parts);
     while gone - held > 1 {
         let middle = (held + gone) / 2;
         match freed(middle) {
@@ -357,7 +359,7 @@ fn a_paragraph_cancelled_with_its_brackets_open_is_released_under_the_bound() {
             _ => gone = middle,
         }
     }
-    println!("SITE the brackets are at their most after {held} polls: {most} parts");
+    println!("SITE most blocks of a part's size, {most}, after {held} polls");
     assert!(most >= size.div_ceil(256), "the stack is not full: {most}");
     let calls = thrice(|t| {
         scripts::cancelled(build(), held, PART, t);
@@ -365,7 +367,7 @@ fn a_paragraph_cancelled_with_its_brackets_open_is_released_under_the_bound() {
     let what = format!("cancelled at its fullest, after {held} polls");
     let (_, full) = dearest(&what, size, "characters", &calls);
     let before = thrice(|t| {
-        scripts::cancelled(build(), 66_560, PART, t);
+        scripts::cancelled(build(), ahead, PART, t);
     });
     let (_, empty) = dearest("cancelled before the pass", size, "characters", &before);
     assert!(full > 4 * empty && full <= BOUND, "{full} over {empty}");

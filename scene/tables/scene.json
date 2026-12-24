@@ -2200,9 +2200,9 @@
           "u32",
           [
             0,
-            2
+            3
           ],
-          "0 URL, 1 bundled asset, 2 resolved symbol (Apple SF name or portable role/icon token for path-drawing hosts)"
+          "0 URL, 1 bundled asset, 2 resolved symbol (Apple SF name or portable role/icon token for path-drawing hosts), 3 cache-only URL"
         ],
         [
           "source",

@@ -470,6 +470,8 @@ grow = [
   [25, "Reading charts count calendar days across clock changes, show full or narrow weekday labels and display percentages at the requested precision on native and web hosts."],
   [144, "A resource over a `live` source shows other people's changes by asking again from the browser, unseen until an answer differs, and a page without one keeps its bytes."],
   [106, "Web popups can stay open when focus moves between their controls, even when those controls have no IDs."],
+  [189, "Responsive pages paint the matching layout and colors before activation and share static styles across live links, theme changes and parallel route publications."],
+  [20, "The frame that places a routed page leaves the boxes that a command has scrolled since the page opened."],
 ]
 
 [[piece]]
@@ -484,6 +486,7 @@ seeded = "cargo test -p exact-governs --test pieces seeded_"
 interface = "cli/op/src/lib.rs"
 ceiling = 7750
 grow = [
+  [1, "Give the warning about a field that shows nothing on iOS its own diagnostic id."],
   [37, "Report Windows packaging blockers and share the command for inspecting a build plan (LLP 1209.002 D1)."],
   [-46, "Fit Windows Android resource staging within the existing CLI budget (LLP 1209.002 D1)."],
   [46, "Stage Windows Android resources and check host compatibility before packaging (LLP 1209.002 D1)."],
@@ -635,6 +638,7 @@ grow = [
   [67, "The CLI names openBrowser when a chosen host cannot present a source link and preserves build requirements for apps that only list the package."],
   [1, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
   [17, "The iOS check compiles named TypeScript sources as the standalone build does and warns when the tools are missing."],
+  [42, "Linux apps with the delivery grant can post, replace and withdraw session reminders through the desktop portal while other apps keep their existing presenter and dependencies."],
 ]
 
 [[piece]]
@@ -1667,6 +1671,7 @@ grow = [
   [203, "Standalone iOS apps can colour ranges in a native textarea while preserving the typing style and hiding decorations during composition."],
   [92, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
   [13, "An app with a `live` source gets its own Core archive, and other apps keep theirs."],
+  [166, "Apple apps can show cached remote images offline, report misses after a resize and fetch the same URL when ordinary loading resumes."],
 ]
 
 [[piece]]
@@ -2596,6 +2601,8 @@ grow = [
   [35, "Reading charts count calendar days across clock changes, show full or narrow weekday labels and display percentages at the requested precision on native and web hosts."],
   [5, "Say what app.ts returned when its reply is not the declared type. A function in `app.ts` that returned a wrong type failed with \"Truncated { needed: 1, available: 0 }\", whatever the mistake was."],
   [493, "A resource over a `live` source shows other people's changes on every native host by asking again, unseen until an answer differs, and an app without one links none of it."],
+  [39, "Apple apps can show cached remote images offline, report misses after a resize and fetch the same URL when ordinary loading resumes."],
+  [69, "Hostless tests send Back to the active dialog before navigation and respect its dismissal policy even in a recycled list row."],
 ]
 
 [[piece]]
@@ -4765,6 +4772,7 @@ grow = [
   [3, "A hidden run inside a paragraph is neither measured, drawn nor spoken on any native host."],
   [8, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
   [1, "An app with a `live` source is admitted with the decoder that reads it."],
+  [198, "Linux apps with the delivery grant can post, replace and withdraw session reminders through the desktop portal while other apps keep their existing presenter and dependencies."],
 ]
 
 [[piece]]
@@ -4847,6 +4855,7 @@ grow = [
   [1, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
   [13, "A web app can float a playing video and release its source safely when a request is canceled or the player leaves an embedded page."],
   [12, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
+  [13, "Linux apps with the delivery grant can post, replace and withdraw session reminders through the desktop portal while other apps keep their existing presenter and dependencies."],
 ]
 
 [[piece]]

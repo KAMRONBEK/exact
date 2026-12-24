@@ -160,7 +160,7 @@ pub(crate) fn sheets(
     layout_css.push_str(html_css(&accent.css, HtmlCss::StyleElement).as_ref());
     if insets != 0 {
         let selector = census.fragment.as_ref().map_or(":root", |_| ":scope");
-        local_insets(&mut layout_css, selector, insets, sheet);
+        census.css_sheet.inline_direction |= local_insets(&mut layout_css, selector, insets, sheet);
     }
     let cover = page.covered || census.embed.is_some() && routes::joined(plan);
     let route_css = if cover && page.split_style.is_empty() {
@@ -816,8 +816,7 @@ pub(crate) fn project_parallel(
         let handles = shared
             .routes
             .chunks(chunk)
-            .enumerate()
-            .map(|(thread, docs)| {
+            .map(|docs| {
                 let (routing, checked_locations) = (&routing, &checked_locations);
                 let worker = std::thread::Builder::new().stack_size(stack);
                 let run = move || {
@@ -834,7 +833,7 @@ pub(crate) fn project_parallel(
                     plan.facts.snapshot_index = routing.index();
                     let locations = routes::CheckedLocations::checked(checked_locations.clone());
                     plan.locations = Some(&locations);
-                    let mut census = worker_census(thread);
+                    let mut census = worker_census();
                     #[cfg(test)]
                     {
                         census.publication_work = plan.facts.publication_work.clone();

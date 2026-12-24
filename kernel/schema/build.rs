@@ -355,7 +355,8 @@ fn generate(schema: &Schema, digest: u64) -> String {
     for row in &schema.props {
         if let Some((values, native)) = &row.image_hint {
             assert!(
-                !values.is_empty() && native.starts_with("inert:"),
+                !values.is_empty()
+                    && (native.starts_with("inert:") || native.starts_with("native:")),
                 "image hint needs values and a native disposition"
             );
             writeln!(

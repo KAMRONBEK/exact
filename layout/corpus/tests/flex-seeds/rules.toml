@@ -8,7 +8,7 @@ remove = [["layout.rs", "if item.auto[before] || item.auto[after] {", "if false 
 
 [static-baseline]
 families = ["static", "root"]
-remove = [["layout.rs", "AlignItems::Baseline => AlignItems::Start,", "AlignItems::Baseline => AlignItems::FlexStart,"]]
+remove = [["layout/cold.rs", "AlignItems::Baseline => AlignItems::Start,", "AlignItems::Baseline => AlignItems::FlexStart,"]]
 
 [text-minimum]
 families = ["text", "keywords"]
@@ -16,7 +16,7 @@ remove = [["item.rs", "self.minimum = Some((suggestion - edges).max(ZERO));", "s
 
 [keyword-preference]
 families = ["keywords"]
-remove = [["item.rs", "keywords: s.flex_item_keywords,", "keywords: { let mut k = s.flex_item_keywords; k.set_preferred(0, None); k.set_preferred(1, None); k },"]]
+remove = [["item.rs", "let mut keywords = s.flex_item_keywords;", "let mut keywords = { let mut k = s.flex_item_keywords; k.set_preferred(0, None); k.set_preferred(1, None); k };"]]
 
 [keyword-basis]
 families = ["keywords"]
@@ -24,7 +24,7 @@ remove = [["item.rs", "let basis = match self.keywords.basis() {", "let basis = 
 
 [keyword-contribution]
 families = ["keywords"]
-remove = [["intrinsic.rs", "match s.flex_item_keywords.preferred(0) {", "match None {"]]
+remove = [["intrinsic.rs", "let value = match pref_kw {", "let value = match pref_kw.filter(|_| false) {"]]
 
 [fit-content]
 families = ["keywords"]
@@ -33,41 +33,41 @@ remove = [["item.rs", "offer.min(sizes.max_content).max(sizes.min_content)", "si
 [row-basis]
 controls = '(Percent\(0\) grow|content row margin width basis 10%)'
 families = ["basis", "margins"]
-remove = [["item.rs", "resolve_length(s.flex_basis, basis[c.main], calc)", "resolve_length(s.flex_basis, c.basis()[c.main], calc)"]]
+remove = [["item.rs", "value => resolve_length(value, basis[c.main], calc)?,", "value => resolve_length(value, c.basis()[c.main], calc)?,"]]
 
 [column-basis]
 controls = 'content column Percent\(0\)'
 families = ["basis"]
-remove = [["item.rs", "resolve_length(s.flex_basis, basis[c.main], calc)", "resolve_length(s.flex_basis, if c.main == 1 { basis[1].or(Some(ZERO)) } else { basis[0] }, calc)"]]
+remove = [["item.rs", "value => resolve_length(value, basis[c.main], calc)?,", "value => resolve_length(value, if c.main == 1 { basis[1].or(Some(ZERO)) } else { basis[0] }, calc)?,"]]
 
 [percentage-margin]
 families = ["margins"]
-remove = [["item.rs", "resolve_lengths(s.margin, [basis[0]; 4], calc)", "resolve_lengths(s.margin, [c.basis()[0]; 4], calc)"]]
+remove = [["item.rs", "resolve_signed_edges(&s.margin, basis[0], calc)?", "resolve_signed_edges(&s.margin, c.basis()[0], calc)?"]]
 
 [percentage-preference]
 families = ["margins", "basis"]
-remove = [["item.rs", "resolve_length(s.size[axis], basis[c.main], calc)", "resolve_length(s.size[axis], c.basis()[c.main], calc)"]]
+remove = [["item.rs", "let specified = metrics.size[axis].map(", "let specified = metrics.size[axis].filter(|_| resolve_length(s.size[axis], c.basis()[c.main], calc).is_ok_and(|v| v.is_some())).map("]]
 
 [baseline-line-order]
 families = ["margins", "ratio"]
-remove = [["layout.rs", "let reverse_lines = c.main == 0 && c.flex_reverse[1];", "let reverse_lines = false;"]]
+remove = [["layout.rs", "let reverse_lines = c.flex_reverse[b];", "let reverse_lines = false;"]]
 
 [ratio-cross]
 families = ["ratio"]
-remove = [["item.rs", ".filter(|_| !ratio_content_floor)", ".filter(|_| false)"]]
+remove = [["item.rs", "} else if cross.is_some() || ratio_content_floor {", "} else if true {"]]
 
 [keyword-stretch]
 families = ["keywords"]
-remove = [["item.rs", "&& s.flex_item_keywords.preferred(other).is_none()", ""]]
+package = "api"
+remove = [["style.rs", "&& self.flex_item_keywords.preferred(cross).is_none()", ""]]
 
 [intrinsic-bounds]
 families = ["ratio"]
-remove = [["intrinsic.rs", "min_content: self.c.metrics.clamp(0, min),", "min_content: min,"],
-          ["intrinsic.rs", "max_content: self.c.metrics.clamp(0, max.max(min)),", "max_content: max.max(min),"]]
+remove = [["intrinsic.rs", "let sizes = raw.constrained(limits, None, None);", "let sizes = raw;"]]
 
 [wrapped-column-contribution]
 families = ["ratio"]
-remove = [["item.rs", "&& parent.available[0] == Available::MaxContent", "&& false"]]
+remove = [["item/cross_fit.rs", "&& parent.available[0] == Available::MaxContent", "&& false"]]
 
 [main-minimum-wins]
 families = ["ratio"]
@@ -104,31 +104,32 @@ remove = [["layout.rs", "i64::from(l.cross.raw()) - i64::from(size[b].raw()) - i
 
 [main-margin-box]
 families = ["margins"]
-remove = [["layout.rs", "let extras = item.margin_sum(c, a) + i64::from(item.metrics.edges[item.axis].raw());", "let extras = i64::from(item.metrics.edges[item.axis].raw());"]]
+remove = [["item.rs", "self.margin_sum(c, c.main) + i64::from(self.metrics.edges[self.axis].raw())", "{ let _ = c; i64::from(self.metrics.edges[self.axis].raw()) }"]]
 
 [baseline-margin]
 families = ["margins"]
-remove = [["layout.rs", "let ascent = item.baseline + item.margin[before];", "let ascent = item.baseline;"]]
+remove = [["alignment.rs", "let ascent = baseline + item.margin[before];", "let ascent = baseline;"]]
 
 [baseline-synthesized]
 families = ["margins"]
-remove = [["layout.rs", "f.baselines.first.unwrap_or(item.natural)", "f.baselines.first.unwrap_or(ZERO)"]]
+package = "api"
+remove = [["types.rs", "None => size,", "None => LayoutUnit::ZERO,"]]
 
 [baseline-wrap-reverse]
 families = ["margins"]
-remove = [["layout.rs", "item.natural - baseline", "baseline"]]
+remove = [["alignment.rs", "if c.flex_reverse[axis] {", "if c.flex_reverse[axis] && c.main == 1 {"]]
 
 [baseline-column]
 families = ["margins"]
-remove = [["layout.rs", "} else if c.reverse[b] {", "} else if false {"]]
+remove = [["alignment.rs", "if c.flex_reverse[axis] {", "if c.main == 1 {\n                U::ZERO\n            } else if c.flex_reverse[axis] {"]]
 
 [baseline-auto-margins]
 families = ["margins"]
-remove = [["layout.rs", "if item.align == AlignItems::Baseline && !item.auto[before] && !item.auto[after] {", "if item.align == AlignItems::Baseline {"]]
+remove = [["layout.rs", "if item.shares_baseline(c) {", "if item.align == AlignItems::Baseline || item.shares_baseline(c) {"]]
 
 [baseline-line-size]
 families = ["margins"]
-remove = [["layout.rs", "l.cross = l.cross.max(l.ascent.unwrap_or(ZERO) + l.descent);", ""]]
+remove = [["layout.rs", "l.cross = l.groups.extent(outer);", "l.cross = outer;"]]
 
 [static-distribution]
 families = ["static", "root"]
@@ -150,15 +151,17 @@ remove = [["types.rs", "let reversed = containing.writing.reversed_physical_axes
 
 [basis-caps-contribution]
 families = ["basis"]
-remove = [["intrinsic.rs", "value = value.min(base);", ""]]
+remove = [["intrinsic.rs", "(border > base && s.flex_grow == 0.)", "false"],
+          ["intrinsic.rs", "value = value.min(base);", ""]]
 
 [basis-floors-contribution]
 families = ["basis"]
-remove = [["intrinsic.rs", "value = value.max(base);", ""]]
+remove = [["intrinsic.rs", "|| (border < base && s.flex_shrink == 0.);", ";"],
+          ["intrinsic.rs", "value = value.max(base);", ""]]
 
 [ratio-base]
 families = ["ratio"]
-remove = [["item.rs", ".and_then(|v| metrics.ratio(s, axis, v))", ".and_then(|_| None::<U>)"]]
+remove = [["item.rs", "let size = metrics.ratio(s, axis, cross)?;", "let size = metrics.ratio(s, axis, cross).filter(|_| false)?;"]]
 
 [minimum-transferred-upper]
 families = ["ratio"]
@@ -174,11 +177,11 @@ remove = [["item.rs", "max: self.metrics.max[self.axis].unwrap_or(U::MAX) - self
 
 [transferred-cross-bounds]
 families = ["ratio"]
-remove = [["item.rs", ".map(|v| self.metrics.clamp(b, v))", ""]]
+remove = [["item.rs", ".map(|v| (self.metrics.clamp(b, v), Definite(true)))", ".map(|v| (v, Definite(true)))"]]
 
 [contribution-bounds]
 families = ["ratio"]
-remove = [["intrinsic.rs", "let mut border = item.metrics.clamp(0, value);", "let mut border = value;"]]
+remove = [["intrinsic.rs", "let mut border = item.metrics.clamp(child_inline_axis, value);", "let mut border = value;"]]
 
 [static-offer]
 package = "api"
@@ -191,7 +194,7 @@ remove = [["types.rs", "self.static_space(axis, origin, size).1", "self.static_r
 
 [share-css-order]
 families = ["drawn"]
-remove = [["distribution.rs", "let index = if matches!(self.pass, Pass::Shares) {", "let index = if matches!(self.pass, Pass::Weights) {"]]
+remove = [["distribution.rs", "let index = if matches!(self.pass, Pass::Shares) {", "let index = if !matches!(self.pass, Pass::Shares) {"]]
 
 [share-toward-zero]
 families = ["drawn"]

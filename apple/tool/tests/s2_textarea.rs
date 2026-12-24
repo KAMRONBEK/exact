@@ -475,7 +475,7 @@ fn seeded_sources(
 
 // Include the header's editor binding and composition observer without the navigation stack.
 fn search_events(dir: &Path) -> PathBuf {
-    let header = include_str!("../../swift/HeaderSearch.swift");
+    let header = include_str!("../../search/HeaderSearch.swift");
     let section = |from: &str, to: &str| {
         let text = &header[header.find(from).unwrap()..];
         &text[..text.find(to).unwrap()]

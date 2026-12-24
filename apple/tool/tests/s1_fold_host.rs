@@ -1209,7 +1209,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
         );
     let fold_src = fs::read_to_string(root.join("apple/fold/FoldHost.swift")).unwrap();
     let vp_src = fs::read_to_string(root.join("apple/swift/Viewport.swift")).unwrap();
-    let search = include_str!("../../swift/HeaderSearch.swift")
+    let search = include_str!("../../search/HeaderSearch.swift")
         .split_once("\n#if SCROLL && VIEWPORT\n")
         .unwrap()
         .1

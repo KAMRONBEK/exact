@@ -1015,11 +1015,11 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
 #[test]
 fn detail_search_keeps_a_push_visible_across_result_replacement() {
     let root = repo_root();
-    let source = root.join("apple/swift/SearchResults.swift");
+    let source = root.join("apple/search/SearchResults.swift");
     let probe = root.join("apple/tool/tests/navigation/DetailSearch.swift");
     let tmp = tempfile::tempdir().unwrap();
     let bin = tmp.path().join("detail_search");
-    let header = root.join("apple/swift/HeaderSearch.swift");
+    let header = root.join("apple/search/HeaderSearch.swift");
     let controls = root.join("apple/controls/SearchControls.swift");
     let options = root.join("apple/scene/SearchOptions.swift");
     let segments = root.join("apple/controls/SearchSegments.swift");

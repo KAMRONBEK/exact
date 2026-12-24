@@ -199,11 +199,10 @@ final class ImageDecodeScheduler: @unchecked Sendable {
 
   @discardableResult
   func enqueue(
-    priority: ImagePriority,
+    id: UUID = UUID(), priority: ImagePriority,
     isCancelled: @escaping () -> Bool = { false },
     work: @escaping () -> Void
   ) -> UUID {
-    let id = UUID()
     lock.withLock {
       append(Job(id: id, isCancelled: isCancelled, run: work), to: priority.rawValue)
     }
@@ -241,6 +240,12 @@ final class ImageDecodeScheduler: @unchecked Sendable {
     if let job = remove(id) { append(job, to: priority.rawValue) }
     lock.unlock()
   }
+
+  #if DEVELOPMENT
+    func pendingPriority(_ id: UUID) -> ImagePriority? {
+      lock.withLock { locations[id].flatMap { ImagePriority(rawValue: $0.bucket) } }
+    }
+  #endif
 
   private func nextJob() -> Job? {
     guard active < maxConcurrent else { return nil }

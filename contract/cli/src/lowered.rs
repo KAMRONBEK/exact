@@ -472,7 +472,7 @@ fn compile_loaded_lowered_with_holes(
             return Err(vec![sources.resolve(error.into())]);
         }
     }
-    if let Some(target @ ("ios" | "macos" | "android")) = host {
+    if let Some(target @ ("ios" | "macos" | "android" | "linux")) = host {
         if file.collections().is_empty() {
             exact_module_schema::local::bind_native_calls(&mut file, target);
         }
@@ -1189,6 +1189,7 @@ fn compile_file_as_shared<'a>(
     let mut lower_warnings = Vec::new();
     let lower_options = LowerOptions {
         android_target: host == Some("android"),
+        ios_target: host == Some("ios"),
         web_target,
         reserve_literals,
         declared_views: declared_views.clone(),

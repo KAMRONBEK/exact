@@ -688,7 +688,6 @@ component App:
             assert!(expected.remove("style.caret_color"));
         }
         if host == AdmissionHost::UIKit {
-            assert!(expected.insert("prop.audiovisualBackgroundPlaybackPolicy".into()));
             assert!(expected.insert("prop.decorations".into()));
         }
         if host != AdmissionHost::AppKit {
