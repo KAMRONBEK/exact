@@ -907,7 +907,8 @@ fn only_explicit_verification_needs_the_retained_archive() {
 }
 
 #[test]
-fn hourly_origin_retains_complete_records_and_shared_parts() {
+#[cfg_attr(unix, ignore = "the unit toolchain-pack runs it")]
+fn packs_keep_complete_records_and_shared_parts() {
     let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pack_test.py");
     assert!(
         std::process::Command::new(if cfg!(windows) { "python" } else { "python3" })

@@ -367,6 +367,19 @@ pub(super) fn check_source(
         });
         lookup(span)
     };
+    if let (Some(host), Some(text)) = (request.host, report.files.get(&report.file)) {
+        for span in unsupported_bursts(text, target, host) {
+            let why = exact_session::test_driver::burst_refusal(host);
+            let mut diag = Diagnostic::new(ids::CHECK_FINDING, why);
+            diag.range = locate(&path, text, span);
+            findings.push(diag);
+        }
+        if !findings.is_empty() {
+            report
+                .diagnostics
+                .retain(|d| d.error.id != "analyze-no-component");
+        }
+    }
     let mut source_range = |file, span| {
         let text = report.files.get(Path::to_string_lossy(file).as_ref())?;
         locate(file, text.as_str(), span)
@@ -595,6 +608,10 @@ pub(super) fn check_source(
                         }
                         regions = app.regions;
                     }
+                    Err(message) if message.starts_with(exact_linux_api::VIDEO_REFUSAL) => {
+                        let hint = "Omit the player and its controls from the Linux entry.".into();
+                        refuse(message, Some("node.video".into()), Some(hint), [].into());
+                    }
                     Err(message) if message.contains(FORMAT) => linux_gap = Some(message),
                     Err(message) => refuse(message, None, None, Default::default()),
                 }
@@ -747,6 +764,35 @@ pub(super) fn check_source(
 
 /// Maximum bytes accepted from `stdin` for `exact check --stdin` (16 MiB).
 const MAX_CHECK_STDIN_BYTES: usize = 16 * 1024 * 1024;
+
+// An app can include hostless tests. Only check the selected test file
+// or a case that explicitly asks for this host.
+fn unsupported_bursts(text: &str, target: &str, host: &str) -> Vec<contract_syntax::Span> {
+    if !text.contains("burst") {
+        return Vec::new();
+    }
+    let Some(file) = contract_syntax::parse_source_partial(text, 0)
+        .map_or_else(|partial| partial.file.map(|file| *file), Some)
+    else {
+        return Vec::new();
+    };
+    let tests_only = file.components.is_empty() || target.ends_with(".test.contract");
+    file.tests
+        .iter()
+        .filter(|t| {
+            if t.hosts.is_empty() {
+                tests_only
+            } else {
+                t.hosts.iter().any(|h| h == host)
+            }
+        })
+        .flat_map(|t| &t.steps)
+        .filter_map(|s| match s {
+            contract_syntax::Step::Burst { span, .. } => Some(*span),
+            _ => None,
+        })
+        .collect()
+}
 
 fn check_stdin() -> Result<String, Outcome> {
     read_bounded_stdin(std::io::stdin(), MAX_CHECK_STDIN_BYTES).map_err(|e| {

@@ -115,6 +115,8 @@ pub enum Op {
     State(exact_session_host::StateRead),
     /// Only available in an authored test session.
     TestValue(String),
+    /// Keep replies pending through the next sequence of authored inputs.
+    TestBurst,
     TestSend {
         slot: String,
         defer: bool,

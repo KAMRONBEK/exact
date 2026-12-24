@@ -209,26 +209,19 @@ pub(super) fn resource_app() -> (tempfile::TempDir, exact_plan::Plan) {
     (tmp, plan)
 }
 
-fn aar(root: &Path, owner: &str, namespace: &str, file: &str, value: &str, extra: &str) {
-    run(
-        &root.join(format!("modules/{owner}/android")),
-        "python3",
-        &[
-            "-I",
-            "-c",
-            r#"
-import sys,zipfile
-namespace, path, value, extra = sys.argv[1:]
-with zipfile.ZipFile("widgets.aar","w") as z:
-    z.writestr("AndroidManifest.xml",'<manifest package="'+namespace+'">'+extra+'</manifest>')
-    z.writestr(path, value)
-"#,
-            namespace,
-            file,
-            value,
-            extra,
-        ],
+fn aar(root: &Path, owner: &str, namespace: &str, files: &str, value: &str, extra: &str) {
+    let manifest = format!(r#"<manifest package="{namespace}">{extra}</manifest>"#);
+    let mut entries = vec![("AndroidManifest.xml", manifest.as_bytes(), 0)];
+    entries.extend(
+        files
+            .split_whitespace()
+            .map(|name| (name, value.as_bytes(), 0)),
     );
+    fs::write(
+        root.join(format!("modules/{owner}/android/widgets.aar")),
+        crate::tests::zip(&entries, false, None),
+    )
+    .unwrap();
 }
 
 #[test]
@@ -242,7 +235,7 @@ fn seeded_aar_minimum_cannot_raise_the_app_minimum() {
         "example.widgets",
         "R.txt",
         "",
-        r#"<uses-sdk xmlns:android="http://schemas.android.com/apk/res/android" android:minSdkVersion="30"/>"#,
+        r#"<uses-sdk xmlns:android="http://schemas.android.com/apk/res/android" android:minSdkVersion="30" android:targetSdkVersion="35"/>"#,
     );
     let error = stage_android_native_views(&plan, &root, &out).unwrap_err();
     assert!(!out.exists());
@@ -254,6 +247,7 @@ fn seeded_aar_minimum_cannot_raise_the_app_minimum() {
     let xml = fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
     assert!(xml.contains(r#"android:minSdkVersion="30""#));
     assert!(xml.contains(r#"android:targetSdkVersion="36""#));
+    assert!(!out.join("ExactNotices.txt").exists());
     for text in [
         "local/one -> widgets.aar!/AndroidManifest.xml",
         "API 30",
@@ -301,6 +295,24 @@ fn seeded_resource_archives_reject_unsafe_paths_and_conflicting_namespaces() {
 }
 
 #[test]
+fn seeded_the_license_texts_of_libraries_go_into_the_app_once() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let android = root.join("modules/one/android");
+    let files = "third_party_licenses.json third_party_licenses.txt";
+    aar(&root, "one", "example.first", files, "Leaf:\nTerms", "");
+    fs::rename(android.join("widgets.aar"), android.join("common.aar")).unwrap();
+    aar(&root, "one", "example.second", files, "Terms", "");
+    aar(&root, "two", "example.third", files, "Leaf:\nTerms", "");
+    let out = tmp.path().join("stage");
+    stage_android_native_views(&plan, &root, &out).unwrap();
+    assert_eq!(
+        fs::read_to_string(out.join("ExactNotices.txt")).unwrap(),
+        "common.aar\nLeaf:\nTerms\nwidgets.aar\nTerms\n"
+    );
+}
+
+#[test]
 #[ignore = "requires the Android SDK, aapt2 and javac"]
 fn seeded_aapt2_links_resources_once_and_rejects_conflicting_definitions() {
     let (tmp, plan) = resource_app();
@@ -342,7 +354,7 @@ fn seeded_aapt2_links_resources_once_and_rejects_conflicting_definitions() {
         &root,
         "one",
         "example.third",
-        "res/layout/card.xml",
+        "res/layout/card.xml res/raw/info res/raw/registry.binarypb",
         r#"<TextView xmlns:android="http://schemas.android.com/apk/res/android" android:text="@string/title"/>"#,
         "",
     );
@@ -351,10 +363,15 @@ fn seeded_aapt2_links_resources_once_and_rejects_conflicting_definitions() {
     let ids = fs::read_to_string(out.join("resource-ids.txt")).unwrap();
     assert_eq!(ids.matches("string/title").count(), 1, "{ids}");
     let files = fs::read_to_string(out.join("ExactResources.json")).unwrap();
-    assert!(
-        files.contains("res/layout/card.xml") && files.contains("resources.arsc"),
-        "{files}"
-    );
+    let inventory: serde_json::Value = serde_json::from_str(&files).unwrap();
+    for file in [
+        "res/layout/card.xml",
+        "res/raw/info",
+        "res/raw/registry.binarypb",
+        "resources.arsc",
+    ] {
+        assert!(inventory["files"][file].is_string(), "{file}: {files}");
+    }
     run(
         &out,
         "python3",

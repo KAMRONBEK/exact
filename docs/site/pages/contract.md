@@ -833,6 +833,35 @@ To switch servers without editing Contract, add `"env": ["API_BASE_URL"]` to `ap
 
 `Failed(e)` and `failure(items)` give a `Failure` record with `code`, `message` and `reason` strings (`failure(items)` returns `Failure?`). `pending(items)` and `failed(items)` read the same states as booleans, and `current(items)` is true when the answer is for the current arguments. `refresh items` in an action asks again.
 
+### Keep a preview while the selected day loads
+
+When selecting a date removes it from a keyed resource, the resource
+drops that answer. Copy the matching day before changing the date.
+Include the account in the key so two accounts cannot share a preview.
+
+```contract
+  state preview: Day? = none
+  resource near = loadNear(account, d) for d in dates key=`${account}:${d}` as shape Day
+  resource selected = loadDay(account, date) as shape Day
+  action pick(next: string):
+    preview = near.find(d => d.account == account && d.date == next)
+    date = next
+```
+
+Use the selected answer as soon as it is current. A miss clears the
+preview. Clear it on sign-out or account change too. Only the selected
+answer should supply values for edits.
+
+```contract
+if current(selected):
+  text selected.title
+else:
+  if pending(selected) && preview?.account == some(account) && preview?.date == some(date):
+    text (preview?.title ?? "Loading")
+  else:
+    text "Loading"
+```
+
 ### Load more pages
 
 Add a `pages` block to a resource to load a list one page at a time. This source returns up to 20 articles and a token for the next page.

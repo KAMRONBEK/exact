@@ -617,7 +617,7 @@ pub(crate) fn wire(
     let operations = graphql(plan).map(quote).collect::<Vec<_>>();
     if !operations.is_empty() {
         // GraphQL can report errors with status 200. The runner uses the first one.
-        let decode = "try{return {value:row.decode(";
+        let decode = "try{return {value:";
         let codes = exact_data_seam::fetch_template::GRAPHQL_REASON_KEYS
             .map(|key| format!("own(ext,{})", quote(key)))
             .join(",");

@@ -71,17 +71,11 @@ component Save:
       text "Saving" animation=(saving ? "breathe 1.6s ease-in-out infinite" : "none")
 ```
 
-- A node takes at most 8 animations, and a rule at most 32 keyframes. A computed value, such as a delay worked out from a row's index, is refused on the web, iOS, macOS and Linux.
+- A node takes at most 8 animations, and a rule at most 32 keyframes. A computed value, such as a delay worked out from a row's index, is refused on every host.
 - Android accepts keyframes, exit animations and press feedback (`:active` or `-exact-press-opacity`) in checks and builds. It shows the resting styles and runs the press action without playing those effects.
 - The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate` and `background-color` tracks. macOS plays `opacity`, `translate`, `scale` and planar `rotate` tracks. Scale keyframes on macOS use the layer center. A view with a static scale of zero stays hidden. On macOS, do not run a `scale` transition or a layout transition on a view while its `scale` keyframes play: both move the layer, and the view can leave its center. Linux refuses an app that declares any `keyframes`.
 
-### Computed animations on Android
-
-A computed `animation` can return only strings the app also spells out as literal `animation` values or as arms of a closed choice, like the two strings in the Save example. To fix an interpolated delay on one line, write `animation="wiggle 5000ms ease-in-out 1200ms infinite"`.
-
-The check and build can both pass. If Android cannot load the binding, the app crashes at launch even when the view is hidden. If Android can load the binding but cannot read its value, the app crashes when the view mounts at launch. A later press that produces an unreadable value is refused and the screen stays unchanged.
-
-In a development build, `adb logcat -s Exact:W` shows one warning per refusal. It names `launch` or the action, identifies `animation` and suggests the literal or closed choice.
+Android check and build point to `animation` or `-exact-exit-animation` if the product cannot read every possible value. For a fixed delay, write `animation="wiggle 5000ms ease-in-out 1200ms infinite"`. To vary the delay, choose between complete strings as in the Save example.
 
 ### Animation clocks
 
@@ -372,6 +366,7 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `style.animation_timeline` | iOS, macOS, Android, Linux | `animation-timeline` with any value. |
 | `value.style.transition` | iOS, macOS | A transition property or easing the host does not animate. |
 | `value.style.layout_transition` | Android | A layout transition on an element with children. |
+| `host.android.animation` | Android | An animation needs a literal or a choice between complete literal strings. |
 | `host.android.transition.<property>` | Android | A transition would animate `translate`, `opacity` or `rotate`. |
 | `value.style.press_haptic` | macOS, Android, Linux | `-exact-press-haptic`. |
 | `style-binding.computed` | iOS, Android, Linux | A computed `animation` value on iOS, or a bound `transition` on Android and Linux. |

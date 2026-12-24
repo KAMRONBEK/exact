@@ -73,6 +73,9 @@ pub(super) const FORMAT_REPAIR: &str = "Remove `format` here and edit the Markdo
 /// A target may supply a more specific repair for the same binding.
 fn binding_repair(key: &str) -> Option<&'static str> {
     Some(match key {
+        "command.requestPictureInPicture" | "command.exitPictureInPicture"
+        | "handlers.event.enterpictureinpicture" | "handlers.event.leavepictureinpicture"
+        | "handlers.event.pictureinpictureerror" => "Keep the video inline on this host. Remove the picture-in-picture commands and listeners.",
         "command.requestFullscreen" | "handlers.event.fullscreenchange" => "Remove this use from the native entry. Only the web can show an individual element full screen.",
         "command.exitFullscreen" => "Remove this call from this entry. Only the web and macOS support it.",
         "handlers.event.compositionend" => "Use submit on a single-line input.",

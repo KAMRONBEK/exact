@@ -293,12 +293,9 @@ class ExactCanvasView(
         val pb = predictiveBack
         val outId = if (renderRootOverride == 0 && pb != null && pb.isActive) pb.outgoingNodeId else 0
         val frame = if (outId != 0) currentPredictiveBackFrame() else null
-        if (frame != null) {
-            val origin = ExactPredictiveBack.absOriginPx(scene, outId, density)
-            listener(frame, outId, ExactPredictiveBack.unpackOriginX(origin), ExactPredictiveBack.unpackOriginY(origin))
-        } else {
-            listener(null, 0, 0f, 0f)
-        }
+        if (frame == null) return listener(null, 0, 0f, 0f)
+        val origin = ExactPredictiveBack.absOriginPx(scene, outId, density)
+        listener(frame, outId, ExactPredictiveBack.unpackOriginX(origin), ExactPredictiveBack.unpackOriginY(origin))
     }
 
     private fun nodeHasRenderOverlay(id: Int): Boolean {
@@ -688,6 +685,9 @@ class ExactCanvasView(
         onMotion?.invoke()
         if (gestures.isAnimating()) ax.markGeometryStale()
         val onlyRoot = renderRootOverride
+        if (PROGRESS && isShown && windowVisibility == VISIBLE &&
+            scene.prepareRings(width / density, height / density, onlyRoot, android.animation.ValueAnimator.areAnimatorsEnabled())
+        ) postInvalidateOnAnimation()
         val pb = if (ExactPredictiveBack.ENABLED && onlyRoot == 0) predictiveBack else null
         if (STATUS_BAR_STYLE && onlyRoot == 0 && pb?.inProgress != true) scene.applyStatus(this, primitives)
         drawPbFrame = when {
@@ -989,7 +989,10 @@ class ExactCanvasView(
             primitives.drawBackground(canvas, scene, node, wPx, hPx, hasRadius)
         }
 
-        if (node.kind == KIND_IMAGE && node.imageUrl.isNotEmpty() && wPx > 0f && hPx > 0f) {
+        if (PROGRESS && node.kind == KIND_PROGRESS && wPx > 0f && hPx > 0f) {
+            val spin = !node.isAxValued && android.animation.ValueAnimator.areAnimatorsEnabled()
+            canvas.drawProgress(node, wPx, hPx, density, primitives.fillPaint, if (spin) SystemClock.uptimeMillis() else 0L)
+        } else if (node.kind == KIND_IMAGE && node.imageUrl.isNotEmpty() && wPx > 0f && hPx > 0f) {
             if (node.imageUrl.startsWith("exact-vec:")) {
                 primitives.drawSymbol(canvas, node, wPx, hPx, symbols, ink())
             } else {

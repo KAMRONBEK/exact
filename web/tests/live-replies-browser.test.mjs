@@ -1286,3 +1286,78 @@ component App:
     rmSync(app,{recursive:true,force:true});
   }
 },30000);
+
+for (const own of [false, true]) for (const dev of [false, true]) test(`typing costs the same after a refresh brings equal rows own=${own} dev=${dev}`, async () => {
+  const app = mkdtempSync(join(tmpdir(), 'exact-equal-rows-')), out = join(app, 'site');
+  let browser;
+  try {
+    writeFileSync(join(app, 'app.json'), '{"app":{"id":"dev.exact.rows","name":"Rows"}}');
+    // The app's own answer has its records at their ids, and nothing at 0.
+    const length = own ? 51 : 50;
+    if (own) writeFileSync(join(app, 'app.ts'), `export const listRows = (turn: number) => {
+  const rows: {id: string, name: string}[] = [];
+  for (let id = 1; id <= 50; id++) rows[id] = {id: String(id), name: 'Row ' + id};
+  return rows;
+};
+`);
+    writeFileSync(join(app, 'app.contract'), `type Row = { id: string, name: string }
+${own ? '' : `source listRows(turn: number) -> Row[]:
+  url "https://rows.example/rows?turn={turn}"
+`}
+component App:
+  state query = ""
+  state turn = 0
+  resource rows = listRows(turn) as shape Row[]
+  derive found = rows.filter(row => row.name.includes(query))
+  action typed(value: string):
+    query = value
+  action again:
+    turn = turn + 1
+  view:
+    column:
+      input value=query input=typed aria-label="Find"
+      button "Again" press=again
+      text \`\${pending(rows) ? "asking" : failed(rows) ? "failed" : "answer"} \${turn}: \${found.length} of \${rows.length}\` testId="status"
+      for row in found key=row.id:
+        text row.name
+`);
+    const built = Bun.spawnSync([cli, '--static-web', 'build', app, ...dev ? ['--dev'] : [], '--out', out, '--json']);
+    expect(built.exitCode, built.stdout.toString().slice(0, 1200)).toBe(0);
+    writeFileSync(out + '.json', built.stdout);
+    const serve = staticPublication(out);
+    browser = await suiteBrowser();
+    const page = await browser.newPage(), errors = [];
+    page.setDefaultTimeout(4500);
+    page.on('pageerror', e => errors.push(e.message));
+    // A comparison by content asks this of each pair of values that are not the same object.
+    await page.addInitScript(() => {
+      const isArray = Array.isArray;
+      window.looks = 0;
+      Array.isArray = value => { looks++; return isArray(value); };
+    });
+    await page.route('https://rows.example/**', async route => {
+      const {pathname} = new URL(route.request().url());
+      if (pathname === '/rows') return route.fulfill({json: Array.from({length: 50}, (_, id) => ({id: String(id), name: 'Row ' + id}))});
+      const {found} = await serve(pathname);
+      if (!found) return route.abort();
+      await route.fulfill({body: found.body, headers: {'Content-Type': pathname === '/' ? 'text/html; charset=utf-8' : 'text/javascript'}});
+    });
+    await page.goto('https://rows.example/');
+    const status = page.getByTestId('status');
+    await status.filter({hasText: `answer 0: 50 of ${length}`}).waitFor();
+    const typing = () => page.getByLabel('Find').evaluate(field => ['R', ''].map(text => {
+      looks = 0;
+      field.value = text;
+      field.dispatchEvent(new InputEvent('input', {bubbles: true}));
+      return looks;
+    }));
+    const first = await typing();
+    await page.getByRole('button', {name: 'Again'}).click();
+    await status.filter({hasText: `answer 1: 50 of ${length}`}).waitFor();
+    expect(await typing()).toEqual(first);
+    expect(errors).toEqual([]);
+  } finally {
+    await browser?.close();
+    rmSync(app, {recursive: true, force: true});
+  }
+}, 30000);

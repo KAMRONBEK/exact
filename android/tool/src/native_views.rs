@@ -157,7 +157,7 @@ fn output(cmd: &mut Command, label: &str) -> Result<Vec<u8>> {
     Ok(output.stdout)
 }
 
-fn write(dir: &Path, name: &str, src: &str) -> Result<()> {
+fn write(dir: &Path, name: &str, src: impl AsRef<[u8]>) -> Result<()> {
     fs::write(dir.join(name), src).map_err(|e| format!("staging {name}: {e}"))
 }
 
@@ -407,10 +407,16 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
     write(dir, "AndroidManifest.xml", &manifest)?;
     if let Some(release) = local::release(&root, plan, Target::Android)? {
         let inventory = libraries.resources.link(dir, &release)?;
-        let marker = release_class(&release, inventory.as_deref());
+        let notices = if libraries.notices.is_empty() {
+            None
+        } else {
+            write(dir, "ExactNotices.txt", &libraries.notices)?;
+            Some(Sha256::digest(&libraries.notices).into())
+        };
+        let marker = release_class(&release, inventory.as_deref(), notices);
         let class = format!("package exact.android.app\n\ninternal class {marker}\n");
         write(dir, "release.kt", &class)?;
-        fs::write(dir.join("ExactModules.json"), release).map_err(|e| e.to_string())?;
+        write(dir, "ExactModules.json", release)?;
     }
     fs::rename(dir, out).map_err(|e| format!("cannot publish Android sources: {e}"))?;
     Ok((sources, min_sdk))
@@ -420,11 +426,15 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
 // previous build used the same provider package and the same Kotlin entry names.
 const RELEASE_CLASS: &str = "ExactModuleRelease_";
 
-fn release_class(release: &[u8], resources: Option<&[u8]>) -> String {
+fn release_class(release: &[u8], resources: Option<&[u8]>, notices: Option<[u8; 32]>) -> String {
     let mut hash = Sha256::new();
     hash.update(release);
     hash.update([0]);
     hash.update(resources.unwrap_or_default());
+    if let Some(digest) = notices {
+        hash.update([0]);
+        hash.update(digest);
+    }
     format!("{RELEASE_CLASS}{:x}", hash.finalize())
 }
 
@@ -432,15 +442,16 @@ pub(crate) fn check_release_class(
     classes: &HashSet<String>,
     release: Option<&[u8]>,
     resources: Option<&[u8]>,
+    notices: Option<[u8; 32]>,
 ) -> Result<()> {
-    let expected = release.map(|bytes| release_class(bytes, resources));
+    let expected = release.map(|bytes| release_class(bytes, resources, notices));
     let mut markers = classes
         .iter()
         .filter_map(|name| name.strip_prefix("exact.android.app."))
         .filter(|name| name.starts_with(RELEASE_CLASS));
     if markers.next() != expected.as_deref() || markers.next().is_some() {
         return Err(
-            "Android provider DEX disagrees with the module release. Rebuild the app.".into(),
+            "Android provider DEX disagrees with the module release, resources or ExactNotices.txt. Rebuild the app.".into(),
         );
     }
     Ok(())
