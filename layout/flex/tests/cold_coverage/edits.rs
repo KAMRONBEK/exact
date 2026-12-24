@@ -928,3 +928,42 @@ fn an_edit_makes_no_resize_after_the_next_dearer() {
     assert!(edited[0] >= 40, "{plain:?} {edited:?}");
     assert_eq!(edited[1..], plain[1..]);
 }
+
+/// A line is at least zero high (CSS Flexbox 1 §9.4 step 8), also when an edit leaves its only item
+/// a margin that takes more than its height.
+#[test]
+fn a_line_of_an_item_with_a_negative_margin_is_not_below_zero_after_an_edit() {
+    let row = BoxStyle {
+        flex_wrap: FlexWrap::Wrap,
+        size: [LengthValue::Px(100.), LengthValue::Auto],
+        ..container()
+    };
+    let mut item = BoxStyle {
+        display: Display::Block,
+        size: [LengthValue::Px(100.), LengthValue::Auto],
+        ..Default::default()
+    };
+    item.margin[2] = LengthValue::Px(-20.);
+    let hidden = BoxStyle {
+        display: Display::None,
+        ..Default::default()
+    };
+    let build = |child: BoxStyle| {
+        let line = BoxStyle {
+            size: [LengthValue::Px(100.), LengthValue::Px(40.)],
+            ..block()
+        };
+        // A row of 16 items or more is patched.
+        let (mut tree, root) = flat(row.clone(), &vec![line.clone(); 16]);
+        let held = tree.insert(Some(root), item.clone());
+        let child = tree.insert(Some(held), child);
+        tree.insert(Some(root), line);
+        (tree, root, held, child)
+    };
+    let (tree, root, held, child) = build(sized(30.));
+    let edited = relaid(tree, root, &[(child, hidden.clone())]);
+    let (tree, root, ..) = build(hidden);
+    assert_eq!(edited, relaid(tree, root, &[]));
+    let shape = edited.iter().find(|(node, ..)| *node == held).unwrap();
+    assert_eq!(shape.1.height, px(20.));
+}

@@ -225,6 +225,7 @@ fn sample_media_schema() -> ModuleSchema {
         streams: vec![StreamDecl {
             name: "audioLevel".into(),
             slice: "audio".into(),
+            args: vec![],
             item: TypeRef::Float {
                 min: Some(0.0),
                 max: Some(1.0),

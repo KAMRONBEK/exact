@@ -86,18 +86,16 @@ pub(crate) enum Target {
     Field,
     Value,
     Button,
-    HtmlButton,
     Dialog,
-    Html(&'static str),
+    Html(&'static [&'static str]),
     Image,
-    Media,
-    Video,
     Link,
     Svg(&'static str),
 }
 
 impl Target {
     pub(super) fn accepts(self, tag: &str, namespace: &str) -> bool {
+        let form_control = || matches!(tag, "input" | "textarea" | "button" | "select");
         match self {
             Target::Any => true,
             Target::Input => matches!(tag, "input" | "textarea"),
@@ -105,24 +103,14 @@ impl Target {
                 tag,
                 "feColorMatrix" | "feTurbulence" | "feFuncR" | "feFuncG" | "feFuncB" | "feFuncA"
             ),
-            Target::Type | Target::FormControl => {
-                matches!(tag, "input" | "textarea" | "button" | "select")
-            }
-            Target::Disableable => {
-                matches!(
-                    tag,
-                    "input" | "textarea" | "button" | "select" | "option" | "fieldset"
-                )
-            }
+            Target::Type | Target::FormControl => form_control(),
+            Target::Disableable => form_control() || matches!(tag, "option" | "fieldset"),
             Target::Field => matches!(tag, "input" | "textarea" | "select"),
             Target::Value => matches!(tag, "input" | "textarea" | "select" | "option" | "progress"),
             Target::Button => matches!(tag, "button" | "input"),
-            Target::HtmlButton => tag == "button" && namespace == HTML,
             Target::Dialog => tag == "dialog",
-            Target::Html(name) => tag == name && namespace == HTML,
+            Target::Html(tags) => namespace == HTML && tags.contains(&tag),
             Target::Image => tag == "img",
-            Target::Media => matches!(tag, "video" | "audio") && namespace == HTML,
-            Target::Video => tag == "video" && namespace == HTML,
             Target::Link => matches!(tag, "a" | "use" | "image"),
             Target::Svg(tags) => {
                 namespace == SVG && tags.split_ascii_whitespace().any(|t| t == tag)
@@ -203,6 +191,13 @@ pub(crate) fn inline_run(tag: &str, href: bool) -> &str {
     }
 }
 
+/// The semantic tags that name their own HTML element.
+const SEMANTIC: &[&str] = &[
+    "a", "option", "time", "hr", "main", "label", "section", "article", "aside", "nav", "header",
+    "footer", "dialog", "progress", "ul", "ol", "li", "span", "strong", "em", "table", "caption",
+    "form", "fieldset", "legend", "thead", "tbody", "tfoot", "tr", "th", "td", "dl", "dt", "dd",
+];
+
 pub(crate) fn element(kind: NodeType, props: &PropList) -> Result<(&str, &'static str), String> {
     super::props::editor_scope(
         kind == NodeType::Control
@@ -252,41 +247,7 @@ pub(crate) fn element(kind: NodeType, props: &PropList) -> Result<(&str, &'stati
         if semantic == "widget-surface" {
             return Ok(("div", HTML));
         }
-        if ns != HTML
-            || !matches!(
-                semantic,
-                "a" | "option"
-                    | "time"
-                    | "hr"
-                    | "main"
-                    | "label"
-                    | "section"
-                    | "article"
-                    | "aside"
-                    | "nav"
-                    | "header"
-                    | "footer"
-                    | "dialog"
-                    | "progress"
-                    | "ul"
-                    | "ol"
-                    | "li"
-                    | "span"
-                    | "strong"
-                    | "em"
-                    | "table"
-                    | "caption"
-                    | "form"
-                    | "fieldset"
-                    | "legend"
-                    | "thead"
-                    | "tbody"
-                    | "tfoot"
-                    | "tr"
-                    | "th"
-                    | "td"
-            )
-        {
+        if ns != HTML || !SEMANTIC.contains(&semantic) {
             return Err(format!("semantic element {semantic} needs its web cases"));
         }
         return Ok((semantic, ns));

@@ -528,6 +528,19 @@ fn visit_inputs(
     if plan.resources.is_empty() {
         return version_inputs(plan, all, scope, Version::Full, false);
     }
+    // A text leaf with a single platform binding can compare its fields on the row itself.
+    if let [code] = all.as_slice() {
+        if plan.facts.release_single_session
+            && plan.node(node).node_type == exact_kernel_style::NodeType::Text as u8
+            && crate::resource::sources::subscription_only(plan)
+            && crate::derive::effects(plan, *code).resource
+        {
+            return Ok(VersionInputs {
+                values: crate::derive::inputs(plan, *code, scope)?,
+                router: None,
+            });
+        }
+    }
     let Some((visit, depth)) = members::visit(plan, &plan.node(node), scope) else {
         return version_inputs(plan, all, scope, Version::Full, false);
     };
@@ -1070,6 +1083,7 @@ pub(crate) fn cache_runtime(
     shared: bool,
     scopes: bool,
 ) -> Result<String, String> {
+    plan.facts.binding_only.set(false);
     // A deferred view can supply the caller. Leaf updates also wire the region store.
     if !plan.facts.covered_regions.get()
         && !shared
@@ -1082,7 +1096,20 @@ pub(crate) fn cache_runtime(
                 .ok_or("Expected cache rollback after region")?;
             runtime.replace_range(start..start + length, "");
         }
-        if !scopes {
+        // Retirement and rollback must agree on which caches exist.
+        if scopes
+            && plan.router.is_none()
+            && !plan.component_uses.is_empty()
+            && !plan.facts.cache_journal.get()
+            && plan.facts.derive_functions.borrow().is_empty()
+        {
+            plan.facts.binding_only.set(true);
+            runtime.patch(
+                "if(typeof deriveCache!=='undefined')deriveCache.clear();",
+                "",
+            )?;
+        }
+        if !scopes || plan.facts.binding_only.get() {
             runtime = runtime
                 .replace(",regionCache=new Map()", "")
                 .replace("regionCache.clear();", "");
@@ -1362,6 +1389,12 @@ pub(crate) fn scope_runtime(
 
 fn scope_header(plan: &Plan, locals: bool) -> Result<String, String> {
     let mut retire = include_str!("scope-retire.js").to_owned();
+    if plan.facts.binding_only.get() {
+        retire.patch(
+            "(k[0]==='b'?bindingCache:k[0]==='r'?regionCache:deriveCache)",
+            "bindingCache",
+        )?;
+    }
     if locals && !plan.facts.development && crate::tx_opt::fast_scopes(plan) {
         retire.after(
             "function scopeRetire(old,next){",

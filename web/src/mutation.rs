@@ -449,6 +449,7 @@ pub(crate) fn script(
         && (no_requests || crate::resource::sources::subscription_only(plan))
         && crate::resource::range_rows::root_cache(plan);
     let instances = instances && !root_only;
+    let paths = instances.then(|| instance_slots.paths(plan, development));
     // A nested blur can replace mounted owners even on a route with no covered regions.
     let journal = plan.facts.covered_regions.get()
         || route_blur && instances && plan.facts.binding_graph.get();
@@ -491,6 +492,11 @@ pub(crate) fn script(
         include_str!("region-turn.js").to_owned()
     } else {
         let mut template = host::page_request_template(plan, writes, development || routed);
+        if paths.as_ref().is_some_and(|paths| paths.cache) {
+            // Reentry suspends the outer table until the nested turn accepts or refuses.
+            template.after("function turn(body){", "const p=paths;try{paths={};")?;
+            template.after("return verdict;/*}delivery*/", "}finally{paths=p}")?;
+        }
         if delivery && (handlers || preparation_failures) {
             let refresh = !plan.resources.is_empty();
             host::failure_actions(&mut template, handlers, preparation_failures, refresh)?;
@@ -806,6 +812,8 @@ pub(crate) fn script(
             js.push_str(crate::bindings::EQUALITY);
         }
     }
+    // Register derives read only by stream callbacks before selecting the caches to retire.
+    let callbacks = crate::live_replies::stream_callbacks(plan, census);
     if f.binding_graph.get() {
         let bindings =
             crate::shapes::kept(plan, crate::bindings::runtime(scoped)?, scoped, root_only)?;
@@ -841,8 +849,7 @@ pub(crate) fn script(
     js.push_str(&crate::motion::runtime(plan));
     js.push_str(&crate::media::runtime(plan, page.cold));
     js.push_str(crate::wall_time::elements(plan));
-    // A stream callback may be the only reader of a derive.
-    crate::live_replies::emit(plan, census, &mut js);
+    crate::live_replies::emit(plan, &callbacks, &mut js);
     // Timers and stream callbacks can be the only callers of a field command.
     let commands = crate::commands::selected(plan);
     if commands.fields {
@@ -1206,7 +1213,7 @@ pub(crate) fn script(
         window_pins,
     ));
     stages::development(plan, &mut js, development, local, read_only, routed);
-    if census.refusals.is_empty() && instances {
+    if let Some(paths) = paths.filter(|_| census.refusals.is_empty()) {
         view = crate::routes::instances(
             plan,
             (&mut head, &mut js),
@@ -1214,7 +1221,7 @@ pub(crate) fn script(
             development,
             startup,
             routed,
-            &instance_slots,
+            (&instance_slots, paths),
         )?;
     }
     js = crate::tx_opt::prune_runtime(plan, development, delivery, cold_patch, js);

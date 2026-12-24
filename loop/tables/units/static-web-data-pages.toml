@@ -1,7 +1,7 @@
 check = "cargo test --locked -p exact-static-web --test static_data_pages"
-measured_ms = 641
-budget_ms = 1300
-readings_ms = [636, 641, 636, 617, 608]
+measured_ms = 1152
+budget_ms = 2400
+readings_ms = [1152, 1051, 978, 1012, 1094]
 
 gate = true
 
@@ -25,6 +25,7 @@ paths = [
   "contract/tests/fixtures/account/app.json",
   "engine/core-engine/tests/support/pages.rs",
   "kernel/tables/schema.json",
+  "layout/corpus/data/flow-square.ttf",
   "modules/packages",
   "modules/web",
   "plan/tables/format.json",

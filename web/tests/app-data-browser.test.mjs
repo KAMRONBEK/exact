@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { webPublisher } from './support/browser.mjs';
+import { scriptIn, webPublisher } from './support/browser.mjs';
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
 
 test('an image-only page renders one error for a missing image after a live mount', async () => {
@@ -563,8 +563,8 @@ component App:
     }
     await page.context().close();
     for (const [blocked, independent, initial, dependent, failed] of [
-      ['**/exact-modules.mjs', 'local', 'local ready', 'package', 'package offline'],
-      ['**/exact-pkg/*.mjs', 'local', 'local ready', 'package', 'package offline'],
+      ['**/exact-modules.*.mjs', 'local', 'local ready', 'package', 'package offline'],
+      ['**/exact-pkg/*/*.mjs', 'local', 'local ready', 'package', 'package offline'],
       ['**/assets/app.*.mjs', 'package', 'original', 'local', 'local offline'],
     ]) {
       const view = await browser.newPage();
@@ -762,12 +762,12 @@ export async function countLetters(text: string) {
     delete env.TEST_LETTER;
     const page = await publishedPage(app, site, browser, {env});
     const answer = page.getByTestId('answer');
-    expect(readFileSync(join(site, 'exact-app-modules/index.mjs'), 'utf8')).not.toContain('indexedDB');
+    expect(readFileSync(scriptIn(site, 'exact-app-modules/*/index.mjs'), 'utf8')).not.toContain('indexedDB');
     await answer.filter({ hasText: /^6$/ }).waitFor();
     await page.getByRole('button', { name: 'Again' }).click();
     await answer.filter({ hasText: /^7$/ }).waitFor();
     const chunks = await page.evaluate(() => performance.getEntriesByType('resource')
-      .filter(entry => entry.name.includes('/exact-app-modules/chunk-')).length);
+      .filter(entry => /\/exact-app-modules\/[0-9a-f]{12}\/chunk-/.test(entry.name)).length);
     expect(chunks).toBe(1);
   } finally {
     await browser?.close();

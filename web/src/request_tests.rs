@@ -857,7 +857,7 @@ fn published_assets_and_metadata_survive_removing_the_sources() {
             text "List""##,
     );
     let dir = app(&format!(
-        "font \"Book\":\n  100 900 = \"assets/Book.ttf\"\n{source}"
+        "font \"Book\":\n  400 = \"assets/Book.ttf\"\n{source}"
     ));
     std::fs::write(
         dir.path().join("app.json"),
@@ -871,7 +871,7 @@ fn published_assets_and_metadata_survive_removing_the_sources() {
     std::fs::create_dir(&assets).unwrap();
     std::fs::write(
         assets.join("Book.ttf"),
-        include_bytes!("../tests/fixtures/InterVariable.ttf"),
+        include_bytes!("../../layout/corpus/data/flow-square.ttf"),
     )
     .unwrap();
     std::fs::write(assets.join("picture.svg"), r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="red"/></svg>"#).unwrap();

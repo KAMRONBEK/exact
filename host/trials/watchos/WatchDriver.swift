@@ -13,7 +13,57 @@ enum WatchEvent: Sendable {
     /// Each state that the phone sent, by name, as the phone saved it.
     case state([String: String])
   #endif
+  /// A timer may be due, or the app came to the front.
+  case wake
 }
+
+/// What the session asks of the watch after a turn.
+struct WatchDue: Sendable {
+  /// Indices into the plan's haptic kinds.
+  var haptics: [UInt8] = []
+  /// Milliseconds until the next timer. Infinite when none is set.
+  var wait = Double.infinity
+}
+
+/// What the watch plays. It has no impact strengths: each kind but an outcome is a click.
+enum WatchCue: Sendable {
+  case click, success, notification, failure
+
+  /// `kind` is an index into the plan's haptic kinds.
+  init(kind: UInt8) {
+    switch kind {
+    case 7: self = .success
+    case 8: self = .notification
+    case 9: self = .failure
+    default: self = .click
+    }
+  }
+}
+
+/// watchOS plays nothing while the app is inactive or in the background, so a cue waits.
+@MainActor
+struct WatchCues {
+  private let play: @MainActor (WatchCue) -> Void
+  private var waiting: [UInt8] = []
+  var active = false { didSet { playWaiting() } }
+
+  init(play: @escaping @MainActor (WatchCue) -> Void) { self.play = play }
+
+  mutating func add(_ kinds: [UInt8]) {
+    waiting += kinds
+    playWaiting()
+  }
+
+  private mutating func playWaiting() {
+    guard active else { return }
+    for kind in waiting { play(WatchCue(kind: kind)) }
+    waiting = []
+  }
+}
+
+/// The Swift clock that counts the time asleep, in milliseconds.
+private let start = ContinuousClock.now
+func watchClock() -> Double { start.duration(to: .now) / .milliseconds(1) }
 
 struct WatchItem: Identifiable, Sendable {
   let id: UInt32
@@ -44,19 +94,32 @@ private func string(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?
 actor WatchDriver {
   private let plan: URL
   private let measure: ExactMeasure
+  private let clock: @convention(c) () -> Double
+  private let date: @Sendable () -> Date
   private var session: Session?
 
-  init(plan: URL, measure: @escaping ExactMeasure) {
+  /// `date` is the device's clock. It can be corrected at any time, so the session takes it
+  /// before it opens and before each turn that can run a timer.
+  init(
+    plan: URL, measure: @escaping ExactMeasure,
+    clock: @escaping @convention(c) () -> Double = { watchClock() },
+    date: @escaping @Sendable () -> Date = { Date() }
+  ) {
     self.plan = plan
     self.measure = measure
+    self.clock = clock
+    self.date = date
   }
+
+  func due() -> WatchDue { session?.due() ?? WatchDue() }
 
   func send(_ event: WatchEvent) throws -> WatchFrame? {
     if let session { return try session.send(event) }
     guard case .size(let size) = event else {
       throw WatchRefusal("Supply the watch viewport before input.")
     }
-    let opened = try Session(data: Data(contentsOf: plan), size: size, measure: measure)
+    let opened = try Session(
+      data: Data(contentsOf: plan), size: size, measure: measure, clock: clock, date: date)
     guard let frame = try opened.take() else {
       throw WatchRefusal("Missing initial scene. Supply a compiled entry with a root view.")
     }
@@ -68,26 +131,50 @@ actor WatchDriver {
 private final class Session {
   private let raw: UnsafeMutableRawPointer
   private let snapshot: UnsafeMutableRawPointer
+  private let date: () -> Date
   private var size: WatchSize
 
-  init(data: Data, size: WatchSize, measure: ExactMeasure) throws {
+  init(
+    data: Data, size: WatchSize, measure: ExactMeasure,
+    clock: @escaping @convention(c) () -> Double, date: @escaping () -> Date
+  ) throws {
     guard
       let handle = data.withUnsafeBytes({
         exact_session_create(
           $0.bindMemory(to: UInt8.self).baseAddress, $0.count, 1,
-          size.width, size.height, size.font, measure, nil)
+          size.width, size.height, size.font, measure, exact_links_create_deferred())
       })
     else { throw WatchRefusal("Cannot open watch session. Check the compiled entry.") }
     raw = handle
     snapshot = exact_snapshot_create()
+    self.date = date
     self.size = size
     let error = string { exact_session_error(handle, $0) }
     if !error.isEmpty { throw WatchRefusal(error) }
+    guard exact_watch_clock(raw, clock), setTime(), exact_session_open(raw, "/", 1) else {
+      throw WatchRefusal(string { exact_session_error(raw, $0) })
+    }
   }
 
   deinit {
     exact_snapshot_free(snapshot)
     exact_session_free(raw)
+  }
+
+  private func setTime() -> Bool {
+    // The first use of a time zone is slow, so the time is read last.
+    let offset = Double(TimeZone.autoupdatingCurrent.secondsFromGMT(for: date())) / 60
+    return exact_watch_time(raw, date().timeIntervalSince1970 * 1000, offset)
+  }
+
+  func due() -> WatchDue {
+    var haptics: [UInt8] = []
+    withUnsafeMutablePointer(to: &haptics) { pointer in
+      exact_session_take_haptics(raw, pointer) { context, kind in
+        context?.assumingMemoryBound(to: [UInt8].self).pointee.append(kind)
+      }
+    }
+    return WatchDue(haptics: haptics, wait: exact_watch_wait(raw))
   }
 
   func send(_ event: WatchEvent) throws -> WatchFrame? {
@@ -101,19 +188,21 @@ private final class Session {
       guard exact_snapshot_accepts_target(snapshot, target.node, target.generation) else {
         return nil
       }
-      accepted = exact_session_press(raw, &target) && exact_session_run(raw)
+      accepted = setTime() && exact_session_press(raw, &target) && exact_session_run(raw)
     case .shown(var ack):
       accepted = exact_session_acknowledge(raw, &ack)
     #if WATCH_SYNC
       case .state(let states):
         let message = Array(states.flatMap { [$0.key, $0.value] }.joined(separator: "\0").utf8)
-        if !exact_session_receive_state(raw, message, message.count) {
+        // A timer that is overdue runs before the new state can stop it.
+        accepted = setTime() && exact_watch_wake(raw)
+        if accepted && !exact_session_receive_state(raw, message, message.count) {
           // The watch keeps its own state when it cannot read the phone's.
           NSLog("%@", string { exact_session_error(raw, $0) })
-          return nil
         }
-        accepted = true
     #endif
+    case .wake:
+      accepted = setTime() && exact_watch_wake(raw)
     }
     guard accepted else {
       let error = string { exact_session_error(raw, $0) }

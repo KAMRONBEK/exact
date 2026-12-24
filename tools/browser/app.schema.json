@@ -367,6 +367,12 @@
           "description": "Root-relative paths served by another site on this origin. Use / or the same segments as external_paths. Match the entire path before a query or fragment. A trailing slash changes the path."
         },
         "reserved_literals": { "type": "boolean", "description": "An earlier literal path reserves that URL. Two capture patterns may overlap if all literal segments in the table use only ASCII letters, digits, -, ., _ or ~. At the first position with a literal opposite a capture, the earlier row must have the literal. It owns every shared URL. Excludes typed parameters, redirects and static pages." },
+        "separate": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Names of routes that must load separately. The release build fails if another route's page carries or first loads a view that only a listed route draws."
+        },
         "preserve_query_order": { "type": "boolean", "description": "Retain the order of query keys in the browser." },
         "numbered_queries": {
           "type": "array",

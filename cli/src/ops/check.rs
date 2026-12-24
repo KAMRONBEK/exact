@@ -906,8 +906,11 @@ fn check_report(
         // A strict check asks what a shipped app presents.
         let warn = host == "ios" && request.verb == "check" && !request.flag("strict");
         if warn && !is_origin && !findings.iter().any(is_error) {
-            for (site, message) in ios::development_styles(&plan, false) {
-                let ranges = admit::refusal_ranges(&ctx, None, &[site].into());
+            let sources = exact_apple_tool::build::resident::unlinked_sources(&plan, app_dir);
+            let styles = ios::development_styles(&plan, false).into_iter();
+            let styles = styles.map(|(site, message)| (Some(site), message));
+            for (site, message) in styles.chain(sources.map(|why| (None, why))) {
+                let ranges = admit::refusal_ranges(&ctx, None, &site.into_iter().collect());
                 let mut warning = Diagnostic::new(ids::CHECK_WARNING, message);
                 warning.range = ranges.into_iter().next();
                 findings.push(warning);

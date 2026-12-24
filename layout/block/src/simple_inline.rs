@@ -523,6 +523,7 @@ fn try_answer_cold_block_inner(
             &mut content,
             abs_port,
             ctx,
+            depth,
             cold,
             budget,
         )?;

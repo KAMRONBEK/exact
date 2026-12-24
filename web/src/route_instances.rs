@@ -34,6 +34,46 @@ fn extends_state_key(plan: &Plan) -> bool {
     })
 }
 
+pub(crate) struct InstancePaths {
+    depths: Vec<isize>,
+    pub(crate) cache: bool,
+}
+
+impl InstanceSlots<'_> {
+    pub(crate) fn paths(&self, plan: &Plan, development: bool) -> InstancePaths {
+        let framed = |owner| {
+            plan.component_def_frames
+                .iter()
+                .any(|df| plan.component_def(df.def).arm == owner)
+        };
+        let reached = crate::resource::slots(plan);
+        let mut depths = Vec::with_capacity(reached.len());
+        for (i, &id) in reached.iter().enumerate() {
+            let arm = plan.slots[id as usize].owner;
+            let depth = if let Some(depth) = self.kept_depth(i) {
+                depth as isize
+            } else if arm.is_some_and(framed) {
+                -1
+            } else {
+                plan.repeat_regions(arm).count() as isize
+            };
+            depths.push(depth);
+        }
+        // Four root calls save more bytes than the turn-local path table.
+        let cache = !development
+            && plan.router.is_none()
+            && depths.contains(&-1)
+            && plan.keyed_fills().is_empty()
+            && plan
+                .component_uses
+                .iter()
+                .filter(|u| plan.caller_arm(u).is_none())
+                .nth(3)
+                .is_some();
+        InstancePaths { depths, cache }
+    }
+}
+
 pub(crate) fn instances(
     plan: &Plan,
     (head, tail): (&mut String, &mut String),
@@ -41,27 +81,9 @@ pub(crate) fn instances(
     development: bool,
     startup: bool,
     routed: bool,
-    slots: &InstanceSlots<'_>,
+    (slots, paths): (&InstanceSlots<'_>, InstancePaths),
 ) -> Result<String, String> {
     let reached = crate::resource::slots(plan);
-    let mut depths = vec![0isize; reached.len()];
-    let framed = |owner| {
-        plan.component_def_frames
-            .iter()
-            .any(|df| plan.component_def(df.def).arm == owner)
-    };
-    let mut framed_slots = false;
-    for (i, id) in reached.iter().enumerate() {
-        let arm = plan.slots[*id as usize].owner;
-        depths[i] = if let Some(depth) = slots.kept_depth(i) {
-            depth as isize
-        } else if arm.is_some_and(framed) {
-            framed_slots = true;
-            -1
-        } else {
-            plan.repeat_regions(arm).count() as isize
-        };
-    }
     if plan.facts.cold_region.is_some() {
         return Ok(view);
     }
@@ -79,16 +101,33 @@ pub(crate) fn instances(
             runtime.patch("routeLocals.delete(k);", "detachMutation(k);")?;
         }
     }
+    let depths = &paths.depths;
+    let framed_slots = depths.contains(&-1);
+    let uniform = !development
+        && plan.router.is_none()
+        && framed_slots
+        && !own
+        && reached
+            .iter()
+            .zip(depths)
+            .all(|(&id, &depth)| depth < 0 || plan.slots[id as usize].owner.is_none());
     if framed_slots {
-        runtime.patch(
-            "JSON.parse(key||'[]').slice(0,routeDepth[slot])",
-            // The last `u` step is the instance. Rows and shown children add steps after it.
-            if extends_state_key(plan) {
-                "(p=>p.slice(0,routeDepth[slot]<0?p.findLastIndex(s=>s[0]==='u')+1:routeDepth[slot]))(JSON.parse(key||'[]'))"
-            } else {
-                "(routeDepth[slot]<0?JSON.parse(key||'[]'):JSON.parse(key||'[]').slice(0,routeDepth[slot]))"
-            },
-        )?;
+        let path = if paths.cache {
+            head.push_str("let paths;");
+            "(paths||{})[key]??=JSON.parse(key||'[]')"
+        } else {
+            "JSON.parse(key||'[]')"
+        };
+        // Slice a fresh prefix for each owner. Rows and shown children
+        // extend the path after the last component step.
+        let prefix = match (extends_state_key(plan), uniform) {
+            (false, true) => path.to_owned(),
+            (true, true) => format!("(p=>p.slice(0,p.findLastIndex(s=>s[0]==='u')+1))({path})"),
+            (true, false) => format!("(p=>p.slice(0,routeDepth[slot]<0?p.findLastIndex(s=>s[0]==='u')+1:routeDepth[slot]))({path})"),
+            (false, false) if !paths.cache => format!("(routeDepth[slot]<0?{path}:{path}.slice(0,routeDepth[slot]))"),
+            (false, false) => format!("(p=>routeDepth[slot]<0?p:p.slice(0,routeDepth[slot]))({path})"),
+        };
+        runtime.patch("JSON.parse(key||'[]').slice(0,routeDepth[slot])", &prefix)?;
     }
     if delayed {
         if own {
@@ -119,7 +158,7 @@ pub(crate) fn instances(
         )?;
     }
     let locals = !enabled(plan) || own || slots.ordinary;
-    if snapshot && locals {
+    if snapshot && locals && !uniform {
         head.push_str(&format!("const routeDepth={};", json!(depths)));
     }
     let runtime = select_template(&runtime, "ordinary-local", !own || slots.ordinary);

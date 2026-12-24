@@ -84,6 +84,8 @@ pub(super) fn emit(
     lazy: Option<crate::list_window::Window>,
 ) -> Result<String, String> {
     let joined = scope.uses_route_frames(plan);
+    // Shared route modules and whole documents must agree on every sibling ID.
+    let compact = !census.development && plan.router.is_none();
     let env = environment(plan, scope);
     let params: String = env.iter().map(|name| format!(",{name}")).collect();
     let frame = |value: &str, row_index: &str| {
@@ -98,6 +100,9 @@ pub(super) fn emit(
         let Some(expr) = expr else {
             return "[]".to_owned();
         };
+        if compact && expr == "[]" {
+            return expr.clone();
+        }
         let names = environment(plan, arm);
         let mut params = vec!["k".to_owned()];
         params.extend(names);
@@ -167,10 +172,39 @@ pub(super) fn emit(
                 let indices = index.map_or_else(String::new, |i| format!(",indices=[{i},...b]"));
                 format!("const items=[{item},...a]{indices};")
             });
-            let key = census.view_functions.declare(
-                &format!("{pattern},[k{layout}]"),
-                &format!("{frames}return {key_expr}"),
-            );
+            // Match the lowered expression so a guard or a projection on an
+            // outer frame can never be dropped with the unused parameters.
+            let simple = key_expr.strip_prefix(item).filter(|path| {
+                path.is_empty()
+                    || path
+                        .strip_prefix('[')
+                        .and_then(|s| s.strip_suffix(']'))
+                        .is_some_and(|field| field.parse::<u32>().is_ok())
+            });
+            // A single list outside a component has no other key function to share.
+            let share = compact
+                && !joined
+                && (scope.component_def.is_some()
+                    || *plan.facts.multiple_lists.get_or_init(|| {
+                        plan.regions
+                            .iter()
+                            .filter(|r| r.kind == RegionKind::Each)
+                            .nth(1)
+                            .is_some()
+                    }));
+            let key = if share && index == Some(key_expr.as_str()) {
+                census.view_functions.declare("v", "return v[1]")
+            } else if let Some(path) = simple.filter(|_| share) {
+                let value = choose(index.is_some(), "v[0]", "v");
+                census
+                    .view_functions
+                    .declare("v", &format!("return {value}{path}"))
+            } else {
+                census.view_functions.declare(
+                    &format!("{pattern},[k{layout}]"),
+                    &format!("{frames}return {key_expr}"),
+                )
+            };
             let compared = plan.facts.compared_rows.borrow();
             let instance = if scope.qualified_keys {
                 if compared.contains_key(&id) {
@@ -179,6 +213,17 @@ pub(super) fn emit(
                     format!(
                         r#"typeof {item}==='number'?'[[{id},"'+key+'"]]':JSON.stringify([[{id},key]])"#
                     )
+                } else if compact && scope.component_def.is_some() {
+                    format!("parentKey.slice(0,-1)+',[{id},'+JSON.stringify(key)+']]'")
+                } else if compact
+                    && (plan.facts.release_single_session || !plan.component_uses.is_empty())
+                    && plan.keyed_fills().is_empty()
+                    && !plan
+                        .lexical_arms(plan.regions[id].arm)
+                        .into_iter()
+                        .any(|(_, region)| plan.region(region).kind == RegionKind::Each)
+                {
+                    format!("'[[{id},'+JSON.stringify(key)+']]'")
                 } else if plan.facts.tx_split || plan.facts.release_single_session {
                     format!(
                         "(parentKey?parentKey.slice(0,-1)+',':'[')+'[{id},'+JSON.stringify(key)+']]'"

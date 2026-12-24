@@ -252,6 +252,7 @@ const PROPS: &[PropId] = {
         // The compiler groups an alert this way. Its boxes are drawn as they are.
         AlertPart,
         Destructive,
+        TextReservation,
         // The compiler writes a grouped list's look as styles.
         ListStyle,
         GroupedAction,

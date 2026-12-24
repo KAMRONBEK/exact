@@ -812,7 +812,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         regions::in_forest(p, *span, n)
     };
     let mut horizontal_ports = None;
-    let mut glyph_sites = None;
+    let (mut glyph_sites, mut split) = (None, None);
     let mut offsets = bound_styles.and_then(|s| Some((s.offsets?, s.parse, Default::default())));
     // When the style checks own the index, text-only products retain its destructor.
     let index = (SELECT & COMPONENTS != 0).then(Default::default);
@@ -1291,7 +1291,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     && links.native.is_some_and(|n| n.selectable_paragraphs)
                     && selection_binding(p, &b)
                     && selectable_text::<SELECT>(p, node_id, host)
-                    && is_leaf(i)
+                    && (is_leaf(i)
+                        || !uikit
+                            && !split
+                                .get_or_insert_with(|| sites::split_paragraphs(&opt_outs.mounts))
+                                .contains(&node_id))
                     && sites::native_paragraph(&opt_outs.mounts, node_id, uikit, &mut glyph_sites))
             {
                 mark(location, &format!("value.{bname}"), true);

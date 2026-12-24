@@ -705,19 +705,19 @@ component Recipes:
   action open(name: string):
     nav = push(nav, path("recipe", name))
   view:
-    column(gap=8, padding=16):
+    column(position="absolute", inset=0, gap=8, padding=16):
       text("Recipes", role="heading", aria-level=1)
       for n in ["Pancakes", "Ramen"] key=n:
         button(n, press=open(n))
 
 component Recipe(name: string):
   view:
-    column(padding=16):
+    column(position="absolute", inset=0, padding=16):
       text(name, role="heading", aria-level=2)
 ```
 
 - A route line is a name, a path and the component that draws it. A route indented under another is pushed on top of it. `:name` in a path is a parameter, which the route's component takes as a prop of the same name.
-- `outlet` in the root's view draws the current stack of screens.
+- `outlet` in the root's view draws the current stack of screens. On the web, a pushed screen hides the screen below it, which keeps its place in the layout. Give each screen `position="absolute"` and `inset=0` so they occupy the same space.
 - `redirect "/old" -> route` sends an old path to a route. It is a `302` unless it says `status = 301`.
 - `notfound` is the screen for a path that no route matches (`notfound render=build MyNotFound` uses a custom component; without `notfound`, the compiler adds a "Page not found" screen). On the web, a `notfound` line needs `render=build`.
 - `render=build` on a route prerenders it as a static HTML page on the web (see [Resources and mutations](#resources-and-mutations) for `pages=`).

@@ -100,7 +100,6 @@ impl BoxStyle {
             && self.align_self == other.align_self
             && self.order == other.order
             && self.aspect_ratio == other.aspect_ratio
-            && self.aspect_ratio_content_box == other.aspect_ratio_content_box
             && self.grid_item == other.grid_item
             && self.block == other.block
             && self.absolute_clearance == other.absolute_clearance
@@ -1205,7 +1204,7 @@ impl SimpleTree {
                     || s.block.is_some()
                     || s.leaf_sizing.is_replaced()
                         && s.size[0].is_auto_or_intrinsic()
-                        && deps.reads_basis(1, false)
+                        && (s.size[1] == LengthValue::Auto || deps.reads_basis(1, false))
                     || (matches!(s.display, Display::Flex | Display::InlineFlex)
                         && s.flex_direction.is_column()
                         && s.flex_wrap != FlexWrap::Nowrap),

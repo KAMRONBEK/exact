@@ -1,5 +1,6 @@
 import CoreText
 import SwiftUI
+import WatchKit
 
 private func measureText(
   _ bytes: UnsafePointer<UInt8>?, _ count: Int, _ size: Float, _ width: Float,
@@ -26,6 +27,22 @@ private final class WatchModel: ObservableObject {
   private let driver = WatchDriver(
     plan: Bundle.main.bundleURL.appendingPathComponent("watch.plan"), measure: measureText)
   private var turn: Task<Void, Never>?
+  private var wake: Task<Void, Never>?
+  private var cues = WatchCues { cue in
+    let haptic: WKHapticType =
+      switch cue {
+      case .click: .click
+      case .success: .success
+      case .notification: .notification
+      case .failure: .failure
+      }
+    WKInterfaceDevice.current().play(haptic)
+  }
+
+  func setActive(_ active: Bool) {
+    cues.active = active
+    if active && frame != nil { post(.wake) }
+  }
 
   // Enqueue in callback order even if the actor has yet to open the plan.
   func post(_ event: WatchEvent) {
@@ -34,12 +51,25 @@ private final class WatchModel: ObservableObject {
       guard let self, failure == nil else { return }
       do {
         if let update = try await driver.send(event) { frame = update }
+        follow(await driver.due())
         #if WATCH_SYNC
           if phone == nil { listen() }
         #endif
       } catch {
         failure = String(describing: error)
       }
+    }
+  }
+
+  /// The continuous clock counts the time that the watch sleeps, so an overdue wake comes at once.
+  private func follow(_ due: WatchDue) {
+    cues.add(due.haptics)
+    wake?.cancel()
+    wake = nil
+    guard due.wait.isFinite else { return }
+    wake = Task { [weak self] in
+      try? await Task.sleep(for: .milliseconds(due.wait), clock: .continuous)
+      if !Task.isCancelled { self?.post(.wake) }
     }
   }
 
@@ -60,6 +90,7 @@ private final class WatchModel: ObservableObject {
 
 private struct WatchContent: View {
   @StateObject private var model = WatchModel()
+  @Environment(\.scenePhase) private var phase
   @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 17
 
   var body: some View {
@@ -97,6 +128,7 @@ private struct WatchContent: View {
       .onChange(of: size, initial: true) { _, next in
         if next.width > 0 && next.height > 0 { model.post(.size(next)) }
       }
+      .onChange(of: phase, initial: true) { _, next in model.setActive(next == .active) }
       .onChange(of: model.frame?.ack.revision) {
         if let frame = model.frame { model.post(.shown(frame.ack)) }
       }

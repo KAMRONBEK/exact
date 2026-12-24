@@ -323,6 +323,25 @@ fn exact_build_web_writes_site_and_artifacts_and_refuses_missing_app() {
         "index.html must be written"
     );
 
+    // A release build reports how each route loads.
+    let app = temp.path().join("routed");
+    std::fs::create_dir(&app).unwrap();
+    let manifest = r#"{"app":{"id":"dev.example.routed","name":"Routed"}}"#;
+    std::fs::write(app.join("app.json"), manifest).unwrap();
+    let source = "routes nav:\n  home \"/\" render=build:\n    admin \"/admin\" render=build\ncomponent App:\n  view:\n    column:\n      if top(nav).name == \"home\":\n        text \"Home\"\n      if top(nav).name == \"admin\":\n        text \"Admin\"\n";
+    std::fs::write(app.join("app.contract"), source).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .current_dir(&app)
+        .args(["build", "web", "--release", "--out", "site", "--json"])
+        .output()
+        .unwrap();
+    let parsed: serde_json::Value = serde_json::from_slice(&built.stdout).unwrap();
+    assert_eq!(
+        parsed["result"]["route_loading"],
+        serde_json::json!({"separate": ["admin"], "not_separate": {"home": {"kind": "always_open"}}}),
+        "{parsed}"
+    );
+
     // `exact build web --plan` checks host readiness without writing files.
     let plan_out = temp.path().join("plan-out");
     let planned = Command::new(env!("CARGO_BIN_EXE_exact"))

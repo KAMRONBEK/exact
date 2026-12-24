@@ -1,6 +1,7 @@
 check = "cargo test -p exact-session-host-engine"
-measured_ms = 95
-budget_ms = 200
+measured_ms = 652
+budget_ms = 1400
+readings_ms = [592, 584, 618, 652, 617]
 
 gate = true
 

@@ -156,6 +156,12 @@ fn publish(
             ordinal.map(|i| StyleOperand::Value(StyleValue::Keyword(i as u16 + 1))),
         )?;
     }
+    if exact_core::layout_seam::SIZING_TITLES
+        && column == crate::vocab::PropId::TextReservation as u16
+    {
+        let titles = value.and_then(Value::as_str).filter(|t| !t.is_empty());
+        turn.set_sizing_titles(id, titles)?;
+    }
     if column == crate::vocab::PropId::Markup as u16 {
         let markdown = ok
             && value

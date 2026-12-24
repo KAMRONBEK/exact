@@ -90,7 +90,7 @@ pub(super) struct RareData {
     pub(super) edge_width: Vec<(f64, f64)>,
     pub(super) edge_prefix: Vec<f64>,
     pub(super) removed_edge_prefix: Vec<f64>,
-    pub(super) box_fonts: Vec<FontMetrics>,
+    pub(super) style_fonts: Vec<FontMetrics>,
     pub(super) word_segmentations: Vec<Segmentation>,
     pub(super) vertical_calc: alloc::rc::Rc<[CalcExpression]>,
 }
@@ -589,11 +589,21 @@ impl PreparedCore {
         self.rare_slice(|r| &r.word_segmentations)
     }
     #[inline(always)]
-    pub(crate) fn run_metrics(&self, run: usize) -> FontMetrics {
-        self.metrics.get(run).copied().unwrap_or(self.strut)
+    pub(crate) fn run_metrics(&self, run: usize, style: usize) -> FontMetrics {
+        // A shaped run can cross a change in line height. CSS Inline 3
+        // uses the first available font of each inline for explicit leading.
+        if self.styles[style].used_line_height().is_some() {
+            self.style_font(style)
+        } else {
+            self.metrics.get(run).copied().unwrap_or(self.strut)
+        }
     }
-    pub(crate) fn box_fonts(&self) -> &[FontMetrics] {
-        self.rare_slice(|r| &r.box_fonts)
+    pub(super) fn style_font(&self, style: usize) -> FontMetrics {
+        if style == 0 {
+            self.strut
+        } else {
+            self.rare_slice(|r| &r.style_fonts)[style - 1]
+        }
     }
     pub(super) fn has_tab(&self, range: Range<usize>) -> bool {
         let tabs = self.tabs();

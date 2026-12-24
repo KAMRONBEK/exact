@@ -28,9 +28,10 @@ export copy_scene
 test: prepare
 	target/debug/contract build $(src)/Counter.contract -o $(out)/counter.plan
 	target/debug/contract build $(src)/Styled.contract -o $(out)/styled.plan
+	target/debug/contract build $(src)/Alarm.contract -o $(out)/alarm.plan
 	$(call watch_plan,$(src)/workout,$(out)/workout.plan)
 	swiftc -D WATCH_SYNC $(driver) $(src)/Conformance.swift target/debug/libexact_apple_session.a -o $(out)/check
-	$(out)/check $(out)/counter.plan $(out)/styled.plan $(out)/workout.plan
+	$(out)/check $(out)/counter.plan $(out)/styled.plan $(out)/workout.plan $(out)/alarm.plan
 
 prepare:
 	mkdir -p $(out)

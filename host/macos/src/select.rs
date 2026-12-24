@@ -87,6 +87,20 @@ macro_rules! selection_flags {
         }
 
         impl SelectedPlan {
+            /// Add all the shared development host has. An app that needs more than that
+            /// host then keeps the host it builds when an edit uses another feature.
+            pub(crate) fn widen(&mut self, minimum_os: &str) {
+                let host = dynamic_dev_selection(minimum_os);
+                $(self.$flag |= host.$flag;)*
+                $(self.archive_plan.$core |= host.archive_plan.$core;)*
+                self.archive_plan.app_http |= self.archive_plan.ibex_carrier;
+                self.archive_plan.catalogue = host.archive_plan.catalogue;
+                self.archive_plan.piece = host.archive_plan.piece;
+                self.image_events = host.image_events;
+                self.captured = host.captured;
+                self.no_std = false;
+            }
+
             fn from_plan(
                 $plan: &Plan, $config: &MacosAppConfig, $release: bool, $views: bool, $modules: bool,
             ) -> Self {
@@ -180,7 +194,7 @@ selection_flags! {
         mac_paste: true [shown] derived(base.field && handles(plan, &[Paste])),
         mac_paste_html: true [shown] derived(base.field && handles(plan, &[Paste])
             && exact_core_plan::paste_html_required(plan)),
-        field_length: false,
+        field_length: true,
         popover_side: true from selection::mac_popover_side(plan),
         mac_replacements: false,
         mac_focus: true derived(base.focus_events),
@@ -218,6 +232,7 @@ selection_flags! {
         slider_text: false,
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)
             .any(|i| exact_vector::lower::has_bound_path(plan, i))),
+        sizing_titles: true from exact_core_plan::sizing_titles(plan),
         date_picker: true derived(base.day_picker || base.time_picker),
         control_label: true [shown] from selection::control_label(plan),
         select_control: true from exact_core_link::plan_uses_select(plan),
@@ -227,14 +242,14 @@ selection_flags! {
         section_reorder: false,
         localized: false from plan.locale.is_some(),
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
-        bundle_version: false from exact_core_plan::host_facts::reads_bundle_version(plan),
+        bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
         button_metrics: false,
         sheet_return: false,
         modal_blur: false,
         share_html: true from exact_core_plan::share_html_required(plan),
-        root_settings: false from plan.root_settings_required(),
+        root_settings: true from plan.root_settings_required(),
         watch_state: false,
-        shared_settings: false derived(base.multi_window && base.archive_plan.root_settings),
+        shared_settings: true derived(base.multi_window && base.archive_plan.root_settings),
         timer_delays: true from plan.has_timer_delays(),
     }
     swift(plan, config, release, local_views, app_modules) deriving_from base {

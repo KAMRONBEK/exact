@@ -45,18 +45,21 @@ pub(super) fn archive(
     work: &Path,
     stage: &Path,
     selected: &SelectedPlan,
-    links: &str,
+    links: Option<&str>,
     release: &super::ReleaseOptions<'_>,
 ) -> Result<PathBuf, String> {
     let builder = || std::env::current_exe().map_err(|e| e.to_string());
-    let pack = Pack { selected, links };
+    let pack = Pack {
+        selected,
+        links: links.unwrap_or_default(),
+    };
     if let Some(dir) = release.host_pack {
         return pack
             .import(&builder()?, dir, stage)
             .map_err(|why| format!("{}{why}", super::HOST_PACK_ERROR));
     }
-    let dynamic = release.export_host_pack && pack_links(selected, links).is_none();
-    let product = (!dynamic).then_some(links);
+    let product =
+        links.filter(|links| !release.export_host_pack || pack_links(selected, links).is_some());
     let archive = super::build_target_core_archive(work, &selected.archive_plan, product)
         .map_err(|e| format!("build macOS Rust staticlib: {e:?}"))?;
     if release.export_host_pack {
@@ -65,11 +68,20 @@ pub(super) fn archive(
     Ok(archive)
 }
 
+/// Cargo's arguments for the archive, the same for every plan that selects the same features.
+pub(super) fn recipe_args(
+    selected: &SelectedPlan,
+    links: Option<&str>,
+) -> Result<Vec<String>, String> {
+    let links = links.map(|_| "core-links.rs");
+    core_archive_recipe("target", &selected.archive_plan, links)
+        .map_err(|e| format!("Mac host recipe: {e:?}"))
+}
+
 fn recipe(selected: &SelectedPlan, links: &str) -> Result<String, String> {
     let plan = &selected.archive_plan;
     let links = pack_links(selected, links);
-    let args = core_archive_recipe("target", plan, links.map(|_| "core-links.rs"))
-        .map_err(|e| format!("Mac host recipe: {e:?}"))?;
+    let args = recipe_args(selected, links)?;
     let store = plan.mac_store.as_deref().map(digest).transpose()?;
     let sources = &plan.mac_store_sources;
     let inputs = (args, &plan.deployment_target, links, store, sources);

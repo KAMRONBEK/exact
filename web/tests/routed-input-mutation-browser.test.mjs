@@ -4,6 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
+import {countDoors} from './route-loading/literal-browser.mjs';
 import {webPublisher} from './support/browser.mjs';
 
 function exercise(fixture, run) {
@@ -54,7 +55,23 @@ async function exerciseSource(source, builds, run, manifest = edits) {
 }
 
 test('a button moves a keyed stack without a navigate handler and Back restores input', async () => {
-  const source = `routes nav:
+  const pages = [`        column navigationKey=visit.id.toString() testId=visit.name:
+          if visit.name == "home":
+            button press=add:
+              text \`Count \${count}\`
+            button "Open" press=open
+          else:
+            text "About"
+`, `        if visit.name == "home":
+          column navigationKey=visit.id.toString() testId="home":
+            button press=add:
+              text \`Count \${count}\`
+            button "Open" press=open
+        else:
+          column navigationKey=visit.id.toString():
+            text "About"
+`];
+  for (const panes of pages) await exerciseSource(`routes nav:
   home "/" render=build
   about "/about" render=build
   notfound render=build
@@ -67,15 +84,7 @@ component App:
   view:
     main navigationKey=top(nav).id.toString():
       for visit in stack(nav) key=visit.id:
-        column navigationKey=visit.id.toString() testId=visit.name:
-          if visit.name == "home":
-            button press=add:
-              text \`Count \${count}\`
-            button "Open" press=open
-          else:
-            text "About"
-`;
-  await exerciseSource(source, [[], ['--dev']], async (page, {click, show}) => {
+${panes}`, [[], ['--dev']], async (page, {click, show}) => {
     await page.goto('https://app.test/');
     await click('Count 0');
     await click('Open');
@@ -88,6 +97,31 @@ component App:
     await page.waitForURL('https://app.test/');
     await click('Count 1');
     await show('Count 2');
+  });
+}, 20000);
+
+test('the selected tab receives clicks and restores focus inside its page', async () => {
+  await exercise('tab-outlet', async (page, {click, show}) => {
+    await page.goto('https://app.test/');
+    await page.getByRole('link', {name:'More'}).click();
+    const about = page.getByRole('heading', {name:'About'}).and(page.locator(':focus'));
+    await about.waitFor();
+    // With no saved control, traversal falls back to the page heading.
+    await page.evaluate(() => document.activeElement.blur());
+    await page.goBack();
+    await page.getByRole('link', {name:'More'}).and(page.locator(':focus')).waitFor();
+    await page.goForward();
+    await about.waitFor();
+    await click('Ask');
+    await click('Close');
+    await page.getByRole('dialog').waitFor({state:'hidden'});
+    await page.getByRole('tab', {name:'Search'}).click();
+    await show('Find');
+    expect(await page.getByText('About', {exact:true}).isVisible()).toBe(false);
+    await page.goBack();
+    await show('About');
+    await page.goForward();
+    await show('Find');
   });
 }, 20000);
 
@@ -765,6 +799,83 @@ component App:
       if (exact.capabilities[1]) reply(exact.capabilities[1], 'new');
       return [exact.work.map(r => new URL(r.url).pathname), stale, document.querySelector('[data-testid=detail]').textContent];
     })).toEqual([['/detail/one', '/detail/two'], 'Cancelled', 'two / new']);
+  });
+}, 30000);
+
+test('a split route uses its own list arguments after request navigation', async () => {
+  const source = `routes nav:
+  home "/" render=request
+  other "/other" render=request
+  notfound render=build
+component App:
+  state n = 0
+  action add:
+    n = n + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      button "Add" press=add
+      if top(nav).name == "home":
+        link "Other" href="/other"
+        Badge(paths=["First path", "First end"], count=n)
+        Badge(paths=["First path", "First end"], count=n)
+      else:
+        link "Home" href="/"
+        Badge(paths=["Second path", "Second end"], count=n)
+        Badge(paths=["Second path", "Second end"], count=n)
+
+component Badge(paths: string[], count: number):
+  view:
+    text \`\${first(paths) ?? ""} \${count}\`
+`;
+  await exerciseSource(source, [[]], async (page, {click}) => {
+    await page.addInitScript(countDoors);
+    await page.goto('https://app.test/');
+    await page.waitForFunction(() => self.doors > 0);
+    const follow = async (link, back) => {
+      await page.getByRole('link', {name:link}).click();
+      await page.getByRole('link', {name:back}).waitFor();
+    };
+    await follow('Other', 'Home');
+    await click('Add');
+    expect(await page.getByText('Second path 1', {exact:true}).count()).toBe(2);
+    await follow('Home', 'Other');
+    expect(await page.getByText('First path 1', {exact:true}).count()).toBe(2);
+  });
+}, 30000);
+
+test('a split route reads the fields kept for each folded derive', async () => {
+  const source = `type Pair = { a: string, b: string }
+type Book = { pair: Pair, content: string }
+routes nav:
+  home "/" render=build
+  other "/other" render=build
+  notfound render=build
+component App:
+  state n = 0
+  derive book = Book(pair=Pair(a="First", b="Second"), content="${'x'.repeat(1250)}")
+  derive d0 = book.pair
+  derive d1 = d0
+  action add:
+    n = n + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      button \`\${d0.a} \${n}\` press=add
+      if top(nav).name == "home":
+        link d0.a href=path("other")
+      elif top(nav).name == "other":
+        text \`\${d1.b} \${n}\` testId="other"
+`;
+  await exerciseSource(source, [[]], async (page, {click, show}) => {
+    await page.goto('https://app.test/');
+    await page.getByRole('link', {name: 'First'}).click();
+    await page.getByTestId('other').waitFor();
+    await click('First 0');
+    await show('First 1');
+    expect(await page.getByTestId('other').innerText()).toBe('Second 1');
   });
 }, 30000);
 

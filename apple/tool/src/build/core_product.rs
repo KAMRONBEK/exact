@@ -793,7 +793,8 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         args.extend(["--features".into(), features.join(",")]);
     }
     let mut flags: Vec<&str> = Vec::new();
-    if links.is_some() {
+    let product = links.is_some() || plan.mac_dynamic(links);
+    if product {
         flags.extend(REMAP);
     }
     catalogue_flags(&mut flags, catalogue, plan.images);
@@ -818,7 +819,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.wall_clock, "exact_wall_clock"),
         (plan.bundle_version, "exact_bundle_version"),
     ]));
-    if let Some(links) = links {
+    if product {
         flags.extend(["--cfg", SELECTS]);
         flags.extend(cfgs([
             (
@@ -863,6 +864,8 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         ]));
         args.push("--config".into());
         args.push("profile.release.panic=\"abort\"".into());
+    }
+    if let Some(links) = links {
         force(&mut args, "EXACT_CORE_LINKS", links);
     }
     flags.extend(host_cfgs(plan, links));
@@ -880,47 +883,44 @@ fn dynamic_recipe(
     catalogue: &str,
     piece: &str,
     images: bool,
-    extra_cfgs: &[&str],
 ) -> Vec<String> {
     let mut args = core_archive_args(directory, target, piece);
     args.extend(strings(&["--config", "profile.release.panic=\"abort\""]));
     let mut flags = REMAP.to_vec();
-    let ios = !extra_cfgs.contains(&"exact_host_appkit");
     flags.extend(cfgs([
         (true, SELECTS),
         (true, DYNAMIC),
         (true, "exact_selection_events"),
         (true, "exact_bar_menus"),
-        (ios, "exact_leading_titles"),
+        (true, "exact_leading_titles"),
         (true, "exact_arrangement"),
+        (true, "exact_sizing_titles"),
         (true, "exact_date_input"),
         (true, "exact_field_length"),
         (true, "exact_popover_side"),
         (true, "exact_wall_clock"),
         (true, "exact_localized"),
         (catalogue.starts_with("rust-vectors"), "exact_bound_path"),
-        (ios, IOS_DEVELOPMENT),
-        (ios, "exact_modal_blur"),
+        (true, IOS_DEVELOPMENT),
+        (true, "exact_modal_blur"),
         (true, "exact_share_html"),
-        (ios, "exact_key_routes"),
-        (ios, "exact_press_detail"),
-        (ios, "exact_advisory"),
-        (ios, "exact_file_input"),
-        (ios, "exact_file_cancel"),
+        (true, "exact_key_routes"),
+        (true, "exact_press_detail"),
+        (true, "exact_advisory"),
+        (true, "exact_file_input"),
+        (true, "exact_file_cancel"),
         (true, "exact_composition"),
-        (ios, "exact_switch_control"),
-        (ios, "exact_grouped_rows"),
+        (true, "exact_switch_control"),
+        (true, "exact_grouped_rows"),
         (true, "exact_control_label"),
-        (ios, "exact_section_reorder"),
-        (!ios, "exact_mac_paragraph_menus"),
+        (true, "exact_section_reorder"),
         (true, "exact_select_control"),
-        (ios, "exact_live_options"),
+        (true, "exact_live_options"),
     ]));
     catalogue_flags(&mut flags, catalogue, images);
     if flags.contains(&"exact_native") {
         flags.extend(["--cfg", "exact_apple_markdown"]);
     }
-    flags.extend(extra_cfgs.iter().flat_map(|&cfg| ["--cfg", cfg]));
     push_rustflags(&mut args, &flags);
     args
 }
@@ -931,7 +931,7 @@ fn ios_dynamic_recipe(
     (catalogue, piece): (&str, &str),
     host: &Selected,
 ) -> Vec<String> {
-    let mut args = dynamic_recipe(directory, target, catalogue, piece, host.config.images, &[]);
+    let mut args = dynamic_recipe(directory, target, catalogue, piece, host.config.images);
     let features = match (host.module_host, piece) {
         (false, _) => "exact-apple-session/gestures",
         (true, "session") => "app-modules,clipboard-writer",
@@ -1046,6 +1046,7 @@ pub struct CoreArchivePlan {
     pub file_cancel: bool,
     pub slider_text: bool,
     pub bound_path: bool,
+    pub sizing_titles: bool,
     pub date_picker: bool,
     pub control_label: bool,
     pub select_control: bool,
@@ -1125,6 +1126,11 @@ impl CoreArchivePlan {
         Ok(links)
     }
 
+    /// Whether a macOS archive built with `links` reads its links from the plan it opens.
+    fn mac_dynamic(&self, links: Option<&str>) -> bool {
+        self.appkit_host && self.development && links.is_none()
+    }
+
     /// The minimal generated session omits styled text, identifier and window entry points.
     /// Swift link selection and the archive's Rust flags must agree on this ABI.
     pub fn uses_no_std(&self) -> bool {
@@ -1156,7 +1162,7 @@ pub fn core_archive_recipe(
 ) -> Result<Vec<String>> {
     admit(plan.development, &plan.catalogue, &plan.piece)?;
     let screen = plan.wakelock || plan.orientationlock;
-    reject_if!(links_path.is_none() && (plan.playback.audio || plan.playback.video_policy || plan.hatches || screen || plan.shortcut_rows || plan.field_decorations) =>
+    reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path) && (plan.playback.audio || plan.playback.video_policy || plan.hatches || screen || plan.shortcut_rows || plan.field_decorations) =>
         "Generate per-app links for media playback, hatches, shortcuts, field decorations, wakelock or orientationlock.".into());
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {
@@ -1172,8 +1178,6 @@ fn host_cfgs(
     plan: &CoreArchivePlan,
     links_path: Option<&str>,
 ) -> impl Iterator<Item = &'static str> {
-    let dynamic =
-        plan.development && links_path.is_none() && (plan.app_modules || plan.app_module_views);
     let inputs = plan.piece == "inputs";
     let calls = inputs && (plan.ibex_carrier || plan.mac_store.is_some());
     let mac = plan.appkit_host;
@@ -1182,8 +1186,7 @@ fn host_cfgs(
         (plan.mac_store.is_some(), "exact_mac_store"),
         (plan.literal_colours, "exact_no_scene_colours"),
         (mac, "exact_host_appkit"),
-        (mac && dynamic, SELECTS),
-        (mac && dynamic, DYNAMIC),
+        (plan.mac_dynamic(links_path), DYNAMIC),
         (mac && plan.shared_settings, SHARED_SETTINGS),
         (mac && plan.interest, "exact_interest"),
         (plan.popover_side, "exact_popover_side"),
@@ -1192,6 +1195,7 @@ fn host_cfgs(
         (plan.share_html, "exact_share_html"),
         (plan.selection_events, "exact_selection_events"),
         (plan.composition, "exact_composition"),
+        (plan.sizing_titles, "exact_sizing_titles"),
         (mac && plan.selection_events, "exact_mac_selection"),
         (mac && plan.mac_paragraph_menus, "exact_mac_paragraph_menus"),
         (mac && plan.mac_paste, "exact_mac_paste"),
@@ -1210,45 +1214,9 @@ fn host_cfgs(
     ])
 }
 
-/// Build a stampable dynamic-core staticlib archive for a target (`aarch64-apple-darwin` on macOS)
-/// supporting full scene admission, typography, native hints, images, and vectors (`LLP 1252` D1.3).
-pub fn build_target_dynamic_core_archive(
-    out: &Path,
-    target: &str,
-    deployment_target: Option<&str>,
-) -> Result<PathBuf> {
-    let piece = "inputs";
-    let catalogue = "rust-vectors-admission-images";
-    let (_, library) = admit(true, catalogue, piece)?;
-    fs::create_dir_all(out)?;
-    let directory = out.join(DYNAMIC_DIRECTORY);
-    let mut cfgs = vec!["exact_no_scene_colours"];
-    if target.ends_with("-darwin") {
-        cfgs.extend([
-            "exact_host_appkit",
-            "exact_mac_selection",
-            "exact_interest",
-            "exact_mac_focus",
-            "exact_geometry_observers",
-        ]);
-    }
-    let mut args = dynamic_recipe(
-        archive_path(&directory)?,
-        target,
-        catalogue,
-        piece,
-        true,
-        &cfgs,
-    );
-    let mut cargo = catalogue::device_cargo(&root(), &directory, &mut args)?;
-    if let Some(deploy) = deployment_target {
-        cargo.env("MACOSX_DEPLOYMENT_TARGET", deploy);
-    }
-    run_archive(cargo, &args, library)
-}
-
 /// Compile one Apple Core-product staticlib archive for `plan` (e.g. `aarch64-apple-darwin`
-/// on macOS) and return the path Cargo emitted (`LLP 1252` D1.2, `P11`).
+/// on macOS) and return the path Cargo emitted (`LLP 1252` D1.2, `P11`). A macOS development
+/// archive without `links_source` opens any plan (`LLP 1252` D1.3).
 pub fn build_target_core_archive(
     out: &Path,
     plan: &CoreArchivePlan,
@@ -1268,7 +1236,16 @@ fn archive_command(
     let generated = links_source
         .map(|source| core_links(out, source))
         .transpose()?;
-    let directory = core_directory(out, plan.tier2);
+    let directory = match plan.mac_dynamic(links_source) {
+        true => {
+            let directory = out.join(DYNAMIC_DIRECTORY);
+            if !directory.exists() {
+                eprintln!("exact: compiling a macOS development host, which takes a few minutes");
+            }
+            directory
+        }
+        false => core_directory(out, plan.tier2),
+    };
     let mut args = core_archive_recipe(archive_path(&directory)?, plan, generated.as_deref())?;
     let mut cargo = catalogue::device_cargo(&root(), &directory, &mut args)?;
     if let Some(store) = &plan.mac_store {

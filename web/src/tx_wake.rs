@@ -172,7 +172,8 @@ pub(crate) fn replay(plan: &Plan, held_clicks: bool) -> String {
     let delivery = if held_clicks {
         let dispatch = plan.takes_mouse_record() || pressed(plan).target;
         let click = crate::active::events::replay_click(dispatch);
-        format!("if(k)ev(t,'submit');else t.{click};")
+        let arrow = plan.facts.tab_keys.replay_arrow();
+        format!("if(k)ev(t,'submit');else {arrow}t.{click};")
     } else {
         "ev(t,'submit');".into()
     };

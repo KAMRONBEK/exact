@@ -1,0 +1,15 @@
+check = "cargo test -p exact-module-registry --lib -- swift6_ e13_app_local"
+measured_ms = 1499
+budget_ms = 3000
+readings_ms = [1499, 1316, 1341, 1361, 1365]
+
+gate = true
+
+paths = [
+    "modules/apple-runtime/ExactModules.swift",
+    "modules/registry/Cargo.toml",
+    "modules/registry/src",
+    "modules/schema",
+]
+
+reason = "Swift 6 composes two app-local modules against the textual interface of the Swift runtime under both of its module names. The portable composition test runs with it, so the row also has a test where there is no Swift compiler."

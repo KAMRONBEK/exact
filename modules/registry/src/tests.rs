@@ -606,8 +606,8 @@ impl OsCredentialBackend for MemOsBackend {
     }
 }
 
-#[test]
-fn e13_app_local_composition_drive_scoped_secrets_and_live_swift6_interface() {
+/// Two app-local modules that one app links side by side.
+fn composed_modules() -> (ModuleSchema, ModuleSchema) {
     let mod_a = third_party_sdk_schema();
     let mut mod_b = third_party_sdk_schema();
     mod_b.package_id = "local/audio-fx".into();
@@ -617,6 +617,12 @@ fn e13_app_local_composition_drive_scoped_secrets_and_live_swift6_interface() {
     mod_b.operations[0].slice = "fx".into();
     mod_b.activation_roots.clear();
     mod_b.validate().unwrap();
+    (mod_a, mod_b)
+}
+
+#[test]
+fn e13_app_local_composition_and_drive_scoped_secrets() {
+    let (mod_a, mod_b) = composed_modules();
 
     // Drive-scoped secret.keep isolation: fresh agent drives never inherit prior drive secrets (E13).
     let backend_d1 = MemOsBackend {
@@ -674,98 +680,101 @@ fn e13_app_local_composition_drive_scoped_secrets_and_live_swift6_interface() {
         ],
     );
     assert!(bsp.contains("exact-build-server"));
+}
 
-    // Live Apple Swift 6 multi-module composition against BOTH .swiftinterface aliases (E8, E13).
-    #[cfg(target_os = "macos")]
-    {
-        if Command::new("swiftc")
+/// Apple Swift 6 composes both modules against each `.swiftinterface` alias (E8, E13).
+/// Elsewhere there is no such compiler and nothing to check.
+#[test]
+fn swift6_composes_two_local_modules_against_both_interface_aliases() {
+    let (mod_a, mod_b) = composed_modules();
+    if cfg!(target_os = "macos")
+        && Command::new("swiftc")
             .arg("--version")
             .output()
             .is_ok_and(|o| o.status.success())
-        {
-            let runtime_swift = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../apple-runtime/ExactModules.swift")
-                .canonicalize()
+    {
+        let runtime_swift = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../apple-runtime/ExactModules.swift")
+            .canonicalize()
+            .unwrap();
+        let tmp = std::env::temp_dir().join(format!("exact-e13-swift6-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        for alias in ["ExactModules", "ExactModules_abi2026"] {
+            let dir = tmp.join(alias);
+            std::fs::create_dir_all(&dir).unwrap();
+            let iface = dir.join(format!("{alias}.swiftinterface"));
+            let binary_mod = dir.join(format!("{alias}.swiftmodule"));
+
+            let out = Command::new("swiftc")
+                .args([
+                    "-swift-version",
+                    "6",
+                    "-enable-library-evolution",
+                    "-parse-as-library",
+                    "-emit-module",
+                    "-emit-module-path",
+                    binary_mod.to_str().unwrap(),
+                    "-emit-module-interface-path",
+                    iface.to_str().unwrap(),
+                    "-module-name",
+                    alias,
+                    runtime_swift.to_str().unwrap(),
+                ])
+                .output()
                 .unwrap();
-            let tmp = std::env::temp_dir().join(format!("exact-e13-swift6-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&tmp);
-            std::fs::create_dir_all(&tmp).unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            // Delete .swiftmodule to enforce .swiftinterface-only ABI boundary!
+            std::fs::remove_file(&binary_mod).unwrap();
 
-            for alias in ["ExactModules", "ExactModules_abi2026"] {
-                let dir = tmp.join(alias);
-                std::fs::create_dir_all(&dir).unwrap();
-                let iface = dir.join(format!("{alias}.swiftinterface"));
-                let binary_mod = dir.join(format!("{alias}.swiftmodule"));
+            let gen_a = generate_swift6(&mod_a, "rtc", alias).unwrap();
+            let gen_b = generate_swift6(&mod_b, "fx", alias).unwrap();
+            let pa = dir.join("ModA.swift");
+            let pb = dir.join("ModB.swift");
+            let dev_check = dir.join("DevFlag.swift");
+            std::fs::write(&pa, &gen_a.content).unwrap();
+            std::fs::write(&pb, &gen_b.content).unwrap();
+            std::fs::write(
+                &dev_check,
+                format!(
+                    "import {alias}\n\
+                     #if EXACT_DEVELOPMENT\n\
+                     public let exactDevModeEnabled: Bool = true\n\
+                     #else\n\
+                     public let exactDevModeEnabled: Bool = false\n\
+                     #endif\n"
+                ),
+            )
+            .unwrap();
 
-                let out = Command::new("swiftc")
-                    .args([
-                        "-swift-version",
-                        "6",
-                        "-enable-library-evolution",
-                        "-parse-as-library",
-                        "-emit-module",
-                        "-emit-module-path",
-                        binary_mod.to_str().unwrap(),
-                        "-emit-module-interface-path",
-                        iface.to_str().unwrap(),
-                        "-module-name",
-                        alias,
-                        runtime_swift.to_str().unwrap(),
-                    ])
-                    .output()
-                    .unwrap();
-                assert!(
-                    out.status.success(),
-                    "{}",
-                    String::from_utf8_lossy(&out.stderr)
-                );
-                // Delete .swiftmodule to enforce .swiftinterface-only ABI boundary!
-                std::fs::remove_file(&binary_mod).unwrap();
-
-                let gen_a = generate_swift6(&mod_a, "rtc", alias).unwrap();
-                let gen_b = generate_swift6(&mod_b, "fx", alias).unwrap();
-                let pa = dir.join("ModA.swift");
-                let pb = dir.join("ModB.swift");
-                let dev_check = dir.join("DevFlag.swift");
-                std::fs::write(&pa, &gen_a.content).unwrap();
-                std::fs::write(&pb, &gen_b.content).unwrap();
-                std::fs::write(
-                    &dev_check,
-                    format!(
-                        "import {alias}\n\
-                         #if EXACT_DEVELOPMENT\n\
-                         public let exactDevModeEnabled: Bool = true\n\
-                         #else\n\
-                         public let exactDevModeEnabled: Bool = false\n\
-                         #endif\n"
-                    ),
-                )
+            let tc = Command::new("swiftc")
+                .args([
+                    "-swift-version",
+                    "6",
+                    "-D",
+                    "EXACT_DEVELOPMENT",
+                    "-parse-as-library",
+                    "-typecheck",
+                    "-I",
+                    dir.to_str().unwrap(),
+                    pa.to_str().unwrap(),
+                    pb.to_str().unwrap(),
+                    dev_check.to_str().unwrap(),
+                ])
+                .output()
                 .unwrap();
-
-                let tc = Command::new("swiftc")
-                    .args([
-                        "-swift-version",
-                        "6",
-                        "-D",
-                        "EXACT_DEVELOPMENT",
-                        "-parse-as-library",
-                        "-typecheck",
-                        "-I",
-                        dir.to_str().unwrap(),
-                        pa.to_str().unwrap(),
-                        pb.to_str().unwrap(),
-                        dev_check.to_str().unwrap(),
-                    ])
-                    .output()
-                    .unwrap();
-                assert!(
-                    tc.status.success(),
-                    "multi-module Swift 6 composition against {alias}.swiftinterface failed:\n{}",
-                    String::from_utf8_lossy(&tc.stderr)
-                );
-            }
-            let _ = std::fs::remove_dir_all(&tmp);
+            assert!(
+                tc.status.success(),
+                "multi-module Swift 6 composition against {alias}.swiftinterface failed:\n{}",
+                String::from_utf8_lossy(&tc.stderr)
+            );
         }
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
 

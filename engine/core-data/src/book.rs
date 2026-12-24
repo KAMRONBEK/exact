@@ -95,6 +95,21 @@ impl dyn Book {
             })
     }
 
+    /// Zero until the current lease has committed its first sample.
+    pub fn stream_sequence(&self, index: usize) -> Option<u64> {
+        Some(self.resources().rows.get(index)?.stream::<true>()?.get())
+    }
+
+    /// A sample can close its own gate or replace its own arguments during settlement.
+    pub fn confirm_sample(&mut self, index: usize, cap: Capability, sequence: u64) {
+        let row = &self.resources().rows[index];
+        if row.held.active == Some(cap) {
+            if let Some(position) = row.stream::<true>() {
+                position.set(sequence);
+            }
+        }
+    }
+
     pub fn stand_in(&self, index: usize) -> &Value {
         &self.resources().rows[index].placeholder
     }
@@ -503,6 +518,11 @@ book! {
                 return family.live.current();
             }
         }
+        if let Some(sequence) = row.stream::<CALLS>() {
+            if row.held.active.is_some() {
+                return sequence.get() != 0;
+            }
+        }
         row.held.is_current_asked(row.context)
     }
 
@@ -511,6 +531,7 @@ book! {
         match question {
             Question::Sample(_) | Question::Baked { .. } => true,
             Question::Close | Question::Unmount(_) => false,
+            Question::Ask { .. } if row.stream::<CALLS>().is_some() => false,
             Question::Family(update) | Question::Pages(update) => update.current,
             Question::Reuse { args }
             | Question::Rejected { args, .. }
@@ -550,7 +571,7 @@ book! {
     ) -> Result<Option<Question>, Trap> {
         let res = &self.resources[index];
         let sample = layout.or_else(|| match res.sample {
-            SampleKind::None => None,
+            SampleKind::None | SampleKind::Stream(_) => None,
             SampleKind::Viewport => self
                 .viewport
                 .as_ref()
@@ -774,8 +795,12 @@ book! {
                         held.failure = outcome.err().flatten().map(Into::into);
                     }
                 }
-                self.resources[index].held.active = None;
-                self.resources[index].held.in_flight_http = None;
+                let row = &mut self.resources[index];
+                if let Some(sequence) = row.stream::<CALLS>() {
+                    sequence.set(0);
+                }
+                row.held.active = None;
+                row.held.in_flight_http = None;
             }
             Target::Member { .. } => {
                 if let Some(cause) = refused {
@@ -877,6 +902,9 @@ book! {
             } else if let Some(set) = MEMBERS.then(|| row.family()).flatten() {
                 out.push(1);
                 set.live.canonical_encode(omit_cached, &mut ticket_map, out);
+            } else if let Some(sequence) = row.stream::<CALLS>() {
+                out.push(3);
+                out.extend_from_slice(&sequence.get().to_le_bytes());
             } else {
                 out.push(0);
             }

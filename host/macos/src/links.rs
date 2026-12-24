@@ -647,7 +647,7 @@ extension MacTextBox {
 }
 struct ScrollPositionWrites {
   @inline(__always) init(_ revision: Revision, _ snapshot: Snapshot) {}
-  @inline(__always) func apply(_ host: SessionView, _ revision: Revision, _ touched: Set<UInt32>) {}
+  @inline(__always) func apply(_ host: SessionView, _ revision: Revision, _ touched: Set<UInt32>, mounted: [UInt32]) {}
 }
 "#);
     swift_sources!(swift; selected.swipe_actions && selected.scroll => [

@@ -150,10 +150,13 @@ impl TableGroup {
     }
 }
 
-/// Give `out` the tracks and the spacing of a table with `columns`.
+/// Give `out` the tracks and the spacing of a table with `columns`. Its cells fill their
+/// slots, so the alignment it has for its items does not apply (CSS Align 3 §5.2, §6.2).
 pub fn set_table_tracks(columns: u32, spacing: [f32; 2], out: &mut BoxStyle) {
     out.display = Display::Table;
     out.gap = spacing.map(LengthValue::Px);
+    out.align_items = AlignItems::Stretch;
+    out.grid_container.justify_items = GridAlignment::default();
     let count = columns.min(MAX_TABLE_COLUMNS) as usize;
     out.grid.columns = vec![GridTrackSize::Auto; count];
 }

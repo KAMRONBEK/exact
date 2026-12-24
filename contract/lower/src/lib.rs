@@ -377,6 +377,8 @@ pub(crate) struct Lowerer<'a> {
     parent_horizontal_flex: Option<bool>,
     /// Where a native button may not be, from the nearest ancestor that says.
     pub(crate) button_context: Option<&'static str>,
+    /// The other titles of the native button around the caption being lowered.
+    pub(crate) sizing_titles: Option<(Attr, bool)>,
     /// Which menu container, if any, supplies the element being lowered as a row.
     pub(crate) menu_parent: Option<menu_rows::Parent>,
     /// Where the element being lowered sits relative to a navigation root.
@@ -519,6 +521,7 @@ fn lower_with_sites(
         parent_stacks: true,
         parent_horizontal_flex: Some(false),
         button_context: None,
+        sizing_titles: None,
         menu_parent: None,
         nav_place: Default::default(),
         declared_routes: routes::DeclaredRoutesMeta::from_file(file),
@@ -1226,11 +1229,17 @@ impl<'a> Lowerer<'a> {
                 );
             }
         }
+        let sizing_titles = self.sizing_titles.clone();
         let step = self
             .prepare_element(n, parent, arm, order, scope, locals, parent_tag)
             .map_err(|e| native::name_the_fix(n, e))?;
         self.svg_depth += step.enters as u32;
         let parent_positioned = std::mem::replace(&mut self.parent_positioned, step.positioned);
+        if let (Some((_, known)), "button", Node::Element { attrs, .. }) =
+            (&mut self.sizing_titles, step.tag, n)
+        {
+            *known = buttons::known_face(attrs, &step.children);
+        }
         let new_button_context = step.button_context.or(self.button_context);
         let button_context = std::mem::replace(&mut self.button_context, new_button_context);
         let menu_parent = std::mem::replace(&mut self.menu_parent, step.menu_parent);
@@ -1274,6 +1283,7 @@ impl<'a> Lowerer<'a> {
         self.parent_bounded_column = bounded;
         self.parent_stacks = stacks;
         self.button_context = button_context;
+        self.sizing_titles = sizing_titles;
         self.menu_parent = menu_parent;
         self.parent_positioned = parent_positioned;
         self.svg_depth -= step.enters as u32;

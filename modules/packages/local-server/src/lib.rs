@@ -256,6 +256,7 @@ pub fn schema() -> ModuleSchema {
         streams: vec![StreamDecl {
             name: "requests".into(),
             slice: "loopback".into(),
+            args: vec![],
             item: TypeRef::String {
                 max_bytes: Some(65_536),
             },

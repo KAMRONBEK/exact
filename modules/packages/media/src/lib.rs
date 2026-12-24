@@ -401,6 +401,7 @@ pub fn schema() -> ModuleSchema {
             StreamDecl {
                 name: LEVEL.into(),
                 slice: AUDIO.into(),
+                args: vec![],
                 item: TypeRef::Float {
                     min: Some(0.0),
                     max: Some(1.0),
@@ -414,6 +415,7 @@ pub fn schema() -> ModuleSchema {
             StreamDecl {
                 name: "pcmTap".into(),
                 slice: AUDIO.into(),
+                args: vec![],
                 item: TypeRef::Bytes {
                     max_bytes: Some(65536),
                 },

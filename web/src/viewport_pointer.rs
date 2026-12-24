@@ -118,10 +118,10 @@ impl Sheet {
 
 fn declaration(
     plan: &Plan,
+    site: u32,
     binding: &exact_plan::BindingsRow,
     style: StyleId,
     value: &Value,
-    preview_grid: bool,
     paint: &mut Paint,
 ) -> Option<String> {
     let mut patch = exact_kernel_style::StyleProps::default();
@@ -133,10 +133,13 @@ fn declaration(
     (names.is_empty() && !styles::root_value(&patch) && !styles::paired_shadow(&patch))
         .then_some(())?;
     let text = styles::declaration(&patch, style, plan).ok()?;
-    let text = if preview_grid {
+    let text = if style == StyleId::Display
+        && crate::preview::pointer_grid(plan, &plan.node(NodesId(site)))
+    {
         crate::preview::grid_display(text)
     } else {
-        text
+        let tag = crate::projection::props::direct(plan, site as usize, PropId::SemanticTag);
+        styles::implied_margin(tag.unwrap_or(""), style, text)
     };
     let text = text.strip_suffix(';')?;
     (!text.contains(';')).then_some(())?;
@@ -195,9 +198,8 @@ impl Sheet {
                     continue;
                 }
                 let mut paint = Paint::default();
-                let grid = style == StyleId::Display && crate::preview::pointer_grid(&view, &node);
                 let mut render = |value: &Value| {
-                    declaration(&view, &binding, style, value, grid, &mut paint)
+                    declaration(&view, site, &binding, style, value, &mut paint)
                         .map(|s| s.replace('<', "\\3c "))
                 };
                 let Some(off) = render(&base) else { continue };
@@ -477,14 +479,13 @@ pub(crate) fn lower(plan: &mut exact_plan::Plan) -> Sheet {
             let Some(values) = inputs.read(binding.expr) else {
                 continue;
             };
-            let grid = style == StyleId::Display && crate::preview::pointer_grid(&view, &node);
+            let site = site as u32;
             let mut paint = Paint::default();
             let render =
-                |value: &Value| declaration(&view, &binding, style, value, grid, &mut paint);
+                |value: &Value| declaration(&view, site, &binding, style, value, &mut paint);
             let [Some(fine), Some(coarse), Some(none)] = values.each_ref().map(render) else {
                 continue;
             };
-            let site = site as u32;
             if fine != coarse || fine != none {
                 sheet.style_rules(site, id.0, style, [fine, coarse, none]);
                 sheet.mark(site, "data-exact-pointer", paint);

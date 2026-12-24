@@ -279,7 +279,7 @@ for (const name of Object.keys(addresses)) {
 }
 
 const seeds = [
-  ['visit-href', '()=>items[1][2]', '()=>missingVisit[1][2]', 'page error', /missingVisit/],
+  ['visit-href', 'routeHref(items[1][2])', 'routeHref(missingVisit[1][2])', 'page error', /missingVisit/],
   ['duplicate-site', 'node.onclick=row.press?node._door:null;',
     "(row.press&&row.attrs['data-testid']==='increment'?r.querySelector('[data-testid=increment]'):node).onclick=row.press?node._door:null;",
     'increment'],

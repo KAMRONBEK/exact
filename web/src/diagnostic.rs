@@ -20,6 +20,10 @@ const fn warning(name: &'static str, title: &'static str) -> Id {
 }
 
 pub(crate) const STATIC: Id = error("web.static-required", "The route needs an active region");
+pub(crate) const NOT_SEPARATE: Id = error(
+    "web.route-not-separate",
+    "A route the app requires to load separately does not",
+);
 pub(crate) const REGION_FALLBACK: Id =
     warning("web.region-fallback", "The full route session is published");
 pub(crate) const SHARE_TARGET: Id = warning(

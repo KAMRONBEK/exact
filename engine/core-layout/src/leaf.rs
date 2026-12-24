@@ -7,7 +7,7 @@ use core::cell::{Cell, RefCell};
 use exact_core::{
     layout_seam::{
         font_size, form_control_size, native_button_size, FontSize, LayoutDriver, LayoutKind,
-        MeasureFont, Measurement, OwnedTextRun, TextSource,
+        MeasureFont, Measurement, OwnedTextRun, TextSource, SIZING_TITLES,
     },
     style_ir::{ComputedStyle, TypographyRows},
     CoreFault, SlotId,
@@ -18,6 +18,8 @@ use exact_layout::*;
 pub(super) mod button;
 mod reservation;
 pub(crate) use reservation::auto_ratio;
+#[cfg(exact_button_metrics)]
+pub(crate) use reservation::uncaptured;
 #[cfg(exact_select_control)]
 mod select;
 mod width_cache;
@@ -155,7 +157,10 @@ impl CoreLeaf {
                     (def_w, def_h)
                 };
                 if let Some(chrome) = self.button_chrome() {
-                    let label = self.text.trim();
+                    let mut label = self.text.trim();
+                    if SIZING_TITLES && label.is_empty() {
+                        label = self.sizing_titles().next().unwrap_or("");
+                    }
                     if !label.is_empty() {
                         let measurer = self.measurer.borrow();
                         if let Ok((measured, pts)) = measurer.unwrapped(label, font, i32::MAX) {
@@ -164,6 +169,10 @@ impl CoreLeaf {
                             if let Some([exact_w, exact_h, _]) = pts {
                                 text_w = text_w.max(points(exact_w));
                                 text_h = text_h.max(points(exact_h));
+                            }
+                            if SIZING_TITLES {
+                                let size = [&mut text_w, &mut text_h];
+                                self.fit_sizing_titles(&measurer, font, size);
                             }
                             // Native titles round outward. A fractional button can round
                             // inward on the pixel grid and wrap even a single short word.

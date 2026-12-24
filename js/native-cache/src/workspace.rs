@@ -3,7 +3,6 @@ use std::{
     fs::{self, File},
     io,
     path::{Path, PathBuf},
-    time::SystemTime,
 };
 
 fn lease(dir: &Path) -> io::Result<File> {
@@ -20,6 +19,38 @@ fn lease(dir: &Path) -> io::Result<File> {
             .append(true)
             .open(dir.join(".lease"))
     }
+}
+
+/// Lock `file` and write in `note` which process has it. A wait says who that is on stderr.
+pub fn hold(file: &File, note: &Path) -> io::Result<()> {
+    match file.try_lock() {
+        Err(fs::TryLockError::WouldBlock) => {
+            eprintln!("{}", waiting(note));
+            file.lock()?;
+        }
+        taken => taken?,
+    }
+    sign(note)
+}
+
+fn sign(note: &Path) -> io::Result<()> {
+    let app = std::env::current_dir().unwrap_or_default();
+    let holder = format!(
+        "process {} started in {}",
+        std::process::id(),
+        app.display()
+    );
+    fs::write(note, holder)
+}
+
+pub(crate) fn waiting(note: &Path) -> String {
+    let holder = fs::read_to_string(note).unwrap_or_default();
+    let holder = match holder.is_empty() {
+        true => "another process",
+        false => &holder,
+    };
+    let dir = note.parent().unwrap_or(note).display();
+    format!("exact: waiting for {holder} to finish its build in {dir}")
 }
 
 /// Use an exclusive cache directory. Only digest-named children are eligible for eviction.
@@ -44,11 +75,7 @@ pub fn workspace_with_index(
         let guard = lease(&active)?;
         match guard.try_lock() {
             Ok(()) => {
-                fs::File::options()
-                    .create(true)
-                    .append(true)
-                    .open(active.join(".used"))?
-                    .set_modified(SystemTime::now())?;
+                sign(&active.join(".used"))?;
                 evict(root, &active, slots.max(1))?;
                 return Ok((active, guard));
             }
@@ -56,6 +83,7 @@ pub fn workspace_with_index(
                 // A waiter must never stall unrelated compilers. Reopen under the index
                 // lock because eviction can detach this directory while the waiter sleeps.
                 index.unlock()?;
+                eprintln!("{}", waiting(&active.join(".used")));
                 guard.lock()?;
             }
             Err(fs::TryLockError::Error(err)) => return Err(err),

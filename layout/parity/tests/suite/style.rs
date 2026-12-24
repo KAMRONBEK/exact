@@ -356,13 +356,15 @@ pub fn compute_for_node_with_columns(
                 let auto = value
                     .strip_prefix("auto ")
                     .or_else(|| value.strip_suffix(" auto"));
-                s.aspect_ratio_content_box = auto.is_some();
+                let content_box = auto.is_some();
                 let v = auto.unwrap_or(value).trim();
                 s.aspect_ratio = if v == "auto" {
                     None
                 } else {
                     let (w, h) = v.split_once('/').unwrap_or((v, "1"));
-                    Some(AspectRatio::new(number(w.trim()), number(h.trim())))
+                    Some(
+                        AspectRatio::new(number(w.trim()), number(h.trim())).with_auto(content_box),
+                    )
                 };
             }
             "flex-direction" => {

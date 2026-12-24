@@ -75,6 +75,8 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
   ) {
     if target.backgroundColor !== bg && target.backgroundColor != bg { target.backgroundColor = bg }
     if target.cornerRadius != radius { target.cornerRadius = radius }
+    // Drawn into an image, a continuous curve leaves a line at each end of a pill.
+    let curve = radius * 2 < min(target.bounds.width, target.bounds.height) ? curve : .circular
     if radius > 0 && target.cornerCurve != curve { target.cornerCurve = curve }
     if target.borderWidth != width { target.borderWidth = width }
     if target.borderColor !== border && target.borderColor != border { target.borderColor = border }

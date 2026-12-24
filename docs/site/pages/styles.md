@@ -235,21 +235,16 @@ row align-items="baseline" gap=6:
 
 On the web, iOS, Android and macOS, each sample keeps its width and baseline while staying out of the accessibility tree. The [numeric readout](../../@main/contract/reference/docs/recipes/numeric-readout.md#show-a-loading-placeholder) replaces both samples with readable text. On Linux and Windows, use `progress aria-label="Loading distance"` in the loading branch.
 
-### Keep a button as wide as its longer title
+### Keep a button as wide as its longest title
 
-On iOS, put both titles in a column between the other buttons. Give both buttons the same native style and control size so their widths include the same content insets.
+Name the titles a button can show in `-exact-sizing-titles`. It takes a list of one-line strings, written or computed.
 
 ```contract
-column align-items="stretch":
-  button (revealed ? "Reveal character" : "Hide")
-    buttonStyle="bordered" -exact-control-size="regular"
-    height=0 opacity=0 inert=true aria-hidden=true
-  button (revealed ? "Hide" : "Reveal character")
-    buttonStyle="bordered" -exact-control-size="regular"
-    press=toggle
+button (revealed ? "Hide" : "Reveal character") press=toggle
+  -exact-sizing-titles=["Hide", "Reveal character"]
 ```
 
-The alternate button contributes width without taking height, receiving taps or exposing its title to VoiceOver. The [exercise row](../../@main/contract/reference/docs/recipes/content-design.md#keep-the-next-button-in-place) stretches the current button to that width. If it can take all the remaining space in a full-width row, use a single button with `flex=1 min-width=0`.
+The button is as wide as the longest of these titles and its own, in its current font, style and control size. On iOS, macOS, Android and Windows its height comes from the tallest. On the web, every space in a named title counts. An authored `width` wins. `text-align` places the shown title, except on Windows, which centers it. VoiceOver, copy and Find read only the shown title. The button must show one `text`, itself or in an `if`, and no `image`. A Linux button already has one size for every title, and iOS sizes a button in a native bar itself. See the [exercise row](../../@main/contract/reference/docs/recipes/content-design.md#keep-the-next-button-in-place). If the button can take all the remaining space in a full-width row, use `flex=1 min-width=0`.
 
 ## Icons and symbols
 

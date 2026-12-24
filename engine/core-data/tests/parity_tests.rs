@@ -41,6 +41,39 @@ fn lower(plan: &Plan, fetch: Option<FetchLink>) -> Box<dyn Book> {
     .unwrap()
 }
 
+#[test]
+fn only_scalar_module_calls_track_stream_samples() {
+    use exact_core_data::{DataLink, DYNAMIC, HTTP_SENDS, READS};
+    use exact_core_eval::lower;
+    let mut b = PlanBuilder::new(0, 0);
+    let ty = b.primitive(TypeKind::Number);
+    let source = b.source("meter", &[], ty);
+    let interface = ("local/meter", "local/meter");
+    b.module(source, interface, "meter", false, true, "", "", "{}");
+    b.resource("reading", "meter", &[], ty, None);
+    let open = |link: DataLink, plan: &Plan| link(plan, lower, None, vec![], &[], None, None, None);
+    for link in [READS, HTTP_SENDS] {
+        assert_eq!(open(link, b.plan()).unwrap().stream_sequence(0), None);
+    }
+    assert_eq!(open(DYNAMIC, b.plan()).unwrap().stream_sequence(0), Some(0));
+
+    let list = b.list_with_maximum(ty, NonZeroU32::new(2));
+    let ids = b.constant(&Value::list(vec![Value::Number(1.)]));
+    let id = b.constant(&Value::Number(1.));
+    let rows = b.resource("rows", "meter", &[], list, None);
+    let mut paged = PlanBuilder::from_plan(b.plan().clone());
+    let next = paged.constant(&Value::NONE);
+    paged.resource_pages(rows, ty, ids, next, 2);
+    b.set_resource_each(rows, ids, id);
+    for plan in [b.plan(), paged.plan()] {
+        let error = open(DYNAMIC, plan).err().expect("stream used as a request");
+        assert!(
+            error.contains("rows") && error.contains("stream"),
+            "{error}"
+        );
+    }
+}
+
 fn install(
     core: &mut CoreSession,
     book: &mut dyn Book,

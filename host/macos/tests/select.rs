@@ -1274,3 +1274,14 @@ fn macos_window_subtitle_links_only_for_a_header_with_its_own_text() {
         assert_eq!(linked(&page(header)), shown, "{header}");
     }
 }
+
+#[test]
+fn a_button_that_names_its_titles_selects_their_layout() {
+    let config = MacosAppConfig::defaults_for("Exercise");
+    for (titles, selected) in [("", false), (r#" -exact-sizing-titles=["Hide"]"#, true)] {
+        let source = format!("component App:\n  view:\n    button \"Show\"{titles}\n");
+        let plan = contract::compile(&source).unwrap();
+        let product = select_for_plan(&plan, &config, true);
+        assert_eq!(product.archive_plan.sizing_titles, selected);
+    }
+}

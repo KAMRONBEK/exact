@@ -1,0 +1,15 @@
+{
+  "apps/chronobounce": {
+    "files": {
+      "404.html": {
+        "raw": 286,
+        "sha256": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265"
+      },
+      "index.html": {
+        "raw": 23630,
+        "sha256": "abe03a5b6b533b4482b07d8b4d15ae88a8ad868b702e08e2d2e5ec826bafe3af"
+      }
+    },
+    "inputs_sha256": "3621e663b087825b29efe6200de46a8aa79f8ecf9283a80147e467b2911d3ab3"
+  }
+}

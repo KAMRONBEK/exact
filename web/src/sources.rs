@@ -331,6 +331,8 @@ fn spent(
         )
     } else if reuse {
         ("failedTurn(apply)", "function failedTurn(apply){")
+    } else if read_only(plan) {
+        ("failedTurn(entry,turn.error)", "function failedTurn(entry,error){const row=resources[entry.resource];row.active=null;row.failed=true;row.pending=false;row.failure=['error',error.message,''];")
     } else {
         ("failedTurn(entry,turn.error)", MARK_FAILURE)
     };

@@ -93,6 +93,7 @@ pub(crate) mod resource;
 mod resource_heading;
 pub(crate) mod route_documents;
 pub mod route_embed;
+pub(crate) mod route_loading;
 mod route_scroll;
 pub(crate) mod route_window;
 pub(crate) mod routes;
@@ -194,6 +195,7 @@ pub(crate) struct Prepared {
     closure: serde_json::Value,
     control_needs: BTreeMap<String, control::Needs>,
     static_route_reasons: BTreeMap<String, native_route::Reason>,
+    route_loading: Option<route_loading::Loading>,
     long_list_hints: BTreeMap<String, list_hint::Hint>,
     warnings: Vec<Diagnostic>,
     layout_warnings: Vec<String>,
@@ -313,9 +315,11 @@ fn prepare_for(
     };
     // Check references in arms excluded by the caller's arguments before emitting the pruned plan.
     if let Some(unpruned) = source.1.unpruned() {
+        let mut census = census::Census::default();
+        census.check_only = true;
         prepare_for(
             options,
-            &mut census::Census::default(),
+            &mut census,
             None,
             cold_entries,
             drawing_transport,
@@ -355,6 +359,7 @@ fn prepare_for(
         } else {
             "The navigation bindings emitted no cold activation".into()
         };
+        census.check_only = previous.check_only;
         census.prepare_requests = previous.prepare_requests;
         census.asset_cache = previous.asset_cache;
         census.app_bundle = previous.app_bundle;
@@ -712,6 +717,8 @@ fn prepare_inner(
             external_inputs.insert(format!("modules/web/{path}"), bytes.clone());
         }
     }
+    census.modules.address(&mut assets);
+    plan.facts.modules = census.modules.clone();
     app_module.attach(&mut plan, &mut assets);
     motion::Motion::init(app, &mut plan, census, &mut assets, &mut external_inputs)
         .map_err(input_error(motion::WASM_FIX))?;
@@ -924,7 +931,7 @@ fn prepare_inner(
         || json!({"nodes":plan.nodes.len(),"routes":routes.len()}),
     );
     let all_tabs = tab_keys::select(&plan);
-    plan.facts.authored_tab_keys.clone_from(&all_tabs.authored);
+    plan.facts.tab_keys.clone_from(&all_tabs);
     let client_shell = plan.facts.route_options.client_shell;
     // Live readers use a per-document policy. Split regions require a separate module policy.
     let can_split = !matches!(cold_entries, ColdEntries::Full)
@@ -958,8 +965,6 @@ fn prepare_inner(
         request_regions,
     ) && !uses_sdui
         && can_split;
-    census.tx_split = tx_split;
-    let release_single_session = tx_opt::release_single_session(&plan, options, census, tx_split);
     let account = admission::auth::declared(&plan);
     let split_shell =
         cache_session && snapshot.is_none() && !uses_sdui && !routes::split::selected(&plan);
@@ -970,6 +975,18 @@ fn prepare_inner(
         && !(options.development || census.split_regions || tx_split || census.edit_only)
         && matches!(cold_entries, ColdEntries::Automatic)
         && regions::data_split::admitted(&plan, &routes, map);
+    let release = standalone && !client_shell && !options.development && !census.edit_only;
+    // A required route waives the weight only where nothing splits, so no app changes splitter.
+    census.weight_waived = release
+        && full_documents
+        && routed
+        && !plan.facts.route_options.separate.is_empty()
+        && !(census.split_regions || tx_split || census.data_regions)
+        && !(account || uses_sdui || height_drag::releases(&plan))
+        && region_tx::only_weight(&plan);
+    let tx_split = tx_split || census.weight_waived;
+    census.tx_split = tx_split;
+    let release_single_session = tx_opt::release_single_session(&plan, options, census, tx_split);
     census.shared_region_url = census.split_regions
         && request_regions
         && !census.edit_only
@@ -1207,6 +1224,28 @@ fn prepare_inner(
     if let Some(refusal) = output::external_collision(paths, names) {
         return Err(refusal);
     }
+    // A refused projection has no finished files to read.
+    let route_loading = if release && census.refusals.is_empty() {
+        let split = census.split_regions || tx_split || census.data_regions;
+        let app_rules = [
+            (
+                account,
+                "Cookie sign-in needs every request on the page's first script",
+            ),
+            (uses_sdui, "The app has server-driven views"),
+            (snapshot.is_some(), "The build publishes web.snapshots"),
+        ];
+        let loading = route_loading::read(&plan, &routes, &files, map.wrote_notfound(), || {
+            route_loading::blocked(&plan, split, &app_rules)
+        })
+        .map_err(|why| refusal(diagnostic::STATIC, why, "Restore the route table"))?;
+        if !census.check_only {
+            route_loading::require(&plan, map, app, loading.as_ref())?;
+        }
+        loading
+    } else {
+        None
+    };
     OpenStage::Publish.report(options, census)?;
     let lowering_witness = Some(witness::build_witness_for_files(&compiled, &files, &hash));
     let server = census
@@ -1230,6 +1269,7 @@ fn prepare_inner(
         closure: json!(census.emitted),
         control_needs,
         static_route_reasons,
+        route_loading,
         long_list_hints,
         warnings,
         layout_warnings: Vec::new(),

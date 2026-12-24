@@ -181,7 +181,8 @@ export function staticPublication(dist) {
   const worker = result.reader_worker;
   if (worker !== undefined && (!reader || typeof worker !== 'string'
       || !/^[A-Za-z0-9_-]+\.mjs(?![\s\S])/.test(worker) || worker === 'index.mjs'
-      || !files.has('exact-app-modules/index.mjs') || !files.has('exact-app-modules/' + worker))) {
+      || ![...files.keys()].some(file => /^exact-app-modules\/([0-9a-f]{12}\/)?index\.mjs$/.test(file)
+        && files.has(file.replace('index.mjs', worker))))) {
     throw Error('Invalid recorded app worker');
   }
   const policies = new Map(Object.entries(result.regions?.policies ?? reader ?? {}));

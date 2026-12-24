@@ -144,6 +144,15 @@ impl Resident {
         )
     }
 }
+/// Why `exact dev ios` stops at an app's sources. `exact check ios` warns with it.
+pub fn unlinked_sources(plan: &exact_plan::Plan, app: &Path) -> Option<String> {
+    let swift = native_views::local::ios(plan, app).ok()?;
+    let swift = swift.first_ios_provider(app).is_some();
+    let canvas = crate::selection::resident_canvas(plan, app, None).ok()?;
+    let draws = !swift && !canvas.drawers.is_empty();
+    let refused = (swift || draws).then(|| check_unlinked(plan, draws).err())??;
+    Some(refused.to_string())
+}
 /// The Canvas engine and the simulator module SDK link no transport and no runtime for app.ts.
 pub(super) fn check_unlinked(plan: &exact_plan::Plan, draws: bool) -> Result<()> {
     let app = "in an app that draws a canvas or has its own Swift";

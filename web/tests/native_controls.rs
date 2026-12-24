@@ -86,6 +86,56 @@ component App:
 }
 
 #[test]
+fn a_button_carries_its_other_titles_only_when_it_names_them() {
+    let button = |titles: &str, caption: &str| {
+        format!(
+            r#"component App:
+  state shown = false
+  state german = false
+  derive titles = german ? ["Ausblenden", "Zeichen anzeigen"] : ["Hide", "Reveal character"]
+  action toggle:
+    shown = !shown
+  action translate:
+    german = !german
+  view:
+    row align-items="baseline":
+      button testId="middle" press=toggle{titles}:
+        text (german ? (shown ? "Ausblenden" : "Zeichen anzeigen") : (shown ? "Hide" : "Reveal character")){caption}
+      button "Next" testId="next" press=translate
+"#
+        )
+    };
+    let html = publish(
+        "sizing-titles",
+        &button(" -exact-sizing-titles=titles", ""),
+        false,
+    );
+    assert!(
+        html.contains("data-exact-titles=\"\nHide\nReveal character\""),
+        "{html}"
+    );
+    // The titles take the caption's own font and spaces, and no gap of the button's.
+    let styled = button(
+        r#" -exact-sizing-titles=titles flex-direction="row" gap=20"#,
+        r#" font-size=32 white-space="pre""#,
+    )
+    .replace("Reveal character", "Reveal    character");
+    publish_one("sizing-titles-styled", &styled, false);
+    let hidden = button(r#" -exact-sizing-titles=["Hide", "Reveal character"]"#, "")
+        .replace("shown = false", "shown = true");
+    let html = publish_one("sizing-titles-hidden", &hidden, false);
+    assert!(html.contains("data-exact-titles"), "{html}");
+    for none in [
+        r#" -exact-sizing-titles=["", ` `]"#,
+        " -exact-sizing-titles=[]",
+        "",
+    ] {
+        let html = publish_one("no-sizing-titles", &button(none, ""), false);
+        assert!(!html.contains("data-exact-titles"), "{html}");
+    }
+}
+
+#[test]
 fn a_press_cue_selects_feedback_only_when_a_control_can_play_it() {
     let source = r#"component App:
   state count = 0

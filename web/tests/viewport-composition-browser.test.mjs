@@ -31,6 +31,43 @@ async function publications(source, manifest, run, files = {}) {
   } finally { await browser?.close(); server?.stop(true); rmSync(app,{recursive:true,force:true}); }
 }
 
+test('a derive refuses a comparison when a saved zero makes its slot infinite on reload', async () => {
+  const source = `type Device = { width: number }
+component App:
+  resource device = exactViewport() as shape Device
+  state denom = 1 persist
+  state rate = 10 / denom
+  state compared = false
+  state high = false
+  derive reading = rate
+  action decrement:
+    denom = denom - 1
+  action compare:
+    compared = true
+    high = reading > 100
+  view:
+    column:
+      text \`\${device.width} / \${denom}\`
+      text (compared ? (high ? "High" : "Low") : "Unchecked") testId="result"
+      button "Decrement" press=decrement
+      button "Compare" press=compare
+`;
+  await publications(source, {}, async (page, url) => {
+    const compare = page.getByRole('button', {name:'Compare'});
+    const result = page.getByTestId('result');
+    const zero = page.getByText(`${page.viewportSize().width} / 0`, {exact:true});
+    await page.goto(url);
+    await compare.click();
+    expect(await result.textContent()).toBe('Low');
+    await page.getByRole('button', {name:'Decrement'}).click();
+    await zero.waitFor();
+    await page.reload();
+    await zero.waitFor();
+    await compare.click();
+    expect(await result.textContent()).toBe('Unchecked');
+  });
+}, 30000);
+
 test('a routed TypeScript read follows a viewport declared after it', async () => {
   const appTs = 'export async function label(width: number, url: string) { return url + " at " + width }';
   await publications(fixture('routed-source'), {}, async (page, url) => {

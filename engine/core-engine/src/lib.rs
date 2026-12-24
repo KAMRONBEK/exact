@@ -275,8 +275,6 @@ pub struct CoreEngine<
     orientation: orientation::Holders,
     #[cfg(not(exact_core_no_std))]
     calls: CallMetrics,
-    #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
-    module_samples: std::collections::BTreeMap<usize, (u64, u64)>,
     #[cfg(not(exact_core_no_std))]
     inspect: InspectionState,
     #[cfg(test)]
@@ -522,8 +520,6 @@ where
             orientation: orientation::Holders::of(plan),
             #[cfg(not(exact_core_no_std))]
             calls: CallMetrics::default(),
-            #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
-            module_samples: Default::default(),
             #[cfg(not(exact_core_no_std))]
             inspect: InspectionState::default(),
             #[cfg(test)]
@@ -886,8 +882,6 @@ where
             if let Some(dev) = &mut self.inspect.dev {
                 dev.opened();
             }
-            #[cfg(feature = "app-modules")]
-            self.module_samples.clear();
         }
         #[cfg(all(exact_native, not(exact_core_no_std)))]
         self.sync_dialog_open();

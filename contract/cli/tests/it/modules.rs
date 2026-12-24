@@ -420,3 +420,135 @@ fn a_saved_read_must_still_select_a_read_before_linking() {
         }
     }
 }
+
+#[test]
+fn stream_options_are_named_and_checked_before_target_admission() {
+    let app = crate::diagnostics::App::new("stream-keys");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"test.deck","name":"Deck"},"packages":["local/meter"]}"#,
+    );
+    app.write(
+        "modules/meter/web/index.mjs",
+        "export function observeDeck() {}",
+    );
+    app.write(
+        "modules/meter/module.contract",
+        "type DeckPage = { title: string }
+module:
+  stream observeDeck(deckID: string, search: string, sort: string): DeckPage latest-value",
+    );
+    let source = r#"use observeDeck, DeckPage from "local/meter"
+component App:
+  state visible = true
+  state deckID = "birds"
+  state search = "red"
+  state sort = "title"
+  resource page = observeDeck(deckID=deckID, search=search, sort=sort) when visible as shape DeckPage else empty()
+  view:
+    text page.title
+"#;
+    let path = app.write("app.contract", source);
+    let plan = contract::compile_path(&path).unwrap();
+    assert!(plan.modules[0].live);
+    assert_eq!(plan.resources[0].args.len, 1);
+    let wire: serde_json::Value =
+        serde_json::from_str(plan.str(plan.modules[0].substitute)).unwrap();
+    assert_eq!(wire["schemaWire"]["sort"]["wire"]["kind"], "string");
+    assert_eq!(wire["stream"]["kind"], "latest-value");
+    let mut session = contract::CompileSession::default();
+    for host in ["ios", "macos", "android", "web", "linux"] {
+        let errors = session
+            .check_target(&path, Some(host), &mut Default::default())
+            .err()
+            .unwrap();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.id == "contract-module-target-unsupported"
+                    && e.message.contains("observeDeck")
+                    && e.message.contains("read")
+                    && e.message.contains(host)),
+            "{host}: {errors:?}"
+        );
+    }
+    for (args, id, repair) in [
+        (
+            "deckID=deckID, search=search",
+            "contract-module-argument",
+            "sort",
+        ),
+        (
+            "deckID, search, sort",
+            "contract-module-positional",
+            "name=value",
+        ),
+    ] {
+        app.write(
+            "app.contract",
+            &source.replace("deckID=deckID, search=search, sort=sort", args),
+        );
+        let error = contract::compile_path(&path).unwrap_err();
+        assert_eq!(error.id, id, "{error:?}");
+        assert!(error.message.contains(repair), "{error:?}");
+    }
+    for (key, clause) in [
+        (
+            "cursor ?? sort",
+            "pages cursor: string next row => some(row.title) limit 3",
+        ),
+        ("id", "for id in [sort] key=id"),
+    ] {
+        let aggregate = source
+            .replace(
+                "sort=sort) when visible as shape DeckPage else empty()",
+                &format!("sort={key}) {clause} as shape DeckPage"),
+            )
+            .replace("page.title", "page.length");
+        app.write("app.contract", &aggregate);
+        let error = contract::compile_path(&path).unwrap_err();
+        assert_eq!(error.id, "contract-module-kind", "{error:?}");
+        assert!(error.message.contains("observeDeck") && error.message.contains("read"));
+    }
+}
+
+#[test]
+fn a_package_stream_answers_no_page_or_list_member() {
+    let app = crate::diagnostics::App::new("package-stream-clauses");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"test.level","name":"Level"},"packages":["@exact/media"],"grants":["media.microphone"],"apple":{"permissions":{"NSMicrophoneUsageDescription":"Show the input level."}},"permissions":{"android.permission.RECORD_AUDIO":"Show the input level."}}"#,
+    );
+    let source = r#"use audioLevel from "@exact/media"
+component App:
+  resource level = audioLevel() CLAUSE as shape number
+  view:
+    text `${level}`
+"#;
+    for host in ["ios", "macos", "android"] {
+        for (clause, refused) in [
+            ("", false),
+            ("for id in [1, 2] key=id", true),
+            ("pages cursor: number next row => none limit 3", true),
+        ] {
+            let mut app_source = source.replace("CLAUSE", clause);
+            if refused {
+                app_source = app_source.replace("${level}", "${level.length}");
+            }
+            let path = app.write("app.contract", &app_source);
+            let checked = contract::CompileSession::default().check_target(
+                &path,
+                Some(host),
+                &mut Default::default(),
+            );
+            let errors = checked.err().unwrap_or_default();
+            assert_eq!(!errors.is_empty(), refused, "{host} {clause}: {errors:?}");
+            assert!(
+                errors
+                    .iter()
+                    .all(|e| e.id == "contract-module-kind" && e.message.contains("audioLevel")),
+                "{host} {clause}: {errors:?}"
+            );
+        }
+    }
+}

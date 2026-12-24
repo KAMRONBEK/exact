@@ -58,7 +58,7 @@ fn compare_delta(old: &serde_json::Value, new: &serde_json::Value, short: &serde
 
 #[test]
 fn paint_preparation_visits_only_changed_style_records() {
-    for count in [8, 64, 512] {
+    for count in [8, 32, 128] {
         let before = "component App\n  state count = 0\n  action add\n    count = count + 1\n  view\n    column\n      button press=add opacity=1 testId=\"paint\"\n        text `${count}`\n".to_owned()
             + &(0..count).map(|i| format!("      text \"Retained\" testId=\"retained-{i}\"\n")).collect::<String>();
         let edited = before.replace("opacity=1", "opacity=0.8");

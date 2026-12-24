@@ -2,7 +2,7 @@
 //! (data-driven static route prerendering, closed-domain parity, settled Markdown,
 //! mixed-site 0-JS delivery, and `--previous` URL continuity).
 
-use exact_static_web::{build, build_record::Recording, build_recorded, Build};
+use exact_static_web::{build_record::Recording, build_recorded, build_unmeasured as build, Build};
 use std::fs;
 use std::path::Path;
 

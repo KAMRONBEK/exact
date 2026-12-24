@@ -70,6 +70,8 @@ module:
   async read(value: string, count: number) -> string
   async mark() -> unit
   read searchCards(deckID: string, query: string, offset: number) -> Sample
+  stream observeDeck(deckID: string, search: string, sort: option<string>): Sample latest-value
+  stream tally(poll: string): number lossless(2)
   view meter-view:
     prop paused: boolean = false
     prop status: string
@@ -87,9 +89,13 @@ module:
 }
 
 fn boot_plan(plan: &Plan) -> (CoreEngine, Snapshot) {
+    boot_window(plan, 1)
+}
+
+fn boot_window(plan: &Plan, session: u64) -> (CoreEngine, Snapshot) {
     let mut engine = CoreEngine::new(
         plan,
-        1,
+        session,
         HostInputs {
             viewport: DEFAULT_VIEWPORT,
             platform: Box::new(Fixed),
@@ -727,18 +733,9 @@ component App:
         );
         call.capability
     };
-    let press = |engine: &mut CoreEngine, id: &str| {
-        let node = find(engine, id);
-        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
-        assert_eq!(engine.run(), Verdict::Accepted);
-    };
-    let reply = |name: &str| Reply::Called(Ok(Value::record(vec![Value::str(name)]).to_bytes()));
+    let reply = |name: &str| Reply::Called(Ok(sample(name).to_bytes()));
     let expect = |engine: &mut CoreEngine, name: &str| {
-        let node = find(engine, "result");
-        assert_eq!(
-            engine.sync(Question::Text { node }).unwrap(),
-            Answered::Texts(vec![name.into()])
-        );
+        expect_text(engine, "result", name);
         assert!(engine.take_calls().is_empty());
     };
 
@@ -760,4 +757,317 @@ component App:
     assert!(!engine.accepts_reply(&current));
     assert_eq!(engine.deliver(&refresh, reply("tit")), Verdict::Accepted);
     expect(&mut engine, "tit");
+}
+
+#[test]
+fn stream_keys_preserve_filter_boundaries_and_optional_values() {
+    let (plan, mut engine, _) = boot_with_source(
+        r#"use observeDeck, Sample from "local/meter"
+component App:
+  resource first = observeDeck(search="bc", deckID="a") as shape Sample
+  resource second = observeDeck(deckID="ab", search="c") as shape Sample
+  resource third = observeDeck(deckID="a", sort="", search="bc") as shape Sample
+  view:
+    text first.code
+"#,
+    );
+    let calls = engine.take_calls();
+    assert_eq!(calls.len(), 3);
+    for (call, (deck, search, sort)) in calls.iter().zip([
+        ("a", "bc", Value::NONE),
+        ("ab", "c", Value::NONE),
+        ("a", "bc", Value::some(Value::str(""))),
+    ]) {
+        let row = plan.module_named(&call.source).unwrap();
+        assert!(row.live && !row.send);
+        assert_eq!(
+            Value::from_bytes(&call.args).unwrap(),
+            Value::list(vec![Value::record(vec![
+                Value::str(deck),
+                Value::str(search),
+                sort
+            ])])
+        );
+    }
+}
+
+fn press(engine: &mut CoreEngine, id: &str) {
+    let node = find(engine, id);
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+}
+
+fn expect_text(engine: &mut CoreEngine, id: &str, expected: &str) {
+    let node = find(engine, id);
+    assert_eq!(
+        engine.sync(Question::Text { node }).unwrap(),
+        Answered::Texts(vec![expected.into()])
+    );
+}
+
+fn sample(code: &str) -> Value {
+    Value::record(vec![Value::str(code)])
+}
+
+fn unavailable() -> Reply {
+    use exact_engine_api::{CallFailure, CallFailureKind};
+    Reply::Called(Err(CallFailure::new(
+        CallFailureKind::Unavailable,
+        "offline",
+    )))
+}
+
+#[test]
+fn terminal_failure_keeps_stream_rows_until_a_fresh_lease_answers() {
+    let (_, mut engine, _) = boot_with_source(
+        r#"use observeDeck, Sample from "local/meter"
+component App:
+  state query = "red"
+  resource page = observeDeck(deckID="birds", search=query) as shape Sample
+  action again:
+    refresh page
+  action search(value: string):
+    query = value
+  view:
+    column:
+      text `${page.code} ${pending(page)} ${failed(page)} ${current(page)}` testId="state"
+      text (match failure(page) { case some(e) => e.message, case none => "" }) testId="error"
+      button "Retry" press=again testId="retry"
+      button "Blue" press=search("blue") testId="blue"
+      button "Red" press=search("red") testId="red"
+"#,
+    );
+    let take = |engine: &mut CoreEngine| {
+        let [call] = engine.take_calls().try_into().ok().expect("one lease");
+        call.capability
+    };
+    let first = take(&mut engine);
+    assert_eq!(
+        engine.publish_module_value(&first, 1, sample("finch")),
+        Verdict::Accepted
+    );
+    expect_text(&mut engine, "state", "finch false false true");
+    assert_eq!(engine.deliver(&first, unavailable()), Verdict::Accepted);
+    assert!(!engine.accepts_reply(&first));
+    expect_text(&mut engine, "state", "finch false true false");
+    expect_text(&mut engine, "error", "offline");
+    assert!(engine.take_calls().is_empty());
+
+    press(&mut engine, "retry");
+    let retry = take(&mut engine);
+    assert_ne!(retry.ticket(), first.ticket());
+    expect_text(&mut engine, "state", "finch true false false");
+    expect_text(&mut engine, "error", "");
+    assert_eq!(
+        engine.publish_module_value(&retry, 1, sample("kite")),
+        Verdict::Accepted
+    );
+    assert_eq!(engine.deliver(&first, unavailable()), Verdict::Consumed);
+    expect_text(&mut engine, "state", "kite false false true");
+    let end = Reply::Called(Ok(sample("kite").to_bytes()));
+    assert_eq!(engine.deliver(&retry, end), Verdict::Accepted);
+    expect_text(&mut engine, "state", "kite false false true");
+
+    press(&mut engine, "retry");
+    let old_red = take(&mut engine);
+    expect_text(&mut engine, "state", "kite true false false");
+    press(&mut engine, "blue");
+    let blue = take(&mut engine);
+    press(&mut engine, "red");
+    let red = take(&mut engine);
+    assert_eq!(engine.deliver(&old_red, unavailable()), Verdict::Cancelled);
+    expect_text(&mut engine, "state", "kite true false false");
+    assert_eq!(
+        engine.publish_module_value(&red, 1, sample("robin")),
+        Verdict::Accepted
+    );
+    assert_eq!(engine.deliver(&blue, unavailable()), Verdict::Cancelled);
+    expect_text(&mut engine, "state", "robin false false true");
+    assert_eq!(engine.deliver(&red, unavailable()), Verdict::Accepted);
+    expect_text(&mut engine, "state", "robin false true false");
+    press(&mut engine, "retry");
+    let pending = take(&mut engine);
+    expect_text(&mut engine, "state", "robin true false false");
+    assert_eq!(engine.deliver(&pending, unavailable()), Verdict::Accepted);
+    expect_text(&mut engine, "state", "robin false true false");
+}
+
+#[test]
+fn a_failed_refresh_keeps_a_one_shot_read_current() {
+    let (_, mut engine, _) = boot_with_source(
+        r#"use searchCards, Sample from "local/meter"
+component App:
+  resource page = searchCards(deckID="birds", query="red", offset=0) as shape Sample
+  action again:
+    refresh page
+  view:
+    column:
+      text `${page.code} ${pending(page)} ${failed(page)} ${current(page)}` testId="state"
+      button "Refresh" press=again testId="refresh"
+"#,
+    );
+    let first = engine.take_calls().remove(0);
+    let answer = Reply::Called(Ok(sample("finch").to_bytes()));
+    assert_eq!(engine.deliver(&first.capability, answer), Verdict::Accepted);
+    press(&mut engine, "refresh");
+    let next = engine.take_calls().remove(0);
+    assert_eq!(
+        engine.deliver(&next.capability, unavailable()),
+        Verdict::Accepted
+    );
+    expect_text(&mut engine, "state", "finch false true true");
+}
+
+#[test]
+fn the_session_confirms_only_a_committed_sample_on_the_current_lease() {
+    use exact_core::layout_seam::Constraints;
+    let (plan, _, _) = boot_with_source(
+        r#"use observeDeck, Sample from "local/meter"
+component App:
+  resource page = observeDeck(deckID="birds", search="red") as shape Sample
+  view:
+    text page.code
+"#,
+    );
+    let mut session = exact_core_plan::boot_selected(
+        plan,
+        1,
+        Constraints::new(20480, 40960),
+        "/",
+        0.,
+        exact_core_link::dynamic(StyleColumn::Web),
+    )
+    .unwrap();
+    let canonical = |session: &exact_core_plan::Session| {
+        let mut bytes = Vec::new();
+        let (opaque, violations) = (&mut Vec::new(), &mut Vec::new());
+        session.canonical_encode(
+            &[],
+            Default::default(),
+            &mut bytes,
+            opaque,
+            violations,
+            &mut 0,
+        );
+        bytes
+    };
+    let cap = session.take_calls().remove(0).capability;
+    assert!(session
+        .publish_module_value(cap, Value::Bool(false), None)
+        .is_err());
+    assert!(!session.is_resource_current(0));
+    session
+        .publish_module_value(cap, sample("finch"), None)
+        .unwrap();
+    assert!(session.is_resource_current(0));
+    // The next expected position is state even when the value repeats.
+    let first = canonical(&session);
+    session
+        .publish_module_value(cap, sample("finch"), None)
+        .unwrap();
+    assert_ne!(canonical(&session), first);
+    session.settle_answer(cap, None).unwrap();
+    assert!(!session.is_resource_current(0));
+    assert_eq!(session.resource_value(0), Some(&sample("finch")));
+}
+
+#[test]
+fn a_refused_turn_leaves_the_sample_unconfirmed_and_its_position_open() {
+    let (_, mut engine, _) = boot_with_source(
+        r#"use tally from "local/meter"
+component App:
+  resource votes = tally(poll="birds") as shape number
+  derive share = 6 / (votes - 5)
+  view:
+    text `${votes} ${share} ${current(votes)}` testId="state"
+"#,
+    );
+    let cap = engine.take_calls().remove(0).capability;
+    assert_eq!(
+        engine.publish_module_value(&cap, 1, Value::Number(5.)),
+        Verdict::CommitRefused
+    );
+    expect_text(&mut engine, "state", "0 -1.2 false");
+    assert_eq!(
+        engine.publish_module_value(&cap, 1, Value::Number(8.)),
+        Verdict::Accepted
+    );
+    expect_text(&mut engine, "state", "8 2 true");
+}
+
+#[test]
+fn a_sample_that_ends_its_own_lease_does_not_confirm_the_next_one() {
+    use std::{cell::Cell, rc::Rc};
+
+    for (query, next_lease) in [
+        (
+            r#"tally(poll=(performanceNow() < 1000 ? "day" : "night"))"#,
+            true,
+        ),
+        (r#"tally(poll="day") when performanceNow() < 1000"#, false),
+    ] {
+        let (_, mut engine, _) = boot_with_source(
+            &r#"use tally from "local/meter"
+component App:
+  resource votes = QUERY as shape number
+  view:
+    text `${votes} ${pending(votes)} ${current(votes)}` testId="state"
+"#
+            .replace("QUERY", query),
+        );
+        let host = Rc::new(Cell::new(0.));
+        let read = host.clone();
+        assert_eq!(
+            engine.live_clock(Box::new(move || read.get())),
+            Verdict::Accepted
+        );
+        let first = engine.take_calls().remove(0).capability;
+        host.set(2000.);
+        assert_eq!(
+            engine.publish_module_value(&first, 1, Value::Number(3.)),
+            Verdict::Accepted
+        );
+        assert!(!engine.accepts_reply(&first));
+        expect_text(&mut engine, "state", &format!("3 {next_lease} false"));
+        let calls = engine.take_calls();
+        assert_eq!(calls.len(), usize::from(next_lease));
+        for call in calls {
+            assert_eq!(
+                engine.publish_module_value(&call.capability, 1, Value::Number(1.)),
+                Verdict::Accepted
+            );
+            expect_text(&mut engine, "state", "1 false true");
+        }
+    }
+}
+
+#[test]
+fn the_same_stream_key_can_fail_in_one_window_and_keep_publishing_in_another() {
+    let (plan, mut first, _) = boot_with_source(
+        r#"use tally from "local/meter"
+component App:
+  resource votes = tally(poll="birds") as shape number
+  view:
+    text `${votes} ${failed(votes)} ${current(votes)}` testId="state"
+"#,
+    );
+    let (mut second, _) = boot_window(&plan, 2);
+    let a = first.take_calls().remove(0).capability;
+    let b = second.take_calls().remove(0).capability;
+    assert_eq!(
+        first.publish_module_value(&a, 1, Value::Number(1.)),
+        Verdict::Accepted
+    );
+    assert_eq!(
+        second.publish_module_value(&b, 1, Value::Number(2.)),
+        Verdict::Accepted
+    );
+    assert_eq!(first.deliver(&a, unavailable()), Verdict::Accepted);
+    assert_eq!(second.deliver(&a, unavailable()), Verdict::WrongSession);
+    assert_eq!(
+        second.publish_module_value(&b, 2, Value::Number(3.)),
+        Verdict::Accepted
+    );
+    expect_text(&mut first, "state", "1 true false");
+    expect_text(&mut second, "state", "3 false true");
 }

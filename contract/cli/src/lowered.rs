@@ -686,6 +686,16 @@ fn compile_loaded_lowered_with_holes(
                     }
                 }
             }
+            if sources.allow_web_options {
+                crate::separate_routes(&manifest.json, plan).map_err(|message| {
+                    let err = contract_lower::LowerError {
+                        id: "route-unknown",
+                        message,
+                        span: routes.span,
+                    };
+                    vec![sources.resolve(err.into())]
+                })?;
+            }
             let conflict = |later, enabled| {
                 contract_types::routes::conflict(
                     &file,

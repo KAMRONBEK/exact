@@ -581,8 +581,8 @@ extension MacImageLoader {
     let request = Request(url: url, kind: CacheOnlyField(0))
     flights[request] = flight
     var images: [UInt32: MacLoadedImage] = [:]
-    for fit: UInt32 in [2, 3, 4] {
-      let box = CGSize(width: 64, height: 64)
+    for fit: UInt32 in [0, 2, 3, 4, 5] {
+      let box = CGSize(width: 64, height: fit == 0 ? 256 : 64)
       flight.waiters[UUID()] = (
         box, CacheKey(url.absoluteString, box, fit),
         { result in
@@ -599,10 +599,24 @@ extension MacImageLoader {
     precondition(!contained.decodedOnMain && contained.natural == CGSize(width: 16, height: 8))
     let large = CGSize(width: 8192, height: 8192)
     precondition(
-      Self.vectorEdge(contained.natural, pixels: large, fit: 3) == 4096)
+      Self.vectorSize(contained.natural, pixels: large, fit: 3) == CGSize(width: 4096, height: 2048)
+    )
+    precondition(
+      Self.vectorSize(contained.natural, pixels: CGSize(width: 8, height: 8), fit: 5)
+        == CGSize(width: 8, height: 4))
+    // The decoded cache must keep a square drawing on a large display.
+    let square = Self.vectorSize(CGSize(width: 9, height: 9), pixels: large, fit: 2)
+    precondition(square.width > 3000 && Int(4 * square.width * square.height) < 48 << 20)
     let bitmap = contained.cgImage
     precondition(bitmap.width == 64 && bitmap.height == 32)
     precondition(images[3]?.cgImage.width == 128 && images[4]?.cgImage.width == 32)
+    precondition(images[5]?.cgImage.width == 32)
+    let filled = images[0]!.cgImage
+    precondition(filled.width == 64 && filled.height == 256)
+    let stretched = filled.dataProvider!.data! as Data
+    precondition(stretched[96 * filled.bytesPerRow + 24 * 4 + 3] == 255)
+    precondition(stretched[96 * filled.bytesPerRow + 40 * 4 + 3] == 0)
+    precondition(stretched[160 * filled.bytesPerRow + 24 * 4 + 3] == 0)
     let bytes = bitmap.dataProvider!.data! as Data
     precondition(bytes[4 * bitmap.bytesPerRow + 8 * 4 + 3] == 255)
     precondition(bytes[28 * bitmap.bytesPerRow + 8 * 4 + 3] == 0)
@@ -617,6 +631,42 @@ extension MacImageLoader {
       onNatural: nil)
     let drawn = view.layer!.sublayers!.first { $0.contents as AnyObject? === images[4]!.cgImage }
     precondition(drawn!.contentsScale == 2)
+    // A symbol in the same view is drawn for the box, not at the scale of the SVG.
+    view.configure(
+      source: "star", kind: 2, fit: 4, tint: nil, label: "Star", scale: 2, loader: self,
+      onNatural: nil)
+    precondition(drawn!.contents != nil && drawn!.contentsScale == 2)
+
+    // A drawing that fits its box keeps one bitmap as the box grows, also at 1x.
+    let wide = Data(
+      "<svg xmlns='http://www.w3.org/2000/svg' width='100' height='50'><path d='M0 0h9v9z'/></svg>"
+        .utf8)
+    let exact = CGSize(width: 100, height: 100)
+    let loaded = try! Self.decodeRemote(wide, pixels: exact, fit: 5)
+    remember(loaded, CacheKey("https://example.org/wide", exact, 5))
+    let growing = SceneImageView(nodeId: 5, frame: NSRect(origin: .zero, size: exact))
+    growing.configure(
+      source: "https://example.org/wide", kind: 0, fit: 5, tint: nil, label: "Wide", scale: 1,
+      loader: self, onNatural: nil)
+    let picture = growing.layer!.sublayers!.first { $0.contents as AnyObject? === loaded.cgImage }
+    precondition(picture!.contentsScale == 2)
+    growing.setFrameSize(CGSize(width: 160, height: 120))
+    growing.layout()
+    precondition(!hasPendingLoads && picture!.contentsScale == 2)
+
+    // A filled bitmap follows the shape of its box, and another fit replaces it.
+    let filling = SceneImageView(nodeId: 6)
+    for (fit, width) in [(UInt32(0), 64.0), (0, 128), (2, 128)] {
+      let box = CGSize(width: width, height: 256)
+      let next = try! Self.decodeRemote(svg, pixels: box, fit: fit)
+      remember(next, CacheKey(url.absoluteString, box, fit))
+      filling.setFrameSize(box)
+      filling.configure(
+        source: url.absoluteString, kind: 0, fit: fit, tint: nil, label: "Icon", scale: 1,
+        loader: self, onNatural: nil)
+      precondition(
+        filling.layer!.sublayers!.contains { $0.contents as AnyObject? === next.cgImage })
+    }
     expectNoNetwork()
   }
 

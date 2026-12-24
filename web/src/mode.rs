@@ -517,7 +517,6 @@ pub(crate) fn leaf(
         String::new()
     };
     let prefix = format!("{property}:");
-    let keywords = ["inherit", "initial", "unset", "revert", "revert-layer"];
     let (mut axes, mut stride) = (Vec::new(), 1);
     let slice = |t: usize| plan.theme_slices[row.slices.start as usize + t].value;
     for (i, axis) in plan.axes.iter().enumerate().rev() {
@@ -541,7 +540,7 @@ pub(crate) fn leaf(
     for (tuple, css) in arms {
         let css = css.strip_prefix(&prefix).ok_or_else(refuse)?;
         let value = css.strip_suffix(';').ok_or_else(refuse)?;
-        if value.contains(';') || keywords.contains(&value) {
+        if value.contains(';') || styles::CSS_WIDE_KEYWORDS.contains(&value) {
             return Err(refuse());
         }
         if literal_window && tuple == first_tuple {

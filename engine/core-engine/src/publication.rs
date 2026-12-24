@@ -1267,6 +1267,10 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
             }
             fields.role = fields.role.or(implicit_role);
+            #[cfg(exact_host_appkit)]
+            if fields.text.is_none() && crate::submit::selects_runs(self, site) {
+                fields.text = Some(String::new());
+            }
             fields
         };
         // The image companion replaces the box after roles and hints have been published.

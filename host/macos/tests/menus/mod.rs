@@ -417,7 +417,7 @@ fn links_select_window_support_only_when_the_target_can_open_a_window() {
     for (shortcut, windows) in [
         ("Meta+P", false),
         ("Meta+Shift+,", false),
-        ("Meta+P Command+Comma", true),
+        ("Meta+P Meta+,", true),
     ] {
         let plan = contract::compile(&plain.replace("Meta+,", shortcut)).unwrap();
         assert_eq!(

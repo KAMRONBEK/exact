@@ -61,6 +61,13 @@ fn other_output_errors_still_fail() {
 }
 
 #[test]
+fn a_buttons_other_titles_are_a_list_of_strings() {
+    let json: Value =
+        serde_json::from_str(&stdout(&vocab(&["--json", "-exact-sizing-titles"]))).unwrap();
+    assert!(json.to_string().contains("\"list<string>\""), "{json}");
+}
+
+#[test]
 fn time_names_numeric_instant_sources() {
     let out = stdout(&vocab(&["time"]));
     let json: Value = serde_json::from_str(&stdout(&vocab(&["--json", "time"]))).unwrap();

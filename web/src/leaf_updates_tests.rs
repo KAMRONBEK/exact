@@ -84,6 +84,11 @@ fn only_passive_resource_items_elide_scopes_in_release() {
             true,
         ),
         ("key=note.id", "key=currentId", true),
+        (
+            "component App:",
+            "type Device = { width: number }\ncomponent App:\n  resource device = exactViewport() as shape Device",
+            true,
+        ),
     ] {
         let compiled = fixture(&source.replacen(from, to, 1));
         let mut plan = Plan::new(&compiled);

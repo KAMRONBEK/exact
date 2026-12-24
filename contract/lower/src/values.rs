@@ -29,7 +29,7 @@ fn literal_text(e: &Expr) -> String {
 }
 /// A string literal's text, or a template's whose every part is literal, as
 /// a component's prop can leave one: what the attribute says, whatever the app does.
-fn constant_text(e: &Expr) -> Option<String> {
+pub(crate) fn constant_text(e: &Expr) -> Option<String> {
     match e {
         Expr::Str(s, _) => Some(s.clone()),
         Expr::Template(parts, _) => parts

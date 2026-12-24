@@ -332,6 +332,7 @@ pub fn schema() -> ModuleSchema {
         streams: vec![StreamDecl {
             name: "networkChanges".into(),
             slice: "core".into(),
+            args: vec![],
             item: TypeRef::Named {
                 name: "NetworkState".into(),
             },

@@ -216,9 +216,7 @@ pub(crate) fn project_plan<'p>(
     plan.facts.modules = census.modules.clone();
     plan.facts.motion = census.motion.clone();
     plan.facts.media = census.media.clone();
-    plan.facts
-        .authored_tab_keys
-        .clone_from(&census.authored_tab_keys);
+    plan.facts.tab_keys.clone_from(&census.tab_keys);
     plan.facts.viewport_bake = plan
         .resources
         .iter()
@@ -861,15 +859,11 @@ fn open(
         page.media_styles = true;
         attrs.push_str(&format!(" {name}=\"{}\"", site.0));
     }
-    attrs.push_if(
-        plan.facts.authored_tab_keys.contains(&site.0),
-        " data-exact-key=\"\"",
-    );
+    if let Some(name) = plan.facts.tab_keys.marker(site.0) {
+        attrs.push_str(&format!(" {name}=\"\""));
+    }
     let mask = node.style.mask.union(node.style.written);
-    if let Some(m) = census
-        .layout_defaults
-        .mark(tag, heading.is_some(), pressable, mask)
-    {
+    if let Some(m) = census.layout_marker(plan, site, tag, heading.is_some(), pressable, mask) {
         attrs.push_str(&format!(" data-exact-layout=\"{m}\""));
     }
     if records_press && control_press && !crate::control::admission::outside(plan) {

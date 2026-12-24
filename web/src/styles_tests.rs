@@ -497,6 +497,27 @@ fn every_printed_row_holds_to_the_browsers_recorded_verdict() {
 }
 
 #[test]
+fn four_edge_shorthands_keep_css_wide_keywords_separate_from_lengths() {
+    let normalize = |body| crate::css_sheet::normalize_css("", body, &Default::default());
+    let margins = "margin-top:revert-layer;margin-right:8px;margin-bottom:8px;margin-left:8px;";
+    for edges in [
+        margins,
+        "padding-top:unset;padding-right:8px;padding-bottom:8px;padding-left:8px;",
+        "border-top-left-radius:initial;border-top-right-radius:8px;\
+         border-bottom-right-radius:8px;border-bottom-left-radius:8px;",
+    ] {
+        let mixed = normalize(edges);
+        for edge in edges.split_inclusive(';') {
+            assert!(mixed.contains(edge), "{edge} missing from {mixed}");
+        }
+    }
+    assert_eq!(
+        normalize(&margins.replace("8px", "revert-layer")),
+        "margin:revert-layer;"
+    );
+}
+
+#[test]
 fn every_row_the_web_does_not_print_says_why() {
     let silent: Vec<_> = StyleId::ALL.iter().filter(|id| matches!(disposition(**id), Disposition::Behaviour(w) | Disposition::NotYet(w) if w.trim().is_empty())).map(|id| id.name()).collect();
     assert!(silent.is_empty(), "not printed, and no reason: {silent:?}");

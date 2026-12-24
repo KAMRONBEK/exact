@@ -1828,7 +1828,7 @@
       "name": "textReservation",
       "kind": "str",
       "measure": true,
-      "_comment": "@ref LLP 1126 D6: newline-separated host-formatted width candidates written by the runner, never an author."
+      "_comment": "@ref LLP 1126 D6: newline-separated width candidates: a live time's, written by the runner, or a native button's, from `-exact-sizing-titles` (LLP 1069.011.001 D4)."
     },
     {
       "id": 277,
