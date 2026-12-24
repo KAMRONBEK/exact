@@ -2785,6 +2785,7 @@ grow = [
   [9, "Give the engine's window projection a file of its own. The file for engine input had 1,496 lines of the 1,500 allowed, so the next change to it would not fit."],
   [103, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
   [32, "A snap pager can select a page synchronously and publish its changed content without copying unchanged pages."],
+  [245, "Hostless tests can read a local view’s current label and deliver taps and timed drags to the typed event handlers of the selected instance."],
 ]
 
 [[piece]]

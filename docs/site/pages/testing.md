@@ -139,6 +139,59 @@ or `prefer permission.notifications denied`. The permission belongs to
 one test. The denied case reports `PermissionDenied` and the test never
 shows a system prompt.
 
+### Test a local view
+
+Put `views.test.json` beside `modules/sensor/module.contract`. Use the view's
+declared name even if the app imports it under an alias. For a view with
+`prop label: string` and `event activated(value: bool)`, this fixture maps
+a tap to `activated(true)`.
+
+```json
+{
+  "test-sensor": {
+    "name": "label",
+    "tap": {"event": "activated", "args": [true]}
+  }
+}
+```
+
+With `test-sensor(label="Open", activated=setActive, testId="open")`,
+the test reads the mounted label and calls that instance's handler.
+
+```contract-test
+test "Open the control":
+  expect name "open" == "Open"
+  tap "open"
+  expect state active == true
+```
+
+Use the test ID to choose an instance. A tap also accepts a unique
+accessible name when no test ID matches. An explicit `aria-label` takes
+precedence over the fixture's `name`, which reads a `string` or
+`option<string>` prop. A missing value supplies no name.
+
+If the view binds `press`, that action runs on a tap. Otherwise, bind the
+event named by `tap` to a typed action. A raw `message` listener can
+receive other messages on the same view.
+
+For a touch drag, supply `down`, `move` and `up` together. Each takes the
+same form as `tap`. Use `"args": []` for an event with no payload. For a
+point, use `"args": [{"x":"$x","y":"$y"}]`. A step such as
+`tap "open" drag 0 -80 from 5 10 press 1500 over 25 hold 100` sends
+`down` at (5, 10), `move` at (5, −70) after 1,525 ms and `up` there
+100 ms later. Coordinates are relative to the view.
+
+A handwriting pad can send two events. Map `down` and `move` to
+`strokeCount(0)`, `up` to `strokeCount(1)` and `tap` to `finished("Hello")`.
+After `tap "pad" drag 30 10`, check `expect enabled "undo"`. Then
+`tap "pad"` and check `expect text "result" == "Hello"`.
+
+Hostless `exact test` and the authored tests in `exact verify` check the
+event arguments against the handler. Use a regular file of at most 64 KiB
+without symlinks in the module path. Omit it to leave the view without
+simulated gestures. Run the app on the target host to check its gesture
+recognizer and accessible name.
+
 ### Test an account collection
 
 For an app with `partition account keep-sealed`, set the account before

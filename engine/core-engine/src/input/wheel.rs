@@ -232,7 +232,7 @@ where
                 .as_mut()
                 .unwrap()
                 .dispatch_history(id, record, step, sample);
-            self.finish_input(id, event, result, writes)
+            self.finish_input(id, event, None, result, writes)
         } else {
             // A refused release can still be cancelled until the next begin,
             // even when that replacement also fails.

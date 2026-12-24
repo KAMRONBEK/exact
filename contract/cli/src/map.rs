@@ -267,6 +267,19 @@ impl SourceMap {
         &self.graph_base.app_root
     }
 
+    /// Look up the declaration by the local name, independent of the import alias.
+    pub fn local_view(
+        &self,
+        package: &str,
+        name: &str,
+    ) -> Option<&crate::package_views::PackageView> {
+        let tag = exact_module_schema::local::view_tag(package, name);
+        self.sources
+            .views
+            .get(&tag)
+            .filter(|v| v.package == package)
+    }
+
     /// Literal SVG image sources relative to the app, including missing files.
     pub fn bundled_svg_images(&self) -> impl Iterator<Item = &Path> {
         self.graph_base.images.paths(self.compiled_app_root())

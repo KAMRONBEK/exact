@@ -286,8 +286,10 @@ component Meter(name: string, prefix: string):
     status = prefix + item.code
   action clear:
     status = "cleared"
+  action raw(text: string):
+    status = text
   view:
-    meter-view(testId=name, status=status, cleared=clear, changed=accept, width=100, height=50)
+    meter-view(testId=name, status=status, message=raw, cleared=clear, changed=accept, width=100, height=50)
 "#,
     );
     let first = find(&mut engine, "first");
@@ -302,6 +304,7 @@ component Meter(name: string, prefix: string):
             "after!",
         ),
         (r#"{"exact:event":"cleared","args":[]}"#, "cleared"),
+        ("plain message", "plain message"),
     ] {
         let target = Target::new(
             scene.header.revision,

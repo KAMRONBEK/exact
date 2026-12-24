@@ -1,0 +1,4 @@
+{
+  "app": {"id": "dev.exact.voice", "name": "Voice"},
+  "packages": ["local/sensor"]
+}

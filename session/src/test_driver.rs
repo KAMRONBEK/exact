@@ -816,7 +816,7 @@ fn run_lines(
                     Answer::TestPointerMount(Some(mount)) => drag::run(client, step, node, mount)?,
                     Answer::TestPointerMount(None) => {
                         let reason =
-                            format!("drag on {target:?} needs a host or explicit pointer handlers");
+                            format!("drag on {target:?} needs a host, explicit pointer handlers or a local view drag in views.test.json");
                         result.unknown = Some((*span, format!("line {}: {reason}", span.line)));
                         break;
                     }

@@ -293,3 +293,14 @@ fn a_touch_reaches_an_action_that_reads_the_character_under_it() {
     let claim = super::check(&tests[0], app, false, &super::Journal::default());
     assert!(matches!(claim.outcome(), super::Outcome::Held { .. }), "{claim}");
 }
+
+#[test]
+fn a_mapped_tap_records_its_handler_for_request_assertions() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/voice");
+    let carrier = exact_session::built_carrier();
+    let app = super::TestApp::new(&root, &carrier);
+    let tests = super::read(&root).unwrap();
+    assert!(exact_session::test_driver::checks_requests(&tests[0].steps));
+    let claim = super::check(&tests[0], app, false, &super::Journal::default());
+    assert!(matches!(claim.outcome(), super::Outcome::Held { .. }), "{claim}");
+}

@@ -224,9 +224,14 @@ where
         if const { SELECT & exact_core_plan::CARRIED == 0 } {
             return None;
         }
-        let dev = self.inspect.dev.as_ref().filter(|dev| dev.authored)?;
-        let session = self.session.as_ref()?;
+        let open_menu = self
+            .inspect
+            .dev
+            .as_ref()
+            .filter(|dev| dev.authored)?
+            .open_menu;
         if matches!(event, Event::Enter { .. }) {
+            let session = self.session.as_ref()?;
             let site = self.view.sites.site(session.core(), id);
             if !matches!(site, Some((Kind::Field, _)))
                 || session.handler(id, EventKind::Submit).is_none()
@@ -247,6 +252,12 @@ where
         if self.visible_mount(id).is_none() {
             return Some(Verdict::Dropped);
         }
+        if matches!(event, Event::Press { .. }) {
+            if let Some(verdict) = self.deliver_view_message(id, EventKind::Press, None, writes) {
+                return Some(verdict);
+            }
+        }
+        let session = self.session.as_ref()?;
         let reader = session.reader();
         let button = reader.get(id)?;
         let columns = button.properties.carried();
@@ -315,9 +326,9 @@ where
         let next = match set.get(PropId::Popovertargetaction as u16) {
             Some(Value::Str(a)) if a.with_str(|s| s.eq_ignore_ascii_case("show")) => Some(menu),
             Some(Value::Str(a)) if a.with_str(is_popover_hide_action) => {
-                dev.open_menu.filter(|open| *open != menu)
+                open_menu.filter(|open| *open != menu)
             }
-            _ => (dev.open_menu != Some(menu)).then_some(menu),
+            _ => (open_menu != Some(menu)).then_some(menu),
         };
         if has_press {
             let verdict = self.deliver_action(id, EventKind::Press, None, writes);
