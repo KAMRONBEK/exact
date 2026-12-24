@@ -419,6 +419,9 @@ grow = [
   [169, "Run `on failed` handlers of mutations on the web once for each accepted failure, and keep the error with its send so that a retry cannot replace it."],
   [165, "A single-stack web app can slide between adjacent visits while releasing the departing page, preserving focus and scroll at repeated URLs and keeping rapid navigation in order."],
   [36, "Voice note apps can show the live peak from the active microphone and stop sampling when the view unsubscribes."],
+  [257, "Web activation keeps drafts, focus and early actions with their controls when live page facts change branches or reorder keyed rows."],
+  [4, "The route checks verify that a full app opens every route at startup and matches cold entries across timer updates and history traversal."],
+  [16, "Move blocks out of six contract and web files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
 ]
 
 [[piece]]
@@ -1541,6 +1544,7 @@ grow = [
   [353, "A standalone iOS app can receive plain text through the share sheet, keep it in a shared App Group and open its declared route on foreground entry."],
   [32, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
   [3, "Voice note apps can show the live peak from the active microphone and stop sampling when the view unsubscribes."],
+  [39, "A virtualized UIKit list can release offscreen rows as a fling slows while keeping its full buffer for fast movement and avoiding repeated reports for unchanged rows."],
 ]
 
 [[piece]]
@@ -2419,6 +2423,9 @@ grow = [
   [52, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
   [1, "Keep the workspace table in dynamic core products. The development hosts of iOS and macOS did not compile."],
   [3, "Android apps can receive custom links in the current session and open independent document windows with matching display and input settings."],
+  [17, "A virtualized UIKit list can release offscreen rows as a fling slows while keeping its full buffer for fast movement and avoiding repeated reports for unchanged rows."],
+  [22, "Moving boxes retain only their displacements, and Linux windows fit scroll layers to the document, attach buttons with their names and requested state, and reuse virtual list captions in collection sessions."],
+  [245, "Routed editors can switch Cancel to a discard prompt while Back, Escape and interactive dismissal follow the same live button and dialog."],
 ]
 
 [[piece]]
@@ -3526,6 +3533,7 @@ grow = [
   [12, "Track changes to the reporting axis in the existing layout flags (LLP 1172.002 E7)."],
   [2, "Carry the host’s local list margin with the controller allocation (LLP 1263.004 D6)."],
   [7, "Android previews use the natural image ratio when a percentage height has no definite basis."],
+  [7, "Native text-transform: capitalize finds words as browsers do, so an app shows Don't rather than Don'T."],
 ]
 
 [[piece]]
@@ -4541,6 +4549,7 @@ grow = [
   [103, "Contain focus in a dialog and answer Escape (LLP 1271.005 D2)."],
   [93, "Read the date, zone, locale and platform for an app (LLP 1271.004 D2)."],
   [206, "A server can compile a Contract once and export stills or video frames with matching pixels and accessibility trees without opening a display."],
+  [37, "Moving boxes retain only their displacements, and Linux windows fit scroll layers to the document, attach buttons with their names and requested state, and reuse virtual list captions in collection sessions."],
 ]
 
 [[piece]]

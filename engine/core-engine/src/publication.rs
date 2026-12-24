@@ -53,6 +53,8 @@ pub(super) struct Sites<const SELECT: u32> {
     pub history_policy: bool,
     #[cfg(exact_native)]
     pub dialogs: bool,
+    #[cfg(exact_native)]
+    pub modal_back: bool,
     #[cfg(all(exact_native, exact_invokers))]
     pub invokers: bool,
     #[cfg(exact_native)]
@@ -209,6 +211,10 @@ impl<const SELECT: u32> Sites<SELECT> {
             portable_symbols: false,
             #[cfg(exact_native)]
             navigation,
+            #[cfg(exact_native)]
+            modal_back: cfg!(exact_invokers)
+                && has("prop.commandfor")
+                && exact_core_plan::modal_back_required(plan),
             #[cfg(all(exact_native, exact_invokers))]
             invokers: exact_core_plan::native_tables::uses_invokers(plan),
             #[cfg(all(exact_native, exact_host_appkit))]
@@ -374,11 +380,11 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(exact_native)]
         let mut navigation = self
             .navigation
-            .then(|| crate::native::Navigation::new(&self.plan, self.drawn_bars));
+            .then(|| crate::native::Navigation::new(&self.plan, self.drawn_bars, self.modal_back));
         #[cfg(exact_native)]
         let mut dialogs = crate::native::Dialogs::default();
         #[cfg(exact_native)]
-        let native_links = self.native.copied();
+        let links = self.native.copied();
         for record in numbers.walk(&reader, &self.roots, !entries.rows.is_empty()) {
             let host = record.map_err(fault)?;
             let row_key = host.key.or_else(|| {
@@ -408,7 +414,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             #[cfg(exact_native)]
             if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-                dialogs.visit(&host, self.has_press(core, host.row.id), native_links)?;
+                dialogs.visit(&host, self.has_press(core, host.row.id), links)?;
             }
             if SELECT & exact_core_plan::PAINT_ORDER != 0 {
                 if let Some(stacking) = &mut stacking {
@@ -438,38 +444,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 tables.sides.entries.insert(visit, (entry, url));
             }
         }
-        if self.back_guards && !tables.sides.entries.is_empty() {
-            structure::apply_back_guards(
-                &reader,
-                |n| numbers.id(n),
-                |slot, allow_pop| self.guards_back(core, slot, allow_pop),
-                &mut tables.sides.entries,
-            );
-        }
-        #[cfg(exact_native)]
-        if let Some(tree) = &mut navigation {
-            let sides = &mut tables.sides;
-            tree.publish(&reader, numbers, sides, &entries.pushed, &self.plan)?;
-            self.publish_tab_bars(&reader, numbers, &mut tables, tree.tabbed);
-        }
-        #[cfg(exact_native)]
-        if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-            dialogs.publish(&mut tables, native_links, numbers, &rows, &reader, core)?;
-        }
-        #[cfg(exact_native)]
-        if self.reorder {
-            self.publish_scene_wide(core, numbers, None, &mut tables.sides);
-        }
-        if SELECT & exact_core_plan::PAINT_ORDER != 0 {
-            if let Some(stacking) = stacking {
-                let compared = stacking.publish(&mut tables);
-                core.table_work().count(|c| c.entries_compared += compared);
-            }
-        }
-        if tables.items.len() != reader.len() as usize {
-            return Err("publish every core node in a rooted scene tree".into());
-        }
-        Ok(Projection {
+        let mut projection = Projection {
             tables,
             rows,
             keyed,
@@ -479,7 +454,31 @@ impl<const SELECT: u32> Sites<SELECT> {
             nav: navigation,
             #[cfg(exact_native)]
             dialogs,
-        })
+        };
+        #[cfg(exact_native)]
+        self.publish_controls(&mut projection, core, numbers, entries)?;
+        let tables = &mut projection.tables;
+        self.apply_back_guards(
+            core,
+            |n| numbers.id(n),
+            #[cfg(exact_native)]
+            &tables.sides.invocations,
+            &mut tables.sides.entries,
+        );
+        #[cfg(exact_native)]
+        if self.reorder {
+            self.publish_scene_wide(core, numbers, None, &mut tables.sides);
+        }
+        if SELECT & exact_core_plan::PAINT_ORDER != 0 {
+            if let Some(stacking) = stacking {
+                let compared = stacking.publish(tables);
+                core.table_work().count(|c| c.entries_compared += compared);
+            }
+        }
+        if tables.items.len() != reader.len() as usize {
+            return Err("publish every core node in a rooted scene tree".into());
+        }
+        Ok(projection)
     }
 
     pub(super) fn stacking_inputs(
@@ -545,15 +544,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             self.keep_paint_order(node, &last.tables.sides, &mut tables.sides);
             core.table_work().count(|c| c.sites_projected += 1);
         }
-        if let Some(nav) = &mut next.nav {
-            let sides = &mut tables.sides;
-            nav.publish(&reader, numbers, sides, &entries.pushed, &self.plan)?;
-            self.publish_tab_bars(&reader, numbers, tables, nav.tabbed);
-        }
-        if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-            next.dialogs
-                .publish(tables, links, numbers, &next.rows, &reader, core)?;
-        }
+        self.publish_controls(&mut next, core, numbers, entries)?;
+        let tables = &mut next.tables;
         self.publish_scene_wide(core, numbers, Some(&tables.items), &mut tables.sides);
         Ok(next)
     }

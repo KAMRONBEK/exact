@@ -84,41 +84,6 @@ pub(crate) struct Active {
     controls: BTreeMap<u32, Option<String>>,
 }
 
-/// Whether the small script can carry every turn of a plan whose text inputs the control writer owns.
-pub(crate) fn admits_text_plan(plan: &Plan) -> bool {
-    let form = form(plan);
-    if !(form || plan.regions.is_empty())
-        || !plan.timers.is_empty()
-        || !plan.resources.is_empty()
-        || plan.router.is_some()
-        || !plan.fetches.is_empty()
-        || !plan.mutations.is_empty()
-    {
-        return false;
-    }
-    let mut probe = Active::default();
-    let mut census = crate::census::Census::default();
-    for (site, node) in plan.nodes.iter().enumerate() {
-        if node.node_type == NodeType::TextInput as u8 {
-            if crate::projection::props::has_prop(plan, site, PropId::Editable) {
-                return false;
-            }
-            if node.handlers.iter().any(|id| {
-                let event = plan.handler(id).event;
-                !(matches!(event, EventKind::Input | EventKind::Change)
-                    || form && event == EventKind::Submit)
-            }) {
-                return false;
-            }
-        }
-        probe.node(plan, NodesId(site as u32), "", None, form, &mut census);
-        if !census.refusals.is_empty() {
-            return false;
-        }
-    }
-    true
-}
-
 pub(crate) fn numeric(plan: &Plan, ty: TypesId) -> bool {
     let ty = plan.type_(ty);
     ty.kind == TypeKind::Number
@@ -1448,12 +1413,31 @@ pub(crate) fn focus_placement(plan: &Plan) -> bool {
     if plan.regions.is_empty() || !can_hold_focus(plan) {
         return false;
     }
-    let inputs = plan
-        .regions
+    let mut changes = false;
+    view_inputs(plan, placement(plan), false, |op, id| match op {
+        Opcode::LoadSlot => changes |= !crate::bindings::fixed_slot(plan, id),
+        op => changes |= reads_request_state(op),
+    });
+    changes
+}
+
+pub(crate) fn placement(plan: &Plan) -> Vec<Code> {
+    plan.regions
         .iter()
         .filter(|r| crate::regions::included(plan, r.parent, r.arm))
         .flat_map(|r| [r.subject, r.key])
-        .collect();
+        .collect()
+}
+
+pub(crate) fn view_inputs(
+    plan: &Plan,
+    inputs: Vec<Code>,
+    initializers: bool,
+    mut read: impl FnMut(Opcode, u32),
+) {
+    if inputs.is_empty() {
+        return;
+    }
     // A shared component's prop reads the corresponding argument at each call.
     let mut args = BTreeMap::<_, Vec<_>>::new();
     for site in &plan.component_uses {
@@ -1464,18 +1448,19 @@ pub(crate) fn focus_placement(plan: &Plan) -> bool {
             }
         }
     }
-    let mut changes = false;
     visit(plan, inputs, |ops, pending| {
         for op in ops {
             let id = op.args[0] as u32;
             match op.op {
                 Opcode::LoadDerive => pending.extend(args.remove(&id).unwrap_or_default()),
-                Opcode::LoadSlot => changes |= !crate::bindings::fixed_slot(plan, id),
-                op => changes |= reads_request_state(op),
+                Opcode::LoadSlot if initializers => {
+                    read(op.op, id);
+                    pending.push(plan.slots[id as usize].init);
+                }
+                op => read(op, id),
             }
         }
     });
-    changes
 }
 
 // A static document settles its own route. Live navigation has a separate runtime.

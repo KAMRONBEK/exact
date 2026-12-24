@@ -917,7 +917,9 @@ fn prepare_inner(
     plan.facts.authored_tab_keys.clone_from(&all_tabs.authored);
     let client_shell = plan.facts.route_options.client_shell;
     // Live readers use a per-document policy. Split regions require a separate module policy.
-    let can_split = !client_shell && !plan.facts.replies.enabled();
+    let can_split = !matches!(cold_entries, ColdEntries::Full)
+        && !client_shell
+        && !plan.facts.replies.enabled();
     let standalone = options.fragment.is_none() && census.embed.is_none();
     let cache_session =
         client_shell && standalone && !options.development && !plan.facts.replies.enabled();
