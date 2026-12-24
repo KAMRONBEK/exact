@@ -2,6 +2,7 @@
 //! needs root state. A keyed child runs its tasks in its own frame.
 
 mod keyed;
+mod mutations;
 
 use crate::exact_runner::Kernel;
 use crate::exact_runner::{
@@ -881,8 +882,8 @@ component Send:
     for (call, uses, last, shared, asked) in [
         // Each copy of a mutation has its own answer, so this page expands.
         (ask, 8, "Twice():\n        Send()", 0, 1),
-        // An arm cannot unmount a mutation while its answer is out.
-        (ask, 8, "Fold(start=false):\n        Send()", 9, 9),
+        // An arm owns the result of its mutation, so this page expands too.
+        (ask, 8, "Fold(start=false):\n        Send()", 0, 1),
         // A state at the root cannot start from a view `let`.
         (ask, 8, "Fold(start=shut):\n        Ask()", 9, 10),
         // A state that a request reads cannot start from another request's answer.
@@ -941,27 +942,42 @@ component App:
 /// call around it is inlined or shared.
 #[test]
 fn an_invalid_interval_is_refused_in_an_arm_that_is_off() {
-    // An arm cannot hold a mutation, so the second page is refused with its calls inlined.
-    let tick = "  state n = 0\n  action go:\n    n = n + 1\n";
-    let send = "  mutation sent as shape P\n  action go:\n    send sent = command(\"save\")\n";
-    for (uses, work) in [(1, tick), (2, tick), (8, tick), (8, send)] {
-        let on = "      Panel(show=true):\n        text(\"plain\")\n".repeat(uses - 1);
+    let state = "  state n = 0\n  action go:\n    n = n + 1\n";
+    let prop = "  action go:\n    beat()\n";
+    let plain = "Panel(show=true):\n        text(\"plain\")";
+    // A task's gate cannot read the clock, so this page is refused with its calls inlined.
+    let clock = "Panel(show=performanceNow() < 5000):\n        Tick(beat=beat)";
+    for (uses, work, last) in [
+        (1, state, plain),
+        (2, state, plain),
+        (8, state, plain),
+        (8, prop, clock),
+    ] {
+        let on = format!("      {plain}\n").repeat(uses - 1);
         let src = format!(
-            "type P = {{
-  n: number,
-}}
-component App:
+            "component App:
+  state beats = 0
+  action beat:
+    beats = beats + 1
   view:
     column:
-{on}      Panel(show=false):
-        Again()
+{on}      {last}
+      Panel(show=false):
+        Again(beat=beat)
 component Panel(show: bool):
   slot
   view:
     column:
       if show:
         children
-component Again:
+component Tick(beat: action()):
+  action go:
+    beat()
+  task tick mount:
+    every(1000, go)
+  view:
+    text(\"tick\")
+component Again(beat: action()):
 {work}  task again mount:
     every(0, go)
   view:
@@ -969,7 +985,7 @@ component Again:
 "
         );
         let id = contract::compile(&src).unwrap_err().id;
-        assert_eq!(id, "lower-timer-interval", "{uses} uses, {work}");
+        assert_eq!(id, "lower-timer-interval", "{uses} uses, {work}, {last}");
     }
 }
 

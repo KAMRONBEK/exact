@@ -126,7 +126,7 @@ pub use mounts::{ancestor_nodes, ComponentCache, Mounts};
 pub use sites::{
     bound_overflow, bound_overflows, button_box, clock_minutes, enclosing_row, file_inputs,
     handles, mount_parents, needs_clips, needs_date_picker, needs_slider_text, needs_switch,
-    node_bindings, range_input, range_inputs, BindingKey, Site,
+    node_bindings, permanent_title, range_input, range_inputs, BindingKey, Site,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -226,10 +226,10 @@ pub use links::{
     BORDERS, BOUND_STYLE, CALL_SENDS, CARRIED, CENTERED_CAPTION, CLIPBOARD_WRITER, CLIPS,
     COMPONENTS, CONTROLS, DECODE_COMPONENTS, DISPLAY_TOGGLE, DYNAMIC_SOURCES, GUARD_CALLS,
     HIDDEN_TEXT, HOST_COMMANDS, HTTP_SENDS, IMAGES, IMAGE_ERRORS, KEYED_REGIONS, LAUNCH_ROOTED,
-    LISTS, LITERAL_COLOURS, MOUNTED_STYLE, NATIVE_BAR, OPTIONAL_DISPLAY, ORIENTATIONLOCK,
-    PAGINATED, PAINT_ORDER, POSITION_CHOICES, PROPERTY_WORDS, READS, REGIONS, ROOT_FONT, ROUTES,
-    SCHEDULED, SCHEDULED_HTTP_SENDS, SCROLL_ACTIONS, SOURCES, STATEFUL, STYLED, STYLE_MASK, TABS,
-    TEXT_ROOT, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WAKELOCK, WINDOWS,
+    LISTS, LITERAL_COLOURS, MOUNTED_STYLE, MUTATION_OWNERS, NATIVE_BAR, OPTIONAL_DISPLAY,
+    ORIENTATIONLOCK, PAGINATED, PAINT_ORDER, POSITION_CHOICES, PROPERTY_WORDS, READS, REGIONS,
+    ROOT_FONT, ROUTES, SCHEDULED, SCHEDULED_HTTP_SENDS, SCROLL_ACTIONS, SOURCES, STATEFUL, STYLED,
+    STYLE_MASK, TABS, TEXT_ROOT, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WAKELOCK, WINDOWS,
 };
 pub(crate) use links::{forest, held};
 pub use regions::{paragraph_regions, select_mounts, DescriptionMargins, RegionLinks, RegionTree};
@@ -473,6 +473,11 @@ impl Links {
         }) | (if self.run.is_some() { STATEFUL } else { 0 })
             | (if self.columns.is_some() { CARRIED } else { 0 })
             | (self.property_mask & links::PROPERTY_SELECTION)
+            | (if matches!(self.data, Some(d) if d.mutation_owners) {
+                MUTATION_OWNERS
+            } else {
+                0
+            })
             | (if matches!(self.data, Some(d) if d.schedule) {
                 SCHEDULED
             } else {

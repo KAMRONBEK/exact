@@ -1111,9 +1111,11 @@ fn seeded_photo_has_one_transform_release_and_a_separate_double_tap() {
         "Transform: 21, -9, 1.5, speed: 14"
     );
     assert_eq!(host.text("status").unwrap(), "Releases: 1, resets: 0");
-    host.gesture(node, generation, DoubleTap).unwrap();
+    host.gesture(node, generation, DoubleTap { x: 12., y: 18. })
+        .unwrap();
     host.frame().unwrap();
     assert_eq!(host.text("status").unwrap(), "Releases: 1, resets: 1");
+    assert_eq!(host.text("point").unwrap(), "Tap: 12, 18");
     assert_eq!(host.companion().nodes[&node].translation, Some([0., 0.]));
 }
 

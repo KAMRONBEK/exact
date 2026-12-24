@@ -92,7 +92,8 @@ pub(crate) fn script(
         return Err("mutation routes".into());
     }
     let (mut reply_source, app_mutations) = host::mutation_sends(plan)?;
-    let app = plan.facts.tx_split.then(|| plan.selection());
+    // The page and the route files of a split run in one session, so they take the app's decisions.
+    let app = (plan.facts.tx_split || census.region_template).then(|| plan.selection());
     let cap_plan = app.as_ref().unwrap_or(plan);
     crate::bindings::select_graph(cap_plan);
     crate::bindings::share_graph(cap_plan, plan);
@@ -855,7 +856,7 @@ pub(crate) fn script(
         js.push_str(&crate::resource::each_runtime(plan, each, named)?);
         js.push('\n');
     }
-    js.push_if(mode_sheet, "const modeSheet=Array.from(r.children).findLast(n=>n.matches('style[data-exact-mode-sheet]'));");
+    js.push_if(mode_sheet, crate::bindings::MODE_SHEET);
     let count_platform = development && platform;
     let count_scans = count_platform && !viewport_lists;
     let pins = match (census.mode_children, window_pins) {
@@ -1087,12 +1088,7 @@ pub(crate) fn script(
         dom = crate::resource::range_rows::ordered_dom(plan, &mut js, dom, plain)?;
     }
     if plan.facts.range_selection.get() {
-        js.extend(
-            include_str!("range-selection.js")
-                .lines()
-                .map(str::trim_start)
-                .filter(|line| !line.starts_with("//")),
-        );
+        js.push_str(&crate::resource::range_rows::selection(plan));
         dom = crate::resource::range_rows::dom(dom)?;
     }
     if !deferred_local && !mode_sheet && !retire && !census.list_windows.enabled() {

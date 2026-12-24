@@ -135,7 +135,8 @@ pub fn request_of(
         let signature = &plan.sources[row.source.0 as usize];
         let mut shapes = PlanShapes::new(plan);
         let mut variables = serde_json::Map::new();
-        for (i, name) in names.iter().enumerate() {
+        let carried = |(_, name): &(usize, &&str)| plan.fetch_body_carries(row, name);
+        for (i, name) in names.iter().enumerate().filter(carried) {
             let ty = plan.source_params[(signature.params.start as usize) + i].ty;
             let shape = shapes.shape(ty).map_err(DataError::Unavailable)?;
             let value = args.get(i).ok_or_else(|| {

@@ -245,6 +245,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/WheelScrollTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/Wave3AccessibilityTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/DatePickerTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/SelectMenuTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GlyphBackgroundTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/BackdropBlurTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageEventsTest.kt"));
@@ -536,6 +537,7 @@ object PlainStubParityTest {
         "kotlinc PlainStubParityTest against stub_classes",
     );
     fs::remove_file(stub_classes.join("exact/android/ExactPickerHostStubKt.class")).unwrap();
+    fs::remove_file(stub_classes.join("exact/android/SelectMenuStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/ListRevealsStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/SceneOverflowStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/WheelScrollStubKt.class")).unwrap();
@@ -928,6 +930,7 @@ object PlainStubParityTest {
         .join("exact/android/images/AppImages.class")
         .exists());
     fs::remove_file(stub_video_classes.join("exact/android/ExactPickerHostStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/SelectMenuStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ListRevealsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SceneOverflowStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ChildOrderStubKt.class")).unwrap();
@@ -1277,4 +1280,38 @@ fn app_files_resolve_like_apple_and_refuse_each_seed() {
     );
     let receipt = format!("AppFilesTest passed; refused {} seeds", seeds.len());
     assert!(stdout.lines().any(|line| line == receipt), "{stdout}");
+}
+
+#[test]
+#[ignore = "compiles the installed speech provider against a controllable Android voice"]
+fn speech_ranges_belong_to_the_current_utterance() {
+    let jdk = tools::Jdk::resolve(&["java"]);
+    let (kotlinc, stdlib) = tools::kotlin(&jdk);
+    let sdk = tools::android_jar(36, true);
+    let root = repo_root();
+    let hybrid = root.join("android/hybrid");
+    let stage = TempDir(std::env::temp_dir().join(format!("exact-speech-{}", std::process::id())));
+    fs::create_dir(&stage.0).unwrap();
+    let mut sources = Vec::new();
+    collect_files(&hybrid.join("tests/jvm/speech"), "kt", None, &mut sources);
+    let jar = stage.0.join("speech.jar");
+    run_checked(
+        kotlinc()
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+            .arg(std::env::join_paths([&sdk, &stdlib]).unwrap())
+            .arg(hybrid.join("app/src/main/java/exact/android/nativeviews/ExactNativeApi.kt"))
+            .arg(root.join("modules/schema/src/local/install/speech-synthesis/Speech.kt"))
+            .args(sources)
+            .arg("-d")
+            .arg(&jar),
+        "kotlinc SpeechTest",
+    );
+    let output = run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(std::env::join_paths([&jar, &stdlib, &sdk]).unwrap())
+            .arg("exact.local.speech_synthesis.SpeechTestKt"),
+        "java SpeechTest",
+    );
+    assert!(output.contains("SpeechTest passed"), "{output}");
 }

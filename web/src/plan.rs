@@ -408,7 +408,7 @@ pub(crate) struct Facts {
     pub(crate) controlled: OnceCell<bool>,
     pub(crate) direct_form: OnceCell<bool>,
     pub(crate) login_forms: OnceCell<BTreeMap<usize, usize>>,
-    pub(crate) refused_action: OnceCell<bool>,
+    pub(crate) scalar_fallback: OnceCell<bool>,
     mouse_record: OnceCell<bool>,
     pub(crate) derive_transaction: OnceCell<bool>,
     pub(crate) dynamic_setter: Cell<bool>,
@@ -1241,6 +1241,12 @@ impl<'p> Plan<'p> {
     ) -> (&[usize], &[usize]) {
         let (nodes, regions, _, _) = self.children_all(parent, arm);
         (nodes, regions)
+    }
+
+    /// Whether an element of the root view holds this region and nothing else.
+    pub(crate) fn only_region(&self, parent: exact_plan::NodesId, id: usize) -> bool {
+        let (nodes, regions, uses, slots) = self.children_all(Some(parent), None);
+        nodes.is_empty() && regions == &[id] && uses.is_empty() && slots.is_empty()
     }
 
     pub(crate) fn empty_arm(&self, arm: ArmsId) -> bool {

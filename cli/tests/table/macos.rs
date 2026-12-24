@@ -41,6 +41,28 @@ fn text_export_grant_locates_only_callable_text_saves() {
 }
 
 #[test]
+fn seeded_a_mobile_check_locates_a_text_save() {
+    let source = br#"component App:
+  action save:
+    saveFile("export", text="Tea", suggestedName="Tea.md")
+  view:
+    button "Export" press=save
+"#;
+    let files: Files = &[
+        ("app.contract", source),
+        (
+            "app.json",
+            br#"{"app":{"id":"org.example.export","name":"Export"}}"#,
+        ),
+    ];
+    for check in ["exact check ios", "exact check android"] {
+        let (found, _) = run(check, files);
+        let sites = finding_sites(&found, "command.saveFile");
+        assert_eq!(sites, [("app.contract", 3)], "{check}");
+    }
+}
+
+#[test]
 fn macos_apple_sign_in_plans_require_an_external_profile() {
     let files: Files = &[
         ("app.json", br#"{"app":{"id":"test.probe","name":"Probe"},"packages":["local/probe"],"grants":["signin.apple"]}"#),

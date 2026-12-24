@@ -312,7 +312,7 @@ fn try_answer_cold_block_inner(
         }
     }
     let inner_w = metrics.inner(0)?;
-    let inner_h = metrics.inner(1).filter(|_| metrics.definite[1]);
+    let inner_h = metrics.child_block_basis(sp);
     let basis = [Some(inner_w), inner_h];
     let separate = tree.parent(node).is_none() || sp.new_formatting_context || super::separate(s);
     let rec_obs = cold.recording_obs();

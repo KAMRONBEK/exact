@@ -1189,16 +1189,74 @@ fn substitute_fragment_children(nodes: &[Node], fill: &[Node]) -> Vec<Node> {
     out
 }
 
-/// Desugar `bind=<state_slot>` on `input`, `textarea`, and `select` into `value`/`checked` +
-/// `input`/`change` + a synthetic 1-line setter action (`LLP 1259.003`).
+// A row without a navigation handler still needs a press target. Its empty
+// action is shared. The list intercepts the press while selection is active.
+type Setters = BTreeMap<Option<(String, &'static str)>, (String, crate::Span)>;
+
+fn bind_list_row(
+    bind: &Attr,
+    children: &mut [Node],
+    synthesized: &mut Setters,
+) -> Result<(), SyntaxError> {
+    let span = bind.span;
+    let invalid = || SyntaxError {
+        id: "syntax-expected",
+        message: "List `bind` needs one keyed loop with one row element.".into(),
+        span,
+    };
+    let [Node::Each { body, .. }] = children else {
+        return Err(invalid());
+    };
+    let [Node::Element { attrs: row, .. }] = body.as_mut_slice() else {
+        return Err(invalid());
+    };
+    if let Some(attr) = row.iter().find(|a| a.name == "aria-selected") {
+        return Err(SyntaxError {
+            id: "syntax-expected",
+            message:
+                "List `bind` supplies the row's `aria-selected`. Remove the explicit attribute."
+                    .into(),
+            span: attr.span,
+        });
+    }
+    let attr = |name: &str, value| Attr {
+        name: name.into(),
+        value,
+        span,
+        written: true,
+    };
+    // Reserve the accessibility column. Core fills it from the ordered key index.
+    row.push(attr("aria-selected", Expr::Bool(false, span)));
+    if !row.iter().any(|a| a.name == "role") {
+        row.push(attr("role", Expr::Str("option".into(), span)));
+    }
+    if !row.iter().any(|a| a.name == "press") {
+        let action = "@__list_press";
+        synthesized.entry(None).or_insert((action.into(), span));
+        row.push(attr("press", Expr::Ident(action.into(), span)));
+    }
+    Ok(())
+}
+
+/// Lower two-way control bindings and expose list membership on each row (LLP 1259.003).
 fn desugar_control_binds(c: &mut Component) -> Result<(), SyntaxError> {
     let state_names: BTreeSet<String> = c.states.iter().map(|s| s.name.clone()).collect();
-    let mut synthesized: BTreeMap<(String, &'static str), (String, crate::Span)> = BTreeMap::new();
+    let mut synthesized = Setters::new();
     desugar_binds_in_nodes(&mut c.view, &state_names, &mut synthesized)?;
-    for ((slot, param_ty), (action_name, span)) in synthesized {
+    for (setter, (action_name, span)) in synthesized {
         if c.actions.iter().any(|a| a.name == action_name) {
             continue;
         }
+        let Some((slot, param_ty)) = setter else {
+            c.actions.push(crate::Action {
+                name: action_name,
+                params: vec![],
+                requires: vec![],
+                body: vec![],
+                span,
+            });
+            continue;
+        };
         c.actions.push(crate::Action {
             name: action_name,
             params: vec![crate::Param {
@@ -1221,7 +1279,7 @@ fn desugar_control_binds(c: &mut Component) -> Result<(), SyntaxError> {
 fn desugar_binds_in_nodes(
     nodes: &mut [Node],
     state_names: &BTreeSet<String>,
-    synthesized: &mut BTreeMap<(String, &'static str), (String, crate::Span)>,
+    synthesized: &mut Setters,
 ) -> Result<(), SyntaxError> {
     for node in nodes.iter_mut() {
         match node {
@@ -1233,11 +1291,11 @@ fn desugar_binds_in_nodes(
             } => {
                 if let Some(pos) = attrs.iter().position(|a| a.name == "bind") {
                     let bind_attr = attrs.remove(pos);
-                    if !matches!(tag.as_str(), "input" | "textarea" | "select") {
+                    if !matches!(tag.as_str(), "input" | "textarea" | "select" | "list") {
                         return Err(SyntaxError {
                             id: "syntax-expected",
                             message: format!(
-                                "`bind=` is only supported on `input`, `textarea`, and `select`, not `{tag}`"
+                                "`bind=` is only supported on `input`, `textarea`, `select` and virtualized `list`, not `{tag}`"
                             ),
                             span: bind_attr.span,
                         });
@@ -1272,6 +1330,12 @@ fn desugar_binds_in_nodes(
                             ),
                             span: bind_attr.span,
                         });
+                    }
+                    if tag == "list" {
+                        bind_list_row(&bind_attr, children, synthesized)?;
+                        attrs.insert(pos, bind_attr);
+                        desugar_binds_in_nodes(children, state_names, synthesized)?;
+                        continue;
                     }
                     let (prop_name, event_name, param_ty) = match tag.as_str() {
                         "textarea" => ("value", "input", "string"),
@@ -1313,7 +1377,7 @@ fn desugar_binds_in_nodes(
                     };
                     let action_name = format!("@__bind_{slot}_{param_ty}");
                     synthesized
-                        .entry((slot.clone(), param_ty))
+                        .entry(Some((slot.clone(), param_ty)))
                         .or_insert_with(|| (action_name.clone(), bind_attr.span));
                     attrs.insert(
                         pos,

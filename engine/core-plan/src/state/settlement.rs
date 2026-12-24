@@ -53,6 +53,15 @@ impl StyleTarget {
     }
 }
 
+impl MountedRegion {
+    pub(super) fn reads_any(&self, changed: &BTreeSet<usize>) -> bool {
+        match &self.rows {
+            Some((k, rows)) => (k.fns.reads_any)(rows.as_ref(), changed),
+            None => self.reads.reads_any(changed),
+        }
+    }
+}
+
 impl State {
     fn eval_binding<const DATA: bool>(
         &self,
@@ -197,6 +206,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             _ => None,
         };
+        let receiver = match target {
+            Some(crate::WorkTarget::Mutation { index, .. })
+                if DATA && SELECT & crate::MUTATION_OWNERS != 0 =>
+            {
+                state.mutation_context(index)
+            }
+            _ => None,
+        };
+        let context = receiver.as_ref().unwrap_or(context);
         let reply_outcome = match &reply {
             Some((_, Ok(_))) => Ok(()),
             Some((_, Err(_))) if landed => Ok(()),
@@ -215,8 +233,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         };
         #[cfg(not(exact_core_product))]
         let mut staged_sends = Vec::new();
+        let mut observing = Vec::new();
+        let mut retired = Vec::new();
         let operation = |turn: &mut Turn<'_>| {
             let ActionIntents {
+                #[cfg(any(not(exact_core_product), exact_list_selection))]
+                boot_questions,
                 mut writes,
                 mut journal,
                 mut demands,
@@ -249,6 +271,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             #[cfg(not(exact_core_product))]
             if state.sent.is_some() {
                 staged_sends.extend(sends.iter().map(|s| (s.source.0, s.args.clone())));
+            }
+            if const { DATA && SELECT & crate::MUTATION_OWNERS != 0 } {
+                for send in &sends {
+                    let slot = self.plan.mutations[send.index].slot;
+                    if self.plan.slot(slot).owner.is_some() {
+                        let address = context.owner_address(slot.0).ok_or(CoreFault::StaleScope)?;
+                        observing.push((send.index, address));
+                    }
+                }
             }
             let mutation_changes = if DATA {
                 state
@@ -319,6 +350,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 state,
                 candidate: Candidate::default(),
                 affected: state.graph.clock_readers(clock_changed),
+                #[cfg(any(not(exact_core_product), exact_list_selection))]
+                questions: boot_questions,
+                #[cfg(all(exact_core_product, not(exact_list_selection)))]
                 questions: BTreeMap::new(),
             };
             #[cfg(feature = "app-modules")]
@@ -452,6 +486,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 
             // Settle independent derives before route guards (LLP 1212.001 D1).
             // The same evaluator then settles the rest against the admitted route.
+            #[cfg(any(not(exact_core_product), exact_list_selection))]
+            let mut selection_passes = 0;
             let mut guarding = !self.plan.route_guards.is_empty();
             let router = self.plan.router.map(|s| s.0 as usize);
             let hold = self.plan.route_hold_slot().map(|s| s.0 as usize);
@@ -590,6 +626,25 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     }
                 }
                 if !guarding {
+                    #[cfg(any(not(exact_core_product), exact_list_selection))]
+                    if SELECT & crate::WINDOWS != 0 {
+                        // A collection can itself read the keys being ordered.
+                        let reordered = staging
+                            .reconcile_selection::<DATA, SELECT>(
+                                turn,
+                                &locals,
+                                self.styles.as_deref(),
+                                &refused_style,
+                            )
+                            .map_err(|e| region_fault(&self.plan, e, &mut refuse))?;
+                        if reordered || !staging.affected.is_empty() {
+                            selection_passes += 1;
+                            if selection_passes == 16 {
+                                return Err(CoreFault::CycleDetected);
+                            }
+                            continue;
+                        }
+                    }
                     break;
                 }
                 guarding = false;
@@ -612,7 +667,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
             }
             let data::Staging {
-                candidate,
+                mut candidate,
                 questions,
                 ..
             } = staging;
@@ -634,10 +689,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 } else {
                     None
                 };
-                let reads_changed = match &region.rows {
-                    Some((k, rows)) => (k.fns.reads_any)(rows.as_ref(), &changed),
-                    None => region.reads.reads_any(&changed),
-                };
+                let reads_changed = region.reads_any(&changed);
                 let inputs_changed =
                     reads_changed || windows.is_some_and(|w| w.reads_changed(&changed));
                 if !inputs_changed && !locals.is_empty() && region.live.unread(&locals) {
@@ -779,6 +831,36 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         }
                     }
                     journal.append(&mut image.turn.journal);
+                }
+            }
+            if const { DATA && SELECT & crate::MUTATION_OWNERS != 0 } {
+                if let (Some(change), Some(old)) = (
+                    &region_reads,
+                    state.data.as_ref().and_then(|d| d.observers()),
+                ) {
+                    if !old.is_empty() || !observing.is_empty() {
+                        let lives = super::instance_lives::<SELECT>(state, Some(change));
+                        for (index, address) in old.iter().chain(&observing) {
+                            if lives[0].mounted_context(address).is_some() {
+                                continue;
+                            }
+                            retired.push(*index);
+                            // The arm and its readers are gone. Reset the two
+                            // shared status cells before another mount can read them.
+                            let base = data::mutation_cell(state.mutation_start, *index, false);
+                            for (i, value) in [(base, Value::Bool(false)), (base + 1, Value::NONE)]
+                            {
+                                candidate.stage(
+                                    &state.graph,
+                                    turn,
+                                    i,
+                                    value,
+                                    &mut BTreeSet::new(),
+                                    exact_core_eval::equivalent,
+                                )?;
+                            }
+                        }
+                    }
                 }
             }
             if let Some(columns) = state.columns::<SELECT>() {
@@ -1000,8 +1082,19 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
         state.last_turn_reset = turn_did_reset;
         state.settled_guard_resources = settled_view;
-        let commit =
-            || install::<DATA, SELECT>(state, &mut self.mounted, &mut self.journal, prepared);
+        let commit = || {
+            install::<DATA, SELECT>(state, &mut self.mounted, &mut self.journal, prepared);
+            if const { DATA && SELECT & crate::MUTATION_OWNERS != 0 } {
+                if let Some(data) = &mut state.data {
+                    for (index, address) in observing {
+                        data.observe(index, address);
+                    }
+                    for index in retired {
+                        data.detach(index, state.now_ms);
+                    }
+                }
+            }
+        };
         #[cfg(test)]
         work_tests::count_install(commit);
         #[cfg(not(test))]
@@ -1022,6 +1115,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     store.save(&self.plan, id, &state.graph.slots[id.0 as usize].value);
                 }
             }
+        }
+        if turn_did_reset && !self.plan.route_guards.is_empty() {
+            self.discard_launches();
         }
         Ok(self.rested(written))
     }

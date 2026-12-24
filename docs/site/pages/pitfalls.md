@@ -402,10 +402,6 @@ component App:
 
 If the action needs nothing from the row, or the app has routes, write each button out. For rows that come from data, change the list from an action or show part of the view with an `if` on state that changes. Move a text that is the same in each row out of the loop.
 
-### A button can't be disabled from state
-
-`exact check web` can refuse `disabled=(count >= 3)` on a simple page. Write the button twice with a literal `disabled` and choose one with `if`. [State-bound attributes on the web](controls.md#state-bound-attributes-on-the-web) lists the attributes this affects.
-
 ### A route has no page
 
 Add `render=build` to each route with a fixed path so the web build writes its HTML file. If you declare a `notfound` route, it also needs `render=build`. If you omit the route, Exact writes a default 404 page.

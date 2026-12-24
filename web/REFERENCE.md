@@ -616,8 +616,11 @@ focusable. Both the static projection and the live templates emit
 `appearance="none"` clears the background, border and padding and inherits
 the font and color. Authored styles override these defaults. The browser
 still handles Tab, Enter, Space, focus and the button role.
-A constant `disabled` is the `disabled` attribute; a computed one is
-refused. A covered entry's content is `inert`, as the scene reads it: its
+A button with `disabled=(count == 0)` has the HTML `disabled` attribute
+while the count is zero. When the count changes, the browser adds or removes
+the attribute on the same button.
+
+A covered entry's content is `inert`. Its
 navigation key differs from its outlet's. Only documents with entries carry the
 patch's `inert` assignment.
 

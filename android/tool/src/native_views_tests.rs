@@ -229,6 +229,7 @@ component App:
 fn seeded_hybrid_verify_enforces_native_view_p9_isolation_and_presence() {
     let so = elf(PAGE);
     let exp = HybridExpectation {
+        manifest: None,
         package: "dev.exact.mapapp".into(),
         world: None,
         min_sdk: 29,
@@ -697,6 +698,7 @@ fn seeded_module_abi_and_license_text_must_match_the_provider_dex() {
     };
 
     let expected = HybridExpectation {
+        manifest: None,
         package: "example.meter".into(),
         world: None,
         min_sdk: 29,
@@ -867,6 +869,7 @@ fn verify_protocol(
     exports: &str,
 ) -> crate::Result<()> {
     let expected = HybridExpectation {
+        manifest: None,
         package: "dev.exact.orders".into(),
         world: None,
         min_sdk: 29,

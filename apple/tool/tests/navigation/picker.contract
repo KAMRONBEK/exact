@@ -1,0 +1,88 @@
+use { edit, Crop } from "local/cropper"
+routes nav:
+  home "/":
+    full "/full" fullscreen
+    form "/form" modal detents="large":
+      detail "/form/detail"
+      options "/form/options" modal detents="50%,large"
+component App:
+  state draft = 0
+  state outcome = "new"
+  mutation result as shape Crop then finish
+  mutation covered as shape Crop
+  derive errorCode = match failure(result) { case some(f) => f.code, case none => "" }
+  action change:
+    draft = draft + 1
+    outcome = "new"
+  action attach:
+    send result = edit()
+  action leave:
+    send result = edit()
+    nav = back(nav)
+  action finish:
+    match result:
+      some(value):
+        outcome = value.token == "" ? "cancelled" : value.size
+      none:
+        outcome = "empty"
+  action replace:
+    draft = 2
+    outcome = "new"
+  action expand:
+    nav = push(nav, "/full")
+  action open:
+    send covered = edit()
+    nav = push(nav, "/form")
+  action detail:
+    nav = push(nav, "/form/detail")
+  action options:
+    nav = push(nav, "/form/options")
+  action close:
+    nav = back(nav)
+  view:
+    main viewport-fit="contain" navigationKey=`${top(nav).id}` navigationBack="close" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            button "Expand" press=expand
+            button "Banner" popovertarget="banner"
+            button press=open:
+              text "Open form"
+        if e.name == "full":
+          column navigationKey=`${e.id}` navigationPresentation="fullscreen" position="absolute" inset=0 navigationBar="none" padding=80 background-color="white":
+            button "Choose" press=attach
+            text (failed(result) ? "Picker refused" : outcome)
+            button "Return" press=close
+        if e.name == "form":
+          column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="none":
+            text (failed(covered) ? "Root refused" : "Root waiting")
+            text errorCode
+            button "Show banner" popovertarget="banner"
+            button press=options:
+              text "Options"
+            button "Dismiss form" press=close
+            button "Detail" press=detail
+        if e.name == "detail":
+          column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="none" padding=64:
+            button "Pop" press=close
+            button "Detail banner" popovertarget="banner"
+        if e.name == "options":
+          column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="none":
+            column height=40
+            button "Change" press=change
+            if draft < 2:
+              button "Attach" disabled=pending(result) press=attach
+              button "Replace" press=replace
+            else:
+              button "Leave" press=leave
+            text `Draft ${draft} ${pending(result) ? "pending" : failed(result) ? "failed" : outcome}`
+            button "Dialog" commandfor="editor" command="show-modal"
+            dialog id="editor" aria-label="Editor" width=300 height=260:
+              column height=50
+              if !pending(result):
+                row:
+                  button "Add" press=attach
+              button "Close" commandfor="editor" command="close"
+      column id="banner" popover="manual" position="absolute" top=85 left=0 right=0 background-color="white" padding=16:
+        button "Pick" press=attach
+        text (pending(result) ? "Picking" : outcome)

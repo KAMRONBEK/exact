@@ -486,6 +486,15 @@ pub(super) fn check_source(
         let app_dir = map.compiled_app_root();
         let manifest_file;
         if let Some((manifest, bytes)) = map.admitted_manifest().filter(|_| host == "android") {
+            let play =
+                request.args.contains_key("profile") && request.string("profile") == Some("play");
+            if matches!(request.verb, "check" | "build") && !play {
+                if let Err(message) =
+                    exact_android_tool::HybridVerifyOptions::check_apk_version(manifest)
+                {
+                    findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
+                }
+            }
             let world = manifest.json.pointer("/worlds/world").is_some();
             match exact_android_tool::minimum_sdk(&manifest.json, world) {
                 // Packaging checks these alongside the libraries produced by Gradle.

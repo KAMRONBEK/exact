@@ -111,7 +111,6 @@ target/debug/exact check web apps/web-fixture/counter/app.contract
 
 To check another host, replace `web` with `ios`, `android`, `macos`, `linux` or `windows`. Keep the same file path. The check runs without launching the app. Try the app on each platform you plan to ship to as well.
 
-- On a page that needs only the smallest script, such as a counter with two buttons, the web refuses `disabled` bound to state, as in `disabled=(count >= 3)`, with `web.static-required`. The other hosts accept it. See [State-bound attributes on the web](controls.md#state-bound-attributes-on-the-web).
 - iOS refuses a plain checkbox (`input(type="checkbox", ...)`), while accepting a switch (`input(type="checkbox", switch, ...)`) or `button(role="checkbox", aria-checked=...)`.
 - `exact check` accepts [translated text](#translated-text) with `t` on every host. Live standalone web pages and macOS support switching languages with `setLocale`.
 
@@ -817,7 +816,7 @@ component App:
           text(e.message)
 ```
 
-- A source's lines are `url` (with `{param}` for an argument), `method`, `header "Name" "value"`, `body json` (the parameters as one JSON object), `graphql "..."`, and `pointer "/data"` (a JSON Pointer to the part of the answer to read). The answer is read field by field, and the fields that the type does not name are ignored.
+- A source's lines are `url` (with `{param}` for an argument), `method`, `header "Name" "value"`, `body json` (the parameters as one JSON object, without any that only a `header` names), `graphql "..."`, and `pointer "/data"` (a JSON Pointer to the part of the answer to read). The answer is read field by field, and the fields that the type does not name are ignored.
 - For an HTTP error like `{"error":"not_available"}`, add `refusal "error"` to the source. The first nonempty top-level string in `reason` or the named field supplies both `code` and `reason`. Exact checks `reason` first. An `api` can set a default for its sources. A source can replace it or clear it with `refusal none`.
 - The origin of an absolute URL is the source's grant. A source declared in Contract needs no `app.ts`.
 - `contract vocab source` lists every line a source takes.

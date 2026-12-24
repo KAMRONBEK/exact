@@ -9,7 +9,7 @@ const INK: &str = "--exact-accent-text:color(from var(--exact-accent) xyz calc((
 
 /// Reads the accent again. An inherited `accent-color` holds the side of `light-dark()` that the
 /// scheme around it chose.
-const AGAIN: &str = "accent-color:var(--exact-accent,auto);";
+pub(crate) const AGAIN: &str = "accent-color:var(--exact-accent,auto);";
 
 #[derive(Default)]
 pub(crate) struct Accent {
@@ -52,23 +52,23 @@ pub(crate) fn sheet(plan: &Plan, fragment: bool) -> Result<Accent, String> {
     })
 }
 
-/// What a style declaration carries under a design with an accent. An `accent-color` hands its
-/// colour to the fills below it.
-pub(crate) fn beside(plan: &Plan, id: StyleId, declaration: &str) -> String {
-    if !matches!(id, StyleId::AccentColor | StyleId::ColorScheme) || !enabled(plan) {
-        return String::new();
+pub(crate) fn fill(value: &str) -> String {
+    format!("--exact-accent:{value};{INK}")
+}
+
+/// Publish a local accent for the fills below it. A role that reads the accent
+/// or its ink cannot also define it.
+pub(crate) fn apply(plan: &Plan, id: StyleId, css: &mut String) {
+    if id != StyleId::AccentColor || !enabled(plan) {
+        return;
     }
-    if id == StyleId::ColorScheme {
-        return AGAIN.into();
-    }
-    match declaration
+    match css
         .trim_start_matches("accent-color:")
         .trim_end_matches(';')
     {
-        "unset" => AGAIN.into(),
-        "auto" => "--exact-accent:initial;--exact-accent-text:initial;".into(),
-        // A role that reads the accent or its ink cannot also define it.
-        value if value.contains("--exact-accent") => String::new(),
-        value => format!("--exact-accent:{value};{INK}"),
+        "unset" => *css = AGAIN.into(),
+        "auto" => css.push_str("--exact-accent:initial;--exact-accent-text:initial;"),
+        value if value.contains("--exact-accent") => {}
+        value => css.push_str(&fill(value)),
     }
 }

@@ -166,6 +166,11 @@ class PackHost(unittest.TestCase):
             pack.stage_mac_sources(core)
             for name in ["modules/apple-runtime/ExactSDK.swift", "host/macos/swift/SessionView.swift",
                          "apple/include/Session.h", "apple/swift/Clock.c",
+                         "modules/packages/in-app-browser/swift/Browser.swift",
+                         "modules/packages/media/swift/RecordingProvider.swift",
+                         "modules/packages/media/swift/RecordingLevel.swift",
+                         "modules/packages/notifications/swift/PushOnly.swift",
+                         "modules/packages/translation/swift/Prepare.swift",
                          "apple/image-pipeline/ExactAppFiles.swift"]:
                 self.assertEqual((core / name).read_bytes(), (pack.ROOT / name).read_bytes())
             self.assertFalse(list(core.rglob("*.rs")))
@@ -224,8 +229,10 @@ class PackHost(unittest.TestCase):
     @staticmethod
     def stage_motion(root):
         module = root / pack.BUILD_DIRECTORY / pack.WASM_TARGET / pack.BUILD_PROFILE / "exact_web_motion.wasm"
-        module.parent.mkdir(parents=True, exist_ok=True)
-        module.write_bytes(b"\0asm\1\0\0\0")
+        tap = root / pack.BUILD_DIRECTORY / "tap-position" / module.relative_to(root / pack.BUILD_DIRECTORY)
+        for path in (module, tap):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"\0asm\1\0\0\0")
         return module
 
     def test_windows_host_flags_leave_wasm_inputs_alone(self):
@@ -297,7 +304,9 @@ class PackHost(unittest.TestCase):
                         continue
                     pack.pack(root / "origin")
                 cargo_calls = [call for call in run.call_args_list if call.args[0][0] == "cargo"]
-                self.assertEqual(len(cargo_calls), 3)
+                self.assertEqual(len(cargo_calls), 4)
+                self.assertNotIn("--features", cargo_calls[2].args[0])
+                self.assertEqual(cargo_calls[3].args[0][-2:], ["--features", "tap-position"])
                 wasm = cargo_calls[2].args[0]
                 self.assertEqual((wasm[1], wasm[wasm.index("--target") + 1], wasm[wasm.index("-p") + 1]),
                                  ("rustc", pack.WASM_TARGET, "exact-web-motion"))
@@ -328,6 +337,8 @@ class PackHost(unittest.TestCase):
                 packed_exact = stage / "core/bin" / executable.name
                 packed_bun = stage / "javascript/bin" / ("bun" + suffix)
                 copy.assert_any_call(motion, stage / "web-motion/motion.wasm")
+                tap = root / "target/tap-position" / motion.relative_to(root / "target")
+                copy.assert_any_call(tap, stage / "web-motion/motion-tap.wasm")
                 copy.assert_any_call(executable, packed_exact)
                 copy.assert_any_call(bun, packed_bun)
                 self.assertEqual((root / "origin" / launcher.name).read_bytes(), launcher.read_bytes())
@@ -899,11 +910,11 @@ class ExternalParts(unittest.TestCase):
                      patch.object(pack.subprocess, "check_output", archive):
                     if mode == "refused":
                         with self.assertRaises(subprocess.CalledProcessError):
-                            pack.pack_staged(origin, stage, "c" * 40, target, tool, tool, tool, managed_rust=selected)
+                            pack.pack_staged(origin, stage, "c" * 40, target, tool, tool, tool, tool, managed_rust=selected)
                         self.assertEqual(previous.read_bytes(), b"previous bootstrap")
                         self.assertFalse((origin / "pack.json").exists())
                         continue
-                    record = pack.pack_staged(origin, stage, "c" * 40, target, tool, tool, tool,
+                    record = pack.pack_staged(origin, stage, "c" * 40, target, tool, tool, tool, tool,
                                               managed_rust=selected, web_bake=evaluator)
                 if mode == "windows":
                     self.assertEqual(std.read_bytes(), b"wasm")

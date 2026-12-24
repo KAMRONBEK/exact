@@ -7,6 +7,7 @@ use std::{
 };
 use windows::Win32::{
     Foundation::*,
+    Graphics::Gdi::{GetDC, GetPixel, ReleaseDC, CLR_INVALID},
     System::{Com::*, Threading::*},
     UI::{Accessibility::*, WindowsAndMessaging::*},
 };
@@ -90,6 +91,19 @@ impl Window {
         assert_eq!(code, 0);
         Ok(())
     }
+}
+
+/// Whether nothing is drawn across the middle of a field.
+unsafe fn blank(hwnd: HWND) -> bool {
+    let mut area = RECT::default();
+    GetClientRect(hwnd, &mut area).unwrap();
+    let dc = GetDC(Some(hwnd));
+    let across = area.right * 2 / 5..area.right * 3 / 5;
+    let mut pixels = across.flat_map(|x| (4..area.bottom - 4).map(move |y| GetPixel(dc, x, y)));
+    let first = pixels.next().unwrap();
+    let same = first.0 != CLR_INVALID && pixels.all(|pixel| pixel == first);
+    ReleaseDC(Some(hwnd), dc);
+    same
 }
 
 /// Copy `program` beside a package of `source`, and run `check` against it.
@@ -215,6 +229,89 @@ fn seeded_a_client_operates_every_control_and_a_setting_outlives_the_window() ->
 #[cfg(feature = "standard")]
 #[test]
 #[ignore = "requires a signed-in Windows session for UI Automation"]
+fn seeded_a_saved_value_outlives_the_end_of_the_session() -> Result<()> {
+    const PAGE: &str = r#"component App:
+  state count = 0 persist
+  action more:
+    count = count + 1
+  view:
+    column align-items="start":
+      text `Count ${count}`
+      button press=more:
+        text "Add"
+"#;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        for count in 0..5 {
+            let window = Window::open(desktop, program)?;
+            window.shows(&format!("Count {count}"));
+            let add: IUIAutomationInvokePattern = window.pattern("Add", UIA_InvokePatternId);
+            add.Invoke()?;
+            // Windows can end the process as soon as the window has answered.
+            SendMessageW(window.hwnd, WM_ENDSESSION, Some(WPARAM(1)), None);
+            TerminateProcess(*window.process.0, 0)?;
+            WaitForSingleObject(*window.process.0, 8000);
+        }
+        let window = Window::open(desktop, program)?;
+        window.shows("Count 5");
+        window.close()
+    }
+    packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
+}
+
+#[cfg(feature = "standard")]
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn seeded_a_password_keeps_its_limit_after_the_app_clears_it() -> Result<()> {
+    const PAGE: &str = r#"component App:
+  state secret = ""
+  state sent = 0
+  action edit(v: string):
+    secret = v
+  action send:
+    secret = ""
+    sent = sent + 1
+  view:
+    column gap=8 align-items="start":
+      input type="password" maxlength=4 value=secret input=edit submit=send aria-label="Secret"
+      text `Length ${secret.length} sent ${sent}`
+      input type="password" readonly=true value="fixed" aria-label="Fixed"
+"#;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let window = Window::open(desktop, program)?;
+        until("the field", || window.find("Secret")).SetFocus()?;
+        let editor = until("the editor", || {
+            let child = FindWindowExW(Some(window.hwnd), None, None, None).ok()?;
+            IsWindowVisible(child).as_bool().then_some(child)
+        });
+        for sent in 0..2 {
+            for _ in 0..9 {
+                PostMessageW(Some(editor), WM_CHAR, WPARAM('a' as usize), LPARAM(1))?;
+            }
+            window.shows(&format!("Length 4 sent {sent}"));
+            PostMessageW(Some(editor), WM_KEYDOWN, WPARAM(0x0d), LPARAM(1))?;
+            window.shows(&format!("Length 0 sent {}", sent + 1));
+        }
+        // A read-only password takes the focus and shows no more text.
+        until("the fixed field", || window.find("Fixed")).SetFocus()?;
+        let fixed = until("the next editor", || {
+            let child = FindWindowExW(Some(window.hwnd), None, None, None).ok()?;
+            (child != editor && IsWindowVisible(child).as_bool()).then_some(child)
+        });
+        for _ in 0..12 {
+            SendMessageW(fixed, WM_CHAR, Some(WPARAM('a' as usize)), Some(LPARAM(1)));
+        }
+        assert!(blank(fixed), "typing reached a read-only field");
+        let element = window.client.ElementFromHandle(fixed)?;
+        let value: IUIAutomationValuePattern = element.GetCurrentPatternAs(UIA_ValuePatternId)?;
+        assert!(value.CurrentIsReadOnly()?.as_bool());
+        window.close()
+    }
+    packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
+}
+
+#[cfg(feature = "standard")]
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
 fn seeded_a_burst_of_typing_arrives_whole_and_f4_opens_a_select() -> Result<()> {
     const PAGE: &str = r#"component App:
   state name = ""
@@ -254,6 +351,28 @@ fn seeded_a_burst_of_typing_arrives_whole_and_f4_opens_a_select() -> Result<()> 
         const F4: usize = 0x73;
         PostMessageW(Some(window.hwnd), WM_KEYDOWN, WPARAM(F4), LPARAM(1))?;
         let menu = until("the list", || {
+            let class = windows_core::w!("#32768");
+            let menu = FindWindowExW(None, None, class, None).ok()?;
+            IsWindowVisible(menu).as_bool().then_some(menu)
+        });
+        // A client reads that the list is open, and can close it.
+        let list: IUIAutomationExpandCollapsePattern =
+            window.pattern("Size", UIA_ExpandCollapsePatternId);
+        assert_eq!(
+            list.CurrentExpandCollapseState()?,
+            ExpandCollapseState_Expanded
+        );
+        list.Collapse()?;
+        until("the list to close", || {
+            (!IsWindowVisible(menu).as_bool()).then_some(())
+        });
+        assert_eq!(
+            list.CurrentExpandCollapseState()?,
+            ExpandCollapseState_Collapsed
+        );
+        let menu = until("the list again", || {
+            // The page answers one press at a time.
+            list.Expand().ok()?;
             let class = windows_core::w!("#32768");
             let menu = FindWindowExW(None, None, class, None).ok()?;
             IsWindowVisible(menu).as_bool().then_some(menu)

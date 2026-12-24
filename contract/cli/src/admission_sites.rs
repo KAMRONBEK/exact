@@ -59,6 +59,9 @@ impl SourceMap {
                 Plan::SPLIT_REMEDY.into(),
             ));
         }
+        if let Some(span) = sites.list_selection.filter(|_| target != "macos") {
+            errors.push(crate::module_targets::list_selection_refusal(target, span));
+        }
         if let Some(span) = sites.textarea_dismissal.filter(|_| target != "ios") {
             errors.push(refusal(
                 "lower-attr-tag", span,
@@ -66,9 +69,7 @@ impl SourceMap {
             ));
         }
         if target == "web" {
-            return errors
-                .pop()
-                .map_or(Ok(()), |error| Err(vec![self.sources.resolve(error)]));
+            return self.resolve_refusals(errors);
         }
         if matches!(target, "ios" | "macos") && !sites.share_paths.is_empty() {
             let message = format!(
@@ -191,6 +192,10 @@ impl SourceMap {
                 }
             }
         }
+        self.resolve_refusals(errors)
+    }
+
+    fn resolve_refusals(&self, errors: Vec<CompileError>) -> Result<(), Vec<CompileError>> {
         if errors.is_empty() {
             Ok(())
         } else {

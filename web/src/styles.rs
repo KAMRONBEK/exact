@@ -510,7 +510,7 @@ pub(crate) fn node_styles(
         } else {
             declaration(node.style, id, plan)
         };
-        let declaration = match declaration {
+        let mut declaration = match declaration {
             Ok(css) if id == StyleId::Display => census.frame_sizing.display(site as usize, css),
             Ok(css) => css,
             Err(reason) => {
@@ -524,6 +524,12 @@ pub(crate) fn node_styles(
                 continue;
             }
         };
+        if id == StyleId::ColorScheme
+            && !node.style.written.has(StyleId::AccentColor)
+            && crate::tint::enabled(plan)
+        {
+            declaration.push_str(crate::tint::AGAIN);
+        }
         if split_dyn.is_some_and(|s| s.contains(&id)) {
             dyn_css.push_str(&declaration);
         } else {
@@ -888,11 +894,11 @@ pub(crate) fn declaration(
     plan: &crate::plan::Plan,
 ) -> Result<String, String> {
     let mut css = own_declaration(style, id, plan)?;
-    css.push_str(&crate::tint::beside(plan, id, &css));
+    crate::tint::apply(plan, id, &mut css);
     Ok(css)
 }
 
-/// [`declaration`] without what [`crate::tint::beside`] adds.
+/// A single declaration before resolving the accent across modes.
 pub(crate) fn own_declaration(
     style: &StyleProps,
     id: StyleId,

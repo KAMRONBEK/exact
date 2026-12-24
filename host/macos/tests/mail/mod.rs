@@ -826,6 +826,19 @@ fn authored_positions(worker: bool) {
     );
 }
 
+#[test]
+#[ignore = "opens and minimizes real AppKit windows"]
+fn multi_window_protocol() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Protocol",
+            include_str!("windows.contract"),
+            include_str!("ProtocolWindow.swift"),
+        );
+    }
+}
+
 pub(super) fn exercise_list_fixture(
     worker: bool,
     case: &str,
@@ -854,17 +867,22 @@ pub(super) fn exercise_list_fixture(
         fs::create_dir(dir.join("assets")).unwrap();
         fs::write(dir.join("assets/clip.mp4"), include_bytes!("clip.mp4")).unwrap();
     }
-    fs::write(
-        dir.join("app.json"),
-        serde_json::json!({
-            "lang": language,
-            "data": if case == "Collection" { vec!["markdown-links"] } else { vec![] },
-            "app":{"name":name,"id":format!("org.example.{}",name.to_lowercase())},
-            "host":{"macos":{"workerEngine":worker,"window":{"keepRunning":matches!(case, "Windows" | "RenameRetirement"), "compactToolbar":compact_toolbar}}}
-        })
-        .to_string(),
-    )
-    .unwrap();
+    let mut manifest = serde_json::json!({
+        "lang": language,
+        "data": if case == "Collection" { vec!["markdown-links"] } else { vec![] },
+        "app":{"name":name,"id":format!("org.example.{}",name.to_lowercase())},
+        "host":{"macos":{"workerEngine":worker,"window":{"keepRunning":matches!(case, "Windows" | "RenameRetirement"), "compactToolbar":compact_toolbar}}}
+    });
+    if case == "Protocol" {
+        manifest["protocol_handlers"] = serde_json::json!([
+            {"protocol":"orders-demo","url":"/open?source=%s"},
+            {"protocol":"utility","url":"/single?source=%s"},
+            {"protocol":"fresh","url":"/new?source=%s"},
+            {"protocol":"current","url":"/away?source=%s"},
+            {"protocol":"invalid","url":"/missing/%s"}
+        ]);
+    }
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
     let suffix = if worker { "" } else { "-direct" };
     let out = format!("target/macos-{}{suffix}", case.to_lowercase());
     exercise_window(
@@ -872,8 +890,30 @@ pub(super) fn exercise_list_fixture(
         &workspace_root().join(out),
         &name,
         &format!("private let expectsWorker = {worker}\n{fixture}"),
-        false,
+        case == "Protocol",
     )
+}
+
+#[test]
+#[ignore = "builds a release mail window and selects rows through AppKit"]
+fn list_selection_on_appkit() {
+    let ws = workspace_root();
+    let out = ws.join("target/macos-list-selection");
+    let app = out.join("mail");
+    fs::create_dir_all(app.join("assets")).unwrap();
+    for path in ["app.json", "store.rs", "assets/sender.png"] {
+        fs::copy(ws.join("host/macos/tests/mail").join(path), app.join(path)).unwrap();
+    }
+    let source =
+        include_str!("app.contract").replace("virtualized=true", "virtualized=true, bind=checked");
+    fs::write(app.join("app.contract"), source).unwrap();
+    exercise_window(
+        &app,
+        &out,
+        "MailBench",
+        include_str!("ListSelectionWindow.swift"),
+        false,
+    );
 }
 
 fn exercise_mail(ibex: bool) {

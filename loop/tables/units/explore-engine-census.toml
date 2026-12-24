@@ -1,0 +1,12 @@
+check = "cargo test --locked -p exact-explore-engine --test census"
+measured_ms = 311
+budget_ms = 700
+readings_ms = [292, 299, 311, 272, 298]
+
+gate = true
+
+package = "exact-explore-engine"
+
+paths = ["engine/api/src"]
+
+reason = "The census compares the engine's inputs and host methods with the explorer's lists, so an addition blocks until it is mapped or has a reason. The searches run hourly in explore-engine."

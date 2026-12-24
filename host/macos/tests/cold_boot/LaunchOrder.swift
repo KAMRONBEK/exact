@@ -124,6 +124,7 @@ func macBitmapContext(_ width: Int, _ height: Int, _ scale: CGFloat, _ space: CG
 @MainActor func installMacDocumentCommands() {}
 @MainActor func addMacServices(to menu: NSMenu) {}
 @MainActor func identifyMacMenu(_ item: NSMenuItem, _ name: String) {}
+typealias AppMenuBar = NSMenu
 func macMenuTitle(_ name: String) -> String { name }
 func macAppMenuTitle(_ verb: String) -> String { verb }
 @MainActor func addMacPlainPaste(to menu: NSMenu) {

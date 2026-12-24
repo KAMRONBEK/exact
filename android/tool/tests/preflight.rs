@@ -1,11 +1,10 @@
 //! The source build needs executable permissions, the Android Rust target and rust-src.
-#![cfg(unix)]
 
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
 use std::process::{Command, Output};
+#[cfg(unix)]
+use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
+#[cfg(unix)]
 fn fake_executable(path: &Path) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(
@@ -16,6 +15,7 @@ fn fake_executable(path: &Path) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn preflight_checks_workspace_pin_and_every_executable_through_metadata() {
     let scratch = tempfile::tempdir().unwrap();
@@ -159,4 +159,107 @@ fn preflight_checks_workspace_pin_and_every_executable_through_metadata() {
     fs::create_dir(&rust_src).unwrap();
     fs::write(java.join("release"), "JAVA_VERSION=\"11.0.1\"\n").unwrap();
     refusal(preflight(), "Java JDK 17", "JAVA_HOME");
+}
+
+#[test]
+fn standalone_verification_ignores_the_build_environment() {
+    #[cfg(unix)]
+    let invalid = <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(vec![0xff]);
+    #[cfg(windows)]
+    let invalid = <std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(&[0xd800]);
+    let mut verify = Command::new(env!("CARGO_BIN_EXE_exact-android-tool"));
+    verify.env("EXACT_VERSION", invalid).args([
+        "verify-hybrid",
+        "missing.apk",
+        "--package",
+        "invalid",
+    ]);
+    let error = |run: Output| {
+        assert!(!run.status.success());
+        String::from_utf8(run.stderr).unwrap()
+    };
+    assert!(error(verify.output().unwrap()).contains("invalid Android package"));
+    let result = verify.args(["--app-dir", "."]).output().unwrap();
+    assert!(error(result).contains("EXACT_VERSION"));
+}
+
+#[cfg(unix)]
+#[test]
+fn direct_apk_link_uses_manifest_and_ci_versions_but_play_ignores_overrides() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.exact.probe","name":"Probe: A & B","version":"2","buildNumber":"2.3"},
+            "host":{"android":{"applicationId":"org.exact.play","buildNumber":"23"}}}"#,
+    )
+    .unwrap();
+    std::os::unix::fs::symlink("/bin/echo", app.join("aapt2")).unwrap();
+    let script = include_str!("../../hybrid/build.sh");
+    let settings =
+        &script[script.find("format=apk").unwrap()..script.find("android_recipe()").unwrap()];
+    let link = &script[script.rfind("\nset --\n").unwrap()..];
+    let link = link.split_once("\n(\n").unwrap().0;
+    let probe = format!(
+        r#"set -eu
+host_tool() {{ shift; "$tool" "$@"; }}
+pkg= app_name= app_dir=. stage=. nv_stage=. build_tools=. android_jar=android.jar
+{settings}
+printf '%s:%s\n' "$pkg" "$app_name"
+{link}"#
+    );
+    let mut command = Command::new("/bin/sh");
+    command
+        .current_dir(app)
+        .args(["-c", &probe])
+        .env("tool", env!("CARGO_BIN_EXE_exact-android-tool"))
+        .env("play_input", "")
+        .env_remove("EXACT_VERSION")
+        .env_remove("EXACT_BUILD_NUMBER");
+    let flags = |cmd: &mut Command| {
+        let out = cmd.output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            text.starts_with("org.exact.play:Probe: A & B\nlink "),
+            "{text}"
+        );
+        text
+    };
+    assert!(flags(&mut command).contains("--version-code 23 --version-name 2"));
+    command
+        .env("EXACT_VERSION", "3.1")
+        .env("EXACT_BUILD_NUMBER", "42");
+    assert!(flags(&mut command).contains("--version-code 42 --version-name 3.1"));
+    command
+        .env("EXACT_VERSION", "bad")
+        .env("EXACT_BUILD_NUMBER", "0");
+    assert!(!command.output().unwrap().status.success());
+    assert!(!flags(command.env("play_input", "play")).contains("--version-"));
+}
+
+#[cfg(unix)]
+#[test]
+fn invalid_apk_destination_stops_before_cargo() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("cargo");
+    fake_executable(&file);
+    let result = Command::new("sh")
+        .arg("../hybrid/build.sh")
+        .arg(dir.path())
+        .args(["--pkg", "com.exact.test", "--name", "Test", "--out"])
+        .arg(file.join("probe.apk"))
+        .env(
+            "PATH",
+            std::env::join_paths([dir.path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap(),
+        )
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert_ne!(result.status.code(), Some(82), "{result:?}");
+    assert!(String::from_utf8_lossy(&result.stderr).contains(file.to_str().unwrap()));
 }

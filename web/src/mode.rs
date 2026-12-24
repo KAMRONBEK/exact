@@ -464,7 +464,7 @@ pub(crate) fn leaf(
     };
     census.local_insets |= plan.facts.local_insets.get();
     let Some(name) = names.first().filter(|_| tuples.len() > 1) else {
-        first.text += &crate::tint::beside(plan, id, &first.text);
+        crate::tint::apply(plan, id, &mut first.text);
         return Ok((first, !names.is_empty()));
     };
     let refuse = || {
@@ -489,11 +489,14 @@ pub(crate) fn leaf(
     }
     census.local_insets |= plan.facts.local_insets.get();
     if arms.iter().all(|(_, css)| *css == first.text) {
-        first.text += &crate::tint::beside(plan, id, &first.text);
+        crate::tint::apply(plan, id, &mut first.text);
         return Ok((first, true));
     }
-    // A variable that reads the accent in one mode cannot also define it.
-    let own_accent = !arms.iter().any(|(_, css)| css.contains("--exact-accent"));
+    // A role can color controls without defining its own input. Give fills a
+    // separate variable that falls back to inheritance in those modes.
+    let mixed = id == StyleId::AccentColor
+        && crate::tint::enabled(plan)
+        && arms.iter().any(|(_, css)| css.contains("--exact-accent"));
     let token = token_index(plan, name).ok_or_else(refuse)?;
     let row = &plan.theme[token];
     let property = styles::css_name(id);
@@ -508,7 +511,7 @@ pub(crate) fn leaf(
             "-{property}-{}",
             crate::chunk_api::digest(value.text().as_bytes())
         )
-    } else if Kind::of(row.kind) == Some(Kind::Type) {
+    } else if mixed || Kind::of(row.kind) == Some(Kind::Type) {
         format!("-{property}")
     } else {
         String::new()
@@ -528,7 +531,7 @@ pub(crate) fn leaf(
         stride *= count;
     }
     let namespace = census.fragment_mode.as_deref().unwrap_or("--exact-mode-");
-    let literal_window = census.literal_window.is_some();
+    let literal_window = census.literal_window.is_some() && !mixed;
     let var = if literal_window && token == 0 {
         format!("{namespace}{suffix}")
     } else {
@@ -557,7 +560,13 @@ pub(crate) fn leaf(
         } else {
             selector
         };
-        let rule = format!("{selector}{{{var}:{value}}}");
+        let rule = if mixed {
+            let fill =
+                crate::control_emission::choose(value.contains("--exact-accent"), "initial", value);
+            format!("{selector}{{{var}:{value};{var}-fill:{fill}}}")
+        } else {
+            format!("{selector}{{{var}:{value}}}")
+        };
         let old = census
             .mode_css
             .insert((format!("{selector}{suffix}"), token), rule.clone());
@@ -566,8 +575,10 @@ pub(crate) fn leaf(
         }
     }
     first.text = format!("{property}:var({var}{fallback});");
-    if own_accent {
-        first.text += &crate::tint::beside(plan, id, &first.text);
+    if mixed {
+        first.text += &crate::tint::fill(&format!("var({var}-fill,inherit)"));
+    } else {
+        crate::tint::apply(plan, id, &mut first.text);
     }
     Ok((first, true))
 }

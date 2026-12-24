@@ -189,12 +189,10 @@ impl AppleGestureSession {
         sample: PointerSample,
         hit_chain: &[u64],
     ) -> Result<u32, String> {
-        let evs = if sample.phase == PointerPhase::Down {
-            self.runtime.step_down(sample, hit_chain, &mut self.engine)
-        } else {
-            self.runtime.step(sample, &mut self.engine)
-        }
-        .map_err(|e| e.to_string())?;
+        let evs = self
+            .runtime
+            .step_host(sample, hit_chain, &mut self.engine)
+            .map_err(|e| e.to_string())?;
         Ok(self.record_events(evs))
     }
 

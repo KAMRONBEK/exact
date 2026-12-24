@@ -82,25 +82,21 @@ fn time_names_numeric_instant_sources() {
 /// a recipe answers (`sequence`, `keyframes`) are one lookup each.
 #[test]
 fn event_records_and_recipe_words_answer_in_one_lookup() {
-    let out = stdout(&vocab(&["ScrollEvent", "sequence", "keyframes"]));
-    assert!(
-        out.contains(
-            "ScrollEvent: an event record, its fields scrollLeft: number, scrollTop: number"
-        ),
-        "{out}"
-    );
-    assert!(
-        out.contains("\n  `scroll=act` calls `action act(scrollLeft: number, scrollTop: number)`"),
-        "{out}"
-    );
-    assert!(
-        out.contains("sequence: the recipe docs/recipes/sequencer.md"),
-        "{out}"
-    );
-    assert!(
-        out.contains("keyframes: the recipe docs/recipes/motion.md"),
-        "{out}"
-    );
+    let out = stdout(&vocab(&[
+        "ScrollEvent",
+        "TapEvent",
+        "sequence",
+        "keyframes",
+    ]));
+    for expected in [
+        "TapEvent: an event record, its fields offsetX: number, offsetY: number",
+        "ScrollEvent: an event record, its fields scrollLeft: number, scrollTop: number",
+        "\n  `scroll=act` calls `action act(scrollLeft: number, scrollTop: number)`",
+        "sequence: the recipe docs/recipes/sequencer.md",
+        "keyframes: the recipe docs/recipes/motion.md",
+    ] {
+        assert!(out.contains(expected), "missing {expected:?} in {out}");
+    }
     let json: Value =
         serde_json::from_str(&stdout(&vocab(&["--json", "MIDIMessageEvent"]))).unwrap();
     assert_eq!(
@@ -878,7 +874,8 @@ fn concepts_answer_together_after_the_tags_of_their_name() {
 fn the_grammars_words_each_answer_in_under_a_kilobyte() {
     for word in [
         "task", "every", "after", "send", "match", "for", "if", "let", "fn", "shape", "persist",
-        "props", "derive", "action", "resource", "mutation", "stepper", "notfound", "members",
+        "props", "inject", "derive", "action", "resource", "mutation", "stepper", "notfound",
+        "members",
     ] {
         let one: Value = serde_json::from_str(&stdout(&vocab(&["--json", word]))).unwrap();
         let concept = &one["concept"];
@@ -948,6 +945,7 @@ fn every_concepts_code_compiles_and_its_names_are_its_own() {
         "fn",
         "shape",
         "props",
+        "inject",
         "derive",
         "action",
         "stepper",

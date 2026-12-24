@@ -101,7 +101,8 @@ readings or assign the suite hourly. The record is the tier. A slow suite
 can have a blocking subset declared in its own row.
 
 The paths of every unit naming a package are that package's declared inputs:
-they select all of its units. A package with a build script must declare them
+they select all of its hourly units, while a blocking unit is selected by its own
+paths and the package's files. A package with a build script must declare them
 (its outside inputs, or `"."`). A Rust file whose `#[path]`, `include!`,
 `include_str!` or `include_bytes!` reaches outside its package must have the
 target declared the same way, including includes written across lines. Both are revision-check findings

@@ -902,6 +902,69 @@ fn route_heights_select_the_first_detent_and_a_dedicated_host() {
 }
 
 #[test]
+fn only_protocol_routes_link_window_delivery() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let module = root.join("modules/probe");
+    fs::create_dir_all(module.join("macos")).unwrap();
+    fs::write(module.join("macos/Probe.swift"), "").unwrap();
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  requires auth.redirect\n  present read() -> string\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.contract"),
+        r#"use read from "local/probe"
+routes nav:
+  home "/"
+  order "/open" ?source: string identity window=reuse
+component App:
+  mutation answer as shape string
+  action start:
+    send answer = read()
+  view:
+    column:
+      button "Read" press=start
+      list virtualized=true listStyle="none" width=320 height=200 estimated-item-height=40:
+        for i in range(80) key=`row${i}`:
+          row height=40:
+            text `Order ${i}`
+"#,
+    )
+    .unwrap();
+    let mut manifest = serde_json::json!({
+        "app":{"id":"test.probe","name":"Probe"},
+        "packages":["local/probe"], "grants":["auth.redirect"],
+        "host":{"macos":{"urlSchemes":["appauth"]}},
+    });
+    for protocol in [None, Some("appauth"), Some("orders-demo")] {
+        let routes = protocol == Some("orders-demo");
+        if let Some(protocol) = protocol {
+            manifest["protocol_handlers"] =
+                serde_json::json!([{"protocol":protocol,"url":"/open?source=%s"}]);
+        }
+        fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+        let app = super::compile_presented_app(root, None, false).unwrap();
+        for worker in [false, true] {
+            let mut config = super::MacosAppConfig::load(root).unwrap();
+            config.worker_engine = worker;
+            let selected = app.select(&mut config, true);
+            assert!(selected.multi_window && config.url_schemes.iter().any(|s| s == "appauth"));
+            assert_eq!(selected.worker_engine, worker);
+            let (header, swift) = super::emit_links(&selected);
+            assert_eq!(header.contains("exact_app_protocol_window"), routes);
+            assert_eq!(swift.contains("final class AppProtocolOpens"), routes);
+            assert_eq!(swift.contains("protocolCandidates"), routes);
+            assert_eq!(
+                header.contains("exact_worker_take_protocol"),
+                routes && worker
+            );
+        }
+    }
+}
+
+#[test]
 fn seeded_macos_account_selects_one_archive_and_its_own_startup() {
     use super::{compile_presented_app, emit_links, host_sources, root, MacosAppConfig};
     let work = tempfile::tempdir().unwrap();

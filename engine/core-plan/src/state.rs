@@ -369,8 +369,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub fn drain_commands(&mut self) -> Vec<(String, Vec<Value>)> {
         self.state
             .as_mut()
-            .map(|s| core::mem::take(&mut s.commands))
-            .unwrap_or_default()
+            .map_or_else(Vec::new, |s| core::mem::take(&mut s.commands))
     }
     /// Drain commands whose names match `pred` in one single ordered pass, leaving all
     /// other queued commands untouched (`LLP 1258.001` D3).
@@ -410,19 +409,28 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .map(|(_, args)| args)
             .collect()
     }
+    /// Drop uncollected launches before the next continuation can add its own.
+    pub fn discard_launches(&mut self) {
+        use crate::{host_facts::NATIVE_SHARE, ANDROID_URL_BRIDGE, HOST_COMMANDS};
+        if const { SELECT & HOST_COMMANDS != 0 && (ANDROID_URL_BRIDGE || NATIVE_SHARE) } {
+            if let Some(state) = self.state.as_mut() {
+                state.commands.retain(|(name, args)| {
+                    !(name == "openURL" && args.len() == 1 || NATIVE_SHARE && name == "share")
+                });
+            }
+        }
+    }
     /// Refuse `showModal` / `close` commands whose target is absent or not a dialog/popover.
     pub fn select_dialog_commands(&mut self, links: &crate::Links) {
         if let Some(state) = self.state.as_mut() {
             state.dialog_host = Some(links.admission_host());
         }
     }
-    /// Whether the most recently committed turn executed a `reset` on `plan.router`
-    /// (`LLP 1212.000` D4).
+    /// Whether the last turn or its mutation continuations reset the router (LLP 1212.000 D4).
     pub fn take_did_reset(&mut self) -> bool {
         self.state
             .as_mut()
-            .map(|s| core::mem::take(&mut s.last_turn_reset))
-            .unwrap_or(false)
+            .is_some_and(|s| core::mem::take(&mut s.last_turn_reset))
     }
     /// Evaluate `route_guards` against `router` across ALL visits on ALL retained tabs
     /// (`LLP 1212.000` D4, `LLP 1212.001` D1/D2).
@@ -926,6 +934,8 @@ struct Prepared {
 
 #[derive(Default)]
 struct ActionIntents {
+    #[cfg(any(not(exact_core_product), exact_list_selection))]
+    boot_questions: BTreeMap<usize, exact_core_data::Question>,
     #[cfg(exact_localized)]
     locale_override: Option<bool>,
     writes: Vec<(SlotsId, Value)>,

@@ -486,21 +486,7 @@ impl Program {
                 Some(kind) if pictures && (kind == Svg || kind.is_svg_element()) => (),
                 Some(Image) => return Err(reads::no_pictures(&plan)),
                 Some(Head) => {
-                    if caption
-                        || node.arm.is_some()
-                        || !node.parent.is_some_and(|id| {
-                            let parent = plan.node(id);
-                            parent.parent.is_none()
-                                && parent.arm.is_none()
-                                && parent.node_type == View as u8
-                        })
-                        || node.bindings.len != 1
-                        || !node.bindings.iter().all(|id| {
-                            let b = plan.binding(id);
-                            b.kind == exact_plan::BindingKind::Prop
-                                && b.id == exact_core_plan::vocab::PropId::HeadTitle as u16
-                        })
-                    {
+                    if caption || !exact_core_plan::permanent_title(&plan, &node) {
                         return Err(
                             "put one permanent head with only a title under the root view".into(),
                         );

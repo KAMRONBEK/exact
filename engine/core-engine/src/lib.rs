@@ -466,8 +466,8 @@ where
             true => scene.fold_behind(),
             false => scene,
         };
-        let choices = SELECT & links.property_mask;
-        if ROUTES && choices & exact_core_plan::TABS == 0 && exact_core_plan::tabs(plan) != 0 {
+        let tabs = links.property_mask & exact_core_plan::TABS != 0;
+        if ROUTES && !tabs && exact_core_plan::tabs(plan) != 0 {
             return Err("routes.tab: regenerate the product links with its tabs".into());
         }
         let window = make_window(used);

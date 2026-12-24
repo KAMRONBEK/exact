@@ -869,13 +869,14 @@ fn template(text: &str, names: &[&str], url: bool) -> Checked<String> {
 
 /// Sort names for the wire and keep each value's declared index.
 /// Writing JSON text keeps integer-like keys in that order in JavaScript.
+/// `fields` pair each name with its position in `value`.
 fn encode_object<'a>(
     plan: &Plan,
-    fields: impl Iterator<Item = (&'a str, TypesId)>,
+    fields: impl Iterator<Item = (usize, (&'a str, TypesId))>,
     value: &str,
     depth: usize,
 ) -> Checked<String> {
-    let mut fields: Vec<_> = fields.enumerate().collect();
+    let mut fields: Vec<_> = fields.collect();
     fields.sort_by_key(|(_, (name, _))| *name);
     let mut members = Vec::with_capacity(fields.len());
     for (index, (name, ty)) in fields {
@@ -913,7 +914,7 @@ fn encode(plan: &Plan, ty: TypesId, v: &str, depth: usize) -> Checked<String> {
                 let field = plan.field(id);
                 (plan.str(field.name), field.ty)
             });
-            encode_object(plan, fields, v, depth + 1)?
+            encode_object(plan, fields.enumerate(), v, depth + 1)?
         }
         Form::Refused(why) => return Err(why.into()),
     })
@@ -960,7 +961,8 @@ pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String
         let fields = names
             .iter()
             .enumerate()
-            .map(|(i, &name)| (name, plan.source_params[start + i].ty));
+            .filter(|(_, name)| plan.fetch_body_carries(f, name))
+            .map(|(i, &name)| (i, (name, plan.source_params[start + i].ty)));
         encode_object(plan, fields, "args", 0)?
     };
     let body = if matches!(body_kind, Carrier::GraphqlBody) {

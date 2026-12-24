@@ -12,7 +12,7 @@ const modes = ['release', 'development'];
 const delays = new Map();
 let temp, browser, server, send, publisher, publication = 0;
 
-async function publish(mode, source, style, data, design) {
+async function publish(mode, source, style, data, design, fragment) {
   const name = String(++publication);
   const app = join(temp, name);
   const out = join(temp, name+'-'+mode);
@@ -24,6 +24,7 @@ async function publish(mode, source, style, data, design) {
   if (design) writeFileSync(join(app, 'app.forma'), design);
   const args = [publisher,'--static-web','build',app,'--out',out,'--json'];
   if (mode === 'development') args.push('--dev');
+  if (fragment) args.push('--fragment', fragment);
   const run = Bun.spawn(args, {cwd:root, stdout:'pipe', stderr:'inherit'});
   const report = await new Response(run.stdout).json();
   return {report, code:await run.exited, out};
@@ -42,6 +43,7 @@ beforeAll(async () => {
     port:0,
     async fetch(request) {
       const url = new URL(request.url);
+      if (url.pathname === '/answer') return Response.json('Ready');
       // Route links use the publisher's canonical paths. Associate each direct
       // entry with its publication through the host, without rewriting HTML.
       const name = url.hostname.split('.')[0];
@@ -752,7 +754,7 @@ theme
   AccentColor = light-dark(#654321, #cba987)
   brand.tint = #000080  scheme=fixed
     when brand=green: #006400
-  brand.ink = #000080
+  brand.ink = #ffdd00
     when brand=green: AccentColorText
 `;
   const parts = id => `
@@ -780,6 +782,7 @@ theme
     column:
       column:${parts('page')}
       column color-scheme="dark":${parts('dark')}
+      column accent-color="AccentColorText" color-scheme="dark":${parts('role')}
       column color-scheme="dark" accent-color=(on ? "inherit" : "#ffdd00"):${parts('again')}
       column -exact-mode=(on ? "brand=green" : "brand=brown") accent-color="brand.ink":${parts('ink')}
 `;
@@ -802,12 +805,21 @@ theme
   for (const mode of modes) for (const scheme of ['light','dark']) {
     await send('Emulation.setEmulatedMedia', {features:[{name:'prefers-color-scheme',value:scheme}]});
     const ink = scheme === 'light' ? white : black;
-    await open(accepted(await publish(mode, plain, 'automatic', undefined, design)));
+    const out = accepted(await publish(mode, plain, 'automatic', undefined, design));
+    if (mode === 'release') {
+      await open(out, {cold:true});
+      expect(await read('role')).toEqual([black, brown.dark, black, brown.dark]);
+    }
+    await open(out);
     expect(await read('page'), `${mode} ${scheme}`).toEqual([brown[scheme], brown[scheme], ink, brown[scheme]]);
     expect(await read('dark')).toEqual([brown.dark, brown.dark, black, brown.dark]);
     expect(await read('again')).toEqual([brown.dark, brown.dark, black, brown.dark]);
     // A variable cannot be defined by its own ink: the fill keeps the accent around it.
     expect(await read('ink')).toEqual([ink, brown[scheme], ink, brown[scheme]]);
+    await click('page-check');
+    expect(await read('again')).toEqual([yellow, yellow, black, brown.dark]);
+    expect(await read('ink')).toEqual([yellow, yellow, black, brown[scheme]]);
+    expect(await read('role')).toEqual([black, brown.dark, black, brown.dark]);
     await open(accepted(await publish(mode, source, 'automatic', undefined, design)));
     expect((await read('auto'))[0]).toBe('auto');
     expect(await read('clear')).toEqual(['translucent','rgba(0, 0, 0, 0.5)', white, brown[scheme]]);
@@ -818,6 +830,56 @@ theme
   }
   await send('Emulation.setEmulatedMedia', {features:[]});
 }, 60000);
+
+test.each([
+  ['background', 'accent-color="#ffdd00" background-color=(on ? "AccentColor" : "#000080")', 'on = !on'],
+  ['pinned mode', 'accent-color="brand.tint" background-color="AccentColor" -exact-mode=(on ? "brand=yellow" : "brand=blue")', 'on = !on'],
+  ['window mode', 'accent-color="brand.tint" background-color="AccentColor"', 'setMode("brand", "yellow")'],
+])('the canvas follows the root accent after a change of %s', async (_, style, action) => {
+  const design = `forma accent
+axes
+  brand = blue | yellow
+theme
+  AccentColor = #654321  scheme=fixed
+  brand.tint = #000080  scheme=fixed
+    when brand=yellow: #ffdd00
+`;
+  const blue = 'rgb(0, 0, 128)', yellow = 'rgb(255, 221, 0)';
+  const source = `component App:
+  state on = false
+  action flip:
+    ${action}
+  view:
+    column ${style} testId="root":
+      button "Flip" press=flip testId="flip"
+`;
+  for (const mode of modes) {
+    await open(accepted(await publish(mode, source, 'automatic', undefined, design)));
+    const colors = () => evaluate(`[document.body,${query('root')}].map(e=>getComputedStyle(e).backgroundColor)`);
+    expect(await colors(), mode).toEqual([blue, blue]);
+    await click('flip');
+    expect(await colors(), mode).toEqual([yellow, yellow]);
+  }
+});
+
+test('a fragment keeps its accent when a resource fills the first row', async () => {
+  const source = `source load() -> string:
+  origin serving
+  url "/answer"
+component App:
+  resource answer = load() as shape string
+  view:
+    text answer background-color="AccentColor" testId="answer"
+`;
+  const design = 'forma accent\ntheme\n  AccentColor = #654321  scheme=fixed\n';
+  for (const mode of modes) {
+    const out = accepted(await publish(mode, source, 'automatic', undefined, design, 'host'));
+    const file = join(out, 'index.html');
+    writeFileSync(file, `<!doctype html><section id="host">${readFileSync(file, 'utf8')}</section>`);
+    await open(out, {ready:`${query('answer')}?.textContent==='Ready'`});
+    expect(await evaluate(`getComputedStyle(${query('answer')}).backgroundColor`)).toBe('rgb(101, 67, 33)');
+  }
+});
 
 test('Tab returns to the first popover control only while the author opts in', async () => {
   const source = `component App:

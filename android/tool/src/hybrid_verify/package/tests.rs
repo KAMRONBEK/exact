@@ -63,23 +63,23 @@ fn align_hybrid_stores_only_selected_payloads_and_rejects_dex_gaps() {
         fs::write(stage.join(name), [42; 4096]).unwrap();
     }
     let dir = tempfile::tempdir_in(&stage).unwrap();
-    let config =
-        r#"{"app":{"id":"com.exact.test","name":"Test"},"host":{"android":{"minSdkVersion":30}}}"#;
+    let config = r#"{"app":{"id":"com.exact.test","name":"Test","version":"2.4","buildNumber":"17"},
+        "host":{"android":{"minSdkVersion":30}}}"#;
     fs::write(stage.join("app.json"), config).unwrap();
     check_resource_plan(Some(&stage), &Plan::decode(bytes).unwrap()).unwrap();
     let jar = std::mem::replace(&mut sdk.jar, stage.join("missing.jar"));
-    let expected = resolve_expectations(&HybridVerifyOptions {
+    let opts = HybridVerifyOptions {
         app_dir: Some(stage.clone()),
         ..Default::default()
-    })
-    .unwrap();
-    let error = link(&sdk, &stage, dir.path(), &expected).unwrap_err();
+    };
+    let expected = resolve_expectations(&opts).unwrap();
+    let error = link(&sdk, dir.path(), &expected, &opts).unwrap_err();
     assert!(
         error.starts_with("link Android resources failed"),
         "{error}"
     );
     sdk.jar = jar;
-    link(&sdk, &stage, dir.path(), &expected).unwrap();
+    link(&sdk, dir.path(), &expected, &opts).unwrap();
     let resources = stage.join("resources");
     let images = ["icons", "_shared", "CVS"].map(|dir| format!("assets/app_assets/{dir}/card.png"));
     for image in &images {
@@ -105,6 +105,10 @@ fn align_hybrid_stores_only_selected_payloads_and_rejects_dex_gaps() {
     .unwrap();
     assert!(
         badge.contains("minSdkVersion:'30'") && badge.contains("targetSdkVersion:'36'"),
+        "{badge}"
+    );
+    assert!(
+        badge.contains("versionCode='17' versionName='2.4'"),
         "{badge}"
     );
     let list = Command::new(&sdk.zip)
@@ -979,6 +983,7 @@ fn seeded_source_selects_kotlin_sources_by_plan() {
         assert_eq!(has("InputEditTextStub.kt"), !input);
         let scrollable = [scroll, list, overflow, snap].contains(&body);
         for (name, selected) in [
+            ("TapPositions", false),
             ("ScrollSnap", body == snap),
             ("WheelScroll", scrollable),
             ("SceneOverflow", scrollable),
@@ -1076,6 +1081,27 @@ pub(super) fn development_key(sdk: &Sdk, key: &Path, days: &str) -> Result<()> {
 pub(super) fn sign_aligned(sdk: &Sdk, dir: &Path, key: &Path) -> Result<PathBuf> {
     SIGNING.with_borrow_mut(|calls| calls.push("apksigner"));
     crate::build::sign_aligned(sdk, dir, key)
+}
+
+#[test]
+#[ignore = "requires the SDK, JDK and EXACT_ANDROID_HELLO_STAGE"]
+fn a_stale_host_pack_version_cannot_replace_the_last_signed_apk() {
+    let pack = PathBuf::from(std::env::var_os("EXACT_ANDROID_HELLO_STAGE").unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    write_app(app, r#"text "Hello world""#);
+    let output = app.join("signed.apk");
+    let build = || package_hybrid_to(Some(&pack), app, &output, None, None);
+    build().unwrap();
+    let original = fs::read(&output).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"com.exact.hello","name":"Hello","version":"2"}}"#,
+    )
+    .unwrap();
+    let error = build().unwrap_err();
+    assert!(error.contains("versionCode"), "{error}");
+    assert_eq!(fs::read(output).unwrap(), original);
 }
 
 #[test]
@@ -1266,6 +1292,22 @@ fn image_sizing_can_become_automatic() {
                 .contains(&"--cfg=exact_android_image_sizes"),
             "{style}"
         );
+    }
+}
+
+#[test]
+fn only_a_select_ships_its_menu() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    let select = r#"select aria-label="Size":
+      option "Small" value="s""#;
+    for (body, opens) in [(r#"text "Hello""#, false), (select, true)] {
+        let sources = Features::for_plan(&hello_plan(dir.path(), body))
+            .kotlin_sources(&root, dir.path())
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("SelectMenuStub.kt"), !opens);
+        assert_eq!(has("pickers/SelectMenu.kt"), opens);
     }
 }
 

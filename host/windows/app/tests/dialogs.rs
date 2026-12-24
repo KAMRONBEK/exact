@@ -178,3 +178,137 @@ fn seeded_every_way_to_close_a_dialog_tells_the_app_once() {
         assert_eq!(told, Some((count + 1).to_string()), "{way}");
     }
 }
+
+const ENTERED: &str = r##"component App:
+  action ask:
+    showModal("ask")
+    focus("second")
+  action after:
+    focus("other")
+    showModal("ask")
+  action leave:
+    close("ask")
+    focus("other")
+  action inside:
+    close("ask")
+    focus("second")
+  action behind:
+    focus("other")
+  action idle:
+    showModal("ask")
+    focus("idle")
+  view:
+    column align-items="start":
+      button press=ask testId="open":
+        text "Ask"
+      button press=after testId="after":
+        text "After"
+      button id="other" testId="other":
+        text "Other"
+      button press=idle testId="none":
+        text "None"
+      dialog id="ask" aria-label="Ask":
+        button commandfor="ask" command="close" testId="first":
+          text "First"
+        button commandfor="ask" command="close" id="second" testId="second":
+          text "Second"
+        button press=leave testId="leave":
+          text "Leave"
+        button press=inside testId="inside":
+          text "Inside"
+        button press=behind testId="behind":
+          text "Behind"
+        button id="idle" disabled=true:
+          text "Idle"
+"##;
+
+#[test]
+fn seeded_an_action_chooses_the_focus_in_the_dialog_it_opens() {
+    let mut display = open(ENTERED);
+    for (press, focused, back) in [
+        ("open", "second", "open"),
+        ("after", "first", "other"),
+        ("none", "first", "none"),
+    ] {
+        click(&mut display, press);
+        assert_eq!(display.host.focus(), display.host.find(focused), "{press}");
+        key(&mut display, "Escape");
+        assert_eq!(display.host.focus(), display.host.find(back), "{press}");
+    }
+    // An action can also close the dialog and choose the focus on the page.
+    click(&mut display, "open");
+    click(&mut display, "leave");
+    assert_eq!(display.host.focus(), display.host.find("other"));
+    // What is behind an open dialog, or in a closed one, cannot take the focus.
+    click(&mut display, "open");
+    click(&mut display, "behind");
+    assert_eq!(display.host.focus(), display.host.find("behind"));
+    click(&mut display, "inside");
+    assert_eq!(display.host.focus(), display.host.find("open"));
+}
+
+#[test]
+fn seeded_a_dialog_leaves_the_page_behind_it_where_it_was() {
+    let mut display = open(
+        r##"component App:
+  action ask:
+    showModal("ask")
+    focus("ask")
+  view:
+    column align-items="start":
+      button commandfor="ask" command="show-modal" testId="open" height=30:
+        text "Open"
+      button press=ask testId="again" height=30:
+        text "Ask"
+      scroll height=100 width=200:
+        column:
+          dialog id="ask" aria-label="Ask":
+            button testId="first":
+              text "First"
+            button testId="second":
+              text "Second"
+          box height=290 flex-shrink=0
+          button commandfor="ask" command="show-modal" testId="partly" height=30 flex-shrink=0:
+            text "Partly shown"
+          box height=600 flex-shrink=0
+"##,
+    );
+    let offset =
+        |display: &Display<Standard>| display.host.presented().unwrap().scrollers[0].offset;
+    send(&mut display, Input::Wheel(100, 110, 300.));
+    assert_eq!(offset(&display), 300.);
+    click(&mut display, "open");
+    assert_eq!(display.host.focus(), display.host.find("first"));
+    key(&mut display, "Tab");
+    assert_eq!(display.host.focus(), display.host.find("second"));
+    key(&mut display, "Escape");
+    click(&mut display, "again");
+    key(&mut display, "Escape");
+    assert_eq!(offset(&display), 300.);
+    click(&mut display, "partly");
+    assert_eq!(display.host.focus(), display.host.find("first"));
+    key(&mut display, "Escape");
+    assert_eq!(display.host.focus(), display.host.find("partly"));
+    assert_eq!(offset(&display), 300.);
+}
+
+#[test]
+fn seeded_a_dialog_shows_the_field_it_focuses() {
+    let mut display = open(
+        r##"component App:
+  view:
+    column align-items="start":
+      button commandfor="form" command="show-modal" testId="open":
+        text "Open"
+      dialog id="form" aria-label="Form":
+        scroll height=60 width=200:
+          column:
+            box height=300 flex-shrink=0
+            input autofocus testId="name" aria-label="Name" width=100 height=30
+"##,
+    );
+    click(&mut display, "open");
+    assert_eq!(display.host.focus(), display.host.find("name"));
+    let shown = display.host.presented().unwrap();
+    assert_eq!(shown.scrollers[0].offset, 270.);
+}

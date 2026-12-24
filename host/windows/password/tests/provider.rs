@@ -5,7 +5,7 @@ use windows_core::{Interface, Result};
 
 #[test]
 fn seeded_value_getter_never_returns_a_string() -> Result<()> {
-    let field = Element::new(HWND::default(), "Passphrase".into());
+    let field = Element::new(HWND::default(), "Passphrase".into(), false);
     let provider = field.provider();
     unsafe {
         assert!(bool::try_from(

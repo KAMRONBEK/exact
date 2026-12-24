@@ -698,12 +698,7 @@ where
             self.take()?;
             if quiet && !std::mem::take(&mut self.posted) {
                 if self.unshown.is_none() && !self.awaiting_display {
-                    let open = self.engine.open_modals();
-                    if self.companion.open_modals != open {
-                        self.companion.open_modals = open;
-                        self.project_panes();
-                        self.stale = true;
-                    }
+                    self.show_dialogs();
                 }
                 #[cfg(feature = "dialogs")]
                 {
@@ -966,7 +961,9 @@ where
     pub fn submit(&mut self, node: u32) -> Result<(), String> {
         if self.enabled(node) && !self.inert(node) {
             self.engine.terminal_submit(node)?;
-            self.settle_from(true)?;
+            // Enter sends a form as a press on its button does.
+            let press = cfg!(any(feature = "native-fields", feature = "loopback"));
+            self.settle_from(press)?;
         }
         Ok(())
     }
@@ -1016,7 +1013,10 @@ where
             let (event, args): (_, &[exact_plan::Value]) = match kind {
                 SwipeLeft => (Event::Swipeleft, &[]),
                 SwipeRight => (Event::Swiperight, &[]),
-                DoubleTap => (Event::Dblclick, &[]),
+                DoubleTap { x, y } => (
+                    Event::Dblclick,
+                    &[exact_plan::Value::record(vec![Number(x), Number(y)])],
+                ),
                 TransformRelease {
                     x,
                     y,

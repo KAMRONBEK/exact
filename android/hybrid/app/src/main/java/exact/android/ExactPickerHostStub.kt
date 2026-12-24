@@ -7,7 +7,7 @@ import java.nio.ByteBuffer
 internal const val DATE_PICKERS = false
 typealias ExactPickerHost = Any
 
-internal fun SceneState.clearPickers() {}
+internal fun SceneState.clearPickers(hardReset: Boolean) {}
 internal fun SceneState.removePicker(id: Int) {}
 internal fun SceneState.readPicker(node: SceneNode, buf: ByteBuffer) {}
 internal fun SceneState.dismissPicker() {}

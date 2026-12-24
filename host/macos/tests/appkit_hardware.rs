@@ -1239,6 +1239,21 @@ fn build_window_fixture(
     if name == "TextExport" {
         links = export::isolated_panel(&links, &root);
     }
+    if name == "ListProtocol" && selected.worker_engine {
+        // Hold admission at the worker boundary until the test delivers the capacity wake.
+        let source = fs::read_to_string(&links).unwrap();
+        let held = source
+            .replace(
+                "final class AppProtocolOpens {",
+                "final class AppProtocolOpens {\n  var full = false",
+            )
+            .replace(
+                "exact_worker_protocol_open(session,",
+                "!full && exact_worker_protocol_open(session,",
+            );
+        links = root.join("Links.swift");
+        fs::write(&links, held).unwrap();
+    }
     if name == "ListHeaders" {
         let source = fs::read_to_string(&links).unwrap();
         let counted = source
@@ -1323,6 +1338,9 @@ fn build_window_fixture(
             .arg(host.join("VideoView.swift"))
             .args(["-framework", "AVFoundation"]);
     }
+    if !config.url_schemes.is_empty() {
+        compile.arg(work.join("ProtocolRoutes.swift"));
+    }
     if name == "ProcessIdentity" {
         compile
             .arg(work.join("AppModules.swift"))
@@ -1372,6 +1390,9 @@ fn run_window<'a>(home: &tempfile::TempDir, name: &str, args: impl IntoIterator<
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&result.stderr);
+    if name == "ListProtocol" && result.status.success() {
+        assert!(stderr.contains("CommitRefused"), "{stderr}");
+    }
     if !result.status.success() || (name == "Fieldbook" && stderr.contains("exact-macos refusal:"))
     {
         let report = fs::read_to_string(root.join("report.json")).unwrap_or_default();

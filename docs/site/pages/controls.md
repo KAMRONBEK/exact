@@ -12,7 +12,7 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 | Switch (`input type="checkbox" switch`) | Yes | Yes | Yes | Not yet | Yes | Yes |
 | Checkbox (`input type="checkbox"`) | Yes | Refused | Yes | Not yet | Yes | Yes |
 | Radio button (`input type="radio"`) | Refused | Refused | Refused | Not yet | Refused | Refused |
-| Picker (`select`) | Yes | Yes | Yes | Not yet | Yes | Yes |
+| Picker (`select`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Slider (`input type="range"`) | Yes | Yes | Yes | Refused | Yes | Yes |
 | Date or time (`input type="date"`, `type="time"`) | Yes | Yes | Yes | Not yet | Yes | Refused |
 | Date and time (`input type="datetime-local"`) | Yes | Refused | Refused | Not yet | Refused | Refused |
@@ -26,7 +26,7 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 - **Web:** `<button>`, `<input>`, `<textarea>`, `<input role="switch">`, `<select>`, and `<progress>`.
 - **iOS:** `UIButton`, `UITextField`, `UITextView`, `UISwitch`, `UIButton` with `UIMenu` (picker), `UISlider`, `UIDatePicker`, `UIDocumentPickerViewController`, `UIProgressView`, and `UIActivityIndicatorView`.
 - **macOS:** `NSButtonCell`, `NSTextField`, `NSTextView`, `NSSwitch`, `NSButton` checkbox, `NSPopUpButton`, `NSSlider`, `NSDatePicker` (date or time), a drawn bar (progress), and `NSProgressIndicator` (spinner).
-- **Android:** `EditText` for text fields and text areas, and a canvas for buttons, progress bars and spinners. On controls marked "Not yet", TalkBack still reads the control's role and state.
+- **Android:** `EditText` for text fields and text areas, a `PopupMenu` for a picker, and a canvas for buttons, progress bars and spinners. On controls marked "Not yet", TalkBack still reads the control's role and state.
 - **Linux:** `GtkButton`, `GtkEntry`, `GtkTextView`, `GtkSwitch`, `GtkCheckButton`, `GtkDropDown`, `GtkScale`, `GtkProgressBar`, and `GtkSpinner`. A date or time button opens an editable field with a calendar or hour and minute lists. A file button opens a `GtkFileDialog`.
 - **Windows:** drawn by Exact, with a system menu for a `select` and a native text editor over the focused field. A spinner is a still ring.
 
@@ -108,15 +108,13 @@ On macOS, Linux and Windows, use fixed options and bind a value that matches one
 
 ### State-bound attributes on the web
 
-From state, the web host updates text, a control's `value` or `checked`, an image's source, `aria-invalid` and `aria-pressed`. A page gets the smallest script that it needs, and the smallest one of all cannot change `disabled`, `aria-selected` or `aria-checked`. On a page with that script, such as a counter with two buttons, `exact check web` refuses them bound to state, as in `disabled=(count >= 3)` (`web.static-required`). A page that loads data while it runs or has an `if` on state that changes has a larger script and accepts them. iOS, Android, macOS and Linux accept them, and every host accepts a literal, such as `disabled=true`.
+Bind the attribute to the state it follows. For example, `button "Minus" press=dec disabled=(count == 0)` starts disabled when the count is zero. A press on a second button that raises the count to one enables Minus.
 
-For [routed tabs](navigation.md#tabs), the web accepts `aria-selected=(nav.tab == "mail")` directly.
-
-To pass on every host, write the control twice with literal values and pick one with `if`. The tab bar in the next section does this.
+The page updates the existing control. A text field can change its `placeholder` or `disabled` state while the browser keeps the text you typed. A button can change its `aria-label`, `title` or `aria-expanded`. For [routed tabs](navigation.md#tabs), use `aria-selected=(nav.tab == "mail")`.
 
 ## Tabs and segmented choices
 
-A tab bar is a `row role="tablist"` of `button role="tab"` buttons, each with `aria-selected`, and a `role="tabpanel"` for the content. A segmented choice is a `role="radiogroup"` of `button role="radio"` buttons, each with `aria-checked`. Written with `if` in the same way, a segmented choice passes on every host and can stand in for radio buttons.
+A tab bar is a `row role="tablist"` of `button role="tab"` buttons, each with `aria-selected`, and a `role="tabpanel"` for the content. A segmented choice is a `role="radiogroup"` of `button role="radio"` buttons, each with `aria-checked`. Bind each button’s state to the current choice.
 
 ```contract
 component App:
@@ -126,23 +124,10 @@ component App:
   view:
     column gap=8 padding=16:
       row role="tablist" aria-label="Range":
-        Tab(label="Day", selected=(tab == "day"), choose=pick("day"))
-        Tab(label="Week", selected=(tab == "week"), choose=pick("week"))
+        button "Day" role="tab" aria-selected=(tab == "day") aria-controls="panel" press=pick("day")
+        button "Week" role="tab" aria-selected=(tab == "week") aria-controls="panel" press=pick("week")
       column id="panel" role="tabpanel":
         text (tab == "day" ? "Today" : "This week")
-
-component Tab:
-  props:
-    label: string
-    selected: bool
-    choose: action
-  view:
-    if selected:
-      button role="tab" aria-selected=true aria-controls="panel" press=choose:
-        text label
-    else:
-      button role="tab" aria-selected=false aria-controls="panel" press=choose:
-        text label
 ```
 
 This app passes `exact check` on the web, iOS, Android, macOS and Linux.

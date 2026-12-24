@@ -7,7 +7,7 @@
 //! `setSelectionRange` command's arguments, and the media session's
 //! two (LLP 1098 D1, D2).
 use super::{err, infer, Scope, Shapes, Ty, TypeError};
-use contract_syntax::{Expr, Span};
+use contract_syntax::{Expr, File, Node, Span, TypeExpr};
 
 /// HTML's range replacement, with the field's id first (LLP 1069.001).
 pub(super) fn range_text_args(
@@ -73,6 +73,7 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
         // A `contextmenu` is DOM's `PointerEvent` too (UI Events): where the secondary click
         // was.
         "pointerdown" | "pointerup" | "pointermove" | "contextmenu" => Some("PointerEvent"),
+        "dblclick" => Some("TapEvent"),
         "wheel" => Some("WheelEvent"),
         "drop" | "dragenter" | "dragover" | "dragleave" => Some("DragEvent"),
         "atompress" => Some("AtomEvent"),
@@ -509,9 +510,44 @@ pub(super) fn declare(shapes: &mut Shapes) {
     );
 }
 
+fn reads_tap_position(file: &File) -> bool {
+    file.components.iter().any(|c| {
+        Node::walk(&c.view).any(|node| {
+            let Node::Element { attrs, .. } = node else { return false };
+            attrs.iter().any(|a| {
+                if a.name != "dblclick" {
+                    return false;
+                }
+                let (name, bound) = match &a.value {
+                    Expr::Ident(name, _) => (name, 0),
+                    Expr::Call(name, args, _) => (name, args.len()),
+                    _ => return false,
+                };
+                if let Some(action) = c.actions.iter().find(|action| action.name == *name) {
+                    return action.params.len() == bound + 1;
+                }
+                c.props.iter().any(|p| p.name == *name &&
+                    matches!(&p.ty, Some(TypeExpr::Action(Some(params), _)) if params.len() == bound + 1))
+            })
+        })
+    })
+}
+
 /// Built-in host resource shapes (`LLP 1259.004`), registered after authored `file.shapes` so
 /// user declarations shadow cleanly without hitting `type-duplicate-shape`.
-pub(super) fn declare_host_shapes(shapes: &mut Shapes) {
+pub(super) fn declare_host_shapes(file: &File, shapes: &mut Shapes) {
+    if !shapes.map.contains_key("TapEvent")
+        && !shapes.tagged_enums.contains_key("TapEvent")
+        && reads_tap_position(file)
+    {
+        shapes.map.insert(
+            "TapEvent".into(),
+            vec![
+                ("offsetX".into(), Ty::Number),
+                ("offsetY".into(), Ty::Number),
+            ],
+        );
+    }
     shapes.map.entry("ExactTime".into()).or_insert_with(|| {
         vec![
             ("epochAtZero".into(), Ty::Number),

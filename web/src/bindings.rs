@@ -14,6 +14,48 @@ pub(crate) mod stops;
 #[path = "binding-styles.rs"]
 pub(crate) mod styles;
 
+pub(crate) fn direct_prop(
+    plan: &Plan,
+    node: &exact_plan::NodesRow,
+    id: exact_kernel_style::PropId,
+) -> bool {
+    use crate::projection::{nodes, props};
+    use exact_kernel_style::{NodeType, PropId::*};
+    let kind = NodeType::from_wire(node.node_type);
+    match id {
+        Text | ImageSource | AccessibilityInvalid | Refreshing | AccessibilityPressed => true,
+        Src => kind == Some(NodeType::WebView),
+        Value if kind == Some(NodeType::TextInput) => true,
+        AccessibilityLabel if kind == Some(NodeType::Image) => true,
+        AccessibilityLabel | Title if props::dialog(plan, node) => true,
+        // Managed fields settle these attributes with the form's control writes.
+        Disabled | Placeholder | AccessibilityExpanded | AccessibilityLabel | Title => {
+            !nodes::controlled(plan)
+        }
+        Value => {
+            !nodes::controlled(plan)
+                && nodes::plan_element(plan, node).is_ok_and(|(tag, _)| tag == "progress")
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn needs_turns(plan: &Plan) -> bool {
+    use crate::{active, projection::props};
+    use exact_kernel_style::PropId;
+    use exact_plan::BindingKind;
+
+    plan.view_nodes().any(|(_, node)| {
+        crate::plan::bindings(plan, &node).any(|b| {
+            b.kind == BindingKind::Prop
+                && PropId::from_wire(b.id).is_some_and(|id| !direct_prop(plan, &node, id))
+                && !props::fixed_markup(plan, &node, &b)
+                && active::depends(plan, b.expr)
+                && crate::regions::emitted_node(plan, &node)
+        })
+    })
+}
+
 pub(crate) fn length(binding: &exact_plan::BindingsRow) -> bool {
     use crate::projection::styles::{disposition, Disposition, Printer};
     binding.kind == exact_plan::BindingKind::Style
@@ -94,8 +136,8 @@ pub(crate) fn dead_length_arms<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<ArmsId> {
             .any(|b| live_length(plan, &b) || length(&b) && fixed_value(plan, b.expr).is_some())
         {
             let mut constants = Plan::new(plan);
-            // A guard's value does not depend on the page's actions, which ask for these arms.
-            constants.facts.refused_action = false.into();
+            // Script selection reads these arms. A guard's constant value is independent of it.
+            constants.facts.scalar_fallback = false.into();
             let scope = Scope::proof_scan();
             for region in &plan.regions {
                 let selected = match (
@@ -567,31 +609,29 @@ impl Reads<'_> {
         inputs: &mut Subtree,
     ) {
         use exact_kernel_style::PropId;
-        let included = crate::regions::included(plan, parent, arm);
         let view = matches!(self, Self::View(_));
-        // A view tracks calls even in an excluded arm. Only shown calls
-        // need their argument slots restored for leaf updates.
-        if !view && (!included || arm.is_some_and(|id| dead_length_arms(plan).contains(&id))) {
+        // A cold document has no slots for arguments used only on another route.
+        if !crate::regions::included(plan, parent, arm)
+            || !view && arm.is_some_and(|id| dead_length_arms(plan).contains(&id))
+        {
             return;
         }
-        if included {
-            for (id, node) in plan.nodes_at(parent, arm) {
-                let site = NodesId(id as u32);
-                if view {
-                    inputs.codes.extend(node_inputs(plan, site));
-                    inputs.navigation |=
-                        crate::plan::first_prop(plan, &node, PropId::NavigationKey).is_some();
-                }
-                self.visit(plan, Some(site), arm, inputs);
+        for (id, node) in plan.nodes_at(parent, arm) {
+            let site = NodesId(id as u32);
+            if view {
+                inputs.codes.extend(node_inputs(plan, site));
+                inputs.navigation |=
+                    crate::plan::first_prop(plan, &node, PropId::NavigationKey).is_some();
             }
-            for (_, region) in plan.regions_at(parent, arm) {
-                if view {
-                    inputs.codes.extend([region.subject, region.key]);
-                }
-                for arm in region.arms.iter() {
-                    if !matches!(self, Self::View(selected) if !selected(arm)) {
-                        self.visit(plan, None, Some(arm), inputs);
-                    }
+            self.visit(plan, Some(site), arm, inputs);
+        }
+        for (_, region) in plan.regions_at(parent, arm) {
+            if view {
+                inputs.codes.extend([region.subject, region.key]);
+            }
+            for arm in region.arms.iter() {
+                if !matches!(self, Self::View(selected) if !selected(arm)) {
+                    self.visit(plan, None, Some(arm), inputs);
                 }
             }
         }
@@ -1049,6 +1089,16 @@ pub(crate) fn cache_runtime(
     let journal = field_runtime(plan, scopes);
     Ok(format!("{journal}{runtime}"))
 }
+
+pub(crate) const MODE_SHEET: &str = "const modeSheet=Array.from(r.children).findLast(n=>n.matches('style[data-exact-mode-sheet]'));";
+
+pub(crate) fn skip_sheet(source: &mut String) -> Result<(), String> {
+    source.patch(
+        "for(const row of rows){let node=",
+        "for(const row of rows){if(cursor===modeSheet)cursor=cursor.nextElementSibling;let node=",
+    )
+}
+
 pub(crate) fn dom(
     source: &str,
     sheet: bool,
@@ -1057,7 +1107,12 @@ pub(crate) fn dom(
     placement: &str,
 ) -> Result<String, String> {
     let mut source = source.to_owned();
-    let guard = if sheet { "if(n!==modeSheet)" } else { "" };
+    let guard = if sheet {
+        skip_sheet(&mut source)?;
+        "if(n!==modeSheet)"
+    } else {
+        ""
+    };
     let (open, close) = if scans {
         ("{$work.domScans++;", "}")
     } else {
@@ -1070,14 +1125,6 @@ pub(crate) fn dom(
         (
             "const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));",
             old.as_str(),
-        ),
-        (
-            "for(const row of rows){let node=",
-            if sheet {
-                "for(const row of rows){if(cursor===modeSheet)cursor=cursor.nextElementSibling;let node="
-            } else {
-                "for(const row of rows){let node="
-            },
         ),
         (
             "function patch(parent,rows){",

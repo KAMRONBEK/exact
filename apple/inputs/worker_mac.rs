@@ -134,6 +134,34 @@ impl WorkerCore {
 }
 
 worker_ffi! {
+    /// Return 1 with the open sequence, 0 to retry on wake or -1 on refusal.
+    ///
+    /// # Safety
+    /// Supply a live session, readable local route and writable sequence.
+    unsafe fn exact_worker_protocol_open(
+        &mut s, url: *const u8, len: usize, sequence: *mut u64
+    ) -> i32 {
+        let_or_return!(Ok(route) = core::str::from_utf8(slice::from_raw_parts(url, len)) => -1);
+        s.post_window("protocol open", (-1, 0), |worker| {
+            *sequence = worker.open_or_wake(route)?;
+            Ok(*sequence)
+        })
+    }
+
+    /// # Safety
+    /// Main owns the session and both outputs. Only the requested open
+    /// can grant permission to bring this window forward.
+    unsafe fn exact_worker_take_protocol(
+        &mut s, waiting: *mut u64, accepted: *mut bool
+    ) -> *mut c_void {
+        s.drain_with_opens(|sequence, success| {
+            if sequence == *waiting {
+                *waiting = 0;
+                *accepted = success;
+            }
+        }).map_or(ptr::null_mut(), |rev| Box::into_raw(Box::new(rev)).cast())
+    }
+
     /// # Safety
     /// Main owns the session and writable out parameters. Only main replaces the
     /// output strings. Their storage remains valid until the next take or teardown.

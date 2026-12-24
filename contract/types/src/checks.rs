@@ -118,7 +118,7 @@ fn calls_in(e: &Expr, indices: &BTreeMap<&str, usize>, out: &mut Vec<usize>) {
 pub(super) use super::enums::accepts_expr;
 
 /// Check compatibility without constructing a discarded merged type.
-pub(super) fn can_unify(a: &Ty, b: &Ty) -> bool {
+pub fn can_unify(a: &Ty, b: &Ty) -> bool {
     match (a, b) {
         (Ty::String, Ty::Enum(_)) => true,
         (

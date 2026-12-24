@@ -19,7 +19,8 @@ struct Request {
 #[derive(Default)]
 pub(crate) struct Pending {
     request: Option<Request>,
-    open: bool,
+    /// The select whose menu is open.
+    pub open: Option<Id>,
 }
 
 pub(super) fn queue<C: crate::Sources>(handle: usize, display: &mut Display<C>) {
@@ -42,7 +43,7 @@ pub(super) fn queue<C: crate::Sources>(handle: usize, display: &mut Display<C>) 
         version: targets.version.load(Ordering::Acquire),
     };
     let mut pending = targets.options.lock().unwrap();
-    if !pending.open {
+    if pending.open.is_none() {
         pending.request = Some(request);
         // Without the message the list stays closed, and another press asks again.
         unsafe { PostMessageW(handle as HWND, SHOW, 0, 0) };
@@ -81,10 +82,10 @@ pub(super) unsafe fn show(hwnd: HWND, targets: &Targets) -> Option<Message> {
         },
     };
     // The menu runs its own message loop. Hold no lock during it.
-    targets.options.lock().unwrap().open = true;
+    targets.options.lock().unwrap().open = Some(request.id);
     let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_VERTICAL;
     let command = TrackPopupMenuEx(menu.0, flags, corner.x, corner.y, hwnd, &keep);
-    targets.options.lock().unwrap().open = false;
+    targets.options.lock().unwrap().open = None;
     let choice = request
         .list
         .options

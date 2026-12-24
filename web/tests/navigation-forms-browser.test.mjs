@@ -73,6 +73,10 @@ const regressions = {
   enabledSave: [['disabled=(!canSave) testId="save"', 'testId="save"']],
   reselect: [['if nav.tab == tab && tab == "items"', 'if false']],
   backId: [['button id="back" press=leave', 'button press=leave']],
+  wrongSelection: [
+    ['aria-selected=(nav.tab == "items")', 'aria-selected=true'],
+    ['aria-selected=(nav.tab == "settings")', 'aria-selected=false'],
+  ],
   unlinkedTab: [['role="tab" aria-controls="panel-items"', 'role="tab"']],
   collapsedPane: [['overflow-y="auto" testId=`\${entry.name}-pane`',
     'display=(entry.id == visit ? "flex" : "none") overflow-y="auto" testId=`\${entry.name}-pane`']],
@@ -292,10 +296,10 @@ async function journey(site, run, { patchReplies = [], size = 2, heldRead, first
         await call('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
       }
     }
-    async function key(key, code, windowsVirtualKeyCode) {
+    async function key(key, code, windowsVirtualKeyCode, modifiers = 0) {
       for (const type of ['keyDown', 'keyUp']) {
         const text = type === 'keyDown' && key === 'Enter' ? { text: '\r', unmodifiedText: '\r' } : {};
-        await call('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode, ...text });
+        await call('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode, modifiers, ...text });
       }
     }
     async function type(id, value) {
@@ -689,6 +693,30 @@ for (const profile of profiles) describe(profile, () => {
       ${page.node('back')}.id.split('@')[0], ${page.node('back')}.closest('header')?.querySelector('h2')?.textContent
     ]`), ['back', 'Edit item'], 'the native bar can resolve Back and the route title');
   }, { seed: 'backId', witness: /the native bar can resolve Back and the route title/ }), 20000);
+
+  test('panel tabs share one Tab stop and arrows leave selection alone', () => run(async page => {
+    await page.open('/settings', 'preference');
+    await page.key('Tab', 'Tab', 9);
+    // Activation can replace the panel's button. Keep focus on the tab until the panel settles.
+    await page.settled();
+    await page.ax('settings-tab', 'tab', 'Settings', { focused: true, selected: true });
+    await page.key('Tab', 'Tab', 9);
+    await page.ax('preference', 'button', 'Show item counts', { focused: true });
+    await page.key('Tab', 'Tab', 9, 8);
+    await page.ax('settings-tab', 'tab', 'Settings', { focused: true });
+    await page.key('ArrowRight', 'ArrowRight', 39);
+    await page.ax('items-tab', 'tab', 'Items', { focused: true, selected: false });
+    await page.ax('settings-tab', 'tab', 'Settings', { selected: true });
+    await page.key('Tab', 'Tab', 9);
+    await page.ax('preference', 'button', 'Show item counts', { focused: true });
+    await page.address('/settings');
+    await page.key('Tab', 'Tab', 9, 8);
+    await page.ax('settings-tab', 'tab', 'Settings', { focused: true });
+    await page.key('ArrowRight', 'ArrowRight', 39);
+    await page.key('Enter', 'Enter', 13);
+    await page.address('/');
+    await page.ax('items-tab', 'tab', 'Items', { selected: true });
+  }, { seed: 'wrongSelection', witness: /settings-tab accessibility focused/ }), 20000);
 
   test('each tab exposes a linked stack panel', () => run(async page => {
     await page.open('/', 'item-1');

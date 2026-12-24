@@ -395,10 +395,18 @@ impl Display {
                 companion: &self.companion,
                 menus: None,
                 scroll: &self.scroll,
+                #[cfg(feature = "pointing")]
+                across: None,
                 typed: &self.typed,
                 #[cfg(feature = "slider")]
                 slider: None,
                 pictures: &self.pictures,
+                #[cfg(feature = "artwork")]
+                artwork: None,
+                #[cfg(feature = "dialogs")]
+                actions: None,
+                #[cfg(feature = "places")]
+                places: false,
                 focus: None,
                 caret: None,
                 size,

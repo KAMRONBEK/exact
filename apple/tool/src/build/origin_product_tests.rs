@@ -67,6 +67,7 @@ const RELEASE: Options = Options {
 
 const CONSTRUCTOR: &[u8] = b"18exact_apple_origin11open_styled";
 const IDENTIFIERS: &[u8] = b"_exact_origin_view_identifiers";
+const SCROLL_INPUT: &[u8] = b"_exact_origin_view_scrolled";
 const ORDINARY_CONSTRUCTORS: &[&[u8]] = &[b"_exact_clock_shown_create", b"_exact_session_create"];
 /// The projected specialisation by its live symbols' mangled parts: the origin's projected
 /// advance and the store's ordered staging (`stage_ordered::<true>`). The fold inlines away.
@@ -246,11 +247,9 @@ fn check_live(app: &str, map: &[u8], collection: Option<OriginCollection>) -> Re
         )
         .into());
     }
-    if origin && !names.iter().any(|name| scroll_input(name)) {
-        return Err(format!("{app}: selected origin constructor has no scroll input").into());
-    }
     let registry = [
         IDENTIFIERS,
+        SCROLL_INPUT,
         b"_exact_apple_origin_product_links".as_slice(),
         b"_exact_origin_links_lists",
     ];
@@ -289,10 +288,6 @@ fn check_live(app: &str, map: &[u8], collection: Option<OriginCollection>) -> Re
         .into());
     }
     Ok(())
-}
-
-fn scroll_input(name: &[u8]) -> bool {
-    contains(name, b"exact_engine_host") && name.ends_with(b"4Host12scroll_input")
 }
 
 fn contains(bytes: &[u8], part: &[u8]) -> bool {
@@ -373,10 +368,11 @@ fn check_origin_clock(map: &[u8], open: &str, wake: bool) -> Result<()> {
     if entries != [expected.as_bytes()]
         || (!elapsed && names.iter().any(|name| contains(name, b"5clock9open_live")))
         || names.iter().any(|name| {
+            // Every opener routes the URL through clock::open_location, even without a clock.
+            let setup = contains(name, b"exact_apple_origin5clock")
+                && !contains(name, b"exact_apple_origin5clock13open_location");
             !wall && (contains(name, b"5clock9wall_time") || contains(name, b"5clock9open_wall"))
-                || plain
-                    && (contains(name, b"exact_apple_origin5clock")
-                        || contains(name, b"16extending_launch"))
+                || plain && (setup || contains(name, b"16extending_launch"))
         })
     {
         return Err(
@@ -404,7 +400,17 @@ fn clock_setup_entries_are_refused_when_their_facts_are_unused() -> Result<()> {
     }
     let plain =
         b"# Symbols:\n# Address\tSize\tFile  Name\n0x1000\t0x10\t[  1] _exact_origin_view_open\n";
-    check_origin_clock(plain, "exact_origin_view_open", false)?;
+    let mut routed = plain.to_vec();
+    routed.extend_from_slice(
+        b"0x1010\t0x10\t[  1] __RNvNtC0_18exact_apple_origin5clock13open_location\n",
+    );
+    check_origin_clock(&routed, "exact_origin_view_open", false)?;
+    routed
+        .extend_from_slice(b"0x1020\t0x10\t[  1] __RNvNtC0_18exact_apple_origin5clock9monotonic\n");
+    refuse(
+        check_origin_clock(&routed, "exact_origin_view_open", false),
+        "Notebook clock setup selection differs",
+    );
     let mut linked = plain.to_vec();
     linked.extend_from_slice(b"0x1010\t0x10\t[  1] __RINv16extending_launch\n");
     refuse(
@@ -661,10 +667,13 @@ fn the_origin_carrier_links_scrolling_input() -> Result<()> {
         fs::read(product.bundle.join(origin_product::RESOURCE)).map_err(|e| e.to_string())?;
     check_map("notebook", &map, Some(&envelope))?;
     check_origin_clock(&map, "exact_origin_view_open", false)?;
-    // A release compiled with INPUTS=false loses this host entry.
-    let (missing, kept): (Vec<_>, Vec<_>) = map
-        .split_inclusive(|&byte| byte == b'\n')
-        .partition(|line| scroll_input(line.strip_suffix(b"\n").unwrap_or(line)));
+    let (missing, kept): (Vec<_>, Vec<_>) =
+        map.split_inclusive(|&byte| byte == b'\n')
+            .partition(|line| {
+                line.strip_suffix(b"\n")
+                    .unwrap_or(line)
+                    .ends_with(SCROLL_INPUT)
+            });
     assert_eq!(
         missing.len(),
         1,
@@ -672,7 +681,7 @@ fn the_origin_carrier_links_scrolling_input() -> Result<()> {
     );
     refuse(
         check_map("notebook", &kept.concat(), Some(&envelope)),
-        "notebook: selected origin constructor has no scroll input",
+        "notebook: 0 live _exact_origin_view_scrolled entries",
     );
     Ok(())
 }
@@ -1000,6 +1009,24 @@ fn archive_argument(args: &mut [String]) -> Result<&mut String> {
         .try_into()
         .map_err(|_| "the link needs one origin archive")?;
     Ok(archive)
+}
+
+#[test]
+fn list_selection_requires_an_appkit_binding() {
+    for appkit_host in [false, true] {
+        for list_selection in [false, true] {
+            let flags = origin_product::target_flags(&CoreArchivePlan {
+                appkit_host,
+                list_selection,
+                catalogue: "rust-native".into(),
+                ..Default::default()
+            });
+            assert_eq!(
+                flags.contains(&"exact_list_selection"),
+                appkit_host && list_selection
+            );
+        }
+    }
 }
 
 #[test]

@@ -99,6 +99,7 @@ pub fn compile_entries(
                 &entry.plan,
                 sources,
                 entry.declaration.kind(),
+                None,
             ));
             entry
         },
@@ -114,14 +115,20 @@ pub fn compile_entries_for_build(
     target: Option<&str>,
 ) -> Result<(Manifest, Entries), Vec<crate::PreflightDiagnostic>> {
     let (manifest, loaded) = crate::sources::load_snapshot_entry(app, selected, target)?;
-    let entries = loaded.and_then(|loaded| {
+    let entries = loaded.and_then(|(file, sources)| {
         let capture = CaptureSites::Mapped;
+        let mut template = manifest.live_activities().ok().and_then(|activities| {
+            let activity = activities.iter().find(|a| a.kind == selected)?;
+            let name =
+                sources.entry_name(contract_syntax::scope::Kind::Component, &activity.component);
+            super::activities::text_template(&file, &sources.texts[0], name)
+        });
         inspect_entries(
             app,
             &manifest,
             capture,
             None,
-            Some((selected, loaded)),
+            Some((selected, (file, sources))),
             |name, mut entry, map| {
                 if let Some(target) = target.filter(|_| name == selected) {
                     let path = app.join(entry.declaration.source());
@@ -146,6 +153,7 @@ pub fn compile_entries_for_build(
                         &entry.plan,
                         sources,
                         entry.declaration.kind(),
+                        template.take(),
                     ));
                 }
                 Ok(entry)

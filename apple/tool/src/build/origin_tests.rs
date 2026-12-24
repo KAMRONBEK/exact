@@ -201,6 +201,55 @@ fn another_origin_declaration_names_the_account_partition() {
 }
 
 #[test]
+fn origin_qualification_refuses_dialogs_and_back_guards_at_the_collection() {
+    let child = |node: &str| ORIGIN.replace("    column:", &format!("    column:\n      {node}"));
+    let command = child(r#"button "Show" press=show"#).replace(
+        "  view:",
+        "  action show:\n    showModal(\"review\")\n  view:",
+    );
+    let guard = ORIGIN
+        .replace(
+            "component App:",
+            "routes nav:\n  home \"/\"\n  detail \"/detail\"\ncomponent App:",
+        )
+        .replace("    column:", "    column navigationBack=\"back\":");
+    let mut admitted = Vec::new();
+    for (name, text) in [
+        ("dialog", child(r#"dialog id="review" aria-label="Review""#)),
+        (
+            "alert",
+            child(r#"view role="alertdialog" aria-label="Confirm""#),
+        ),
+        ("command", command),
+        ("guard", guard),
+    ] {
+        let app = App::new(name, &text);
+        let source = app.source();
+        refuse_publication(&source, &source, (5, 1), ACCOUNT_REQUIRED);
+        match origin::compile_for_build(
+            None,
+            &source,
+            origin::Target::Standalone(&app.0, false),
+            true,
+            |errors| contract::format_compile_errors(&errors).into(),
+        ) {
+            Ok(_) => admitted.push(name),
+            Err(error) => refuse(
+                error,
+                &source,
+                (5, 1),
+                "The iOS origin qualification archive does not support alerts, dialogs or Back guards. \
+                 Remove them from the qualification app.",
+            ),
+        }
+    }
+    assert!(
+        admitted.is_empty(),
+        "origin qualification admitted {admitted:?}"
+    );
+}
+
+#[test]
 fn the_origin_registry_selects_geometry_used_only_by_a_write_argument() -> Result<()> {
     let app = App::new(
         "write-geometry",

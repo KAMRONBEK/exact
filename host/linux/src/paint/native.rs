@@ -1,5 +1,5 @@
 //! What a platform's painter supplies: labels, focus marks and faces drawn elsewhere.
-use super::{Palette, Quad, View};
+use super::{Palette, Quad, Run, View};
 #[cfg(feature = "dialogs")]
 use crate::font;
 #[cfg(feature = "native-fields")]
@@ -21,7 +21,10 @@ pub enum Glass {
 #[derive(Clone, Copy)]
 pub struct Label<'a> {
     pub id: u32,
+    /// The node with the font: `id`, or the first run of a joined paragraph.
+    pub face: u32,
     pub text: &'a str,
+    pub runs: &'a [Run],
     pub rect: Rect,
     /// Break lines at this width. Align and clip them to `rect`.
     pub width: u32,
@@ -107,15 +110,8 @@ pub trait Native {
         self.label(view, frame, label, batch)
     }
 
-    /// Draw a paragraph whose texts are its children, if this painter shapes them.
-    fn paragraph(
-        &mut self,
-        _view: &View<'_>,
-        _frame: &mut Frame,
-        _label: Label<'_>,
-        _palette: Palette,
-        _batch: &mut Option<&mut Vec<Quad>>,
-    ) -> bool {
+    /// Whether a paragraph's label can hold runs of any kind, such as links.
+    fn shapes(&self) -> bool {
         false
     }
 

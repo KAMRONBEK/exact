@@ -5,6 +5,8 @@ component App:
   state result = "Ready"
   action readTotals:
     result = `Taps ${taps}, holds ${holds}, swipes ${swipes}`
+  action locate(e: TapEvent):
+    result = `${round(e.offsetX)},${round(e.offsetY)}`
   action tap:
     taps = taps + 1
   action hold:
@@ -22,3 +24,5 @@ component App:
       column gesture="swipe(right, knee=64, commit=110)" swiperight=swipe:
         button "Swipe right" press=tap
       button "Read totals" press=readTotals
+      column width=200 height=80 scale=1.5 translate="40px 20px" align-items="center" justify-content="center" gesture="tap(taps=2)" dblclick=locate:
+        text "Photo" testId="center"

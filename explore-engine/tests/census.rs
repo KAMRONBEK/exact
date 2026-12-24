@@ -9,6 +9,8 @@ const PRESS_GAP: &str = "no-synchronous-press-receiver";
 
 // Event and Question enter through post and sync. Reply enters through deliver.
 // ShownInput wraps Event, so its payload is covered by the same inventory.
+// Schedules post Press and Text to shown controls. The model's input is an action. It
+// carries no pointer, key, focus or picker, so no schedule produces the other events.
 const INPUTS: &[(&str, &[&str])] = &[
     (
         "Event",
@@ -19,16 +21,20 @@ const INPUTS: &[(&str, &[&str])] = &[
             "DismissModal",
             "Enter",
             "Field",
+            "Key",
             "KeyboardHeight",
+            "MousePress",
             "Native",
             "Observed",
             "Paste",
             "Pick",
             "Press",
+            "Reveal",
             "Scroll",
             "Shown",
             "Submit",
             "Text",
+            "Touch",
         ],
     ),
     (

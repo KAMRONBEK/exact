@@ -126,11 +126,11 @@ native-fields = ["dep:exact-text", "dep:exact-core-layout"]
 bitmap-wrap = ["dep:exact-text"]
 glass = ["smooth-pictures"]
 smooth-pictures = []
-# Symbols, vectors and picture results for a window that paints itself (LLP 1271.003).
 # Web addresses open in the person's browser, and the app can choose its scheme.
 web-links = ["exact-core-engine/web-links"]
 # Keep where each element was painted, for assistive technology.
 places = ["pointing", "dialogs"]
+# Symbols, vectors and picture results for a window that paints itself (LLP 1271.003).
 artwork = ["smooth-pictures", "dep:exact-image-api", "exact-core-engine/vector-roles"]
 smooth-view-pictures = ["smooth-pictures"]
 paired-arrows = []

@@ -97,6 +97,10 @@ fn a_calculation_for_another_platform_leaves_the_other_styles_linked() {
 fn pixel_line_height_mounts_without_other_style_tables() {
     const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/mounted-leading.with.rs"));
     const WITHOUT: Links = include!(concat!(env!("OUT_DIR"), "/mounted-leading.without.rs"));
+    assert!(
+        include_str!(concat!(env!("OUT_DIR"), "/mounted-leading.with.rs"))
+            .contains("LineHeights::PLAIN_NO_WRITERS")
+    );
     let plan = Plan::decode(include_bytes!(concat!(
         env!("OUT_DIR"),
         "/mounted-leading.plan"
@@ -795,4 +799,55 @@ fn a_restored_height_survives_invalid_literal_and_computed_writes() {
         drain_scene(&mut engine, &mut scene);
         assert_eq!(scene.item(letter).unwrap().node.height, 20.);
     }
+}
+
+#[test]
+fn action_only_fragments_and_captured_choices_reach_direct_and_mounted_text() {
+    const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/fragment-leading.with.rs"));
+    let plan = Plan::decode(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/fragment-leading.plan"
+    )))
+    .unwrap();
+    fn verify(mut engine: impl Engine, medium: f32) {
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        for (step, (metric, calc)) in [(20., 20.), (medium, 34. + medium), (20., 36.)]
+            .into_iter()
+            .enumerate()
+        {
+            if step > 0 {
+                let node = find(&mut engine, "go");
+                assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+                assert_eq!(engine.run(), Verdict::Accepted, "step {step}");
+            }
+            drain_scene(&mut engine, &mut scene);
+            for (id, expected) in [
+                ("direct", metric),
+                ("mounted", metric),
+                ("calculated", calc),
+                ("row", calc),
+            ] {
+                assert_eq!(
+                    scene.item(find(&mut engine, id)).unwrap().node.height,
+                    expected,
+                    "{id} at {step}"
+                );
+            }
+        }
+    }
+    for (column, medium) in [(StyleColumn::Ios, 16.), (StyleColumn::Mac, 10.)] {
+        let inputs = || HostInputs { column, ..host() };
+        verify(CoreEngine::new(&plan, 7, inputs()).unwrap(), medium);
+        let product = CoreEngine::<
+            false,
+            { edits(&LINKS) },
+            { routes(&LINKS) },
+            { LINKS.selection() },
+        >::product(&plan, 7, inputs(), LINKS.in_column(column))
+        .unwrap();
+        verify(product, medium);
+    }
+    const STALE: Links = include!(concat!(env!("OUT_DIR"), "/fragment-leading.without.rs"));
+    refuses_incomplete::<{ LINKS.selection() }>(&plan, STALE);
 }

@@ -48,8 +48,10 @@ pub(super) fn instances(plan: &Plan, cap_plan: &Plan, authored: Option<&Plan>) -
 
 /// Whether a turn renders the whole view instead of its changed regions.
 pub(super) fn flat(plan: &Plan, census: &Census, cold: bool) -> bool {
+    // The route files give the shared cache the key and the outer names of each row.
+    let shared = plan.facts.tx_split && plan.facts.binding_graph.get();
     !cold
-        && !crate::regions::eligible(plan)
+        && (shared || !crate::regions::eligible(plan))
         && ((plan.facts.tx_split && !plan.regions.is_empty())
             || plan.regions.iter().enumerate().any(|(id, r)| {
                 crate::regions::included(plan, r.parent, r.arm)

@@ -265,6 +265,8 @@ pub(crate) struct TxnState {
     /// With `true` its height follows the box below, which changed its own: it is not laid
     /// out alone, and the box above it is next.
     walked: Option<(NodeKey, bool)>,
+    /// A box got another parent in this turn.
+    moved: bool,
     /// Transient partial multi-question prefix matches during one revalidation pass.
     pub(crate) pending_obs: crate::no_std_collections::HashMap<NodeKey, (Epoch, u64, u8)>,
     /// The last run before the turn.
@@ -366,6 +368,7 @@ impl TxnState {
         }
         self.legacy_saved = false;
         self.active = false;
+        self.moved = false;
         self.turn_begun = false;
         // A revalidation's end and a rollback's beginning gave the table to the arena.
         debug_assert!(self.isolated.is_empty());
@@ -786,6 +789,15 @@ impl LayoutJob {
         self.state
             .bookmarks
             .restyle(&self.state.arena, &self.tree, key, &style);
+        // An item with new lines or spans can move the others and change the implicit tracks. Its
+        // grid counts as restyled, so that no patch keeps the cells of its earlier layout.
+        let placement = |s: &BoxStyle| s.grid_item.placement;
+        if placement(self.tree.style(key)) != placement(&style) {
+            if let Some(grid) = self.tree.parent(key) {
+                self.save_fields(grid, false);
+                self.tree.touch_style(grid);
+            }
+        }
         self.save_fields(key, true);
         let txn = &mut self.state.txn;
         let change = self.tree.set_shared_style_inner(
@@ -943,7 +955,8 @@ impl LayoutJob {
             }
         }
         if old_parent != Some(parent) {
-            self.forget_parent_run(key);
+            self.state.txn.moved = true;
+            self.forget_parent_run(key, old_parent);
             if let Some(mark) = self.state.bookmarks.get_mut(&parent) {
                 mark.changed(index, usize::MAX);
             }

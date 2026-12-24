@@ -16,12 +16,14 @@ import unittest
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.append(str(Path(__file__).resolve().parent))
 import mobile_release as release
 import mobile_worker as worker
 import expo_handoff as expo
+from activity_repack import ActivityRepack
 
 
-class Products(unittest.TestCase):
+class Products(ActivityRepack, unittest.TestCase):
     # Before Python 3.11 each parse starts bun, and the tests read the same manifests repeatedly.
     parse_toml = staticmethod(functools.lru_cache(maxsize=None)(expo.parse_toml))
 

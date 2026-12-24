@@ -323,9 +323,13 @@ def pack(origin, hourly=False, external_parts=None, version=None, managed_rust=N
                     "-p", "exact-cli", "--bin", executable.stem], cwd=ROOT, env=host_env(core_target, env), check=True)
     subprocess.run([*build, "--target", bootstrap_target, *bootstrap_flags,
                     "-p", "exact-toolchain", "--bin", bootstrap.stem], cwd=ROOT, env=host_env(bootstrap_target, env), check=True)
-    subprocess.run(["cargo", "rustc", *build[2:], "--target", WASM_TARGET, "-p", "exact-web-motion",
-                    "--lib", "--crate-type", "cdylib"], cwd=ROOT, env=env, check=True)
-    motion_module = ROOT / BUILD_DIRECTORY / WASM_TARGET / BUILD_PROFILE / "exact_web_motion.wasm"
+    def build_motion(target, *features):
+        subprocess.run(["cargo", "rustc", "--target-dir", str(target), *build[4:], "--target", WASM_TARGET,
+                        "-p", "exact-web-motion", "--lib", "--crate-type", "cdylib", *features],
+                       cwd=ROOT, env=env, check=True)
+        return target / WASM_TARGET / BUILD_PROFILE / "exact_web_motion.wasm"
+    motion_module = build_motion(ROOT / BUILD_DIRECTORY)
+    tap_module = build_motion(ROOT / BUILD_DIRECTORY / "tap-position", "--features", "tap-position")
     web_bake = build_web_bake(managed_rust, core_target, bootstrap, build, env)
     clean()
     if commit != command("git", "rev-parse", "HEAD"):
@@ -340,7 +344,7 @@ def pack(origin, hourly=False, external_parts=None, version=None, managed_rust=N
             core_target,
             executable,
             bootstrap,
-            motion_module,
+            motion_module, tap_module,
             web_bake=web_bake,
             external_parts=external_parts,
             version=version,
@@ -381,6 +385,12 @@ def stage_mac_sources(core):
         "apple/vectors/swift/VectorRecord.swift", "apple/clipboard/ClipboardCommands.swift",
         "modules/packages/webview/swift/ExactWebView.swift",
         "modules/packages/maps/swift/MapProvider.swift",
+        "modules/packages/in-app-browser/swift/Browser.swift",
+        "modules/packages/media/swift/ExactMedia.swift",
+        "modules/packages/media/swift/RecordingProvider.swift",
+        "modules/packages/media/swift/RecordingLevel.swift",
+        "modules/packages/notifications/swift/*.swift",
+        "modules/packages/translation/swift/*.swift",
     ):
         for source in ROOT.glob(pattern):
             dest = core / source.relative_to(ROOT)
@@ -524,7 +534,7 @@ def stage_typescript(stage, source, target):
             raise SystemExit(f"toolchain.ts-tools-missing: copy {name} from the TypeScript package to {notice.as_posix()}")
     shutil.copytree(source / "licenses", stage / "licenses", symlinks=True)
 
-def pack_staged(origin, stage, commit, core_target, executable, built_bootstrap, motion_module,
+def pack_staged(origin, stage, commit, core_target, executable, built_bootstrap, motion_module, tap_module,
                 external_parts=None, version=None, managed_rust=None, web_bake=None, ts_tools=None):
     bootstrap = stage / built_bootstrap.name
     shutil.copyfile(built_bootstrap, bootstrap)
@@ -591,6 +601,7 @@ def pack_staged(origin, stage, commit, core_target, executable, built_bootstrap,
     motion = stage / "web-motion"
     motion.mkdir()
     shutil.copyfile(motion_module, motion / "motion.wasm")
+    shutil.copyfile(tap_module, motion / "motion-tap.wasm")
     def component(root, name, parts):
         pins = stage / "parts.json"
         pins.write_text(json.dumps(parts))

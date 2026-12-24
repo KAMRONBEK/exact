@@ -6,7 +6,7 @@
     "post": "",
     "pre": "type Window@ = { width: number }\n",
     "read": "text",
-    "selection": "sources.rs:platform; sources.rs:platform_row",
+    "selection": "sources_platform.rs:platform; viewport_rows.rs:platform_row",
     "value": "Viewport",
     "view": "      text (@.width >= 1 ? \"Viewport\" : \"Empty\") testId=\"@\"\n"
   }

@@ -1,5 +1,6 @@
 //! Edited layouts equal a fresh layout of the edited tree. Whole turns let the cold paths
-//! answer; a fresh layout a step at a time is the general solvers'.
+//! answer; a fresh layout a step at a time is the general solvers'. The receipts of the edits
+//! give the host the same boxes.
 use exact_layout::*;
 use std::rc::Rc;
 
@@ -9,6 +10,8 @@ mod grid_tracks;
 mod long_lists;
 #[path = "edited_and_fresh/records.rs"]
 mod records;
+#[path = "edited_and_fresh/scene.rs"]
+mod scene;
 #[path = "edited_and_fresh/wrapping_columns.rs"]
 mod wrapping_columns;
 
@@ -102,10 +105,14 @@ enum Edit {
     Move(usize, usize, usize),
     /// Adds a box, whose index is the next one, at the end of the box at this index.
     Add(usize, BoxStyle),
+    /// Takes out a box, which has none inside.
+    Remove(usize),
     /// One turn, laid out after each edit and then rolled back.
     Undone(Vec<Edit>),
     /// One turn, laid out after each edit.
     Together(Vec<Edit>),
+    /// One turn, laid out after its last edit.
+    AtOnce(Vec<Edit>),
 }
 
 type Boxes = Vec<(NodeKey, LayoutPoint, LayoutSize, LayoutRect)>;
@@ -156,7 +163,7 @@ fn turns(space: &ConstraintSpace, root: &Node, edits: &[Edit], how: Lay) -> (Vec
     let words = |n: i32| -> Option<Rc<dyn MeasureLeaf>> { Some(Rc::new(Words(n))) };
     if fresh {
         let one_by_one = edits.iter().flat_map(|edit| match edit {
-            Edit::Together(edits) => &edits[..],
+            Edit::Together(edits) | Edit::AtOnce(edits) => &edits[..],
             edit => core::slice::from_ref(edit),
         });
         for edit in one_by_one {
@@ -168,22 +175,26 @@ fn turns(space: &ConstraintSpace, root: &Node, edits: &[Edit], how: Lay) -> (Vec
                 }
                 Edit::Move(i, parent, at) => tree.reparent(all[*i], all[*parent], *at),
                 Edit::Add(parent, s) => all.push(tree.insert(Some(all[*parent]), s.clone())),
-                Edit::Undone(_) | Edit::Together(_) => {}
+                Edit::Remove(i) => tree.remove(all[*i]),
+                Edit::Undone(_) | Edit::Together(_) | Edit::AtOnce(_) => {}
             }
         }
     }
     let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
     let (mut out, mut work) = (vec![], vec![]);
+    let mut scene = scene::Scene::default();
     let after = if fresh { &[] } else { edits };
     for edit in core::iter::once(None).chain(after.iter().map(Some)) {
         job.begin_txn();
         let (now, undone) = match edit {
             None => (&[][..], false),
             Some(Edit::Undone(edits)) => (&edits[..], true),
-            Some(Edit::Together(edits)) => (&edits[..], false),
+            Some(Edit::Together(edits) | Edit::AtOnce(edits)) => (&edits[..], false),
             Some(edit) => (core::slice::from_ref(edit), false),
         };
+        let at_once = matches!(edit, Some(Edit::AtOnce(_)));
         let mut charges = 0;
+        let before = undone.then(|| scene.clone());
         for edit in core::iter::once(None)
             .chain(now.iter().map(Some))
             .skip(now.len().min(1))
@@ -198,7 +209,14 @@ fn turns(space: &ConstraintSpace, root: &Node, edits: &[Edit], how: Lay) -> (Vec
                 Some(Edit::Add(parent, s)) => {
                     all.push(job.txn_insert(Some(all[*parent]), s.clone()));
                 }
-                Some(Edit::Undone(_) | Edit::Together(_)) => unreachable!(),
+                Some(Edit::Remove(i)) => {
+                    job.txn_remove_begin(all[*i]);
+                    while !job.txn_remove_step() {}
+                }
+                Some(Edit::Undone(_) | Edit::Together(_) | Edit::AtOnce(_)) => unreachable!(),
+            }
+            if at_once && !core::ptr::eq(edit.unwrap(), now.last().unwrap()) {
+                continue;
             }
             let solver = job.tree().style(all[0]).display.child_solver();
             let (roots, slices) = (
@@ -206,33 +224,36 @@ fn turns(space: &ConstraintSpace, root: &Node, edits: &[Edit], how: Lay) -> (Vec
                 LayoutCheckpoints::default(),
             );
             let mut task = job.txn_revalidate_roots(&roots, &slices);
-            if in_steps {
+            let result = if in_steps {
                 loop {
                     charges += 1;
                     if let std::task::Poll::Ready(result) =
                         slices.poll(task.as_mut(), &mut Budget::new(1))
                     {
-                        result.unwrap();
-                        break;
+                        break result.unwrap();
                     }
                 }
             } else {
                 let mut budget = Budget::new(u32::MAX);
-                slices
+                let result = slices
                     .run_to_completion(task.as_mut(), &mut budget)
                     .unwrap();
                 charges += u32::MAX - budget.remaining;
-            }
+                result
+            };
             drop(task);
+            scene.receive(&result);
         }
         work.push(charges);
-        if undone {
+        if let Some(before) = before {
+            scene = before;
             while job.rollback_txn(&mut Budget::new(u32::MAX)).is_none() {}
         } else {
             while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
         }
         let (mut now, mut placed) = (vec![], vec![]);
         let accepted = job.accepted_fragment(all[0]).unwrap();
+        scene.assert_is(&job, accepted);
         boxes(
             &job,
             accepted,

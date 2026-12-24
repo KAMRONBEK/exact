@@ -3,7 +3,7 @@
 //! These lists name what is accepted. A new style, property, event or command
 //! is therefore refused until a change adds it here with its behaviour.
 use crate::App;
-use exact_core_plan::{AdmissionSite, StyleColumn};
+use exact_core_plan::{native_tables::literal_string, AdmissionSite, StyleColumn};
 use exact_plan::{BindingKind, BindingsRow, EventKind, FetchesRow, NodesId, NodesRow, Plan, Value};
 use exact_schema::{NodeType, PropId, StyleId};
 use sha2::{Digest, Sha256};
@@ -320,7 +320,7 @@ const GRANTS: &[(&str, &str)] = &[
 /// The engine compares the plan's own schema digest when it admits the plan.
 pub(crate) fn digest() -> String {
     let lists =
-        format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}");
+        format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}{GRANTS:?}");
     Sha256::digest(lists)[..8]
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -332,6 +332,7 @@ struct Report<'a> {
     refusals: Vec<Refusal>,
     /// The page has a control that the plain program does not draw.
     controls: bool,
+    head: bool,
 }
 
 impl Report<'_> {
@@ -358,6 +359,12 @@ impl Report<'_> {
         if !NODES.contains(&kind) {
             let name = kind.name();
             return self.refuse(format!("Windows does not show `{name}` yet."), Some(site));
+        }
+        if kind == NodeType::Head {
+            let first = !std::mem::replace(&mut self.head, true);
+            if !first || !exact_core_plan::permanent_title(self.plan, node) {
+                self.refuse(HEAD.into(), Some(site));
+            }
         }
         let accepted = match kind {
             NodeType::Control => CONTROLS,
@@ -481,6 +488,9 @@ fn css(style: StyleId) -> String {
     out
 }
 
+const HEAD: &str =
+    "Windows shows the title of one `head`, directly under the root view and outside any `if`.";
+
 const OVERFLOW: &str =
     "Windows scrolls only a `scroll` or a list. Use one in place of `overflow` on this element.";
 
@@ -497,6 +507,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         plan,
         refusals: Vec::new(),
         controls: false,
+        head: false,
     };
     for (index, node) in plan.nodes.iter().enumerate() {
         report.node(NodesId(index as u32), &node);
@@ -530,7 +541,10 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         href && !exact_core_plan::literal_values(plan, &b).is_some_and(all)
     });
     exact_core_plan::any_command(plan, |name, arity| {
-        outside |= matches!(name, "copyText" | "openURL" | "saveFile" | "setScheme");
+        outside |= matches!(
+            name,
+            "blur" | "copyText" | "openURL" | "saveFile" | "setScheme"
+        );
         let grant = GRANTS.iter().find(|(command, _)| *command == name);
         if let Some((_, grant)) = grant.filter(|(_, g)| !app.grants.iter().any(|a| a == g)) {
             report.refuse(
@@ -585,12 +599,20 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             .fetches
             .iter()
             .filter(|r| plan.sources[r.source.0 as usize].name == resource.source);
-        // A `query` that only reads is the one POST the carrier sends for a page.
-        let query = |r: &FetchesRow| plan.fetch_parts(r.params).any(|(name, _)| name == "query");
-        if named.any(|r| plan.str(r.method) == "POST" && !query(r)) {
+        // The one other request the carrier sends for a page is a GraphQL document
+        // that only reads. The build has to see that document.
+        let reads = |r: &FetchesRow| {
+            let mut names = plan.fetch_parts(r.params).map(|(name, _)| name);
+            let at = names.position(|name| name == "query");
+            let argument = at.and_then(|at| resource.args.iter().nth(at));
+            let document = argument.and_then(|a| literal_string(plan, plan.arg(a).expr));
+            (plan.str(r.method), plan.str(r.body)) == ("POST", "json")
+                && document.is_some_and(exact_plan::launch_set::is_readonly_graphql_document)
+        };
+        if named.any(|r| plan.str(r.method) != "GET" && !reads(r)) {
             let name = plan.str(resource.source);
             report.refuse(
-                format!("Windows cannot load a page's data with POST. Use GET in `{name}`, or send it from an action."),
+                format!("Windows loads a page's data with GET, or with POST and a literal GraphQL query. Change `{name}`, or send it from an action."),
                 None,
             );
         }

@@ -229,7 +229,12 @@ fn event(name: &str) -> Option<Event> {
     if handlers.is_empty() {
         return None;
     }
-    let shapes = contract_syntax::parse("component G\n  view\n    column\n")
+    // The compiler declares TapEvent only for a handler that takes a position.
+    let probe = r#"component G(tap: action(TapEvent)):
+  view:
+    column gesture="tap(taps=2)" dblclick=tap
+"#;
+    let shapes = contract_syntax::parse(probe)
         .ok()
         .and_then(|f| contract_types::check_declarations(&f, None).ok());
     let fields = shapes

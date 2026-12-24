@@ -8,7 +8,7 @@
 use crate::font;
 use crate::frame::{faded, inner, pixel, Clip, Frame, Picture, Radii, Rect, SQUARE};
 use crate::navigation::Navigation;
-use exact_core_engine::TerminalCompanion;
+use exact_core_engine::{TerminalCompanion, TerminalNodeMeta};
 use exact_scene::scroll_rows::ScrollRows;
 use exact_scene::text::{
     line_offer,
@@ -26,8 +26,10 @@ mod card;
 mod extent;
 #[cfg(feature = "native-fields")]
 mod fields;
+mod inline;
 mod native;
 mod palette;
+pub use inline::{fill_inline, Run};
 pub use palette::{Contrast, Palette, Tone};
 mod offsets;
 #[cfg(feature = "slider")]
@@ -87,7 +89,9 @@ pub struct Scroller {
     pub content: f32,
     pub offset: f32,
     /// The width of the content and the offset across it.
+    #[cfg(feature = "pointing")]
     pub width: f32,
+    #[cfg(feature = "pointing")]
     pub across: f32,
 }
 
@@ -97,6 +101,7 @@ pub(crate) fn scroll_limit(scene: &Snapshot, owner: &exact_scene::Node) -> f32 {
         .map_or(0., |(extent, _)| (extent.height - owner.height).max(0.))
 }
 
+#[cfg(feature = "pointing")]
 pub(crate) fn scroll_width(scene: &Snapshot, owner: &exact_scene::Node) -> f32 {
     scene
         .row::<exact_scene::ScrollExtent>(owner.node)
@@ -221,7 +226,7 @@ pub struct View<'a> {
     pub scroll: &'a HashMap<u32, f32>,
     /// Each scroller's offset across its content.
     #[cfg(feature = "pointing")]
-    pub across: &'a HashMap<u32, f32>,
+    pub across: Option<&'a HashMap<u32, f32>>,
     /// The control the keys are on, where that is shown.
     pub focus: Option<u32>,
     /// The field that takes each key as it is typed: its caret is drawn.
@@ -577,6 +582,10 @@ pub(crate) fn open_dialogs(companion: &TerminalCompanion) -> impl Iterator<Item 
     })
 }
 
+fn opacity(parent: u32, meta: Option<&TerminalNodeMeta>) -> u32 {
+    (parent as f32 * meta.map_or(1.0, |m| m.opacity.clamp(0.0, 1.0))).round() as u32
+}
+
 #[allow(clippy::too_many_arguments)]
 fn node<'scene, const HARDWARE: bool>(
     view: &View<'scene>,
@@ -615,8 +624,7 @@ fn node<'scene, const HARDWARE: bool>(
         _ => y,
     };
     let rect = Rect::snap(x, y, w, h);
-    let alpha =
-        (from.alpha as f32 * meta.map_or(1.0, |m| m.opacity.clamp(0.0, 1.0))).round() as u32;
+    let alpha = opacity(from.alpha, meta);
     let kind = Kind::of(record.kind).unwrap_or(Kind::Box);
     let flags = record.flags;
     let palette = from.palette.enter(view.companion, id);
@@ -799,27 +807,48 @@ fn node<'scene, const HARDWARE: bool>(
             view, out, id, kind, rect, from.clip, alpha, flags, field, palette, batch, native,
         );
     } else if kind == Kind::Text && !delegated {
-        let text = snapshot.row::<Text>(id).map(|(_, text)| text.as_str());
-        if text.is_some() || !item.children.is_empty() {
+        let shapes = native.shapes();
+        let flat = if shapes {
+            inline::own_text(view, id, &item.children)
+        } else {
+            snapshot.row::<Text>(id).map(|(_, text)| text.as_str())
+        };
+        if flat.is_some() || !item.children.is_empty() {
             let insets = view.companion.insets.get(&id).copied().unwrap_or_default();
             let [t, r, b, l] = insets;
             let (white_space, break_words) = font::ParagraphFacts::wrapping(meta);
-            let label = Label {
-                id,
-                text: text.unwrap_or_default(),
-                rect: Rect::snap(x + l, y + t, w - l - r, h - t - b),
-                width: content_width(w, insets),
-                clip: content_clip(radii).unwrap_or(from.clip),
-                ink: faded(label_ink(), alpha),
-                button: false,
-                white_space,
-                break_words,
-            };
-            if !item.children.is_empty() {
-                composed = native.paragraph(view, &mut out.frame, label, palette, batch);
+            let mut joined = None;
+            if flat.is_none() {
+                let below = Inherited {
+                    palette,
+                    ink: ink(),
+                    alpha,
+                    ..from
+                };
+                joined = inline::paragraph(view, id, below, white_space, shapes, sample);
+                out.visited += joined.as_ref().map_or(0, |p| p.visited);
             }
-            if !composed && text.is_some() && !native.label(view, &mut out.frame, label, batch) {
-                lines::<HARDWARE>(view.snapshot, &mut out.frame, label, batch);
+            composed = joined.is_some() || shapes && !item.children.is_empty();
+            if let Some(text) = flat.or_else(|| joined.as_ref().map(|p| p.text.as_str())) {
+                let runs = joined.as_ref().map_or(&[][..], |p| p.runs.as_slice());
+                let label = Label {
+                    id,
+                    face: joined.as_ref().and_then(|p| p.face).unwrap_or(id),
+                    text,
+                    rect: Rect::snap(x + l, y + t, w - l - r, h - t - b),
+                    width: content_width(w, insets),
+                    clip: content_clip(radii).unwrap_or(from.clip),
+                    ink: runs
+                        .first()
+                        .map_or_else(|| faded(label_ink(), alpha), |r| r.ink),
+                    button: false,
+                    white_space,
+                    break_words,
+                    runs,
+                };
+                if !native.label(view, &mut out.frame, label, batch) {
+                    lines::<HARDWARE>(view.snapshot, &mut out.frame, label, batch, native);
+                }
             }
         }
     }
@@ -873,27 +902,30 @@ fn node<'scene, const HARDWARE: bool>(
                 .copied()
                 .unwrap_or(0.0)
                 .clamp(0.0, most);
+            #[cfg(feature = "pointing")]
             let wide = scroll_width(snapshot, &record);
             #[cfg(feature = "pointing")]
-            let across = view.across.get(&id).map_or(0., |x| x.clamp(0., wide));
-            #[cfg(not(feature = "pointing"))]
-            let across = 0f32;
+            let across = view.across.and_then(|all| all.get(&id));
+            #[cfg(feature = "pointing")]
+            let across = across.map_or(0., |x| x.clamp(0., wide));
             out.scrollers.push(Scroller {
                 node: id,
                 port: rect.intersect(from.clip.rect),
                 content: record.height + most,
                 offset,
+                #[cfg(feature = "pointing")]
                 width: record.width + wide,
+                #[cfg(feature = "pointing")]
                 across,
             });
             if delegated {
                 // A native viewport moves its own backgrounds together with its children.
                 below.clip = Clip::to(Rect::default());
             } else {
-                below.origin.0 -= across.round();
                 below.origin.1 -= offset.round();
                 #[cfg(feature = "pointing")]
                 {
+                    below.origin.0 -= across.round();
                     below.edges = (Some(y), y + h + most - offset.round());
                 }
             }
@@ -1164,12 +1196,14 @@ fn face<const HARDWARE: bool>(
     };
     let title = |text, rect, ink, white_space| Label {
         id,
+        face: id,
         text,
         rect,
         width: rect.w as u32,
         clip: layout_clip.within(rect),
         ink,
         button: kind != Kind::Field,
+        runs: &[],
         white_space,
         break_words: false,
     };
@@ -1353,20 +1387,44 @@ fn lines<const HARDWARE: bool>(
     frame: &mut Frame,
     label: Label<'_>,
     batch: &mut Option<&mut Vec<Quad>>,
+    native: &mut impl Native,
 ) {
     let (rect, clip) = (label.rect, label.clip);
     // Wrapped text may extend below its box, but never above its first line.
     if rect.y >= clip.rect.y + clip.rect.h {
         return;
     }
-    let scale = text_scale(snapshot, label.id);
+    let scale = text_scale(snapshot, label.face);
     let alignment = snapshot
         .row::<TextStyle>(label.id)
         .map_or(0, |(style, _)| style.alignment);
     wrapped_for_paint(label, scale, |line, width, top| {
         let spare = rect.w - (width * scale) as i32;
         let left = rect.x + (spare.max(0) as f32 * font::xalign(alignment, false)) as i32;
-        caption::<HARDWARE>(frame, batch, line, (left, top), scale, clip, label.ink);
+        if label.runs.is_empty() {
+            caption::<HARDWARE>(frame, batch, line, (left, top), scale, clip, label.ink);
+            return;
+        }
+        // Each line is a slice of the displayed text.
+        let start = line.as_ptr() as usize - label.text.as_ptr() as usize;
+        let end = start + line.len();
+        let first = label.runs.partition_point(|r| r.bytes.end <= start);
+        let runs = label.runs[first..].iter();
+        let mut x = left;
+        for run in runs.take_while(|r| r.bytes.start < end) {
+            let part = &label.text[run.bytes.start.max(start)..run.bytes.end.min(end)];
+            let width = (part.chars().map(|c| font::glyph(c).0).sum::<u32>() * scale) as i32;
+            // The measured line leaves out the space after its last glyph.
+            let space = if run.bytes.end >= end { scale } else { 0 };
+            let area = Rect::new(x, top, width - space as i32, (font::LINE * scale) as i32);
+            for &rgba in &run.backgrounds {
+                fill_inline::<HARDWARE>(frame, batch, native, area, clip, rgba);
+            }
+            if run.ink & 255 != 0 {
+                caption::<HARDWARE>(frame, batch, part, (x, top), scale, clip, run.ink);
+            }
+            x += width;
+        }
     });
 }
 

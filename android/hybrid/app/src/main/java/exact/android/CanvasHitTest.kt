@@ -186,6 +186,20 @@ internal fun hitTestScene(
     return result
 }
 
+internal inline fun GestureTransform.localPoint(
+    x: Float, y: Float, width: Float, height: Float, receive: (Float, Float) -> Unit,
+) {
+    val cx = width * 0.5f
+    val cy = height * 0.5f
+    val dx = x - tx - cx
+    val dy = y - ty - cy
+    val rad = -rotateDeg * (Math.PI / 180.0)
+    val c = cos(rad).toFloat()
+    val s = sin(rad).toFloat()
+    val sc = if (EXACT_NATIVE_VIEWS_ENABLED) scale else scale.coerceAtLeast(0.05f)
+    receive((dx * c - dy * s) / sc + cx, (dx * s + dy * c) / sc + cy)
+}
+
 private inline val SceneNode.hitPolicy: Int
     get() = if (LAYOUT_PANS && !isDisabled) motion?.policy ?: 0 else motion?.touch ?: 0
 
@@ -215,24 +229,18 @@ private fun hitTestNode(
     val effH = gt.heightOr(node.shownHeight)
     val column = scene.columnOf(node.id)
     val colX = column?.colX ?: 0f
-    val nx: Float
-    val ny: Float
+    var nx = 0f
+    var ny = 0f
     val sx: Float
     val sy: Float
     val dxNode = node.shownX + scene.transforms.dx(node)
     val dyNode = node.shownY + scene.transforms.dy(node)
     if (gt != null && gt.hasNonIdentity()) {
         if (EXACT_NATIVE_VIEWS_ENABLED && gt.scale <= 0f) return false
-        val cx = node.shownWidth * 0.5f
-        val cy = effH * 0.5f
-        val dx = localX - (dxNode + colX + gt.tx + cx)
-        val dy = localY - (dyNode + gt.ty + cy)
-        val rad = -gt.rotateDeg * (Math.PI / 180.0)
-        val c = cos(rad).toFloat()
-        val s = sin(rad).toFloat()
-        val sc = if (EXACT_NATIVE_VIEWS_ENABLED) gt.scale else gt.scale.coerceAtLeast(0.05f)
-        nx = (dx * c - dy * s) / sc + cx
-        ny = (dx * s + dy * c) / sc + cy
+        gt.localPoint(localX - dxNode - colX, localY - dyNode, node.shownWidth, effH) { x, y ->
+            nx = x
+            ny = y
+        }
         sx = screenOffsetX + dxNode + colX + gt.tx
         sy = screenOffsetY + dyNode + gt.ty
     } else {

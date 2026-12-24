@@ -2,26 +2,46 @@
   "apps/navigation-forms": {
     "files": {
       "404.html": {
-        "raw": 80327,
-        "sha256": "48f34be2130ba420088bd31380e2de31666eb333ffa6a74a889a7b64856c5a97"
+        "raw": 10665,
+        "sha256": "6486713015c330f457f091212a977cc8fc823981c4165bd579e33d8dbdb5890b"
       },
       "index.html": {
-        "raw": 80782,
-        "sha256": "d3c6c5504b07e35c26ff30c538fba7d738353c8581d2f62c2652b32a7007fe15"
+        "raw": 14642,
+        "sha256": "3409ab61075144443aadc240066efdfb14dd7b258d126a0b9deae139c6e7a36f"
+      },
+      "regions/0hBJj9nTbxzJCNSlIjwjPcMgBtsTWvtBAo2OSgPKLwA.js": {
+        "raw": 20782,
+        "sha256": "d210498fd9d36f1cc908d4a5223c233dc32006db135afb41028d8e4a03ca2f00"
+      },
+      "regions/25dE6mp60_gUBBNg5slM4yVOIkG6tBGZ8CdPLc0p_ls.js": {
+        "raw": 44803,
+        "sha256": "db9744ea6a7ad3f814041360e6c94ce3254e2241bab41199f0274f2dcd29fe5b"
+      },
+      "regions/88J7F-jXqRMLJ5_QFXH5LgBovcPv2qZNlB3BUAJXfx8.js": {
+        "raw": 16165,
+        "sha256": "f3c27b17e8d7a9130b279fd01571f92e0068bdc3efdaa64d941dc15002577f1f"
+      },
+      "regions/9f54uhBp6rEPCFwKq9svPiy8RMgtyT4U2DUEWlt01qk.js": {
+        "raw": 14930,
+        "sha256": "f5fe78ba1069eab10f085c0aabdb2f3e2cbc44c82dc93e14d835045a5b74d6a9"
+      },
+      "regions/9mDKkdsPljf-yti9wbskrzeCoNzlsvBeoQSiNx0IERY.js": {
+        "raw": 24066,
+        "sha256": "f660ca91db0f9637fecad8bdc1bb24af3782a0dce5b2f05ea104a2371d081116"
       },
       "routes.json": {
         "raw": 259,
         "sha256": "fa6af32f460e24bbb94d83cbf901b73254334decf5497e9dff9618c312793938"
       },
       "routes/1.html": {
-        "raw": 83505,
-        "sha256": "f5f5c6de07e21ea4573c11477ae296dfa3187cf389caa1570dc6956b4afcbc0b"
+        "raw": 16472,
+        "sha256": "9ecff7255d0bf17341bb0260241c3565b752bbd4b153c27223c982413d8286cc"
       },
       "settings/index.html": {
-        "raw": 80981,
-        "sha256": "22c5b4e4cbec4a4acc0a9b1856b698c558d4c3522395b98984e36cc788f79ae1"
+        "raw": 14648,
+        "sha256": "90eb6a6ed02b75c159616fd2dd155ad0fd34db606649b8b46659790bd138cd3e"
       }
     },
-    "inputs_sha256": "723e94a156f72f2b45dbc750bf2dab11a14b104ab66ae0c2a830dd03edc1db0d"
+    "inputs_sha256": "889a0332e3c08252e3589978299e8ec90ea14ff7271f5894619ea8472aa0661e"
   }
 }

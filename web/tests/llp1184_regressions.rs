@@ -894,7 +894,7 @@ component App:
   view:
     main navigationKey=`${top(nav).id}` navigate=follow:
       for entry in stack(nav) key=entry.id:
-        column navigationKey=`${entry.id}` testId=`pane-${entry.name}`:
+        column navigationKey=`${entry.id}` inert=(entry.name == "other") testId=`pane-${entry.name}`:
           text entry.name
           button press=add inert=true testId=`static-inert-${entry.name}`:
             text "Locked"

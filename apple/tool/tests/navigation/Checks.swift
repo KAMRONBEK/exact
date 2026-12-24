@@ -37,7 +37,7 @@ final class NavigationChecks {
     })
   }
   func press(_ name: String) {
-    guard let c = button(name), let w = host?.window else {
+    guard let c = button(name), let w = c.window else {
       check(false, "control \(name)")
       return
     }

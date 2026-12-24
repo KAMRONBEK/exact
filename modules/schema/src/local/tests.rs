@@ -1243,3 +1243,15 @@ fn emitted_type_references_reserve_their_host_names() {
         );
     }
 }
+
+#[test]
+fn web_speech_ranges_follow_the_active_utterance() {
+    let output = std::process::Command::new("bun")
+        .args([
+            "test",
+            "./src/local/install/speech-synthesis/range.test.mjs",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}

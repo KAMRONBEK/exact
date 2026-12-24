@@ -656,11 +656,11 @@ pub enum GestureEventKind {
 /// Typed measurement payload carried by a `GestureEvent` (`LLP 1215.000` D1).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GesturePayload {
-    /// Discrete tap location and count.
+    /// Final lift in the handling box, or in sample coordinates for raw input.
     Tap {
-        /// Viewport X coordinate (px).
+        /// Horizontal offset.
         x: f64,
-        /// Viewport Y coordinate (px).
+        /// Vertical offset.
         y: f64,
         /// Recognized tap count.
         taps: u8,

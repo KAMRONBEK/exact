@@ -90,9 +90,9 @@ public final class ExactSDKHost {
 
   // Multiple sessions can share a window. Reserve the presenting surface
   // even before the SDK has installed its sheet or child controller.
-  fileprivate func reserveWindow() throws -> () -> Void {
+  private func reserveWindow(_ window: NSObject) throws -> () -> Void {
     let key = UnsafeRawPointer(Unmanaged.passUnretained(Self.presenterKey).toOpaque())
-    guard let window = anchor?.window, objc_getAssociatedObject(window, key) == nil else {
+    guard objc_getAssociatedObject(window, key) == nil else {
       throw ModuleCallError.busy(resource: "presentation")
     }
     let reservation = NSObject()
@@ -169,26 +169,29 @@ public final class ExactSDKHost {
     }
   }
 
-  fileprivate func presenter(_ call: CallContext) throws -> ExactPresenter {
-    guard call.userActivation, call.foreground, let window = anchor?.window else {
-      throw ModuleCallError.declaredRefusal(
-        reason: "Presentation needs a live foreground user action")
-    }
+  fileprivate func reservePresenter(_ call: CallContext) throws -> (ExactPresenter, () -> Void) {
+    let inactive = ModuleCallError.declaredRefusal(
+      reason: "Presentation needs a live foreground user action")
+    guard call.userActivation, call.foreground, let anchor else { throw inactive }
     #if os(macOS)
+      guard let window = anchor.window else { throw inactive }
       guard window.isVisible, NSApp.isActive, window.attachedSheet == nil else {
         throw ModuleCallError.busy(resource: "presentation")
       }
-      return window
+      return (window, try reserveWindow(window))
     #else
-      guard window.windowScene?.activationState == .foregroundActive,
-        let owner = requests[call.requestId]?.resolve?(true),
-        owner.viewIfLoaded?.window === window, owner.presentedViewController == nil,
+      // UIKit detaches the session view while an opaque full-screen route is visible.
+      guard let owner = requests[call.requestId]?.resolve?(true),
+        let window = owner.viewIfLoaded?.window,
+        window.windowScene?.activationState == .foregroundActive,
+        anchor.window == nil || anchor.window === window, owner.presentedViewController == nil,
         !owner.isBeingPresented, !owner.isBeingDismissed, owner.transitionCoordinator == nil
       else {
         throw ModuleCallError.busy(resource: "presentation")
       }
+      let release = try reserveWindow(window)
       requests[call.requestId]?.presenting = true
-      return owner
+      return (owner, release)
     #endif
   }
 
@@ -260,8 +263,7 @@ extension ExactModuleContext {
     start: @MainActor (ExactPresenter, ExactSDKReply<Value>) throws -> () -> Void
   ) async throws -> Value {
     let host = try sdk(call)
-    let presenter = try host.presenter(call)
-    let release = try host.reserveWindow()
+    let (presenter, release) = try host.reservePresenter(call)
     defer { release() }
     return try await host.run(call, module: self, key: "presentation") { reply in
       try start(presenter, reply)

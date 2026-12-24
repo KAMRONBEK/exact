@@ -86,7 +86,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Load => Disposition::Lowered(Lowered { dom: "load", inline: false, carried: Carried::None, attachment: Attachment::Media }),
         E::Message => Disposition::Lowered(Lowered { dom: "message", inline: false, carried: Carried::Fixed(&["e.data==null?'':String(e.data)"]), attachment: Attachment::Listener }),
         E::Contextmenu => Disposition::Lowered(Lowered { dom: "contextmenu", inline: false, carried: Carried::Fixed(POINTER_ARGS), attachment: Attachment::Listener }),
-        E::Dblclick => Disposition::Lowered(Lowered { dom: "dblclick", inline: false, carried: Carried::None, attachment: Attachment::Gesture }),
+        E::Dblclick => Disposition::Lowered(Lowered { dom: "dblclick", inline: false, carried: Carried::Fixed(&["e.detail"]), attachment: Attachment::Gesture }),
         E::Swiperight => Disposition::Lowered(Lowered { dom: "swiperight", inline: false, carried: Carried::None, attachment: Attachment::Gesture }),
         E::Scroll => Disposition::Lowered(Lowered { dom: "scroll", inline: false, carried: Carried::Scroll, attachment: Attachment::Frame }),
         E::Navigate => Disposition::Lowered(Lowered { dom: "navigate", inline: false, carried: Carried::Location, attachment: Attachment::Navigation }),
@@ -321,6 +321,7 @@ pub(crate) fn arguments(
     }
     Ok(values[..count].to_vec())
 }
+
 pub(crate) fn event_field(kind: EventKind) -> String {
     let row = admit_for(kind, true).expect("admission checked the event row");
     format!(
@@ -344,6 +345,7 @@ pub(crate) fn extended_events(
     mut events: impl Iterator<Item = EventKind>,
 ) -> bool {
     const EXTENDED: &[EventKind] = &[
+        EventKind::Dblclick,
         EventKind::Submit,
         EventKind::Select,
         EventKind::Selectionchange,

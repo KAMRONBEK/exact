@@ -1,6 +1,21 @@
 use super::*;
 
 impl Plan {
+    /// Each enclosing condition admits at most one observer. Also reject
+    /// cycles in decoded arm chains before following them at run time.
+    pub(crate) fn single_mutation_owner(&self, mut owner: Option<ArmsId>) -> bool {
+        for _ in 0..=MAX_SITE_DEPTH {
+            let Some(id) = owner else { break };
+            let parent = self.arm(id).region;
+            let region = self.region(parent);
+            if region.kind != RegionKind::When || self.is_component_region(parent) {
+                return false;
+            }
+            owner = region.arm;
+        }
+        owner.is_none()
+    }
+
     /// Text fields in the value published by resource and mutation failures.
     pub const FAILURE_FIELDS: [&str; 3] = ["code", "message", "reason"];
 

@@ -733,6 +733,50 @@ export function tabStopTests({test,tab,afterAll}) {
     }
   },300000);
   for (const mode of ['release','dev']) {
+    test(`tab lists only share a stop for panel references/${mode}`,()=>serve('local-panels',mode,async p=>{
+      await walk(p,'before','two','choose','three','four','five','six');
+      await key(p,'Tab','two');
+      await key(p,'ArrowLeft','one');
+      await key(p,'Tab','choose');
+    }),300000);
+    test(`tab lists outside selection moves the resting stop/${mode}`,()=>serve('local-panels',mode,async p=>{
+      await key(p,'Tab','before');
+      await key(p,'Tab','two');
+      await key(p,'Tab','choose');
+      await key(p,'Enter','choose');
+      await key(p,'Tab','one',8);
+    }),300000);
+    test(`tab lists panel mounts and changes role/${mode}`,()=>serve('local-mounted-panels',mode,async p=>{
+      await walk(p,'change','one','two','after');
+      await click(p,'toggle');
+      await walk(p,'change','two','after');
+      await click(p,'change');
+      await walk(p,'change','one','two','after');
+      await click(p,'change');
+      await walk(p,'change','two','after');
+      await click(p,'toggle');
+      await walk(p,'change','one','two','after');
+    }),300000);
+    test(`tab lists panel links can disappear and return/${mode}`,()=>serve('local-panels',mode,async p=>{
+      await p.evaluate(`${node('one')}.removeAttribute('aria-controls');${node('two')}.setAttribute('aria-controls','hint')`);
+      await walk(p,'before','one','two','choose');
+      await p.evaluate(`${node('two')}.setAttribute('aria-controls','two')`);
+      await walk(p,'before','two','choose');
+      await p.evaluate("document.getElementById('two').id='other'");
+      await walk(p,'before','one','two','choose');
+      await p.evaluate("document.getElementById('other').id='two'");
+      await walk(p,'before','two','choose');
+      await p.evaluate("self.panel=document.getElementById('two');panel.remove()");
+      await walk(p,'before','one','two','choose');
+      await p.evaluate("document.body.append(panel)");
+      await walk(p,'before','two','choose');
+    }),300000);
+    test(`tab lists panel entry after focus moves to a nested list/${mode}`,()=>serve('local-panels',mode,async p=>{
+      await p.evaluate(`${node('one')}.parentNode.append(${node('three')}.parentNode)`);
+      await focus(p,'one');
+      await key(p,'Tab','three');
+      await key(p,'Tab','two',8);
+    }),300000);
     for(const [name,run] of Object.entries(recovery)){
       test(`tab lists recovery ${name}/${mode}`,()=>serve('local-recovery',mode,run),300000);
     }

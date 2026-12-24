@@ -91,6 +91,128 @@ fn seeded_emergency_wrap_matches_line_breaks_and_the_following_row() {
 }
 
 #[test]
+fn seeded_joined_runs_break_and_scale_like_one_label() {
+    let width = exact_linux::font::width("wwwww");
+    let page = |text: String| {
+        let source =
+            format!("component App:\n  view:\n    column:\n      {text}      text \"Next\"\n");
+        painted(&source, (160, 96))
+    };
+    let label =
+        |text: &str, styles: &str| page(format!("text \"{text}\" width={width} {styles}\n"));
+    let joined = |styles: &str, runs: &[(&str, &str)]| {
+        let mut source = format!("text width={width} {styles}:\n");
+        for (text, styles) in runs {
+            source += &format!("        text \"{text}\" {styles}\n");
+        }
+        page(source)
+    };
+    let anywhere = "overflow-wrap=\"anywhere\"";
+    assert!(joined(anywhere, &[("wwwwwww", ""), ("wwwww", "")]) == label("wwwwwwwwwwww", anywhere));
+    // The accent holds on to the space, so the line breaks before both.
+    assert!(
+        joined(anywhere, &[("www", ""), ("ww \u{301}w", ""), ("w", "")])
+            == label("wwwww \u{301}ww", anywhere)
+    );
+    // Layout took the font from the first run, though it shows nothing.
+    for first in ["", " "] {
+        assert!(
+            joined("", &[(first, "font-size=16"), ("ab", "font-size=32")])
+                == label("ab", "font-size=16")
+        );
+    }
+}
+
+#[test]
+fn seeded_a_run_without_display_shows_neither_text_nor_mark() {
+    let page = |hidden: &str| {
+        let source = format!(
+            r##"component App:
+  view:
+    column background-color="#ffffff":
+      text:
+        text "Find "{hidden}
+        text "home"
+"##
+        );
+        painted(&source, (160, 32))
+    };
+    let mark = r##"background-color="#00ff00""##;
+    let none = r#"display="none""#;
+    let shown = page("");
+    assert!(page(&format!("\n        text \"it\" {mark}")) != shown);
+    assert!(page(&format!("\n        text \"it\" {mark} {none}")) == shown);
+    assert!(
+        page(&format!(
+            "\n        text {none}:\n          text \"it\" {mark}"
+        )) == shown
+    );
+}
+
+#[test]
+fn seeded_the_last_mark_of_a_line_ends_at_the_content_edge() {
+    let source = r##"component App:
+  view:
+    column background-color="#ffffff":
+      text width=100 text-align="right":
+        text "Find "
+        text "it" background-color="#00ff00"
+"##;
+    let frame = painted(source, (160, 32));
+    let green = frame.pixels.iter().enumerate();
+    let green = green.filter(|(_, &p)| p & 0xff_ffff == 0x00ff00);
+    let right = green.map(|(i, _)| i % 160).max();
+    assert_eq!(right, Some(99));
+}
+
+#[test]
+fn seeded_inline_backgrounds_take_the_inherited_opacity() {
+    let page = |rest: &str| {
+        let source = format!(
+            r##"component App:
+  view:
+    column background-color="#ffffff":
+      text:
+        text "Find "
+        {rest}
+"##
+        );
+        painted(&source, (160, 32))
+    };
+    let marked = |color: &str| page(&format!(r#"text "it" background-color="{color}""#));
+    let green = "background-color=\"#00ff00\"";
+    let faded = page(&format!(
+        "text opacity=0.2:\n          text \"it\" {green} color=\"#00000000\""
+    ));
+    let mixed = page(r##"text "it" background-color="#00ff0033" color="#00000000""##);
+    assert!(faded == mixed && faded != marked("#00ff00"));
+}
+
+#[test]
+fn seeded_a_time_in_a_paragraph_hides_its_fallback() {
+    let page = |rest: &str| {
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+      text:
+        text "At "
+        {rest}
+"#
+        );
+        painted(&source, (160, 32))
+    };
+    let time = |fallback: &str| {
+        let time = r#"time datetime=0 format="timer":"#;
+        page(&format!("{time}\n          text \"{fallback}\""))
+    };
+    let zero = page(r#"text "00:00""#);
+    assert!(time("Soon") == zero && time("Later") == zero);
+    // Any other text shows its children, which layout measured.
+    assert!(page("text \"Soon\":\n          text \"00:00\"") == zero);
+}
+
+#[test]
 fn seeded_fractional_boxes_break_where_layout_measured() {
     let five = exact_linux::font::width("wwwww") as f32;
     // Between snapped edges, the first box is a pixel narrower than the width layout

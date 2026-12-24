@@ -269,6 +269,119 @@ def package_device(copied, symbols, work, dest, meta, icon, privacy):
           "device archive identity changed")
 
 
+def activity_plan(app, work, kind):
+    plan = work / "activity.plan"
+    result = subprocess.run(["cargo", "run", "--locked", "--offline", "--quiet",
+                             "-p", "contract", "--bin", "contract", "--", "build",
+                             app / "app.contract", "--target", "ios", "--entry", kind, "-o", plan],
+                            cwd=ROOT, stdout=sys.stderr)
+    check(result.returncode == 0, "Fix the activity build errors before repacking.")
+    record = json.loads((work / "activity.plan.admission.json").read_bytes())
+    data = plan.read_bytes()
+    check(record["role"] == "activity" and record["digest"] == release.digest(data),
+          "Rebuild the activity plan and its admission record together.")
+    check(record.get("text_template"),
+          'Use plain text "…" in the activity component in app.contract or rebuild in full.')
+    return data, record["text_template"]
+
+
+def activity_bundles(archive, meta):
+    app, binary, symbols, meta["plan"] = release.archive_files(archive, meta, signed=False)
+    extension = release.only(app / "PlugIns", "*.appex")
+    info = plistlib.loads((app / "Info.plist").read_bytes())
+    check(info.get("NSSupportsLiveActivities") is True, "Enable Live Activities in the host app.")
+    prefix = f"PlugIns/{extension.name}/"
+    # Allow the one checked extension. The nested code and signing rules apply
+    # to the contents of both bundles.
+    entries = [name.removeprefix(prefix) for name in release.inventory(app)]
+    release.require_simple_app(info, False, entries)
+    check(not any(name.lower().endswith(".admission.json") for name in entries),
+          "Keep private plan admission records outside both bundles.")
+    release.nonempty(app / "Assets.car")
+    check(isinstance(plistlib.loads((app / "PrivacyInfo.xcprivacy").read_bytes()), dict),
+          "Supply the reviewed privacy manifest.")
+    plugin = plistlib.loads((extension / "Info.plist").read_bytes())
+    point = plugin.get("NSExtension") if isinstance(plugin, dict) else None
+    check(isinstance(point, dict)
+          and point.get("NSExtensionPointIdentifier") == "com.apple.widgetkit-extension",
+          "Set NSExtensionPointIdentifier to com.apple.widgetkit-extension in the WidgetKit "
+          "extension's NSExtension dictionary.")
+    identifier = plugin["CFBundleIdentifier"]
+    check(isinstance(identifier, str) and identifier.startswith(meta["id"] + ".")
+          and re.fullmatch(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", identifier)
+          and plugin["CFBundlePackageType"] == "XPC!"
+          and plugin["CFBundleVersion"] == meta["build"]
+          and plugin["CFBundleShortVersionString"] == meta["version"],
+          "Rebuild the WidgetKit extension with the app's bundle prefix, version and build.")
+    executable = plugin["CFBundleExecutable"]
+    check(isinstance(executable, str) and executable and Path(executable).name == executable,
+          "Set CFBundleExecutable to the extension executable's file name.")
+    release.nonempty(extension / executable)
+    debug = release.only(archive / "dSYMs", "*.appex.dSYM")
+    check(debug.name == extension.name + ".dSYM" and symbols.name == app.name + ".dSYM",
+          "Supply the dSYM named for each bundle.")
+    release.nonempty(debug / "Contents/Resources/DWARF" / executable)
+    device = dict(meta, product="ios")
+    for bundle, image, dsym, key in [(app, binary, symbols, "native"),
+                                     (extension, extension / executable, debug, "extension_native")]:
+        native = release.apple_native(bundle, image, device, signed=False)
+        check(release.uuid(dsym) == native, f"Supply the matching dSYM for {bundle.name}.")
+        meta[key] = native
+    meta["extension"] = identifier
+    return app, extension
+
+
+def ios_repack(args, app, work, dest, meta):
+    source = args.archive or args.base
+    check(not args.out.resolve().is_relative_to(source.resolve()), "Use an output outside the base.")
+    if args.archive:
+        check(args.compiler == meta["compiler"] and args.plan_sha256 and not args.expect,
+              "Supply --compiler matching this checkout and --plan-sha256 from the release build.")
+        previous = None
+        original = args.archive
+        files = release.inventory(original)
+        plan = args.plan_sha256
+    else:
+        check(args.expect and not args.compiler and not args.plan_sha256,
+              "Use --base with its independently approved --expect digest.")
+        previous = release.verify(source, args.expect)
+        check(all(previous.get(k) == v for k, v in meta.items() if k != "source"),
+              "The app, build or compiler changed. Make a new release archive.")
+        original = source / "App.xcarchive"
+        files = previous["files"]
+        plan = previous["plan"]
+    archive = dest / "App.xcarchive"
+    shutil.copytree(original, archive, symlinks=True)
+    check(release.inventory(dest if previous else archive) == files, "Archive changed during copy.")
+    bundles = activity_bundles(archive, meta)
+    check(meta["plan"] == plan, "Rebuild the archive with the approved app plan.")
+
+    snapshot = work / "source"
+    shutil.copytree(app, snapshot, symlinks=True, ignore=shutil.ignore_patterns(".git", ".exact", ".DS_Store"))
+    inputs = release.inventory(snapshot)
+    check(release.digest(release.encode(inputs)) == meta["source"], "App changed during copy.")
+    config = json.loads((snapshot / "app.json").read_bytes())
+    release.check_apple_declarations(archive, config, meta["product"])
+    activities = config.get("live_activities", [])
+    check(isinstance(activities, list) and len(activities) == 1 and not config.get("widgets")
+          and isinstance(activities[0], dict) and isinstance(activities[0].get("kind"), str),
+          "Repacking needs exactly one Live Activity and no widgets. Build other apps in full.")
+    kind = activities[0]["kind"]
+    data, template = activity_plan(snapshot, work, kind)
+    inputs["app.contract"] = template
+    meta["inputs"] = release.digest(release.encode(inputs))
+    meta["activity"] = release.digest(data)
+    if previous:
+        check(meta["inputs"] == previous["inputs"],
+              "Release inputs changed beyond activity text. Make a new release archive.")
+    for bundle in bundles:
+        path = bundle / "plans" / f"{kind}.plan"
+        check(path.is_file() and release.sha(path) == (previous or meta)["activity"],
+              f"Build both bundles with the same plans/{kind}.plan from this app.")
+        if previous:
+            path.write_bytes(data)
+
+
 def prepare(args):
     app = args.app.absolute()
     out = args.out.absolute()
@@ -290,6 +403,8 @@ def prepare(args):
             package_device(copied, symbols, Path(tmp), dest, meta, args.icon, args.privacy)
         elif args.kind == "ios-payload":
             ios_payload(app, Path(tmp), dest, meta)
+        elif args.kind == "ios-repack":
+            ios_repack(args, app, Path(tmp), dest, meta)
         else:
             check(re.fullmatch("[a-f0-9]{40}", args.compiler), "supply the archive compiler revision")
             meta["compiler"] = args.compiler
@@ -306,7 +421,7 @@ def prepare(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="kind", required=True)
-    for kind in ("android", "ios", "ios-archive", "ios-payload"):
+    for kind in ("android", "ios", "ios-archive", "ios-payload", "ios-repack"):
         sub = subs.add_parser(kind)
         sub.add_argument("app", type=Path)
         sub.add_argument("--version", required=True)
@@ -322,6 +437,13 @@ if __name__ == "__main__":
             sub.add_argument("--archive", type=Path, required=True)
             sub.add_argument("--compiler", required=True)
             sub.add_argument("--plan-sha256", required=True)
+        if kind == "ios-repack":
+            origin = sub.add_mutually_exclusive_group(required=True)
+            origin.add_argument("--archive", type=Path)
+            origin.add_argument("--base", type=Path)
+            sub.add_argument("--compiler")
+            sub.add_argument("--plan-sha256")
+            sub.add_argument("--expect")
     try:
         prepare(parser.parse_args())
     except (OSError, KeyError, ValueError, subprocess.CalledProcessError) as error:

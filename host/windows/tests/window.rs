@@ -259,6 +259,31 @@ fn seeded_queued_click_never_activates_the_replacement_at_the_same_pixel() {
 }
 
 #[test]
+fn seeded_an_action_shows_the_button_it_focuses() {
+    let plan = contract::compile(
+        r#"component App:
+  action seek:
+    focus("last")
+  view:
+    column:
+      button "Seek" height=40 press=seek
+      scroll height=80:
+        column:
+          box height=300 flex-shrink=0
+          button "Last" id="last" height=40 press=seek
+"#,
+    )
+    .unwrap();
+    let mut display = Display::boot(plan, (320, 240), 96).unwrap();
+    let press = [Expose, Down(10, 10), Up(10, 10)];
+    for input in press {
+        display.dispatch(input, |f, _| Ok(f)).unwrap();
+    }
+    let shown = display.host.presented().unwrap();
+    assert_eq!(shown.scrollers[0].offset, 260.);
+}
+
+#[test]
 fn seeded_inactive_editor_is_refused_at_boot() {
     let plan = contract::compile(
         r#"routes nav:

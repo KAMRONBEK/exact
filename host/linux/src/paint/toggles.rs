@@ -74,6 +74,7 @@ pub(super) fn select(
     let place = Rect::new(bounds.x + 9, bounds.y, bounds.w - MARK - 24, bounds.h);
     let label = Label {
         id,
+        face: id,
         text: &text,
         rect: place,
         width: place.w.max(0) as u32,
@@ -82,6 +83,7 @@ pub(super) fn select(
         button: false,
         white_space: Pre,
         break_words: false,
+        runs: &[],
     };
     if !native.label(view, frame, label, &mut None) {
         let at = grid.rect(place);

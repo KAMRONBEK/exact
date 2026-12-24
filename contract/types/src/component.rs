@@ -995,6 +995,13 @@ fn refine_element_handlers(
                             Ty::Record(r) => r == record,
                             _ => false,
                         };
+                    if fits && event == "dblclick" && shapes.declared.contains(record) {
+                        return err(
+                            "type-handler-payload",
+                            "`dblclick` supplies the built-in `TapEvent`. Please rename the app's `TapEvent` type to read the position, or omit the event parameter.",
+                            a.span,
+                        );
+                    }
                     if fits {
                         payload.push(Ty::Record(record.into()));
                     }

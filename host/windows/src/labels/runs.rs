@@ -1,7 +1,7 @@
 //! The runs of one paragraph, shared by measurement and painting (LLP 1271.007 D1).
 use super::*;
-use display::font::ParagraphFacts;
-use exact_scene::{text::ResolvedStyle, Text};
+use display::paint::Run;
+use exact_scene::text::ResolvedStyle;
 use windows::core::Interface;
 
 /// What changes a run's glyphs or the lines drawn with them.
@@ -184,26 +184,34 @@ impl Runs {
         runs.finish(space)
     }
 
-    /// A paragraph's nested texts in reading order with the ink of each.
-    pub fn nested(view: &View<'_>, node: u32, palette: Palette) -> Self {
-        let (space, _) = ParagraphFacts::wrapping(view.companion.node(node));
+    /// The runs that the display joined. The first span has no text and holds the face that
+    /// measurement took.
+    pub fn joined(view: &View<'_>, label: Label<'_>) -> Self {
         let mut runs = Self::default();
-        let mut stack = vec![(node, palette, 0, None)];
-        while let Some((id, palette, line, ink)) = stack.pop() {
-            let Some(item) = view.snapshot.item(id) else {
-                continue;
+        let lead = Face::of(view, label.face);
+        runs.push("", WhiteSpace::Pre, lead, None);
+        for run in label.runs {
+            let face = Face {
+                decoration: run.decoration,
+                ..Face::of(view, run.node)
             };
-            let palette = palette.enter(view.companion, id);
-            let ink = palette.text_ink(view.snapshot, id).or(ink);
-            let mut face = Face::of(view, id);
-            face.decoration |= line;
-            if let Some((_, text)) = view.snapshot.row::<Text>(id) {
-                runs.push(text, space, face, ink);
-            }
-            let children = item.children.iter().rev();
-            stack.extend(children.map(|&id| (id, palette, face.decoration, ink)));
+            let ink = (run.ink != label.ink).then_some(run.ink);
+            let text = &label.text[run.bytes.clone()];
+            runs.push(text, WhiteSpace::Pre, face, ink);
         }
-        runs.finish(space)
+        runs
+    }
+
+    /// The label's runs with their spans.
+    pub fn of<'a>(&'a self, label: Label<'a>) -> impl Iterator<Item = (&'a Run, &'a Span)> {
+        label.runs.iter().zip(self.spans.iter().skip(1))
+    }
+
+    /// Whether every run looks as the layout does by itself.
+    pub fn plain(&self) -> bool {
+        let base = self.spans[0].face;
+        let mut shown = self.spans.iter().filter(|s| s.range.length != 0);
+        shown.all(|s| s.ink.is_none() && s.face == base)
     }
 
     pub fn apply(

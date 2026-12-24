@@ -441,8 +441,8 @@ fn modal_page_sheet_reports_container_bounds_across_presentation_and_detent_resi
     )?;
     let sidebar_seed = collapse_seed(
         "sidebar-seed",
-        "sidebar = primary\n      primary.willMove(toParent: nil)",
-        "primary.willMove(toParent: nil)\n      sidebar = primary",
+        "sidebar = primary\n      detachStack(primary)",
+        "detachStack(primary)\n      sidebar = primary",
     )?;
     let teardown_seed = collapse_seed(
         "teardown-seed",

@@ -4,6 +4,23 @@ use Property::{Opacity, Scale, Translate};
 const BOX: (f64, f64) = (220., 96.);
 
 #[test]
+fn seeded_double_tap_reads_the_handling_nodes_last_lift() {
+    let mut s = HybridGestureSession::new(8.);
+    assert_ne!(s.register_dsl(5, "tap(taps=2)"), 0);
+    for (time, x) in [(0., 99_f64), (0.1, 100.)] {
+        let lift = [7, 0, 0, 5, x.to_bits(), 42.5_f64.to_bits()];
+        s.step_pointer(1, 0, -30., 2., time, 40., 40., &[7, 5]);
+        s.step_pointer(1, 2, -29., 2., time + 0.03, 40., 40., &lift);
+    }
+    let commits = s.take_commits();
+    assert_eq!(commits.len(), 1);
+    assert_eq!(
+        (commits[0].node, commits[0].format_payload()),
+        (5, "100,42.5".into())
+    );
+}
+
+#[test]
 fn named_height_uses_the_last_position_and_returns_on_no_write() {
     let mut s = HybridGestureSession::new(8.0);
     assert_ne!(s.register_height_handle(9), 0);
