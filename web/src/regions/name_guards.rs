@@ -7,20 +7,19 @@ pub(crate) struct NameGuards {
     pub(super) indexed: BTreeSet<u32>,
     pub(super) other: Vec<u32>,
     pub(super) short_circuit: BTreeSet<u32>,
-    /// Each site's regions, without the indexed guards whose false arm is empty.
-    pub(super) kept: BTreeMap<Site, Vec<usize>>,
-    /// Those guards, by route name and site: only their own route's selection emits them.
-    pub(super) quiet: BTreeMap<(String, Site), Vec<usize>>,
+    /// At sites with indexed guards, the children every route must consider.
+    kept: BTreeMap<Site, Vec<usize>>,
+    /// Guards with an empty false arm are needed only on the named route.
+    quiet: BTreeMap<(String, Site), Vec<usize>>,
     pub(super) names: BTreeMap<u32, String>,
     /// The guards that only one route name passes, with that name. They may read the current
     /// one through a derive.
     one_page: BTreeMap<u32, String>,
 }
 
-pub(super) type Site = (Option<u32>, Option<u32>);
+type Site = (Option<exact_plan::NodesId>, Option<ArmsId>);
 
-/// The regions at a site that a sparse route selection can emit, in plan order, or None
-/// when the plan has no sparse selection and every region is a candidate.
+/// The selected regions in plan order, or None to walk the site's ordinary children.
 pub(crate) fn route_candidates(
     plan: &Plan,
     parent: Option<exact_plan::NodesId>,
@@ -35,8 +34,8 @@ pub(crate) fn route_candidates(
         return None;
     }
     let guards = name_guards(plan);
-    let site = (parent.map(|p| p.0), arm.map(|a| a.0));
-    let kept = guards.kept.get(&site).map_or(&[][..], Vec::as_slice);
+    let site = (parent, arm);
+    let kept = guards.kept.get(&site)?;
     // Each indexed guard a selection names explicitly reads this route's name.
     let name = arms.keys().find_map(|id| guards.names.get(id));
     let quiet = name
@@ -73,6 +72,7 @@ pub(super) fn name_guards<'a>(plan: &'a Plan<'_>) -> &'a NameGuards {
                 guards.indexed.insert(id);
                 guards.by_name.entry(name.into()).or_default().push(id);
                 guards.names.insert(id, name.into());
+                guards.kept.entry((region.parent, region.arm)).or_default();
             } else if let Some(short_circuit) = route_name_guard(plan, region.subject, false) {
                 guards.other.push(id);
                 if short_circuit {
@@ -80,22 +80,26 @@ pub(super) fn name_guards<'a>(plan: &'a Plan<'_>) -> &'a NameGuards {
                 }
             }
         }
-        for (id, region) in plan.regions.iter().enumerate() {
-            let site = (region.parent.map(|p| p.0), region.arm.map(|a| a.0));
-            let quiet = guards.names.get(&(id as u32)).filter(|_| {
-                region
-                    .arms
-                    .iter()
-                    .nth(1)
-                    .is_none_or(|arm| plan.empty_arm(arm))
-            });
-            match quiet {
-                Some(name) => guards
-                    .quiet
-                    .entry((name.clone(), site))
-                    .or_default()
-                    .push(id),
-                None => guards.kept.entry(site).or_default().push(id),
+        // Component bodies and slot fills are reached through calls. The plan's
+        // child index keeps their synthetic regions out of the document root.
+        for (&site, kept) in &mut guards.kept {
+            for (id, region) in plan.regions_at(site.0, site.1) {
+                let quiet = guards.names.get(&(id as u32)).filter(|_| {
+                    region
+                        .arms
+                        .iter()
+                        .nth(1)
+                        .is_none_or(|arm| plan.empty_arm(arm))
+                });
+                if let Some(name) = quiet {
+                    guards
+                        .quiet
+                        .entry((name.clone(), site))
+                        .or_default()
+                        .push(id);
+                } else {
+                    kept.push(id);
+                }
             }
         }
         guards

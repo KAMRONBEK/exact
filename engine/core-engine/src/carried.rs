@@ -129,15 +129,27 @@ pub(super) fn button_policy_in(set: Option<&dyn Set>) -> bool {
     style.with_str(|word| exact_schema::paint_order::button_policy(word, disabled))
 }
 
-/// An HTML rule is a native separator in an AppKit menu (LLP 1253.001 D1).
+/// An HTML rule separates native menu sections (LLP 1245.000 S4, LLP 1253.001 D1).
 #[cfg(exact_native)]
-pub(super) fn separator_role(kind: exact_scene::Kind, properties: &Properties) -> Option<u32> {
-    (cfg!(exact_host_appkit)
-        && kind == exact_scene::Kind::Box
-        && properties
-            .string(StringProperty::SemanticTag)
-            .is_some_and(|tag| tag == "hr"))
-    .then_some(exact_scene::Role::Separator as u32)
+pub(super) fn separator_role(
+    kind: exact_scene::Kind,
+    row: &exact_core::scene_delta::TextNode,
+    core: &exact_core::CoreSession,
+) -> Option<u32> {
+    use exact_scene::Role;
+    if !(cfg!(exact_host_appkit) || crate::native::UIKIT_BAR_MENUS)
+        || kind != exact_scene::Kind::Box
+        || row.properties.string(StringProperty::SemanticTag)? != "hr"
+    {
+        return None;
+    }
+    if !cfg!(exact_host_appkit) {
+        let parent = core.reader().get(row.layout?.parent?)?;
+        if parent.properties.role() != Some(Role::Menu as u32) {
+            return None;
+        }
+    }
+    Some(Role::Separator as u32)
 }
 
 /// Audio shares the source and transport flags of its VideoMedia row.

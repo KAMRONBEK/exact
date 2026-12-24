@@ -565,13 +565,29 @@ impl PresentedApp {
     }
 }
 
+pub(super) const HELPER_SIGNING: &str = "host.macos.resources with a helper requires exact build macos --release --profile direct without --unsigned";
+
+fn permits_helper(options: &MacosBuildOptions) -> bool {
+    use exact_toolchain_api::DistributionProfile::Direct;
+    options.release && !options.unsigned && matches!(options.profile, None | Some(Direct))
+}
+
+/// Check a distribution mode that cannot sign a nested executable.
+pub fn require_no_helper(app_dir: &Path) -> Result<(), String> {
+    reject_if!(crate::resources::declares_helper(app_dir)? => HELPER_SIGNING.into());
+    Ok(())
+}
+
 pub fn record_signing_plan(
     result: &mut serde_json::Value,
     app_dir: &Path,
-    unsigned: bool,
+    options: &MacosBuildOptions,
     blockers: &mut Vec<String>,
 ) -> Result<Option<&'static str>, String> {
-    // A plan checks signing inputs without staging or validating bundle resources.
+    // Plans inspect destinations without opening any resource files.
+    if crate::resources::declares_helper(app_dir)? && !permits_helper(options) {
+        blockers.push(HELPER_SIGNING.into());
+    }
     if !app_dir.join("modules").is_dir() || !crate::admit::granted(app_dir, local::APPLE_SIGN_IN)? {
         return Ok(None);
     }
@@ -579,7 +595,7 @@ pub fn record_signing_plan(
     let packages = local::macos(&plan, app_dir)?;
     if packages.apple_sign_in {
         result["entitlements"] = crate::plist::module_entitlements(&packages).into();
-        if unsigned {
+        if options.unsigned {
             result["steps"] = serde_json::json!([APPLE_SIGN_IN_PROFILE]);
             return Ok(Some(APPLE_SIGN_IN_PROFILE));
         }
@@ -591,7 +607,9 @@ pub fn record_signing_plan(
 fn compile_presented_app(
     app_dir: &Path,
     inputs: Option<&mut Vec<PathBuf>>,
+    allow_helper: bool,
 ) -> Result<PresentedApp, BuildError> {
+    let resources = crate::resources::plan(app_dir, allow_helper).map_err(BuildError::Admission)?;
     let (plan, map, envelope, account) = compile_mapped_app(app_dir, inputs)?;
     if let Some((full, sites)) = map.unpruned() {
         crate::admit::check_macos_plan(full, app_dir, Some(sites), false, true)
@@ -602,7 +620,7 @@ fn compile_presented_app(
     let (plan_bytes, plan_digest) = crate::bundle_plan::encode(&plan, envelope.as_deref());
     Ok(PresentedApp {
         map,
-        resources: crate::resources::plan(app_dir).map_err(BuildError::Admission)?,
+        resources,
         packages: local::macos(&plan, app_dir).map_err(BuildError::Admission)?,
         plan_bytes,
         plan_digest,
@@ -654,7 +672,7 @@ pub fn build_artifacts(
     }
     config.validate()?;
 
-    let compiled = compile_presented_app(&app_dir, None)?;
+    let compiled = compile_presented_app(&app_dir, None, permits_helper(options))?;
     let has_identity = options.signing_identity.is_some();
     reject_if!(compiled.packages.apple_sign_in && (!options.unsigned || has_identity) =>
         BuildError::AppleSignIn);
@@ -674,6 +692,7 @@ fn build_compiled(
     mut decision: Option<(&Path, serde_json::Value)>,
 ) -> Result<(MacosProduct, Option<MacosPackage>), BuildError> {
     let plan = &compiled.plan;
+    let declared_helper = compiled.resources.helper();
     let origin = compiled.origin_envelope.as_deref();
     let documents =
         crate::reader::documents(plan, app_dir, origin.is_some()).map_err(BuildError::Admission)?;
@@ -984,7 +1003,14 @@ fn build_compiled(
     }
     if signed {
         sign_frameworks(&contents_dir, identity.unwrap_or("-"), hardened_runtime)?;
-        package::sign_app(&stage_bundle, identity, capture.then_some(&entitlements))?;
+        let child = declared_helper.map(|path| contents_dir.join(path));
+        package::sign_app(
+            &stage_bundle,
+            &config.bundle_id,
+            child.as_deref(),
+            identity,
+            capture.then_some(&entitlements),
+        )?;
     }
     if let Some(profile) = release.notary_profile {
         package::notarize(&stage_bundle, profile)?;
@@ -1126,7 +1152,7 @@ pub fn build_dev_generation_observing(
     let app_dir = resolve(app_dir)?;
 
     let mut config = MacosAppConfig::load(&app_dir)?;
-    let compiled = compile_presented_app(&app_dir, inputs).map_err(|e| e.to_string())?;
+    let compiled = compile_presented_app(&app_dir, inputs, false).map_err(|e| e.to_string())?;
     reject_if!(compiled.packages.apple_sign_in => BuildError::AppleSignIn.to_string());
     let (compatible, mut report) =
         compatibility::requirements(&compiled, &config, &app_dir, app_has_worlds(&app_dir)?);

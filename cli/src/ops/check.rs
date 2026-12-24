@@ -18,6 +18,14 @@ const CANVAS_ROTATION: &str =
 const ANDROID_DETENT: &str =
     "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets.";
 
+fn direct_profile(request: &Request) -> bool {
+    request
+        .args
+        .get("profile")
+        .and_then(|_| request.string("profile"))
+        .is_none_or(|value| value.eq_ignore_ascii_case("direct"))
+}
+
 fn check_standalone(
     request: &Request,
     host: &str,
@@ -37,7 +45,7 @@ fn check_standalone(
         && !flag("allow-unpinned-host-pack")
         && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
     let release = flag("release");
-    let direct = arg("profile").unwrap_or("direct") == "direct";
+    let direct = direct_profile(request);
     if manifest.json.get("share_target").is_some() && !matches!(host, "web" | "preview") {
         if host != "ios" {
             return Err("Remove share_target for this host. Only the web and standalone iOS apps receive shares.".into());
@@ -299,20 +307,21 @@ pub(super) fn check_source(
             }
             return None;
         }
-        match session.check_target(&path, request.host, &mut report.files) {
+        let compiled = session.check_target(&path, request.host, &mut report.files);
+        let (plan, map, is_origin) = match compiled {
             Ok(Ordinary(plan, map)) if host == "ios" => {
                 match exact_apple_tool::build::fixed_answers(map.compiled_app_root(), plan) {
-                    Ok(plan) => Some((host, plan, map, false)),
+                    Ok(plan) => Some((plan, map, false)),
                     Err(why) => {
                         target_findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
                         None
                     }
                 }
             }
-            Ok(Ordinary(plan, map)) => Some((host, plan, map, false)),
+            Ok(Ordinary(plan, map)) => Some((plan, map, false)),
             Ok(Collection(coll)) if host == "ios" => {
                 match exact_apple_tool::build::admit_ios_collection(&path, coll) {
-                    Ok((plan, map)) => Some((host, plan, map, true)),
+                    Ok((plan, map)) => Some((plan, map, true)),
                     Err(failure) => {
                         target_findings = failure.outcome().findings;
                         None
@@ -340,7 +349,7 @@ pub(super) fn check_source(
                         return None;
                     }
                 }
-                Some((host, coll.plan.into_plan(), coll.map, true))
+                Some((coll.plan.into_plan(), coll.map, true))
             }
             Err(errors) => {
                 report.diagnostics.retain(|d| d.error.is_warning());
@@ -354,7 +363,17 @@ pub(super) fn check_source(
                 }));
                 None
             }
+        }?;
+        // Scroll view selection also checks the app's bundle resources.
+        if host == "macos"
+            && (!direct_profile(request) || request.flags.get("unsigned") == Some(&true))
+        {
+            if let Err(why) = exact_macos::build::require_no_helper(map.compiled_app_root()) {
+                target_findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
+                return None;
+            }
         }
+        Some((host, plan, map, is_origin))
     });
     let mut findings = Vec::with_capacity(report.diagnostics.len());
     let mut holes = Vec::new();

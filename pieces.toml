@@ -580,6 +580,7 @@ grow = [
   [11, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
   [18, "Apps get the source location and remedy for each unsupported video setting while Mac builds preserve other linker errors and iOS plans distinguish a missing player from an unsupported setting."],
   [24, "The Windows Hello source build locates Cargo offline and rechecks the source after staging so an edit cannot replace the previous executable with a stale build."],
+  [17, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
 ]
 
 [[piece]]
@@ -1567,6 +1568,7 @@ grow = [
   [20, "The iOS builder and installed SDK include background audio for linked app-owned players, explain incompatible requests and show the selected mode in module inspection."],
   [48, "An iOS or macOS app can accept input while a live query snapshot encodes and retire the subscription without waiting for the provider to produce another value."],
   [264, "Apple providers and the Mac release host can import Swift packages that depend on C libraries by using the selected destination’s module maps, header paths and system links."],
+  [246, "iOS apps can keep a live heading beside Back and show accessible menu sections with symbols and subtitles while macOS omits the UIKit presenter."],
 ]
 
 [[piece]]
@@ -2778,6 +2780,7 @@ grow = [
   [112, "Prepare reproducible typed answers under the bounded interpreter (LLP 1231.000 D26)."],
   [5, "Compile packed Windows web modules against the evaluator's Wasm sysroot and check the compiler argument."],
   [4, "Carry a changed border pattern through the painted display list without altering solid paint rows."],
+  [50, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
 ]
 
 [[piece]]
@@ -3793,6 +3796,7 @@ grow = [
   [83, "Android apps draw progress, keep button captions legible as backgrounds change, inherit requested fonts and detect unreadable animation bindings before launch."],
   [14, "An app's haptic(kind) actions play touch feedback on Android, through a class, a JNI call and a package check that only an app with such an action carries."],
   [17, "Android apps receive one load or error for the bitmap still requested after a timer, dialog change, file retry or scene recovery."],
+  [5, "Compile Android apps that show no image. An Android app without images did not compile."],
 ]
 
 [[piece]]
@@ -5080,6 +5084,8 @@ grow = [
   [146, "Mac apps can bundle a stdio helper and serve local MCP calls over a private socket with separate consent for connections and approval for writes."],
   [16, "Apps get the source location and remedy for each unsupported video setting while Mac builds preserve other linker errors and iOS plans distinguish a missing player from an unsupported setting."],
   [32, "Stores where a window opened with a target name was closed, and keeps a window's top edge when its page covers the title bar or attaches a toolbar, so that the window reopens in the same place."],
+  [1, "iOS apps can keep a live heading beside Back and show accessible menu sections with symbols and subtitles while macOS omits the UIKit presenter."],
+  [155, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
 ]
 
 [[piece]]

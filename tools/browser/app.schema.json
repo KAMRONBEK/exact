@@ -1946,6 +1946,19 @@
           "type": "object",
           "description": "The macos host's settings.",
           "properties": {
+            "resources": {
+              "description": "Copy app-relative files or directories under Resources/. A signed direct release can also place one self-contained arm64 macOS executable at Helpers/<name>.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["from", "to"],
+                "additionalProperties": false,
+                "properties": {
+                  "from": { "type": "string", "minLength": 1 },
+                  "to": { "type": "string", "minLength": 1 }
+                }
+              }
+            },
             "urlSchemes": {
               "type": "array",
               "items": {

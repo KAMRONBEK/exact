@@ -938,8 +938,8 @@
         "chrome-large"
       ],
       "infrastructure": false,
-      "find": "results != nil || entries.contains { chrome($0.node)?.large == 1 }",
-      "replace": "(!column || !seeded(\"chrome-large\")) && (results != nil || entries.contains { chrome($0.node)?.large == 1 })"
+      "find": "results != nil || entries.contains { chrome($0.node)?.title_mode == 1 }",
+      "replace": "(!column || !seeded(\"chrome-large\")) && (results != nil || entries.contains { chrome($0.node)?.title_mode == 1 })"
     },
     {
       "file": "Chrome.swift",
@@ -947,8 +947,8 @@
         "chrome-large"
       ],
       "infrastructure": false,
-      "find": "c.navigationItem.largeTitleDisplayMode = row?.large == 1 ? .always : .never",
-      "replace": "c.navigationItem.largeTitleDisplayMode = row?.large == 1 && !seeded(\"chrome-large\") ? .always : .never"
+      "find": "c.navigationItem.largeTitleDisplayMode = row?.title_mode == 1 ? .always : .never",
+      "replace": "c.navigationItem.largeTitleDisplayMode = row?.title_mode == 1 && !seeded(\"chrome-large\") ? .always : .never"
     },
     {
       "file": "Chrome.swift",

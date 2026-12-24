@@ -104,12 +104,43 @@ pub(super) fn checked(cmd: &mut Command, op: &str) -> Result<Output, String> {
     Ok(output)
 }
 
+fn verification(path: &Path) -> Command {
+    let mut verify = Command::new("/usr/bin/codesign");
+    verify.args(["--verify", "--deep", "--strict"]).arg(path);
+    verify
+}
+
 pub(super) const MCP_RELAY: &str = "Helpers/exact-mcp";
 
 pub(super) fn sign_app(
     bundle: &Path,
+    identifier: &str,
+    helper: Option<&Path>,
     identity: Option<&str>,
     entitlements: Option<&Path>,
+) -> Result<(), String> {
+    sign_bundle(
+        bundle,
+        identifier,
+        helper,
+        identity,
+        entitlements,
+        |cmd, op| checked(cmd, op).map(|_| ()),
+    )
+}
+
+pub(super) fn verify(path: &Path) -> Result<(), String> {
+    checked(&mut verification(path), "verify signature with codesign")?;
+    Ok(())
+}
+
+pub(super) fn sign_bundle(
+    bundle: &Path,
+    identifier: &str,
+    helper: Option<&Path>,
+    identity: Option<&str>,
+    entitlements: Option<&Path>,
+    mut run: impl FnMut(&mut Command, &str) -> Result<(), String>,
 ) -> Result<(), String> {
     let signer = || {
         let mut cmd = Command::new("/usr/bin/codesign");
@@ -120,23 +151,28 @@ pub(super) fn sign_app(
         cmd
     };
     let contents = bundle.join("Contents");
-    let helper = contents.join(MCP_RELAY);
-    reject_if!(contents.is_symlink() || contents.join("Helpers").is_symlink() || helper.is_symlink() =>
+    let relay = contents.join(MCP_RELAY);
+    reject_if!(contents.is_symlink() || contents.join("Helpers").is_symlink() || relay.is_symlink() =>
         "build a fresh app with a regular helper inside Contents/Helpers");
-    if helper.try_exists().map_err(|e| e.to_string())? {
-        checked(signer().arg(helper), "sign macOS MCP relay")?;
+    if relay.try_exists().map_err(|e| e.to_string())? {
+        run(signer().arg(relay), "sign macOS MCP relay")?;
     }
-    let mut app = signer();
-    if let Some(file) = entitlements {
-        app.arg("--entitlements").arg(file);
+    if let Some(path) = helper {
+        let mut child = signer();
+        child
+            .arg("--identifier")
+            .arg(format!("{identifier}.helper"));
+        run(child.arg(path), "sign Mac helper")?;
     }
-    checked(app.arg(bundle), "sign macOS app")?;
-    verify(bundle)
-}
-
-pub(super) fn verify(path: &Path) -> Result<(), String> {
-    run_tool!("codesign", "--verify", "--deep", "--strict", path =>
-        "verify signature with codesign")?;
+    let mut parent = signer();
+    if let Some(plist) = entitlements {
+        parent.arg("--entitlements").arg(plist);
+    }
+    run(parent.arg(bundle), "codesign failed")?;
+    if let Some(path) = helper {
+        run(&mut verification(path), "verify Mac helper signature")?;
+    }
+    run(&mut verification(bundle), "verify signature with codesign")?;
     Ok(())
 }
 
@@ -249,7 +285,16 @@ pub(super) fn stage_image(
         verify(&staged_app)?;
     }
     if let Some(id) = identity.filter(|_| !product.hardened_runtime) {
-        sign_app(&staged_app, Some(id), None)?;
+        let contents = staged_app.join("Contents");
+        let helpers = contents.join("Helpers");
+        // Only the build knows which executable the app declared.
+        let declared = helpers.try_exists().map_err(|e| e.to_string())?
+            && fs::read_dir(&helpers)
+                .map_err(|e| e.to_string())?
+                .any(|entry| entry.map_or(true, |e| e.path() != contents.join(MCP_RELAY)));
+        reject_if!(declared =>
+            "sign the app and helper together with exact build macos --release --profile direct --sign-identity");
+        sign_app(&staged_app, &product.identifier, None, Some(id), None)?;
     }
     #[cfg(unix)]
     std::os::unix::fs::symlink("/Applications", stage.join("Applications"))

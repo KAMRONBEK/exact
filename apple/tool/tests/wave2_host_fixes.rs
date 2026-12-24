@@ -748,8 +748,8 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
         ),
         (
             "wrong_reader",
-            "row.large == 1, row.scroll == id, row.bar != 2",
-            "row.large == 1, row.bar != 2",
+            "row.title_mode == 1, row.scroll == id, row.bar != 2",
+            "row.title_mode == 1, row.bar != 2",
             "unselected list moved under the bar",
         ),
         (
@@ -856,6 +856,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         "Shortcuts.swift",
         "ArrangementBar.swift",
         "ChromeReadout.swift",
+        "LeadingTitle.swift",
         "Control.swift",
         "NoTestIdentifiers.swift",
     ]

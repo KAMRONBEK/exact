@@ -325,6 +325,8 @@ impl MacosAppConfig {
 /// Options for building a native macOS `.app` bundle.
 #[derive(Clone, Debug, Default)]
 pub struct MacosBuildOptions {
+    /// Source builds use direct distribution unless the caller selects another profile.
+    pub profile: Option<exact_toolchain_api::DistributionProfile>,
     pub release: bool,
     pub unsigned: bool,
     pub out_dir: Option<PathBuf>,

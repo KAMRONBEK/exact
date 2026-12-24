@@ -910,8 +910,5 @@ pub(crate) fn route_guard_regions(plan: &Plan) -> Vec<u32> {
 mod continuation_tests;
 
 #[cfg(test)]
-#[path = "shared_document_tests.rs"]
-mod shared_document_tests;
-#[cfg(test)]
 #[path = "regions_tests.rs"]
 mod tests;

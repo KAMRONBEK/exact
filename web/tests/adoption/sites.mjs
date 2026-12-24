@@ -4,6 +4,7 @@ import {join, resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {tool} from '../../../tools/browser/paths.mjs';
 import {documentFor} from '../routes-publication.mjs';
+import {routeScripts} from '../support/route-scripts.mjs';
 
 const request = readFileSync(join(import.meta.dir, 'request.contract'), 'utf8');
 const read = 'source read(id: number) -> number[]:\n  url "https://rows.example/list/{id}"\n\n';
@@ -106,28 +107,43 @@ export function regionScripts(dir, mutate) {
     }
     return `<script type="importmap">${JSON.stringify(map)}</script>`;
   });
-  return {seal, chunk};
+  return {seal, chunk, isChunk: path => bodies.has(path)};
 }
 
-// Constant requests can share the activation script. An import map can follow it.
+// Activation can include the request launch. Skip the inspector, retry script and import map.
 export function activationScript(html, path = '/') {
-  const start = Math.max(html.lastIndexOf('<script>'), html.lastIndexOf('<script data-exact-route-requests>'));
+  const tag = [...html.matchAll(/<script(?: data-exact-route-requests)?(?: src="(\/regions\/[^"]+)"[^>]*)?>/g)].at(-1);
+  const start = tag?.index ?? -1;
   const end = html.indexOf('</script>', start);
   if (start < 0 || end < 0) throw Error('No activation script on ' + path);
-  return {start, bodyStart: html.indexOf('>', start) + 1, end};
+  return {start, bodyStart: start + tag[0].length, end, src: tag[1]};
 }
 
-// Hold the actual bytes on the wire. The original inline script still executes in its document.
+// A script with src ignores text inside its tag. Instrument the file and publish its new digest.
+export function documentScripts(dir) {
+  const files = routeScripts();
+  function split(html, instrument, path) {
+    const {start, bodyStart, end, src} = activationScript(html, path);
+    const tail = end + '</script>'.length;
+    const script = src
+      ? files.edit(dir, html.slice(start, tail), source => instrument(source, src))
+      : html.slice(start, bodyStart) + instrument(html.slice(bodyStart, end)) + '</script>';
+    return {before: html.slice(0, start), script, after: html.slice(tail)};
+  }
+  return {split, region: path => files.region(dir, path)};
+}
+
+// Stop the document at the activation tag so the browser can use the cold controls.
 export function site(dir, moment, mutate = s => s, policy = false) {
-  const {seal,chunk} = regionScripts(dir, mutate);
+  const {seal, chunk, isChunk} = regionScripts(dir, mutate);
+  const classic = documentScripts(dir);
+  const edit = source => mutate(source.replaceAll('https://rows.example', server.url.origin));
   const eof = Promise.withResolvers(), requested = Promise.withResolvers(), reply = Promise.withResolvers(), returned = Promise.withResolvers();
   const image = Promise.withResolvers(), imageRequested = Promise.withResolvers();
-  let activation;
   let scripts = 0, chunks = 0, resources = 0, delayTemplate = false;
   const server = Bun.serve({hostname:'127.0.0.1', port:0, async fetch(req) {
     const path = new URL(req.url).pathname;
     if (path === '/returned') { returned.resolve(await req.json()); return new Response(null,{status:204}); }
-    if (path === '/activation.js')return new Response(activation,{headers:{'content-type':'text/javascript'}});
     if (path === '/eager.png') {
       if(scripts===2){imageRequested.resolve();await image.promise;}
       return new Response(null,{status:204,headers:{'cache-control':'no-store'}});
@@ -139,41 +155,45 @@ export function site(dir, moment, mutate = s => s, policy = false) {
       return Response.json([1,2]);
     }
     if (path.startsWith('/regions/')) {
-      const source = await Bun.file(join(dir, path)).text();
+      if (!isChunk(path)) return classic.region(path);
+      const source = chunk(path);
       chunks++;
       // The continuation can declare its route manifest before its export.
       if (delayTemplate || (moment === 'chunk' && source.includes('export default function({r,regionState,'))) {
         requested.resolve(); await reply.promise;
       }
-      return new Response(chunk(path), {headers:{'content-type':'text/javascript'}});
+      return new Response(source, {headers:{'content-type':'text/javascript'}});
     }
     if (!['/', '/home', '/away', '/detail'].includes(path)) return new Response(null, {status:404});
     const file = path === '/' ? 'index.html' :
       documentFor(await Bun.file(join(dir,'routes.json')).json(), path).document;
-    const html = seal(mutate((await Bun.file(join(dir,file)).text()).replaceAll('https://rows.example', server.url.origin)));
-    const {start, bodyStart, end} = activationScript(html, path);
-    const before = html.slice(0, start) + (moment === 'back-image' ? '<img src="/eager.png" alt="">' : '');
+    const html = seal(edit(await Bun.file(join(dir,file)).text()));
     scripts++;
+    const stream = scripts === 2 && (moment === 'back-stream' || moment === 'back-image');
+    const signal = stream ? '\n;window.scriptArrived=true;window.onScriptArrival?.();' : '';
+    const {before, script, after} = classic.split(html, (source, src) => (src ? edit(source) : source) + signal, path);
+    // The pending image must delay load without adding a row to the app's root.
+    const prefix = moment === 'back-image' ? before.replace('</head>',
+      '<script>document.head.appendChild(new Image()).src="/eager.png";document.currentScript.remove()</script></head>') : before;
     const headers = {'content-type':'text/html'};
     if (moment?.startsWith('back')) headers['cache-control'] = 'no-store';
     if (policy) headers['content-security-policy'] = "script-src-attr 'none'";
-    if (!(moment === 'script' && scripts === 1 || moment?.startsWith('back') && scripts === 2)) return new Response(before + html.slice(start), {headers});
+    if (!(moment === 'script' && scripts === 1 || moment?.startsWith('back') && scripts === 2)) return new Response(prefix + script + after, {headers});
     if(moment==='back-loaded'){
-      // Complete parsing and native restoration before the test attaches the saved script.
-      activation = html.slice(bodyStart, end);
+      // Keep the saved script out of reach of the retry script until native restoration.
       requested.resolve();
-      return new Response(before+'<script type="text/plain" id="activation"></script>'+html.slice(end+'</script>'.length),{headers});
+      return new Response(before + '<template id="activation">' + script + '</template>' + after, {headers});
     }
     return new Response(new ReadableStream({async start(body) {
       const bytes = new TextEncoder();
-      body.enqueue(bytes.encode(before));
+      body.enqueue(bytes.encode(prefix));
       requested.resolve();
       await reply.promise;
-      if(moment==='back-stream'||moment==='back-image'){
-        body.enqueue(bytes.encode(html.slice(start,end)+'\n;window.scriptArrived=true;window.onScriptArrival?.();</script>'));
+      if (stream) {
+        body.enqueue(bytes.encode(script));
         await eof.promise;
-        body.enqueue(bytes.encode(html.slice(end+'</script>'.length)));
-      }else body.enqueue(bytes.encode(html.slice(start)));
+        body.enqueue(bytes.encode(after));
+      } else body.enqueue(bytes.encode(script + after));
       body.close();
     }}), {headers});
   }});
@@ -183,12 +203,13 @@ export function site(dir, moment, mutate = s => s, policy = false) {
 
 export function activateLoaded(page) {
   return page.evaluate(()=>new Promise((done,fail)=>{
-    const script=document.createElement('script');
-    script.src='/activation.js';script.onload=done;script.onerror=fail;
     const placeholder=document.getElementById('activation');
+    const script=placeholder.content.firstElementChild;
+    script.onload=done;script.onerror=fail;
     // In the original stream the parser reaches this map only after adoption counts the rows.
     const map=placeholder.nextElementSibling;
     if(map?.matches('script[type="importmap"]'))document.head.append(map);
     placeholder.replaceWith(script);
+    if (!script.src) done();
   }));
 }

@@ -247,7 +247,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
           if hidesNavigationBar(self, group) { nav.isNavigationBarHidden = true }
           #if NAV_CHROME
             if !nav.isNavigationBarHidden, let top = group.last, let page = stack.last,
-              chrome(top.node)?.large == 1
+              chrome(top.node)?.title_mode == 1
             {
               projectChromeTitle(page, top.node, in: snapshot, on: nav.navigationBar)
             }

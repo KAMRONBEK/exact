@@ -3,7 +3,7 @@
   const root = check.parentElement;
   const activation = check.previousElementSibling;
   check.remove();
-  if (root.sessionHost || !activation?.matches('script')) return;
+  if (!root || root.sessionHost || !activation?.matches('script')) return;
 
   async function retry(script) {
     for (let attempt = 0; attempt < 2; attempt++) {

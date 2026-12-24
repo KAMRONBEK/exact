@@ -3213,6 +3213,7 @@ dependencies = [
  "exact-scene",
  "exact-scene-images",
  "exact-schema",
+ "exact-toolchain-api",
  "exact-vector",
  "icu_casemap",
  "icu_normalizer",

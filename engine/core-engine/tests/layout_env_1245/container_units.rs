@@ -579,7 +579,7 @@ fn moving_edge_keeps_the_controller_and_scroll_reader_while_the_policy_changes()
         assert_eq!(mounted(&mut engine, &scene, "moving-edge-root"), route);
         assert_eq!(mounted(&mut engine, &scene, "moving-edge-scroll"), list);
         let chrome = scene.row::<Chrome>(route.node).unwrap().0;
-        assert_eq!((chrome.large, chrome.scroll), (1, list.node));
+        assert_eq!((chrome.title_mode, chrome.scroll), (1, list.node));
         let data = scene
             .row::<NativeViewData>(route.node)
             .unwrap()
@@ -629,7 +629,7 @@ fn duo_status_bar_toggles_on_the_same_controller_and_scroll_view() {
         assert_eq!(mounted(&mut engine, &scene, "status-bar-root"), route);
         assert_eq!(mounted(&mut engine, &scene, "status-bar-scroll"), scroll);
         let chrome = scene.row::<Chrome>(route.node).unwrap().0;
-        assert_eq!((chrome.large, chrome.scroll), (0, scroll.node));
+        assert_eq!((chrome.title_mode, chrome.scroll), (0, scroll.node));
         assert_eq!(
             scene.row::<SystemBars>(route.node).unwrap().0.visibility,
             visibility
