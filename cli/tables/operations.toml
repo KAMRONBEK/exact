@@ -1156,14 +1156,14 @@ output = '''
 verb = "inspect"
 summary = "Inspect a node's source, styles and layout."
 description = """
-Show the declaring component, inlined calls from inner to outer, shared use
-site, style tokens and the presented value and origin of text_color and
-row_gap. Omit the test id to inspect the held selection. iOS requires a test id."""
+Show the declaring component, inlined calls (inner first), shared use site,
+style tokens, and the value and origin of text_color and row_gap.
+Without an id, use the held selection; iOS needs an id."""
 handler = "exact_session::cli::inspect"
 hosts = ["web", "ios"]
 engine = true
 target = { name = "test-id", required = false, help = "The node's test id." }
-flags = [{ name = "text-lines", help = "Add web subtree boxes and line advances in viewport CSS pixels. Engine and iOS targets report unsupported." }]
+flags = [{ name = "text-lines", help = "Add subtree boxes and line advances in CSS px (web)." }]
 side_effects = []
 progress = "none"
 cancellation = "instant"

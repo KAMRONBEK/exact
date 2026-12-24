@@ -3067,14 +3067,14 @@ exact inspect: Inspect a node's source, styles and layout.
 
 Usage: exact inspect [host] [test-id] [--text-lines]
 
-Show the declaring component, inlined calls from inner to outer, shared use
-site, style tokens and the presented value and origin of text_color and
-row_gap. Omit the test id to inspect the held selection. iOS requires a test id.
+Show the declaring component, inlined calls (inner first), shared use site,
+style tokens, and the value and origin of text_color and row_gap.
+Without an id, use the held selection; iOS needs an id.
 
 Hosts: web, ios; or none, for the session's engine.
 Target: <test-id>, optional. The node's test id.
 Flags:
-  --text-lines  Add web subtree boxes and line advances in viewport CSS pixels. Engine and iOS targets report unsupported.
+  --text-lines  Add subtree boxes and line advances in CSS px (web).
 Global flags: --json, --strict, --help.
 Side effects: none.
 Progress: none. Cancellation: instant.
