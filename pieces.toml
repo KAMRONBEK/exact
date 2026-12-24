@@ -2631,6 +2631,7 @@ grow = [
   [3, "Let apps with a game world build for release again. A release product leaves out the workspace table's code unless the app has such a table."],
   [183, "Apps can inspect ordinary form changes while engine screen reads, turn records and CLI receipts keep password edits and transformed copies private."],
   [139, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
+  [1, "Android apps draw in the light or dark scheme they choose with setScheme, in every window."],
 ]
 
 [[piece]]
