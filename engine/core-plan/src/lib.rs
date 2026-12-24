@@ -49,8 +49,8 @@ mod paint_field;
 pub use computed::{
     bind_border, bind_guarded_border, bind_guarded_style, bind_painted_style, bind_scalar_style,
     bind_selected_style, bind_style, display_forms, flex_columns, forms, guard_calls,
-    guarded_forms, literal_value, math_px, may_return_unit, needs_guard_calls, open_line_height,
-    open_style_supported, parse_scalar_open, parse_scalar_open_with,
+    guarded_forms, inherits_family, literal_value, math_px, may_return_unit, needs_guard_calls,
+    open_line_height, open_style_supported, parse_scalar_open, parse_scalar_open_with,
     parse_scalar_open_with_numbers, solvers, themed_line_height, BoundStyle, Declaration, GridLink,
     LineHeights, Mounted, StyleLink, StyleUnit, StyleWrite, SCALAR_STYLES,
 };
@@ -777,7 +777,9 @@ pub use style_selection::{
     uses_selectable_paragraph, uses_selection_group, uses_text_selection, OffsetLink, StyleOptOuts,
     OFFSET_BASES, POSITIONED_VIEWPORT_GEOMETRY,
 };
-pub use translate::{linked_declaration, linked_literal, names_text_style};
+pub use translate::{
+    linked_declaration, linked_literal, names_text_style, plan_uses_hrefs, plan_uses_link_role,
+};
 mod style_selection;
 use style_selection::{binding_name, ordinal};
 pub(crate) use terminal::style as terminal_style;

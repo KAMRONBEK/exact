@@ -116,6 +116,7 @@ Every host accepts all seven fields of `exactTime()`.
 | `visibilityState` | `string` | Web, Android, macOS | `"visible"` |
 | `hasFocus` | `bool` | Web, Android, macOS, Linux | `true` |
 | `canShare` | `bool` | Web | `true` on iOS and macOS, `false` on Android and Linux |
+| [`pictureInPictureEnabled`](../web/INTERACTIONS.md#float-a-video) | `bool` | Web | `false` |
 | `onLine` | `bool` | Web | `true` |
 | `navigationType` | `string` | Web | `""` |
 | `name` | `string` | macOS (the window's name) | `""`. The web refuses it |

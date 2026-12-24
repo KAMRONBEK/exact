@@ -45,6 +45,14 @@ impl SubstitutionValue for Expr {
     }
 }
 
+/// A named operation addresses the whole lifted resource. For a row use
+/// remember the first such reference, including through a slot fill.
+#[derive(Clone, Default)]
+pub(super) struct Resources {
+    pub names: BTreeMap<String, String>,
+    pub row_operation: Option<std::rc::Rc<OnceCell<String>>>,
+}
+
 /// Replacements by name, applied under the binders in force.
 pub(super) struct Subst<'m, T> {
     map: &'m BTreeMap<String, T>,
@@ -71,7 +79,7 @@ pub(super) struct Subst<'m, T> {
     /// `pending(r)`, `failed(r)`, `failure(r)` and `refresh r` name the lifted
     /// resource identifier even though value reads of `r` expand to the
     /// visit-lookup expression.
-    resources: Option<&'m BTreeMap<String, String>>,
+    pub(super) resources: Option<&'m Resources>,
 }
 
 impl<'m, T: SubstitutionValue> Subst<'m, T> {
@@ -89,8 +97,8 @@ impl<'m, T: SubstitutionValue> Subst<'m, T> {
         }
     }
 
-    pub(super) fn with_resources(mut self, resources: &'m BTreeMap<String, String>) -> Self {
-        if !resources.is_empty() {
+    pub(super) fn with_resources(mut self, resources: &'m Resources) -> Self {
+        if !resources.names.is_empty() {
             self.resources = Some(resources);
         }
         self
@@ -100,7 +108,12 @@ impl<'m, T: SubstitutionValue> Subst<'m, T> {
         if self.binders.iter().any(|(b, _)| b == name) {
             return None;
         }
-        self.resources?.get(name).map(String::as_str)
+        let resources = self.resources?;
+        let root = resources.names.get(name)?;
+        if let Some(first) = &resources.row_operation {
+            first.get_or_init(|| name.to_owned());
+        }
+        Some(root)
     }
 
     /// The same substitution, and `map` into the bodies of the calls it

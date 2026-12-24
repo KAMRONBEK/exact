@@ -643,8 +643,12 @@ component Label
         let plain = super::expand(&file).unwrap();
         let (typed, errors) = super::expand_typed(&file);
         assert!(errors.is_empty(), "{errors:?}");
+        let checked = super::Expanded {
+            decided_arms: true,
+            ..Default::default()
+        };
         let (app, bodies, errors) =
-            super::expand_selective_sites(&file, &["Editor".into()].into(), None, (false, true));
+            super::expand_selective_sites(&file, &["Editor".into()].into(), None, false, &checked);
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(app.root.name, "App");
         assert_eq!(app.root.states[0].name, "nav");

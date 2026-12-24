@@ -644,7 +644,7 @@ fn seeded_hybrid_verify_enforces_native_view_p9_isolation_and_presence() {
 }
 
 #[test]
-fn seeded_module_abi_edit_changes_the_emitted_dex_binding() {
+fn seeded_module_abi_and_license_text_must_match_the_provider_dex() {
     use std::fs;
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("app");
@@ -661,6 +661,15 @@ fn seeded_module_abi_edit_changes_the_emitted_dex_binding() {
         "package exact.local.meter\n",
     )
     .unwrap();
+    let aar = crate::tests::zip(
+        &[
+            ("AndroidManifest.xml", b"<manifest/>", 0),
+            ("third_party_licenses.txt", b"Terms", 8),
+        ],
+        false,
+        None,
+    );
+    fs::write(module.join("android/meter.aar"), aar).unwrap();
     let stage = |ty: &str| {
         fs::write(
             module.join("module.contract"),
@@ -696,27 +705,32 @@ fn seeded_module_abi_edit_changes_the_emitted_dex_binding() {
             "0000000000001100 T Java_exact_android_LocalCalls_{method}\n"
         ));
     }
-    let verify = |plan: &[u8], release: &[u8], dex: &[u8]| {
-        let apk = build_zip(
-            &[
-                ("AndroidManifest.xml", b"manifest", 0),
-                ("resources.arsc", b"res", 0),
-                ("classes.dex", dex, 0),
-                ("assets/app.plan", plan, 0),
-                ("assets/ExactModules.json", release, 0),
-                ("lib/arm64-v8a/libexact_android.so", &elf(PAGE), 0),
-            ],
-            true,
-        );
+    let verify = |plan: &[u8], release: &[u8], dex: &[u8], notices: Option<&[u8]>| {
+        let so = elf(PAGE);
+        let mut entries = vec![
+            ("AndroidManifest.xml", &b"manifest"[..], 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", dex, 0),
+            ("assets/app.plan", plan, 0),
+            ("assets/ExactModules.json", release, 0),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+        ];
+        if let Some(text) = notices {
+            entries.push(("assets/ExactNotices.txt", text, 8));
+        }
+        let apk = crate::tests::zip(&entries, true, None);
         verify_hybrid_with(&apk, &HybridVerifyOptions::default(), &expected, &tools)
     };
     let (old_plan, old, before) = stage("string");
     let (new_plan, new, after) = stage("number");
-    verify(&old_plan, &old, &before).unwrap();
-    verify(&new_plan, &new, &after).unwrap();
+    let notices = Some(&b"meter.aar\nTerms\n"[..]);
+    verify(&old_plan, &old, &before, notices).unwrap();
+    verify(&new_plan, &new, &after, notices).unwrap();
     for result in [
-        verify(&new_plan, &new, &before),
-        verify(&old_plan, &old, &after),
+        verify(&new_plan, &new, &before, notices),
+        verify(&old_plan, &old, &after, notices),
+        verify(&new_plan, &new, &after, None),
+        verify(&new_plan, &new, &after, Some(b"Other terms")),
     ] {
         let err = result.unwrap_err();
         assert!(err.contains("provider DEX disagrees"), "{err}");

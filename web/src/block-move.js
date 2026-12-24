@@ -10,7 +10,7 @@ for(const type of ['compositionstart','compositionend','input','focusout']){
 // The turn can replace the field, its draft or its selection before commands run.
 function queueBlockMove(id,key,down){
   const field=document.activeElement;
-  const writable=n=>n?.hasAttribute('data-exact-editor')&&!n.readOnly&&!n.disabled&&!n.composing&&!n._eventComposing&&!n._blockComposing;
+  const writable=n=>n?.hasAttribute('data-exact-editor')&&/*atoms{*/!n._atoms?.plain&&/*}else{*//*}atoms*/!n.readOnly&&!n.disabled&&!n.composing&&!n._eventComposing&&!n._blockComposing;
   if(!liveReader||!writable(field))return;
   const {value,selectionStart:start,selectionEnd:end}=field;
   browserCommands.push([()=>focusById(id,key,node=>{

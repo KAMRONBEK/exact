@@ -3,6 +3,7 @@ use crate::Result;
 use exact_module_schema::{local, ModuleSchema};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
 use std::path::Path;
 
 #[derive(Deserialize)]
@@ -18,11 +19,14 @@ struct Contribution {
     manifests: Vec<Manifest>,
     refusals: Vec<String>,
     pins: Vec<Pin>,
+    notices: Vec<String>,
 }
 
 #[derive(Default)]
 pub(super) struct Libraries {
     pins: BTreeMap<String, Pin>,
+    seen_notices: BTreeSet<String>,
+    pub(super) notices: Vec<u8>,
     pub(super) resources: Resources,
     pub(super) refusals: Vec<String>,
 }
@@ -90,6 +94,14 @@ impl Libraries {
                 .args(artifacts);
             let bytes = super::output(&mut stage, id)?;
             result = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            for digest in result.notices {
+                let entry = scratch.path().join(&digest);
+                if self.seen_notices.insert(digest) {
+                    std::fs::File::open(entry)
+                        .and_then(|mut file| file.read_to_end(&mut self.notices))
+                        .map_err(|e| format!("{id} license text: {e}"))?;
+                }
+            }
         } else {
             for path in artifacts {
                 let name = path.file_name().unwrap().to_string_lossy();
@@ -193,8 +205,14 @@ fn manifest(input: Manifest, api: u32, requests: &mut Requests, errors: &mut Vec
             }
             (None, "uses-sdk", _) => {
                 let min = node.attribute((ANDROID, "minSdkVersion"));
-                if !empty || attrs != usize::from(min.is_some()) {
-                    refuse("unsupported uses-sdk declaration. Keep only android:minSdkVersion.");
+                let library = source.ends_with("!/AndroidManifest.xml");
+                let target = library && node.has_attribute((ANDROID, "targetSdkVersion"));
+                if !empty || attrs != usize::from(min.is_some()) + usize::from(target) {
+                    refuse(if library {
+                        "unsupported uses-sdk declaration. Keep only android:minSdkVersion and android:targetSdkVersion."
+                    } else {
+                        "unsupported uses-sdk declaration. Keep only android:minSdkVersion."
+                    });
                 }
                 let raw = min.unwrap_or("1");
                 let value = raw.trim();
@@ -236,10 +254,19 @@ out = scratch.parent
 manifests = []
 refusals = []
 pins = []
+notices = []
 
 def refuse(source, problem, remedy):
     line = f'{source}: {problem}. {remedy}.'
     refusals.append(line if line.isprintable() else repr(line))
+
+def notice(source, text):
+    digest = hashlib.sha256(text).hexdigest()
+    entry = scratch / digest
+    if not entry.exists():
+        notices.append(digest)
+        with entry.open('xb') as f:
+            f.writelines((source.encode(), b'\n', text, b'\n'))
 
 def resources(z, source, data, xml):
     entries = [e for e in z.infolist() if e.filename.startswith('res/') and not e.is_dir()]
@@ -257,7 +284,8 @@ def resources(z, source, data, xml):
     extract = not base.exists() and not refusals
     for e in entries:
         name = e.filename
-        if not re.fullmatch(r'res/(?:values|anim|animator|color|drawable|font|interpolator|layout|menu|mipmap|navigation|raw|transition|xml)(?:-[a-zA-Z0-9_+-]+)?/[a-zA-Z0-9_+-]+(?:[.]9)?[.](?:xml|png|jpg|jpeg|webp|gif|ttf|otf|json|txt|ogg|wav|mp3)', name):
+        if not (re.fullmatch(r'res/(?:values|anim|animator|color|drawable|font|interpolator|layout|menu|mipmap|navigation|raw|transition|xml)(?:-[a-zA-Z0-9_+-]+)?/[a-zA-Z0-9_+-]+(?:[.]9)?[.](?:xml|png|jpg|jpeg|webp|gif|ttf|otf|json|txt|ogg|wav|mp3)', name)
+                or re.fullmatch(r'res/raw(?:-[a-zA-Z0-9_+-]+)?/[a-zA-Z0-9_]+(?:[.]binarypb)?', name)):
             refuse(source + '!/' + name, 'unsupported Android resource path', 'Use a library with supported resource paths')
             continue
         if not extract:
@@ -297,10 +325,13 @@ def stage(source, data, product=False, nested=False):
             n = entry.filename
             if entry.is_dir() or n.startswith(('META-INF/', 'res/')) or not entry.file_size:
                 continue
-            if n in ('AndroidManifest.xml', 'R.txt', 'public.txt', 'lint.jar', 'annotations.zip'):
+            # The JSON file only tells where each license starts in the text.
+            if n in ('AndroidManifest.xml', 'R.txt', 'public.txt', 'lint.jar', 'annotations.zip', 'third_party_licenses.json'):
                 continue
             member = source + '!/' + n
-            if n == 'classes.jar' or n.startswith('libs/') and n.endswith('.jar'):
+            if n == 'third_party_licenses.txt':
+                notice(source, z.read(entry))
+            elif n == 'classes.jar' or n.startswith('libs/') and n.endswith('.jar'):
                 stage(member, z.read(entry), nested=True)
             else:
                 kind = 'consumer shrinker rules' if n == 'proguard.txt' else {
@@ -345,7 +376,7 @@ for path in map(Path, sys.argv[2:]):
     stage(path.name, path.read_bytes())
 if (scratch/'graph.json').is_file():
     locked(json.loads((scratch/'graph.json').read_text()))
-print(json.dumps(dict(manifests=manifests, refusals=refusals, pins=pins)))
+print(json.dumps(dict(manifests=manifests, refusals=refusals, pins=pins, notices=notices)))
 "#;
 
 #[cfg(test)]

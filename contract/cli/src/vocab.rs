@@ -938,9 +938,10 @@ const APPEARANCE: &str = "Explicit none on a header or root tablist keeps the au
 fn only_on(name: &str) -> Option<&'static str> {
     if name == "atoms" || name == "atomFaces" {
         return Some(
-            "a `text` or `textarea` with `markup=\"markdown\"`. No host accepts `atomFaces`. \
-             iOS, macOS and Android accept `atoms` but show the source without pills. \
-             The Windows preview accepts `atoms` only on display text. Linux and the web refuse `atoms`.",
+            "a web `textarea`. Use `atoms=\"mention\"` with `atom mention prefix=\"@\" role=\"none\"` \
+             to read the label inline. A prefix token needs a matching `atomFaces` entry and trailing whitespace. \
+             Omit `markup` for literal text. Link atoms require `markup=\"markdown\"`. \
+             Native targets refuse `atoms` and `atomFaces`.",
         );
     }
     if name == "paragraphDirs" {

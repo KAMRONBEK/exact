@@ -5,16 +5,21 @@ Set `KOTLIN_HOME` to the compiler distribution and put the SDK build tools and
 platform tools on `PATH`.
 
 The JVM check exercises fractional offsets near the end of a page. The device
-check uses the hybrid host's no-image selection. Its activity renders a small
-shop scene in a separate process. The test reads Android's tree, presses through
-a label's parent and scrolls through the containing panel. It checks a revealed
-item painted outside its row and status icon choices during height changes,
-clipping and predictive Back. It turns a mouse wheel over a nested list,
-a snapping rail, a native view and a multiline editor. It checks offset reports
-during row reveals and verifies that an aligned row cancels a pending snap.
-Back must block wheel input on the canvas of a page, sheet or centered modal
-even without a preview. The page check covers both direct Back and a swipe
-through commit.
+check uses the hybrid host's no-image selection with the production link role.
+Its activity renders a small shop in a separate process. The test reads Android's
+tree, activates a button and a link through their labels' virtual parents, and
+checks that a disabled link refuses a second click. It also scrolls the panel
+on both axes. Use an image with French system strings. Only the canvas uses
+French, so the test can check the role `lien` without changing the device
+language.
+
+The probe also checks a revealed item painted outside its row and status icon
+choices during height changes, clipping and predictive Back. It turns a mouse
+wheel over a nested list, a snapping rail, a native view and a multiline editor.
+It checks offset reports during row reveals and verifies that an aligned row
+cancels a pending snap. Back must block wheel input on the canvas of a page,
+sheet or centered modal even without a preview. The page check covers both
+direct Back and a swipe through commit.
 
 The shadow checks cover opacity, spread at fitted corners and a scrolled box
 whose shadow stays visible. A hardware frame checks the edge behind tinted
@@ -53,6 +58,7 @@ for file in "$host"/*.kt; do
         */ExactDialogHostStub.kt|*/ScrollSnapStub.kt|*/WheelScrollStub.kt|*/ExactNativeViewHostStub.kt) continue ;;
         */GrowingFieldStub.kt|*/LayoutMotionStub.kt) continue ;;
         */MaterialBackdropStub.kt|*/ExactPredictiveBackStub.kt|*/BoxShadowStub.kt|*/StatusBarStub.kt|*/Tier2Shaper.kt|*/InlineControlsStub.kt|*/ParagraphStub.kt|*/VirtualHitTestStub.kt|*/ListRevealsStub.kt|*/RoundedClipsStub.kt|*/SceneOverflowStub.kt) continue ;;
+        */LinkRoleStub.kt) file="$host/links/LinkRole.kt" ;;
     esac
     set -- "$@" "$file"
 done

@@ -284,31 +284,7 @@ impl Lowerer<'_> {
         let inline_image = tag == "image" && parent_tag.is_some_and(tags::paragraph);
         crate::images::check_tag(tag, expanded)?;
         if inline_image {
-            // Its box takes lengths alone, not the sizes it would resolve
-            // against a containing block (LLP 1011.002 §"Not built").
-            // A literal percentage, or one a choice may take.
-            fn percent(e: &contract_syntax::Expr) -> bool {
-                use contract_syntax::Expr;
-                match e {
-                    Expr::Str(t, _) => t.contains('%'),
-                    Expr::Ternary(_, yes, no, _) => percent(yes) || percent(no),
-                    Expr::Match { some, none, .. } => percent(some) || percent(none),
-                    Expr::Let { body, .. } => percent(body),
-                    _ => false,
-                }
-            }
-            if let Some(a) = expanded.iter().find(|a| {
-                matches!(
-                    a.name.as_str(),
-                    "min-width" | "max-width" | "min-height" | "max-height"
-                ) || matches!(a.name.as_str(), "width" | "height") && percent(&a.value)
-            }) {
-                return err(
-                    "lower-attr-value",
-                    format!("`{}` on an `image` in a paragraph's text: its box takes a length `width` and `height`, no percentage and no min or max size", a.name),
-                    a.span,
-                );
-            }
+            crate::images::check_box_in_text(expanded)?;
         }
         if let Some(a) = expanded.iter().find(|a| a.name == "vertical-align") {
             if !inline_image && !matches!(tag.as_str(), "th" | "td") {
@@ -741,10 +717,11 @@ impl Lowerer<'_> {
                 self.errors.push(e);
                 continue;
             }
+            let scoped = self.hint_ids.scoped(a, *instance, arm);
             if let Err(e) = self.attr(
                 tag,
                 payload_control,
-                (a, expanded),
+                (scoped.as_ref().unwrap_or(a), expanded),
                 scope,
                 locals,
                 &mut bindings,

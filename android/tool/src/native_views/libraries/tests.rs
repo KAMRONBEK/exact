@@ -56,6 +56,20 @@ fn seeded_aar_minimum_preserves_decimal_spellings() {
     }
 }
 
+#[test]
+fn seeded_only_a_library_can_name_the_api_it_targets() {
+    let xml = r#"<manifest package="example.widgets"><uses-sdk xmlns:android="http://schemas.android.com/apk/res/android" android:minSdkVersion="23" android:targetSdkVersion="35"/></manifest>"#;
+    for (source, refused) in [
+        ("widgets.aar!/AndroidManifest.xml", 0),
+        ("AndroidManifest.xml", 1),
+    ] {
+        let mut errors = Vec::new();
+        let input = (source.to_owned(), xml.into());
+        manifest(input, 29, &mut Requests::new(), &mut errors);
+        assert_eq!(errors.len(), refused, "{source}: {errors:?}");
+    }
+}
+
 // All cases inspect one staging attempt. Only the immutable report survives the temporary app.
 fn report() -> &'static str {
     static REPORT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -83,7 +97,8 @@ one = Path('modules/one/android')
 with zipfile.ZipFile(one/'map.aar', 'w') as z:
     z.writestr('AndroidManifest.xml', manifest)
     for path in ['proguard.txt', 'jni/arm64-v8a/librender.so', 'prefab/modules/render/include/map.hpp',
-                 'assets/map.json', 'res/../escape.xml', 'libs/empty.jar']:
+                 'assets/map.json', 'res/../escape.xml', 'libs/empty.jar',
+                 'res/layout/card', 'res/layout/card.binarypb', 'res/raw/info.other.binarypb']:
         z.writestr(path, 'data')
 # A streaming ZIP writer puts the sizes and CRC after the entry.
 class Stream(io.BytesIO):
@@ -191,7 +206,14 @@ fn seeded_aar_prefab() {
 
 #[test]
 fn seeded_aar_resource_path() {
-    unsupported_entry("res/../escape.xml", "supported resource paths");
+    for file in [
+        "res/../escape.xml",
+        "res/layout/card",
+        "res/layout/card.binarypb",
+        "res/raw/info.other.binarypb",
+    ] {
+        unsupported_entry(file, "supported resource paths");
+    }
 }
 
 #[test]

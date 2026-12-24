@@ -23,7 +23,7 @@ pub use build_advice::{
 };
 pub use collection::{
     compile_path_collection_mapped, compile_path_ported, compile_path_ported_for_target,
-    CompiledCollection, PortCompiled,
+    has_mounted_reorder, CompiledCollection, PortCompiled,
 };
 mod activities;
 /// Build-time agent capability manifest and platform projections (LLP 1213.001).
@@ -132,8 +132,8 @@ pub use contract_types::strings::Strings;
 pub use exact_data_seam::DataSource;
 pub use manifest::{
     admit_external_paths, external_paths, reserved_literals_refusal, web_auth, Activity,
-    AuthManifest, CapturedManifest, Configuration, EventStream, Manifest, Parameter, WebAuth,
-    Widget, WEB_FIX, WEB_OUTPUT_DIRECTORIES, WEB_PATHS,
+    AuthManifest, CapturedManifest, Configuration, EventStream, Manifest, Parameter,
+    TooltipPlacement, TooltipSettings, WebAuth, Widget, WEB_FIX, WEB_OUTPUT_DIRECTORIES, WEB_PATHS,
 };
 pub use map::{
     binding_declarations, compile_path_mapped_inline, compile_path_mapped_with_omissions,
@@ -434,9 +434,11 @@ pub fn compile_at_tier(src: &str, tier: ComponentTier) -> Result<Plan, CompileEr
     vars(&mut file)?;
     sources::check_text_inputs(&file)?;
     check_text_profile(&file)?;
-    let checked = contract_types::check(&file, contract_lower::tags::style)?;
-    let analysis = contract_analyze::check(&checked)?;
-    contract_lower::lower_at_tier(&checked, &analysis, None, tier).map_err(CompileError::from)
+    contract_syntax::inline::or_shared(&file, |file| {
+        let checked = contract_types::check(file, contract_lower::tags::style)?;
+        let analysis = contract_analyze::check(&checked)?;
+        contract_lower::lower_at_tier(&checked, &analysis, None, tier).map_err(CompileError::from)
+    })
 }
 
 /// [`compile`] with full inline component expansion for targets not yet reading `component_defs`.
@@ -1484,6 +1486,11 @@ pub fn check_plan_target(
     }
     if let Some(map) = map {
         map.check_host_support(target)?;
+    }
+    if map.is_none() && target != "web" && has_mounted_reorder(plan) {
+        return Err(vec![
+            collection::grid_refusal(target, Span::default()).into()
+        ]);
     }
     module_targets::check_plan_target(plan, target, map, input)?;
     match map.and_then(SourceMap::unpruned) {

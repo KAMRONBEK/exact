@@ -40,6 +40,7 @@ admission! {
         NavigationSource,
         NavigationInitialDetent,
         NavigationHistory,
+        TypeSelect,
     }
     native_readers {
         (1, [Autocapitalize, Autocomplete, Autocorrect, EnterKeyHint, InputMode, Markup, Maxlength, Multiple, Spellcheck, SmartQuotes, SmartDashes, TextReplacement]),
@@ -228,6 +229,7 @@ admission! {
         ("style.scroll_margin_bottom", Style(P::SCROLL_MARGIN[2])),
         ("style.scroll_margin_left", Style(P::SCROLL_MARGIN[3])),
         ("style.scroll_snap_type", Style(P::SCROLL_SNAP_TYPE)),
+        ("style.scroll_behavior", Metadata),
         ("style.scroll_snap_stop", Style(P::SCROLL_SNAP_STOP)),
         ("style.scroll_snap_align", Style(P::SCROLL_SNAP_ALIGN)),
         ("style.aspect_ratio", Style(P::ASPECT_RATIO)),
