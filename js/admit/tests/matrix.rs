@@ -817,6 +817,8 @@ fn seeded_typescript_index_needs_a_runtime_proof() {
         "let i = 0; i = 2 satisfies number; return a[i!];",
         "return a[<number>(n * 2)];",
         "return <string[]>{ 0: [] }[0];",
+        "<any>function() {}[0];",
+        "<any>class {}[0];",
         "return a![a!.length - 1];",
         "return [![k], !![k], ![k]];",
     ] {
@@ -829,6 +831,9 @@ fn seeded_typescript_index_needs_a_runtime_proof() {
         "return <any>{}[k];",
         "return <string[]>{ rows: [] }[k];",
         "return typeof <string[]>{ rows: [] }[k];",
+        "<any>function() {}[k];",
+        "<any>class {}[k];",
+        "if (a) <any>async function() {}[k];",
         "return a[k!];",
         "return a![k];",
         "return a.b!![k];",

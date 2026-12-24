@@ -315,8 +315,7 @@ fn inspect(
                     if flags & BRACE_FN != 0 {
                         fn_depth = fn_depth.saturating_sub(1);
                     }
-                    last_rbrace_was_expr = flags & BRACE_EXPR != 0
-                        || parsed.is_some_and(|p| p.object_receivers.contains(&tok.end));
+                    last_rbrace_was_expr = flags & BRACE_EXPR != 0;
                 } else {
                     last_rbrace_was_expr = false;
                 }
@@ -387,6 +386,7 @@ fn inspect(
                         }
                     }
                     ConstStrEval::Dynamic => {
+                        let end = tokens[close].end;
                         let in_for_of_lhs =
                             paren_for_state.last().copied().flatten() == Some(false);
                         let in_async_context = !in_fn
@@ -402,15 +402,16 @@ fn inspect(
                             in_for_of_lhs,
                             in_async_context,
                             last_rbrace_was_expr,
-                        ) || is_computed_prop_key)
+                        ) || is_computed_prop_key
+                            || parsed.is_some_and(|p| p.unproved_members.contains(&end)))
                             && !is_provably_numeric_bracket(&tokens, i, close)
-                            && !locals().safe_brackets.contains(&tokens[close].end)
+                            && !locals().safe_brackets.contains(&end)
                         {
                             report.findings.push(Finding {
                                 symbol: "[<dynamic>]".into(),
                                 line: tok.line,
                                 byte_start: tok.start,
-                                byte_end: tokens[close].end,
+                                byte_end: end,
                                 in_function: in_fn,
                                 shorthand_key: false,
                                 disposition: Disposition::Refused,

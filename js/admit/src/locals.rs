@@ -18,8 +18,8 @@ pub(crate) struct Locals {
     pub names: HashSet<(usize, usize)>,
     // Closing brackets of proven numeric members and of arrays, which have no key.
     pub safe_brackets: HashSet<usize>,
-    // Erasing an assertion can leave an object literal looking like a block.
-    pub object_receivers: HashSet<usize>,
+    // Erasing a type can make a receiver look like a declaration or block.
+    pub unproved_members: HashSet<usize>,
     // Ibex evaluates an asserted operand even in `typeof window!`.
     pub asserted_typeof: HashSet<usize>,
     // Erased spans in source order and whether they end a statement.
@@ -173,12 +173,6 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
     for node in nodes.iter() {
         let span = match node.kind() {
             AstKind::ComputedMemberExpression(member) => {
-                if typescript {
-                    if let Expression::ObjectExpression(obj) = member.object.get_inner_expression()
-                    {
-                        locals.object_receivers.insert(obj.span.end as usize);
-                    }
-                }
                 let nums = if typescript && in_merged(&built.semantic, node.id()) {
                     None
                 } else {
@@ -186,6 +180,8 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
                 };
                 if numeric(&member.expression, nums, 0) {
                     locals.safe_brackets.insert(member.span.end as usize);
+                } else if typescript {
+                    locals.unproved_members.insert(member.span.end as usize);
                 }
                 continue;
             }
