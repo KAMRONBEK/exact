@@ -20,12 +20,16 @@ afterAll(async () => {
   if (work) rmSync(work, { recursive: true, force: true });
 });
 
-function publish(app, name, flags = []) {
+function build(app, name, flags = []) {
   const out = join(work, name);
-  const build = Bun.spawnSync([cli, '--static-web', 'build', app, '--out', out, '--json', ...flags]);
-  expect(build.exitCode, build.stdout.toString() + build.stderr.toString()).toBe(0);
-  writeFileSync(out + '.json', build.stdout);
-  const serve = staticPublication(out);
+  const result = Bun.spawnSync([cli, '--static-web', 'build', app, '--out', out, '--json', ...flags]);
+  expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
+  writeFileSync(out + '.json', result.stdout);
+  return out;
+}
+
+function publish(app, name, flags) {
+  const serve = staticPublication(build(app, name, flags));
   return Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
     const { found, status } = await serve(new URL(request.url).pathname);
     if (!found) return new Response(null, { status });
@@ -97,13 +101,11 @@ test('a pending translation leaves the clock and text in the same locale', async
     if (path.endsWith('/de.json')) await pending.promise;
     await route.continue();
   });
-  const change = tag => page.evaluate(language => {
-    Object.defineProperty(navigator, 'language', { value: language, configurable: true });
-    dispatchEvent(new Event('languagechange'));
-  }, tag);
+  const change = tag => page.evaluate(speak, tag);
   const shown = async (locale, count) => {
     await page.getByText(locale, { exact: true }).waitFor();
     expect(await texts(page)).toEqual([locale, count, 'Label </script>', 'Build']);
+    expect(await page.locator('html').getAttribute('lang')).toBe(locale);
   };
   try {
     const started = page.waitForRequest('**/exact-texts/de.json');
@@ -129,7 +131,6 @@ test('a pending translation leaves the clock and text in the same locale', async
   }
 }, 60000);
 
-// `strings` are the app's tables. Arabic and Urdu read right to left.
 function localized(name, manifest, source, strings) {
   const app = join(work, name);
   mkdirSync(join(app, 'strings'), { recursive: true });
@@ -148,11 +149,13 @@ ${clock ? '  resource clock = exactTime()\n' : ''}  view:
     column:
       text t("hi") testId="hi"
 ${clock ? '      text clock.resolvedLocale testId="locale"\n' : ''}`;
-const speak = tag => (Object.defineProperty(navigator, 'language', { value: tag, configurable: true }),
-  dispatchEvent(new Event('languagechange')));
-// The greeting, the language and direction it is in, and those the document states.
-const spoken = page => page.evaluate(() => {
-  const hi = document.querySelector('[data-testid=hi]'), root = document.documentElement;
+const speak = tag => {
+  Object.defineProperty(navigator, 'language', { value: tag, configurable: true });
+  dispatchEvent(new Event('languagechange'));
+  return document.documentElement.lang;
+};
+const spoken = page => page.getByTestId('hi').evaluate(hi => {
+  const root = document.documentElement;
   return {
     hi: hi.textContent,
     lang: hi.closest('[lang]').lang,
@@ -160,18 +163,39 @@ const spoken = page => page.evaluate(() => {
     document: [root.lang, root.dir],
   };
 });
-const shows = (page, hi) => page.waitForFunction(
-  text => document.querySelector('[data-testid=hi]')?.textContent === text, hi);
+const shows = (page, hi) => page.getByText(hi, { exact: true }).waitFor();
 
-for (const [clock, flags] of [[false, []], [true, []], [false, ['--dev']]]) {
-  const kind = (clock ? 'clock' : 'text') + (flags.length ? ' development' : '');
+// Enough pages for the publisher to split the routes between workers.
+const routed = `routes nav:
+  home "/" render=build
+  item "/item/:id" render=build pages=range(16).map(n => n.toString())
+
+component App:
+  resource clock = exactTime()
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=follow:
+      text t("hi") testId="hi"
+      text clock.resolvedLocale testId="locale"
+      link "Item" href=path("item", "1")
+`;
+for (const [kind, source, flags] of [
+  ['text', greeting(false)], ['clock', greeting(true)],
+  ['development', greeting(false), ['--dev']], ['routed', routed],
+]) {
   test(`the document language follows the text (${kind})`, async () => {
-    const name = 'spoken-' + kind.replace(' ', '-');
-    const app = localized(name, { lang: 'en-GB' }, greeting(clock), greetings);
+    const name = 'spoken-' + kind;
+    const app = localized(name, { lang: 'en-GB' }, source, greetings);
     const server = publish(app, name + '-site', flags);
     const errors = [];
     const expectSpoken = async (page, hi, lang, direction) => {
-      await shows(page, hi);
+      if (kind === 'clock' || kind === 'routed') {
+        await page.waitForFunction(tag => document.querySelector('[data-testid=locale]')?.textContent === tag,
+          lang === 'en-GB' ? 'en' : lang);
+      } else {
+        await shows(page, hi);
+      }
       expect(await spoken(page)).toEqual({ hi, lang, direction, document: [lang, direction] });
     };
     try {
@@ -180,21 +204,28 @@ for (const [clock, flags] of [[false, []], [true, []], [false, ['--dev']]]) {
       try {
         await page.goto(server.url.href);
         await expectSpoken(page, 'مرحبا', 'ar', 'rtl');
-        // Whatever sees the text change sees the language it is in.
+        if (kind === 'routed') {
+          await page.getByText('Item').click();
+          await page.waitForURL('**/item/1');
+          await expectSpoken(page, 'مرحبا', 'ar', 'rtl');
+        }
+        // An observer of the label must see the matching language.
         await page.evaluate(() => {
           globalThis.seen = [];
           const hi = document.querySelector('[data-testid=hi]');
-          new MutationObserver(() => seen.push([hi.textContent, document.documentElement.lang]))
-            .observe(hi, { subtree: true, childList: true, characterData: true });
+          const observer = new MutationObserver(() => seen.push([hi.textContent, document.documentElement.lang]));
+          observer.observe(hi, { subtree: true, childList: true, characterData: true });
         });
         const visits = [
           ['fr-FR', 'Bonjour', 'fr', 'ltr'],
-          ['ja', 'Hello', 'en-GB', 'ltr'],
+          ['fra', 'Hello', 'en-GB', 'ltr'],
           ['ar', 'مرحبا', 'ar', 'rtl'],
           ['en-US', 'Hello', 'en-GB', 'ltr'],
         ];
         for (const [tag, ...expected] of visits) {
-          await page.evaluate(speak, tag);
+          const lang = await page.evaluate(speak, tag);
+          // All but the first switch reuse a table already on the page.
+          if (tag !== 'fr-FR') expect(lang).toBe(expected[1]);
           await expectSpoken(page, ...expected);
         }
         expect(await page.evaluate(() => seen)).toEqual(visits.map(([, hi, lang]) => [hi, lang]));
@@ -232,42 +263,44 @@ test('a pending table leaves the document in the base language', async () => {
   }
 }, 60000);
 
-for (const kind of ['fragment', 'embed']) {
-  test(`a page inside a Dutch document states its own language (${kind})`, async () => {
-    const app = localized(kind, { strings: { base: 'ur' } }, greeting(false), {
-      ur: { hi: 'سلام' }, en: { hi: 'Hello' },
+for (const [kind, base, hostLang, hostDir] of [
+  ['fragment', 'ur', 'nl', 'ltr'], ['embed', 'ur', 'nl', 'ltr'], ['embed', 'fr', 'ar', 'rtl'],
+]) {
+  test(`${kind} sets its own language and direction (${base} inside ${hostLang})`, async () => {
+    const name = kind + '-' + base;
+    const hi = base === 'ur' ? 'سلام' : 'Bonjour';
+    const direction = base === 'ur' ? 'rtl' : 'ltr';
+    const app = localized(name, { strings: { base } }, greeting(false), {
+      [base]: { hi }, en: { hi: 'Hello' },
     });
-    const site = join(work, kind + '-site');
-    publish(app, kind + '-site', kind === 'embed' ? ['--embed'] : ['--fragment', 'greeting']).stop(true);
+    const site = build(app, name + '-site', kind === 'embed' ? ['--embed'] : ['--fragment', 'greeting']);
     const inside = kind === 'fragment' ? readFileSync(join(site, 'index.html'), 'utf8') : '';
     const script = kind === 'embed'
       ? '<script type="module">import { mount } from "/index.js";'
-        + 'mount(document.getElementById("greeting"), { shadow: false });</script>'
+        + `mount(document.getElementById("greeting"), { shadow: ${base === 'fr'} });</script>`
       : '';
     const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
       const path = new URL(request.url).pathname;
       if (path === '/') return new Response(
-        `<!doctype html><html lang="nl"><meta charset="utf-8"><body><div id="greeting">${inside}</div>${script}</body></html>`,
+        `<!doctype html><html lang="${hostLang}" dir="${hostDir}"><meta charset="utf-8"><body><div id="greeting">${inside}</div>${script}</body></html>`,
         { headers: { 'content-type': 'text/html' } });
       const file = Bun.file(join(site, path));
       return await file.exists() ? new Response(file) : new Response(null, { status: 404 });
     } });
+    const page = await browser.newPage({ locale: 'ja' });
     try {
-      for (const [locale, hi, lang, direction] of [
-        ['ja', 'سلام', 'ur', 'rtl'],
-        ['en-US', 'Hello', 'en', 'ltr'],
-      ]) {
-        const page = await browser.newPage({ locale });
-        try {
-          await page.goto(server.url.href);
-          await shows(page, hi);
-          await page.waitForFunction(() => document.querySelector('[data-testid=hi]').closest('[lang]').lang !== 'nl');
-          expect(await spoken(page), locale).toEqual({ hi, lang, direction, document: ['nl', ''] });
-        } finally {
-          await page.context().close();
-        }
-      }
+      await page.goto(server.url.href);
+      await shows(page, hi);
+      const initial = { hi, lang: base, direction, document: [hostLang, hostDir] };
+      expect(await spoken(page)).toEqual(initial);
+      await page.evaluate(speak, 'en-US');
+      await shows(page, 'Hello');
+      expect(await spoken(page)).toEqual({ hi: 'Hello', lang: 'en', direction: 'ltr', document: [hostLang, hostDir] });
+      await page.evaluate(speak, base);
+      await shows(page, hi);
+      expect(await spoken(page)).toEqual(initial);
     } finally {
+      await page.context().close();
       server.stop(true);
     }
   }, 60000);

@@ -1,6 +1,8 @@
 //! Localized texts on the web (LLP 1060). The locale slot changes only once
 //! the selected table is available, and the document's language follows it.
-use crate::{census::Census, plan::Plan, resource::quote};
+use crate::control_emission::{choose, pick};
+use crate::resource::{comma, quote};
+use crate::{census::Census, events::Template, plan::Plan};
 use exact_plan::LocalesRow;
 use std::collections::BTreeMap;
 
@@ -12,13 +14,10 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
     !plan.texts.is_empty()
 }
 
-/// The attributes of a document that opens on the base table. `lang` in app.json can name its
-/// language more closely.
-pub(crate) fn document(plan: &exact_plan::Plan, declared: Option<&str>) -> String {
+pub(crate) fn document<'a>(plan: &'a Plan, declared: Option<&'a str>) -> (&'a str, bool) {
     let base = plan.locales.first();
     let tag = declared.unwrap_or_else(|| base.map_or("en", |row| plan.str(row.name)));
-    let dir = crate::control_emission::pick(base.is_some_and(|r| r.rtl), r#" dir="rtl""#);
-    format!(r#"lang="{}"{dir}"#, crate::sanitize::escape(tag))
+    (tag, base.is_some_and(|row| row.rtl))
 }
 
 /// Whether the page can need the table of a language other than its base.
@@ -37,41 +36,48 @@ pub(crate) fn clock_slot(plan: &Plan) -> Option<usize> {
     slot(plan).filter(|_| crate::wall_time::reads(plan).contains("resolvedLocale"))
 }
 
-/// The clock's turns take the loaded table with the sample that names it.
-pub(crate) fn replay(plan: &Plan, slot: usize) -> String {
-    if !loads(plan) {
-        return format!("s{slot}=$textsReady;");
+/// Publish only a committed change. A cold region saves the slots directly.
+pub(crate) fn commit(plan: &Plan, runtime: &mut String) -> Result<(), String> {
+    if let Some(i) = slot(plan).filter(|_| plan.locales.len() > 1) {
+        let slots = pick(plan.facts.cold_region.is_none(), ".slots");
+        runtime.before(
+            "/*events.commit*/",
+            &format!("if(saved&&saved{slots}[{i}]!==s{i})$textsShown(s{i});"),
+        )?;
     }
-    format!("if(s{slot}!==$textsReady){{s{slot}=$textsReady;queueMicrotask($textsShown);}}")
+    Ok(())
 }
 
-/// The longest matching subtag prefix, as in Plan::resolve_locale.
+/// Match the longest whole subtag prefix as in Plan::resolve_locale.
+/// Sorting at publication lets the browser scan the list once.
 pub(crate) fn lookup(plan: &Plan) -> String {
-    let tags = crate::resource::comma(plan.locales.iter().map(|row| quote(plan.str(row.name))));
-    format!("const tags=[{tags}];let requested=navigator.language.toLowerCase(),resolved;while(requested){{resolved=tags.find(tag=>tag.toLowerCase()===requested);if(resolved)break;const end=requested.lastIndexOf('-');if(end<0)break;requested=requested.slice(0,end);}}")
+    let mut tags: Vec<_> = plan.locales.iter().map(|row| plan.str(row.name)).collect();
+    let base = quote(tags[0]);
+    tags.sort_by_key(|tag| std::cmp::Reverse(tag.len()));
+    let tags = comma(tags.into_iter().map(quote));
+    format!("const requested=navigator.language.toLowerCase()+'-',resolved=[{tags}].find(t=>requested.startsWith(t.toLowerCase()+'-'))??{base};")
 }
 
-/// `$textsShown` states the committed table's language on the document, or on the root of a
-/// page inside another document. It runs once the turn settles, so a refused or
-/// deferred turn leaves the language of the text on screen.
-fn shown(plan: &Plan, census: &Census, slot: usize) -> String {
+fn shown(plan: &Plan, census: &Census) -> String {
     let base = plan.str(plan.locales[0].name);
     let tag = match census.lang.as_deref().filter(|lang| *lang != base) {
         Some(lang) => format!("l==={}?{}:l", quote(base), quote(lang)),
         None => "l".into(),
     };
     let inside = census.fragment.is_some() || census.embed.is_some();
-    let node = crate::control_emission::choose(inside, "(r.host??r)", "document.documentElement");
-    let mut js = format!("function $textsShown(){{const l=s{slot},n={node};n.lang={tag};");
-    let mut rtl = plan.locales.iter().filter(|row| row.rtl).peekable();
-    if rtl.peek().is_some() {
-        let tags = crate::resource::comma(rtl.map(|row| quote(plan.str(row.name))));
+    let mount = "r instanceof ShadowRoot?r.host:r";
+    let node = choose(inside, mount, "document.documentElement");
+    let mut js = format!("function $textsShown(l){{const n={node};n.lang={tag};");
+    let rtl = plan.locales.iter().filter(|row| row.rtl);
+    let tags = comma(rtl.map(|row| quote(plan.str(row.name))));
+    if !tags.is_empty() {
         js.push_str(&format!("n.dir=[{tags}].includes(l)?'rtl':'ltr';"));
+    } else if inside {
+        js.push_str("n.dir='ltr';");
     }
     js.push('}');
     if inside {
-        // The host document states its own language, so the base table's is not in the HTML.
-        js.push_str("queueMicrotask($textsShown);");
+        js.push_str(&format!("$textsShown({});", quote(base)));
     }
     js
 }
@@ -133,23 +139,20 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> String {
     if plan.locales.len() == 1 {
         return js;
     }
-    js.push_str(&shown(plan, census, slot));
+    js.push_str(&shown(plan, census));
     let (current, apply) = if clock {
         (
             "$textsReady".to_owned(),
             "$textsReady=l;platformSample(true);".to_owned(),
         )
     } else {
-        (
-            format!("s{slot}"),
-            format!("turn(()=>{{write({slot},l);queueMicrotask($textsShown);}});"),
-        )
+        (format!("s{slot}"), format!("turn(()=>write({slot},l));"))
     };
     js.push_str(&format!(
         concat!(
             "const $loading=new Set();let $wanted;",
             "async function $textsSelect(){{if(hidden||!r.isConnected)return;",
-            "{lookup}const l=$wanted=resolved??tags[0];",
+            "{lookup}const l=$wanted=resolved;",
             "if(!$texts[l]){{if($loading.has(l))return;$loading.add(l);",
             "try{{const response=await fetch('/{dir}/'+l+'.json');",
             "if(!response.ok)throw Error('HTTP '+response.status);$texts[l]=await response.json();}}",

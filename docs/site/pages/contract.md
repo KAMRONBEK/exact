@@ -1107,6 +1107,6 @@ For iOS, Android, Linux, Windows and the web, omit `setLocale` and let the host 
 
 If no table matches or the chosen table lacks a key, Exact uses the base text. The base is `en` unless `app.json` names another with `"strings": { "base": "de" }`. The compiler checks each `t` call against the base table. It rejects translations that add an unknown key (`strings-unknown-key`) or placeholder (`strings-placeholder`).
 
-A web page carries the base table and shows its text first. If `navigator.language` selects another table, the page fetches `exact-texts/<locale>.json` and updates the labels and the document's `lang` and `dir`. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
+A web page carries the base table and shows its text first. If `navigator.language` selects another table, the page fetches `exact-texts/<locale>.json` and updates the labels and the document's `lang` together. If any table reads right to left, the document's `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
 
 If `strings/en.json` is the only table and the message has no placeholders, the compiler replaces a call such as `t("title")` with the text at build time.

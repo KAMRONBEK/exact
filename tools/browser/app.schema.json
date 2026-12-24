@@ -830,7 +830,7 @@
       "x-ios-impact": "metadata-only"
     },
     "lang": {
-      "description": "The W3C manifest's language: a BCP 47 tag for the page's <html lang> and the web manifest. Absent, <html lang> is the base strings table's locale, or en without tables.",
+      "description": "BCP 47 tag for the page's initial <html lang> and the macOS bundle's development region. The web page defaults to the base strings table's language, or en without tables.",
       "type": "string",
       "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$",
       "x-ios-impact": "metadata-only"

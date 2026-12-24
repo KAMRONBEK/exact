@@ -794,6 +794,7 @@ pub(crate) fn script(
         )?;
     }
     let blur = retire && focus_loss;
+    crate::texts::commit(plan, &mut runtime)?;
     runtime = events::retirement_turn(runtime, hover, blur, dialog)?;
     runtime = crate::commands::scheme_turn(plan, runtime, census.scheme_cookie.as_ref())?;
     runtime = crate::number_rows::wire(plan, runtime, true)?;

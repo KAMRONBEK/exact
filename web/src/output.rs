@@ -167,7 +167,7 @@ pub(crate) fn cache_session(
 
 pub(crate) fn open_document(
     title: &str,
-    language: &str,
+    (lang, rtl): (&str, bool),
     page: &Page,
     styles: (&str, &str, &str),
     viewport: &str,
@@ -218,7 +218,8 @@ pub(crate) fn open_document(
     } else {
         r#"<link rel="icon" href="data:,">"#
     };
-    let mut html = format!("<!doctype html><html {language}><head><meta charset=\"utf-8\"><title>{}</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1{viewport}\">{icon}{preconnect}{preloads}{order}<style{editable}>{css}{DOCUMENT_BASE_CSS}</style>{sizes}{metadata}{}{app_head}</head><body{mode}{root}>", escape(title), page.host_head);
+    let dir = pick(rtl, r#" dir="rtl""#);
+    let mut html = format!("<!doctype html><html lang=\"{}\"{dir}><head><meta charset=\"utf-8\"><title>{}</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1{viewport}\">{icon}{preconnect}{preloads}{order}<style{editable}>{css}{DOCUMENT_BASE_CSS}</style>{sizes}{metadata}{}{app_head}</head><body{mode}{root}>", escape(lang), escape(title), page.host_head);
     // Leave room for the closing tags before retaining the document for assembly.
     html.reserve_exact(page.html.len() + launch.len() + DOCUMENT_END.len());
     html.push_str(markup);

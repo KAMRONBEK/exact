@@ -20,7 +20,6 @@ pub(crate) struct Shared<'a> {
     pub(crate) app_head: &'a str,
     pub(crate) fonts: &'a str,
     pub(crate) title: &'a str,
-    pub(crate) lang: &'a str,
     pub(crate) pointer_local_insets: u32,
     pub(crate) edit_measure: bool,
     pub(crate) client_shell: bool,
@@ -548,7 +547,7 @@ pub(crate) fn project(
             }
             output::open_document(
                 shared.title,
-                shared.lang,
+                texts::document(plan, census.lang.as_deref()),
                 &page,
                 (census.ink_order, &root_css, sizes),
                 viewport_meta,

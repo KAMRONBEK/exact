@@ -87,8 +87,6 @@ fn a_long_page_with_translations_starts_as_it_opens() {
     }
 }
 
-/// The document opens on the base table, so its language and direction are that table's until
-/// app.json names the language itself. The generated 404 page is in English whatever the base.
 #[test]
 fn the_document_states_the_base_tables_language() {
     let source = "component App:\n  view:\n    text t(\"hi\")\n";
@@ -113,7 +111,8 @@ fn the_document_states_the_base_tables_language() {
             r#"<html lang="en-GB">"#,
         ),
     ] {
-        let (_temp, request) = crate::regressions_tests::fixture(source);
+        let (_temp, mut request) = crate::regressions_tests::fixture(source);
+        request.development = false;
         let manifest =
             format!(r#"{{"name":"Test",{manifest}"app":{{"id":"dev.exact.test","name":"Test"}}}}"#);
         fs::write(request.app.join("app.json"), manifest).unwrap();

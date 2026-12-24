@@ -263,6 +263,7 @@ impl Census {
             development,
             session_selection,
             title,
+            lang,
             app_id,
             mounted_refs,
             settings,

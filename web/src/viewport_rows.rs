@@ -387,12 +387,7 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         "if(hidden)return 'OwnerGone';if(entry.status!==",
         "if(entry.platform)return platformDeliver(entry,reply);",
     )?;
-    // Replay the clock and its loaded catalog in one transaction, including on retry.
-    let mut gates = String::from("function gates(){platformReplay();");
-    if let Some(slot) = crate::texts::clock_slot(plan) {
-        gates.push_str(&crate::texts::replay(plan, slot));
-    }
-    runtime.patch("function gates(){", &gates)?;
+    runtime.after("function gates(){", "platformReplay();")?;
     if keyed(plan) {
         runtime.after("do{changed=false;", "for(const i of platformRows){const row=resources[i],before=row.enabled;platformGate(row,forced.has(i));if(row.enabled!==before)changed=true;}",
         )?;
@@ -427,6 +422,13 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         gated,
         scalar_resize,
     )?);
+    // Both gates() and routeGates() replay the clock with its loaded table.
+    if let Some(slot) = crate::texts::clock_slot(plan) {
+        runtime.after(
+            "function platformReplay(){",
+            &format!("s{slot}=$textsReady;"),
+        )?;
+    }
     let initializers = plan.slots.iter().map(|slot| slot.init).collect::<Vec<_>>();
     if sampled_fields(&Reads::of_codes(plan, &initializers, &[]))
         .next()
