@@ -1,12 +1,12 @@
 --- a/delivery/src/lib.rs
 +++ b/delivery/src/lib.rs
-@@ -467,9 +467,6 @@
+@@ -490,9 +490,6 @@
              manifest.plan_format
          )));
      }
 -    if let Some(grant) = manifest.grants.difference(&envelope.grants).next() {
 -        return Err(Error::Envelope(format!("grant {grant}")));
 -    }
+     let unlisted = host.filter(|host| !manifest.linked_capabilities.contains(host.name));
      if let Some(cap) = manifest
          .linked_capabilities
-         .difference(&envelope.linked_capabilities)

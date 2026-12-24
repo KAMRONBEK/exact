@@ -9,6 +9,7 @@ package = "exact-module-schema"
 
 paths = [
   "modules/packages/in-app-browser/src/identity.rs",
+  "modules/packages/in-app-browser/swift/Browser.swift",
   "modules/packages/maps/src/schema.rs",
   "modules/packages/maps/swift/MapProvider.swift",
   "modules/packages/media/src/identity.rs",

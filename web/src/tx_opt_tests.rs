@@ -968,3 +968,242 @@ fn a_page_that_reads_its_address_compares_its_first_values() {
         assert!(!takes_markup(file), "{file}");
     }
 }
+
+#[test]
+fn seeded_release_platform_rows_select_one_session_without_a_write_table() {
+    let src = format!(
+        r#"type Device = {{ width: number }}
+component App:
+  resource device = exactViewport() as shape Device
+  view:
+    column:
+{}      text "Ready"
+      text "Set"
+      for n in [1, 1, 2] key=n:
+        text `${{n}} ${{device.width}}`
+"#,
+        paragraphs("Row").replace("        text", "      text")
+    );
+    let html = crate::expr_tests::build(&src).unwrap();
+    assert!(!html.contains("JSON.parse(parentKey"));
+    assert!(!html.contains("mutations["));
+    assert!(!html.contains("JSON.stringify(key("));
+}
+
+#[test]
+fn numeric_field_keys_keep_the_json_spelling_after_division_by_zero() {
+    use crate::component_factories::component_dom::{extract_scripts, run};
+    let source = r#"type Row = { id: number }
+component App:
+  state denom = 1
+  derive rows = [Row(id=1 / denom)]
+  action zero:
+    denom = 0
+  view:
+    column:
+      button "Zero" press=zero
+      for row in rows key=row.id:
+        text "Row"
+"#;
+    let js = extract_scripts(&crate::expr_tests::build(source).unwrap());
+    run(
+        &js,
+        r#"
+const assert = require('node:assert/strict');
+const key = () => root.firstElementChild.children[1].dataset.k;
+assert.match(key(), /"1:0"/);
+buttons(root)[0].onclick(ev());
+assert.match(key(), /"null:0"/);
+"#,
+    );
+}
+
+#[test]
+fn seeded_release_keys_share_only_the_current_row_projection() {
+    let source = r#"type Row = { id: string }
+component App:
+  state visible = true
+  state rows = [Row(id="a:b"), Row(id="a:b"), Row(id="a\"b")]
+  action toggle:
+    visible = !visible
+  view:
+    column:
+      button "Toggle" press=toggle
+      for row in rows key=row.id:
+        text row.id
+      if visible:
+        for row in rows key=row.id:
+          text row.id
+      for outer in rows key=outer.id:
+        for inner in rows key=outer.id:
+          text inner.id
+"#;
+    let html = crate::expr_tests::build(source).unwrap();
+    let js = crate::component_factories::component_dom::extract_scripts(&html);
+    let indexed = source.replace(
+        "for inner in rows key=outer.id:",
+        "for inner, n in rows key=n:",
+    );
+    let pairs = crate::expr_tests::build(&indexed).unwrap();
+    assert_eq!(pairs.matches("(v){return v[0][0]}").count(), 1);
+    assert_eq!(pairs.matches("(v){return v[1]}").count(), 1);
+    assert_eq!(js.matches("(v){return v[0]}").count(), 1);
+    assert!(js.contains("return v[0]") && js.contains("JSON.stringify(key("));
+    let js = js.replacen("function each(", "globalThis.loop=each;function each(", 1);
+    crate::component_factories::component_dom::run(
+        &js,
+        r#"
+const assert = require("node:assert/strict");
+const rows = ['a:b','a:b','a"b'];
+assert.deepEqual(loop(rows,v=>v,(_,k)=>[k],[]),rows.map((v,i)=>JSON.stringify(v)+':'+(i===1?1:0)));
+const before=walk(root);
+buttons(root)[0].onclick(ev());
+assert.equal(walk(root).length,before.length-3);
+buttons(root)[0].onclick(ev());
+assert.deepEqual(walk(root),before);
+"#,
+    );
+}
+
+#[test]
+fn refusal_and_retirement_discard_the_callback_only_derive() {
+    use crate::component_factories::component_dom::{extract_scripts, run};
+    let manifest = r#"{"name":"Feed","app":{"id":"dev.exact.feed","name":"Feed"},
+        "event_streams":{"event":{"on_event":"record"}}}"#;
+    let source = r#"source changes() -> string:
+  url "https://feed.example/changes"
+component App:
+  state seen = ""
+  state count = 0
+  resource event = changes()
+  derive selected = event == "skip"
+  action record:
+    seen = selected ? "ignored" : event
+    count = 1 / (event == "bad" ? 0 : 1)
+  view:
+    column:
+      text (failed(event) ? "failed" : seen)
+      Badge(value=seen)
+      Badge(value="fixed")
+
+component Badge(value: string):
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    button `${value} ${taps}` press=tap
+"#;
+    let (dir, built) = build_app(manifest, source, false);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let js = extract_scripts(&doc_script(dir.path(), "index.html").0);
+    let js = js.replace(
+        "async function startEvents(entry,spec){",
+        r#"async function startEvents(entry,spec){
+let callbackScope;
+globalThis.publish=value=>turn(()=>{resources[entry.resource].value=value;spec.event();callbackScope=routeSeen});
+globalThis.retireCallback=()=>{scopeRetire(null,callbackScope);scopeRetire(callbackScope,null)};
+globalThis.cached=()=>deriveCache.size;
+return;"#,
+    );
+    run(
+        &js,
+        r#"
+const assert = require('node:assert/strict');
+assert.equal(publish('ok'), 'Accepted');
+assert.equal(cached(), 1);
+retireCallback();
+assert.equal(cached(), 0);
+assert.equal(publish('ok'), 'Accepted');
+assert.equal(cached(), 1);
+assert.equal(publish('bad'), 'CommitRefused');
+assert.equal(cached(), 0);
+"#,
+    );
+}
+
+/// Only a page that sends and assigns a refreshing mutation carries the code that asks for its
+/// lists again.
+#[test]
+fn a_page_with_a_failure_handler_refreshes_after_a_cancellation() {
+    for (sent, on_failed, cancel, refreshes) in [
+        ("saved", "note = e.message", "note = \"\"", false),
+        ("saved", "note = e.message", "saved = none", true),
+        (
+            "saved",
+            "saved = note == \"\" ? some(1) : none",
+            "note = \"\"",
+            true,
+        ),
+        ("other", "note = e.message", "saved = none", false),
+    ] {
+        let source = format!(
+            r#"source feed() -> number:
+  url "https://example.test/feed"
+source keep(id: number) -> number:
+  method "POST"
+  url "https://example.test/keep/{{id}}"
+component App:
+  state note = ""
+  resource total = feed() as shape number
+  mutation saved as shape number refreshes total
+    on failed(e):
+      {on_failed}
+  mutation other as shape number
+  action send:
+    send {sent} = keep(1)
+  action cancel:
+    {cancel}
+  view:
+    column:
+      button "Send" press=send
+      button "Cancel" press=cancel
+      text `${{total}} ${{pending(saved)}} ${{note}}`
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let helper = super::apply_write(&crate::plan::Plan::new(&compiled), false);
+        assert_eq!(
+            helper.contains("ended.add"),
+            refreshes,
+            "{sent}, {on_failed}, {cancel}"
+        );
+    }
+    // A component that a condition shows keeps its mutations in the arm.
+    for (sent, refreshes) in [("saved", true), ("other", false)] {
+        let source = format!(
+            r#"source feed() -> number:
+  url "https://example.test/feed"
+source keep(id: number) -> number:
+  method "POST"
+  url "https://example.test/keep/{{id}}"
+component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Toggle" press=toggle
+      if open:
+        Editor()
+component Editor:
+  resource total = feed() as shape number
+  mutation saved as shape number refreshes total
+  mutation other as shape number
+  action send:
+    send {sent} = keep(1)
+  action cancel:
+    saved = none
+  view:
+    column:
+      button "Send" press=send
+      button "Cancel" press=cancel
+      text `${{total}} ${{pending(saved)}} ${{pending(other)}}`
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let plan = crate::plan::Plan::new(&compiled);
+        assert!(!plan.conditional_mutations().is_empty());
+        let helper = super::apply_write(&plan, false);
+        assert_eq!(helper.contains("ended.add"), refreshes, "{sent}");
+    }
+}

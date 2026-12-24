@@ -1,6 +1,8 @@
 use super::{viewport, wire::Mirror};
 use exact_android::{FixedMeasure, Session};
 use exact_engine_api::SafeAreaInsets;
+#[cfg(feature = "app-modules")]
+use exact_engine_api::Verdict;
 use std::path::PathBuf;
 
 #[test]
@@ -115,14 +117,24 @@ fn local_stream_preserves_one_lease_until_resource_stop_and_rejects_stale_sample
         "a resource remains unactivated when a press reveals it"
     );
     let first = Value::from("First").to_bytes();
-    assert!(!session.publish_local_sample(ticket, 1, &Value::Bool(true).to_bytes(), 11));
-    assert!(!session.publish_local_sample(ticket, 2, &first, 12));
-    assert!(session.publish_local_sample(ticket, 1, &first, 13));
+    assert_eq!(session.publish_local_sample(ticket, 1, &[], 11), None);
+    assert_eq!(
+        session.publish_local_sample(ticket, 1, &Value::Bool(true).to_bytes(), 11),
+        None
+    );
+    assert_eq!(session.publish_local_sample(ticket, 2, &first, 12), None);
+    assert_eq!(
+        session.publish_local_sample(ticket, 1, &first, 13),
+        Some(Verdict::Accepted)
+    );
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
     let node = mirror.by_test_id("sample").unwrap();
     assert_eq!(mirror.nodes[&node].text, "First");
-    assert!(!session.publish_local_sample(ticket, 1, &first, 14));
-    assert!(session.publish_local_sample(ticket, 2, &Value::from("Second").to_bytes(), 15));
+    assert_eq!(session.publish_local_sample(ticket, 1, &first, 14), None);
+    assert_eq!(
+        session.publish_local_sample(ticket, 2, &Value::from("Second").to_bytes(), 15),
+        Some(Verdict::Accepted)
+    );
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
     assert_eq!(mirror.nodes[&node].text, "Second");
     assert!(session.press(
@@ -136,8 +148,90 @@ fn local_stream_preserves_one_lease_until_resource_stop_and_rejects_stale_sample
         i64::from_le_bytes(revoke[4..12].try_into().unwrap()),
         -(ticket as i64)
     );
-    assert!(!session.publish_local_sample(ticket, 3, &first, 21));
+    assert_eq!(session.publish_local_sample(ticket, 3, &first, 21), None);
     assert!(!session.complete_local_call(ticket, Some(first), 30));
+}
+
+#[cfg(feature = "app-modules")]
+#[test]
+fn a_sample_starts_its_wait_on_arrival_and_shows_the_timer_that_closes_its_stream() {
+    use super::wire::local_call;
+    use exact_plan::Value;
+
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/native-calls-demo/app.contract");
+    let source = r#"use samples, read from "local/counter"
+component App:
+  state open = true
+  state status = "weighing"
+  resource last = samples() when open as shape string else empty()
+  mutation receipt as shape string
+  task hold when last == "loaded":
+    after(2000, held)
+  task limit mount:
+    after(4500, close)
+  action held:
+    status = "held"
+  action close:
+    open = false
+    status = "closed"
+    send receipt = read(label=last)
+  view:
+    text status testId="status"
+"#;
+    let plan = contract::compile_path_source(&path, source).unwrap();
+    let mut session = Session::boot(
+        &plan.encode(),
+        77,
+        viewport(),
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .unwrap();
+    session.set_test_clock_ms(0.);
+    let mut mirror = Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let (ticket, _) = local_call(
+        &session.take_local_calls(),
+        "local/counter",
+        "samples",
+        Value::list(vec![]),
+    );
+    let publish = |session: &mut Session, sequence, at: f64, value: &str| {
+        session.set_test_clock_ms(at);
+        let bytes = Value::str(value).to_bytes();
+        session.publish_local_sample(ticket, sequence, &bytes, at as u64)
+    };
+    assert_eq!(
+        publish(&mut session, 1, 1000., "loaded"),
+        Some(Verdict::Accepted)
+    );
+    assert_eq!(session.next_deadline().unwrap().at_ms, 3000.);
+    assert_eq!(
+        publish(&mut session, 2, 2000., "empty"),
+        Some(Verdict::Accepted)
+    );
+
+    // The closing timer cancels the stream and starts a request without a user gesture.
+    assert_eq!(
+        publish(&mut session, 3, 4600., "loaded"),
+        Some(Verdict::Cancelled)
+    );
+    let calls = session.take_local_calls();
+    assert_eq!(&calls[..4], &8u32.to_le_bytes());
+    assert_eq!(&calls[4..12], &(-(ticket as i64)).to_le_bytes());
+    let (_, activation) = local_call(
+        &calls[12..],
+        "local/counter",
+        "read",
+        Value::list(vec![Value::record(vec![Value::str("empty")])]),
+    );
+    assert_eq!(activation, 0);
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let status = mirror.by_test_id("status").unwrap();
+    assert_eq!(mirror.nodes[&status].text, "closed");
+    assert!(session.next_deadline().is_none());
+    assert_eq!(publish(&mut session, 3, 4700., "loaded"), None);
 }
 
 #[test]

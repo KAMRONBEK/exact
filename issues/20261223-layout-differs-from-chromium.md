@@ -168,6 +168,39 @@ Unless the line says otherwise, these are gaps and not choices.
 - By choice, an absolute control with `top`, `bottom` and a ratio but no width is at least as wide as its
   content, as other boxes are in Chromium. Both browsers give the control the width from the ratio.
 
+## Paragraphs with styled runs
+
+Of 6,471 random paragraphs of a few runs, with every property that a run takes, 123 differ from
+Chromium: 49 only in where the text stands, the others also in a box. The causes are these. The first two are
+gaps, and the others choices.
+
+- A run that holds only runs adds no line height of its own, since a paragraph is a flat list of runs
+  here. `font-size: 20px` around a run at 5px gives a line 10px high here and 20px in both browsers.
+- Two `nowrap` runs beside each other stay on one line. In both browsers a line can break between them
+  where the paragraph wraps, for example after `ab-`. Exact cannot tell them from two runs inside one
+  `nowrap` run, which stay together in the browsers too.
+- `text-wrap-style: balance` leaves it to the browser how to balance (CSS Text 4 §6.4). Of two divisions
+  that are equally even, Chromium and Exact can take different ones, and Firefox a third.
+- A newline in a hidden line of a `line-clamp` text ends a line that does not count for the max-content
+  width (LLP 1186.000 S11.4). The browsers count it.
+- A preserved space at a line's end hangs also when a collapsible space follows it (CSS Text 3 §4.1.3). In
+  both browsers it then takes room, which shows with `text-align: end`.
+- A line does not break before a space that opens a `nowrap` run. Firefox agrees. Chromium breaks there
+  after a run inside a run, and after a `nowrap` run that is too wide it gives that space no line height.
+- A line can break after `!` before a letter, as in `a!b`, and between `)` and `+`, as in `(a)+7`, by the current
+  UAX #14 (LB31, LB25). Firefox does the first too. Chromium does neither.
+
+To close the two gaps, the list of runs that the core makes (`OwnedTextRun`) must say which run holds which.
+Two readers use the list:
+
+- Exact's own paragraphs, in iOS, macOS and Android builds whose plan needs them (`engine/core-layout/src/inline.rs`).
+  They make one inline box for each entry, and would make the outer ones too. This closes both gaps there.
+- The measurement of a text by the platform, on Apple, Android, Windows, Linux and in the terminal. It gets a copy
+  of each entry's text, font, line height and letter spacing (`engine/core/src/layout_seam/points.rs`), so nothing changes
+  on a host that is not told of the outer runs. There a paragraph has one `white-space`, so the second gap
+  does not arise. The first stays until each host adds the outer run's line height both where it measures and
+  where it draws.
+
 ## Out of an app's reach
 
 A table keeps its size when a `tbody` or `tr` is removed and the boxes in it are not. No turn an app

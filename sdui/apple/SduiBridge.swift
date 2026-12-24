@@ -334,18 +334,53 @@ public final class ExactSduiSessionBridge {
     chartIndex: UInt32,
     size: CGSize
   ) throws -> VectorRecord {
+    let wire = try chartBytes(arenaId, chartIndex, size, withTargets: false)
+    return try VectorRecord.decodeRuntime(wire)
+  }
+
+  func lowerChartVectorWithTargets(
+    arenaId: UInt32, chartIndex: UInt32, size: CGSize
+  ) throws -> (record: VectorRecord, targets: [ChartScrubTarget]) {
+    let bytes = try chartBytes(arenaId, chartIndex, size, withTargets: true)
+    guard bytes.count >= 4 else { throw VectorRecordError.truncated }
+    let length = bytes.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(as: UInt32.self)) }
+    let end = 4 + Int(length)
+    guard end <= bytes.count, let rows = String(data: bytes[end...], encoding: .utf8) else {
+      throw VectorRecordError.truncated
+    }
+    let record = try VectorRecord.decodeRuntime(bytes[4..<end])
+    let targets = try rows.split(separator: "\n").map { row in
+      let fields = row.split(separator: "|", omittingEmptySubsequences: false)
+      guard fields.count == 7,
+        let x = Double(fields[0]), x.isFinite, let y = Double(fields[1]), y.isFinite,
+        let series = UInt32(fields[2]), let point = UInt32(fields[3]),
+        let rawX = Double(fields[5]), rawX.isFinite, let rawY = Double(fields[6]), rawY.isFinite
+      else { throw VectorRecordError.truncated }
+      return ChartScrubTarget(
+        x: x, y: y, seriesIdx: series, pointIdx: point, label: String(fields[4]),
+        dataPoint: CGPoint(x: rawX, y: rawY))
+    }
+    return (record, targets)
+  }
+
+  private func chartBytes(
+    _ arenaId: UInt32, _ index: UInt32, _ size: CGSize, withTargets: Bool
+  ) throws -> Data {
     guard let raw else { throw VectorRecordError.truncated }
-    let cap = 65_536
-    var out = Data(count: cap)
+    var out = Data(count: 65_536)
     var written = 0
     let rc = out.withUnsafeMutableBytes { buf in
       let ptr = buf.bindMemory(to: UInt8.self).baseAddress
-      return exact_sdui_widget_lower_chart(
-        raw, arenaId, chartIndex, Float(size.width), Float(size.height), ptr, cap, &written
-      )
+      let w = Float(size.width)
+      let h = Float(size.height)
+      if withTargets {
+        return exact_sdui_widget_lower_chart_scene(
+          raw, arenaId, index, w, h, ptr, buf.count, &written)
+      }
+      return exact_sdui_widget_lower_chart(raw, arenaId, index, w, h, ptr, buf.count, &written)
     }
     guard rc == 0 else { throw VectorRecordError.budgetExceeded }
-    return try VectorRecord.decodeRuntime(out.prefix(written))
+    return out.prefix(written)
   }
 
   public func copyLastTextsJson() -> Data? {

@@ -988,7 +988,12 @@ fn refine_element_handlers(
                     "reorderdrop" => vec![Ty::String, Ty::Option(Box::new(Ty::String))],
                     _ => vec![],
                 };
-                if let Some(record) = crate::event_record(event) {
+                if matches!(event, "press" | "delete")
+                    && args.is_empty()
+                    && Ty::list_action(&ct.actions[ai])
+                {
+                    payload.push(ct.actions[ai][0].clone());
+                } else if let Some(record) = crate::event_record(event) {
                     let n = args.len() + payload.len() + 1;
                     let fits = ct.actions[ai].len() == n
                         && match &ct.actions[ai][n - 1] {

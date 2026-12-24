@@ -25,6 +25,8 @@ extension MotionEasingSpec {
     case .easeInOut: return easeInOutTiming
     case .cubicBezier(let x1, let y1, let x2, let y2):
       return CAMediaTimingFunction(controlPoints: x1, y1, x2, y2)
+    case .piecewiseLinear:
+      return linearTiming
     }
   }
 
@@ -44,6 +46,9 @@ extension MotionEasingSpec {
       return .easeInOut
     case .cubicBezier(let x1, let y1, let x2, let y2):
       return .cubicBezier(1.0 - x2, 1.0 - y2, 1.0 - x1, 1.0 - y1)
+    case .piecewiseLinear(let stops):
+      return .piecewiseLinear(
+        stops.reversed().map { MotionLinearStop(input: 1.0 - $0.input, output: 1.0 - $0.output) })
     }
   }
 
@@ -64,7 +69,24 @@ extension MotionEasingSpec {
       return Self.solveBezier(
         x1: Double(x1), y1: Double(y1), x2: Double(x2), y2: Double(y2), x: x
       )
+    case .piecewiseLinear(let stops):
+      return Self.evaluatePiecewiseLinear(stops, at: x)
     }
+  }
+
+  private static func evaluatePiecewiseLinear(_ stops: [MotionLinearStop], at x: Double) -> Double {
+    // At a repeated input the last stop wins. Outside the stops continue
+    // the first or last segment, as in the shared motion evaluator.
+    let index = stops.firstIndex { Double($0.input) > x } ?? stops.count
+    if index > 0 && Double(stops[index - 1].input) == x {
+      return Double(stops[index - 1].output)
+    }
+    let upper = max(1, min(index, stops.count - 1))
+    let a = stops[upper - 1]
+    let b = stops[upper]
+    if a.input == b.input { return Double(b.output) }
+    let t = (x - Double(a.input)) / (Double(b.input) - Double(a.input))
+    return Double(a.output) + (Double(b.output) - Double(a.output)) * t
   }
 
   private static func solveBezier(
@@ -251,24 +273,61 @@ extension AppleKeyframeTracks {
     return lerp(lo.value, hi.value, lo.easing.evaluate(at: (p - lo.offset) / span))
   }
 
+  func buildTrack<T: BinaryFloatingPoint>(
+    spec: MotionAnimSpec, reverse: Bool, resting: T, extract: (MotionStopSpec) -> T?
+  ) -> ResolvedTrack<T>? {
+    buildTrack(spec: spec, reverse: reverse, resting: resting, extract: extract) { a, b, t in
+      T(Double(a) + (Double(b) - Double(a)) * t)
+    }
+  }
+
   func buildTrack<T>(
     spec: MotionAnimSpec,
     reverse: Bool,
     resting: T,
-    extract: (MotionStopSpec) -> T?
+    extract: (MotionStopSpec) -> T?, lerp: (T, T, Double) -> T
   ) -> ResolvedTrack<T>? {
     var times: [NSNumber] = []
     var values: [T] = []
     var timings: [CAMediaTimingFunction] = []
     var previous = spec.easing
     var needsEnd = false
+    var last = resting
+    var displacedEnd = false
     func emit(_ time: Double, _ easing: MotionEasingSpec, _ value: T) {
-      // The easing belongs to the lower offset in the original direction.
-      if !times.isEmpty {
-        timings.append((reverse ? easing.reversed() : previous).timingFunction())
+      var end = value
+      if let start = times.last?.doubleValue {
+        let curve = reverse ? easing.reversed() : previous
+        // At a jump the incoming and outgoing segments need separate values at the same time.
+        func begin(_ first: T) {
+          if times.count == 1 {
+            values[0] = first
+          } else {
+            times.append(keyTimeNumber(start))
+            values.append(first)
+            timings.append(linearTiming)
+          }
+        }
+        if case .piecewiseLinear(let stops) = curve, time > start {
+          let initial = curve.evaluate(at: 0)
+          if displacedEnd || initial != 0 { begin(lerp(last, value, initial)) }
+          for stop in stops where stop.input > 0 && stop.input < 1 {
+            times.append(keyTimeNumber(start + (time - start) * Double(stop.input)))
+            values.append(lerp(last, value, Double(stop.output)))
+            timings.append(linearTiming)
+          }
+          let final = curve.evaluate(at: 1)
+          end = lerp(last, value, final)
+          displacedEnd = final != 1
+        } else {
+          if displacedEnd && time > start { begin(last) }
+          displacedEnd = false
+        }
+        timings.append(curve.timingFunction())
       }
       times.append(keyTimeNumber(time))
-      values.append(value)
+      values.append(end)
+      last = value
       previous = easing
     }
     let stops = spec.stops

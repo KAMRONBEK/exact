@@ -115,6 +115,9 @@ pub struct Painted {
     /// Every pressable, editable or focusable node shown that is not inert, enabled or
     /// not, in paint order: a later one is above an earlier one.
     pub controls: Vec<Control>,
+    /// Label hits share the control's action without adding a keyboard stop.
+    #[cfg(feature = "toggles")]
+    pub(crate) labels: Vec<Control>,
     pub scrollers: Vec<Scroller>,
     /// Nodes that listen for the pointer passing over them, in paint order.
     #[cfg(feature = "pointing")]
@@ -447,6 +450,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
     let mut out = Painted {
         frame,
         controls: controls.unwrap_or_default(),
+        #[cfg(feature = "toggles")]
+        labels: Vec::new(),
         scrollers: Vec::new(),
         #[cfg(feature = "pointing")]
         hovers: Vec::new(),
@@ -517,6 +522,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         } else {
             // An open dialog takes input, dims the frame and centres its box.
             out.controls.clear();
+            #[cfg(feature = "toggles")]
+            out.labels.clear();
             out.scrollers.clear();
             #[cfg(feature = "pointing")]
             out.hovers.clear();
@@ -858,14 +865,19 @@ fn node<'scene, const HARDWARE: bool>(
             }
         }
     }
+    let target = || Control {
+        node: id,
+        rect,
+        clip: from.clip.rect,
+        pointer_ignored: meta.is_some_and(|m| m.pointer_ignored),
+    };
     let reachable = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
     if out.rows.is_none() && flags & reachable != 0 && !snapshot.authored_inert(id) {
-        out.controls.push(Control {
-            node: id,
-            rect,
-            clip: from.clip.rect,
-            pointer_ignored: meta.is_some_and(|m| m.pointer_ignored),
-        });
+        out.controls.push(target());
+    }
+    #[cfg(feature = "toggles")]
+    if kind == Kind::Box && meta.is_some_and(|m| m.semantic_tag.as_deref() == Some("label")) {
+        out.labels.push(target());
     }
     #[cfg(feature = "places")]
     if view.places {
@@ -959,7 +971,15 @@ fn node<'scene, const HARDWARE: bool>(
                     moved.rect.y += shift;
                     moved
                 }));
+                // The old pixels hold the bar where it was.
+                #[cfg(feature = "pointing")]
+                let barred = crate::bars::bars(snapshot, &port)
+                    .iter()
+                    .any(Option::is_some);
+                #[cfg(not(feature = "pointing"))]
+                let barred = false;
                 if batch.is_none()
+                    && !barred
                     && rect == out.frame.bounds()
                     && below.clip == Clip::to(rect)
                     && widths == [0; 4]
@@ -1303,7 +1323,7 @@ fn face<const HARDWARE: bool>(
                 &label,
                 (bounds, layout_clip),
                 alpha,
-                (native_field.map_or(Palette::default(), |f| f.0), ink),
+                (palette, ink),
                 batch,
                 native,
             )
@@ -1312,6 +1332,9 @@ fn face<const HARDWARE: bool>(
             if native.label(view, frame, title(&label, bounds, ink, Nowrap), batch) {
                 return CONTROL_RADII;
             }
+            // The symbol takes its part of the button.
+            #[cfg(feature = "artwork")]
+            let rect = grid.rect(bounds);
             let left = rect.x + (rect.w - font::width(&label) as i32) / 2;
             caption::<HARDWARE>(frame, batch, &label, (left, middle), 1, clip, ink);
             CONTROL_RADII
@@ -1368,7 +1391,7 @@ pub fn button_symbol(scene: &Snapshot, companion: &TerminalCompanion, node: u32)
     (source.starts_with("symbol:") && scene.row::<Text>(*caption).is_some()).then_some(*image)
 }
 
-/// A control's text nodes in reading order.
+/// A control's text nodes in reading order, without those that are not displayed.
 pub fn label(snapshot: &Snapshot, control: u32) -> String {
     let (mut texts, mut stack) = (Vec::new(), vec![control]);
     while let Some(id) = stack.pop() {
@@ -1376,7 +1399,8 @@ pub fn label(snapshot: &Snapshot, control: u32) -> String {
             texts.push(text.as_str());
         }
         if let Some(item) = snapshot.item(id) {
-            stack.extend(item.children.iter().rev().copied());
+            let shown = |child: &u32| !snapshot.display_none(*child);
+            stack.extend(item.children.iter().rev().copied().filter(shown));
         }
     }
     texts.join(" ")

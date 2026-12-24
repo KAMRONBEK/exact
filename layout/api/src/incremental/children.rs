@@ -2,7 +2,7 @@
 //! The bookmark owns no fragment. The accepted observation must still own that
 //! exact answer. Independent scroll rows can follow a change of port
 //! height or padding that preserves the width available to each row.
-use super::{Held, Missed, ObservedNode};
+use super::{Missed, ObservedNode};
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
@@ -265,7 +265,7 @@ impl StepContext<'_> {
         let obs = prior.caches.observation(&child)?;
         if obs.parent() != Some(self.node)
             || obs.parent_run != prior.serial
-            || obs.held == Held::Below
+            || obs.held.below()
             || obs.missed != Missed::Nothing
             || obs.standing != 0
             // The run was asked in another space too, and the last answer can be for that one.
@@ -306,7 +306,7 @@ impl SavedChildren<'_> {
         let replacement = self.state.patched_live.get(&self.node);
         if obs.accepted() != Some(mark.fragment)
             || obs.run_serial != mark.serial
-            || obs.held == Held::Below
+            || obs.held.below()
             || replacement.is_some_and(|(live, _)| *live != mark.fragment)
             || mark.first != usize::MAX
             || !mark.overlays.is_empty()
@@ -465,6 +465,20 @@ impl SavedChildren<'_> {
 }
 
 impl crate::job::JobState {
+    /// Whether what `node` saved may answer `input`. Saved rows stand only in the space they were
+    /// laid out in, but those of a scroller at other heights too.
+    #[inline]
+    pub(crate) fn may_resume(&self, node: NodeKey, input: crate::job::CacheInput) -> bool {
+        self.bookmarks.get(&node).is_some_and(|mark| {
+            matches!(input, crate::job::CacheInput::Box(CacheKind::Layout, space, _)
+                if mark.scroll.is_some()
+                    // Only while the box keeps it does the fragment stand.
+                    || (self.caches.observation(&node)).and_then(|o| o.accepted())
+                        == Some(mark.fragment)
+                        && self.arena.with(mark.fragment, |f| f.key.0) == space)
+        })
+    }
+
     /// Before `node` is measured. At a new epoch that replaces the records of its children, and
     /// the next layout must not go on with the run that made the accepted one.
     fn measure_anew(&mut self, tree: &dyn LayoutTree, node: NodeKey) {

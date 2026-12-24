@@ -79,6 +79,7 @@
 
 final class MacHeaderSearch: NSSearchField, NSSearchFieldDelegate, MacSingleLine {
   let selectionWatch = MacFieldSelection()
+  let composition = MacComposition()
   weak var owner: SessionView?
   let nodeId: UInt32
   let generation: UInt32
@@ -112,6 +113,7 @@ final class MacHeaderSearch: NSSearchField, NSSearchFieldDelegate, MacSingleLine
   // Revoking a target also revokes its focus visit. A late delegate call from a detached
   // field must never end the replacement editor's visit.
   func retireFocus(detaching: Bool = false) {
+    composition.stop()
     clearVisit()
     // Revise ownership before aborting. AppKit can synchronously call the delegate
     // while this item is still in the toolbar and the node remains valid inline.
@@ -132,6 +134,7 @@ final class MacHeaderSearch: NSSearchField, NSSearchFieldDelegate, MacSingleLine
   }
 
   func controlTextDidBeginEditing(_ obj: Notification) {
+    composition.focus(self, activeEditor)
     host?.deliverFieldFocus(nodeId: nodeId, focused: true)
   }
 

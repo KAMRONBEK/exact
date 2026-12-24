@@ -9,11 +9,13 @@
 // written for its guard fails.
 import { afterAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { runInNewContext } from "node:vm";
 import { tool } from "../../../tools/browser/paths.mjs";
 import { suiteBrowser } from "../../../tools/browser/launch.mjs";
+import { staticPublication } from "../../../web/serve/static-publication.mjs";
 import { withStaticHandler } from "../../../web/tests/route-loading/publication-host.mjs";
 
 const ROOT = resolve(import.meta.dir, "../../..");
@@ -192,7 +194,7 @@ for (const engine of Object.keys(ENGINES)) {
   }, 180_000);
 }
 
-const EXPECTED_CHECKS = 125;
+const EXPECTED_CHECKS = 128;
 
 /** One guard removed from a served adapter, and the check written for it. */
 const SEEDS = [
@@ -214,7 +216,7 @@ const SEEDS = [
   { tag: "media-fragmented-by-type", file: "media/web/audio.mjs", edits: [["fragmentedMp4 = await hasMovieFragment(blob);", 'fragmentedMp4 = /mp4/i.test(String(rec?.mimeType ?? ""));']], fails: "media: an MP4 recording with one moov and no moof is not fragmented MP4" },
   { tag: "media-moof", file: "media/web/audio.mjs", edits: [['if (type === "moof") return true;', 'if (type === "moof") return false;']], fails: "media: an MP4 recording with a moof box is fragmented MP4" },
   { tag: "media-camera-revoke", file: "media/web/camera.mjs", edits: [["          URLObj.revokeObjectURL(url);\n", ""]], fails: "media: destroy revokes the photo's object URL" },
-  { tag: "sign-in-apple-digest-race", file: "sign-in/web/apple.mjs", edits: [["        // A `destroy()` after the digest settled but before this line opens no sheet.\n        ensureAlive();\n", ""]], fails: "sign-in: an Apple destroy after the nonce digest settles opens no sheet" },
+  { tag: "sign-in-apple-digest-race", file: "sign-in/web/apple.mjs", edits: [["        if (controller.signal.aborted) throw controller.signal.reason;\n        // A `destroy()` after the digest settled but before this line opens no sheet.\n        ensureAlive();\n", ""]], fails: "sign-in: an Apple destroy after the nonce digest settles opens no sheet" },
   { tag: "sign-in-google-destroy", file: "sign-in/web/google.mjs", edits: [['      attempt?.abort(makeError("SESSION_DESTROYED"', '      void (makeError("SESSION_DESTROYED"']], fails: "sign-in: destroy ends a Google sign-in the prompt never answers" },
   { tag: "once-listener-kept", file: "sign-in/web/google.mjs", edits: [['      controller.signal.removeEventListener("abort", onAbort);\n', ""]], fails: "sign-in: destroy leaves no listener or interval" },
   { tag: "import-listener", file: "device/web/device.mjs", edits: [['export const PACKAGE_ID = "@exact/device";', 'export const PACKAGE_ID = "@exact/device";\nglobalThis.addEventListener("online", () => {});']], fails: "device: destroy leaves no listener or interval" },
@@ -501,6 +503,8 @@ component App:
     const result = Bun.spawnSync([exact, "--static-web", "build", app, "--out", site, "--json"]);
     expect(result.exitCode, result.stdout.toString()).toBe(0);
     writeFileSync(site + ".json", result.stdout);
+    expect(existsSync(join(site, "exact-modules.mjs"))).toBe(false);
+    expect(readFileSync(join(site, "index.html"), "utf8")).not.toContain("$modReady");
     await withStaticHandler(site, async origin => {
       const page = await browser.newPage();
       await page.context().route("https://example.org/article", route => route.fulfill({body: "Source"}));
@@ -546,6 +550,60 @@ component App:
       await closed;
       await page.close();
     });
+  } finally {
+    await browser.close();
+    rmSync(app, {recursive: true, force: true});
+  }
+}, 30000);
+
+test("a routed page owns the inline reader even after the other adapters load", async () => {
+  const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
+  const app = mkdtempSync(join(tmpdir(), "exact-reader-host-"));
+  const site = join(app, "site");
+  const browser = await suiteBrowser();
+  try {
+    writeFileSync(join(app, "app.json"), JSON.stringify({
+      app: { id: "dev.exact.reader", name: "Reader" },
+      packages: ["@exact/in-app-browser", "@exact/keyboard"],
+    }));
+    writeFileSync(join(app, "app.contract"), `use dismiss from "@exact/keyboard"
+use openBrowser, BrowserResult from "@exact/in-app-browser"
+routes nav:
+  home "/" render=build
+component App:
+  mutation reader as shape BrowserResult
+  action read:
+    dismiss()
+    send reader = openBrowser(url="https://example.org/")
+  view:
+    button "Source" press=read
+`);
+    const result = Bun.spawnSync([exact, "--static-web", "build", app, "--out", site, "--json"]);
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    const page = await browser.newPage();
+    // Count calls to destroy, including a second call after the tab has already closed.
+    const html = readFileSync(join(site, "index.html"), "utf8")
+      .replace("destroyed = true;", "window.destroyCount++;destroyed = true;")
+      .replace("$modHost(r);", "$modHost(r);window.mounted=true;");
+    await page.route("https://reader.test/**", route => {
+      const path = new URL(route.request().url()).pathname;
+      return path === "/" ? route.fulfill({body: html, contentType: "text/html"})
+        : route.fulfill({path: join(site, path), contentType: "text/javascript"});
+    });
+    await page.goto("https://reader.test/");
+    await page.waitForFunction(() => window.mounted);
+    await page.evaluate(() => {
+      window.openCount = 0;
+      window.open = () => { window.openCount++; return null; };
+    });
+    await page.getByRole("button", {name: "Source"}).click();
+    expect(await page.evaluate(() => {
+      window.destroyCount = 0;
+      dispatchEvent(new PageTransitionEvent("pagehide", {persisted: true}));
+      const cached = window.destroyCount;
+      dispatchEvent(new PageTransitionEvent("pagehide"));
+      return [window.openCount, cached, window.destroyCount];
+    })).toEqual([1, 0, 1]);
   } finally {
     await browser.close();
     rmSync(app, {recursive: true, force: true});
@@ -616,6 +674,174 @@ test("the published meter shows 28 bars from one microphone and resets on stop",
       } finally {
         await page.close();
       }
+    });
+  } finally {
+    await browser.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+}, 30000);
+
+test("web push clicks open only destinations under the publication root", async () => {
+  const root = "https://example.org/app/";
+  const opened = [], events = [];
+  let shown;
+  const self = {
+    location: new URL("exact-pkg/notifications/push-worker.js", root),
+    registration: {async showNotification(title, options) { shown = {title, ...options, close() {}}; }},
+    clients: {matchAll: async () => [], openWindow: async url => opened.push(url)},
+    addEventListener(name, fn) { this[name] = fn; },
+  };
+  const source = readFileSync(join(ROOT, "modules/packages/notifications/web/push-worker.js"), "utf8");
+  class Channel {
+    postMessage({kind, navigate}) { events.push([kind, navigate]); }
+    close() {}
+  }
+  runInNewContext(source, {self, URL, BroadcastChannel: Channel});
+  let done;
+  const waitUntil = job => { done = job; };
+  for (const navigate of [undefined, "", "https://other.example/", "../outside", "notes/3"]) {
+    self.push({data: {json: () => ({notification: {title: "Review", navigate}})}, waitUntil});
+    await done;
+    self.notificationclick({notification: shown, waitUntil});
+    await done;
+    const target = navigate === "notes/3" ? root + navigate : "";
+    expect(events.splice(0)).toEqual([["push", target], ["notificationclick", target]]);
+  }
+  expect(opened).toEqual([root, root, root, root, root + "notes/3"]);
+  shown.data.navigate = "../outside";
+  self.notificationclick({notification: shown, waitUntil});
+  await done;
+  expect(opened.at(-1)).toBe(root);
+});
+
+test("web push policy allows the published worker on a live Markdown page", async () => {
+  const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
+  const alerts = join(ROOT, "modules/packages/notifications/tests/alerts");
+  const app = mkdtempSync(join(tmpdir(), "exact-alerts-reader-"));
+  const site = join(app, "site");
+  try {
+    const manifest = JSON.parse(readFileSync(join(alerts, "app.json")));
+    const source = readFileSync(join(alerts, "app.contract"), "utf8");
+    writeFileSync(join(app, "app.json"), JSON.stringify({...manifest, web_live_markdown: true}));
+    writeFileSync(join(app, "app.contract"), source + '      text alert.body markup="markdown"\n');
+    const build = Bun.spawnSync([exact, "--static-web", "build", app, "--out", site, "--json"]);
+    expect(build.exitCode, build.stdout.toString()).toBe(0);
+    writeFileSync(site + ".json", build.stdout);
+    const {found} = await staticPublication(site)("/");
+    expect(found.policy).toContain("; worker-src 'self';");
+    const record = JSON.parse(build.stdout);
+    record.result.reader_policies["index.html"] = found.policy.replace("worker-src 'self'", "worker-src 'none'");
+    writeFileSync(site + ".json", JSON.stringify(record));
+    expect(() => staticPublication(site)).toThrow("Invalid recorded policy");
+  } finally {
+    rmSync(app, {recursive: true, force: true});
+  }
+}, 60_000);
+
+test("published web push registers on demand and forwards receipt and click", async () => {
+  const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
+  const app = join(ROOT, "modules/packages/notifications/tests/alerts");
+  const dir = mkdtempSync(join(tmpdir(), "exact-alerts-"));
+  const site = join(dir, "site");
+  const browser = await suiteBrowser();
+  try {
+    const build = Bun.spawnSync([exact, "--static-web", "build", app, "--out", site, "--json"]);
+    expect(build.exitCode, build.stdout.toString()).toBe(0);
+    writeFileSync(site + ".json", build.stdout);
+    await withStaticHandler(site, async origin => {
+      const page = await browser.newPage({permissions: ["notifications"]});
+      const cdp = await page.context().newCDPSession(page);
+      const registered = new Promise(resolve => cdp.on("ServiceWorker.workerRegistrationUpdated", event => {
+        if (event.registrations.length) resolve(event.registrations[0].registrationId);
+      }));
+      await cdp.send("ServiceWorker.enable");
+      await page.addInitScript(() => {
+        // Some engines expose ReadableStream without its async iterator.
+        delete ReadableStream.prototype[Symbol.asyncIterator];
+        Object.defineProperty(Notification, "permission", {get: () => window.permission ?? "default"});
+        Notification.requestPermission = async () => {
+          window.prompted = navigator.userActivation.isActive;
+          return "denied";
+        };
+        const sub = {
+          endpoint: "https://push.example/alerts", keys: {auth: "auth", p256dh: "key"},
+          async unsubscribe() { window.stopped = true; return true; },
+        };
+        PushManager.prototype.subscribe = async function (options) {
+          window.subscriptionOptions = options;
+          return sub;
+        };
+        PushManager.prototype.getSubscription = async () => sub;
+      });
+      await page.goto(origin);
+      const enable = page.getByText("Enable alerts");
+      await enable.click();
+      await page.getByText("Failed").waitFor();
+      expect(await page.evaluate(async () =>
+        [window.prompted, (await navigator.serviceWorker.getRegistrations()).length])).toEqual([true, 0]);
+      await page.evaluate(() => { window.permission = "granted"; });
+      const activated = page.context().waitForEvent("serviceworker");
+      await enable.click();
+      const worker = await activated;
+      await page.getByText("Token received").waitFor();
+      const key = JSON.parse(readFileSync(join(app, "app.json"))).config["@exact/notifications"]["web.vapidPublicKey"];
+      expect(await page.evaluate(() => window.subscriptionOptions)).toEqual({userVisibleOnly: true, applicationServerKey: key});
+
+      await worker.evaluate(() => {
+        // The headless shell denies system notifications even with the grant.
+        if (Notification.permission !== "granted") {
+          self.registration.showNotification = async (title, options) => { self.shown = {title, ...options}; };
+        }
+      });
+      const notification = {title: "Review", body: "Chapter 3", tag: "note", data: {id: 3}, navigate: origin};
+      await cdp.send("ServiceWorker.deliverPushMessage", {
+        origin: new URL(origin).origin, registrationId: await registered,
+        data: JSON.stringify({web_push: 8030, notification}),
+      });
+      await page.getByText("push Review", {exact: true}).waitFor();
+      const shown = await worker.evaluate(async () => {
+        const note = self.shown ?? (await self.registration.getNotifications())[0];
+        // A synthetic click has no user activation to focus a window.
+        WindowClient.prototype.focus = async function () { self.focused = this.url; };
+        let done;
+        const click = Object.assign(new Event("notificationclick"), {
+          notification: self.shown ? {...note, close() {}} : note,
+          waitUntil(job) { done = job; },
+        });
+        self.dispatchEvent(click);
+        await done;
+        return {title: note.title, body: note.body, tag: note.tag, data: note.data.data, navigate: self.focused};
+      });
+      expect(shown).toEqual(notification);
+      await page.getByText("notificationclick Review", {exact: true}).waitFor();
+      const runtime = readFileSync(join(site, "exact-modules.mjs"), "utf8");
+      expect(runtime).not.toContain('"types":{"PushEvent"');
+      await page.getByText("Stop alerts").click();
+      await page.waitForFunction(() => window.stopped);
+      expect(await page.evaluate(async key => {
+        const {implementation} = await import("/exact-pkg/notifications/push.mjs");
+        const adapter = implementation({config: {"web.vapidPublicKey": key}});
+        const token = JSON.parse((await adapter.subscribePush()).token);
+        const workers = navigator.serviceWorker;
+        const [own] = await workers.getRegistrations();
+        workers.getRegistrations = async () => [
+          {scope: own.scope, installing: {scriptURL: new URL("other.js", own.scope).href}},
+        ];
+        const occupied = await adapter.subscribePush().catch(error => error.code);
+        delete workers.getRegistrations;
+        window.PushManager = undefined;
+        const unavailable = await adapter.subscribePush().catch(error => error.code);
+        const read = adapter.pushEvents({signal: new AbortController().signal}).next();
+        adapter.destroy();
+        const sender = new BroadcastChannel(own.active.scriptURL);
+        sender.postMessage("after destroy");
+        sender.close();
+        return {token, occupied, unavailable, done: (await read).done};
+      }, key)).toEqual({
+        token: {endpoint: "https://push.example/alerts", keys: {auth: "auth", p256dh: "key"}},
+        occupied: "Unavailable", unavailable: "Unavailable", done: true,
+      });
+      await page.close();
     });
   } finally {
     await browser.close();

@@ -57,10 +57,13 @@ places content in their safe area and resizes the engine to that content rectang
 ## Styles and handles shared with web
 
 In a standalone iOS app, `overflow-wrap="anywhere"` selects Tier 2 for text
-measurement and drawing. On a standalone selectable label, UIKit uses
-each run’s measured font. An emoji can use a fallback font without
-changing the text beside it. Copy preserves the displayed text after
-whitespace processing and adds no line breaks where the label wraps.
+measurement and drawing. The development host measures and wraps it with the
+native label, so write a literal value on the outermost `text`.
+
+On a standalone selectable label, UIKit uses each run’s measured font. An
+emoji can use a fallback font without changing the text beside it. Copy
+preserves the displayed text after whitespace processing and adds no line
+breaks where the label wraps.
 
 ```contract
 text "Copy this" user-select="text" font-family="monospace" overflow-wrap="anywhere"
@@ -351,6 +354,9 @@ node ID. Zero and `UInt32.max` remain node IDs. Reading order for
 text queries includes covered entries, while the accessibility order excludes them.
 `exact_session_error` consumes a reported refusal and lends its bytes until the
 next output, so a later quiet take cannot report it as a failed apply.
+Look for `Exact refused` in the app log. A development host also shows the
+diagnostic on screen. A release app keeps the current page visible. If the
+first page fails to open, it asks the user to open the app again.
 
 ## Interface gaps and later passes
 

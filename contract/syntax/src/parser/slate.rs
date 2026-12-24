@@ -48,7 +48,7 @@ impl Parser<'_> {
             message: message.into(),
             span,
         };
-        let expected = "use a bool, finite number or string literal of the field's type";
+        let expected = "use a literal of the field's type: a bool, finite number or string, `none` for an optional field or `[]` for a list";
         let negative = self.eat_punct("-");
         let token = self.next();
         let (name, literal) = match token.kind {
@@ -66,18 +66,13 @@ impl Parser<'_> {
                 ("bool", FieldLiteral::Bool(t == "true"))
             }
             TokenKind::Str(s) => ("string", FieldLiteral::String(s)),
-            TokenKind::Ident(t) if t == "none" && optional => {
-                return Err(refuse(
-                    "`none` defaults are reserved for a later release. Omit the default.",
-                ));
-            }
+            TokenKind::Ident(t) if t == "none" && optional => ("none", FieldLiteral::None),
             TokenKind::Punct("[")
                 if self.at_punct("]")
                     && matches!(scalar, TypeExpr::List(..) | TypeExpr::BoundedList(..)) =>
             {
-                return Err(refuse(
-                    "`[]` defaults are reserved for a later release. Omit the default.",
-                ));
+                self.next();
+                ("list", FieldLiteral::EmptyList)
             }
             _ => return Err(refuse(expected)),
         };
@@ -87,9 +82,14 @@ impl Parser<'_> {
         ) {
             return Err(refuse(expected));
         }
-        match scalar {
-            TypeExpr::Named(t, _) if t == name => {}
-            TypeExpr::Named(t, _) => {
+        match (name, scalar) {
+            ("none", _) if optional => {}
+            ("list", TypeExpr::List(..) | TypeExpr::BoundedList(..)) => {}
+            (_, TypeExpr::Named(t, _)) if t == name => {}
+            // The type pass knows which names are enums, and their members.
+            ("string", TypeExpr::Enum(..)) => {}
+            ("string", TypeExpr::Named(t, _)) if t != "number" && t != "bool" => {}
+            (_, TypeExpr::Named(t, _)) => {
                 return Err(refuse(&format!(
                     "expected a `{t}` default, found a `{name}` literal"
                 )))

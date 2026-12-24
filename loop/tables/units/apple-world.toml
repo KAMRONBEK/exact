@@ -1,4 +1,4 @@
-check = "env RUSTFLAGS=--cfg=exact_game_two_contacts cargo test --manifest-path game/Cargo.toml -p exact-apple-world"
+check = "env RUSTFLAGS='--cfg=exact_game_two_contacts --cfg=exact_world_snapshot' cargo test --manifest-path game/Cargo.toml -p exact-apple-world"
 
 gate = false
 hourly_seconds = 10

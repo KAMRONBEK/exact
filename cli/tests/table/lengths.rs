@@ -229,3 +229,61 @@ fn native_checks_locate_one_length_error_per_authored_property() {
         );
     }
 }
+
+#[test]
+fn writing_mode_requires_a_vertical_text_presenter() {
+    let source = r#"style Vertical:
+  writing-mode="vertical-rl"
+style Plain:
+  font-size=20
+component App:
+  state book = true
+  view:
+    column:
+      text "「今日は、ABCを読む。」" lang="ja" height=130 writing-mode="vertical-rl"
+      text "Font size" writing-mode="horizontal-tb"
+      text "First" class=Vertical
+      text "Second" class=Vertical
+      text "Sample" class=(book ? Vertical : Plain)
+"#;
+    let files = [
+        ("app.contract", source.as_bytes()),
+        (
+            "app.json",
+            br#"{"name":"Preview","app":{"name":"Preview","id":"example.preview"}}"#,
+        ),
+    ];
+    let (web, _) = run("exact check web", &files);
+    assert_eq!(web.exit_code, 0, "{:?}", web.findings);
+    for host in ["ios", "macos", "android", "linux", "windows"] {
+        let (out, _) = run(&format!("exact check {host}"), &files);
+        assert_eq!(out.exit_code, 1, "{host}");
+        let sites: Vec<_> = out
+            .findings
+            .iter()
+            .filter(|f| f.message.contains("writing-mode") && f.message.contains("horizontal"))
+            .map(|f| {
+                let uses: Vec<_> = f.related.iter().map(|r| r.range.line).collect();
+                (f.range.as_ref().unwrap().line, uses)
+            })
+            .collect();
+        assert_eq!(
+            sites,
+            [(2, vec![11, 12, 13]), (9, vec![]), (10, vec![])],
+            "{host} {:?}",
+            out.findings
+        );
+    }
+}
+
+#[test]
+fn writing_mode_preview_names_the_property_and_repair() {
+    let source = b"component App:\n  view:\n    text \"A\" writing-mode=\"horizontal-tb\"\n";
+    let (out, _) = run("exact check --strict", &[("app.contract", source)]);
+    let error = finding(&out, "style.writing_mode").unwrap();
+    assert!(error
+        .expected
+        .as_deref()
+        .unwrap()
+        .contains("Remove `writing-mode`"));
+}

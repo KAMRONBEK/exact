@@ -1,0 +1,42 @@
+check = "cargo test -p exact-linux --test desktop -- --skip seeded_script_packages_verify_the_export_on_every_load --skip seeded_mixed_package_cannot_launch --skip seeded_unbound_network_and_unsupported_views_fail_admission --skip seeded_desktop_controls_survive_packaging --skip seeded_multiline_text_reaches_the_engine_without_flattening --skip seeded_local_link_opens_the_declared_route --skip seeded_origin_requires_the_collection_runner --skip seeded_portable_glyphs_keep_their_paint_and_refuse_damaged_geometry --skip seeded_game_hud_edits_preserve_the_provider_contract --skip seeded_desktop_commands_keep_their_window_owner --skip account::seeded_account_packages_bind_the_declared_login --skip account::seeded_https_account_binds_one_origin_for_the_login_and_profile --skip account::seeded_account_script_binds_its_worker_without_changing_the_login_namespace --skip editor::seeded_field_groups_require_a_capable_presenter --skip forms::seeded_window_requests_select_a_host_that_can_deliver_them --skip metadata::seeded_focus_guide_keeps_the_same_controls_in_order --skip regions::seeded_region_binding_uses_the_screen_and_the_enclosing_keyed_rows --skip regions::seeded_region_mounts_use_live_keys_even_with_identical_widget_labels --skip regions::seeded_region_retired_reply_cannot_win_and_send_refreshes_only_the_feed --skip regions::seeded_region_package_checks_the_linked_policy_after_layout_edits --skip regions::seeded_region_policy_refuses_surplus_authority_and_mismatched_packages --skip scroll::seeded_scroll_ports_keep_their_own_extents --skip interactive_motion::seeded_interactive_motion_rechecks_bytecode_and_document_partition --skip account::seeded_collection_markdown_picks_an_editor_before_the_first_visit"
+measured_ms = 1582
+budget_ms = 3200
+readings_ms = [1582, 1501, 1519, 1487, 1530]
+
+gate = true
+paths = [
+  "host/linux",
+  "delivery/tests/common/mod.rs",
+  "host/macos/tests/menus/app.contract",
+  "host/macos/tests/select/app.contract",
+  "apps/apple-alerts",
+  "apps/apple-appearance",
+  "apps/apple-fields",
+  "apps/apple-gestures",
+  "apps/apple-images",
+  "apps/apple-list",
+  "apps/apple-navigation",
+  "apps/apple-tabs",
+  "apps/apple-text",
+  "apps/apple-vectors",
+  "apps/badge",
+  "apps/caltrain/assets/caltrain.png",
+  "apps/fieldbook",
+  "apps/frame",
+  "apps/navigation-forms",
+  "apps/notes/fixtures/local",
+  "apps/notes/app.contract",
+  "apps/notes/app.forma",
+  "apps/notes/app.json",
+  "apps/notes/data/notes.json",
+  "apps/sdui-demo/app.contract",
+  "apps/sdui-demo/app.json",
+  "apps/shop",
+  "apps/stocktake",
+  "apps/studio",
+  "apps/web-fixture/app.contract",
+  "apps/web-fixture/app.json",
+  "apps/web-fixture/article.contract",
+  "apps/web-fixture/assets",
+]
+reason = "Linux desktop packages: what an app's package holds, which runner opens it and what it refuses, on the example apps, and the scene a desktop window shows. linux-desktop-common-apps runs the tests it skips."

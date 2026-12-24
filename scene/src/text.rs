@@ -1,8 +1,8 @@
 //! Resolved measurement facts, shared by the scene and the engine interface.
 #[cfg(not(exact_core_no_std))]
 pub use exact_schema::{
-    AxisOffer, Markup, MarkupAtoms, Paragraph, TextMeasureRequest as Measurement, TextRun,
-    TextStyle as ResolvedStyle, WhiteSpace,
+    AxisOffer, Markup, MarkupAtoms, OverflowWrap, Paragraph, TextMeasureRequest as Measurement,
+    TextRun, TextStyle as ResolvedStyle, WhiteSpace,
 };
 
 #[cfg(exact_core_no_std)]

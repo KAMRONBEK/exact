@@ -105,6 +105,34 @@ fn dev_ios_once_preserves_the_simulator_selection_hint() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn dev_ios_selects_a_simulator_for_the_meter_provider() {
+    let dir = dev_ios_fixture();
+    let app = dir.path();
+    let created = Command::new(exact_bin())
+        .current_dir(app)
+        .args(["module", "new", "meter"])
+        .output()
+        .unwrap();
+    assert!(created.status.success(), "{created:?}");
+    let guide = include_str!("../../modules/AUTHORING.md");
+    let start = guide.find("use read from \"local/meter\"").unwrap();
+    let (source, _) = guide[start..].split_once("```").unwrap();
+    fs::write(app.join("app.contract"), source).unwrap();
+    for once in [false, true] {
+        let mut command = dev_ios(app, "missing");
+        if once {
+            command.arg("--once");
+        }
+        let output = command.args(["--port", "0"]).output().unwrap();
+        let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(output.status.code(), Some(3), "{result}");
+        let message = result["findings"][0]["message"].as_str().unwrap();
+        assert!(message.contains("simulator matches `missing`"), "{message}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn dev_ios_identifies_both_web_build_results() {
     let dir = dev_ios_fixture();
     let app = dir.path();
@@ -355,6 +383,40 @@ fn build_ios_plan_identifies_an_invalid_toolchain_root() {
     assert!(message.contains("manifest.json") && message.contains("unset EXACT_TOOLCHAIN_ROOT"));
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn a_simulator_build_without_a_host_pack_names_dev_ios() {
+    let app = tempfile::tempdir().unwrap();
+    make_app(app.path());
+    let refusal = |args: &[&str]| {
+        let output = Command::new(exact_bin())
+            .current_dir(app.path())
+            .env_remove("EXACT_TOOLCHAIN_ROOT")
+            .args(["build", "ios", "--json"])
+            .args(args)
+            .output()
+            .unwrap();
+        let envelope: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let finding = envelope["findings"][0].clone();
+        assert_eq!(finding["id"], "build.stamp-refused", "{envelope}");
+        finding
+    };
+    let dev = serde_json::json!(["exact", "dev", "ios"]);
+    let simulator = refusal(&["--sdk", "simulator"]);
+    assert_eq!(simulator["fixes"][0]["action"]["argv"], dev);
+    assert!(simulator["message"]
+        .as_str()
+        .unwrap()
+        .contains("exact dev ios"));
+    // `exact dev ios` neither builds for a device nor repairs a pack that was named.
+    for args in [
+        ["--unsigned", "--sdk", "device"].as_slice(),
+        &["--sdk", "simulator", "--host-pack", "missing"],
+    ] {
+        assert_ne!(refusal(args)["fixes"][0]["action"]["argv"], dev);
+    }
+}
+
 #[test]
 fn build_ios_unsigned_emits_pure_stdout_envelope_and_stderr_ndjson_events() {
     let app = TempDir::new().unwrap();
@@ -487,7 +549,10 @@ fn clipboard_app() -> TempDir {
     fs::write(app.path().join("app.json"), settings.to_string()).unwrap();
     fs::write(
         app.path().join("app.contract"),
-        r#"component App:
+        r#"routes nav:
+  home "/"
+  open "/open" ?source: string = ""
+component App:
   action copy:
     copyText("Diary")
   view:
@@ -1222,8 +1287,14 @@ fn seeded_catalogue_and_stamper_agree_on_every_template_row() {
     admission::check(|_| true);
 }
 
+#[path = "build_ios/controls.rs"]
+mod controls;
+
 #[path = "build_ios/data_actor.rs"]
 mod data_actor;
+
+#[path = "build_ios/protocol.rs"]
+mod protocol;
 
 fn frame_health_app(dir: &Path, mode: &str) {
     fs::write(
@@ -1403,3 +1474,7 @@ component App:
     fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
     refuses("check ios", "action");
 }
+
+#[cfg(target_os = "macos")]
+#[path = "build_ios/icons.rs"]
+mod icons;

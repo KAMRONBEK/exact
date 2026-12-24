@@ -1,0 +1,13 @@
+component App:
+  state requested = false
+  resource summary = captureScreens() when requested as shape string
+  action capture:
+    requested = true
+  view:
+    column:
+      head title="Koma"
+      button "Capture all displays" press=capture aria-keyshortcuts="Control+Shift+PrintScreen" disabled=requested
+      if requested:
+        text (pending(summary) ? "Capturing" : failed(summary) ? "Capture failed. Restart Koma to retry." : summary) testId="status"
+      else:
+        text "Press Control+Shift+PrintScreen to capture once." testId="ready"

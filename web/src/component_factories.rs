@@ -5,14 +5,14 @@
 //! `function _c<def_id>(k,$p){...}` inside `ViewFunctions`, and each `component_uses` site
 //! emits one compact call `..._c<def_id>(<use_key>,[arg0,arg1,...])` interleaved by `order`.
 //!
-//! - Uses JSON-array occurrence keys (`JSON.stringify([...JSON.parse(k||'[]'),['u',<use>]])`)
-//!   when `scope.qualified_keys` is true, or `k+':u<use>'` otherwise, matching
+//! - Appends the JSON step `["u",<use>]` to a qualified path, or `:u<use>` otherwise, matching
 //!   `web/src/resource.rs` and `web/src/route-instances.js`.
 //! - A repeated fill replaces the component step with its slot site. Its row keys stay in
 //!   order and the last component step still names the caller.
 //! - Supports dynamic numeric/length/px/color/text/prop bindings fed by component value props
 //!   (`$p[idx]`) and def-local derives.
 
+use crate::control::submit;
 use crate::events::Template;
 use crate::{
     census::Census,
@@ -177,8 +177,13 @@ fn def_timers(
             _ => (t.interval_ms.to_string(), "null".into()),
         };
         let action = census.action_expression(plan, t.action, &action_scope, &site);
+        let name = quote(&format!(
+            "{}.{}",
+            plan.component_name(def),
+            plan.str(t.name)
+        ));
         out.push_str(&format!(
-            "clockTask($o,k+':t{index}',{interval},{},{},()=>({gate})?[{key}]:null,{delay},()=>{{{sample}{action}}});",
+            "clockTask($o,k+':t{index}',{name},{interval},{},{},()=>({gate})?[{key}]:null,{delay},()=>{{{sample}{action}}});",
             !t.once && !t.frame,
             t.frame
         ));
@@ -190,7 +195,7 @@ fn def_timers(
 ///
 /// The callback runs inside the caller's existing `turn(...)` started by the child's event
 /// handler (so nested turns are never opened) and receives any remaining parameters from
-/// the child (`p<k>, ...`).
+/// the child (`p<k>, ...`), then the event when a callback acts on it.
 fn emit_action_prop_arg(
     plan: &Plan,
     act_id: exact_plan::ComponentUseActionsId,
@@ -208,6 +213,16 @@ fn emit_action_prop_arg(
     let rem_params: Vec<String> = (0..remaining)
         .map(|i| format!("p{}", curried_count + i))
         .collect();
+    // The handler that calls the prop refuses an event that cannot be acted on.
+    let event = |action| crate::commands::callback_event(plan, action, None).unwrap_or_default();
+    let acts = event(ua.target);
+    // A key handler leaves the event to a prop that acts on it for some use. The callback of
+    // another use stops the key, as the handler does by itself.
+    let prop = plan
+        .def_frame(plan.component_use(use_id).def)
+        .map(|frame| exact_plan::ActionsId(frame.action_props.start + index as u32));
+    let stops = acts.is_none() && prop.and_then(event).is_some();
+    let event = acts.clone().or_else(|| stops.then(|| "e".to_owned()));
     let mut curried_vals = Vec::with_capacity(curried_count);
     // The caller evaluates every argument before it checks one.
     let mut checks = String::new();
@@ -236,11 +251,12 @@ fn emit_action_prop_arg(
             for ci in 0..curried_count {
                 passed.push(format!("p{ci}"));
             }
-            passed.extend(rem_params.iter().cloned());
+            passed.extend(rem_params.iter().cloned().chain(acts));
             format!("$f[{caller_action_idx}]({});", passed.join(","))
         } else {
             let mut action_scope = scope.clone();
             action_scope.ordered = true;
+            action_scope.callback_event = acts.is_some();
             census.action_expression(plan, ua.target, &action_scope, &site)
         };
     for (index, param) in target.params.iter().enumerate().skip(curried_count) {
@@ -251,10 +267,19 @@ fn emit_action_prop_arg(
         }
     }
     let mut inner = checks + &call_body;
+    if stops {
+        inner.insert_str(0, "e?.stopPropagation();");
+    }
     for (ci, val) in curried_vals.into_iter().enumerate().rev() {
         inner = format!("((p{ci})=>{{{inner}}})({val});");
     }
-    format!("({})=>{{{inner}}}", rem_params.join(","))
+    let params: Vec<_> = rem_params.into_iter().chain(event).collect();
+    let callback = format!("({})=>{{{inner}}}", params.join(","));
+    if let Some(test) = plan.event_field_read(ua.target, crate::events::WITHIN) {
+        format!("Object.assign({callback},{{within:{test}}})")
+    } else {
+        callback
+    }
 }
 
 /// The fill reads state in its caller. Replace the innermost use with the outlet so that
@@ -273,8 +298,16 @@ pub(crate) fn fill_key(plan: &Plan, census: &mut Census, scope: &Scope, slot: us
     format!("{fill}(k,{slot})")
 }
 
+pub(crate) fn qualified_path<'a>(
+    plan: &Plan,
+    steps: impl Iterator<Item = SsrOccurrence<'a>>,
+) -> String {
+    let path = crate::resource::comma(steps.filter_map(|step| qualified_step(plan, step)));
+    crate::control_emission::optional(!path.is_empty(), || format!("[{path}]"))
+}
+
 /// Match the factory and `fill_key` when the document publishes qualified keys.
-pub(crate) fn qualified_step(plan: &Plan, step: SsrOccurrence<'_>) -> Option<String> {
+fn qualified_step(plan: &Plan, step: SsrOccurrence<'_>) -> Option<String> {
     match step {
         SsrOccurrence::Component(id) => Some(format!(r#"["u",{}]"#, id.0)),
         SsrOccurrence::Row(region, key, ordinal) => {
@@ -349,23 +382,55 @@ pub(crate) fn emit_use_call(
         params.push_if(has_props, ",$p");
         params.push_if(has_actions, ",$f");
         params.push_if(has_slot, ",$s");
+        for role in submit::parameters(plan, idx) {
+            params.push(',');
+            params.push_str(role.parameter());
+        }
         census
             .view_functions
             .declare_named(&factory, &params, &body);
     }
-    let key_expr = if scope.qualified_keys {
+    let key_expr = if !scope.qualified_keys {
+        format!("k+':u{}'", use_id.0)
+    } else if !census.development
+        && plan.router.is_none()
+        && plan.caller_arm(u).is_none()
+        && plan.keyed_fills().is_empty()
+    {
+        format!(r#"'[["u",{}]]'"#, use_id.0)
+    } else {
         format!(
             "JSON.stringify([...JSON.parse(k||'[]'),['u',{}]])",
             use_id.0
         )
-    } else {
-        format!("k+':u{}'", use_id.0)
     };
     let mut call_args = vec![key_expr];
     if has_props {
         let args = crate::resource::comma(u.args.iter().enumerate().map(|(i, arg)| {
             let site = format!("use:{}:{i}", use_id.0);
-            census.expression(plan, plan.arg(arg).expr, scope, &site)
+            let code = plan.arg(arg).expr;
+            let value = census.expression(plan, code, scope, &site);
+            // A route template can travel without this view's declarations.
+            if !census.development
+                && plan.router.is_none()
+                && value.starts_with(['"', '['])
+                && exact_plan::bytecode::instructions(plan.code(code)).all(|i| {
+                    i.is_ok_and(|i| {
+                        matches!(
+                            i.op,
+                            Opcode::Str
+                                | Opcode::Bool
+                                | Opcode::Number
+                                | Opcode::List
+                                | Opcode::Return
+                        )
+                    })
+                })
+            {
+                census.view_functions.literal(&value)
+            } else {
+                value
+            }
         }));
         call_args.push(format!("[{args}]"));
     }
@@ -402,6 +467,14 @@ pub(crate) fn emit_use_call(
             None => "null".into(),
         };
         call_args.push(slot_expr);
+    }
+    for role in submit::parameters(plan, idx) {
+        call_args.push(submit::argument(
+            plan,
+            use_id,
+            role,
+            census.fragment.as_deref(),
+        ));
     }
     let call = format!("{factory}({})", call_args.join(","));
     if let Some(depth) = crate::routes::split::visit_depth(plan, u).filter(|_| split) {
@@ -479,7 +552,7 @@ pub(crate) mod tests {
     }
 
     #[track_caller]
-    fn component_page(manifest: &str, source: &str) -> String {
+    pub(super) fn component_page(manifest: &str, source: &str) -> String {
         let (dir, result) = build_app(manifest, source, false);
         assert_eq!(result.exit_code, 0, "{result:?}");
         std::fs::read_to_string(dir.path().join("out/index.html")).unwrap()

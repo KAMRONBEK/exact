@@ -81,6 +81,7 @@ impl BoxStyle {
             && self.box_sizing == other.box_sizing
             && self.leaf_sizing == other.leaf_sizing
             && self.position == other.position
+            && self.contains_fixed == other.contains_fixed
             && self.hypothetical_inline == other.hypothetical_inline
             && self.part == other.part
             && self.min_size == other.min_size

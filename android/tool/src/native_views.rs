@@ -226,7 +226,7 @@ fn needs_window_extensions(plan: &exact_plan::Plan) -> bool {
 }
 
 fn recording(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSchema, String)> {
-    let mut schema = local::recording_schema(plan, id, exact_pkg_media::schema())?;
+    let mut schema = local::recording_schema(plan, id, exact_pkg_media::schema(), Target::Android)?;
     let config = crate::hybrid_verify::app_config(root)?;
     let slice = &schema.slices[0];
     let permission = slice
@@ -260,9 +260,11 @@ fn recording(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSc
 /// Inspect selected modules without running Gradle or publishing provider files.
 pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Result<()> {
     let root = app.canonicalize().map_err(|e| e.to_string())?;
-    let packages = plan.package_extensions();
+    let packages = local::native_packages(plan)?;
+    let routes = local::protocol_routes(&root)?;
+    contract::native::check_protocol_routes(plan, &routes)?;
     let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
-        libraries::Libraries::for_app(&root)?
+        libraries::Libraries::for_app(&root, &routes)?
     } else {
         Default::default()
     };
@@ -276,11 +278,13 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         }
         let module = root.join("modules").join(local::slug(id)?);
         let mut schema = local::load(&root, id, Target::Android)?;
+        local::check_operation_modes(plan, &schema)?;
         if let Err(error) = libraries.inspect(&root, &module, None, &mut schema, min_sdk) {
             libraries.refusals.push(error);
         }
     }
-    libraries.check()
+    let config = crate::hybrid_verify::app_config(app)?;
+    libraries.check(&crate::hybrid_verify::hybrid_package(&config)?)
 }
 
 /// Stage a fresh directory outside the app. Publish it only after every provider passed.
@@ -297,7 +301,7 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
     let config = crate::hybrid_verify::app_config(app)?;
     let world = crate::world_table::parse_worlds_value(&config)?;
     let min_sdk = crate::hybrid_verify::minimum_sdk(&config, world.is_some())?;
-    let packages = plan.package_extensions();
+    let packages = local::native_packages(plan)?;
     let mut providers = String::new();
     let mut views = String::new();
     let mut calls = String::new();
@@ -338,7 +342,7 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
     let mut permissions = BTreeSet::new();
     let mut header = " {".to_string();
     let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
-        libraries::Libraries::for_app(&root)?
+        libraries::Libraries::for_app(&root, &routes)?
     } else {
         Default::default()
     };
@@ -401,6 +405,7 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
                 bail!("invalid local Android binding for {id}");
             }
             let mut schema = local::load(&root, id, Target::Android)?;
+            local::check_operation_modes(plan, &schema)?;
             let slug = local::slug(id)?;
             let module = root.join("modules").join(slug);
             let pkg = local::kotlin_package(slug);
@@ -453,7 +458,7 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             ));
         }
     }
-    let mut contributions = libraries.publish(dir)?;
+    let (mut contributions, package) = libraries.publish(dir)?;
     if has_views && views.is_empty() {
         return Err("A native view tag alone has no Android implementation. Import the view from local/<slug> and add its provider under modules/<slug>/android/".into());
     }
@@ -483,6 +488,9 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
     let base = crate::hybrid_verify::hybrid_manifest(min_sdk);
     let mut manifest =
         exact_module_schema::android::assemble_android_manifest(&base, &contributions)?;
+    if let Some(package) = &package {
+        manifest = manifest.replace("${applicationId}", package);
+    }
     if custom_tabs {
         let query = format!("{}\n    <application", browser::SERVICE_QUERY);
         manifest =
@@ -514,14 +522,19 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
     let manifest = protocol::stage(dir, manifest, &routes, document)?;
     write(dir, "AndroidManifest.xml", &manifest)?;
     if let Some(release) = local::release(&root, plan, Target::Android)? {
-        let inventory = libraries.resources.link(dir, &release)?;
+        let linked = libraries.resources.link(dir, &release, package.is_some())?;
         let notices = if libraries.notices.is_empty() {
             None
         } else {
             write(dir, "ExactNotices.txt", &libraries.notices)?;
             Some(Sha256::digest(&libraries.notices).into())
         };
-        let marker = release_class(&release, inventory.as_deref(), notices);
+        let marker = release_class(
+            &release,
+            linked.inventory.as_deref(),
+            notices,
+            linked.components,
+        );
         let class = format!("package exact.android.app\n\ninternal class {marker}\n");
         write(dir, "release.kt", &class)?;
         write(dir, "ExactModules.json", release)?;
@@ -534,13 +547,22 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
 // previous build used the same provider package and the same Kotlin entry names.
 const RELEASE_CLASS: &str = "ExactModuleRelease_";
 
-fn release_class(release: &[u8], resources: Option<&[u8]>, notices: Option<[u8; 32]>) -> String {
+fn release_class(
+    release: &[u8],
+    resources: Option<&[u8]>,
+    notices: Option<[u8; 32]>,
+    components: Option<[u8; 32]>,
+) -> String {
     let mut hash = Sha256::new();
     hash.update(release);
     hash.update([0]);
     hash.update(resources.unwrap_or_default());
     if let Some(digest) = notices {
         hash.update([0]);
+        hash.update(digest);
+    }
+    if let Some(digest) = components {
+        hash.update(b"\0components\0");
         hash.update(digest);
     }
     format!("{RELEASE_CLASS}{:x}", hash.finalize())
@@ -551,15 +573,19 @@ pub(crate) fn check_release_class(
     release: Option<&[u8]>,
     resources: Option<&[u8]>,
     notices: Option<[u8; 32]>,
+    components: Option<[u8; 32]>,
 ) -> Result<()> {
-    let expected = release.map(|bytes| release_class(bytes, resources, notices));
+    if components.is_some() && release.is_none() {
+        bail!("Unexpected Android component, protocol filter or exported activity. Rebuild with approved libraries.");
+    }
+    let expected = release.map(|bytes| release_class(bytes, resources, notices, components));
     let mut markers = classes
         .iter()
         .filter_map(|name| name.strip_prefix("exact.android.app."))
         .filter(|name| name.starts_with(RELEASE_CLASS));
     if markers.next() != expected.as_deref() || markers.next().is_some() {
         return Err(
-            "Android provider DEX disagrees with the module release, resources or ExactNotices.txt. Rebuild the app.".into(),
+            "Android provider DEX disagrees with the module release, manifest components, resources or ExactNotices.txt. Rebuild the app.".into(),
         );
     }
     Ok(())

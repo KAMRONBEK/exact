@@ -1,6 +1,9 @@
 package exact.android;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
+import android.os.SystemClock;
+import android.view.Choreographer;
 import android.view.MotionEvent;
 import android.view.View;
 import java.lang.reflect.Field;
@@ -51,6 +54,32 @@ public final class GestureHandoffTest {
     }
 
     @SuppressWarnings("unchecked")
+    private static void reducedMotion(boolean changeDuringReturn) throws ReflectiveOperationException {
+        var c = begin();
+        var samples = (Map<Integer, GestureController.TransformState>) field("transforms").get(c);
+        samples.put(1, new GestureController.TransformState());
+        Native.active = true;
+        send(c, ACTION_MOVE, 7, 48, 11, 90);
+        long start = SystemClock.uptimeMillis();
+        SystemClock.setUptimeMillisForTest(start + 16);
+        Choreographer.tick();
+        if (Native.still || !Choreographer.hasPending()) throw new AssertionError("held frame");
+
+        ValueAnimator.enabled = changeDuringReturn;
+        send(c, ACTION_POINTER_UP, 7, 50, 11, 90);
+        if (Native.still == changeDuringReturn) throw new AssertionError("release preference");
+        if (changeDuringReturn) {
+            ValueAnimator.enabled = false;
+            Choreographer.tick();
+            if (!Native.still) throw new AssertionError("frame preference");
+        }
+        SystemClock.setUptimeMillisForTest(start);
+        ValueAnimator.enabled = true;
+        if (Choreographer.hasPending()) throw new AssertionError("inactive gesture scheduled a frame");
+        if (field("lastFrameS").getDouble(c) != 0) throw new AssertionError("stale frame time");
+    }
+
+    @SuppressWarnings("unchecked")
     private static void movingCanvas() throws ReflectiveOperationException {
         var scene = new SceneState();
         scene.getNodes().put(1, new SceneNode(1));
@@ -96,6 +125,8 @@ public final class GestureHandoffTest {
         send(c, ACTION_MOVE, 11, 121, -1, 0);
         send(c, ACTION_UP, 11, 122, -1, 0);
         expect("7:0:20", "7:3:0");
+        reducedMotion(true);
+        reducedMotion(false);
         CanvasContactTest.full();
         CanvasHandoffTest.run();
         System.out.println("GestureHandoffTest passed");
@@ -123,6 +154,13 @@ final class Native {
         return true;
     }
 
+    static boolean active, still;
+
+    static int gestureAdvance(long handle, double now, boolean reduced) {
+        still = reduced;
+        return 0;
+    }
+
     static double[] style;
     static boolean gestureSetBoxStyle(long handle, long id, int prop, double x, double y, double z,
             double w, double width, double height, int curve, double duration, double delay,
@@ -131,7 +169,6 @@ final class Native {
         if (prop != 1) received.add(prop + ":" + curve + ":" + x);
         return true;
     }
-    static int gestureAdvance(long handle, double now) { return 0; }
     static boolean gestureReorderAutoscroll(long handle, double[] sample) { return false; }
 
     static boolean gestureSampleTransform(long handle, long id, double now, double[] sample) {
@@ -141,12 +178,14 @@ final class Native {
         }
         sample[2] = sample[4] = 1;
         sample[5] = Double.NaN;
-        return false;
+        if (still) active = false;
+        return active;
     }
 
     static double liftY;
     static int gestureStepPointer(long handle, int id, int phase, double x, double y,
-            double time, double leading, double trailing, long[] hits) {
+            double time, double leading, double trailing, long[] hits, boolean still) {
+        Native.still = still;
         if (phase == 2 && hits.length >= 3) liftY = Double.longBitsToDouble(hits[2]);
         received.add(id + ":" + phase + ":" + (int) y);
         return 0;

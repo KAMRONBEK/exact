@@ -54,6 +54,12 @@ mod revision;
 ))]
 mod settings;
 mod snapshot;
+#[cfg(all(
+    target_vendor = "apple",
+    not(exact_core_product),
+    any(test, not(feature = "captured-archive"))
+))]
+mod watch_state;
 #[cfg(not(exact_core_no_std))]
 pub mod window;
 pub use exact_core_plan::NativeBand;
@@ -444,13 +450,7 @@ impl<E: Engine> SessionState<E> {
     }
 
     #[doc(hidden)]
-    pub fn dismiss_modal(&mut self, modal_root_visit: u64, count: u32) -> bool {
-        #[cfg(not(exact_core_product))]
-        if count > 1 {
-            return (0..count).all(|_| self.post(Event::Back));
-        }
-        #[cfg(exact_core_product)]
-        let _ = count;
+    pub fn dismiss_modal(&mut self, modal_root_visit: u64, _count: u32) -> bool {
         self.post(Event::DismissModal { modal_root_visit })
     }
 
@@ -857,6 +857,9 @@ macro_rules! session_entries {
             exact_session_open(url: *const u8, len: usize) -> bool => "open", open_bytes(url, len);
             /// Call only after a completed platform pop.
             exact_session_back() -> bool => "back", post(Event::Back);
+            #[cfg(all(not(exact_core_no_std), any(exact_native, target_os = "ios")))]
+            exact_session_traverse(shown: Acknowledgement, outlet: u32, source: u64, destination: u64) -> bool
+                => "traverse", post(Event::Traverse { shown, outlet, source, destination });
             /// Call once for the entire dismissed stack starting at `modal_root_visit` (LLP 1212.000 D3).
             exact_session_dismiss_modal(modal_root_visit: u64, count: u32) -> bool
                 => "dismiss_modal", dismiss_modal(modal_root_visit, count);

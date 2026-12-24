@@ -1,0 +1,23 @@
+{
+  "apps/apple-gestures": {
+    "files": {
+      "404.html": {
+        "raw": 286,
+        "sha256": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265"
+      },
+      "exact-motion.mjs": {
+        "raw": 35167,
+        "sha256": "37c0be6aec10c93823908c7a71896480c7bbd332d46d08cc52c3d3d2bd9fc7ab"
+      },
+      "index.html": {
+        "raw": 59152,
+        "sha256": "8e060b0e1bea7db65b71a2a7668e2c960b1e2986e38118d5a3ba8919031c53d8"
+      },
+      "motion.wasm": {
+        "raw": 778986,
+        "sha256": "13cf094a5ed551c4b67ba19e1b3c43b840657db1aa04a5ccacbbc4b6a231347e"
+      }
+    },
+    "inputs_sha256": "72dcc14a2763d26ebb32e510f9a65088eb9ab27de4eb86b3af2bcb9284161a90"
+  }
+}

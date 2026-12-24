@@ -462,13 +462,25 @@ fn web_refuses_account_sign_in_in_a_snapshot_publication() {
 
 #[test]
 fn cookie_account_replies_keep_the_raw_record_with_retained_numeric_rows() {
-    let text = r#"text profile.subject testId="profile""#;
-    assert_eq!(COOKIE_SOURCE.matches(text).count(), 1);
-    let source = COOKIE_SOURCE.replacen(
-        text,
-        r#"text (match parseNumber(profile.subject) { case some(number) => number.toString(), case none => "" }) testId="profile""#,
-        1,
-    );
+    // Only an answer with rows keeps the records it repeats.
+    let mut source = COOKIE_SOURCE.to_owned();
+    for (before, added) in [
+        (
+            "source ping()",
+            "source scores() -> Profile[]:\n  url \"http://127.0.0.1:8787/api/scores\"\n\n",
+        ),
+        (
+            "  mutation signInAttempt",
+            "  resource rows = scores() as shape Profile[]\n",
+        ),
+        (
+            "      button \"Sign in\"",
+            "      for row in rows key=row.subject:\n        text (parseNumber(row.subject) ?? 0)\n",
+        ),
+    ] {
+        assert_eq!(source.matches(before).count(), 1, "{before}");
+        source = source.replacen(before, &format!("{added}{before}"), 1);
+    }
     for page in publish(&source, COOKIE_MANIFEST) {
         let page = page.unwrap();
         for hook in [

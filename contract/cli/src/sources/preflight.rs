@@ -352,6 +352,27 @@ impl Loader<'_, '_> {
         {
             issues.add("contract-module-target-unsupported", "/dataActor", reason);
         }
+        if let Some(host) =
+            target.filter(|h| *h != "ios" && manifest.json.get("controls").is_some())
+        {
+            issues.add(
+                "contract-module-target-unsupported",
+                "/controls",
+                format!("Remove controls for {host}. Recording controls require a standalone iOS development build."),
+            );
+        }
+        if let Some(host) = target.filter(|host| *host != "ios") {
+            if manifest.json["alternate_icons"]
+                .as_array()
+                .is_some_and(|sets| !sets.is_empty())
+            {
+                issues.add(
+                    "contract-module-target-unsupported",
+                    "/alternate_icons",
+                    format!("Remove alternate_icons for {host} or build for iOS."),
+                );
+            }
+        }
         if let Some(host) = target.filter(|_| manifest.frame_health_core()) {
             let minimum = manifest.json["host"]["ios"]["minimumOS"]
                 .as_str()
@@ -551,6 +572,24 @@ impl Loader<'_, '_> {
         }
         self.check_local_tags(&manifest);
         let own = self.packages(&calls);
+        // A collection selects its own engine before the native call providers bind.
+        use exact_module_schema::local::browser;
+        if let Some(host @ ("ios" | "macos" | "android")) = target {
+            if let Some((_, reader)) = own.iter().find(|(_, p)| p.name == browser::PACKAGE_ID) {
+                let world = host != "android"
+                    && manifest.json["worlds"]
+                        .as_object()
+                        .is_some_and(|w| !w.is_empty());
+                let collection = self.units.iter().any(|u| !u.file.collections().is_empty());
+                if (world || collection) && reader.operations.contains_key(browser::OPEN) {
+                    let feature = if collection { "collections" } else { "worlds" };
+                    issues.named(
+                        "contract-module-target-unsupported", "/packages", reader.name,
+                        format!("Use openBrowser from {} on {host} in a standalone app without {feature}.", reader.name),
+                    );
+                }
+            }
+        }
         // Each loaded interface's web provider is selected once: admission
         // checks its requirements and the package record keeps the same one.
         let own_providers = crate::module_targets::source_web_providers(

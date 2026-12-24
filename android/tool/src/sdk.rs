@@ -224,7 +224,7 @@ pub(crate) fn executable(path: PathBuf, fix: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn on_path(paths: &[PathBuf], name: &str) -> Result<PathBuf> {
+pub(super) fn on_path(paths: &[PathBuf], name: &str) -> Result<PathBuf> {
     let file = format!("{name}{}", env::consts::EXE_SUFFIX);
     paths
         .iter()

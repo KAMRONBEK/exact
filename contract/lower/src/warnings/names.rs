@@ -4,7 +4,7 @@
 //! text field (`input` of a text type, `textarea`), a checkbox or switch, a radio button, a slider
 //! (`range`), a date or time picker, a file picker, a `select` and each of its `option`s, and any
 //! element with a written widget role. Its name
-//! is the first of: a non-empty `aria-labelledby`; a non-empty `aria-label`; and, for a
+//! is the first of: a non-empty `aria-labelledby`; a non-empty `aria-label`; a wrapping `label`; and, for a
 //! button, a link, an option and a role named from its content, that content: a text that is not the empty string, or
 //! an image with a non-empty `alt`, anywhere inside it. Nothing else names it: a
 //! `placeholder` is gone once the field holds text and is no `accessibilityLabel` on
@@ -43,6 +43,7 @@ const WIDGETS: &[&str] = &[
     "menuitemradio",
     "option",
     "radio",
+    "row",
     "scrollbar",
     "searchbox",
     "slider",
@@ -64,6 +65,7 @@ const FROM_CONTENT: &[&str] = &[
     "menuitemradio",
     "option",
     "radio",
+    "row",
     "switch",
     "tab",
     "treeitem",
@@ -72,7 +74,11 @@ const FROM_CONTENT: &[&str] = &[
 /// The kind of control a `tag` element is, and whether its content names it; `None` for
 /// one that is no control. A written widget role makes any element one.
 pub(crate) fn kind(tag: &str, attrs: &[Attr]) -> Option<(&'static str, bool)> {
-    Some(match tag {
+    classify(tag, attrs).ok()
+}
+
+fn classify<'a>(tag: &str, attrs: &'a [Attr]) -> Result<(&'static str, bool), Option<&'a str>> {
+    Ok(match tag {
         "button" => ("button", true),
         "link" => ("link", true),
         "option" => ("picker row", true),
@@ -82,7 +88,7 @@ pub(crate) fn kind(tag: &str, attrs: &[Attr]) -> Option<(&'static str, bool)> {
         "input"
             if super::literal(attrs, "type").is_some_and(|t| t.eq_ignore_ascii_case("hidden")) =>
         {
-            return None
+            return Err(None)
         }
         "input" => match contract_syntax::input_control(tag, attrs) {
             None => ("text field", false),
@@ -92,12 +98,60 @@ pub(crate) fn kind(tag: &str, attrs: &[Attr]) -> Option<(&'static str, bool)> {
             Some("file") => ("file picker", false),
             Some(_) => ("date or time picker", false),
         },
-        _ => {
-            let role = super::literal(attrs, "role").and_then(super::roles::applied)?;
-            let role = WIDGETS.iter().find(|w| **w == role)?;
-            (role, FROM_CONTENT.contains(role))
-        }
+        _ => return widget(attrs),
     })
+}
+
+// A row can be purely structural. A computed role on a pressed element
+// can also clear the role in one state. Check every arm we can see.
+fn widget(attrs: &[Attr]) -> Result<(&'static str, bool), Option<&str>> {
+    let value = &attrs
+        .iter()
+        .rev()
+        .find(|a| a.name == "role")
+        .ok_or(None)?
+        .value;
+    let pressed = super::has(attrs, "press");
+    let computed = !matches!(value, Expr::Str(..));
+    if computed && !pressed {
+        return Err(None);
+    }
+    let (mut kind, mut cleared) = (None, None);
+    crate::roles::literals(value, &mut |text, _| -> Result<_, Option<&str>> {
+        let (role, by_content) = match text {
+            None => ("control", true),
+            Some(text) => {
+                let role = super::roles::applied(text);
+                if computed && (text.trim().is_empty() || role == Some("none")) {
+                    cleared = Some(text);
+                    return Ok(());
+                }
+                let role = role
+                    .filter(|r| WIDGETS.contains(r) && (*r != "row" || pressed))
+                    .ok_or(Some(text))?;
+                (role, FROM_CONTENT.contains(&role))
+            }
+        };
+        // One result that content cannot name asks for a written name.
+        if kind.is_none_or(|(_, named)| named && !by_content) {
+            kind = Some((role, by_content));
+        }
+        Ok(())
+    })?;
+    kind.ok_or(cleared)
+}
+
+fn hidden_mark(tag: &str, attrs: &[Attr]) -> bool {
+    !matches!(tag, "input" | "svg")
+        && !crate::svg::is_element(tag)
+        && attrs
+            .iter()
+            .rev()
+            .find(|a| a.name == "aria-hidden")
+            .is_some_and(|a| {
+                matches!(a.value, Expr::Bool(true, _))
+                    || matches!(&a.value, Expr::Str(s, _) if s == "true")
+            })
 }
 
 /// Whether a value is the empty string, or only white space, as written.
@@ -200,7 +254,7 @@ fn unnamed(
 /// that shows only an image with no name (`lower-control-image-unnamed`), and `press` on an
 /// element that is no control (`lower-press-not-control`). Each names the edit.
 pub(crate) fn refusals(view: &[Node]) -> Vec<LowerError> {
-    fn walk(nodes: &[Node], seen: &mut BTreeSet<Span>, out: &mut Vec<LowerError>) {
+    fn walk(nodes: &[Node], labelled: bool, seen: &mut BTreeSet<Span>, out: &mut Vec<LowerError>) {
         for node in nodes {
             if let Node::Element {
                 tag,
@@ -211,15 +265,19 @@ pub(crate) fn refusals(view: &[Node]) -> Vec<LowerError> {
                 ..
             } = node
             {
-                let refused = match kind(tag, attrs) {
-                    Some(control_kind) => unnamed(control_kind, positional, attrs, children),
-                    None if attrs.iter().any(|a| a.name == "press") => Some((
+                let refused = match classify(tag, attrs) {
+                    Ok(_) if labelled && crate::controls::labelable(tag) => None,
+                    Ok(control) => unnamed(control, positional, attrs, children),
+                    Err(_) if !super::has(attrs, "press") || hidden_mark(tag, attrs) => None,
+                    Err(None) => Some((
                         "lower-press-not-control",
                         format!(
                             "`press` on a `{tag}`, which is no control: a screen reader is not told it can be pressed. Make it a `button` holding this content, with text inside it or an `aria-label` for its name"
                         ),
                     )),
-                    None => None,
+                    Err(Some(role)) => Some(("lower-press-not-control", format!(
+                        "`press` on a `{tag}` can have `role=\"{role}\"`, which is no widget. Give it a widget role such as `option`, or use a `button`"
+                    ))),
                 };
                 if let Some((id, message)) = refused.filter(|_| seen.insert(*span)) {
                     out.push(LowerError {
@@ -230,11 +288,12 @@ pub(crate) fn refusals(view: &[Node]) -> Vec<LowerError> {
                 }
             }
             for list in node.child_lists() {
-                walk(list, seen, out);
+                let label = matches!(node, Node::Element { tag, .. } if tag == "label");
+                walk(list, labelled || label, seen, out);
             }
         }
     }
     let mut out = Vec::new();
-    walk(view, &mut BTreeSet::new(), &mut out);
+    walk(view, false, &mut BTreeSet::new(), &mut out);
     out
 }

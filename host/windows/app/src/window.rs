@@ -1,5 +1,5 @@
 //! The Windows side of a packaged app.
-use crate::{check, request, Asked, Request, Standard, PACKAGE};
+use crate::{check_linked, request, Asked, Request, Standard, PACKAGE};
 use exact_plan::Plan;
 use exact_windows::{alert, Shell, Sources, Window};
 use exact_windows_api::{App, Runner};
@@ -9,7 +9,7 @@ use std::{
 };
 
 /// Everything this program keeps for an app is under one folder.
-fn folder(app: &App) -> Result<std::path::PathBuf, String> {
+pub(crate) fn folder(app: &App) -> Result<std::path::PathBuf, String> {
     let data = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?;
     let data = std::path::PathBuf::from(data);
     if !data.is_absolute() {
@@ -40,11 +40,15 @@ fn claim(app: &App, page: &mut Standard) -> Result<bool, String> {
     Err("Another copy of this app is still finishing. Try again in a moment.".into())
 }
 
-fn load(runner: Runner, named: Option<PathBuf>) -> Result<(App, Plan, Standard), String> {
+fn load(
+    runner: Runner,
+    named: Option<PathBuf>,
+    link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
+) -> Result<(App, Plan, Standard), String> {
     let program = std::env::current_exe().map_err(|e| e.to_string())?;
     let path = named.unwrap_or_else(|| program.with_file_name(PACKAGE));
     let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    check(&bytes, runner)
+    check_linked(&bytes, runner, link)
 }
 
 fn report(window: Window) {
@@ -69,14 +73,18 @@ fn open<C: Sources>(plan: Plan, app: App, calls: C, dev: bool) -> Result<(), Str
     exact_windows::run_app(plan, &app.start, calls, shell)
 }
 
-fn run(runner: Runner, (request, package): Asked) -> Result<(), String> {
+fn run(
+    runner: Runner,
+    (request, package): Asked,
+    link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
+) -> Result<(), String> {
     if request == Request::Protocol {
         // The CLI does not put a debug build in a release.
         let debug = if cfg!(debug_assertions) { " debug" } else { "" };
         println!("{}{debug}", exact_windows_api::protocol(runner));
         return Ok(());
     }
-    let (app, plan, _page) = load(runner, package)?;
+    let (app, plan, _page) = load(runner, package, link)?;
     let dev = request == Request::Dev;
     match (request, runner) {
         (Request::Verify, _) => Ok(()),
@@ -84,7 +92,11 @@ fn run(runner: Runner, (request, package): Asked) -> Result<(), String> {
         #[cfg(feature = "standard")]
         (_, Runner::Standard | Runner::Script) => {
             let mut page = _page;
-            page.place = Some(exact_windows::system_place);
+            page.place = Some(if plan.locale.is_some() {
+                exact_windows::system_place::<true>
+            } else {
+                exact_windows::system_place::<false>
+            });
             if exact_windows_api::keeps(&app, &plan) && !claim(&app, &mut page)? {
                 return Ok(());
             }
@@ -95,10 +107,10 @@ fn run(runner: Runner, (request, package): Asked) -> Result<(), String> {
     }
 }
 
-pub fn main(runner: Runner) {
+pub fn main(runner: Runner, link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>) {
     let request = request(std::env::args_os().skip(1));
     let person = request == Ok((Request::Open, None));
-    if let Err(error) = request.and_then(|asked| run(runner, asked)) {
+    if let Err(error) = request.and_then(|asked| run(runner, asked, link)) {
         eprintln!("{error}");
         if person {
             alert("This app could not start", &error);

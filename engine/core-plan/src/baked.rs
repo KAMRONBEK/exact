@@ -21,6 +21,8 @@ impl Links {
 /// A plan without retained style operands carries only the absent pointer.
 pub(crate) struct Mounted {
     pub(crate) plan: PlanRef,
+    #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+    fixed: bool,
     pub(crate) paint: Option<crate::paint::PaintRows>,
     sheet_headers: Option<Box<SheetHeaders>>,
     pub(crate) values: Option<Box<dyn Baked>>,
@@ -119,6 +121,17 @@ impl Mounted {
     }
 }
 impl Baked for Mounted {
+    #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+    fn contains_fixed(&self, declaration: u32) -> bool {
+        // A generated list row has no declaration in the authored plan.
+        self.fixed
+            && self
+                .plan
+                .nodes
+                .get(declaration as usize)
+                .is_some_and(|n| crate::tags::contains_fixed(&self.plan, &n))
+    }
+
     fn get(
         &self,
         node: Option<u32>,
@@ -181,6 +194,8 @@ pub(crate) fn mount_operands(
         || {
             Box::new(Mounted {
                 plan: p.clone(),
+                #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+                fixed: links.measures_fixed(p),
                 sheet_headers,
                 paint,
                 values,

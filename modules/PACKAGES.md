@@ -13,17 +13,23 @@ On **iOS, Android, macOS and Linux**, Contract can call
 `writeText(text=value)` from `@exact/clipboard` as a statement.
 
 - Standalone iOS, Android and macOS apps without collections can call
-  [`openBrowser`](#exactin-app-browser) from a button press. On iOS,
-  the app must also omit Canvas drawers and `worlds`.
+  [`openBrowser`](#exactin-app-browser) from a button press. On iOS
+  and macOS, the app must also omit `worlds`. On iOS, it must also omit
+  app-defined Canvas drawers.
 - Standalone iOS, macOS and Android apps without collections can record
   audio and read the level with [`@exact/media`](#exactmedia).
   On iOS this requires an app without Canvas drawers or `worlds`.
 - Standalone iOS apps without collections, Canvas drawers or `worlds`
-  can also call `scheduleLocal`, `subscribePush` and `unsubscribePush`
+  can also record video with sound through [`@exact/media`](#exactmedia)
+  and call `scheduleLocal`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
-- Standalone macOS apps without collections can also call `scheduleLocal`.
+- Standalone macOS and Linux apps without collections can call
+  `scheduleLocal`. On Linux, omit the app worker, `host.linux.updates`
+  and `host.linux.drawing`.
 
-Standalone macOS apps and standalone iOS apps without collections, Canvas drawers or `worlds` can display a [map](#exactmaps) with MapKit or [translate text](#exacttranslation) on the device.
+Standalone macOS apps without collections can display a [map](#exactmaps)
+with MapKit and [translate text](#exacttranslation) on the device. On iOS,
+the app must also omit Canvas drawers and `worlds`.
 
 For other device features, check the [built-ins](BUILTINS.md) or supply
 an [app-owned module](AUTHORING.md) for each target.
@@ -49,8 +55,8 @@ Check each package's entry for browser requirements.
 | [`@exact/local-auth`](#exactlocal-auth) | Biometric or passcode check | Refused |
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
 | [`@exact/maps`](#exactmaps) | Pan and zoom a map and read its bounds | Refused |
-| [`@exact/media`](#exactmedia) | Record audio and take photos | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto` |
-| [`@exact/notifications`](#exactnotifications) | Local reminders and iOS push registration | `scheduleLocal` |
+| [`@exact/media`](#exactmedia) | Record audio or video and take photos | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto` |
+| [`@exact/notifications`](#exactnotifications) | Local reminders and push notifications | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
@@ -58,7 +64,8 @@ Check each package's entry for browser requirements.
 | [`@exact/webview`](#exactwebview) | Web view storage partitions | Refused |
 
 Contract imports operations, result shapes, the `Map` view from
-`@exact/maps` and the `audioLevel` stream from `@exact/media`.
+`@exact/maps`, the `audioLevel` stream from `@exact/media` and, on the web,
+the `pushEvents` stream from `@exact/notifications`.
 For other standard streams and views, such as `networkChanges` or
 `Viewfinder`, `exact check` reports
 `contract-module-stream-unsupported` or
@@ -196,7 +203,10 @@ standard package grant to an origin.
 
 All five targets accept `writeText` as a statement. Only the web also
 supports `readText` and `writeHtml`. The latter sanitizes the HTML,
-writes it and returns the sanitized HTML.
+writes it with a plain-text copy and returns the sanitized HTML. The HTML
+keeps `ruby`, `rt` and `rp` without their attributes. The plain text omits
+the contents of `rt` and `rp`, so `<ruby>日<rt>ひ</rt></ruby>` pastes as
+`日` into a plain-text field.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -228,17 +238,27 @@ isInternetReachable: bool?, saveData: bool }`, where `connection` is
 
 Add `"@exact/in-app-browser"` to `packages` in `app.json`. Call
 `openBrowser` directly from a press with an absolute `http` or `https`
-URL of up to 4096 UTF-8 bytes.
+URL of up to 4096 UTF-8 bytes. Use `send` to receive the result.
+
+On iOS, macOS and Android, use a standalone app without collections.
+On iOS and macOS, omit `worlds` and use a toolchain that includes the
+package's Swift provider. On iOS, omit app-defined Canvas drawers.
+On Android, build without `--host-pack` so the build can include the
+Custom Tabs provider.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `openBrowser` | `url: string` | `BrowserResult` | none |
 
 `BrowserResult` is `{ dismissed: bool }`. On iOS, a Safari sheet opens
-over the calling screen. Android uses the default browser if it supports
-Custom Tabs, or another installed Custom Tabs provider. Closing the sheet
-or tab returns `dismissed: true`.
-Cancelling the call closes the presentation without a reply.
+over the calling screen. Android prefers the default browser if it supports
+Custom Tabs. Otherwise it looks for another browser that handles the URL
+scheme and supports Custom Tabs. Closing the sheet or tab returns
+`dismissed: true`.
+
+Cancelling the call retires the reply. iOS closes the sheet. Android asks
+the system to finish only the activity started for that call. A browser
+that runs the tab in a separate task may keep it open.
 
 On the web, the call opens a new tab and returns `dismissed: true` when
 the tab closes. A site's opener policy can cut the connection earlier.
@@ -308,8 +328,16 @@ All five targets refuse the listener operations.
 
 Add `"packages": ["@exact/maps"]` to `app.json`. On iOS and macOS,
 `map` displays a MapKit view. It needs no API key or location permission.
-For the iOS simulator, build a standalone app with `exact build ios --sdk simulator`.
-The prebuilt host used by `exact dev ios` cannot load the map provider.
+On a Mac with Xcode, run `exact dev ios` to try the map in the iOS
+simulator. Exact links the app again on every save. The command stops if
+the app uses a feature that this preview cannot link, such as an HTTP data
+source, `app.ts`, `share_target`, `dataActor`, `frame_health` in `"core"`
+mode, an associated domain or background audio. For these, build a
+[standalone Simulator app](https://exact.expo.dev/docs/platforms/ios#build-a-standalone-simulator-app)
+from a clone of Exact. The
+[simulator build plan](AUTHORING.md#build-for-a-phone) lists other features
+that prevent linking.
+
 Other targets refuse any import from `@exact/maps`, including a type alone.
 To draw routes and areas under tappable markers on the web,
 [install the app-owned maps view](AUTHORING.md#draw-routes-and-areas-on-the-web).
@@ -331,27 +359,57 @@ Give the map a width and height. The center uses degrees. Each increase
 of one in `zoom` doubles the scale. Both the requested and reported zoom
 are clamped to the range 0 to 22. MapKit may limit the scale further.
 
+If a card covers the bottom of the map, bind
+`cameraPaddingBottom=(card ? 88 : 0)` for an 88 px card. This lifts the
+logo, legal link and bottom controls and centers the camera in the
+remaining area. Use a nonnegative height in CSS pixels. If the bottom
+34 px of the screen are unsafe, a map that reaches the screen edge
+reserves 122 px. A map ending at the safe edge reserves 88 px. Omit the
+prop or set it to zero to keep only MapKit’s safe insets. See the
+[places example](packages/maps/tests/places/app.contract).
+
 After a pan, pinch or camera update settles, `onregionchange` receives
 the visible `center` and `bounds` along with `zoom`. The bounds have `north`,
 `south`, `east` and `west` in degrees. When the map crosses the
 antimeridian, `east` is less than `west`.
 
-The camera moves only when you change `center` or `zoom`, so filtering
-places preserves a pan. To recenter, bind both values to state, update
+Filtering places or changing the padding preserves a pan. The bounds
+describe the area above the card. To recenter, bind both values to state, update
 them from each settled region, then set them to the starting values.
 
 ### `@exact/media`
 
-Records audio from the microphone and takes photos with the camera. The
-web runs all three operations. Standalone iOS, Android and macOS apps
-can use the two audio operations [where packages run](#where-packages-run).
-All four hosts support the [`audioLevel` stream](#show-a-live-recording-level).
+Records audio from the microphone, takes photos with the camera and
+records video with sound. The web records audio and takes photos.
+Standalone iOS, Android and macOS apps can use the two audio operations
+[where packages run](#where-packages-run). The same iOS apps can use the
+three video operations. All four hosts support the
+[`audioLevel` stream](#show-a-live-recording-level).
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `startAudioRecording` | none | none | `media.microphone` |
 | `stopAudioRecording` | none | `RecordingOutput` | `media.microphone` |
+| `startVideoRecording` | none | none | `media.camera`, `media.microphone` |
+| `setVideoRecordingMuted` | `muted: bool` | none | `media.camera`, `media.microphone` |
+| `stopVideoRecording` | none | `RecordingOutput` | `media.camera`, `media.microphone` |
 | `takePhoto` | none | `string` | `media.camera` |
+
+On iOS, add both `NSCameraUsageDescription` and `NSMicrophoneUsageDescription`
+under `apple.permissions` for video. Call `startVideoRecording()` from a button
+press to record the front camera at 640 × 480 and the microphone together.
+The first video frame starts the file. On iOS 16, video follows the app
+window’s orientation at the start of the take and defaults to portrait
+when the orientation is unknown.
+Use `setVideoRecordingMuted(muted=true)` for silence and `muted=false` to
+restore sound. Finish with `send stopped = stopVideoRecording()`, where
+`stopped` is a mutation of shape `RecordingOutput`. The result points to one
+MP4 with H.264 video and AAC audio.
+
+Stop before ten minutes and keep the app in the foreground. An interruption,
+a clock failure or reaching the limit discards the take. You can start
+again immediately. Muting or stopping a discarded take reports
+`NotRecording`. Only one recording can run at a time.
 
 `RecordingOutput` is `{ durationMs: number, fragmentedMp4: bool, path: string? }`.
 On iOS and the web, match `result.path` and pass the string in `some(path)` to a
@@ -380,6 +438,23 @@ deletes any remaining clips when it ends.
 `CameraUnavailable` when the browser refuses camera access or finds no
 camera.
 
+#### Offer a recording control on iOS
+
+For a standalone, single-window development build from source, copy the
+[recording example](packages/media/tests/record-control/app.json). Set
+`host.ios.minimumOS` to `"18.0"` or later and include `"audio"` in
+`host.ios.backgroundModes`. The `controls` entry adds a WidgetKit button,
+a recording intent and a Live Activity with elapsed time. With
+`"authentication": "always"` the intent requests no unlock.
+
+Use [both recording actions](packages/media/tests/record-control/app.contract).
+Run `exact build ios --sdk simulator` in the app directory. Record and stop
+once in the app to grant microphone access and clear the first take. A press
+without permission fails. Collect a control recording with the same Stop
+action. It stays available if iOS closes the window in the background. An
+`audioLevel()` reader can join a take in progress or follow the next press.
+Recording while locked still needs verification on a signed phone.
+
 #### Show a live recording level
 
 Add `@exact/media` to `packages` and `media.microphone` to `grants`.
@@ -389,7 +464,8 @@ on Android. Start recording from a foreground button press.
 
 `audioLevel()` reads the recorder's linear peak amplitude every 60 ms.
 Silence is 0 and full scale is 1. A slow view gets the latest peak.
-Subscribing never opens the microphone. Stopping returns the level to 0.
+Subscribing never opens the microphone. Stopping returns the level to 0,
+and it stays 0 while a video records.
 Cancelling the resource stops observation and leaves the recording alone.
 If the browser blocks Web Audio, the level resource fails and the recorder
 can still finish the clip.
@@ -428,10 +504,12 @@ component App:
 
 ### `@exact/notifications`
 
-The web supports `scheduleLocal`, as do standalone macOS apps without
-collections. Standalone iOS apps without collections, Canvas drawers or
-`worlds` support both `scheduleLocal` and registration with Apple Push
-Notification service (APNs).
+The web supports local reminders and Web Push. Standalone macOS and Linux
+apps without collections support `scheduleLocal`. On Linux, keep the app
+logic in Contract. Omit `app.ts`, `app.ibc`, the Rust worker,
+`host.linux.updates` and `host.linux.drawing`. Standalone iOS apps without
+collections, Canvas drawers or `worlds` support both `scheduleLocal` and
+registration with Apple Push Notification service (APNs).
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -462,6 +540,19 @@ with support for page notifications. Apple uses the app's
 The notification belongs to the current session. Closing it removes
 the notifications it posted.
 
+On Linux, the [XDG notification portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Notification.html)
+takes the title and optional body. The desktop controls whether to
+display the reminder. `requestPermission` opens no prompt. A missing
+portal fails the call with `Unavailable` and an explicit denial with
+`PermissionDenied`.
+
+Use an id with at least one non-whitespace character. The id, title and
+body must be free of null characters. Reuse the exact id to replace a
+reminder. If an action posts the same id several times, only the last
+valid post goes to the portal. Each session can post up to 128 distinct
+ids and requests their removal on exit. Linux does not deliver clicks or
+support push registration.
+
 In `exact test`, put `prefer permission.notifications granted` or
 `prefer permission.notifications denied` before the step that calls
 `scheduleLocal`. Put the preference above the first test to set a default
@@ -470,9 +561,11 @@ also supply a reply with `answer call "scheduleLocal" with null` or
 `fail call "scheduleLocal" as unavailable times 1`. Without a preference
 or a reply, the test fails when the app calls `scheduleLocal`.
 
-For remote notifications on iOS, enable push on the app identifier,
-use a matching provisioning profile and add `notifications.push` to
-`grants`. Request registration from a button press.
+#### Register for push
+
+Add `notifications.push` to `grants`. On iOS, enable push on the app identifier
+and use a matching provisioning profile. On the web, set the public key as
+described below. Request registration from a button press.
 
 ```contract
 use PushSubscription, subscribePush, unsubscribePush from "@exact/notifications"
@@ -488,13 +581,58 @@ component Alerts:
       button "Stop alerts" press=disable
 ```
 
-Send the returned hex token and `apnsEnvironment` to your service
+On iOS, send the returned hex token and `apnsEnvironment` to your service
 over HTTPS. The development build uses `sandbox` and a distribution
 build uses `production`. Refresh registration on subsequent launches.
 Unregistering applies to the app on this device. Remove the token
 from your server when the user opts out. The OS delivers visible alerts.
 Silent background wakes and notification actions are outside this API.
 See [Registering your app with APNs](https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns).
+
+#### Web Push
+
+Set `config["@exact/notifications"]["web.vapidPublicKey"]` in `app.json`
+to your sender's public VAPID key, an uncompressed 65-byte P-256 point
+encoded as base64url without padding. Keep the private key on the server.
+
+Serve the app over HTTPS. If you set a Content Security Policy, allow
+`worker-src 'self'`. Only a build that uses push registration ships
+`exact-pkg/notifications/push-worker.js`. The worker's scope is that
+directory, leaving the page's own worker in place.
+
+`subscribePush()` requests permission if needed. A refusal gives
+`PermissionDenied` and a browser without Web Push gives `Unavailable`.
+Send `token` to your server over HTTPS. It holds the browser's
+[subscription](https://developer.mozilla.org/en-US/docs/Web/API/PushManager/subscribe)
+as JSON with an endpoint and keys. The web leaves `apnsEnvironment` empty.
+When the user opts out, call `unsubscribePush()` and remove the subscription
+on your server.
+
+Send a [declarative payload](https://webkit.org/blog/16535/meet-declarative-web-push/)
+such as this one.
+
+```json
+{
+  "web_push": 8030,
+  "notification": {
+    "title": "Review", "body": "Chapter 3", "tag": "note",
+    "navigate": "https://example.org/notes/3", "data": {"id": 3}
+  }
+}
+```
+
+The worker shows the notification even with the page closed. A click
+focuses or opens the destination under the app's base URL. If the destination
+is missing or outside the app, the worker uses the app root and leaves
+`navigate` empty on both receipt and click.
+
+In an open web page, import `PushEvent, pushEvents` and declare
+`resource alert = pushEvents() as shape PushEvent` as in
+[Alerts](packages/notifications/tests/alerts/app.contract).
+`alert.kind` is `push` on display and `notificationclick` on a click.
+The other fields are strings. Read `title`, `body`, `tag`, `action`,
+`navigate` and the JSON text in `data`. The stream needs only the
+`notifications.push` grant and never prompts for permission.
 
 ### `@exact/oauth`
 

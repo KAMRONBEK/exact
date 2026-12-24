@@ -87,3 +87,138 @@ fn an_absolute_text_wraps_again_after_an_edit_or_a_resize() {
         }
     }
 }
+
+/// An absolute box without insets stands where the flow would have put it, below the margins
+/// before it. Margins that collapse through the containing block move the block instead. The
+/// boxes are those of Chromium and Firefox.
+#[test]
+fn an_absolute_box_without_insets_stands_in_the_flow() {
+    let high = |height, [top, bottom]: [f32; 2]| {
+        let mut s = style(Display::Block);
+        s.size[1] = height;
+        s.margin = [px(top), px(0.), px(bottom), px(0.)];
+        s
+    };
+    let sized = |height: f32, margins| node(high(px(height), margins), vec![]);
+    let empty = |margins| node(high(LengthValue::Auto, margins), vec![]);
+    let placed = |inset: [Option<f32>; 4], margin: f32| {
+        let mut s = style(Display::Block);
+        s.position = Position::Absolute;
+        s.size = [px(20.), px(5.)];
+        s.inset = inset.map(|v| v.map_or(LengthValue::Auto, px));
+        s.margin = [px(margin); 4];
+        node(s, vec![])
+    };
+    let absolute = || placed([None; 4], 0.);
+    let relative = |padding: f32, top: f32| {
+        let mut s = high(LengthValue::Auto, [top, 0.]);
+        s.position = Position::Relative;
+        s.size[0] = px(200.);
+        s.padding = [px(padding); 4];
+        s
+    };
+    let ending = || node(style(Display::Block), vec![sized(4., [0., 20.])]);
+
+    let after_a_margin = vec![sized(10., [0., 12.]), absolute(), sized(10., [30., 0.])];
+    assert_boxes(
+        node(relative(0., 0.), after_a_margin),
+        &[
+            [0., 0., 200., 50.],
+            [0., 0., 200., 10.],
+            [0., 40., 200., 10.],
+            [0., 22., 20., 5.],
+        ],
+    );
+    assert_boxes(
+        node(relative(0., 0.), vec![ending(), absolute()]),
+        &[
+            [0., 0., 200., 24.],
+            [0., 0., 200., 4.],
+            [0., 0., 200., 4.],
+            [0., 24., 20., 5.],
+        ],
+    );
+    let mut higher = ending();
+    higher.0 = high(px(10.), [0., 12.]);
+    assert_boxes(
+        node(
+            relative(3., 0.),
+            vec![higher, empty([14., 14.]), absolute()],
+        ),
+        &[
+            [0., 0., 206., 30.],
+            [3., 3., 200., 10.],
+            [0., 0., 200., 4.],
+            [3., 27., 200., 0.],
+            [3., 27., 20., 5.],
+        ],
+    );
+    let one_axis = [[None, None, None, Some(30.)], [Some(1.), None, None, None]];
+    let mut children = vec![sized(10., [0., 12.])];
+    children.extend(one_axis.map(|inset| placed(inset, 2.)));
+    assert_boxes(
+        node(relative(4., 0.), children),
+        &[
+            [0., 0., 208., 30.],
+            [4., 4., 200., 10.],
+            [32., 28., 20., 5.],
+            [6., 3., 20., 5.],
+        ],
+    );
+
+    let mut below = style(Display::Block);
+    below.padding[0] = px(1.);
+    for before in [None, Some([14., 14.])] {
+        let mut children: Vec<_> = before.map(empty).into_iter().collect();
+        children.extend([absolute(), sized(10., [30., 0.])]);
+        let mut boxes = vec![[0., 0., 320., 41.], [0., 31., 200., 10.]];
+        boxes.extend(before.map(|_| [0., 0., 200., 0.]));
+        boxes.extend([[0., 0., 200., 10.], [0., 0., 20., 5.]]);
+        let block = node(relative(0., 8.), children);
+        assert_boxes(node(below.clone(), vec![block]), &boxes);
+    }
+}
+
+/// A layout cut into small polls takes the general solvers where the fast paths need more units. The two
+/// must agree in every field, for an absolute box of each display.
+#[test]
+fn absolute_boxes_without_insets_do_not_depend_on_the_budget() {
+    let absolute = |display, margin| BoxStyle {
+        position: Position::Absolute,
+        margin: [margin; 4],
+        ..style(display)
+    };
+    let displays = [Display::Block, Display::Inline, Display::Flex];
+    for outer in [Display::Block, Display::Flex] {
+        for margin in [px(0.), px(3.), LengthValue::Auto] {
+            for display in displays {
+                for inner in displays {
+                    let sized = BoxStyle {
+                        size: [px(40.), px(10.)],
+                        ..absolute(display, margin)
+                    };
+                    let children = || {
+                        vec![
+                            node(absolute(inner, margin), vec![]),
+                            text(absolute(inner, margin)),
+                        ]
+                    };
+                    let root = node(
+                        style(outer),
+                        vec![
+                            node(absolute(display, margin), children()),
+                            node(sized, children()),
+                        ],
+                    );
+                    let whole = solve(&root, u32::MAX);
+                    for budget in [1, 7, 64] {
+                        assert!(
+                            solve(&root, budget) == whole,
+                            "{inner:?} in {display:?} in {outer:?}, margins {margin:?}, budget {budget}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

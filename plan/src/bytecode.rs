@@ -363,8 +363,8 @@ fn page_call_allowed(function: Stdlib, direct: bool) -> bool {
         | ToUpperCase | T | ToFixed | FormatNumber | FormatDecimal | FormatTime | Length
         | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth | Params | SearchParam
         | Trim | First | At | FormatDate | StartsWith | EndsWith | ParseNumber | Ceil | Round
-        | CalendarDiff | Open | Push | Replace | Back | Select | Go | Reset | FormatDay | Sin
-        | Cos | Fragment => true,
+        | CalendarDiff | CalendarAdd | Open | Push | Replace | Back | Select | Go | Reset
+        | FormatDay | Sin | Cos | Fragment => true,
     }
 }
 
@@ -381,8 +381,8 @@ pub const fn stdlib_list_stepped(function: Stdlib) -> bool {
         | QuerySelectorAll | Open | Push | Replace | Back | Select | Go | Reset | SharedFiles
         | PerformanceNow | FormatTime | Length | IsEmpty | ToString | Floor | Max | Min | Stack
         | Top | Depth | Params | SearchParam | Trim | First | At | FormatDate | StartsWith
-        | EndsWith | ParseNumber | Ceil | Round | CalendarDiff | FormatDay | Sin | Cos
-        | Fragment => false,
+        | EndsWith | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd | FormatDay | Sin
+        | Cos | Fragment => false,
     }
 }
 
@@ -400,7 +400,7 @@ pub const fn stdlib_checks_string_extent(function: Stdlib) -> bool {
         | Back | Select | Go | Reset | SharedFiles | PerformanceNow | FormatTime | Length
         | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth | Params | SearchParam
         | Trim | First | At | FormatDate | StartsWith | EndsWith | ParseNumber | Ceil | Round
-        | CalendarDiff | FormatDay | Sin | Cos | Fragment => false,
+        | CalendarDiff | CalendarAdd | FormatDay | Sin | Cos | Fragment => false,
     }
 }
 
@@ -408,7 +408,7 @@ pub const fn stdlib_checks_string_extent(function: Stdlib) -> bool {
 pub const fn stdlib_returns_option(function: Stdlib) -> bool {
     use Stdlib::*;
     match function {
-        First | At | ParseNumber | CalendarDiff | ElementFromPoint => true,
+        First | At | ParseNumber | CalendarDiff | CalendarAdd | ElementFromPoint => true,
         Join | Concat | Slice | Includes | IndexOf | Split | Sum | Range | Flat | SortBy
         | EncodeRouteSegment | EncodeURIComponent | ReplaceAll | EscapeHtml | ToLowerCase
         | ToUpperCase | T | ToFixed | FormatNumber | FormatDecimal | Map | Filter | Frame

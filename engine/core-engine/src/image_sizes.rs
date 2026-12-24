@@ -2,6 +2,7 @@
 #![cfg(not(exact_core_no_std))]
 
 use super::*;
+use crate::carried::ImageLoading;
 use exact_image_api::ImageSize;
 
 /// Snapshot row for a mounted `Image` node (`ImageSource` + optional `ImageStyle` + colour role).
@@ -111,7 +112,10 @@ where
     }
 
     #[cfg(any(exact_native, feature = "document-reader"))]
-    fn document_source(&self, slot: exact_core::SlotId) -> Option<alloc::string::String> {
+    pub(super) fn document_source(
+        &self,
+        slot: exact_core::SlotId,
+    ) -> Option<alloc::string::String> {
         use exact_core::scene_delta::columns::Value;
         let reader = self.session.as_ref()?.reader();
         let row = reader.get(slot)?;
@@ -323,7 +327,7 @@ where
     fn image_source(
         &self,
         row: &TextNode,
-    ) -> Result<Option<(u32, String, Option<[u32; 2]>)>, String> {
+    ) -> Result<Option<(u32, String, Option<[u32; 2]>, bool)>, String> {
         let resolve = exact_schema::apple_symbol_name;
         #[cfg(exact_canvas_images)]
         let resolve: fn(&str) -> &str = if self.view.sites.portable_symbols {
@@ -331,9 +335,16 @@ where
         } else {
             resolve
         };
-        row.image(resolve)
-            .map(|opt| opt.map(|f| (f.kind, f.source, f.tint)))
-            .map_err(|e| format!("{e:?}"))
+        let Some(f) = row.image(resolve).map_err(|e| format!("{e:?}"))? else {
+            return Ok(None);
+        };
+        let loading = ImageLoading::read(row.properties.carried().as_deref());
+        Ok(Some((
+            loading.kind(f.kind),
+            f.source,
+            f.tint,
+            loading == ImageLoading::Lazy,
+        )))
     }
 
     fn collect_image_and_vector_rows(
@@ -375,7 +386,7 @@ where
                 });
                 continue;
             }
-            let Some((kind, source, symbol)) = self.image_source(&row)? else {
+            let Some((kind, source, symbol, lazy)) = self.image_source(&row)? else {
                 continue;
             };
             let tint = sites.image_paint(styles, &row, kind, symbol, paint.and_then(|p| p.tint));
@@ -412,7 +423,7 @@ where
                 palette: paint
                     .filter(|_| !colors.is_empty())
                     .and_then(|p| p.symbol_palette.clone()),
-                lazy: crate::carried::image_is_lazy(&row.properties),
+                lazy,
                 observes_result,
             });
         }
@@ -612,7 +623,7 @@ where
                 if !is_image {
                     continue;
                 }
-                let (kind, current_source, _) =
+                let (kind, current_source, ..) =
                     self.image_source(&row).ok().flatten().unwrap_or_default();
                 if current_source != size.source {
                     continue;
@@ -712,7 +723,7 @@ where
 
         if self
             .image_source(&row)?
-            .is_none_or(|(kind, src, _)| kind != image.kind || src != image.source)
+            .is_none_or(|(kind, src, ..)| kind != image.kind || src != image.source)
         {
             return Ok(());
         }

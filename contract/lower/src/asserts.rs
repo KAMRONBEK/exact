@@ -47,6 +47,7 @@ pub fn compile_assert_plan(
         .collect();
 
     let mut l = Lowerer {
+        file,
         authored_choices: None,
         b: PlanBuilder::new(exact_kernel_style::SCHEMA_DIGEST, compiler_identity()),
         window_margin_themes: std::cell::OnceCell::new(),
@@ -94,6 +95,7 @@ pub fn compile_assert_plan(
         in_dl_group: false,
         element_children: false,
         row_depth: 0,
+        list_actions: Default::default(),
         parent_positioned: true,
         site_parent: None,
         site_slot_hosts: Vec::new(),
@@ -120,6 +122,7 @@ pub fn compile_assert_plan(
         locale: None,
         sets_locale: false,
         format: None,
+        narrow_weekdays: false,
         texts_used: Default::default(),
         profile: Profile::Web,
         control_parts: Vec::new(),
@@ -227,6 +230,7 @@ pub fn compile_route_pages_plan(
         .collect();
 
     let mut l = Lowerer {
+        file,
         authored_choices: None,
         b: PlanBuilder::new(exact_kernel_style::SCHEMA_DIGEST, compiler_identity()),
         window_margin_themes: std::cell::OnceCell::new(),
@@ -274,6 +278,7 @@ pub fn compile_route_pages_plan(
         in_dl_group: false,
         element_children: false,
         row_depth: 0,
+        list_actions: Default::default(),
         parent_positioned: true,
         site_parent: None,
         site_slot_hosts: Vec::new(),
@@ -300,6 +305,7 @@ pub fn compile_route_pages_plan(
         locale: None,
         sets_locale: false,
         format: None,
+        narrow_weekdays: false,
         texts_used: Default::default(),
         profile: Profile::Web,
         control_parts: Vec::new(),

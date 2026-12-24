@@ -66,14 +66,14 @@ mkdir -p target/site
 
 Cargo puts the program in `target/debug/exact`. The option `-p exact-cli` selects the package, `--bin exact` selects the program and `--locked` keeps the dependency versions in `Cargo.lock`. For `mkdir`, `-p` creates any missing folders and leaves existing ones in place.
 
-Next, build the web pages. If you've already built this example, choose a new output name such as `counter2`. Use that name for the output folder, the JSON file and the folder you serve.
+Next, build the web pages. To build them again after an edit, run the same command.
 
 ```sh
 target/debug/exact --static-web build apps/web-fixture/counter --out target/site/counter --json > target/site/counter.json
 ```
 
 - `--static-web build` turns the app in `apps/web-fixture/counter` into files a browser can load.
-- `--out target/site/counter` names a new folder for those files.
+- `--out target/site/counter` names the folder for those files.
 - `--json` prints a build report. The shell's `>` saves it as `target/site/counter.json` beside the folder.
 
 Start the local server.
@@ -241,7 +241,7 @@ component App:
       text(changed ? "Closing changes it" : "Already closed")
 ```
 
-Here `ticket.done` is `false`. A field can declare a matching `bool`, finite `number` or `string` literal as its default. The same rule applies to optional fields. For example, `points: number? = 3` gives an omitted field the value `some(3)`.
+Here `ticket.done` is `false`. A field can declare a matching `bool`, finite `number` or `string` literal as its default. A string for an enum field must name one of its members. A list can default to `[]`. The same rules apply to optional fields, which can also default to `none`. For example, `points: number? = 3` gives an omitted field the value `some(3)`.
 
 Constructors, JSON data files, source answers and bound collections use the default only when the field is missing. An explicit JSON `null` means `none` for `T?` and fails for `T`. The generated TypeScript answer type and JSON Schema allow omission. The resulting record always has the field. Adding a default leaves stored rows subject to the usual migration checks.
 
@@ -592,6 +592,7 @@ component ContactRow(contact: Contact, toggle: action(string), compact: bool = f
 ```
 
 - A `props:` block inside the component is the other spelling of the same parameters.
+- A component that declares `style: sizing?` lets each use set its size: `Title(value=name, style=[Grow])`. See [Size a component where it is used](styles.md#size-a-component-where-it-is-used).
 - A child can have its own `state`, `derive` and `action`. Under a `for`, each row has its own copy, which stays with the row's key when the list changes order and goes away with the row.
 - To show one card at a time, write `Card(id=selected, title=title) key=selected`. Editing the title keeps the child's state and the deadline of a `mount` task. Changing `selected` starts the whole subtree afresh, even when you return to a previous card. Use a string, finite number or Boolean for the key.
 
@@ -617,6 +618,10 @@ component Label(text: string):
 ```
 
 A bare name, as `dense` here, provides the value of that name. `name = expr` provides a computed value, and an action can be provided too.
+
+Write `dense: bool = false` under `inject:` to give `Label` 12 points of padding when no ancestor provides `dense`. This also works in a standalone preview. A supplied value always wins, including `false` or, for an optional type, `none`.
+
+Defaults can read only file-level names, just like prop defaults. The compiler checks the default even if every use has a provider. Without a default, every use needs a provider. Injected actions take no default.
 
 ### Slots
 
@@ -700,19 +705,19 @@ component Recipes:
   action open(name: string):
     nav = push(nav, path("recipe", name))
   view:
-    column(gap=8, padding=16):
+    column(position="absolute", inset=0, gap=8, padding=16):
       text("Recipes", role="heading", aria-level=1)
       for n in ["Pancakes", "Ramen"] key=n:
         button(n, press=open(n))
 
 component Recipe(name: string):
   view:
-    column(padding=16):
+    column(position="absolute", inset=0, padding=16):
       text(name, role="heading", aria-level=2)
 ```
 
 - A route line is a name, a path and the component that draws it. A route indented under another is pushed on top of it. `:name` in a path is a parameter, which the route's component takes as a prop of the same name.
-- `outlet` in the root's view draws the current stack of screens.
+- `outlet` in the root's view draws the current stack of screens. On the web, a pushed screen hides the screen below it, which keeps its place in the layout. Give each screen `position="absolute"` and `inset=0` so they occupy the same space.
 - `redirect "/old" -> route` sends an old path to a route. It is a `302` unless it says `status = 301`.
 - `notfound` is the screen for a path that no route matches (`notfound render=build MyNotFound` uses a custom component; without `notfound`, the compiler adds a "Page not found" screen). On the web, a `notfound` line needs `render=build`.
 - `render=build` on a route prerenders it as a static HTML page on the web (see [Resources and mutations](#resources-and-mutations) for `pages=`).
@@ -735,9 +740,11 @@ On the web, use `replace` to change a filter in the current visit. If the visit 
 
 `path("recipe", name)` builds a location from a route's name and its parameters. To read the current screen, use `top(nav)` (its `name`, `url`, `id` and `params`), `stack(nav)`, `depth(nav)`, `searchParam(entry, "q")` for a query value, and `fragment(entry)` for the text after `#`. `tab name "/path"` lines declare tabs, each with its own stack of screens. Run `contract vocab screen` and `contract vocab tabs` for the layouts that the hosts expect.
 
-On iOS, macOS, Linux and Windows, use `splitCollapsed(nav, "home")` to tell whether the panes share one column. The second argument must be the literal name of a split route. For example, with `home "/" split Shortcuts width=320 empty=Inbox:`, show the list in `Shortcuts` when the result is true. When the panes are side by side, `empty=Inbox` supplies the detail before selection.
+On the web, iOS, macOS and Linux, and in an app with [its own Windows host](platforms/windows.md#build-an-app-with-its-own-windows-host), use `splitCollapsed(nav, "home")` to tell whether the panes share one column. The second argument must be the literal name of a split route. For example, with `home "/" split Shortcuts width=320 minWidth=700 empty=Inbox:`, show the list in `Shortcuts` when the result is true. When the panes are side by side, `empty=Inbox` supplies the detail before selection.
 
-Read the value in the view or write `derive collapsed = splitCollapsed(nav, "home")`. Root state initializers and route guards run too early to read it, even through a function or a derive. The value follows changes in window width, size class and display segments. Hiding the sidebar leaves it unchanged. On iOS, build a standalone app so UIKit links the split presenter.
+Read the value in the view or write `derive collapsed = splitCollapsed(nav, "home")`. Root state initializers and route guards run too early to read it, even through a function or a derive. The value follows changes in window width, size class and display segments. Dragging the divider or hiding the sidebar leaves it unchanged. On iOS, build a standalone app so UIKit links the split presenter.
+
+On the web, each document or embedded app measures its own split outlet. In this example, on a single display segment, the value becomes false when the outlet reaches 700 CSS pixels. If the published HTML shows one column, it keeps that layout until the script can update both panes together. A fragment has no split outlet.
 
 ### Sheets, alerts and menus
 
@@ -827,11 +834,79 @@ To switch servers without editing Contract, add `"env": ["API_BASE_URL"]` to `ap
 
 ### Read a resource
 
-`resource name = source(args)` asks the source when the app starts and again when an argument changes. Add `when cond` (for example `resource detail = store.item(id) when id != ""`) to skip asking while the condition is false. A `resource` calling a declared `source` or a built-in host source (`exactTime()`, `exactAccount()`) infers its type; an external source (such as one from `app.ts`) needs `as shape Type`.
+`resource name = source(args)` asks the source when the app starts and again when an argument changes. Add `when cond` (for example `resource detail = store.item(id) when id != ""`) to skip asking while the condition is false. When the condition turns false, the request in flight is cancelled and the last answer stays: `detail` still reads it, while `match` takes `Idle`. To hide it, test the condition in the view or use `match`. A `resource` calling a declared `source` or a built-in host source (`exactTime()`, `exactAccount()`) infers its type; an external source (such as one from `app.ts`) needs `as shape Type`.
 
 `match` on a resource has four cases: `Ok(value)` for an answer, `Pending` while it is in flight, `Failed(e)` when it failed, and `Idle` for a resource whose `when` condition is false. A resource with no `when` is never `Idle`, so the compiler refuses that case for it (`type-match-unreachable`). Reading a resource directly without `match` (as in [The date](#the-date)) reads its current value, or the type's empty default until an answer arrives (`else empty()` sets an explicit placeholder).
 
 `Failed(e)` and `failure(items)` give a `Failure` record with `code`, `message` and `reason` strings (`failure(items)` returns `Failure?`). `pending(items)` and `failed(items)` read the same states as booleans, and `current(items)` is true when the answer is for the current arguments. `refresh items` in an action asks again.
+
+Exact sets no time limit on a request on the web. If the server accepts it and never answers, `pending(items)` stays true and `Failed` never comes. Where that would stop the app, ask again after a delay. `refresh` cancels the request in flight, and the changing `key` starts the timer again for the new one:
+
+```contract
+source items() -> string[]:
+  url "https://api.example.com/items"
+
+component App:
+  state tries = 0
+  resource names = items()
+  action again:
+    tries = tries + 1
+    refresh names
+  task watch when pending(names) && tries < 5 key=tries:
+    after(8000, again)
+  view:
+    column:
+      for name in names.slice(0, 100) key=name:
+        text(name)
+      if pending(names):
+        text(tries < 5 ? "Loading…" : "The server is not answering.")
+```
+
+### Keep a resource up to date
+
+Add `live` to a source, and a resource that reads it shows other people's changes without a timer or a `refresh`. A change usually appears within about a second, plus the time your server takes to answer.
+
+```contract
+type Message = {
+  id: string,
+  text: string,
+}
+
+source messages(room: string, token: string) -> Message[]:
+  url "https://api.example.com/rooms/{room}/messages"
+  header "Authorization" "Bearer {token}"
+  live
+
+source post(room: string, token: string, text: string) -> Message:
+  url "https://api.example.com/rooms/{room}/messages"
+  method "POST"
+  header "Authorization" "Bearer {token}"
+  body json
+
+component App:
+  state token = "example"
+  resource feed = messages("lobby") with token
+  mutation sent as shape Message refreshes feed
+  action hello:
+    send sent = post("lobby", token, "Hello")
+  view:
+    column:
+      for m in feed key=m.id:
+        text(m.text)
+      if sent is Pending || pending(feed):
+        text("Hello")
+      button("Say hello", press=hello, disabled=sent is Pending)
+```
+
+- Exact asks again one second after an answer that changed nothing, and 250 ms after one that did. Only a different answer redraws the screen. These asks never set `pending(feed)`.
+- An answer that may be older than the user's own write is dropped, and Exact asks again when the write settles. To show a write before its answer, keep its row on screen while the mutation or a read in its `refreshes` is pending, as above.
+- After a lost connection, a timeout or a 408, 429 or 5xx status, the last answer stays. Exact asks again after 1, 2, 4 and up to 30 seconds. `failed(feed)` becomes true at the second failure in a row and false at the next answer.
+- Any other 4xx status sets `failed(feed)` and stops the asks until an argument or token changes or something refreshes the resource.
+- Exact stops asking when the resource leaves the screen, its `when` turns false or the page is hidden. It asks at once when the page returns. On iOS, the wait that was left runs out first.
+
+Every screen that shows a live resource sends about one request a second, so give each one an answer that is cheap to compute. Writes sent more often than the server can answer delay other people's changes until a pause.
+
+`live` works on a source that only reads: a `GET`, a `POST` or a GraphQL query. Its resource holds one answer. For a `send`, a resource with `for` or `pages`, a collection or a placeholder, declare a second source without `live`. [Test a live read](testing.md#test-a-live-read) shows how a test moves the clock.
 
 ### Keep a preview while the selected day loads
 
@@ -946,7 +1021,9 @@ To load pages as the reader scrolls, call `loadMore` from `reachend` on a [virtu
 - `refreshes items` asks the named resources again after a reply.
 - `then act` calls an action when the write succeeds.
 - By default, a second `send` replaces the request that is in flight, and one path through an action can send that mutation only once (`analyze-send-twice`). `mutation saved as shape Reply queue` sends requests one at a time in order, and `mutation saved as shape Reply parallel` runs sends together without cancelling earlier ones; both are exempt from `analyze-send-twice`, and `parallel` cannot use `then` (`type-parallel-then`, use `refreshes` or `queue` instead).
+- Setting the mutation, as in `saved = none`, cancels its default send that is in flight. The server may already have taken that request, so the resources named by `refreshes` are asked again once no other send that refreshes them is pending. A `change` or `after` task that waits for such a resource, as in `when !pending(items)`, and sets the mutation would then run again. The compiler refuses it (`analyze-change-cycle`) unless its gate also requires that no send is pending, or its action itself decides whether the task runs again. Gate or key it on the resource's value instead. In the mutation's `on failed` handler, `saved = none` only clears the failure.
 - `added is Pending` is true while the request is in flight, which stops a second press from sending again.
+- On the web, a write that never gets an answer stays pending, and neither `then` nor `on failed` runs. Watch it with a timer, as for [a resource](#read-a-resource). A second `send` replaces it, but the server may already have made the first write, so send an id with it that lets the server ignore a repeat.
 
 ### Data from a file at build time
 
@@ -1020,7 +1097,11 @@ Declare a timer with `task`. Each use of a child component gets its own timer. I
 
 A keyed child owns its state and timers until its key changes or it leaves the view. A child with local state can use `after`, `every` or `every(frame)` without scheduling options. If the compiler refuses the component frame, keep the task in the parent with `key=selected` and put the display inside `for id in [selected] key=id:`.
 
-For a child in a `for` row, an optional `match` arm, a tab panel or a route screen, declare the task in the root and pass values and actions as props.
+A keyed `for` row can call a timed child directly in a `column` or a virtualized list. For a non-virtualized list, set `listStyle="none"` and wrap the call in a `column`, `row` or `view` so the child can keep its own frame. Windows refuses that list style. Use a `column` or a virtualized list when targeting all six hosts.
+
+Moving a row or editing a prop preserves a `mount` deadline. Removing the row cancels its timer. In a virtualized list, native hosts discard the timer with the row's state when it leaves the mounted window. Scrolling back starts a fresh timer. On the web, stateful rows keep their state and timers offscreen.
+
+For an optional `match` arm, a tab panel or a route screen, declare the task in the root and pass values and actions as props.
 
 `every(ms, action)` calls the action again and again, and `after(ms, action)` calls it once. A `mount` task starts at launch or when its arm appears. `when cond` runs the task only while the condition is true, so you start and stop it with a state.
 
@@ -1072,10 +1153,12 @@ The middle line shows “Today” because `formatDay` compares `shown` with itse
 
 | Function | Result |
 | --- | --- |
-| `formatDate(ms, offset, style)` | The date. Styles: `"medium"`, `"month-year"`, `"month-day"` and `"iso"` (`2026-03-14`, a key for the day). |
+| `calendarAdd(day, n, unit)` | Shift a `YYYY-MM-DD` key by a signed whole number of `"days"`, `"months"` or `"years"` without a time zone. A missing day becomes the target month's last day. An invalid key, a fractional or non-finite count, or a result outside years 0000–9999 gives `none`. |
+| `calendarDiff(from, to, unit)` | Count whole `"days"`, `"months"` or `"years"` between two day keys. The count is negative for an earlier end date. An invalid key gives `none`. |
+| `formatDate(msOrDayKey, offset, style)` | A timestamp uses the offset. A `YYYY-MM-DD` key keeps its day. Choose `"medium"`, `"month-year"`, `"month-day"` or `"iso"` (the day key). For a chart, `"weekday-narrow"` gives `T` and `"weekday"` gives `Thursday` for `2026-09-03` in en-US. |
 | `formatDay(then, now, offset, style)` | "Today", "Yesterday", "Tomorrow" or the date. Styles: `"day"`, `"day-time"`, `"list"` and `"section"`. |
 | `formatTime(ms, offset, style)` | The time of day. Styles: `"short"` and `"2-digit"`. |
-| `formatNumber(n, style, ...)` | `formatNumber(n, "decimal", 1)`, `formatNumber(n, "percent")`, `formatNumber(n, "compact")` or `formatNumber(n, "currency", "USD")`. |
+| `formatNumber(n, style, ...)` | `formatNumber(n, "decimal", 1)`, `formatNumber(n, "percent")`, `formatNumber(n, "compact")` or `formatNumber(n, "currency", "USD")`. Decimal and percent take an optional literal digit count from 0 to 100. In en-US, `formatNumber(249 / 250, "percent", 1)` gives `99.6%`. |
 
 ### Translated text
 
@@ -1101,13 +1184,13 @@ component App:
     text(t("greeting", name="Exact"))
 ```
 
-When the host reports `de-AT`, Exact tries `de-AT` and then `de`, so the app shows “Hallo, Exact”. For `en-US` it shows “Hello, Exact”. On macOS, Exact reads the first preferred language separately from the regional settings.
+If the first language is `de-AT`, Exact tries `de-AT` and then `de`, so the app shows “Hallo, Exact”. For `en-US` it shows “Hello, Exact”. If no table matches a language, Exact goes on to the next one in the person’s list of preferred languages. On macOS, this list is separate from the regional settings.
 
 In a macOS action, call `setLocale("de")` to choose German for this session. Call `setLocale("")` to follow the current system language again. Live labels, localized dates, times, numbers and `exactTime().resolvedLocale` change together. An explicit 24-hour clock setting still applies when you switch to English. Text saved in a state initializer keeps its original language.
 
 If no table matches or the chosen table lacks a key, Exact uses the base text. The base is `en` unless `app.json` names another with `"strings": { "base": "de" }`. The compiler checks each `t` call against the base table. It rejects translations that add an unknown key (`strings-unknown-key`) or placeholder (`strings-placeholder`).
 
-A web page carries the base table and shows its text first. If the selected table differs from the base, the page fetches `exact-texts/<locale>.json`. The labels and `exactTime().resolvedLocale` change together when the table arrives. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
+A web page carries the base table and shows its text first. If the selected table differs from the base, the page fetches `exact-texts/<locale>.json`. The labels, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
 
 If `strings/en.json` is the only table and the message has no placeholders, the compiler replaces a call such as `t("title")` with the text at build time.
 

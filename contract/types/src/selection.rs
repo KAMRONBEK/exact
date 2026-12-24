@@ -8,6 +8,7 @@
 //! two (LLP 1098 D1, D2).
 use super::{err, infer, Scope, Shapes, Ty, TypeError};
 use contract_syntax::{Expr, File, Node, Span, TypeExpr};
+use std::sync::atomic::Ordering;
 
 /// HTML's range replacement, with the field's id first (LLP 1069.001).
 pub(super) fn range_text_args(
@@ -91,7 +92,7 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
         // The target as HTML's `input` and `change` leave it: its value, checked state and selection.
         "input" | "change" | "beforeinput" => Some("InputEvent"),
         "compositionend" => Some("CompositionEvent"),
-        "focusin" | "focusout" => Some("FocusEvent"),
+        "focus" | "blur" | "focusin" | "focusout" => Some("FocusEvent"),
         "resize" => Some("DOMRectReadOnly"),
         "intersect" => Some("IntersectionObserverEntry"),
         "reorderdrop" => Some("ReorderEvent"),
@@ -123,7 +124,7 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
     }
 }
 
-pub(super) fn declare(shapes: &mut Shapes) {
+pub(super) fn declare(file: &File, shapes: &mut Shapes) {
     // @ref LLP 1020.002 D2 — the Navigation API's names for what an iframe's
     // guest shows; the runner's `FrameNavigation::value` is in this order.
     shapes.map.insert(
@@ -218,6 +219,7 @@ pub(super) fn declare(shapes: &mut Shapes) {
         vec![
             ("target".into(), Ty::String),
             ("relatedTarget".into(), Ty::Option(Box::new(Ty::String))),
+            ("within".into(), Ty::Bool),
         ],
     );
     shapes.map.insert(
@@ -315,11 +317,14 @@ pub(super) fn declare(shapes: &mut Shapes) {
     // host made, image data with no file or text among them as a PNG:
     // what a paste carries; empty on copy and cut, as the DOM's is until a
     // listener sets it — the action writes the clipboard with `copyText`.
+    // `html` is `getData("text/html")`. It stays last: lowering leaves it out
+    // of an app that does not read it.
     shapes.map.insert(
         "ClipboardEvent".into(),
         vec![
             ("text".into(), Ty::String),
             ("files".into(), Ty::List(Box::new(Ty::String))),
+            ("html".into(), Ty::Option(Box::new(Ty::String))),
         ],
     );
     // The part of the reader's selection inside one `text`, what `selectionchange` hands its
@@ -363,6 +368,19 @@ pub(super) fn declare(shapes: &mut Shapes) {
             ("metaKey".into(), Ty::Bool),
         ],
     );
+    let own = |name: &String| name == CHARACTER_RANGE;
+    if !file.shapes.iter().map(|s| &s.name).any(own) && !file.enums.iter().map(|e| &e.name).any(own)
+    {
+        // The character under the pointer in a `text`: UTF-16 offsets of the grapheme cluster in
+        // the written string, end exclusive, as `Selection` counts them.
+        shapes.map.insert(
+            CHARACTER_RANGE.into(),
+            vec![("start".into(), Ty::Number), ("end".into(), Ty::Number)],
+        );
+        let range = Ty::Option(Box::new(Ty::Record(CHARACTER_RANGE.into())));
+        let pointer = shapes.map.get_mut("PointerEvent").expect("declared above");
+        pointer.push((CHARACTER_FIELD.into(), range));
+    }
     // What a `reorderdrop` action hears after the row's key and the key it
     // lands before, when it takes one more parameter (LLP 1094 D2): the
     // source list's `id` and the target's, SortableJS's `from` and `to`.
@@ -370,6 +388,10 @@ pub(super) fn declare(shapes: &mut Shapes) {
     shapes.map.insert(
         "ReorderEvent".into(),
         vec![("from".into(), Ty::String), ("to".into(), Ty::String)],
+    );
+    shapes.map.insert(
+        "ListActionEvent".into(),
+        vec![("keys".into(), Ty::List(Box::new(Ty::String)))],
     );
     // Press carries the viewport point and click count in Core's field order (LLP 1190 C10).
     shapes.map.insert(
@@ -531,6 +553,24 @@ fn reads_tap_position(file: &File) -> bool {
             })
         })
     })
+}
+
+const CHARACTER_RANGE: &str = "CharacterRange";
+const CHARACTER_FIELD: &str = "characterRange";
+
+/// The field of a pointer event that takes a measurement of the text.
+pub(super) fn is_character(shape: &str, field: &str) -> bool {
+    shape == "PointerEvent" && field == CHARACTER_FIELD
+}
+
+/// Without a read the event has no such field, so the plan needs nothing new of a host.
+pub(super) fn drop_unread_character(shapes: &mut Shapes) {
+    if shapes.reads_character.load(Ordering::Relaxed) {
+        return;
+    }
+    if let Some(fields) = shapes.map.get_mut("PointerEvent") {
+        fields.retain(|(name, _)| name != CHARACTER_FIELD);
+    }
 }
 
 /// Built-in host resource shapes (`LLP 1259.004`), registered after authored `file.shapes` so

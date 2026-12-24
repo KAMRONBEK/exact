@@ -42,6 +42,7 @@ component Signup:
 - `textarea` takes the same `value`, `input` and `change` as a text field.
 - iOS refuses a plain checkbox. Use `input type="checkbox" switch` for a switch. Android accepts the switch but does not draw a native widget for it yet, and refuses the range (`input.range`). See [Controls on each host](controls.md).
 - The web, iOS and Linux refuse `input type="radio"`. Use a `select` for one choice among several.
+- On macOS and iOS, a `readonly` date or time input shows a disabled picker.
 - Linux supports `input type="date"` and `input type="time"`. You can type a value or use the picker.
 
 ## Focus and selection
@@ -70,6 +71,7 @@ component Search:
 
 - Every host sends `focus` and `blur`, and carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches only a text field.
 - The web, iOS, macOS and Linux accept [commands to select or replace text](contract-grammar.md#focus-and-selection). A field can report `selectionchange` on the web, iOS and macOS. The `select` event is web only.
+- Set `user-select="text"` on a standalone `text` to let readers select and copy words on iOS, macOS and the web. On macOS and the web you can also [open a menu on that paragraph](#a-menu-on-selectable-text).
 
 ## Keyboard
 
@@ -90,7 +92,9 @@ component Keys:
 - iOS sends hardware keyboard presses to the focused editor or a page listener. It runs `keycapture` from the outside in, then `keydown` from the target out. UIKit still handles native editing. iOS does not send `keyup`.
 - Android accepts both events, but does not send them yet.
 
-A button's `aria-keyshortcuts`, such as `"Control+K Meta+K"`, names the keys that press it. On the web, the manifest's `web_shortcuts` turns it on (see [Declare editor shortcuts](../../@main/web/INTERACTIONS.md#declare-editor-shortcuts)). macOS and Linux press a button whose `aria-keyshortcuts` names the keys.
+Write `aria-keyshortcuts="Mod+K"` for Command+K on macOS, iOS and iPadOS and Control+K elsewhere. Use spaces to offer alternatives, as in `"Mod+K /"`. The other modifiers are `Control`, `Alt`, `Shift` and `Meta`. Keep `Control` and `Meta` out of a chord that uses `Mod`.
+
+On the web, add `"web_shortcuts": {}` to `app.json` to activate buttons and links by keyboard (see [Declare editor shortcuts](../../@main/web/INTERACTIONS.md#declare-editor-shortcuts)). Apple hosts and Linux support button shortcuts. On Windows, use a standard menu button in the apps runner. Android does not dispatch these shortcuts.
 
 ## Dialogs, menus and sheets
 
@@ -146,6 +150,12 @@ component Rename:
 
 The `selected` flag keeps a later focus in the same prompt from selecting the name again. Save copies the draft before `close` runs. Both Save and Cancel reset the flag and restore the draft from the saved name, ready for the next opening.
 
+On macOS and the web, put one `input type="checkbox" bind=suppress aria-label="Do not ask again"` directly inside the alert before its buttons. Keep it outside `if`, `match` and `for`. For conditional controls or other hosts, remove `role="alertdialog"` to use a plain `dialog`. On iOS, also add `switch` to the checkbox.
+
+Bind the checkbox to a draft boolean. On macOS the native suppression checkbox updates the draft when the user responds, including Cancel or Escape. The confirmation action sees the final value even if the user checks the box and immediately presses Return. On the web an ordinary checkbox updates the draft as the user toggles it.
+
+Save the preference in the confirmation action. Restore the draft from the saved value in the dialog's `close` handler so Cancel and Escape discard the edit.
+
 A menu is a `column popover="auto" role="menu"` of buttons, which a button's `popovertarget` opens. Each item closes it with `popovertarget` and `popovertargetaction="hide"`.
 
 ```contract
@@ -188,6 +198,34 @@ component App:
 - iOS also draws a native menu in a routed navigation bar (`header` `row role="group"` inside a `navigationKey`).
 - A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS and Android draw it on elements, and iOS draws it on routed `link` elements.
 - A route with `navigationPresentation="modal"` is a sheet. The web, iOS, macOS and Android present it, and Linux refuses it. `contract vocab modal` shows one.
+
+### A menu on selectable text
+
+On macOS and the web, let the reader select one character and save the whole sentence. Pass the sentence ID to `contextmenu` and name the menu in `contextPopover`.
+
+```contract
+component App:
+  state target = ""
+  state saved = ""
+  action aim(id: string):
+    target = id
+  action save:
+    saved = target
+  view:
+    column:
+      text "今日も本を読む。" user-select="text" contextmenu=aim("first") contextPopover="actions"
+      column id="actions" popover="auto" role="menu":
+        button "Save sentence" press=save popovertarget="actions" popovertargetaction="hide"
+      text saved
+```
+
+Select 本 and right-click it. **Save sentence** saves `"first"`. On macOS, a right-click or Control-click anywhere in the paragraph keeps 本 selected while the menu is open and after it closes. Press ⌘C or choose **Edit ▸ Copy** to copy 本.
+
+If a paragraph has a `contextmenu` action and a surrounding row provides the menu, macOS runs the row's handler if it has one. Otherwise it runs the paragraph's action.
+
+Without a bound menu, macOS runs the `contextmenu` action and offers the system text menu with Look Up and Translate. To suppress that menu, call `preventDefault()` before any branch in the action. AppKit needs the decision before the action can run, even when you name a popover that might be absent.
+
+On iOS, a long press opens the text selection menu. Keep `user-select="text"` and put **Save sentence** on a separate button.
 
 ### Popovers
 
@@ -232,9 +270,9 @@ An action opens and closes one too. `showPopover("details", source="details-butt
 
 **Appearance.** Without a `background`, `border` or `box-shadow` of its own, the panel gets the platform's look: the browser's default, a bubble with an arrow on iOS, an `NSPopover` on macOS, and a rounded panel on Android. Set your own to replace it. On iOS, a `manual` popover with a background stays where the layout puts it, which suits a banner.
 
-**Position.** `position-area` says which side of its button the panel opens on, and [Popover position-area](contract-grammar.md#popover-position-area) lists the values. Only the web follows it. iOS and macOS choose a side with room, and Android opens every popover in the middle of the screen. The three accept `position-area` and ignore it, so you can leave it in an app that also ships there. To place a panel at an exact point, [read the button's position](geometry.md) and set the panel's own.
+**Position.** Use `position-area="right"` to open a definition beside a word on the web, iPad and Mac. An Apple popover reads the [preferred side](contract-grammar.md#popover-position-area) each time it opens, so you can switch sides with `position-area=(right ? "right" : "left")`. If the panel won’t fit there, it tries the opposite side, then lets the system choose. On Mac the panel can extend beyond the window to the edge of the screen. A panel that adapts to a sheet in a compact window keeps its sheet placement. Android centers the panel on the screen.
 
-If there is no room on the web, `position-try-fallbacks="flip-block"` opens the panel on the opposite side, and `flip-inline` flips it left to right. Every native host refuses `position-try-fallbacks`, so use it only in an app for the web.
+On the web, use `position-try-fallbacks="flip-block, flip-inline"` to allow both flips. Native hosts refuse `position-try-fallbacks`. Apple popovers already try the opposite side automatically.
 
 `exact test` keeps a popover's content in the page while it is closed, so a test cannot check that one closed.
 
@@ -318,6 +356,7 @@ component Groceries:
 - iOS, macOS and Android draw swipe to delete. The web and Linux refuse it.
 - The web refuses a `list` with a `for` that is not virtualized.
 - A web list can use a `link`, `image` or `button` as the whole row. Each starts a new line by default. Give images a width and height to reserve their space while they load. If every image fails and the rows collapse, they stay mounted. You can retry with new image addresses and keep the same row keys.
+- The web measures the list, so its `height` or `max-height` can be computed, as in `height=max(180, screen.height - 200)`, or a percentage of a parent that has a height. If the parent has no height, a percentage sets no limit and every row stays mounted.
 - The web keeps every row mounted if the list snaps or the row starts with a field, a video or an absolutely positioned element. A negative or computed `margin-block` also keeps every row mounted.
 - To window rows with `min-height` or `max-height`, use literal pixel values. For a height cap, set `overflow="hidden"` if clipping is acceptable. Images can use a cap on their own. If you set `height`, use literal pixels too. A plain view or text row can also vary in height when it has no vertical margins or height limits and the list has no vertical border. Avoid percentage heights because a windowed row cannot size itself against the list.
 
@@ -448,9 +487,9 @@ With a handle focused, press Space to lift, use the arrows to move, then press E
 | `longpress`, `dblclick` | After a long press, or a double click or tap | Yes | Yes | Not yet | Yes | Yes |
 | `swipeleft`, `swiperight` | On release after a sideways drag of at least 64 points by default | Yes | Yes | Not yet | Yes | Yes |
 | `hover` | With `true` and `false` as the pointer enters and leaves | Yes | Yes | Yes | Not yet | Yes |
-| `pan` | With the distance moved | Yes | Yes | Yes | Refused | Refused |
+| `pan` | With the distance moved | Yes | Yes | Yes | Yes | Refused |
 | `pointerdown`, `pointermove`, `pointerup` | With a `PointerEvent` | Yes | Refused | Yes | Refused | Refused |
-| `wheel` | With a `WheelEvent` | Yes | Refused | Refused | Refused | Refused |
+| `wheel` | With a `WheelEvent` | Yes | Refused | Yes | Refused | Refused |
 
 "Not yet" means that `exact check` accepts the event, but the host does not send it yet.
 

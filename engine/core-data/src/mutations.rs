@@ -45,6 +45,9 @@ pub enum Due {
     Queue(usize),
     Timer(usize),
     Poll(usize),
+    /// The next ask of a resource over a `live` source.
+    #[cfg(exact_live_reads)]
+    Feed(usize),
     LiveTime,
 }
 
@@ -262,6 +265,9 @@ pub struct MutationChanges<const F: usize> {
     drops: Vec<Capability>,
     refresh_writers: BTreeMap<usize, usize>,
     sent: u64,
+    /// A send was answered or withdrawn, so the server may have applied it.
+    #[cfg(exact_live_reads)]
+    ended: bool,
     pub value: Option<(SlotsId, Value)>,
     pub refresh: Vec<usize>,
 }
@@ -280,7 +286,8 @@ impl<const F: usize> MutationChanges<F> {
     }
 
     /// Each unsettled send is a writer of its declared refresh targets. A
-    /// failure reconciles only targets whose last writer has gone.
+    /// failure or a cancellation reconciles only targets whose last writer
+    /// has gone.
     fn adjust_refreshes<
         const S: bool,
         const C: bool,
@@ -396,6 +403,10 @@ impl<
             result.adjust_refreshes(self, plan, index, -1, Some(false))?;
             let candidate = self.staged(&mut rows, index);
             candidate.conclude::<OWNERS>(plan, index, seq, Some(cause.clone()));
+            #[cfg(exact_live_reads)]
+            {
+                result.ended = true;
+            }
         }
         if let Some((cap, value)) = landed {
             let Some(Target::Mutation { index, .. }) = self.target(cap) else {
@@ -408,6 +419,10 @@ impl<
                 Ok(value) => (Some(value), None),
                 Err(cause) => (None, Some(cause)),
             };
+            #[cfg(exact_live_reads)]
+            {
+                result.ended = true;
+            }
             result.adjust_refreshes(self, plan, index, -1, Some(answer.is_some()))?;
             if candidate.conclude::<OWNERS>(plan, index, seq, cause) {
                 result.value = answer.map(|value| (row.slot, Value::some(value)));
@@ -504,6 +519,10 @@ impl<
             result.adjust_refreshes(self, plan, index, delta, None)?;
             result.start(self, plan, index, candidate, pending)?;
         }
+        // The server may have taken a send that was in flight before this turn, so its
+        // cancellation refreshes. A send of this turn never left and only stops counting.
+        // Those stop first, so that the last cancellation finds no writer.
+        let mut cancelled = Vec::new();
         for index in assigned {
             let row = self.staged(&mut rows, index);
             // The front stays reserved while its handler runs. Clearing it
@@ -523,10 +542,18 @@ impl<
             if plan.mutations[index].mode == MutationMode::Newest {
                 let old = row.withdraw::<OWNERS>();
                 if result.opening.remove(&index).is_some() || old.is_some() {
-                    result.adjust_refreshes(self, plan, index, -1, None)?;
+                    let refreshes = plan.mutations[index].refreshes.len > 0;
+                    if refreshes && self.mutations[index].observed::<OWNERS>() {
+                        cancelled.push(index);
+                    } else {
+                        result.adjust_refreshes(self, plan, index, -1, None)?;
+                    }
                 }
                 result.drops.extend(old);
             }
+        }
+        for index in cancelled {
+            result.adjust_refreshes(self, plan, index, -1, Some(false))?;
         }
         result.rows = rows;
         Ok(result)
@@ -543,6 +570,10 @@ impl<
             .cancelled
             .try_reserve(changes.drops.len() + changes.opens.len())?;
         prepared.sends.try_reserve(changes.opens.len())?;
+        #[cfg(exact_live_reads)]
+        {
+            prepared.write_ended = changes.ended || !changes.drops.is_empty();
+        }
         for cap in changes.drops {
             prepared.retire(turn, cap)?;
         }

@@ -111,13 +111,10 @@ fn comparison(browser: bool) {
         ),
         (
             "resurrects-state",
-            vec![
-                ("routeLocals.delete(key);", "void key;"),
-                (
-                    "nav=routeMove('go',nav,routeAddress(),undefined,current().router);",
-                    "nav=routeShape(current().router);",
-                ),
-            ],
+            vec![(
+                "nav=routeMove('go',nav,routeAddress(),undefined,current().router);",
+                "nav=routeShape(current().router);",
+            )],
         ),
         (
             "survives-visit",
@@ -330,7 +327,7 @@ fn routes_tabs_named_refusals() {
     for (name,text,message) in [
         ("resource-independent",no_record,""),
         ("captured-input-mutation",source.replace("  state count = 0","  state count = 0\n  mutation saved as shape Product"),""),
-        ("owned-request",source.replace("  state draft = \"\"","  state draft = \"\"\n  resource local = read(\"a\") as shape Product else empty()").replace("  view:\n    input", "  view:\n    text local.title\n    input"),"`Draft` owns a request"),
+        ("owned-request",source.replace("  state draft = \"\"","  state draft = \"\"\n  resource local = read(\"a\") as shape Product else empty()").replace("  view:\n    input", "  view:\n    text local.title\n    input"),"`Draft` cannot own a read"),
     ] {
         let dir=tempfile::tempdir().unwrap();let app=dir.path().join(name);generate::variant(&app,TABS,&text);
         let r=exact_static_web::build(&exact_static_web::Build{app,out:dir.path().join("site"),development:true,fragment:None});

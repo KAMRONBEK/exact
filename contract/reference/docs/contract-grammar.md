@@ -25,10 +25,10 @@ others are called as functions.
 | --- | --- | --- |
 | `performanceNow()` | Milliseconds on the runner's clock since this launch of the app (it restarts at 0 on every launch; the driver's clock under the agent, from 0), as the web's `performance.now()`, not `Date.now()`: the date is `time.epochAtZero + performanceNow()`, with `resource time = exactTime() as shape T` declared, and that sum is what anything stored or sent takes ([The date](../../../docs/site/pages/contract.md#the-date)). `now()` is refused (`type-now-renamed`) with both repairs. A read does not schedule a render, and a derive that reads it is not read again as time passes (when it is depends on the host's clock), so a value that follows the clock comes from a timer: keep the time in state that a `task … every` action writes | `performanceNow() - startedAt`, in a timer's action, is the milliseconds since `startedAt` |
 | `formatTime(ms, offsetMinutes, "short" or "2-digit")` | String; fixed offset east of UTC, in the [format locale](#formatting-by-locale) (`exactTime().utcOffset` is the zone's offset now, answered again when it changes). `"short"` is `Intl.DateTimeFormat`'s `{ timeStyle: "short" }`; `"2-digit"` is `{ hour: "2-digit", minute: "2-digit" }`, each locale's own pattern for it (`01:02 AM` in en-US, `凌晨01:02` in zh-TW) | `formatTime(1790000000000, 0, "short")` is `"2:13 PM"`; `formatTime(3720000, 0, "2-digit")` is `"01:02 AM"` |
-| `formatDate(msOrDayKey, offsetMinutes, "medium" or "month-year" or "month-day" or "iso")` | String; format is a literal choice, not an expression containing `or`. `"medium"` is `Intl.DateTimeFormat`'s `{ dateStyle: "medium" }`, `"month-year"` `{ month: "long", year: "numeric" }`, `"month-day"` `{ month: "short", day: "numeric" }` (`Sep 21`, `21. Sept.` in de). A number is epoch milliseconds shifted by the offset; `"iso"` is the date at that wall time, `toISOString`'s date part at a whole-minute offset (a fractional offset's sub-millisecond wall time is not clipped again). A string must be exactly `YYYY-MM-DD` in ASCII digits and a real Gregorian date in years 0001–9999; it keeps its calendar day regardless of the offset. Every style prints `""` for invalid input, years outside 1–9999, or a non-finite offset or one outside ±1080 minutes ([The date](../../../docs/site/pages/contract.md#the-date)) | `formatDate("2026-10-16", 0, "medium")` is `"Oct 16, 2026"` in en-US |
+| `formatDate(msOrDayKey, offsetMinutes, "medium" or "month-year" or "month-day" or "iso" or "weekday" or "weekday-narrow")` | String; format is a literal choice, not an expression containing `or`. `"medium"` is `Intl.DateTimeFormat`'s `{ dateStyle: "medium" }`, `"month-year"` `{ month: "long", year: "numeric" }`, `"month-day"` `{ month: "short", day: "numeric" }` (`Sep 21`, `21. Sept.` in de). `"weekday"` gives the full weekday name and `"weekday-narrow"` its narrow form (`Thursday` and `T` in en-US, `木曜日` and `木` in ja). A number is epoch milliseconds shifted by the offset; `"iso"` is the date at that wall time, `toISOString`'s date part at a whole-minute offset (a fractional offset's sub-millisecond wall time is not clipped again). A string must be exactly `YYYY-MM-DD` in ASCII digits and a real Gregorian date in years 0001–9999; it keeps its calendar day regardless of the offset. Every style prints `""` for invalid input, years outside 1–9999, or a non-finite offset or one outside ±1080 minutes ([The date](../../../docs/site/pages/contract.md#the-date)) | `formatDate("2026-10-16", 0, "medium")` is `"Oct 16, 2026"` in en-US |
 | `formatDay(then, now, offsetMinutes, "day" or "day-time" or "list" or "section")` | String; `then`'s day named from `now`'s, both at the one offset (its calendar days, so a DST change between them is not applied), in the [format locale](#formatting-by-locale); in en-US: `"day"` is `Today`, `Yesterday`, `Tomorrow`, else `formatDate`'s `"medium"`; `"day-time"` adds ` at ` and `formatTime`'s time (`Today at 4:42 PM`, `Oct 11, 2026 at 4:42 PM`); `"list"` is Mail's and Notes' list label: the time today, `Yesterday`, the weekday two to six days back, else `10/11/26` (a later day too); `"section"` is a chat's day separator: `Today`, `Yesterday`, `Tomorrow`, the weekday two to six days either side, else `Thu, Oct 15`, with the year when it is not `now`'s (`Sun, May 4, 2025`). Pure: `now` is the app's ticked clock ([The date](../../../docs/site/pages/contract.md#the-date)); `""` when either instant is outside years 1–9999 | `formatDay(1790000000000, 1790000000000 + 86400000, 0, "day")` is `"Yesterday"` |
 | `formatNumber(n, "compact")` | String; admitted deterministic compact format (`1.2K`) | `formatNumber(1249, "compact")` is `"1.2K"` |
-| `formatNumber(n, "decimal")`, `formatNumber(n, "decimal", digits)`, `formatNumber(n, "percent")`, `formatNumber(n, "currency", "USD")` | String; `Intl.NumberFormat`'s deterministic forms in the [format locale](#formatting-by-locale), in en-US: `"decimal"` is grouped with at most three fraction digits (`1,234.567`), and with `digits`, a whole-number literal from 0 to 100, exactly that many (`minimumFractionDigits` and `maximumFractionDigits` both `digits`: `formatNumber(1, "decimal", 1)` is `1.0`, `1,0` in de), `"percent"` multiplies by 100 with none (`0.256` is `26%`), `"currency"` takes an ISO 4217 code literal and prints its symbol and fraction digits (`$1,481.47`, `-$5.00`, `¥1,235`, `CHF 5.00`; the codes are USD, EUR, GBP, JPY, CNY, INR, CAD, AUD, NZD, HKD, SGD, CHF, SEK, NOK, DKK, PLN, MXN, BRL, KRW, ZAR, TWD, ILS, PHP and VND). Each rounds the value's shortest decimal digits half away from zero, as `Intl` does (`1.005` is `$1.01`, where `toFixed` says `1.00`), and signs a negative zero (`-0`); `NaN` and the infinities print `""`. The code is written with `"currency"` only (`type-format-style`) | `formatNumber(1481.47, "currency", "USD")` is `"$1,481.47"` |
+| `formatNumber(n, "decimal")`, `formatNumber(n, "decimal", digits)`, `formatNumber(n, "percent")`, `formatNumber(n, "percent", digits)`, `formatNumber(n, "currency", "USD")` | String; `Intl.NumberFormat`'s deterministic forms in the [format locale](#formatting-by-locale), in en-US: `"decimal"` is grouped with at most three fraction digits (`1,234.567`), and with `digits`, a whole-number literal from 0 to 100, exactly that many (`minimumFractionDigits` and `maximumFractionDigits` both `digits`: `formatNumber(1, "decimal", 1)` is `1.0`, `1,0` in de), `"percent"` moves the point two places before rounding. It uses zero fraction digits by default and the same literal `digits` rule as `"decimal"` (`formatNumber(0.996, "percent", 1)` is `99.6%`), `"currency"` takes an ISO 4217 code literal and prints its symbol and fraction digits (`$1,481.47`, `-$5.00`, `¥1,235`, `CHF 5.00`; the codes are USD, EUR, GBP, JPY, CNY, INR, CAD, AUD, NZD, HKD, SGD, CHF, SEK, NOK, DKK, PLN, MXN, BRL, KRW, ZAR, TWD, ILS, PHP and VND). Each rounds the value's shortest decimal digits half away from zero, as `Intl` does (`1.005` is `$1.01`, where `toFixed` says `1.00`), and signs a negative zero (`-0`); `NaN` and the infinities print `""`. The code is written with `"currency"` only (`type-format-style`) | `formatNumber(1481.47, "currency", "USD")` is `"$1,481.47"` |
 | `n.toFixed(digits)` | String; JavaScript's `Number.prototype.toFixed`: the binary value rounded (`(1.005).toFixed(2)` is `"1.00"`), a tie away from zero, `-0.001` at 2 is `"-0.00"`, `1e21` and up as `toString` prints; one declared difference: `NaN` and the infinities print `""`. `digits` is a whole-number literal 0–100 | `(3.14159).toFixed(2)` is `"3.14"` |
 | `formatDecimal(units, digits)` | String; an integer count of a smallest unit as a decimal, exactly: `formatDecimal(1234, 2)` is `"12.34"`, `formatDecimal(-5, 2)` is `"-0.05"`, `-0` is `"0.00"`; a count that is not an integer, or not finite, is `""`, so money is a count of cents, or `formatDecimal(round(price * 100), 2)` for a price of at most two decimals under a trillion. `digits` is a whole-number literal 0–20 | `formatDecimal(1234, 2)` is `"12.34"` |
 | `value.length` | Number; list item count or string UTF-16 code-unit count | `[4, 5, 6].length` is `3` |
@@ -38,7 +38,8 @@ others are called as functions.
 | `ceil(n)` | Number; `Math.ceil` | `ceil(2.1)` is `3` |
 | `round(n)` | Number; JavaScript's `Math.round`: a half rounds up (`round(2.5)` is 3, `round(-2.5)` is -2), not away from zero. Two decimals is `round(v * 100) / 100` | `round(2.5)` is `3` |
 | `parseNumber(text)` | `option<number>`; `some` for a decimal numeral in the text, trimmed as `trim` does: an optional sign, digits with an optional fraction or a fraction alone, an optional exponent (`" 12.5 "`, `"-3"`, `".5"`, `"1e3"`), the nearest double as `Number()` reads it; `none` for anything else (`""`, `"12px"`, `"0x1F"`, `"1_000"`, `"Infinity"`), past the largest finite, or a nonzero numeral that rounds to zero | `parseNumber(" 12.5 ")` is `some(12.5)` |
-| `calendarDiff(from, to, "years" or "months")` | `option<number>`; whole years or months from one `YYYY-MM-DD` date to another, counted as an age is: a period completes when `to`'s month and day reach `from`'s (months compare the day), so a Feb 29 start completes a year on Mar 1 of a common year and a Jan 31 start a month on Mar 1, as Temporal's `PlainDate.until` counts with `largestUnit` `"years"` or `"months"`. When `to` is earlier, the count back, negated; `none` when either is not a real date | `calendarDiff("1990-05-10", "2026-05-09", "years")` is `some(35)` |
+| `calendarAdd(day, n, "days" or "months" or "years")` | `option<string>` holding the Gregorian `YYYY-MM-DD` key after moving `day` by `n` whole units. A negative count moves back. If the target month lacks the day, the result is its last day. An invalid key, a fractional or non-finite count, or a result outside years 0000–9999 gives `none`. | `calendarAdd("2027-01-31", 1, "months")` is `some("2027-02-28")` |
+| `calendarDiff(from, to, "years" or "months" or "days")` | `option<number>` counting whole periods between two Gregorian `YYYY-MM-DD` dates in years 0000–9999. Days count date boundaries regardless of clock changes. A month completes when the later day reaches the earlier day, a year when the month and day do. A Feb 29 start completes a year on Mar 1 of a common year. Reversing the keys negates the result. An invalid key gives `none`. | `calendarDiff("2026-03-07", "2026-03-09", "days")` is `some(2)` |
 | `max(a, b)` | Number | `max(3, 7)` is `7` |
 | `min(a, b)` | Number | `min(3, 7)` is `3` |
 | `sin(rad)` | Number; `Math.sin`, CSS's `sin()`. The native runners' `libm` gives the same bits on every target; the web's `Math.sin` may differ in the last bits | `sin(0)` is `0` |
@@ -83,7 +84,7 @@ others are called as functions.
 | `searchParam(entry, name)` | String | `searchParam(top(push(nav, "/item/7?tab=notes")), "tab")` is `"notes"` |
 | `fragment(entry)` | String: what the entry's location had after `#`, fragment-encoded as the browser's `hash` is, `""` when none. It is no part of the screen: `/item/7#moves` is the visit to `/item/7`, and a `push`, `replace` or `go` that changes only the fragment changes it on that visit. Written as `path("item", id) + "#moves"`, or `href="#moves"` on a `link` to the screen shown. On the web, a session that reads `fragment(entry)` looks for the matching `id` as content arrives. A missing target leaves the reader in place on the same visit. Native hosts fall back to the top of the route. | `fragment(top(push(nav, "/item/7#moves")))` is `"moves"` |
 | `sharedFiles(entry, name)` | `SharedFiles`: `{files: Picked[], dropped, pending}`, the files a received share carried, by the token in the entry's `name` parameter; `pending` counts those still being copied, and a token the host did not set this launch answers no files | `sharedFiles(top(nav), "files").files.length` is the count of shared files that have landed |
-| `t("key", name=value, …)` | Looks up text in the selected table. A web page shows the base text until that table loads. | `t("greeting", name=user.name)` is the `greeting` string of the app's locale with `{name}` filled |
+| `t("key", name=value, …)` | Looks up text in the selected table. A web page opens with the base text and changes it once the table has loaded. On macOS and live standalone web pages, an action can select another table with [`setLocale`](#formatting-by-locale). | `t("greeting", name=user.name)` is the `greeting` string of the app's locale with `{name}` filled |
 | `frame(id)` | `Geometry`, actions only; last layout where the viewer sees it, as `getBoundingClientRect`: in the viewport, every scroll offset and transform applied | `frame("card").height`, in an action, is the card's height as drawn |
 | `rangeFrame(id, start, end)` | `Geometry` (actions only). The web host reads `start` and `end` as UTF-16 offsets in a text control such as a `textarea` and returns the range's bounding rectangle. Equal offsets give the caret's rectangle. A missing control or a range past the text sets `unavailable`. Browsers without `createValueRange` measure a temporary text node and set `provisional`. | `rangeFrame("composer", caret, caret)`, in an action, is where a mention popover goes |
 | `measure("id")` | `Geometry`, actions only; literal id, the border box as if `height` were `auto`, other styles kept (padding, border, `min-height`, `max-height`, insets): 0 for a bare box whose children are all absolutely positioned (a navigation root). The web measures this natural height. The other hosts and `exact test` give the height the element has now, as `frame` does | `measure("note").height`, in an action, is the note's natural height on the web |
@@ -119,7 +120,18 @@ an open one is included when it matches. A wide split list is included only
 where the host presents it (on the web); native hosts hide the unselected route.
 
 The router functions (`open` through `sharedFiles`) and `encodeRouteSegment`
-exist only in an app with a `routes` declaration.
+exist only in an app with a `routes` declaration. In an app with a `split`
+route, `splitCollapsed(router, "split")` returns whether that split shows one
+column (for example, `splitCollapsed(nav, "home")` is `true` when the panes
+share one column). The second argument is the literal name of a declared
+`split` route. Root state initializers and route guards cannot read it, even
+through a function or a `derive`.
+
+On the web, each document or embedded app (`--embed`) measures its own split
+outlet. A `--fragment` build has no split outlet and rejects `splitCollapsed`.
+The function also works on macOS, Linux, standalone iOS builds and apps with
+their own Windows host. Android, tvOS, `exact check windows` and
+`exact build windows` refuse it.
 
 `<`, `<=`, `>` and `>=` take two numbers or two strings. Two strings compare as
 JavaScript's do, by UTF-16 code units in order with a proper prefix first, no
@@ -153,10 +165,11 @@ Compiler intrinsics and special forms additionally include:
 | `failed(subject)` | Boolean for a resource, mutation, collection or named write. A one-shot resource reports whether its latest request failed, even when it still shows a previous answer. Starting another request clears the flag. | `failed(cards)` covers both a failed first load and a failed refresh |
 | `failure(subject)` | `option<Failure>` for a resource, mutation, collection or named write. It is `none` until a failure, then `some({ code, message, reason })`. A one-shot resource reports a failed refresh alongside the previous answer. A new request clears the failure, even with identical arguments. `code` is the nonempty source `reason` when supplied, otherwise one of the infrastructure codes below, the same on every host. `message` is the detail shown in `state.failed` and can differ by host. `reason` is the source's refusal string (such as `SLOT_FULL` or `E_RULE`), else `""`. | `match failure(cards) { case some(e) => e.code, case none => "" }` |
 | `path("route", args…)` | Checked encoded route location | `path("item", "7")` is `"/item/7"` |
+| `localId("field")` | Private focus target for one component instance. Use a nonempty string literal once per component. Write the binding on exactly one element, even across `if` branches. In a loop or repeated slot, put the declaration and binding in the component that repeats. | `derive fieldID = localId("field")`, `input id=fieldID aria-label=title`, `focus(fieldID)` |
 | `empty(field=value, …)` | Resource placeholder's zero record with overrides | `resource days = loadDays() as shape Days else empty()` shows `Days`' zero until the answer |
 | `some(expr)` | Construct an option | `some(3)` is an `option<number>` holding 3 |
 | `DeclaredShape(field=value, …)` | Construct a record. Omitted fields take their declared defaults, such as `ml: number = 0`. | `Day(key="mon", ml=0)` is a `Day` |
-| `base with { field: value, … }` | Update a record | `d with { ml: d.ml + 250 }` is `d` with `ml` changed |
+| `base with { field: value, … }` | Update a record. In one block of an action, including the actions it calls, `d = d with { … }` updates of one state `d` combine if no later one reads the whole record, or reads or changes a field that an earlier one changed. | `d with { ml: d.ml + 250 }` is `d` with `ml` changed |
 | `pendingMore(feed)` | Boolean. A resource with `pages` is loading a page after the first. `pending` covers the first page. | `pendingMore(feed)` is `true` from `more feed` until its reply |
 | `failedMore(feed)` | Boolean. The request for a page after the first failed. Earlier pages stay. `retry` asks for the page again. | `failedMore(feed)` is `true` once the second page fails |
 | `failureMore(feed)` | `Failure?`. Gives the error for a failed request for a later page. Use `failure(feed)` for the first page. | `match failureMore(feed)` with `case some(f)` reads `f.code` |
@@ -228,6 +241,22 @@ preparing the request. For a mutation named `saved`, writing `saved = none`
 in its handler acknowledges only that failure. It preserves the last answer
 and any newer send.
 
+A child component can own a mutation at a fixed use, under an `if` or in a
+view `match` arm for an enum, a string or the outcome of a resource or
+mutation. Keep the mutation outside `for` rows, option `match` arms (`some`
+and `none`), tab panels, route screens and components with `key=`.
+
+If the child unmounts during a send, the session keeps the accepted write
+until it finishes or the session ends. Unmounting clears the mutation's
+result and status. A late reply cannot run that send's handlers, even if
+the child appears again.
+
+The mutation's `refreshes` can name only the child's own resources, which
+request nothing while the child is hidden.
+
+To refresh a root resource after the child closes, declare the mutation in
+the root component and pass the action that sends it as a prop.
+
 Finite string parameters are written `enum<"draft", "published">`. Members must be
 quoted, distinct strings, with at least one member. A literal call argument must be a
 member; a dynamic argument must have a compatible declared enum type. Shapes may
@@ -272,21 +301,33 @@ Exact 3 runtimes do not yet execute all of them:
   table on macOS. Other native targets accept only the default `en-US` format
   locale.
 - **Static web compiler (`web/`)** — For expressions that run in the browser,
-  the compiler refuses `sin`, `cos`, `depth`, `params`,
-  `formatDecimal`, `calendarDiff`, `elementFromPoint`,
-  `elementsFromPoint`, and `sharedFiles`.
+  the compiler refuses `sin`, `cos`, `formatDecimal`, `elementFromPoint`,
+  `elementsFromPoint` and `sharedFiles`. For `params`, pass the literal name
+  of a path parameter, as in `params(nav, "id")`.
   Live `formatNumber` calls support all four styles, including an optional
-  fraction digit count for `"decimal"`. Like `formatTime`, `formatDate` and
+  fraction digit count for `"decimal"` and `"percent"`. Like `formatTime`, `formatDate` and
   `formatDay`, they require the default `en-US` format locale.
+
+`calendarAdd` and `calendarDiff` work on every host and in published pages.
+Both operate on day keys without reading a clock, time zone or locale.
 
 ### Formatting by locale
 
-`exactTime().resolvedLocale` names the strings table that `t` reads. On macOS
-and live standalone web pages, `setLocale("de-AT")` chooses the first available
-table among `de-AT`, `de` and the base table. On macOS the switch takes effect
-when the action commits and lasts for the session. A web page saves the tag
-when local storage is available and switches when the table is ready.
-Use `setLocale("")` to follow the system or browser language again.
+`exactTime().resolvedLocale` names the strings table that `t` reads. iOS, macOS,
+Android, Linux, Windows and live web pages choose the table from the person's
+preferred languages, in order. Android tries its display language first. For
+each language, Exact tries the full tag and then shorter prefixes, so someone who
+prefers `de-AT` and then `fr` reads a `de` table before an `fr` one. The first
+match ends the search, even when it is the base table. If no language matches,
+Exact uses the base table. Some apps do not read this list yet: terminal apps,
+iOS apps with a collection, macOS and Linux apps with an account collection, and
+Linux apps with `app.ts`, HTTP data, native modules or signed updates.
+
+On macOS and live standalone web pages, `setLocale("de-AT")` chooses the first
+available table among `de-AT`, `de` and the base table. On macOS the switch
+takes effect when the action commits and lasts for the session. A web page
+saves the tag when local storage is available and switches when the table is
+ready. Use `setLocale("")` to follow the system or browser language again.
 Other targets reject `setLocale`.
 
 The compiler prepares locale data for `formatTime`, `formatDate`, `formatDay` and
@@ -425,7 +466,7 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `type "<id>" key "Enter"` | Submits the field. | `type "draft" key "Enter"` |
 | `type "<id>" paste "<text>"` | Pastes the text into the field. | `type "draft" paste "Soup"` |
 | `pick "<id>" "<path>"…`, `pick "<id>" cancel` | Chooses JPEG or PNG files under the test file's directory for a file input, or cancels its picker. | `pick "photo" "photo.jpg"` |
-| `back` | Closes the top dialog or sheet, or returns from a pushed route. | `back` |
+| `back` | Closes the top dialog or sheet, or returns from a pushed route. In a hostless test, `back` runs the dialog's `cancel` action first and leaves the dialog and page in place if that action calls `preventDefault()`. A hostless `back` also leaves a dialog with `closedby="none"` and its page in place, without running `cancel`. | `back` |
 | `reload` | Restarts the app at the URL the test launched with, on the same storage, date, viewport and preferences. | `reload` |
 | `defer send SLOT` | Keeps replies to the named mutation pending. The source still runs. Other slots can use the same source. Advancing the clock leaves the replies pending. | `defer send saved` |
 | `release send SLOT` | Ends the deferral and delivers live replies in the order they became ready. A reload drops both the deferral and its replies. | `release send saved` |
@@ -471,6 +512,13 @@ whole number from 0 through 4294967295. `has header` checks the last matching re
 the app released, regardless of reply order, and ignores ASCII case in the name
 ([RFC 9110 §5.1](https://www.rfc-editor.org/rfc/rfc9110#section-5.1)). It sees only that the
 field is present, and cannot compare or print the value.
+
+The address in `answer fetch`, `fail fetch`, `pass fetch`, `expect fetch` and
+`expect request` can start with `{env:NAME}`, as in
+`expect request GET "{env:API_BASE_URL}/menu"`. List the name in `env` in
+`app.json` without `launch: true`, and set it to an absolute HTTP(S) API base in
+the environment, `.env.local` or `.env`. The rest of the address is joined to that
+base as an endpoint's path is joined to its `api` group's `url`.
 
 ### Steps that need a host
 
@@ -586,5 +634,10 @@ A property states what should hold across runs. Write it at the top level of
 even one line uses `expect state` or `command`. It also skips `never refuses`.
 
 You can also write a property inside a component. Only `exact verify` considers those
-properties. It reports `unknown` when it cannot establish a claim. Neither `exact test`
-nor `exact test web` checks properties.
+properties. Neither `exact test` nor `exact test web` checks properties.
+
+`exact verify` reports `unknown` when it cannot establish a claim. In either place, a
+comparison with a written enum case, such as `expect mode != Mode.Dark`, can be
+`unknown`, including when the property reads it through a derive. String enums compare as
+strings and, in `after`, `expect mode != old(mode)` compares two values of the state
+`mode`; neither has this limit.

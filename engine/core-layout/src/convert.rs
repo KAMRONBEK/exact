@@ -174,6 +174,11 @@ impl CoreLayoutDriver {
             ));
         }
         let mut ov = style.overflow;
+        // A page hides the lines after a `line-clamp`, so the text can shrink below its longest
+        // word (CSS Overflow 4 §5.1).
+        if style.typography().clamp > 0 && ov == [0, 0] {
+            ov = [1, 1];
+        }
         if kind == LayoutKind::Scroll && !style.written(StylePropId::OVERFLOW_Y) {
             ov[1] = 3;
         }
@@ -237,6 +242,8 @@ impl CoreLayoutDriver {
         let mut out = BoxStyle {
             display,
             position,
+            contains_fixed: kind.is_top_layer()
+                || style.extension(StylePropId::FIXED_CONTAINER).is_some(),
             inset: self.auto_lengths(style.insets, true)?,
             size,
             min_size: self.auto_lengths(style.limits[0], false)?,
@@ -285,6 +292,11 @@ impl CoreLayoutDriver {
             aspect_ratio_content_box,
             ..Default::default()
         };
+        if matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
+            && style.extension(StylePropId::WRITING_MODE) == Some(StyleValue::Keyword(1))
+        {
+            out.set_vertical_text();
+        }
         if style.margin != [StyleValue::Length(0); 4] {
             out.margin = [
                 self.grouped_length(style.margin[0], |m| m[2])?,
@@ -417,11 +429,12 @@ const OVERFLOW: [Overflow; 5] = [
     Overflow::Clip,
 ];
 
-pub(crate) const POSITION: [Position; 4] = [
+pub(crate) const POSITION: [Position; 5] = [
     Position::Static,
     Position::Relative,
     Position::Absolute,
     Position::Sticky,
+    Position::Fixed,
 ];
 
 const FLEX_WRAP: [FlexWrap; 3] = [FlexWrap::Nowrap, FlexWrap::Wrap, FlexWrap::WrapReverse];

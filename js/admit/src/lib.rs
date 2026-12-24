@@ -105,6 +105,11 @@ impl<'a> Bundle<'a> {
         (locals.uses_intl, locals.native_intl.as_ref())
     }
 
+    /// Byte offset of a call whose argument failed the proof for this lookup.
+    pub fn unproved_input(&self, member_end: usize) -> Option<usize> {
+        self.locals.get()?.failed_inputs.get(&member_end).copied()
+    }
+
     /// Findings and trap offsets are relative to the segment.
     pub fn admit_segment(
         &self,
@@ -150,6 +155,10 @@ pub fn admit_source(
     grants: GrantedCapabilities,
 ) -> AdmissionReport {
     inspect(&Bundle::new(src), 0..src.len(), origin, grants)
+}
+
+fn restricted_property(name: &str) -> bool {
+    matches!(name, "constructor" | "eval" | "Function" | "require")
 }
 
 fn inspect(
@@ -341,10 +350,12 @@ fn inspect(
             i > 0 && matches!(tokens[i - 1].kind, TokKind::LBrace | TokKind::Other(','));
 
         // Dynamic code / require via computed property `[<const-str>]`, overly nested
-        // constant expressions, or unresolved non-numeric computed member/property keys
+        // constant expressions, or unresolved computed member/property keys
         // (`Math.abs[k]`, `f[k]`, `function(){}[k]`, `/a/[k]`, `{[k]: make}`) — build-refused!
         if matches!(tok.kind, TokKind::LBracket) {
             if let Some((eval, close)) = inspect_bracket_key(&tokens, i) {
+                let end = tokens[close].end;
+                let safe = || bundle.locals().safe_brackets.contains(&(base + end));
                 let is_computed_prop_key = in_prop_key_pos
                     && matches!(
                         tokens.get(close + 1).map(|t| &t.kind),
@@ -356,7 +367,7 @@ fn inspect(
                             symbol: "[<deep>]".into(),
                             line: tok.line,
                             byte_start: tok.start,
-                            byte_end: tokens[close].end,
+                            byte_end: end,
                             in_function: in_fn,
                             shorthand_key: false,
                             disposition: Disposition::Refused,
@@ -366,16 +377,12 @@ fn inspect(
                         continue;
                     }
                     ConstStrEval::Value(key) => {
-                        if matches!(
-                            key.as_ref(),
-                            "eval" | "Function" | "constructor" | "require"
-                        ) && !locals().safe_brackets.contains(&tokens[close].end)
-                        {
+                        if restricted_property(&key) && !safe() {
                             report.findings.push(Finding {
                                 symbol: format!("[\"{key}\"]"),
                                 line: tok.line,
                                 byte_start: tok.start,
-                                byte_end: tokens[close].end,
+                                byte_end: end,
                                 in_function: in_fn,
                                 shorthand_key: false,
                                 disposition: Disposition::Refused,
@@ -386,7 +393,6 @@ fn inspect(
                         }
                     }
                     ConstStrEval::Dynamic => {
-                        let end = tokens[close].end;
                         let in_for_of_lhs =
                             paren_for_state.last().copied().flatten() == Some(false);
                         let in_async_context = !in_fn
@@ -405,7 +411,7 @@ fn inspect(
                         ) || is_computed_prop_key
                             || parsed.is_some_and(|p| p.unproved_members.contains(&end)))
                             && !is_provably_numeric_bracket(&tokens, i, close)
-                            && !locals().safe_brackets.contains(&end)
+                            && !safe()
                         {
                             report.findings.push(Finding {
                                 symbol: "[<dynamic>]".into(),
@@ -428,10 +434,7 @@ fn inspect(
         // (e.g. `const {"constructor": make} = Math.abs`) — ALWAYS build-refused!
         if let TokKind::Str(key) = &tok.kind {
             if in_prop_key_pos
-                && matches!(
-                    key.as_ref(),
-                    "constructor" | "eval" | "Function" | "require"
-                )
+                && restricted_property(key)
                 && matches!(
                     tokens.get(i + 1).map(|t| &t.kind),
                     Some(TokKind::Other(':'))
@@ -452,14 +455,15 @@ fn inspect(
             }
         }
 
-        // Member `.constructor` / `.eval` / `.Function` / `.require` (and optional `?.`)
-        // — ALWAYS build-refused across all origins!
+        // Only a proved view-name comparison may read a constructor.
         if prev_is_member {
             if let TokKind::Ident(prop) = &tok.kind {
-                if matches!(
-                    prop.as_ref(),
-                    "constructor" | "eval" | "Function" | "require"
-                ) {
+                if restricted_property(prop)
+                    && !bundle
+                        .locals()
+                        .view_comparisons
+                        .contains(&(base + tok.start))
+                {
                     report.findings.push(Finding {
                         symbol: format!(".{prop}"),
                         line: tok.line,
@@ -576,6 +580,7 @@ fn inspect(
         // `with (...)` creates dynamic object environments and is forbidden in ES modules.
         if matches!(&tok.kind, TokKind::Ident(id) if id == "with")
             && matches!(tokens.get(i + 1).map(|t| &t.kind), Some(TokKind::LParen))
+            && !bundle.locals().methods.contains(&(base + tok.start))
         {
             report.findings.push(Finding {
                 symbol: "with".into(),
@@ -794,26 +799,46 @@ fn inspect(
                     Some((m, _, e)) => (format!("globalThis.{m}"), e),
                     None => ("globalThis".into(), tok.end),
                 };
-                let reason = if sym == "globalThis.Intl" {
-                    INTL_UNAVAILABLE
+                let probe = sym == "globalThis.crypto"
+                    && bundle.locals().crypto_probes.contains(&(base + tok.start));
+                let (entries, disposition, reason) = if probe {
+                    (
+                        &mut report.guarded_probes,
+                        Disposition::AdmittedGuardedProbe,
+                        "guarded crypto reference with checked uses",
+                    )
                 } else {
-                    "unguarded globalThis access is build-refused"
+                    let reason = if sym == "globalThis.Intl" {
+                        INTL_UNAVAILABLE
+                    } else {
+                        "unguarded globalThis access is build-refused"
+                    };
+                    (&mut report.findings, Disposition::Refused, reason)
                 };
-                report.findings.push(Finding {
+                entries.push(Finding {
                     symbol: sym,
                     line: tok.line,
                     byte_start: tok.start,
                     byte_end: end,
                     in_function: in_fn,
                     shorthand_key: false,
-                    disposition: Disposition::Refused,
+                    disposition,
                     reason,
                 });
                 i += 1;
                 continue;
             }
 
-            let is_special = matches!(name_str, "crypto" | "Date" | "Math" | "setTimeout")
+            // The member can start in a different origin from its receiver.
+            let possible_call = match tokens.get(i + 2).map(|t| &t.kind) {
+                Some(TokKind::Ident(method)) => locals::crypto_method(method),
+                None => !whole_module,
+                _ => false,
+            };
+            let crypto_call =
+                possible_call && bundle.locals().crypto_calls.contains(&(base + tok.start));
+            let is_special = crypto_call
+                || matches!(name_str, "crypto" | "Date" | "Math" | "setTimeout")
                 || is_foreign_global(name_str)
                 || is_nondeterministic_global(name_str);
             if !is_special {
@@ -831,11 +856,12 @@ fn inspect(
                     Some(TokKind::RBrace | TokKind::Other(','))
                 );
 
-            if name_str == "crypto"
-                && !bundle
-                    .locals()
-                    .names
-                    .contains(&(base + tok.start, base + tok.end))
+            if crypto_call
+                || name_str == "crypto"
+                    && !bundle
+                        .locals()
+                        .names
+                        .contains(&(base + tok.start, base + tok.end))
             {
                 let static_mem = static_member_after(&tokens, i);
                 let digest = static_mem
@@ -1025,7 +1051,9 @@ fn inspect(
                 continue;
             }
 
-            if (is_foreign_global(name_str) && !locals().names.contains(&(tok.start, tok.end)))
+            if (is_foreign_global(name_str)
+                && !locals().names.contains(&(tok.start, tok.end))
+                && !bundle.locals().methods.contains(&(base + tok.start)))
                 || is_nondeterministic_global(name_str)
             {
                 let bare_assign_lhs = is_assignment_target(&tokens, i, i + 1);
@@ -1237,10 +1265,8 @@ fn guarded_read<'a>(
         return None;
     }
     let (prop, next, end) = static_member_after(tokens, i)?;
-    if matches!(
-        prop.as_ref(),
-        "constructor" | "eval" | "Function" | "require"
-    ) || is_assignment_target(tokens, i, next)
+    if restricted_property(&prop)
+        || is_assignment_target(tokens, i, next)
         || tokens.get(next).is_some_and(|t| is_continuation(&t.kind))
     {
         return None;

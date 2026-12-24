@@ -112,6 +112,9 @@ fn seeded_a_symbol_takes_its_size_from_font_and_its_colour_from_the_page() {
 #[test]
 fn seeded_a_plain_button_fits_its_caption_and_symbol() {
     let source = r##"component App:
+  state on = false
+  action flip:
+    on = !on
   view:
     column width=200 align-items="start":
       button testId="text":
@@ -119,9 +122,16 @@ fn seeded_a_plain_button_fits_its_caption_and_symbol() {
       button testId="both":
         image "symbol:add"
         text "Add"
+      button testId="after":
+        text "Add"
+        image "symbol:add"
+      button testId="blank":
+        text (on ? "New" : "")
+        image "symbol:add"
+        text "Add"
       button testId="icon" aria-label="Add one":
         image "symbol:add"
-      button testId="long":
+      button press=flip testId="long":
         text "A much longer caption"
 "##;
     let display = open(source);
@@ -140,6 +150,34 @@ fn seeded_a_plain_button_fits_its_caption_and_symbol() {
     let marks = |x, w| dark([x, y + 4, w, h - 8]);
     assert_eq!(marks(x + 4, w / 2 - 4), marks(x + w / 2, w / 2 - 4));
     assert!(marks(x + 4, w / 2 - 4) > 10);
+    // The symbol stays on its side of the text.
+    let columns = |name| {
+        let [x, y, w, h] = bounds(&display, name);
+        let ink = |at| dark([at, y + 4, 1, h - 8]);
+        let all: Vec<_> = (x + 4..x + w - 4).map(ink).collect();
+        let from = all.iter().position(|&n| n > 0).unwrap();
+        let to = all.iter().rposition(|&n| n > 0).unwrap();
+        all[from..=to].to_vec()
+    };
+    let icon = columns("icon");
+    assert!(columns("both").starts_with(&icon));
+    assert!(columns("blank").starts_with(&icon));
+    assert!(columns("after").ends_with(&icon));
+}
+
+#[test]
+fn seeded_a_symbol_in_a_dark_button_uses_the_dark_colour() {
+    let source = r##"component App:
+  view:
+    column width=200 align-items="start":
+      button testId="icon" aria-label="Add one":
+        image "symbol:sf/star.fill" -exact-tint-color="light-dark(#008000,#ff0000)"
+"##;
+    let mut display = open(source);
+    assert!(count(&display, "icon", GREEN) > 10);
+    display.host.set_dark(true);
+    show(&mut display);
+    assert!(count(&display, "icon", RED) > 10);
 }
 
 #[test]

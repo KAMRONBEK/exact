@@ -112,31 +112,17 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
     }
     fn deliver_reply(&mut self, cap: &Capability, reply: Reply) -> Verdict {
         #[cfg(not(exact_core_no_std))]
-        let now = if cap.info.session == self.view.scene.session()
-            && self
-                .session
-                .as_ref()
-                .is_some_and(|s| matches!(s.work_state(cap.record), TicketState::Live))
-        {
-            self.read_live_now()
-        } else {
-            None
-        };
+        let arrival = (cap.info.session == self.view.scene.session()
+            && (self.session.as_ref())
+                .is_some_and(|s| matches!(s.work_state(cap.record), TicketState::Live)))
+        .then(|| self.begin_arrival())
+        .flatten();
         #[cfg(exact_core_no_std)]
-        let now = None;
-        let arrival = now.and_then(|t| Arrival::try_from(t).ok()?.with_observation(t).ok());
+        let arrival = None;
+        let verdict = self.record_reply(cap, Some(reply), arrival, false);
         #[cfg(not(exact_core_no_std))]
-        if let Some(now) = now {
-            self.fire_around_reply(now, arrival);
-            if let Some(session) = self.session.as_mut() {
-                clock_arm::advance_to(session, now);
-                session.set_change_key(Some(now));
-            }
-        }
-        let verdict = self.record_reply(cap, Some(reply), now, arrival, false);
-        #[cfg(not(exact_core_no_std))]
-        if let Some(now) = now.filter(|_| verdict == Verdict::Accepted) {
-            self.fire_around_reply(now, arrival);
+        if let Some(at) = arrival.filter(|_| verdict == Verdict::Accepted) {
+            self.fire_around_reply(at);
         }
         verdict
     }
@@ -191,14 +177,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
         reply: Reply,
         arrival: Option<Arrival>,
     ) -> Verdict {
-        let target = arrival.map(|a| a.observed_ms().unwrap_or(a.ms()));
-        if let Some(session) = self.session.as_mut() {
-            if let Some(now) = target {
-                clock_arm::advance_to(session, now);
-            }
-            session.set_change_key(arrival.map(|a| a.ms()));
-        }
-        self.record_reply(cap, Some(reply), target, arrival, true)
+        self.record_reply(cap, Some(reply), arrival, true)
     }
 
     fn released_http(&mut self) -> Vec<Work<Capability>> {
@@ -288,6 +267,7 @@ where
             facts.utc_offset = offset;
             Ok(())
         })
+        .map(drop)
     }
 
     /// Publish a change to the place, host resources or live time elements in one turn.
@@ -296,15 +276,17 @@ where
             update(facts);
             Ok(())
         }) {
-            Ok(()) => Verdict::Accepted,
+            Ok(_) => Verdict::Accepted,
             Err(_) => Verdict::CommitRefused,
         }
     }
 
-    fn try_update_host_facts(
+    /// Retain accepted samples even when the session needs no refresh.
+    /// The result tells the host whether to wake the session.
+    pub fn try_update_host_facts(
         &mut self,
         update: impl FnOnce(&mut HostFacts) -> Result<(), &'static str>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<bool, &'static str> {
         let mut next = self
             .host
             .facts
@@ -313,8 +295,9 @@ where
             .cloned()
             .unwrap_or_default();
         update(&mut next)?;
+        let mut changed = false;
         if let Some(session) = self.session.as_mut() {
-            let changed = session
+            changed = session
                 .update_host_facts(next.clone())
                 .map_err(|_| "host facts refused; check the observing resources")?;
             if changed {
@@ -322,7 +305,7 @@ where
             }
         }
         self.host.facts = Some(Box::new(next));
-        Ok(())
+        Ok(changed)
     }
 
     fn window_sample(&self) -> Option<Page> {
@@ -367,10 +350,17 @@ where
     }
 
     fn publish_window_page(&mut self, page: Page) -> Result<bool, ActionError> {
+        #[cfg(exact_live_reads)]
+        let woke = match self.session.as_mut() {
+            Some(session) => session.hide_feeds(page.hidden),
+            None => page.hidden && self.plan.has_live_sources(),
+        };
+        #[cfg(not(exact_live_reads))]
+        let woke = false;
         let previous = self.window_sample();
         let current = previous.unwrap_or_default();
         if !DATA || current == page {
-            return Ok(false);
+            return Ok(woke);
         }
         let changed = if let Some(session) = self.session.as_mut() {
             let changed = session.set_window_page(page)?;
@@ -384,13 +374,13 @@ where
             })
         };
         // A focus-only reader still needs to reject focus between stop and start.
-        if changed || previous.is_some() {
+        if changed || woke || previous.is_some() {
             self.host
                 .facts
                 .get_or_insert_with(Default::default)
                 .window_page = Some(page);
         }
-        Ok(changed)
+        Ok(changed || woke)
     }
 
     /// A check has no arguments. All requests in a turn join the same transfer.
@@ -584,6 +574,8 @@ where
         cutoff: f64,
         windows: &mut WindowCommit,
     ) -> (Verdict, Vec<Write>) {
+        #[cfg(any(exact_native, exact_engine_development))]
+        self.start_password_turn();
         let session = self.session.as_mut().expect("open session");
         #[cfg(not(exact_core_no_std))]
         session.clear_last_write_pcs();
@@ -699,7 +691,11 @@ where
                 }
                 #[cfg(exact_engine_development)]
                 if let Some((old, handler)) = details {
-                    engine.describe_last_turn(None, handler, old, false);
+                    let input = Detail {
+                        handler,
+                        ..Detail::default()
+                    };
+                    engine.describe_last_turn(input, old, false);
                     refresh_frames = engine.authored_test();
                 }
                 if verdict != Verdict::Accepted && result == Verdict::Accepted {
@@ -819,12 +815,22 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .collect()
     }
 
+    /// Timers already due have their own turns, even if the arriving data is refused.
     #[cfg(not(exact_core_no_std))]
-    fn fire_around_reply(&mut self, now: f64, arrival: Option<Arrival>) {
+    fn begin_arrival(&mut self) -> Option<Arrival> {
+        let now = self.read_live_now()?;
+        let arrival = Arrival::try_from(now).ok()?.with_observation(now).ok()?;
+        self.fire_around_reply(arrival);
+        Some(arrival)
+    }
+
+    #[cfg(not(exact_core_no_std))]
+    fn fire_around_reply(&mut self, arrival: Arrival) {
+        let now = arrival.ms();
         let due = self.session.as_ref().and_then(|s| s.due_for_clock(true));
         if due.is_some_and(|(at, due)| at <= now && !due.is_mutation()) {
             if let Some(arm) = self.internal_arm() {
-                self.drive_due_with_live(now, Some((&arm, arrival)), Some(now));
+                self.drive_due_with_live(now, Some((&arm, Some(arrival))), Some(now));
                 self.timing.arm.retire();
             }
         }
@@ -834,10 +840,15 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         &mut self,
         cap: &Capability,
         reply: Option<Reply>,
-        now: Option<f64>,
         arrival: Option<Arrival>,
         _replay: bool,
     ) -> Verdict {
+        let now = arrival.map(|a| a.observed_ms().unwrap_or(a.ms()));
+        #[cfg(not(exact_core_no_std))]
+        if let (Some(now), Some(session)) = (now, self.session.as_mut()) {
+            clock_arm::advance_to(session, now);
+            session.set_change_key(arrival.map(Arrival::ms));
+        }
         #[cfg(exact_engine_development)]
         let old_slots = self.dev_snapshot_slots();
         let (verdict, writes) = self.land_reply(cap, reply, now, true);
@@ -869,7 +880,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         );
         #[cfg(exact_engine_development)]
         if let Some(old_slots) = old_slots {
-            self.describe_last_turn(None, None, old_slots, false);
+            self.describe_last_turn(Detail::default(), old_slots, false);
         }
         verdict
     }
@@ -921,6 +932,8 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if let Err(verdict) = self.check_reply_admitted(cap) {
             return empty(verdict);
         }
+        #[cfg(any(exact_native, exact_engine_development))]
+        self.start_password_turn();
         let Some(session) = self.session.as_mut() else {
             return empty(Verdict::StaleGeneration);
         };
@@ -941,6 +954,20 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(not(exact_core_no_std))]
         session.clear_last_write_pcs();
         let target = session.work_target(cap.record).expect("admitted ticket");
+        // A reply that changes nothing on screen still spends its condition.
+        let cond_kept = self
+            .kept
+            .as_deref_mut()
+            .filter(|_| http)
+            .and_then(|s| s.conditional.remove(&cap.info.ticket));
+        #[cfg(exact_live_reads)]
+        let mut clock = || sampled_now.or_else(|| self.timing.clock.as_mut().map(|clock| clock()));
+        #[cfg(exact_live_reads)]
+        let mut reading =
+            match feeds::Reading::open(session, cap.record, target, reply.as_ref(), &mut clock) {
+                Ok(reading) => reading,
+                Err(verdict) => return empty(verdict),
+            };
         let (source, resource) = session.work_source(target);
         let mut invalid_cause: Option<String> = None;
         let resp_headers: Vec<(String, String)> = match &reply {
@@ -948,11 +975,6 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             _ => Vec::new(),
         };
         let forbids_keep = http && kept::forbids_keep(&resp_headers);
-        let cond_kept = self
-            .kept
-            .as_deref_mut()
-            .filter(|_| http)
-            .and_then(|s| s.conditional.remove(&cap.info.ticket));
         let asked_for_kept = resource
             .filter(|&i| http && kept::kept_declared(&self.plan, i))
             .and_then(|i| session.resource_asked(i).map(|a| (i, a.to_vec())));
@@ -1005,8 +1027,15 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let ty = session
                     .call_type(cap.record)
                     .expect("live source signature");
+                let bounded = |room| exact_plan::Value::from_bytes_bounded(&bytes, room);
                 let decoded = match session.call_page_budget(cap.record) {
-                    Some(room) => exact_plan::Value::from_bytes_bounded(&bytes, room),
+                    Some(room) => match bounded(room) {
+                        // A carrier explains a wrong type in a short string, bare or as a
+                        // present option. That reason needs no room on the page.
+                        Ok(None) => bounded((1, 512))
+                            .map(|v| v.filter(|value| !value.conforms(&self.plan, ty))),
+                        decoded => decoded,
+                    },
                     None => exact_plan::Value::from_bytes(&bytes).map(Some),
                 };
                 match decoded.transpose() {
@@ -1044,6 +1073,13 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 Err(WorkFailure::new("error", &why, ""))
             }
         };
+        #[cfg(exact_live_reads)]
+        if let Some(reading) = &mut reading {
+            let answer = answer.as_ref().ok();
+            if let Err(verdict) = reading.decoded(session, cap.record, answer, &mut clock) {
+                return empty(verdict);
+            }
+        }
         let value = answer.as_ref().ok().cloned();
         let now = sampled_now.or_else(|| self.timing.clock.as_mut().map(|clock| clock()));
         let receipt = match if auto_land {
@@ -1062,6 +1098,10 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 });
             }
             Err(error) => {
+                #[cfg(exact_live_reads)]
+                if let Some(reading) = reading {
+                    reading.settled(session, false);
+                }
                 if let Some(why) = invalid_cause {
                     return empty(self.invalid_reply(cap, why));
                 }
@@ -1071,6 +1111,10 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         };
         let committed = value.as_ref().filter(|_| receipt.answer_committed);
+        #[cfg(exact_live_reads)]
+        if let Some(reading) = reading {
+            reading.settled(session, committed.is_some());
+        }
         if let (Some(answer), Some((i, args))) = (committed, asked_for_kept) {
             if forbids_keep {
                 // A no-store or Vary: * reply also scrubs any stale disk entry (LLP 1240.004 D2).

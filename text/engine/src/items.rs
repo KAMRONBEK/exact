@@ -96,14 +96,6 @@ pub enum PlaceRule {
     RemovedBesideNext,
 }
 impl ItemKind {
-    /// A source-bearing instance has its own selection interval outside glyph clusters.
-    pub fn glyphless_interval(&self) -> bool {
-        matches!(
-            self,
-            Self::Tab | Self::ForcedBreak | Self::BidiControl('\u{200e}' | '\u{200f}' | '\u{61c}')
-        )
-    }
-
     /// The place of an out-of-flow box. It is no content of its line (LLP
     /// 1186): white-space collapsing, the trimming of a line's leading and
     /// trailing white space, the reset of trailing white space when a line
@@ -803,15 +795,6 @@ impl Flow {
                 .is_none_or(|&(i, _)| i as usize > right)
     }
 
-    pub fn styles_valid(&self, styles: &[TextStyle]) -> bool {
-        if self.cell_styles.is_empty() {
-            !styles.is_empty() || self.cells.is_empty()
-        } else {
-            self.cell_styles
-                .iter()
-                .all(|&s| (s as usize) < styles.len())
-        }
-    }
     #[inline]
     pub fn index(&self, byte: usize) -> usize {
         if self.is_ascii() {

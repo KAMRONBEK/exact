@@ -7,6 +7,7 @@ import {brotliCompressSync, constants as zlib} from 'node:zlib';
 import {cdpBrowser} from '../../tools/browser/launch.mjs';
 import {documentFor} from './routes-publication.mjs';
 import {fixtureReady} from './support/browser.mjs';
+import {routeSource} from './support/route-scripts.mjs';
 import {inspect} from './turns/script-scope.mjs';
 
 const root = resolve(import.meta.dir, '../..');
@@ -348,8 +349,10 @@ async function fragmentLaunch(browser, origin, profile, mode) {
 // so the engine adopts the held reply and the server is asked once.
 async function startupQuery(browser, origin, profile, mode) {
   current = `startup/${mode}`;
-  const html = readFileSync(join(scratch, current, 'index.html'), 'utf8');
-  assert.ok(html.includes('function startupBoundary(activate)') && html.includes('<script data-exact-route-requests>'),
+  const site = join(scratch, current);
+  const html = readFileSync(join(site, 'index.html'), 'utf8');
+  const activation = routeSource(site, html)?.source ?? html;
+  assert.ok(activation.includes('function startupBoundary(activate)') && html.includes('<script data-exact-route-requests>'),
     'the catalogue sends from its document on the startup path');
   scenario = 'startup-query';
   received = [];
@@ -1043,8 +1046,8 @@ const server = Bun.serve({
     let tagged = false;
     let html = readFileSync(join(site, route.document), 'utf8');
     if (seed === 'fragment-address' && scenario === 'fragment' && path === '/items/7') {
-      const address = 'address=location.pathname+location.search;';
-      html = seedOnce(html, address, 'address=location.pathname+location.search+location.hash;');
+      const address = 'address=location.pathname+location.search';
+      html = seedOnce(html, address, address + '+location.hash');
     }
     if (seed === 'shared-work' && current === 'shared16/development' && path === '/items/7') {
       html = seedOnce(html, '<head>', "<head><script>fetch('/api/item/7')</script>");
@@ -1060,7 +1063,7 @@ const server = Bun.serve({
     if (scenario === 'subset' && !current.startsWith('main/')) launchServed = html.includes('<script data-exact-route-requests>');
     // Seed: the launcher retires on any new entry object, a replacement among them.
     if (seed === 'launch-replace' && scenario === 'startup-query') {
-      html = seedOnce(html, 'current()?.key!==launchEntry?.key', 'current()!==launchEntry');
+      html = seedOnce(html, 'same()||retire()', 'nav?.currentEntry===launchEntry||retire()');
     }
     // Seeds: Notes' launch script drops its detail row, or sends it from a timer past the entry.
     const detailRow = 'start(1,1,[routeTop()[4][0]]),';
@@ -1070,7 +1073,7 @@ const server = Bun.serve({
     }
     if (seed === 'notes-kept' && current.startsWith('notes/')) html = seedOnce(html, 'held.delete(index);return pending;', 'held.delete(index);');
     if (seed === 'launch-ownership' && scenario === 'stamp-entry' && path === '/items/7') {
-      html = seedOnce(html, '&&current()?.key===launchEntry?.key', '');
+      html = seedOnce(html, '&&same()', '');
     }
     const body = new HTMLRewriter().on('head', {element(element) {
       element.prepend("<script>performance.mark('head-entry')</script>", {html:true});

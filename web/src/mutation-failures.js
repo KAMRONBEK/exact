@@ -1,4 +1,4 @@
-function stopLanding() {
+/*handlers{*/function stopLanding() {
   if (wake !== null) clearTimeout(wake);
   wake = null;
   pumping = false;
@@ -24,7 +24,7 @@ function runReply(m) {
       return false;
     });
   });
-}
+}/*}else{*//*}handlers*/
 
 /*preparation{*/
 const sends = [];
@@ -38,9 +38,9 @@ function startSend(m, head) {
   } catch (error) {
     if (error?.cause !== 'refused' && error?.cause !== 'error') throw error;
     const failure = [error.cause, sourceNames[head.source] + ': ' + error.message, ''];
-    if (conclude(m, head.number)) m.failure = failure;
-    recordReply(m, failure);
     /*refresh{*/reconcile(head.mutation);/*}else{*//*}refresh*/
+    if (conclude(m, head.number)) m.failure = failure;
+    /*handlers{*/recordReply(m, failure);/*}else{*//*}handlers*/
     return;
   }
   m.failure = null;

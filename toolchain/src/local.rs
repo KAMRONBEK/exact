@@ -126,7 +126,10 @@ fn open_optional(
             Ok(fd) => current = Some(File::from(fd)),
             Err(Errno::NOENT) => return Ok(None),
             Err(e) if matches!(e, Errno::LOOP | Errno::NOTDIR) => {
-                return Err(refuse(invalid, e));
+                return Err(refuse(
+                    invalid,
+                    format!("{}: {e}", Path::new(dir_name).display()),
+                ));
             }
             Err(e) => return Err(refuse(unavailable, e)),
         }

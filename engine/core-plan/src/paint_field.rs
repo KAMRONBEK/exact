@@ -60,6 +60,7 @@ paint_fields! {
     "z_index" => ZIndex(open),
     "opacity" => Opacity(open),
     "press_haptic" => PressHaptic(closed),
+    "position_area" => PositionArea(closed),
     "filter" => ForegroundBlur(closed),
     "fill" => Fill(closed),
     "stroke" => Stroke(closed),
@@ -81,5 +82,23 @@ paint_fields! {
     "press_background_color" => PressBackgroundColor(open),
     "animation" => Animation(closed),
     "exit_animation" => ExitAnimation(closed),
+    "animation_timeline" => AnimationTimeline(closed),
+    "animation_range" => AnimationRange(closed),
+    "timeline_scope" => TimelineScope(closed),
+    "scroll_timeline_name" => ScrollTimelineName(closed),
+    "scroll_timeline_axis" => ScrollTimelineAxis(closed),
     "scroll_edge_effect_hidden" => ScrollEdgeHidden(open),
+}
+
+impl PaintField {
+    pub fn is_timeline(self) -> bool {
+        matches!(
+            self,
+            Self::AnimationTimeline
+                | Self::AnimationRange
+                | Self::ScrollTimelineName
+                | Self::ScrollTimelineAxis
+                | Self::TimelineScope
+        )
+    }
 }

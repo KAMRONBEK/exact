@@ -369,6 +369,10 @@ impl Time for Simulated {
 /// What a [`Panel`] was asked to do, and what it answers.
 #[derive(Default)]
 pub struct Board {
+    /// When supported, deliver these pass times with the next capture.
+    pub pass_times: Option<Vec<Reply>>,
+    pub readbacks: usize,
+    pub after_read: Vec<Reply>,
     /// What each present becomes, in turn, even to a texture held, which a real
     /// window always shows; shown when none is queued.
     pub outcomes: VecDeque<Presented>,
@@ -448,7 +452,11 @@ impl<S> Device for Panel<S> {
         true
     }
     fn capabilities(&self) -> Capabilities {
-        Capabilities::default()
+        if self.board.lock().unwrap().pass_times.is_some() {
+            Capabilities::TIMESTAMP_QUERIES
+        } else {
+            Capabilities::default()
+        }
     }
     fn generation(&self) -> u32 {
         self.board.lock().unwrap().generation()
@@ -472,6 +480,10 @@ impl<S> Device for Panel<S> {
         for command in &frame.commands {
             match command {
                 Do::ReadTexture { .. } => {
+                    board.readbacks += 1;
+                    if let Some(times) = &mut board.pass_times {
+                        board.after_read = std::mem::take(times);
+                    }
                     let read: exact_gpu_device::ReadbackId = 1;
                     let (format, bytes) = (exact_gpu_device::Format::Rgba8Unorm, vec![0; 4]);
                     let body = ReplyBody::Readback {
@@ -553,12 +565,18 @@ impl<S> Device for Panel<S> {
             board.quiet = 0;
             self.replies.extend(board.late.take());
         }
+        if self.replies.is_empty() {
+            self.replies.append(&mut board.after_read);
+        }
         std::mem::take(&mut self.replies)
     }
 }
 
 impl<S: Send + 'static> Screen for Panel<S> {
     type Surface = S;
+    fn pending_after_read(&self) -> bool {
+        !self.board.lock().unwrap().after_read.is_empty()
+    }
     fn presented(&self) -> Option<(SubmissionId, Presented)> {
         self.last
     }

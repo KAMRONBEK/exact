@@ -36,6 +36,7 @@ pub(crate) struct Asked {
 enum Entry {
     Open(String),
     Event(Event, Option<Arrival>),
+    SecureInput,
     Clock(Box<exact_engine_api::ClockFiring>),
     /// `None`: the turn was a delivery the session did not make, so it cannot replay it.
     Deliver(Ticket, Option<Reply>),
@@ -802,6 +803,15 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 && matches!(&turn.cause, Cause::Event(event) if !matches!(event, Event::Clock { .. }));
             let entry = match turn.cause {
                 Cause::Open(url) => Entry::Open(url),
+                Cause::Event(_)
+                    if self
+                        .engine
+                        .read_engine()
+                        .detail(turn.index)
+                        .is_some_and(|d| d.secure_input) =>
+                {
+                    Entry::SecureInput
+                }
                 Cause::Event(event) => Entry::Event(event, turn.arrival),
                 Cause::ClockFired(firing) => Entry::Clock(firing),
                 Cause::Deliver(ticket) => {
@@ -1330,6 +1340,11 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             match &self.journal[i] {
                 Entry::Open(url) => {
                     let _ = engine.open(url);
+                }
+                Entry::SecureInput => {
+                    return Err(format!(
+                        "turn {i} is secure field input. Reopen a checkpoint before it"
+                    ));
                 }
                 Entry::Event(event, arrival) => {
                     let admitted_observation = matches!(event, Event::Observed { .. })

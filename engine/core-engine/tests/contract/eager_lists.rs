@@ -283,3 +283,38 @@ fn a_full_width_list_keeps_its_scroll_range_in_a_root_row() {
         assert_eq!(extent.height - list.node.height, 32.);
     }
 }
+
+#[test]
+fn inline_cell_padding_reserves_only_the_authored_edges_even_when_absent() {
+    let plan = contract::compile(
+        r#"component App:
+  state padded = false
+  view:
+    list width=200 height=200:
+      view width=80 direction="rtl" padding-inline=(padded ? 8 : none):
+        view height=10
+      for i in range(2) key=i:
+        view width=80 direction="rtl" padding-inline-start=(i == 0 ? 8 : none):
+          view height=10
+      if !padded:
+        view width=80 direction="rtl" padding-inline-end=(padded ? 8 : none):
+          view height=10
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    received(&mut engine, &mut scene);
+    let list = scene.item(scene.tables().roots[0]).unwrap();
+    let content: Vec<_> = list
+        .children
+        .iter()
+        .map(|&id| {
+            let row = scene.item(id).unwrap();
+            let child = &scene.item(row.children[0]).unwrap().node;
+            (child.x, child.width)
+        })
+        .collect();
+    assert_eq!(content, [(0., 80.), (16., 56.), (16., 64.), (0., 64.)]);
+}

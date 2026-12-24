@@ -124,6 +124,29 @@ fn compiled_route_reuses_the_publication_but_never_a_previous_answer() {
 }
 
 #[test]
+fn a_request_document_uses_the_base_tables_language_and_direction() {
+    let dir = app(&edit(r#"text "List""#, r#"text t("list")"#));
+    std::fs::write(
+        dir.path().join("app.json"),
+        MANIFEST.replacen('{', r#"{"strings":{"base":"ur"},"#, 1),
+    )
+    .unwrap();
+    let strings = dir.path().join("strings");
+    std::fs::create_dir(&strings).unwrap();
+    std::fs::write(strings.join("ur.json"), r#"{"list":"فہرست"}"#).unwrap();
+    let server = prepare(dir.path()).unwrap();
+    let (answer, _) = serve(&server, DETAIL, LIMITS, answers);
+    assert!(
+        answer.html.contains(r#"<html lang="ur" dir="rtl">"#),
+        "{answer:?}"
+    );
+    assert_eq!(
+        document(answer),
+        (200, "7 first-answer second-answer فہرست".into())
+    );
+}
+
+#[test]
 fn settlement_drains_work_released_by_the_first_reply() {
     let source = edit(
         "extra(id, query) when detail",
@@ -243,6 +266,22 @@ fn a_rendered_page_takes_the_accent_of_its_design() {
     ] {
         assert!(answer.html.contains(rule), "{rule}\n{}", answer.html);
     }
+}
+
+#[test]
+fn a_rendered_page_measures_its_own_header() {
+    let source = edit("    main navigationKey", "    main height=\"100%\" navigationKey").replace(
+        "          text id testId=\"detail\"\n          text first.value testId=\"first\"\n          text second.value testId=\"second\"\n          text excluded.value testId=\"excluded\"\n          link href=\"/\" testId=\"list-link\":\n            text \"List\"\n",
+        "          header:\n            text id\n          scroll document flex=1 min-height=0:\n            text first.value\n",
+    );
+    let (answer, _) = serve(&server(&source), DETAIL, LIMITS, answers);
+    assert!(answer.refusal.is_none(), "{answer:?}");
+    assert_eq!(answer.html.matches("<script").count(), 1);
+    assert!(answer.html.contains("--exact-page-bar"), "{}", answer.html);
+    // The session places a bound offset, so the published shell serves that page.
+    let placed = source.replace("scroll document", "scroll document scrollTop=300");
+    let placed = render_compiled(&server(&placed), DETAIL, LIMITS, |get| answers(get.url));
+    assert!(placed.is_none());
 }
 
 #[test]

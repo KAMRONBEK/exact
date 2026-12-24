@@ -44,7 +44,7 @@ component App:
 
 component Mail:
   view:
-    column testId="inbox" navigationScroll="mail-list" display="flex" flex-direction="column":
+    column testId="inbox" navigationScroll="mail-list" position="absolute" inset=0 display="flex" flex-direction="column":
       header display="flex" align-items="center" padding="8px 16px":
         text "Inbox" role="heading" aria-level=1 flex=1
         link href=path("compose") aria-label="New message" testId="new":
@@ -57,7 +57,7 @@ component Mail:
 
 component Message(id: string):
   view:
-    column testId="message":
+    column testId="message" position="absolute" inset=0:
       header padding="8px 16px":
         text "Message" role="heading" aria-level=2
       for m in mails().filter(x => x.id == id) key=m.id:
@@ -72,15 +72,15 @@ component Compose:
   action cancel:
     nav = back(nav)
   view:
-    column testId="compose" navigationPresentation="modal":
+    column testId="compose" navigationPresentation="modal" position="absolute" inset=0:
       header display="flex" align-items="center" padding="8px 16px":
         button "Cancel" id="back" press=cancel testId="cancel"
         text "New message" role="heading" aria-level=2 flex=1
-      textarea value="" aria-label="Message" height=200
+      textarea value="" aria-label="Message" placeholder="Message" height=200
 
 component Search:
   view:
-    column testId="search":
+    column testId="search" position="absolute" inset=0:
       header padding="8px 16px":
         text "Search" role="heading" aria-level=1
 ```
@@ -134,8 +134,9 @@ component App:
   action follow(url: string):
     nav = go(nav, url)
   view:
-    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
-      outlet
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%" display="flex" flex-direction="column":
+      column flex=1 min-height=0 position="relative":
+        outlet
       row role="tablist":
         button role="tab" aria-controls="panel-photos" aria-selected=(nav.tab == "photos") press=pick("photos"):
           text "Photos"
@@ -144,7 +145,7 @@ component App:
 
 component Photos:
   view:
-    column:
+    column position="absolute" inset=0:
       header:
         text "Photos" role="heading" aria-level=1
       link "Open the lake photo" href=path("photo", "lake")
@@ -155,13 +156,13 @@ component Photo(id: string):
     bar = "none"
     tab-bar = false
   view:
-    column:
+    column position="absolute" inset=0:
       header:
         text id role="heading" aria-level=2
 
 component Albums:
   view:
-    column:
+    column position="absolute" inset=0:
       header:
         text "Albums" role="heading" aria-level=1
 ```
@@ -175,6 +176,10 @@ Back removes the top screen and does nothing on the first one. iOS adds the edge
 `navigationBack="back"` on the root names a control by its `id`. While that control is on screen, Back presses it instead, so Back and Cancel do the same thing in the example's compose screen. The value is an `id`, not the name of an action: `lower-navigation-back-id` warns when nothing has it.
 
 On Android, Back on the first screen of any tab leaves the app.
+
+On the web, Back and Forward put the page and each `scroll`, `list` or `overflow="auto"` box where the reader left it. Write `scroll-restoration="manual"` on a box that your app places itself, such as a carousel with a bound `scrollLeft`.
+
+On the web, `scroll document` makes a screen's scroller the page itself: the window scrolls it, so Page Down works from the first moment and a phone's browser hides its toolbar. Around it, use `column` boxes with the height of the window, with `height="100%"`, `flex=1 min-height=0` or `position="absolute" inset=0`. A `header` before the scroller stays at the top. A box with `position="fixed"` can stand beside it too. Move any other box into the header or into the scroller, where `position="sticky"` with `bottom=0` pins it. The Linux host refuses the word. On the other platforms it changes nothing.
 
 ## Tabs
 
@@ -234,7 +239,7 @@ Two other route options change the presentation.
 - `fullscreen` covers the whole window.
 - `modal-on-compact` is a sheet below 600 pixels and an ordinary pushed screen above that.
 
-`detents="medium large"` after `modal` sets the heights a sheet can rest at on iOS. Android accepts the field and does not apply it yet. `navigationDetent` is for a `dialog` or a popover: on a route, iOS, macOS, Android and Linux refuse it.
+`detents="medium large"` after `modal` sets the heights a sheet can rest at on iOS and Android. It opens at the first one. On Android a modal route without `detents` covers the whole window, and so does one that shows a `video`. `navigationDetent` is for a `dialog` or a popover: on a route, iOS, macOS, Android and Linux refuse it.
 
 [Recipe: edit in a sheet](../../@main/contract/reference/docs/recipes/edit-sheet.md) fills a form from a row and saves it.
 

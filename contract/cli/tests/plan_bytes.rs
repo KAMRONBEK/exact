@@ -1,6 +1,16 @@
 //! Inspection sites leave every accepted corpus plan byte unchanged.
 use std::path::Path;
 
+#[path = "../../../plan/tests/support/digests.rs"]
+mod digests;
+
+/// A plan's length and the SHA-256 of its bytes without the two digests in its header.
+fn row(bytes: Vec<u8>) -> String {
+    let length = bytes.len();
+    let digest = contract::plan_digest(&digests::without_digests(bytes));
+    format!("{length} {digest}")
+}
+
 #[test]
 fn corpus_plan_bytes_and_digest_do_not_move() {
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../corpus");
@@ -24,10 +34,9 @@ fn corpus_plan_bytes_and_digest_do_not_move() {
             assert_eq!(bytes, publication.encode(), "{}", path.display());
         }
         rows.push_str(&format!(
-            "{} {} {}\n",
+            "{} {}\n",
             path.file_name().unwrap().to_str().unwrap(),
-            bytes.len(),
-            contract::plan_digest(&bytes)
+            row(bytes)
         ));
     }
     assert_eq!(rows, include_str!("fixtures/plan-bytes.txt"));
@@ -67,23 +76,39 @@ fn publication_keeps_each_surface_call_signature_beside_the_plan() {
 #[test]
 fn a_child_owned_row_moves_the_pinned_plan_bytes() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../corpus/slot.contract");
-    let row = |source: &str| {
+    let slot = |source: &str| {
         let bytes = contract::compile(source).unwrap().encode();
-        let digest = contract::plan_digest(&bytes);
-        format!("slot.contract {} {digest}", bytes.len())
+        format!("slot.contract {}", row(bytes))
     };
     let pinned = include_str!("fixtures/plan-bytes.txt")
         .lines()
         .find(|l| l.starts_with("slot.contract "))
         .unwrap();
     let source = std::fs::read_to_string(&path).unwrap();
-    assert_eq!(row(&source), pinned, "the unseeded child adds nothing");
+    assert_eq!(slot(&source), pinned, "the unseeded child adds nothing");
     let seeded = source.replace(
         "  slot\n",
         "  slot\n  resource extra = more(title) as shape string\n",
     );
     assert_eq!(source.matches("  slot\n").count(), 1, "the seed's anchor");
-    assert_ne!(row(&seeded), pinned, "an owned row must move the bytes");
+    assert_ne!(slot(&seeded), pinned, "an owned row must move the bytes");
+}
+
+#[test]
+fn a_recorded_plan_leaves_out_only_the_current_digests() {
+    let source = include_str!("../../corpus/slot.contract");
+    let bytes = contract::compile(source).unwrap().encode();
+    let mut masked = bytes.clone();
+    masked[8..24].fill(0);
+    assert_eq!(digests::without_digests(bytes.clone()), masked);
+    let refused = |bytes| std::panic::catch_unwind(|| digests::without_digests(bytes)).is_err();
+    for digest in [8, 16] {
+        let mut old = bytes.clone();
+        old[digest] ^= 1;
+        assert!(refused(old), "an old digest at byte {digest}");
+    }
+    assert!(refused(bytes[1..].to_vec()), "no plan");
+    assert!(refused([bytes.clone(), bytes].concat()), "two plans");
 }
 
 /// Each corpus plan's pinned row, after `seed` changes the compiled plan.
@@ -100,10 +125,8 @@ fn corpus_rows(seed: &dyn Fn(&mut exact_plan::Plan)) -> String {
             continue;
         };
         seed(&mut plan);
-        let bytes = plan.encode();
         let name = path.file_name().unwrap().to_str().unwrap();
-        let digest = contract::plan_digest(&bytes);
-        rows.push_str(&format!("{name} {} {digest}\n", bytes.len()));
+        rows.push_str(&format!("{name} {}\n", row(plan.encode())));
     }
     rows
 }

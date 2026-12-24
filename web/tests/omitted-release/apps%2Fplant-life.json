@@ -1,0 +1,15 @@
+{
+  "apps/plant-life": {
+    "files": {
+      "404.html": {
+        "raw": 286,
+        "sha256": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265"
+      },
+      "index.html": {
+        "raw": 93791,
+        "sha256": "40589ec56aa4de4a806e4cecb72cda4587cfeae02a0a54cbb75233d6e894372c"
+      }
+    },
+    "inputs_sha256": "6954e5f7321e5232ffb893adae926fa47bb6af038d629c8657bb067d0f229f1f"
+  }
+}

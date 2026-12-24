@@ -55,6 +55,7 @@ Verbs:
   update           Move the app's toolchain pin to the qualified release.
   dev              Preview the app with live reload and platform shortcuts.
   fmt              Format a Contract source file without changing literal spelling.
+  lsp              Serve Contract editors over standard input and output.
   check            Check Contract files and host admission or emit editor grammars.
   setup            Check host prerequisites.
   release          Inspect, sign or stage a mobile release.
@@ -116,7 +117,7 @@ Run `exact --static-web build APP --out DIRECTORY` to publish a site. See the [w
 
 - [Help and feedback](#help-and-feedback): [`help`](#help), [`version`](#version), [`ops`](#ops), [`explain`](#explain), [`governs`](#governs), [`feedback`](#feedback)
 - [Set up and develop](#set-up-and-develop): [`setup`](#setup), [`update`](#update), [`dev`](#dev), [`module`](#module), [`migrate`](#migrate)
-- [Check, format and fix](#check-format-and-fix): [`check`](#check), [`fmt`](#fmt), [`fix`](#fix)
+- [Check, format and fix](#check-format-and-fix): [`check`](#check), [`fmt`](#fmt), [`fix`](#fix), [`lsp`](#lsp)
 - [Drive a session](#drive-a-session): [`open`](#open), [`press`](#press), [`type`](#type), [`back`](#back), [`scroll`](#scroll), [`clock`](#clock), [`wait`](#wait), [`show`](#show), [`close`](#close)
 - [Inspect and edit](#inspect-and-edit): [`select`](#select), [`deselect`](#deselect), [`provenance`](#provenance), [`lookup`](#lookup), [`inspect`](#inspect), [`style`](#style), [`set-token`](#set-token), [`set-style`](#set-style), [`undo`](#undo)
 - [Requests, records and checkpoints](#requests-records-and-checkpoints): [`requests`](#requests), [`answer`](#answer), [`record`](#record), [`why`](#why), [`checkpoint`](#checkpoint), [`reopen`](#reopen), [`leases`](#leases), [`handles`](#handles)
@@ -1269,12 +1270,12 @@ exact module: Manage app-owned native modules.
 Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
 `exact module new barcode` adds local/barcode to app.json and writes
-module.contract and web, iOS, Android and macOS providers in modules/barcode.
-`exact module install NAME` adds camera, contacts, reminders, scanner, speech
-or storage on Apple, camera or maps on web, storage on Android, or
-speech-synthesis on all four.
-`exact module inspect ios` lists public members and grants.
-Use --receipt FILE to export a push candidate.
+its schema and providers in modules/barcode.
+`exact module install NAME` adds camera, contacts, reminders, scanner,
+speech or storage on Apple, camera or maps on web, storage on Android,
+audio on standalone iOS, Android and web, or speech-synthesis on all four.
+`exact module inspect ios` lists members and grants.
+--receipt FILE exports a push candidate.
 
 Hosts: none; it takes no host.
 Target: <action>, required. Use new, install or inspect.
@@ -1393,7 +1394,7 @@ Checks the entry and imports. Omit the host to check configured hosts and
 add --strict for preview. Use --stdin with --stdin-as for editor buffers.
 
 Hosts: web, ios, macos, android, linux, windows; optional (with none, checks Contract and configured hosts).
-Target: <path>, optional. Contract file to check (default app.contract).
+Target: <path>, optional. Contract file or app folder (default app.contract).
 Arguments:
   --sdk <string>  optional. iOS SDK for dataActor.
   --profile <string>  optional. Distribution profile for dataActor.
@@ -1670,6 +1671,40 @@ Its result, when it passes:
     "items",
     "files",
     "counts"
+  ],
+  "type": "object"
+}
+```
+
+### `lsp`
+
+```text
+exact lsp: Serve Contract editors over standard input and output.
+
+Usage: exact lsp
+
+Speaks the Language Server Protocol. Use --json for capabilities.
+
+Hosts: none; it takes no host.
+Target: none.
+Global flags: --json, --strict, --help.
+Side effects: none.
+Progress: none. Cancellation: instant.
+Refusals: the parser's.
+`exact explain <id>` explains a refusal.
+```
+
+Its result, when it passes:
+
+```json
+{
+  "properties": {
+    "capabilities": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "capabilities"
   ],
   "type": "object"
 }
@@ -4639,7 +4674,7 @@ Usage: exact test [host] [file]
 Defaults to app.test.contract. Reports failures, replies, checkpoints and refusals.
 
 Hosts: web; optional (with none, runs hostless).
-Target: <file>, optional. Test file or standalone component file.
+Target: <file>, optional. Test or component file, or app folder.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, spawns.
 Progress: none. Cancellation: instant.
@@ -4727,7 +4762,7 @@ Its result, when it passes:
 ```text
 exact verify: Check hostless app facts and print a receipt.
 
-Usage: exact verify [--depth <integer>] [--states <integer>] [--merge <string>] [--handle]
+Usage: exact verify [folder] [--depth <integer>] [--states <integer>] [--merge <string>] [--handle]
 
 Walks check errors, controls, reachability, URLs and reply order.
 Exhaustive walks keep every path. In app.test.contract use
@@ -4736,7 +4771,7 @@ with `times == N` or `has header "name"`. Failures replay in fresh sessions.
 Long walks return a handle.
 
 Hosts: none; it takes no host.
-Target: none.
+Target: <folder>, optional. App folder (default: the current one).
 Arguments:
   --depth <integer>  optional. Inputs after an open, at most (default 6).
   --states <integer>  optional. States visited, at most (default 400).

@@ -144,6 +144,7 @@ impl RouteRecord {
             activation_script: !page.activation.is_empty(),
             shape_script: !page.shape_data.is_empty(),
             fixed_script: page.has_inline_script
+                || page.measures_bar
                 || !page.request_head.html.is_empty()
                 || page.host_head.contains("<script")
                 || has_viewport_script,
@@ -624,6 +625,12 @@ pub(crate) fn prove(
         let site = runner.view_site(id).unwrap();
         let row = plan.node(site);
         let node = runner.view_node(id).unwrap();
+        if crate::list_window::pitch(plan, site).is_some_and(|w| !w.complete(runner.collection(id)))
+        {
+            return Proof::Refused(Reason::Unproved {
+                why: "virtualized list",
+            });
+        }
         let arm = row.arm;
         for binding in crate::plan::bindings(plan, &row) {
             if let Some(reason) = check_expr_reason(

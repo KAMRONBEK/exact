@@ -47,6 +47,12 @@ fn parts() -> exact_toolchain::Result<()> {
     let opening = std::env::current_dir()
         .ok()
         .and_then(|cwd| exact_cli::parse::parse(&exact_cli::grammar(), &args, &cwd).ok())
+        .map(|(op, mut r)| {
+            if r.verb == "verify" {
+                r.cwd.extend(r.target.take());
+            }
+            (op, r)
+        })
         .filter(|(_, r)| {
             ["open", "studio declare", "verify", "dev", "build"].contains(&r.verb)
                 && (r.verb != "build" || !r.flag("plan"))

@@ -239,9 +239,7 @@ fn the_queue_question_immediately_follows_the_take_entry() {
     let field = include_str!("../../swift/Field.swift");
     let guard = concat!(
         "guard acknowledgement == nil, let session = session else {\n",
-        "      drainHapticCommands(self)\n",
-        "      drainDeliveryChecks(self)\n",
-        "      drainClipboardWrites(self)\n",
+        "      drainImmediateCommands()\n",
         "      rearmWakeIfClock()\n",
         "      return\n",
         "    }"
@@ -257,7 +255,7 @@ fn the_queue_question_immediately_follows_the_take_entry() {
                 "    #if FIELD\n",
                 "      let queuedEdits = fieldEditsQueued(session)\n",
                 "    #endif\n",
-                "    drainHapticCommands(self)\n"
+                "    let error = taken == nil ? sessionError() : \"\"\n"
             ))
             && field.split_once(helper).is_some_and(|(_, body)| {
                 body.starts_with(concat!(
@@ -410,5 +408,42 @@ fn markdown_editor_links_its_commands_in_a_core_product() -> Result<()> {
     for name in ["exact_mac_markdown(", "exact_mac_markdown_free("] {
         assert_eq!(header.matches(name).count(), 1, "{name}");
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "runs the generated field editor on the iOS simulator"]
+fn decorations_follow_live_edits_and_assignments() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("app.contract");
+    fs::write(&path, include_str!("fields/decorations.contract"))?;
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.decorations","name":"Mentions"}}"#,
+    )?;
+    let app = build::build_app_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "field-decorations",
+        &path,
+    )?;
+    let mut device = Simulator::named("field-decorations")?;
+    device.install(&app)?;
+    let file = "decorations.json";
+    let report = device.documents(&app)?.join(file);
+    if report.exists() {
+        fs::remove_file(report)?;
+    }
+    let pid = device.start(&app, &["--decorations-suite"])?;
+    let result = device.tree(&app, file, pid);
+    device.stop(pid)?;
+    device.delete()?;
+    let result = result?;
+    eprintln!("{result}");
+    assert_eq!(result["failures"], serde_json::json!([]));
+    assert_eq!(result["steps"], 19);
     Ok(())
 }

@@ -391,6 +391,23 @@ fn routed_data_apps_share_authenticated_modules() {
         let reading = data_split_failures(&result, &site(&temp))
             .unwrap_or_else(|failures| panic!("{app}: {}", failures.join("\n")));
         if app == NOTES {
+            let regions = &result.result["regions"];
+            let script = |url: &Value| {
+                let path = site(&temp).join(url.as_str().unwrap().trim_start_matches('/'));
+                std::fs::read_to_string(path).unwrap()
+            };
+            let shared = script(&regions["continuation"]);
+            assert!(
+                shared.contains("exact:kept:v1:"),
+                "share the saved reply key"
+            );
+            assert!(
+                !shared.contains("keptHasAny"),
+                "adoption needs no storage scan"
+            );
+            for url in regions["templates"].as_object().unwrap().values() {
+                assert!(!script(url).contains("exact:kept:v1:"));
+            }
             for (file, fields) in [("404.html", false), ("routes/1.html", true)] {
                 let html = std::fs::read_to_string(site(&temp).join(file)).unwrap();
                 let boot = inline_scripts(&html).last().unwrap().1;
@@ -683,6 +700,17 @@ fn shared_calls_keep_their_receiver_and_live_writes() {
         .unwrap();
     assert!(library.contains("set n($v){n=$v}"));
     assert!(routes["home"].contains("$.n++;return {read:$.read,value:(0,$.read)()}"));
+}
+
+#[test]
+fn moved_functions_leave_no_empty_lines() {
+    let start = "export default function(r){const n=one(r)\n\n\nfunction one(v){return v}\n\nfunction two(v){return v}\n// Kept.\nreturn two(n)}";
+    let modules = BTreeMap::from([("home", start.into()), ("item", start.into())]);
+    let (_, routes) = super::super::data_library::share(&modules, &[])
+        .unwrap()
+        .unwrap();
+    let kept = "const n=(0,$.one)(r)\n// Kept.\nreturn (0,$.two)(n)}";
+    assert!(routes["home"].ends_with(kept), "{}", routes["home"]);
 }
 
 #[test]

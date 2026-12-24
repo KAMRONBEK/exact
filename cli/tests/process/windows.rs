@@ -24,6 +24,7 @@ fn seeded_a_windows_plan_names_its_program_and_what_blocks_it() {
     assert_eq!(status, 0, "{plan}");
     let result = &plan["result"];
     assert_eq!(result["host"]["runner"], "exact-windows-plain");
+    assert_eq!(result["build_mode"], "local-stamp");
     if result["state"] == "blocked" {
         assert!(result["blockers"][0].is_string(), "{plan}");
         let (status, refusal) = run(&["build", "windows", "--json"]);

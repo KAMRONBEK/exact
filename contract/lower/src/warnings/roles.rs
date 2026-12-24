@@ -179,12 +179,12 @@ pub(super) fn keys(
             "; or write `role=\"{role}\"`, in lower case and alone, for the keys Exact supplies"
         )
     } else {
-        String::new()
+        ".".into()
     };
     Some(LowerError {
         id: "lower-role-keys",
         message: format!(
-            "Exact supplies no keys for `role=\"{written}\"`: each member is its own Tab stop and the arrows do nothing. Write the keys in a `keydown` action on the group or its members{exactly}"
+            "Exact supplies no keys for `role=\"{written}\"`: the arrows do nothing. Give the group one Tab stop (a `tabindex=0` that follows the active member, or `aria-activedescendant` on the group) and write the keys in a `keydown` action{exactly}"
         ),
         span,
     })

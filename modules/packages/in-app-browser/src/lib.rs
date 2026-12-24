@@ -12,6 +12,10 @@ pub const SERVICE_QUERY: &str = r#"<queries>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="https" />
         </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="http" />
+        </intent>
     </queries>"#;
 
 pub fn schema() -> ModuleSchema {
@@ -115,6 +119,7 @@ pub fn schema() -> ModuleSchema {
             callbacks: vec![],
             durable: None,
             grants: vec![],
+            read_only: false,
             requires_user_activation: true,
             requires_foreground: true,
             doc: "Present a link from the calling screen.".into(),

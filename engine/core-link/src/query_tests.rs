@@ -43,3 +43,21 @@ fn rounded_clips_require_both_a_clip_and_corners_on_its_owner() {
     assert!(selects(r#"box border-radius=12 overflow="hidden""#));
     assert!(selects("scroll height=80 border-top-left-radius=r"));
 }
+
+#[test]
+fn any_hit_slop_edge_selects_the_android_reader() {
+    let selects = |style: &str| {
+        let source = format!("component App:\n  view:\n    button \"Add\" {style}\n");
+        let plan = contract::compile(&source).unwrap();
+        assert!(
+            exact_core_link::android_presenter_refusals(&plan)
+                .next()
+                .is_none(),
+            "{style}"
+        );
+        exact_core_link::plan_uses_hit_slop(&plan)
+    };
+    assert!(!selects("padding=8"));
+    assert!(selects(r#"-exact-hit-slop="8px""#));
+    assert!(selects(r#"-exact-hit-slop="0 0 0 4px""#));
+}

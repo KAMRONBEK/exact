@@ -1,0 +1,6 @@
+component App:
+  state name = ""
+  view:
+    label:
+      text "Name"
+      input bind=name

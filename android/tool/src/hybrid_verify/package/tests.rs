@@ -696,6 +696,7 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     let plain = omitted();
     assert!(plain.contains("StatusBarStubKt"));
     assert!(plain.contains("BoxShadowStubKt"));
+    assert!(plain.contains("HitSlopStubKt"));
     assert!(!plain.contains("PlacementNative"));
     assert!(!plain.contains("PlacementStub"));
     for file in [field, list] {
@@ -726,6 +727,14 @@ fn windows_compiles_selected_kotlin_in_private_storage() {
         "package exact.android\nconst val unused = 0",
     )
     .unwrap();
+    fs::copy(
+        crate::workspace()
+            .unwrap()
+            .join(android::KOTLIN)
+            .join("PressDetailStub.kt"),
+        src.join("PressDetailStub.kt"),
+    )
+    .unwrap();
     fs::write(src.join("Tier2HostStub.kt"), "package exact.android").unwrap();
     fs::write(src.join("Tier2Shaper.kt"), "must not compile").unwrap();
     fs::create_dir(src.join("optional")).unwrap();
@@ -743,6 +752,7 @@ fn windows_compiles_selected_kotlin_in_private_storage() {
     assert!(contains(b"Lexact/android/ExactActivity;"));
     assert!(contains(b"Lkotlin/Unit;"));
     assert!(!contains(b"ImageEventsStubKt"));
+    assert!(!contains(b"PressDetail"));
     for path in ["classes", "app-classes.jar", "dex"] {
         assert!(!stage.join(path).exists());
     }
@@ -906,6 +916,46 @@ fn decorations_select_the_encoder_and_drawing_paint_together() {
         );
         assert_eq!(has("TextDecoration.kt"), selected, "{body}");
         assert_eq!(has("TextDecorationStub.kt"), !selected, "{body}");
+    }
+}
+
+#[test]
+fn set_scheme_selects_its_bridge_in_kotlin_and_rust() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (command, selected) in [("setScheme(\"dark\")", true), ("focus(\"name\")", false)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  action go:\n    {command}\n  view:\n    button press=go:\n      text \"Go\"\n"
+        ))
+        .unwrap();
+        let features = Features::for_plan(&plan);
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.contains(&root.join(name));
+        assert_eq!(has("scheme/AppScheme.kt"), selected);
+        assert_eq!(has("AppSchemeStub.kt"), !selected);
+        assert_eq!(features.jni_map().contains("SchemeNative_take;"), selected);
+    }
+}
+
+#[test]
+fn caret_selects_the_scope_and_cursor_but_only_a_role_needs_the_palette() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (style, caret, dynamic) in [
+        ("", false, false),
+        (r##" caret-color="#123456""##, true, false),
+        (r#" caret-color="AccentColor""#, true, true),
+    ] {
+        let body = format!(r#"input aria-label="Name"{style}"#);
+        let features = Features::for_plan(&hello_plan(dir.path(), &body));
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("fields/Caret.kt"), caret, "{body}");
+        assert_eq!(has("CaretStub.kt"), !caret, "{body}");
+        assert_eq!(has("colours/ExactDynamicPalette.kt"), dynamic, "{body}");
+        for flag in ["--cfg=exact_caret_color", "--cfg=exact_scene_admission"] {
+            assert_eq!(features.link_flags.contains(&flag), caret, "{body}");
+        }
     }
 }
 
@@ -1296,6 +1346,21 @@ fn image_sizing_can_become_automatic() {
 }
 
 #[test]
+fn only_hit_slop_ships_its_reader() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (style, reads) in [("", false), (r#" -exact-hit-slop="0 0 0 4px""#, true)] {
+        let body = format!("button \"Add\"{style}");
+        let sources = Features::for_plan(&hello_plan(dir.path(), &body))
+            .kotlin_sources(&root, dir.path())
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("geometry/HitSlop.kt"), reads);
+        assert_eq!(has("HitSlopStub.kt"), !reads);
+    }
+}
+
+#[test]
 fn only_a_select_ships_its_menu() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
@@ -1334,4 +1399,36 @@ fn only_a_field_selects_keyboard_motion() {
         assert_eq!(has("FieldSchemeStub.kt"), !scheme);
         assert_eq!(has("fields/FieldScheme.kt"), scheme);
     }
+}
+
+#[test]
+fn source_catalog_selects_the_clock_and_language_list() {
+    let root = crate::workspace().unwrap();
+    let src = root.join(android::KOTLIN);
+    let dir = tempfile::tempdir().unwrap();
+    let file = root.join("semantics/corpus/localized/texts.contract");
+    let app = "component App:\n  view:\n    text \"Hello\"\n";
+    for plan in [
+        contract::compile(app).unwrap(),
+        contract::compile_path_source(&file, app).unwrap(),
+    ] {
+        check_resource_plan(None, &plan).unwrap();
+        let features = Features::for_plan(&plan);
+        let sources = features.kotlin_sources(&src, dir.path()).unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        let localized = plan.locale.is_some();
+        assert_eq!(
+            features.link_flags.contains(&"--cfg=exact_localized"),
+            localized
+        );
+        assert_eq!(
+            features.link_flags.contains(&"--cfg=exact_wall_clock"),
+            localized
+        );
+        assert_eq!(features.jni_map().contains("WallClockNative"), localized);
+        assert_eq!(has("clock/ExactWallClock.kt"), localized);
+        assert_eq!(has("ExactWallClockStub.kt"), !localized);
+        assert_eq!(has("clock/PreferredLanguages.kt"), localized);
+    }
+    assert!(compile_only_classes(&src).any(|name| name == "PreferredLanguagesStubKt"));
 }

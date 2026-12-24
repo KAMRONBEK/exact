@@ -5,6 +5,9 @@ component App:
       textarea testId="edge" aria-label="Edge" appearance="none" value="A\nB\nC\nD\nE\nF"
         position="absolute" bottom=0 right=0 width=180 height=80 box-sizing="border-box"
         padding=5 padding-bottom="calc(5px + var(--exact-safe-area-inset-bottom, 0px))"
+      textarea testId="boxed" aria-label="Boxed" value="A" position="absolute" top=0 right=0 width=120
+        height=60 background-color="#336699" border-width=2 border-style="solid" border-color="#112233"
+        border-radius=9
       list virtualized=true width=320 height=180 estimated-item-height=40:
         for i in rows key=i:
           row height=40:

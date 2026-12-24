@@ -423,6 +423,11 @@ component App:
     emit("ratio", ratio, false);
     emit("ratio-dev", ratio, true);
     let header = "type Window = {\n  width: number,\n  height: number,\n}\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n";
+    let fields = format!(
+        "{header}  view:\n    column:\n      text `Width ${{viewport.width}}`\n      text `Height ${{viewport.height}}` testId=\"height\"\n{}",
+        "      text \"Row\"\n".repeat(45)
+    );
+    emit("field-readers", &fields, false);
     let cases = [
         ("paint-fields", format!("{header}  view:\n    column testId=\"content\":\n      text `${{viewport.height}}`\n      text (viewport.width >= 640 ? \"Wide\" : \"Narrow\")\n")),
         ("paint-document", format!("{header}  state count = 0\n  action add:\n    count = count + 1\n  view:\n    column testId=\"content\":\n      if top(nav).name == \"home\":\n        text (viewport.width >= 640 ? \"Wide\" : \"Narrow\")\n      else:\n        text `${{viewport.width}}`\n      button press=add:\n        text \"Add\"\n")),

@@ -1,11 +1,19 @@
 //! Stamp one cached host from a private copy of the app.
 use super::*;
 use exact_apple_stamp::classify::{self, ClassifyRequest, DevelopmentHost, Target};
+use exact_core_plan::AdmissionSite;
 use publication::Output;
 pub use publication::Publication;
 
 #[derive(Debug)]
+pub enum InteractiveHost {
+    Resident,
+    Modules,
+}
+
+#[derive(Debug)]
 pub struct InteractivePreview {
+    pub host: InteractiveHost,
     pub omits_split: bool,
 }
 
@@ -15,7 +23,8 @@ impl Resident {
         crate::selection::app_sources(bytes)
     }
     pub fn check(session: &str, app: &Path) -> Result<()> {
-        Self::source_plan(session, app).map(drop)
+        let (manifest, plan, _) = Self::source_plan(session, app)?;
+        check_swift(app, &manifest, &plan)
     }
     pub(super) fn validate(session: &str, app: &Path) -> Result<()> {
         let valid = session
@@ -27,22 +36,46 @@ impl Resident {
         Ok(())
     }
     pub fn preflight(session: &str, app: &Path) -> Result<Option<PathBuf>> {
-        Self::preflight_plan(session, app).map(|(_, worker)| worker)
-    }
-    /// The interactive simulator host has neither a socket client to answer requests
-    /// nor a network transport (LLP 1199 D3).
-    pub fn preflight_interactive(session: &str, app: &Path) -> Result<InteractivePreview> {
-        let (plan, worker) = Self::preflight_plan(session, app)?;
-        reject_if!(worker.is_some() =>
-            Failure::environment("interactive iOS mode does not yet host app-source carriers; run `exact open ios /` for a deterministic carrier session"));
-        if let Some(fetch) = plan.fetches.iter().next() {
-            let name = plan.str(plan.source(fetch.source).name);
-            return Err(Failure::environment(format!(
-                "The interactive iOS simulator host cannot send requests for HTTP source `{name}`. Build a standalone app with `exact-apple-tool build simulator --app ./app.contract development`."
-            )));
+        let (manifest, plan, map) = Self::source_plan(session, app)?;
+        check_swift(app, &manifest, &plan)?;
+        let (_, mut admission) = Self::admission(app, &manifest, &plan, &map)?;
+        let names = exact_core_plan::app_sources(&plan);
+        if names.is_empty() {
+            return admission.finish().map(|()| None);
         }
-        // The template fixes the window hooks before the app is stamped (LLP 1212.000 D2).
+        crate::raise_open_file_limit();
+        let worker = exact_engine_carrier::built(app);
+        if let Err(error) = &worker {
+            let (id, names) = (&manifest.id, names.join(", "));
+            let message =
+                format!("open ios {id}: app sources {names} need a data carrier. {error}");
+            admission.push(message.clone().into(), message);
+        }
+        admission.finish()?;
+        Ok(worker.ok())
+    }
+    pub fn preflight_interactive(session: &str, app: &Path) -> Result<InteractivePreview> {
+        let (manifest, plan, map) = Self::source_plan(session, app)?;
+        let host = match check_swift(app, &manifest, &plan) {
+            Ok(()) => {
+                let (draws, admission) = Self::admission(app, &manifest, &plan, &map)?;
+                admission.finish()?;
+                if draws {
+                    check_unlinked(&plan, true)?;
+                }
+                InteractiveHost::Resident
+            }
+            Err(error @ Failure::ResidentSwift { .. }) => {
+                check_unlinked(&plan, false)?;
+                let modules = cfg!(target_os = "macos") && simulator_plan(app)?.module_link;
+                reject_if!(!modules => error);
+                InteractiveHost::Modules
+            }
+            Err(error) => return Err(error),
+        };
+        // Both templates fix the window hooks before stamping (LLP 1212.000 D2).
         Ok(InteractivePreview {
+            host,
             omits_split: !plan.route_splits.is_empty(),
         })
     }
@@ -65,43 +98,32 @@ impl Resident {
             origin::Target::Resident,
             |errors| contract::format_compile_errors(&errors).into(),
         )?;
-        check_swift(app, &manifest, &plan)?;
         Ok((manifest, plan, map))
     }
-    fn preflight_plan(session: &str, app: &Path) -> Result<(exact_plan::Plan, Option<PathBuf>)> {
-        let (manifest, plan, map) = Self::source_plan(session, app)?;
-        let id = manifest.id;
-        haptics::Patterns::for_plan(app, &manifest.json, &plan)?;
+    /// Whether the app draws a canvas, and what its host cannot do.
+    fn admission(
+        app: &Path,
+        manifest: &contract::Manifest,
+        plan: &exact_plan::Plan,
+        map: &contract::SourceMap,
+    ) -> Result<(bool, Admission)> {
+        haptics::Patterns::for_plan(app, &manifest.json, plan)?;
         let mut admission = Admission::default();
-        let canvas = crate::selection::resident_canvas(&plan, app, None)?;
-        inspect(&plan, &map, app, canvas, &mut admission);
-        let names = Self::app_sources(&plan.encode())?;
-        let worker = if names.is_empty() {
-            None
-        } else {
-            crate::raise_open_file_limit();
-            match exact_engine_carrier::built(app) {
-                Ok(worker) => Some(worker),
-                Err(error) => {
-                    let message = format!(
-                        "open ios {id}: app sources {} need a data carrier. {error}",
-                        names.join(", ")
-                    );
-                    admission.push(message.clone().into(), message);
-                    None
-                }
-            }
-        };
-        admission.finish()?;
-        Ok((plan, worker))
+        let canvas = crate::selection::resident_canvas(plan, app, None)?;
+        let (canvas, _) = inspect(plan, map, app, canvas, &mut admission);
+        Ok((!canvas.drawers.is_empty(), admission))
     }
     pub fn launch(session: &str, out: &Path, app: &Path) -> Result<Publication> {
-        Self::launch_with(session, out, app, |_| Ok(()))
+        Self::launch_with(session, out, app, false, |_| Ok(()))
+    }
+    pub fn launch_live(session: &str, out: &Path, app: &Path) -> Result<Publication> {
+        Self::launch_with(session, out, app, true, |_| Ok(()))
     }
     pub fn launch_with(
         session: &str,
         out: &Path,
         app: &Path,
+        interactive: bool,
         stage: impl FnMut(&str) -> Result<()>,
     ) -> Result<Publication> {
         Self::validate(session, app)?;
@@ -111,8 +133,42 @@ impl Resident {
             fs::remove_dir_all(source.parent().unwrap())?;
         }
         copy(app, source.parent().unwrap())?;
-        prebuilt::stamp_with(session, || Ok(output), &source, app, stage, None)
+        prebuilt::stamp_with(
+            session,
+            || Ok(output),
+            &source,
+            app,
+            interactive,
+            stage,
+            None,
+        )
     }
+}
+/// Why `exact dev ios` stops at an app's sources. `exact check ios` warns with it.
+pub fn unlinked_sources(plan: &exact_plan::Plan, app: &Path) -> Option<String> {
+    let swift = native_views::local::ios(plan, app).ok()?;
+    let swift = swift.first_ios_provider(app).is_some();
+    let canvas = crate::selection::resident_canvas(plan, app, None).ok()?;
+    let draws = !swift && !canvas.drawers.is_empty();
+    let refused = (swift || draws).then(|| check_unlinked(plan, draws).err())??;
+    Some(refused.to_string())
+}
+/// The Canvas engine and the simulator module SDK link no transport and no runtime for app.ts.
+pub(super) fn check_unlinked(plan: &exact_plan::Plan, draws: bool) -> Result<()> {
+    let app = "in an app that draws a canvas or has its own Swift";
+    let build = crate::admit::STANDALONE_BUILD;
+    reject_if!(exact_core_plan::has_app_sources(plan) =>
+        Failure::environment(format!("`exact dev ios` cannot run `app.ts` {app}. {build}")));
+    return_if!(plan.fetches.is_empty() => Ok(()));
+    let name = plan.str(plan.source(plan.fetches[0].source).name);
+    // No iOS build sends requests from a canvas app.
+    let fix = match draws {
+        true => "Remove the canvas or the source.",
+        false => build,
+    };
+    Err(Failure::environment(format!(
+        "`exact dev ios` cannot send requests for HTTP source `{name}` {app}. {fix}"
+    )))
 }
 pub(super) fn copy(from: &Path, to: &Path) -> Result<()> {
     copy_dir(from, to, true)
@@ -186,29 +242,18 @@ fn copy_entries(from: &Path, to: &Path, skip_exact: bool) -> Result<()> {
 }
 
 pub(super) fn admit_manifest(app: &Path) -> Result<contract::Manifest> {
-    use exact_apple_stamp::{
-        host_manifest::HostPackManifest, plist::associated_domains, SdkTarget,
-    };
-
     let manifest = contract::Manifest::read(app)?;
+    reject_if!(manifest.json.get("controls").is_some() =>
+        Failure::check("The resident host cannot embed controls. Run `exact build ios --sdk simulator` for a standalone app."));
     reject_if!(exact_module_schema::local::requests_background_audio(&manifest.json) =>
         "The resident host cannot provide audio in host.ios.backgroundModes. Build a standalone app with a local/ audio provider or remove the mode.".into());
     reject_if!(manifest.json.get("share_target").is_some() =>
         Failure::check("The resident host cannot embed share_target. Run `exact build ios --sdk simulator` for a standalone app."));
-    return_if!(associated_domains(&manifest).next().is_none() => Ok(manifest));
-    let sdk = SdkTarget::Simulator;
-    let plan = classify::classify(&ClassifyRequest {
-        app_dir: app,
-        sdk,
-        overrides: Default::default(),
-        host_target: Target::MacArm64,
-        host_env: Default::default(),
-        development_host: Some(DevelopmentHost {
-            manifest: &HostPackManifest::default_for(sdk),
-            part_pin: None,
-        }),
-    })
-    .map_err(|e| Failure::finding(e.message, &["exact", "check", "ios"]))?;
+    if exact_apple_stamp::icons::has_alternates(&manifest.json) {
+        exact_apple_stamp::icons::catalog(app, &manifest.json, false).map_err(Failure::check)?;
+    }
+    return_if!(exact_apple_stamp::plist::associated_domains(&manifest).next().is_none() => Ok(manifest));
+    let plan = simulator_plan(app)?;
     let command: &[&str] = if plan.module_link {
         &["exact", "build", "ios", "--sdk", "simulator"]
     } else {
@@ -231,6 +276,32 @@ pub(super) fn admit_manifest(app: &Path) -> Result<contract::Manifest> {
     ))
 }
 
+pub fn simulator_environment() -> classify::HostEnvironment {
+    use crate::developer_dir::{has_sdk, selected};
+    classify::HostEnvironment {
+        has_xcode: has_sdk(&selected().0, "iPhoneSimulator"),
+        ..Default::default()
+    }
+}
+
+fn simulator_plan(app: &Path) -> Result<classify::PlanClassification> {
+    use exact_apple_stamp::{host_manifest::HostPackManifest, SdkTarget};
+
+    let sdk = SdkTarget::Simulator;
+    classify::classify(&ClassifyRequest {
+        app_dir: app,
+        sdk,
+        overrides: Default::default(),
+        host_target: Target::MacArm64,
+        host_env: simulator_environment(),
+        development_host: Some(DevelopmentHost {
+            manifest: &HostPackManifest::default_for(sdk),
+            part_pin: None,
+        }),
+    })
+    .map_err(|e| Failure::finding(e.message, &["exact", "check", "ios"]))
+}
+
 pub(super) fn check_swift(
     app: &Path,
     manifest: &contract::Manifest,
@@ -238,7 +309,9 @@ pub(super) fn check_swift(
 ) -> Result<()> {
     use exact_apple_stamp::plist::{bundle_id_override, sanitize_bundle_stem};
     let packages = plan.package_extensions();
-    if packages.values().any(|id| id.starts_with("local/")) {
+    if manifest.json.get("protocol_handlers").is_some()
+        || packages.values().any(|id| id.starts_with("local/"))
+    {
         let selected = native_views::local::ios(plan, app)?;
         if let Some(provider) = selected.first_ios_provider(app) {
             return Err(Failure::ResidentSwift {
@@ -321,15 +394,16 @@ fn inspect(
     mut canvas: crate::selection::CanvasSelection,
     admission: &mut Admission,
 ) -> (crate::selection::CanvasSelection, Vec<u8>) {
-    let located = |node, finding: &str| {
+    let located = |site, finding: &str| {
         let message = finding.replace('\n', " ");
-        if let Some((file, (start, _))) = map.node(node) {
+        if let Some((file, start)) = map.admission_source(plan, site) {
             let file = file.strip_prefix(source_app).unwrap_or(file);
             format!("{}:{}:{}: {message}", file.display(), start.line, start.col)
         } else {
             message
         }
     };
+    let whole = |node| AdmissionSite::Node(exact_plan::NodesId(node as u32));
     if let Err(error) = crate::admit::product_menus(plan) {
         let message = error.to_string();
         admission.push(error, message);
@@ -338,14 +412,16 @@ fn inspect(
         let message = refusal.message();
         for node in refusal.nodes {
             let error = Failure::finding(&message, &["exact", "check", "ios"]);
-            admission.push(error, located(node.0 as usize, &message));
+            admission.push(error, located(AdmissionSite::Node(node), &message));
         }
     }
     let checks = [
         sharing::command_refusal(plan, !canvas.drawers.is_empty(), false),
         classify::unlinked_list_placement(plan),
+        classify::unlinked_intersect(plan),
         classify::unlinked_wakelock(plan),
         classify::unlinked_audio(plan),
+        classify::unlinked_video_policy(plan),
         classify::unlinked_orientationlock(plan),
         classify::unlinked_delivery(plan),
         classify::unlinked_split_reader(plan),
@@ -360,17 +436,9 @@ fn inspect(
             message.into(),
         );
     }
-    let styles =
-        crate::selection::style_refusals_for_product(plan, false, !canvas.drawers.is_empty());
-    for (node, name) in styles {
-        let original = format!(
-            "UIKit cannot present {:?}; remove those styles or add their scene and applier translation",
-            [(node, name)]
-        );
-        let message = format!(
-            "UIKit cannot present {name} on plan node {node}; remove the style or add its scene and applier translation"
-        );
-        admission.push(original.into(), located(node as usize, &message));
+    for (site, message) in crate::admit::development_styles(plan, !canvas.drawers.is_empty()) {
+        let message = located(site, &message);
+        admission.push(message.clone().into(), message);
     }
     let canvas_original = canvas.single_refusal.take();
     for (node, message) in std::mem::take(&mut canvas.refusals) {
@@ -378,7 +446,7 @@ fn inspect(
             canvas_original.as_deref().unwrap_or(&message),
             &["exact", "open", "ios", "/"],
         );
-        admission.push(original, located(node, &message));
+        admission.push(original, located(whole(node), &message));
     }
     if !canvas.drawers.is_empty() {
         for (node, row) in plan.nodes.iter().enumerate() {
@@ -386,7 +454,7 @@ fn inspect(
                 let message = crate::admit::CANVAS_SVG;
                 admission.push(
                     message.into(),
-                    located(node, &format!("{message} (plan node {node})")),
+                    located(whole(node), &format!("{message} (plan node {node})")),
                 );
             }
         }

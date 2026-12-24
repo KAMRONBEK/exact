@@ -93,31 +93,6 @@ struct ExactSceneNode {
   }
 }
 
-struct ExactScenePaint {
-  var background_light: UInt32 = 0
-  var background_dark: UInt32 = 0
-  var top: Float = 0
-  var right: Float = 0
-  var bottom: Float = 0
-  var left: Float = 0
-  var top_light: UInt32 = 0
-  var right_light: UInt32 = 0
-  var bottom_light: UInt32 = 0
-  var left_light: UInt32 = 0
-  var top_dark: UInt32 = 0
-  var right_dark: UInt32 = 0
-  var bottom_dark: UInt32 = 0
-  var left_dark: UInt32 = 0
-  var top_left_x: Float = 0
-  var top_left_y: Float = 0
-  var top_right_x: Float = 0
-  var top_right_y: Float = 0
-  var bottom_right_x: Float = 0
-  var bottom_right_y: Float = 0
-  var bottom_left_x: Float = 0
-  var bottom_left_y: Float = 0
-}
-
 struct ExactSceneClipRect {
   var node: UInt32 = 0
   var x: Float = 0
@@ -576,7 +551,10 @@ extension NSView {
   func acceptsPointerPress(at point: NSPoint) -> Bool { true }
 }
 
+func zoomMacPresentations(_ host: SessionView) {}
+
 final class SessionView: NSView {
+  var pageZoom = MacPageZoom()
   var geometryObservers: SessionView { self }
   func moved(_ host: SessionView, _ root: UInt32) {}
 
@@ -739,7 +717,7 @@ func makeMacVideoView(_ id: UInt32) -> NSView { NSView() }
 func isWorldSceneKind(_ k: UInt32) -> Bool { false }
 func isMacWorldView(_ v: NSView) -> Bool { false }
 func makeMacWorldView() -> NSView { NSView() }
-func macFormControlView(_ kind: UInt32, _ old: NSView?, _ id: UInt32) -> NSView? { nil }
+func macFormControlView(_: UInt32, _: NSView?, _: UInt32, _: Snapshot) -> NSView? { nil }
 func hasGlyphLinesRow(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func isMacGlyphTextView(_ v: NSView) -> Bool { false }
 func makeMacGlyphTextView() -> NSView { NSView() }
@@ -888,7 +866,7 @@ private func checkBoxLayerPixelParity() {
     contentRect: NSRect(x: 0, y: 0, width: 400, height: 200),
     styleMask: [.titled], backing: .buffered, defer: false)
   win.appearance = NSAppearance(named: .aqua)
-  let root = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+  let root = SessionView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
   root.wantsLayer = true
   win.contentView = root
 
@@ -963,6 +941,22 @@ private func checkBoxLayerPixelParity() {
     // Unchanged redraw must remain pixel-identical.
     box.needsDisplay = true
     assertMatchesFresh(box, paint: p, clip: nil, label: "\(name) unchanged redraw")
+
+    if name == "uniform-direct" || name == "uniform-rounded" {
+      root.views[box.nodeId] = box
+      let frame = box.frame
+      let hit = box.expandedHitBounds
+      for (zoom, width) in [(0.25, 4 / win.backingScaleFactor), (2, 1), (1, 1)] {
+        applyMacPageZoom(root, 74, UInt32(truncatingIfNeeded: zoom.bitPattern))
+        applyMacPageZoom(root, 75, UInt32(zoom.bitPattern >> 32))
+        box.displayIfNeeded()
+        CATransaction.flush()
+        let stroke = name == "uniform-direct" ? box.layer : box.fillLayer
+        precondition(stroke?.borderWidth == width, "wrong \(name) border at zoom \(zoom)")
+        precondition(box.frame == frame && box.expandedHitBounds == hit)
+      }
+      root.views[box.nodeId] = nil
+    }
 
     // Width resize: unclipped uniform rounded reuses fillLayer; square per-side reuses edges.
     box.frame = NSRect(x: 10, y: 10, width: 160, height: 32)

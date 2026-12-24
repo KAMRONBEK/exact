@@ -404,3 +404,44 @@ component App:
     assert!(validates(&plan, 4));
     assert!(!validates(&plan, 5));
 }
+
+#[test]
+fn seeded_release_forwarders_keep_independent_refusals() {
+    let mut compiled = contract::compile(
+        r#"component App:
+  state n = 1
+  derive ratio = 10 / n
+  derive firstRead = ratio
+  derive secondRead = firstRead
+  derive inverse = 1 / (secondRead - 5)
+  derive directly = n
+  action advance:
+    n = n + 1
+  view:
+    button `${secondRead}` press=advance
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    let (_, checks, _) = validation(&plan).unwrap();
+    assert_eq!(checks, "d0('');d3('');");
+    assert_eq!(call(&plan, 4, &Scope::default()).unwrap(), "s0");
+    assert_eq!(call(&plan, 2, &Scope::default()).unwrap(), "d0('')");
+    assert!(!prelude(&plan).contains("function d1("));
+    assert!(execute(&format!(
+        r#"{}{RUNTIME}
+let s0=1;
+{checks}
+for(const [n,name] of [[0,"ratio"],[2,"inverse"]]){{
+    s0=n;
+    try {{ {checks} throw Error("accepted"); }}
+    catch(error) {{ if(!error.message.includes(name)) throw error; }}
+}}"#,
+        prelude(&plan)
+    )));
+    compiled.derives[0].unsettled = true;
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    assert_eq!(call(&plan, 1, &Scope::default()).unwrap(), "d1('')");
+}

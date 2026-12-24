@@ -70,6 +70,11 @@ extension ExactMacAppDelegate {
       pixels.colorAt(x: pixels.pixelsWide / 2, y: pixels.pixelsHigh / 2)!.alphaComponent > 0)
     let second = press("resize").items
     precondition(second.count == 1 && (second[0] as? NSImage)?.size.width == 80)
+    let quote = press("excerpt").items
+    until("next quote") { host.snapshot!.text(find("quote")!) == "Quote 次" }
+    checkExcerpt(quote, ["<meta charset=\"utf-8\"><meta name=a content=charset><b>日本</b>", "日本"])
+    checkExcerpt(
+      press("excerpt").items, ["<meta charset=\"utf-8\"><meta charset=UTF-8><b>次</b>", "次"])
     let last = press("invalid").items
     precondition(last as? [String] == ["After"])
 
@@ -98,4 +103,27 @@ extension ExactMacAppDelegate {
     precondition(!exposed.isEmpty && exposed.height < frame.height)
     _ = press("send", rect: send.convert(exposed, from: nil))
   }
+}
+
+/// A receiver finds one item and asks it for each version, after the page has moved on.
+@MainActor func checkExcerpt(_ items: [Any], _ expected: [String]) {
+  guard items.count == 1, let item = items[0] as? NSItemProvider else {
+    fatalError("not one excerpt: \(items)")
+  }
+  let types = ["public.html", "public.utf8-plain-text"]
+  precondition(item.registeredTypeIdentifiers == types, "\(item.registeredTypeIdentifiers)")
+  let versions = types.map { type in
+    var version: String?
+    let asked = item.loadDataRepresentation(forTypeIdentifier: type) { data, _ in
+      let text = data.flatMap { String(data: $0, encoding: .utf8) }
+      DispatchQueue.main.async { version = text ?? "unreadable" }
+    }
+    let deadline = Date().addingTimeInterval(10)
+    while version == nil && Date() < deadline {
+      RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    }
+    precondition(asked.isFinished)
+    return version
+  }
+  precondition(versions == expected, "\(versions)")
 }

@@ -37,7 +37,7 @@ component Links:
         column navigationKey=`${top(nav).id}` width=360 height=150:
           header display="flex":
             text (top(nav).name == "privacy" ? "Privacy" : "General") role="heading" aria-level=1
-            if page.name == "cover":
+            if page.name == "cover" && moves == 0:
               button "Done" testId="done" press=move
             if page.name == "compose":
               button "Share" aria-label="Share" -exact-menu="file" aria-keyshortcuts="Meta+Shift+S" disabled=(shares > 0) press=share

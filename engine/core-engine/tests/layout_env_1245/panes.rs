@@ -156,3 +156,45 @@ fn duo_fitted_pane_measures_content_independently_of_the_allocation() {
         assert_eq!(e.update_owner(pane, Some(report)), Verdict::Idle);
     }
 }
+
+#[test]
+fn a_placed_pane_ignores_its_inline_offset_until_it_is_released() {
+    for (direction, start) in [("ltr", 16.), ("rtl", 423.)] {
+        let source = r#"
+routes nav:
+  home "/"
+component App:
+  action goBack:
+    nav = back(nav)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="goBack" viewport-fit="cover" interactive-widget="resizes-visual" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` direction="DIRECTION" position="absolute" inset=0 padding-left=24:
+          column height=138
+          column hatch="arranged-panes" data-pane-layout="split" testId="pair" flex=1 min-height=0 display="flex" flex-direction="row":
+            scroll flex=1 min-width=0:
+              text "First"
+            scroll testId="pane" position="absolute" top=0 inset-inline-start=40 width=464 height=531 box-sizing="border-box":
+              text "Second"
+"#;
+        let plan = compile(&source.replace("DIRECTION", direction));
+        let mut e = CoreEngine::new(&plan, 1, host(sample_at(951., 669.).viewport())).unwrap();
+        e.open("/").unwrap();
+        let mut s = Snapshot::default();
+        sync_snapshot(&mut e, &mut s);
+        let pane = mounted(&mut e, &s, "pane");
+        let authored = (start, -138., 464., 531.);
+        assert_eq!(node_frame(&mut e, &s, "pane"), authored, "{direction}");
+        let owner = OwnerSample {
+            width: 464.,
+            height: 531.,
+            cover: 1,
+            safe_area: SafeAreaInsets::default(),
+        };
+        for (sample, frame) in [(Some(owner), (0., 0., 464., 531.)), (None, authored)] {
+            assert_eq!(e.update_owner(pane, sample), Verdict::Accepted);
+            sync_snapshot(&mut e, &mut s);
+            assert_eq!(node_frame(&mut e, &s, "pane"), frame, "{direction}");
+        }
+    }
+}

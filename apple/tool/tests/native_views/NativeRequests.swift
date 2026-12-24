@@ -3,7 +3,11 @@ import AppKit
 @MainActor final class SessionView: NSView {
   var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
   var streamChecks = 0
-  func take() { fatalError("reply after retirement") }
+  var refusesSamples = false, timerRan = false, refused = 0, taken = 0
+  func take() {
+    precondition(refusesSamples, "reply after retirement")
+    taken += 1
+  }
 }
 
 func exact_app_modules_take(
@@ -30,13 +34,19 @@ func exact_app_modules_take(
   guard id == 43 else { return false }
   let view = Unmanaged<SessionView>.fromOpaque(session).takeUnretainedValue()
   view.streamChecks += 1
+  if view.refusesSamples { return true }
   return view.streamChecks == 1
 }
 
-func exact_app_modules_publish(
-  _ session: UnsafeMutableRawPointer, _ id: UInt64, _ data: UnsafePointer<UInt8>?, _ size: Int
+@MainActor func exact_app_modules_publish(
+  _ session: UnsafeMutableRawPointer, _ id: UInt64, _ data: UnsafePointer<UInt8>?, _ size: Int,
+  _ needsTake: inout Bool
 ) -> Bool {
-  fatalError("published to a retired request")
+  let view = Unmanaged<SessionView>.fromOpaque(session).takeUnretainedValue()
+  precondition(view.refusesSamples, "published to a retired request")
+  view.refused += 1
+  needsTake = view.timerRan
+  return false
 }
 
 func exact_app_modules_reply(
@@ -54,5 +64,20 @@ func exact_app_modules_reply(
   precondition(host.requests.count == 2)
   for request in host.requests.values { await request.value }
   precondition(host.requests.isEmpty && view.streamChecks >= 2)
+  AppModuleHost.detach(from: view)
+  await verifyRefusedSample(timerRan: true)
+  await verifyRefusedSample(timerRan: false)
+}
+
+/// Only a refusal that ran a timer needs a presentation pass.
+@MainActor func verifyRefusedSample(timerRan: Bool) async {
+  let view = SessionView()
+  view.refusesSamples = true
+  view.timerRan = timerRan
+  view.pumpAppModules()
+  let host = AppModuleHost.attached(to: view)!
+  for request in host.requests.values { await request.value }
+  precondition(
+    view.refused == 1 && view.taken == (timerRan ? 1 : 0), "\(view.refused) \(view.taken)")
   AppModuleHost.detach(from: view)
 }

@@ -3,6 +3,10 @@
 #[path = "../build/digest.rs"]
 mod format_digest;
 
+#[path = "../build/product.rs"]
+#[allow(dead_code)] // The build scripts read the environment.
+mod product;
+
 fn table() -> serde_json::Value {
     serde_json::from_str(include_str!("../tables/format.json")).unwrap()
 }
@@ -11,9 +15,19 @@ fn table() -> serde_json::Value {
 fn opcode_diagnostics_use_the_declared_wire_names() {
     let schema = table();
     let opcodes = schema["opcodes"].as_array().unwrap();
-    assert_eq!(opcodes.len(), exact_plan::Opcode::ALL.len());
+    let functions = cfg!(exact_functions);
+    assert_eq!(exact_plan::table_id::FUNCTION_MASK != 0, functions);
+    assert_eq!(
+        opcodes.len(),
+        exact_plan::Opcode::ALL.len() + usize::from(!functions)
+    );
     for (byte, row) in opcodes.iter().enumerate() {
-        let op = exact_plan::Opcode::from_wire(byte as u8).unwrap();
+        let op = exact_plan::Opcode::from_wire(byte as u8);
+        if !functions && row["format_extension"] == "functions" {
+            assert!(op.is_none());
+            continue;
+        }
+        let op = op.unwrap();
         assert_eq!(
             format!("{op:?}"),
             row["name"].as_str().unwrap(),
@@ -41,8 +55,13 @@ fn prose_edits_at_every_depth_preserve_the_generated_digest() {
         exact_plan::FORMAT_DIGEST
     );
     for (i, t) in value["tables"].as_array().unwrap().iter().enumerate() {
+        let expected = if exact_plan::table_id::ALL_MASK & (1u128 << i) == 0 {
+            0
+        } else {
+            format_digest::table_digest(t, &value["opcodes"])
+        };
         assert_eq!(
-            format_digest::table_digest(t, &value["opcodes"]),
+            expected,
             exact_plan::table_id::table_digest(i as u8),
             "table {i} digest must ignore prose"
         );
@@ -61,8 +80,10 @@ fn format7_table_masks_partition_tables_and_optional_edits_preserve_core_digest(
             | table_id::COMPONENT_MASK
             | table_id::FRAMES_MASK
             | table_id::PAGINATED_MASK
+            | table_id::FUNCTION_MASK
             | table_id::FAILURE_MASK
             | table_id::REFUSAL_MASK
+            | table_id::LIVE_MASK
             | table_id::TIMER_MASK
             | table_id::DEFAULT_MASK,
         table_id::ALL_MASK
@@ -120,6 +141,19 @@ fn paginated_opcodes_negotiate_with_their_table() {
 }
 
 #[test]
+fn a_fixed_product_omits_the_prelude_parts_that_its_links_name() {
+    use product::code_links::{header, NO_DIGEST, NO_NORMALIZE, NO_URL};
+    let linked = |omitted: &str| {
+        let selection = product::Selection::fixed(&[header(false), omitted].concat());
+        [selection.url, selection.digest, selection.normalize]
+    };
+    assert_eq!(linked(""), [true, true, true]);
+    assert_eq!(linked(NO_URL), [false, true, true]);
+    assert_eq!(linked(NO_DIGEST), [true, false, true]);
+    assert_eq!(linked(NO_NORMALIZE), [true, true, false]);
+}
+
+#[test]
 fn page_target_decoder_and_counts_follow_the_page_provider() {
     let linked = option_env!("EXACT_ORIGIN_CODE").is_some()
         || option_env!("EXACT_CORE_LINKS").is_none_or(|file| {
@@ -153,9 +187,13 @@ fn sheet_sizing_keeps_its_wire_id_without_a_timer_decoder() {
     let page = builder.route("page", "/page", Some(home), false, false);
     builder.set_route_presentation(form, RoutePresentation::Sheet, "");
     builder.set_route_presentation(page, RoutePresentation::ModalOnCompact, "medium,large");
-    builder.route_sheet_size(form, true);
-    builder.route_sheet_size(page, false);
+    builder.route_sheet_size(form, true, Some(640.5));
+    builder.route_sheet_size(page, false, None);
     let plan = builder.finish().unwrap();
+    let mut without_page = plan.clone();
+    without_page.route_sheet_sizes.pop();
+    // A sheet without a preferred width still stores a route index and a flag.
+    assert_eq!(plan.encode().len() - without_page.encode().len(), 5);
     let id = table_id::ROUTE_SHEET_SIZES;
     assert_eq!(id, 62);
     let schema = table();
@@ -185,6 +223,17 @@ fn sheet_sizing_keeps_its_wire_id_without_a_timer_decoder() {
             })
         ));
     };
+    for (route, width) in [(form, 0.), (form, -1.), (form, f64::INFINITY), (page, 640.)] {
+        let mut invalid = plan.clone();
+        invalid.route_form_widths[0] = exact_plan::RouteFormWidthsRow { route, width };
+        assert!(matches!(
+            Plan::decode(&invalid.encode()),
+            Err(PlanError::BadReference {
+                table: "route_form_widths",
+                ..
+            })
+        ));
+    }
     let mut duplicate = plan.clone();
     duplicate.route_sheet_sizes[1].route = form;
     reject(duplicate);
@@ -256,6 +305,7 @@ fn sheet_options_require_a_distinct_stop_on_the_declared_sheet() {
 }
 
 #[test]
+#[cfg(exact_field_defaults)]
 fn field_defaults_refuse_duplicate_mistyped_and_nonfinite_rows() {
     use exact_plan::{builder::PlanBuilder, FieldsId, Plan, TypeKind};
     let mut b = PlanBuilder::new(0, 0);
@@ -282,4 +332,59 @@ fn field_defaults_refuse_duplicate_mistyped_and_nonfinite_rows() {
     let mut bad = plan;
     bad.field_defaults[0].literal = overflow;
     check(bad);
+}
+
+#[test]
+#[cfg(exact_field_defaults)]
+fn field_defaults_validate_enum_members_and_optional_empty_lists() {
+    use exact_plan::{builder::PlanBuilder, FieldsId, Plan, TypeKind, Value};
+    let mut b = PlanBuilder::new(0, 0);
+    let status = b.string_enum(&["open".into(), "closed".into()]);
+    let str_ty = b.primitive(TypeKind::String);
+    let list_ty = b.list(str_ty);
+    let opt_list_ty = b.option(list_ty);
+    let opt_str_ty = b.option(str_ty);
+    let row_ty = b.record(
+        "Row",
+        &[
+            ("status", status),
+            ("tags", opt_list_ty),
+            ("note", opt_str_ty),
+        ],
+    );
+    let row_fields = b.plan().type_(row_ty).fields;
+    let status_field = FieldsId(row_fields.start);
+    let tags_field = FieldsId(row_fields.start + 1);
+    b.field_default(status_field, TypeKind::String, "open");
+    let note_field = FieldsId(row_fields.start + 2);
+    b.field_default(tags_field, TypeKind::List, "");
+    b.field_default(note_field, TypeKind::Option, "");
+    let bogus = b.str("bogus");
+    let plan = b.finish().unwrap();
+    let decoded = Plan::decode(&plan.encode()).unwrap();
+    assert_eq!(
+        decoded.default_value(decoded.default_for(status_field).unwrap()),
+        Some(Value::str("open")),
+    );
+    assert_eq!(
+        decoded.default_value(decoded.default_for(tags_field).unwrap()),
+        Some(Value::some(Value::list(Vec::new()))),
+    );
+    assert_eq!(
+        decoded.default_value(decoded.default_for(note_field).unwrap()),
+        Some(Value::Option(None)),
+    );
+    // A name that is no member, and text in a `[]` or a `none`.
+    for row in 0..3 {
+        let mut bad = plan.clone();
+        bad.field_defaults[row].literal = bogus;
+        assert!(Plan::decode(&bad.encode()).is_err(), "{row}");
+    }
+    let mut bad = plan.clone();
+    bad.types[list_ty.0 as usize].elem = None;
+    assert!(Plan::decode(&bad.encode()).is_err());
+    let mut bad = plan;
+    bad.field_defaults[0].kind = TypeKind::Option;
+    bad.field_defaults[0].literal = bad.field_defaults[1].literal;
+    assert!(Plan::decode(&bad.encode()).is_err());
 }

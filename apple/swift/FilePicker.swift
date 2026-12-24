@@ -29,7 +29,7 @@ final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
   func apply(_ host: SessionView, _ id: UInt32) {
     guard let snapshot = host.snapshot, let node = snapshot.node(id) else { return }
     if self.host == nil {
-      addTarget(self, action: #selector(choose), for: .touchUpInside)
+      addTarget(self, action: #selector(choose), for: .primaryActionTriggered)
       setTitleColor(.link, for: .normal)
     }
     if let target = request?.input.target,
@@ -43,7 +43,7 @@ final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
     accessibilityLabel = currentTitle
     isEnabled = node.flags & SceneFlag.disabled == 0 && !snapshot.inert(id)
     flags = (snapshot.row(id, .formcontrol) as ExactSceneFormControl?)?.flags ?? 0
-    types = PickedFiles.types(snapshot.text(id))
+    types = PickedFiles.types(snapshot.text(id), owner: host)
   }
 
   override func didMoveToSuperview() {
@@ -103,10 +103,11 @@ final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
         self.setTitle(error.localizedDescription, for: .normal)
         UIAccessibility.post(notification: .announcement, argument: error.localizedDescription)
       case .success(let files):
-        guard let input, self?.deliver(input, files.payload) == true else {
+        guard let input, let self, self.deliver(input, files.payload) else {
           Task.detached { [dir = files.directory] in try? FileManager.default.removeItem(at: dir) }
           return
         }
+        registerPickedFiles(self, files, urls.count)
       }
     }
   }

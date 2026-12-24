@@ -63,9 +63,9 @@ component Badge
 component Clock
   state running = true
   task pulse when running and true
-    every(1000, tick)
+    every(1000, tick, wait=idle)
   task stop mount
-    after(5000, tick)
+    after(5000, tick, wait=idle)
   action tick
     running = false
   view
@@ -309,4 +309,39 @@ fn seeded_windows_verifier_keeps_the_admission_remedy() {
     let remedy = "put one permanent head with only a title under the root view";
     assert!(refusal(&format!("Error: \"{remedy}\"\r\n")).contains(remedy));
     assert!(refusal(" \r\n").contains('7'));
+}
+
+#[test]
+fn a_failed_build_quotes_the_first_compiler_error() {
+    let rust = "error[E0599]: no variant named `Image` found for enum `Kind`\n   \
+                --> android/hybrid/src/lib.rs:872:15\n    |\n872 |     Kind::Image => {}";
+    let log = format!(
+        "warning: unused import\n --> src/lib.rs:1:5\n\n{rust}\n\n\
+         error: could not compile `exact-android` (lib) due to 1 previous error\n\
+         warning: unused dependency\n{}",
+        "  |\n".repeat(30)
+    );
+    assert_eq!(super::build_log::cause(&log), rust);
+
+    let kotlin =
+        "/app/Entry.kt:12:5: error: unresolved reference 'missing'.\n    missing()\n    ^^^^^^^";
+    let log = format!(
+        "/app/Entry.kt:3:5: warning: variable 'x' is never used\n    val x = 1\n{kotlin}\n\
+         /app/Entry.kt:14:5: error: unresolved reference 'other'."
+    );
+    assert_eq!(super::build_log::cause(&log), kotlin);
+}
+
+#[test]
+fn a_log_without_a_compiler_error_keeps_its_last_lines() {
+    let log: Vec<_> = (1..=40).map(|n| format!("step {n}: 0 errors")).collect();
+    assert_eq!(
+        super::build_log::cause(&log.join("\n")),
+        log[22..].join("\n")
+    );
+    assert_eq!(
+        super::build_log::cause("Missing zipalign"),
+        "Missing zipalign"
+    );
+    assert_eq!(super::build_log::cause(""), "");
 }

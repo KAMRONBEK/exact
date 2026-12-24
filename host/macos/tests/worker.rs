@@ -210,6 +210,11 @@ fn tab_ranks_link_only_for_plans_with_a_tab_index() {
 #[test]
 fn return_presses_links_only_for_plans_with_a_policy() {
     let config = MacosAppConfig::defaults_for("Keys");
+    let prompt = contract::compile(include_str!("mail/rename.contract")).unwrap();
+    let selected = select_for_plan(&prompt, &config, true);
+    assert!(selected.alert_default);
+    assert!(!emit_links(&selected).1.contains("row.flags >> 2"));
+
     for (attr, policy) in [
         ("", false),
         ("tabindex=1", false),
@@ -1179,7 +1184,10 @@ fn only_routed_header_search_links_the_toolbar_editor() {
                 false,
             ),
         ] {
-            let plan = contract::compile(&source).unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("app.contract");
+            std::fs::write(&path, source).unwrap();
+            let plan = contract::compile_path(&path).unwrap();
             let selected = select_for_plan(&plan, &config, true);
             assert_eq!(selected.worker_engine, worker);
             assert_eq!(

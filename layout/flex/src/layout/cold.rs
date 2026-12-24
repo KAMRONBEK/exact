@@ -153,7 +153,7 @@ impl Layout {
             let child = ctx.tree.style(entry.node);
             if !self.space.layout_root
                 && entry.containing_block.is_none()
-                && (parent.position == Position::Static || child.position == Position::Fixed)
+                && !parent.contains_positioned(child.position)
             {
                 self.extras().oof.push(entry);
                 return None;

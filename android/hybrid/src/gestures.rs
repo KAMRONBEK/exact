@@ -212,6 +212,10 @@ impl HybridGestureSession {
         bits
     }
 
+    pub fn set_still(&mut self, still: bool) {
+        self.engine.set_still(still);
+    }
+
     /// Steps one pointer sample through `GestureRuntime` and returns `STATE_*`.
     #[allow(clippy::too_many_arguments)]
     pub fn step_pointer(

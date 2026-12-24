@@ -79,18 +79,21 @@ final class MacAreaView: MacPasteBase {
     guard Self.accepts(editor, field), let field, let host = field.host,
       let node = host.snapshot?.node(field.nodeId)
     else { return false }
-    let (text, sources) = Self.contents(.general, editor, plain: plain)
+    let board = NSPasteboard.general
+    let ((text, sources), html) = MacPasteHTML.read(board, plain: plain) {
+      Self.contents(board, editor, plain: plain)
+    }
     guard !sources.isEmpty else {
       if text.isEmpty { return false }
       if waiting == 0 {
-        host.post(paste: text, files: [], to: node)
+        host.post(paste: text, html, files: [], to: node)
         return false
       }
       waiting += 1
       queue.async { [weak self, weak host] in
         DispatchQueue.main.async {
           self?.waiting -= 1
-          host?.post(paste: text, files: [], to: node)
+          host?.post(paste: text, html, files: [], to: node)
         }
       }
       return false
@@ -101,7 +104,7 @@ final class MacAreaView: MacPasteBase {
       DispatchQueue.main.async {
         self?.waiting -= 1
         guard let copied = try? copied.get() else { return NSSound.beep() }
-        if host?.post(paste: text, files: copied.paths, to: node) != true {
+        if host?.post(paste: text, html, files: copied.paths, to: node) != true {
           try? FileManager.default.removeItem(at: copied.directory)
         }
       }
@@ -180,15 +183,17 @@ final class MacAreaView: MacPasteBase {
 
 extension SessionView {
   @discardableResult
-  fileprivate func post(paste text: String, files: [String], to field: ExactSceneNode) -> Bool {
+  fileprivate func post(
+    paste text: String, _ html: MacPasteHTML, files: [String], to field: ExactSceneNode
+  ) -> Bool {
     guard !retired, let session, let snapshot, let node = snapshot.node(field.node),
       node.generation == field.generation, acceptsMacEditor(node, snapshot),
       postAppNativeEventWithRequest(
         session,
         ExactSceneTarget(
           revision: snapshot.header.revision, node: node.node, generation: node.generation),
-        SceneNativeEvent.paste.rawValue, 0, files.joined(separator: "\n") + "\0" + text, snapshot,
-        requireRun: true)
+        SceneNativeEvent.paste.rawValue, html.request,
+        files.joined(separator: "\n") + "\0" + html.payload(text), snapshot, requireRun: true)
     else { return false }
     take()
     return true

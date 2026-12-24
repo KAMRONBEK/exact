@@ -6,11 +6,13 @@ final class MeteredExactMediaModule: ExactMediaModule {
   private var readers: [UUID: AsyncStream<Double>.Continuation] = [:]
   private var sampling: Task<Void, Never>?
   private var generation = 0
-  private var active = false
 
   func audioLevel(context _: CallContext) -> AsyncStream<Double> {
     let id = UUID()
     let pair = AsyncStream<Double>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    if readers.isEmpty {
+      onControlStart { [weak self] in self?.observe() }
+    }
     readers[id] = pair.continuation
     pair.continuation.onTermination = { [weak self] _ in
       Task { @MainActor in
@@ -30,7 +32,6 @@ final class MeteredExactMediaModule: ExactMediaModule {
     let start = generation
     try await super.startAudioRecording(context: call, args: args)
     guard start == generation else { return }
-    active = true
     observe()
   }
 
@@ -42,16 +43,13 @@ final class MeteredExactMediaModule: ExactMediaModule {
   }
 
   private func observe() {
-    guard active, !readers.isEmpty, sampling == nil else { return }
+    guard !readers.isEmpty, sampling == nil else { return }
     let enabled = session.withRecorder { recorder in
       guard recorder.isRecording else { return false }
       recorder.isMeteringEnabled = true
       return true
     }
-    guard enabled == true else {
-      active = false
-      return
-    }
+    guard enabled == true else { return }
     sampling = Task { [weak self] in
       while !Task.isCancelled {
         do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
@@ -73,7 +71,6 @@ final class MeteredExactMediaModule: ExactMediaModule {
 
   private func endRecording() {
     generation &+= 1
-    active = false
     endSampling()
   }
 

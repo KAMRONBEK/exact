@@ -44,21 +44,39 @@ fn unresolved_conditions_name_the_site_and_operand_and_publish_nothing() {
 }
 
 #[test]
-fn state_owning_constant_conditions_lower_but_refuse_vector_baking() {
-    for condition in ["true", "false", "name == \"cart\"", "name == \"search\""] {
-        let source = format!(
-            "component App\n  view\n    Icon(name=\"cart\")\n\ncomponent Icon\n  props\n    name: string\n  view\n    svg width=24 height=24 viewBox=\"0 0 24 24\"\n      if {condition}\n        Dot()\n\ncomponent Dot\n  state ink = \"red\"\n  view\n    circle cx=12 cy=12 r=8 fill=ink\n"
-        );
+fn state_owning_arms_refuse_vector_baking_unless_an_argument_rules_them_out() {
+    let app = |arm: &str| {
+        format!(
+            "component App\n  view\n    Icon(name=\"cart\")\n\ncomponent Icon\n  props\n    name: string\n  view\n    svg width=24 height=24 viewBox=\"0 0 24 24\"\n      rect x=1 y=1 width=3 height=3 fill=\"blue\"\n{arm}\ncomponent Dot\n  state ink = \"red\"\n  view\n    circle cx=12 cy=12 r=8 fill=ink\n"
+        )
+    };
+    let painted = |source: &str| {
+        let shapes = reference::paint_sites(source).remove(0);
+        shapes.into_iter().map(|(_, channel, paint)| (channel, paint)).collect::<Vec<_>>()
+    };
+    for (condition, taken) in
+        [("true", true), ("false", false), ("name == \"cart\"", true), ("name == \"search\"", false)]
+    {
+        let source = app(&format!("      if {condition}\n        Dot()\n"));
+        let written_out = app(if taken { "      Dot()\n" } else { "" });
+        assert_eq!(painted(&source), painted(&written_out), "if {condition}");
+        assert_eq!(painted(&source).len(), 1 + usize::from(taken), "if {condition}");
         let plan = contract::compile(&source).unwrap();
-        assert_eq!(plan.regions.len(), 1);
-        assert!(plan.slots[0].owner.is_some());
         let (records, refused) = exact_vector::lower::lower_plan(&plan, None);
-        assert!(records.is_empty());
-        assert_eq!(refused.len(), 1);
-        assert_eq!(refused[0].site, 0);
-        assert!(refused[0].what.contains("When condition"), "{refused:?}");
+        // The literal argument rules this arm out at the call, so neither a region nor its state is left.
+        if condition == "name == \"search\"" {
+            assert_eq!((plan.regions.len(), records.len(), refused.len()), (0, 1, 0), "if {condition}");
+            assert!(plan.slots.is_empty(), "if {condition}");
+            let expected = exact_vector::bake(&contract::compile(&written_out).unwrap()).unwrap();
+            assert_eq!(exact_vector::bake(&plan).unwrap(), expected, "if {condition}");
+            continue;
+        }
+        assert_eq!((plan.regions.len(), records.len(), refused.len()), (1, 0, 1), "if {condition}");
+        assert!(plan.slots[0].owner.is_some(), "if {condition}");
+        assert_eq!(refused[0].site, 0, "if {condition}");
+        assert!(refused[0].what.contains("When condition"), "if {condition}: {refused:?}");
         let refusal = exact_vector::bake(&plan).unwrap_err();
-        assert!(refusal.contains("svg plan node 0"), "{refusal}");
+        assert!(refusal.contains("svg plan node 0"), "if {condition}: {refusal}");
     }
 }
 

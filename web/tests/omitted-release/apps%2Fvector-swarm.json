@@ -1,0 +1,15 @@
+{
+  "apps/vector-swarm": {
+    "files": {
+      "404.html": {
+        "raw": 286,
+        "sha256": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265"
+      },
+      "index.html": {
+        "raw": 21436,
+        "sha256": "32d3eab392f99fe1f133f5c34e93d3cf38a31bef1d79b97a8b247c67a163999b"
+      }
+    },
+    "inputs_sha256": "863b23b093001d1af3c09288d80c680a452afb5f07a3c7c5e662a19ac114ed41"
+  }
+}

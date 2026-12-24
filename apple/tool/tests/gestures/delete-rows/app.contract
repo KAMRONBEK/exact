@@ -20,6 +20,39 @@ component App:
                   for item in ["Oat bowl", "Eggs", "Disabled"] key=item:
                     DiaryRow(item=`${item} ${i}`, locked=(item == "Disabled"), onDelete=remove(item))
 
+      list listStyle="inset-grouped" width=360 height=200:
+        section:
+          Word(word="A", dir="ltr", pin=remove("Pin A"), reset=remove("Reset A"), discard=remove("Delete A"))
+          Word(word="B", dir="rtl", pin=remove("Pin B"), reset=remove("Reset B"), discard=remove("Delete B"))
+
+      button "Show actions" commandfor="sheet" command="show-modal"
+      dialog id="sheet" width=360 height=300:
+        column width=360:
+          text "Tap away" width=360 height=56
+          list listStyle="inset-grouped" width=360 height=150:
+            section:
+              Word(word="Sheet", dir="ltr", pin=remove("Pin"), reset=remove("Reset"), discard=remove("Delete"))
+          text `${result} ${count}`
+
+component Word:
+  props:
+    word: string
+    dir: string
+    pin: action
+    reset: action
+    discard: action
+  view:
+    scroll swipeContent="word" swipeLeading=SwipeActions(ids=["pin"], allowsFullSwipe=true) swipeTrailing=SwipeActions(ids=["reset", "exact-swipe-delete"], allowsFullSwipe=false) direction=dir:
+      row id="word" width="100%" height=68 flex-shrink=0 scroll-snap-align="start":
+        text word
+        text "Definition"
+      button id="pin" testId=`pin-${word}` press=pin width="4rem" flex-shrink=0:
+        text "Pin" text-align="center"
+      button id="reset" testId=`reset-${word}` press=reset width="5rem" flex-shrink=0:
+        text "Reset" text-align="center"
+      button id="exact-swipe-delete" testId=`delete-${word}` press=discard width="5rem" flex-shrink=0:
+        text "Delete" text-align="center"
+
 component DiaryRow:
   props:
     item: string

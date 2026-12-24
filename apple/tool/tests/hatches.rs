@@ -182,7 +182,7 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
     fs::write(&access_swift, exact_scene::ACCESSIBILITY_SWIFT).unwrap();
     let generated_frame_view = exact_apple_tool::build::TRANSFORM_FRAME_VIEW_HOOK;
     let header_search_src =
-        fs::read_to_string(repo_root().join("apple/swift/HeaderSearch.swift")).unwrap();
+        fs::read_to_string(repo_root().join("apple/search/HeaderSearch.swift")).unwrap();
     let gate_anchor = "@MainActor\nfunc applySearchGate(";
     let gate_start = header_search_src
         .find(gate_anchor)
@@ -269,7 +269,7 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
         String::from_utf8_lossy(&cc.stderr)
     );
 
-    let real_test_ids = repo_root().join("apple/swift/TestIdentifiers.swift");
+    let real_test_ids = repo_root().join("apple/accessibility/TestIdentifiers.swift");
     let real_applier_take = repo_root().join("apple/swift/ApplierTake.swift");
     let compile_probe = |providers_swift: &Path,
                          hatch_host_swift: &Path,
@@ -291,6 +291,10 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
                 "ALERTS",
                 "-D",
                 "FIELD",
+                "-D",
+                "CAPTURED_SHOWN",
+                "-D",
+                "RESIDENT",
                 "-D",
                 "ACCESSIBILITY",
                 "-D",
@@ -476,19 +480,42 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
         String::from_utf8_lossy(&sidr.stderr)
     );
 
-    // Seeded failure checks for each ApplierTake.swift session-alive guard.
     let take_src = fs::read_to_string(&real_applier_take).unwrap();
     for (tag, needle, replacement, expected_err) in [
         (
+            "take_superseded",
+            "      guard sequence == publication.sequence else { return }\n",
+            "",
+            "superseded empty take drained commands or settled stale edits",
+        ),
+        (
+            "take_blocked_error",
+            "if taken == nil && publication.unapplied {",
+            "if taken == nil && publication.unapplied && error.isEmpty {",
+            "blocked take consumed the outer commands",
+        ),
+        (
+            "take_stale_refusal",
+            "      publication.unapplied = !accepted\n",
+            "",
+            "refusal accepted=true left incorrect retry state",
+        ),
+        (
+            "take_failed_cmd_guard",
+            "        completeModuleCommands(self, false)\n        guard hatchSessionAlive(self, session) else { return }\n",
+            "        completeModuleCommands(self, false)\n",
+            "failed revision completed after disposal",
+        ),
+        (
             "take_empty_cmd_guard",
-            "      completeModuleCommands(self, error.isEmpty)\n      guard hatchSessionAlive(self, session) else { return }\n",
-            "      completeModuleCommands(self, error.isEmpty)\n",
+            "      if sequence == publication.sequence { completeModuleCommands(self, error.isEmpty) }\n      guard hatchSessionAlive(self, session) else { return }\n",
+            "      if sequence == publication.sequence { completeModuleCommands(self, error.isEmpty) }\n",
             "empty take disposal in completeModuleCommands must skip syncTestIdentifiers",
         ),
         (
             "take_empty_id_guard",
-            "        syncTestIdentifiers(session)\n        guard hatchSessionAlive(self, session) else { return }\n",
-            "        syncTestIdentifiers(session)\n",
+            "        syncTestIdentifiers(session)\n        guard hatchSessionAlive(self, session), sequence == publication.sequence else { return }\n",
+            "        syncTestIdentifiers(session)\n        guard sequence == publication.sequence else { return }\n",
             "empty take disposal in syncTestIdentifiers must skip drainWorldCommands",
         ),
         (

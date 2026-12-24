@@ -10,6 +10,8 @@ mod authored;
 mod examples;
 #[path = "table/ios.rs"]
 mod ios;
+#[path = "table/ios_development.rs"]
+mod ios_development;
 #[path = "table/lengths.rs"]
 mod lengths;
 #[path = "table/macos.rs"]
@@ -33,6 +35,8 @@ mod video;
 #[cfg(unix)]
 #[path = "table/web_tests.rs"]
 mod web_tests;
+#[path = "table/windows.rs"]
+mod windows;
 
 use exact_cli::table::{BUDGET, OPERATIONS};
 use exact_op::{Envelope, Verdict};
@@ -533,6 +537,7 @@ fn every_verb_passes_with_an_envelope_its_schema_accepts() {
             "exact check app.contract",
             &[("app.contract", b"component Example\n  view\n    text \"hi\"\n")],
         ),
+        ("exact lsp --json", &[]),
         ("exact check --grammar-textmate", &[]),
         ("exact check --grammar-treesitter", &[]),
         ("exact module new barcode", &[("app.json", b"{}")]),

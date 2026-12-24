@@ -6,10 +6,10 @@
         "sha256": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265"
       },
       "index.html": {
-        "raw": 33135,
-        "sha256": "11f9a2072d115b6ece986d600f6bb35293926b5ed02a6acad5fdedacbda4cae9"
+        "raw": 33273,
+        "sha256": "63c705c5e347a78e9fce7e584f269c3b271b350527acf7f3dd74e9b6115676b5"
       }
     },
-    "inputs_sha256": "359694677e7a92fc049f45d13bda7a6b3211d2b2aeff84399e3dae86ed7cb13d"
+    "inputs_sha256": "0c8bfa464cff7cbb1f7834bb78aea4d313fd2bca892daa42512201115fc37eae"
   }
 }

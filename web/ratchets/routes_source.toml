@@ -83,4 +83,8 @@
 # The links that can miss every route are found at publication and marked on the page (+167).
 # Page slides add a script, a stylesheet and their emission (+127).
 # An action refuses a number from arithmetic that is not finite before a visit stores it (+32 lines).
-lines = 6325
+# The end of a composition carries text that the address check follows (+1 line).
+# A box can keep its place out of Back and Forward, and any other word for it is refused (+40 lines).
+# A session places the window for a page that scrolls the document, under its pinned header (+52 lines).
+# Changes land side by side, so the limit keeps room for about thirty lines.
+lines = 6450

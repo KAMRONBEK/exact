@@ -13,7 +13,7 @@ mod publish;
 pub use publish::publish;
 pub mod swift;
 mod workspace;
-pub use workspace::workspace;
+pub use workspace::{hold, workspace};
 
 fn hex(key: [u8; 32]) -> String {
     key.iter().map(|b| format!("{b:02x}")).collect()

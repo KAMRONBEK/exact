@@ -167,7 +167,7 @@ pub(crate) fn cache_session(
 
 pub(crate) fn open_document(
     title: &str,
-    lang: &str,
+    (lang, rtl): (&str, bool),
     page: &Page,
     styles: (&str, &str, &str),
     viewport: &str,
@@ -200,7 +200,7 @@ pub(crate) fn open_document(
         .collect();
     // Preserve comparison operators in the media prelude. Only raw-text
     // terminators need escaping in the generated size sheet.
-    let sizes = if sizes.is_empty() {
+    let sizes = if sizes.is_empty() || !page.media_styles {
         String::new()
     } else {
         format!(
@@ -218,7 +218,8 @@ pub(crate) fn open_document(
     } else {
         r#"<link rel="icon" href="data:,">"#
     };
-    let mut html = format!("<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\"><title>{}</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1{viewport}\">{icon}{preconnect}{preloads}{order}<style{editable}>{css}{DOCUMENT_BASE_CSS}</style>{sizes}{metadata}{}{app_head}</head><body{mode}{root}>", escape(lang), escape(title), page.host_head);
+    let dir = pick(rtl, r#" dir="rtl""#);
+    let mut html = format!("<!doctype html><html lang=\"{}\"{dir}><head><meta charset=\"utf-8\"><title>{}</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1{viewport}\">{icon}{preconnect}{preloads}{order}<style{editable}>{css}{DOCUMENT_BASE_CSS}</style>{sizes}{metadata}{}{app_head}</head><body{mode}{root}>", escape(lang), escape(title), page.host_head);
     // Leave room for the closing tags before retaining the document for assembly.
     html.reserve_exact(page.html.len() + launch.len() + DOCUMENT_END.len());
     html.push_str(markup);
@@ -414,14 +415,19 @@ pub(crate) fn publish_recorded(
             }
         }
     }
-    if out.exists() {
-        return Err(refusal(
+    let check_replaceable = || match &receipt {
+        _ if !out.exists() => Ok(None),
+        Some(receipt) => receipt.check_replaceable(out).map(Some),
+        None => Err("This build keeps no record".into()),
+    };
+    let unrelated = |reason| {
+        refusal(
             IO,
-            "Output already exists; a build cannot erase unrelated files",
-            "Choose a new output destination",
+            format!("Output already exists; a build cannot erase unrelated files. {reason}"),
+            "Move or delete the output directory, or choose a new output destination",
         )
-        .into());
-    }
+    };
+    check_replaceable().map_err(unrelated)?;
     let parent = out
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -515,11 +521,35 @@ pub(crate) fn publish_recorded(
         };
         measured.push(entry);
     }
-    let mut receipt = receipt.map(|r| r.stage(out, stage.path())).transpose()?;
-    std::fs::rename(stage.path(), out).map_err(io_error(
-        "publish staging directory",
-        "Choose a new output destination in a writable parent and retry",
-    ))?;
+    // Files may have been added while this build was staged.
+    let replaced = check_replaceable().map_err(unrelated)?;
+    let digests = artifacts.iter().map(|a| a.revision.clone());
+    let digests = names.iter().cloned().zip(digests).collect();
+    let mut receipt = receipt
+        .map(|r| r.stage(out, stage.path(), digests))
+        .transpose()?;
+    let publish_error = || {
+        io_error(
+            "publish staging directory",
+            "Choose a new output destination in a writable parent and retry",
+        )
+    };
+    if let Some(sidecar) = replaced {
+        let mut old = tempfile::Builder::new()
+            .prefix(".exact-site-")
+            .tempdir_in(parent)
+            .map_err(publish_error())?;
+        let kept = old.path().join("site");
+        std::fs::rename(out, &kept).map_err(publish_error())?;
+        if let Err(error) = std::fs::rename(stage.path(), out) {
+            // Without the restore, the old site stays in its temporary directory.
+            old.disable_cleanup(std::fs::rename(&kept, out).is_err());
+            return Err(publish_error()(error).into());
+        }
+        let _ = std::fs::remove_file(sidecar);
+    } else {
+        std::fs::rename(stage.path(), out).map_err(publish_error())?;
+    }
     stage.disable_cleanup(true);
     if let Some(receipt) = &mut receipt {
         receipt.disable_cleanup(true);

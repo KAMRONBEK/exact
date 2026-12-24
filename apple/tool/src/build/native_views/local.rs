@@ -2,7 +2,11 @@
 use crate::build::swift_link::{self, SimulatorJobs};
 use crate::{root, run_swift, strings};
 pub use exact_apple_stamp::plist::APPLE_SIGN_IN;
-use exact_apple_stamp::{plist::Entitlements, SdkTarget};
+use exact_apple_stamp::{
+    plist::{requires_healthkit, Entitlements},
+    SdkTarget,
+};
+pub use exact_module_schema::local::protocol_routes;
 use exact_module_schema::{codegen, local, Target};
 use exact_plan::Plan;
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,8 +18,10 @@ use std::path::{Path, PathBuf};
 pub struct Packages {
     providers: Vec<Provider>,
     temporary_files: bool,
+    pub(in crate::build) picked_files: bool,
     safari_services: bool,
     pub apple_sign_in: bool,
+    healthkit: bool,
     pub(in crate::build) receipt: Option<Vec<u8>>,
     graph: super::sdk::Graph,
     lock: PathBuf,
@@ -148,6 +154,7 @@ pub struct ViewRefusal {
 pub(crate) enum RefusalCause {
     MissingProvider,
     MissingPurpose(&'static str),
+    ProtocolHandler,
     Configuration,
 }
 
@@ -193,7 +200,7 @@ pub(crate) fn check_with_requests(
     let general = |message: String| vec![ViewRefusal::from(message)];
     let mut result = Packages {
         calls: has_calls(plan),
-        routes: local::protocol_routes(app).map_err(general)?,
+        routes: protocol_routes(app).map_err(general)?,
         lock: app.join("modules/Package.resolved"),
         views: has_views(plan) || !uses.is_empty(),
         ..Packages::default()
@@ -257,11 +264,18 @@ fn resolve_packages(
         );
         let mut provider = local::apple_provider(app, target, plan, id, &root(), schemas)?;
         let schema = provider.schema;
+        local::check_operation_modes(plan, &schema)?;
         if cfg!(test)
             && schema.package_id == local::media::PACKAGE_ID
-            && app == root().join("modules/packages/media/tests/ios")
+            && ["ios", "record-control"]
+                .iter()
+                .any(|name| app == root().join("modules/packages/media/tests").join(name))
         {
-            provider.sources.push(app.join("AudioInput.swift"));
+            provider
+                .sources
+                .push(root().join("modules/packages/media/tests/ios/AudioInput.swift"));
+            // The test reads its clips as an app's own provider would.
+            provider.picked_files = true;
         }
         let module = codegen::pascal_slug(&schema.package_id);
         let mut provider_type = codegen::swift_provider(&module);
@@ -273,7 +287,10 @@ fn resolve_packages(
         }
         let access = provider.access;
         result.apple_sign_in |= access.names.iter().any(|name| name == APPLE_SIGN_IN);
+        result.healthkit |=
+            target == Target::Ios && access.names.iter().any(|name| requires_healthkit(name));
         result.temporary_files |= provider.temporary_files;
+        result.picked_files |= provider.picked_files;
         result.safari_services |=
             target == Target::Ios && schema.package_id == local::browser::PACKAGE_ID;
         result.purposes.extend(access.purposes);
@@ -286,9 +303,9 @@ fn resolve_packages(
             .collect::<Vec<_>>()
             .join(", ");
         let mut bindings = String::new();
-        for slice in &schema.slices {
-            bindings
-                .push_str(&codegen::generate_swift6(&schema, &slice.name, "ExactModules")?.content);
+        let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
+        for file in codegen::generate_swift6_package(&schema, &slices, "ExactModules")? {
+            bindings.push_str(&file.content);
         }
         bindings.push_str("import Foundation\nimport ExactAppModules\n");
         writeln!(
@@ -386,6 +403,16 @@ fn resolve_packages(
     result
         .routes
         .retain(|scheme, _| !result.callbacks.contains(scheme));
+    contract::native::check_protocol_routes(plan, &result.routes).map_err(|message| {
+        ViewRefusal {
+            node: None,
+            message,
+            cause: RefusalCause::ProtocolHandler,
+        }
+    })?;
+    if result.background_modes.contains("voip") {
+        exact_apple_stamp::classify::check_call_audio(plan)?;
+    }
     if let Some(record) = local::release_record(app, plan, target, calls)? {
         if record.background_audio {
             result.background_modes.insert("audio".into());
@@ -529,6 +556,7 @@ impl Packages {
             self.views || self.calls,
             account,
         );
+        entitlements.healthkit = self.healthkit;
         if self.apple_sign_in {
             entitlements.enable_apple_sign_in();
         }
@@ -553,6 +581,67 @@ impl Packages {
         self.installed_abi = true;
         self.calls = true;
         self.views = true;
+    }
+
+    // Only plain providers have a closed input set. SwiftPM, frameworks and
+    // resource bundles need the complete build and embedding steps on every save.
+    pub(in crate::build) fn simulator_inputs(
+        &mut self,
+        app: &Path,
+        work: &Path,
+    ) -> crate::Result<Option<Vec<(String, String)>>> {
+        use exact_apple_stamp::{fs_confined::read_no_follow, host_manifest::sha256_hex};
+        if !self.can_reuse_host() || !self.shares_compiler_work() {
+            return Ok(None);
+        }
+        for provider in &self.providers {
+            // Decide for the whole graph before redirecting any source to the snapshot.
+            if !provider.directory.starts_with(app)
+                || provider.sources.iter().any(|path| !path.starts_with(app))
+            {
+                return Ok(None);
+            }
+            for dir in ["Frameworks", "Resources"] {
+                let path = provider.directory.join(dir);
+                if path.is_symlink() || path.try_exists()? {
+                    return Ok(None);
+                }
+            }
+        }
+
+        let mut inputs = Vec::new();
+        let snapshot = work.join("inputs");
+        for provider in &mut self.providers {
+            for path in &mut provider.sources {
+                let relative = path.strip_prefix(app).map_err(|e| e.to_string())?;
+                let bytes = read_no_follow(path).map_err(|e| e.to_string())?;
+                inputs.push((relative.display().to_string(), sha256_hex(&bytes)));
+                // Compile the bytes we compared even if the author saves again.
+                let copy = snapshot.join(relative);
+                fs::create_dir_all(copy.parent().unwrap())?;
+                fs::write(&copy, bytes)?;
+                *path = copy;
+            }
+            provider.directory = snapshot.join(
+                provider
+                    .directory
+                    .strip_prefix(app)
+                    .map_err(|e| e.to_string())?,
+            );
+            inputs.push((
+                format!("{} bindings", provider.module),
+                sha256_hex(provider.bindings.as_bytes()),
+            ));
+        }
+        self.lock = snapshot.join("modules/Package.resolved");
+        let mut registry = String::new();
+        self.register_routes(&mut registry);
+        self.emit_registration(&mut registry, Composition::Installed(work));
+        inputs.push((
+            "module registration".into(),
+            sha256_hex(registry.as_bytes()),
+        ));
+        Ok(Some(inputs))
     }
 
     /// Compile only the selected app code. The caller supplies the matching host
@@ -688,7 +777,7 @@ impl Packages {
         self.attach_swift(ctx, sources, Some(&help))
     }
 
-    fn write_receipt(&self, ctx: &Build<'_>) -> Result<(), String> {
+    pub(in crate::build) fn write_receipt(&self, ctx: &Build<'_>) -> Result<(), String> {
         if let Some(bytes) = &self.receipt {
             fs::write(ctx.resources.join("ExactModules.json"), bytes).map_err(|e| e.to_string())?;
         }
@@ -902,6 +991,10 @@ impl Packages {
             }
             if self.temporary_files {
                 runtime.push(sdk.join("ExactTemporaryFiles.swift"));
+            }
+            if self.picked_files {
+                runtime.push(sdk.join("ExactPickedFiles.swift"));
+                runtime.push(root().join("apple/image-pipeline/ExactAppFiles.swift"));
             }
             if self.installed_abi || !self.callbacks.is_empty() {
                 runtime.push(sdk.join("ExactAuthentication.swift"));

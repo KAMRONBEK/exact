@@ -18,9 +18,14 @@ pub fn seven(p: Pose) -> [f32; 7] {
     let q = p.rotation;
     [t.x, t.y, t.z, q.w, q.x, q.y, q.z]
 }
+/// The cases that the sweep replay names. A run of every ignored test names none.
+pub fn cases() -> Vec<usize> {
+    let named = std::env::var("SWEEP_CASES").unwrap_or_default();
+    let named = named.split(',').filter(|case| !case.is_empty());
+    named.map(|case| case.parse().unwrap()).collect()
+}
 pub fn selected(i: usize) -> bool {
-    std::env::var("SWEEP_CASES")
-        .is_ok_and(|s| s.split(',').any(|a| a.parse::<usize>().ok() == Some(i)))
+    cases().contains(&i)
 }
 impl Capture {
     pub fn open(i: usize, div: usize, solids: Vec<Solid>, tris: Vec<[Vec3; 3]>) -> Option<Self> {

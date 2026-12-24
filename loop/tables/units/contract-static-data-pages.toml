@@ -38,6 +38,7 @@ paths = [
   "kernel/tables/schema.json",
   "modules/registry/declarations",
   "plan/tables/format.json",
+  "plan/tests/support/digests.rs",
   "route/src/table.rs",
   "semantics/corpus",
   "session/tests/fixtures/served-products",

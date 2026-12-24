@@ -1,0 +1,1 @@
+typealias ExactMediaModule = VoiceProvider

@@ -158,6 +158,22 @@ async function layoutAcceptance(seed=s=>s,scrollbar=16){
  },seed);
 }
 test('layout viewport includes classic scrollbars and ignores document CSS widths',async()=>{await layoutAcceptance();},60000);
+test('a height change evaluates only the height reader on a large release page', async () => {
+  await onePage('field-readers', 800, async (evaluate, send) => {
+    expect(await evaluate('work.every(n => n > 0)')).toBe(true);
+    await evaluate('work.fill(0)');
+    await send('Emulation.setDeviceMetricsOverride', {width:800, height:700, deviceScaleFactor:1, mobile:false});
+    await fixtureReady({evaluate}, 'height', 'document.querySelector("[data-testid=height]").textContent === "Height 700"');
+    expect(await evaluate('work')).toEqual([0, 1]);
+    await evaluate('work.fill(0)');
+    await send('Emulation.setDeviceMetricsOverride', {width:820, height:700, deviceScaleFactor:1, mobile:false});
+    await fixtureReady({evaluate}, 'width', 'document.body.innerText.includes("Width 820")');
+    expect(await evaluate('work')).toEqual([1, 0]);
+  }, html => {
+    html = once(html, '"Width "+', '(work[0]++,"Width ")+');
+    return once(html, '"Height "+', '(work[1]++,"Height ")+');
+  }, {inject:'globalThis.work = [0, 0]'});
+});
 test('content-box measurement seed fails the same viewport acceptance',async()=>{
  await refuses(layoutAcceptance,s=>once(s,'read:()=>[Math.round(innerWidth),Math.round(innerHeight)]','read:()=>[document.documentElement.clientWidth,document.documentElement.clientHeight]'));
  await expect(layoutAcceptance(s=>s,0)).rejects.toThrow();
@@ -311,7 +327,8 @@ const primitiveProbe=`globalThis.primitiveWork={turns:0,bindings:0,rows:0,sample
 function countPrimitives(s){
  s=once(s,'function turn(body){','function turn(body){primitiveWork.turns++;');
  s=once(s,'function kept(id,key,inputs,compute,site){','function kept(id,key,inputs,compute,site){const uncounted=compute;compute=(...args)=>{if(id.startsWith("binding:"))primitiveWork.bindings++;return uncounted(...args);};');
- s=once(s,'rows.flatMap(v=>{','rows.flatMap(v=>{primitiveWork.rows++;');
+ const row=s.includes('rows.flatMap(v=>{')?'rows.flatMap(v=>{':'for(let i=0;i<rows.length;i++){';
+ s=once(s,row,row+'primitiveWork.rows++;');
  return once(s,'function platformRead(row){','function platformRead(row){primitiveWork.samples++;');
 }
 async function costAcceptance(seed=s=>s){

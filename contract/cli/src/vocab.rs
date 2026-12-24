@@ -16,6 +16,8 @@
 mod card;
 mod concepts;
 mod frames;
+mod json;
+mod near;
 mod recipes;
 
 use concepts::Concept;
@@ -24,7 +26,9 @@ use contract_lower::tags::{self, AttrTarget, Tag};
 use contract_lower::vocab;
 use contract_syntax::HOST_COMMANDS;
 use exact_kernel_style::{PropId, StyleId};
-use serde_json::{json, Value};
+use json::{attr_json, compile_attr_json, everything, heading_json, one_json, tag_json, HEADINGS};
+use near::{named_like, one_edit};
+use serde_json::Value;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: contract vocab [--json] [--all] [<name> …]\n  no name: the card, what an app writes, in one read; --all: every tag, attribute and function\n  names: each one's entry in turn, a recipe (docs/recipes) whole, a pattern's summary (exit 1 if one is unknown); --json: everything, as JSON";
@@ -285,6 +289,7 @@ fn entry(name: &str) -> Option<Entry> {
         "scheduleLocal"
         | "subscribePush"
         | "unsubscribePush"
+        | "pushEvents"
         | "showNotification"
         | "closeNotification"
         | "notificationclick"
@@ -323,84 +328,6 @@ fn entry(name: &str) -> Option<Entry> {
 /// The compiler's refusal of a name nothing admits.
 fn refusal(name: &str) -> String {
     idiom(name).unwrap_or_else(|| refused(name))
-}
-
-/// One name as JSON, and whether it was known.
-fn one_json(name: &str) -> (Value, bool) {
-    if let Some(e) = event(name) {
-        let fields: Vec<Value> = e
-            .fields
-            .iter()
-            .map(|(f, t)| json!({ "name": f, "type": t }))
-            .collect();
-        let handlers: Vec<Value> = e
-            .handlers
-            .iter()
-            .map(|(h, calls)| json!({ "name": h, "calls": calls }))
-            .collect();
-        return (
-            json!({ "name": name, "event": { "fields": fields, "handlers": handlers } }),
-            true,
-        );
-    }
-    let Some(Entry {
-        tag,
-        attr,
-        value_of,
-        open,
-        command,
-        function,
-        part,
-        concept,
-        recipe,
-        pattern,
-    }) = entry(name)
-    else {
-        return (json!({ "name": name, "refused": refusal(name) }), false);
-    };
-    let mut doc = json!({ "name": name });
-    if let Some(tag) = tag {
-        doc["tag"] = tag;
-    }
-    if name == "symbol" {
-        doc["roles"] = exact_kernel_style::generated::SYMBOL_ROLES.to_vec().into();
-    }
-    if let Some(attr) = attr {
-        doc["attribute"] = attr;
-    }
-    if !value_of.is_empty() {
-        doc["valueOf"] = value_of.into();
-    }
-    if let Some(open) = open {
-        doc["note"] = open.into();
-    }
-    if let Some(command) = command {
-        doc["command"] = command.into();
-    }
-    if let Some(f) = &function {
-        doc["function"] = function_json(f);
-    }
-    if let Some(p) = part {
-        doc["part"] =
-            json!({ "module": p.module, "props": p.props, "about": p.about, "call": p.call });
-    }
-    if let Some(c) = concept {
-        // A name the web has and Contract refuses (`every`) says so beside it.
-        if function.is_none() {
-            if let Some(note) = idiom(name) {
-                doc["refusal"] = note.into();
-            }
-        }
-        doc["concept"] = concept_json(&c);
-    }
-    if let Some((recipe, text)) = recipe {
-        doc["recipe"] =
-            json!({ "name": recipe, "path": format!("docs/recipes/{recipe}.md"), "text": text });
-    }
-    if let Some((pattern, about)) = pattern {
-        doc["pattern"] = json!({ "name": pattern, "about": about, "write": format!("contract/reference/docs/patterns/{pattern}/app.contract") });
-    }
-    (doc, true)
 }
 
 /// One name as text, printed (a refusal on stderr), and whether it was
@@ -494,8 +421,8 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
         if name == "resize" {
             println!("  given an action, the element resize event: ResizeObserver's, after layout, with the content box's width and height and its `DOMRectReadOnly`");
         }
-        if matches!(name, "focusin" | "focusout") {
-            println!("  bubbles from the focused child without making this node a Tab stop; an action may take `FocusEvent(target: string, relatedTarget: option<string>)` on every host (`focusout` also fires on a move between descendants and on the focused node's removal)");
+        if matches!(name, "focus" | "blur" | "focusin" | "focusout") {
+            println!("  `focus` and `blur` apply to the control itself. `focusin` and `focusout` bubble without making ancestors Tab stops. Moving between descendants or removing the focused child also sends `focusout`.\n  On the web, `FocusEvent.within` tells whether the other element is this listener or a descendant, even without an ID. Native hosts supply `none` for `relatedTarget` and refuse reads of `within`.");
         }
         if matches!(name, "swiperight" | "swipeleft") {
             println!("  the node follows a sideways drag in that direction (a node may have both), 64 points freely and then a fifth of the finger's travel; its action runs once, when the finger lifts at or past 64 points. The direction is the screen's, in a right-to-left layout too. A finger reaches it only with `touch-action=\"pan-y\"`. A list row's Delete is `delete=` (the concept `swipe`). docs/contract-for-agents.md#swipe-to-reply");
@@ -522,7 +449,7 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
             println!("  on the navigation root (LLP 1115.000 D5.5), the ways through history it offers now: \"back forward\", the default, offers each wherever the router has somewhere to go; \"back\", \"forward\" or \"none\" withholds the rest. Bind it when the app's own Back and Forward go less far than its router's visits (a palette open over the page, a history it caps, a visit it will not return to). On macOS a way withheld is no two-finger swipe AppKit tracks (so no `historyswipe`), no three-finger swipe, no Go ▸ Back or Forward and no mouse side button; with Back withheld the toolbar's Back is disabled. The web's Back and Forward are the browser's, and other hosts ignore it");
         }
         if name == "-exact-return-presses" {
-            println!("  on a container (LLP 1115.000 D7.3). On the Mac, Return presses no focused button: it is a dialog's default button's, as in AppKit, and Space presses the focused one. \"descendants\" asks for Chromium's keys under this node: Return presses the focused button or pressable as Space does, before a dialog's default button, as a focused `<button>` takes Enter on the web. For an app that copies a web app's keys ; \"none\", the default, keeps AppKit's rule. The web already presses a focused button on Enter, and other hosts ignore it");
+            println!("  On iOS and macOS, set `-exact-return-presses=\"default\"` on one alert button to give it Return. A disabled default leaves the alert open. On a Mac container, \"descendants\" makes Return press the focused button like Space and \"none\" restores the system behavior.");
         }
         if name == "menuOrder" {
             println!("  on a menu's trigger: a `popovertarget` button, a `header` button that opens a menu, or a node with `contextPopover`. \"fixed\" shows the menu's rows as written wherever it opens (a list of presets near the bottom of the screen); \"priority\" always puts the first row nearest the finger; \"automatic\", the default, is the platform's: iOS puts the first row nearest the finger only in a menu that opens upward, so a menu that opens from near the bottom shows its rows last first. UIKit's `preferredMenuElementOrder`; the web, the Mac and the other hosts show the rows as written and ignore it");
@@ -622,16 +549,6 @@ fn symbol_roles() -> String {
     )
 }
 
-fn concept_json(c: &Concept) -> Value {
-    json!({
-        "name": c.name,
-        "title": c.title,
-        "names": c.names,
-        "answer": c.answer,
-        "contract": c.contract(),
-    })
-}
-
 /// Why the compiler refuses a name the web has (`sort`, `now`, `padStart`),
 /// with what to write instead; `None` for any other.
 fn idiom(name: &str) -> Option<String> {
@@ -719,88 +636,6 @@ const MEANS: &[(&[&str], &str)] = &[
     ),
 ];
 
-/// The recipes, patterns and concepts whose name is one edit from the name or
-/// has it as a word (`random`, `shuffle`: `random-and-shuffle`; `dates`: the
-/// concept `date`); a concept is also found by the names it answers to.
-fn named_like(name: &str) -> Vec<String> {
-    let q = name.to_lowercase();
-    let like = |candidate: &str| {
-        let whole = candidate.to_lowercase();
-        one_edit(&whole, &q)
-            || (q.len() >= 5 && whole.contains(&q))
-            || whole.split(['-', ':']).any(|w| {
-                !matches!(w, "and" | "that" | "the")
-                    && (w == q
-                        || (q.len() >= 5 && one_edit(w, &q))
-                        || (q.len() >= 4 && w.starts_with(&q))
-                        || (w.len() >= 4 && q.len() <= w.len() + 2 && q.starts_with(w)))
-            })
-    };
-    let recipes = recipes::RECIPES.iter().map(|(r, _)| (*r, "a recipe"));
-    let patterns = recipes::PATTERNS.iter().map(|(p, _)| (*p, "a pattern"));
-    let concepts = concepts::concepts()
-        .into_iter()
-        .filter(|c| like(c.name) || c.names.iter().any(|n| like(n)))
-        .map(|c| (c.name, "a concept"));
-    let mut found: Vec<(&str, &str)> = Vec::new();
-    for (name, kind) in recipes
-        .chain(patterns)
-        .filter(|(n, _)| like(n))
-        .chain(concepts)
-    {
-        // `tabs` is a recipe and a pattern, and one lookup prints both.
-        if !found.iter().any(|(n, _)| *n == name) && found.len() < 4 {
-            found.push((name, kind));
-        }
-    }
-    found
-        .into_iter()
-        .map(|(name, kind)| format!("`contract vocab {name}` ({kind})"))
-        .collect()
-}
-
-/// Whether two names differ by one insertion, deletion, substitution or
-/// swap of neighbours, or by case alone.
-fn one_edit(a: &str, b: &str) -> bool {
-    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-    if a == b {
-        return false;
-    }
-    if a.len() == b.len() && a.iter().zip(&b).all(|(x, y)| x.eq_ignore_ascii_case(y)) {
-        return true;
-    }
-    let prefix = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
-    let (ra, rb) = (&a[prefix..], &b[prefix..]);
-    match ra.len() as isize - rb.len() as isize {
-        0 => {
-            ra[1..] == rb[1..]
-                || (ra.len() >= 2 && ra[0] == rb[1] && ra[1] == rb[0] && ra[2..] == rb[2..])
-        }
-        1 => ra[1..] == *rb,
-        -1 => *ra == rb[1..],
-        _ => false,
-    }
-}
-
-fn function_json(f: &Function) -> Value {
-    let mut doc = json!({
-        "name": f.name,
-        "kind": if f.signature.is_some() { "standard function" } else { "intrinsic" },
-        "signature": f.signature,
-        "rules": f.rows.iter().map(|r| json!({"call": r.call, "rule": r.rule, "example": r.example})).collect::<Vec<_>>(),
-    });
-    if let Some(note) = idiom(&f.name) {
-        doc["note"] = note.into();
-    }
-    if let Some(means) = means(&f.name) {
-        doc["means"] = means.into();
-    }
-    if routed(f) {
-        doc["routes"] = true.into();
-    }
-    doc
-}
-
 /// What a name from elsewhere is written as, from [`MEANS`]: said beside a
 /// function of the same name (`range`, the slider's `type`).
 fn means(name: &str) -> Option<&'static str> {
@@ -845,9 +680,12 @@ fn function_text(f: &Function) -> String {
 /// the notes an app sends are listed whether or not an output is connected.
 const MIDI_SOURCE: &str = "reserved source, `resource midi = exactMIDI() as shape MIDI`: `state`, `inputs` and `outputs` by Web MIDI's names, and `sent`, the last 128 messages that went out ({output, data, timeStamp}) by the runner's clock. `\"\"` is no output: a track's `output=\"\"` and `sendMIDI(\"\", …)` reach no device and need no access, and `sent` lists them with `output: \"\"`, so an activity log shows what plays with no device connected (filter on `output` for what reached one). A message to a named output that is not connected, or before access is granted, goes nowhere: `sendMIDI` and a sequence's notes drop it, the journal (`logs`) says so, and `sent` never lists it (LLP 1125 D6, D7)";
 
-/// `@exact/notifications`' names (LLP 1209.003 D1/D2), which a package declares
-/// in `modules/registry/declarations/notifications.json`.
-const NOTIFICATIONS: &str = "On the web and in standalone iOS and macOS apps without collections, use `scheduleLocal` from `@exact/notifications` with the `notifications.deliver` grant. Pass `body` for detail and `requestPermission=true` from a button press. Standalone iOS apps can call `subscribePush` and `unsubscribePush` with the `notifications.push` grant and an APNs provisioning profile (LLP 1209.003 D1).";
+/// See `modules/registry/declarations/notifications.json` (LLP 1209.003 D1/D2).
+const NOTIFICATIONS: &str = "On the web and in standalone iOS, macOS and Linux apps without collections, use `scheduleLocal` from `@exact/notifications` with the `notifications.deliver` grant. Pass `body` for detail and `requestPermission=true` from a button press. \
+    On Linux, omit the app worker, `host.linux.updates` and `host.linux.drawing`. The desktop controls visibility without a permission prompt. \
+    Grant `notifications.push` for `subscribePush()` and `unsubscribePush()`. Standalone iOS apps need an APNs provisioning profile. \
+    On the web, set `config[\"@exact/notifications\"][\"web.vapidPublicKey\"]` in app.json and subscribe from a button press. \
+    With the same grant, open web pages can read receipts and clicks through `resource alert = pushEvents() as shape PushEvent`.";
 
 /// A host command: an action statement, never a value.
 fn command_text(name: &str) -> String {
@@ -977,197 +815,9 @@ fn rows_of(name: &str, a: &AttrTarget) -> &'static [StyleId] {
     }
 }
 
-fn row_json(row: StyleId) -> Value {
-    let mut doc = json!({
-        "row": row.name(),
-        "codec": vocab::codec(row),
-        "values": vocab::authored_names(row),
-        "default": vocab::default(row),
-    });
-    // LLP 1043.000 §3 D1: keywords the wire keeps and the compiler refuses.
-    if !row.refused_enum_names().is_empty() {
-        doc["refused"] = row.refused_enum_names().into();
-    }
-    // Only a row with entries has the key: none recorded is not "every host draws it".
-    let hosts = vocab::style_hosts(row);
-    if !hosts.is_empty() {
-        doc["hosts"] = hosts
-            .iter()
-            .map(|e| json!({ "host": e.host, "on": e.on, "fidelity": if e.none { "none" } else { "best-effort" }, "why": e.why }))
-            .collect();
-    }
-    doc
-}
-
-fn tag_json(name: &str, t: &Tag) -> Value {
-    let mut doc = json!({
-        "name": name,
-        "node": t.node_type.name(),
-        "family": family(t),
-        "fixedStyles": t.fixed_styles.iter().map(|(row, v)| json!({"row": row.name(), "value": v})).collect::<Vec<_>>(),
-        "fixedProps": t.fixed_props.iter().map(|(p, v)| json!({"prop": p.name(), "value": v})).collect::<Vec<_>>(),
-        "positional": t.positional.map(PropId::name),
-    });
-    if let Some(note) = vocab::tag_note(name) {
-        doc["note"] = note.into();
-    }
-    doc
-}
-
-// LLP 1116.017 D1: the parser consumes these before the tag lookup.
-const HEADINGS: &[&str] = &["h1", "h2", "h3", "h4", "h5", "h6"];
-
-fn heading_json(name: &str) -> Option<Value> {
-    let level = HEADINGS.iter().position(|n| *n == name)? + 1;
-    let mut doc = tag_json(name, &tags::tag("text").unwrap());
-    doc["fixedProps"] = json!([
-        { "prop": PropId::AccessibilityRole.name(), "value": "heading" },
-        { "prop": PropId::AccessibilityHeadingLevel.name(), "value": level.to_string() },
-    ]);
-    doc["note"] = format!("a heading of level {level}: `{name} \"Title\"` is `text \"Title\" role=\"heading\" aria-level={level}`; a level the app computes is written that way").into();
-    Some(doc)
-}
-
-fn compile_attr_json(a: &vocab::CompileAttr) -> Value {
-    json!({
-        "name": a.name,
-        "kind": "compile-time",
-        "accepts": a.accepts,
-        "only": a.only,
-        "note": a.note,
-    })
-}
-
 const GRID_TRACKS: &str = "CSS track lists: none, px, rem, %, fr, auto, min-content, max-content, named lines, fit-content(px or %), minmax(), and repeat() with a count, auto-fill or auto-fit. Lengths accept calc(), min(), max() and clamp() over px, rem and %, including in minmax() and valid repetitions. Percentages use the grid's content box in that axis; negative calculated results clamp to zero. Example: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)). Calculated fit-content(), other length units (em among them), a design token (`var(--name)`) and env() are unsupported; grid-auto-columns/rows are not yet attributes.";
 
 const TEXT_PX_WIDTH: &str = "A fixed ceiling from width or max-width (a number, px, pt, absolute calc(), or em against an authored absolute font), after min-width wins any conflict, can constrain scalable text at accessibility sizes (lower-text-px-width). Express the width and its bounds in rem (width=\"3rem\" or max-width=\"3rem\"), or let content determine the width. A minimum alone supplies no ceiling. The lint is deliberately conservative: it stays silent for unresolved classes, uncertain visibility or sizing, flex sizing that can supersede width without a fixed maximum, and minimum bounds that may grow past the ceiling. Text in absolute or fixed positioning, popovers and dialogs is checked inside that subtree, without counting against enclosing boxes. Text inherits the platform root font. Native Apple controls use the Apple control font, which can scale with Dynamic Type; web controls inherit, and Linux control defaults are fixed. An absolute font size stops scaling within that boundary; inherit and unset use the parent font even on controls. The warning checks layout boxes containing text runs or text fields, including HTML inside SVG foreignObject. It reads lowering’s parent layout, grouped-list typography and known styles. A computed width can still have a fixed maximum; computed fonts remain unknown.";
-
-fn attr_json(name: &str, a: &AttrTarget) -> Value {
-    let mut doc = json!({ "name": name, "kind": kind(a) });
-    match a {
-        AttrTarget::Styles(_) | AttrTarget::Flex | AttrTarget::Shorthand => {
-            doc["rows"] = rows_of(name, a).iter().map(|r| row_json(*r)).collect();
-            if rows_of(name, a).iter().any(|r| vocab::takes_roles(*r)) {
-                let (exact, css) = vocab::color_roles();
-                doc["roles"] = json!({ "exact": exact, "css": css });
-            }
-        }
-        AttrTarget::Prop(p) | AttrTarget::InvertedBoolProp(p) => {
-            doc["prop"] = p.name().into();
-            doc["type"] = prop_type(*p).into();
-            if let Some(accepts) = vocab::accepts(*p) {
-                doc["accepts"] = accepts.into();
-            }
-        }
-        AttrTarget::Handler(event) => {
-            doc["event"] = (*event).into();
-            if let Some(calls) = contract_types::handler_signature(name) {
-                doc["calls"] = calls.into();
-                // The same signature as data: what its action declares, then optionally its record.
-                doc["params"] = contract_types::handler_parameters(name, None)
-                    .iter()
-                    .map(|(name, ty)| json!({ "name": name, "type": ty }))
-                    .collect();
-                if let Some(record) = contract_types::event_record(name) {
-                    doc["record"] = record.into();
-                }
-            }
-            if name == "contextmenu" {
-                doc["note"] = CONTEXTMENU.into();
-            }
-            if name == "navigate" {
-                doc["note"] = NAVIGATE.into();
-            }
-        }
-        AttrTarget::Surface => {}
-        AttrTarget::DataTransfer => {
-            doc["type"] = TRANSFER.into();
-            doc["props"] = json!(vocab::TRANSFER_FIELDS.map(|(_, p)| p.name()));
-        }
-        AttrTarget::MediaMetadata => {
-            doc["type"] = METADATA.into();
-            doc["props"] = json!(["mediaTitle", "mediaArtist", "mediaAlbum", "mediaArtwork"]);
-        }
-    }
-    if let Some(only) = only_on(name) {
-        doc["only"] = only.into();
-    }
-    if let Some(note) = frames::note(name).or_else(|| vocab::host_note(name)) {
-        let key = if doc.get("note").is_some() {
-            "iframe"
-        } else {
-            "note"
-        };
-        doc[key] = note.into();
-    }
-    if name == "type" {
-        doc["note"] = SEARCH_TYPE.into();
-    }
-    if name == "autocapitalize" {
-        doc["note"] = AUTOCAPITALIZE.into();
-    }
-    if matches!(name, "scroll-start" | "scrollFollowEnd") {
-        doc["note"] = TRANSCRIPT_END.into();
-    }
-    if name == "reach-margin" {
-        doc["note"] = REACH_MARGIN.into();
-    }
-    if name == "keep-mounted" {
-        doc["note"] = KEEP_MOUNTED.into();
-    }
-    if name == "accept" {
-        doc["note"] = "On input type=file, omit, leave empty, or use */* for any file; specific types are media or app file_handlers types".into();
-    }
-    if matches!(name, "width" | "font-size") {
-        doc["note"] = TEXT_PX_WIDTH.into();
-    }
-    if matches!(name, "grid-template-columns" | "grid-template-rows") {
-        doc["note"] = GRID_TRACKS.into();
-    }
-    if name == "buttonStyle" {
-        doc["values"] = exact_kernel_style::generated::BUTTON_STYLES.into();
-        doc["note"] = vocab::BUTTON_DEFAULT_NOTE.into();
-    }
-    if name == "appearance" {
-        doc["note"] = APPEARANCE.into();
-    }
-    if name == "color-scheme" {
-        doc["note"] = COLOR_SCHEME.into();
-    }
-    if name == "navigationDetent" {
-        doc["note"] = DETENT.into();
-    }
-    if name == "border-radius" {
-        doc["note"] = SHEET_RADIUS.into();
-    }
-    if name == "overflow-wrap" {
-        doc["note"] = OVERFLOW_WRAP.into();
-    }
-    if name == "transform" {
-        doc["note"] = vocab::BOX_TRANSFORM_REFUSAL.into();
-    }
-    if matches!(name, "reachstart" | "reachend") {
-        doc["note"] = vocab::collection_edge_refusal(name).into();
-    }
-    doc
-}
-
-fn everything() -> Value {
-    json!({
-        "tags": vocab::tags().iter().map(|(n, t)| tag_json(n, t))
-            .chain(HEADINGS.iter().filter_map(|n| heading_json(n))).collect::<Vec<_>>(),
-        "attributes": vocab::attrs().iter().map(|(n, a)| attr_json(n, a))
-            .chain(vocab::COMPILE_ATTRS.iter().map(compile_attr_json)).collect::<Vec<_>>(),
-        "renamed": vocab::renamed().iter().map(|(n, r)| json!({"name": n, "use": r})).collect::<Vec<_>>(),
-        "html": vocab::html_tags().iter().map(|(n, h)| json!({"name": n, "hint": h})).collect::<Vec<_>>(),
-        "head": tags::HEAD_FIELDS,
-        "contextual": vocab::CONTEXTUAL.iter().map(|(n, on)| json!({"name": n, "only": on})).collect::<Vec<_>>(),
-        "commands": HOST_COMMANDS,
-        "functions": functions::functions().iter().map(function_json).collect::<Vec<_>>(),
-        "concepts": concepts::concepts().iter().map(concept_json).collect::<Vec<_>>(),
-        "notes": { "modules": vocab::MODULE_NOTE, "data": vocab::DATA_NOTE },
-    })
-}
 
 fn tag_text(t: &Tag) -> String {
     let mut text = format!("{} ({})", t.node_type.name(), family(t));
@@ -1332,7 +982,7 @@ fn attr_detail(name: &str, a: &AttrTarget) -> Vec<String> {
                 return vec![line, KEEP_MOUNTED.into()];
             }
             if name == "accept" {
-                return vec![line, "on input type=file: omit, leave empty, or use */* for any file; specific types are media or app file_handlers types".into()];
+                return vec![line, contract_lower::controls::PICKER_ADMISSION.into()];
             }
             vec![line]
         }

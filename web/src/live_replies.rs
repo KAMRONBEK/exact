@@ -249,7 +249,9 @@ pub fn content(plan: &Plan, site: usize, text: String) -> String {
         format!("text:{text}")
     }
 }
-pub fn emit(plan: &Plan, census: &mut Census, js: &mut String) {
+
+pub fn stream_callbacks(plan: &Plan, census: &mut Census) -> String {
+    let mut js = String::new();
     let replies = &plan.facts.replies;
     if !replies.streams.is_empty() {
         js.push_str("const eventStreams={");
@@ -276,6 +278,14 @@ pub fn emit(plan: &Plan, census: &mut Census, js: &mut String) {
             ));
         }
         js.push_str("};\n");
+    }
+    js
+}
+
+pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
+    let replies = &plan.facts.replies;
+    if !callbacks.is_empty() {
+        js.push_str(callbacks);
         js.push_str(include_str!("event_stream.js"));
     }
     if replies.editor || !replies.sites.is_empty() {

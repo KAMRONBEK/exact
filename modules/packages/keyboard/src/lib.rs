@@ -220,6 +220,7 @@ pub fn schema() -> ModuleSchema {
             callbacks: vec![],
             durable: None,
             grants: vec![],
+            read_only: false,
             requires_user_activation: false,
             requires_foreground: true,
             doc: "Dismiss active software keyboard.".into(),

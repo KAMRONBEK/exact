@@ -24,6 +24,14 @@ pub fn prior_from_boot_id(prior_os_boot_id: u64) -> PriorTermination {
     }
 }
 
+/// A crash the system recorded for a boot attempt, or nothing for boot ID 0.
+pub fn prior_crash(boot_id: u64, now_ms: u64) -> PriorTermination {
+    match boot_id {
+        0 => PriorTermination::Unknown,
+        id => PriorTermination::Crashed(BootId(id), now_ms),
+    }
+}
+
 /// Hard upper bound on serialized signed metadata JSON before parsing (16 roots + targets + timestamp + manifest + framing).
 pub const METADATA_JSON_LIMIT: usize = 256 * 1024;
 /// Hard upper bound on a single-document JSON [`SignedUpdateBundle`] before pre-signature parsing.

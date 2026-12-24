@@ -1,0 +1,27 @@
+check = "cargo test -p exact-linux"
+
+gate = false
+
+package = "exact-linux"
+
+# What linux-desktop reads and linux-desktop-common-apps, which has the package, does not.
+paths = [
+  "apps/apple-appearance",
+  "apps/apple-gestures",
+  "apps/apple-images",
+  "apps/apple-list",
+  "apps/apple-tabs",
+  "apps/apple-vectors",
+  "apps/badge",
+  "apps/frame",
+  "apps/navigation-forms",
+  "apps/shop",
+  "apps/stocktake",
+  "apps/studio",
+  "apps/web-fixture/app.contract",
+  "apps/web-fixture/app.json",
+  "apps/web-fixture/article.contract",
+  "apps/web-fixture/assets",
+]
+
+reason = "Run every default Linux host test. linux-host and linux-desktop name their test programs in the gate, so a new program runs here until one of them names it."

@@ -1,0 +1,4 @@
+{
+  "app": { "name": "Koma", "id": "dev.exact.koma" },
+  "grants": ["device.global-shortcuts"]
+}

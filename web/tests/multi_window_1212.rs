@@ -377,6 +377,7 @@ component NotFound
     assert!(out.contains("routeSplits="));
     assert!(out.contains("routeFoldMedia=matchMedia('(horizontal-viewport-segments:2)')"));
     assert!(out.contains("routeSplitDeclCommit"));
+    assert!(!out.contains("routeSplitOpen"));
     assert!(out.contains(":not([data-route-list])"));
     // P9 (LLP 1212.002 D2): fixed split emits 0 B splitter code.
     assert!(!out.contains("routeSplitSyncRail"));
@@ -557,6 +558,7 @@ component Folders
     goFolder: action
   view
     column
+      text (splitCollapsed(nav, "folders") ? "List" : "Shortcuts")
       link href="/folders/7"
         text "Folder 7"
       button press=goFolder
@@ -626,6 +628,7 @@ component NotFound
     assert!(mem_js.contains("export function mount(host,opts={})"));
     assert!(mem_js.contains("customElements.define(\"x-notes-embed\""));
     assert!(mem_js.contains("@container exact-split (min-width:600px)"));
+    assert!(mem_js.contains("routeSplitOpen"));
     assert!(mem_js.contains("@scope ([data-exact-app="));
     assert!(mem_js.contains("const doc=r.getRootNode()"));
     assert!(mem_js.contains("a&&r.contains(a)"));

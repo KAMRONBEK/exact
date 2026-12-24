@@ -1,8 +1,8 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -780,9 +780,6 @@
+@@ -791,9 +791,6 @@
      }
-
+ 
      fn upgrade_trust(&self, mut trust: TrustState, boot: &BootRecord) -> Result<TrustState> {
 -        if trust.root_version < boot.root_floor && self.bootstrap.root_version < boot.root_floor {
 -            return Err(Error::StaleTrust);

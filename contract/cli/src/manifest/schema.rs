@@ -134,6 +134,17 @@ impl super::Manifest {
 
 pub(super) fn check(value: &Value, issues: &mut Issues<'_>) {
     validate(value, &SCHEMA.root, "", issues);
+    for field in ["in_editors", "repeat"] {
+        if let Some(list) = value["web_shortcuts"][field].as_array() {
+            for (i, entry) in list.iter().enumerate() {
+                if let Some(chord) = entry.as_str() {
+                    if let Err(why) = contract_analyze::split_chord(chord, "Mod") {
+                        issues.add("manifest-value", format!("/web_shortcuts/{field}/{i}"), why);
+                    }
+                }
+            }
+        }
+    }
     if value.pointer(super::Manifest::ANDROID_MINIMUM).is_some() {
         let world = value.pointer("/worlds/world").is_some();
         if let Err(why) = super::Manifest::android_minimum(value, world, None) {

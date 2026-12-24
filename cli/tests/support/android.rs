@@ -22,6 +22,16 @@ pub fn executable(path: &Path) -> PathBuf {
     path.to_owned()
 }
 
+/// A launcher without the executable bit, as Android Studio can install it.
+#[cfg(unix)]
+pub fn kotlin(root: &Path) -> PathBuf {
+    let launcher = executable(&root.join("kotlin/bin/kotlinc"));
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o644)).unwrap();
+    fs::create_dir_all(root.join("kotlin/lib")).unwrap();
+    fs::write(root.join("kotlin/lib/kotlin-stdlib.jar"), []).unwrap();
+    launcher
+}
+
 /// Pair each tool with the remedy for its absence.
 pub fn install(root: &Path, sdk: &Path) -> [(PathBuf, &'static str); 6] {
     let host = if cfg!(windows) {
@@ -58,6 +68,11 @@ pub fn install(root: &Path, sdk: &Path) -> [(PathBuf, &'static str); 6] {
     );
     #[cfg(unix)]
     let archiver = (executable(&root.join("bin/zip")), "install zip");
+    #[cfg(unix)]
+    {
+        executable(&root.join("bin/python3"));
+        kotlin(root);
+    }
     [
         (aapt, "sdkmanager 'build-tools;37.0.0'"),
         (dex, "sdkmanager 'build-tools;37.0.0'"),
@@ -72,5 +87,9 @@ pub fn configure(command: &mut std::process::Command, root: &Path) {
     command
         .env("JAVA_HOME", root.join("jdk"))
         .env("RUSTUP_HOME", root.join("rustup"))
+        // The home directory can also hold a Kotlin compiler.
+        .env("HOME", root)
+        .env("KOTLINC", root.join("kotlin/bin/kotlinc"))
+        .env_remove("KOTLIN_STDLIB")
         .env("PATH", root.join("bin"));
 }

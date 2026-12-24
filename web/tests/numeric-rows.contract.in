@@ -29,6 +29,8 @@ component App:
       view width=60 aspect-ratio=`${n} / 1` transform-origin=`${n}px 1px` testId="mixed"
       view width=60 aspect-ratio=`${invalid == "width" ? -n : n}/${invalid == "height" ? -n : n + 1}` testId="ratio"
       view width=40 height=10 transform-origin=`${-n}px ${n}px` testId="origin"
+      view padding-inline=(n + 1) margin-inline=`${-n}px` position="relative" inset-inline-start=(-n) testId="edges"
+      view position="relative" inset-inline-end=`${-n}px` testId="trailing"
       svg width=100 height=100:
         circle cx=(-n) cy=(1 - n) r=(invalid == "r" ? -n : n) testId="circle"
         rect x=(-n) y=(1 - n) width=20 height=20 rx=(invalid == "rx" ? -n : n) ry=(invalid == "ry" ? -n : n + 1) testId="rect"

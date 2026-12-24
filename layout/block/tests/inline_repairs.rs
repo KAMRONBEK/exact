@@ -510,3 +510,36 @@ fn a_parent_ends_at_a_cleared_empty_block_whose_margin_clearance_overrides() {
     assert_eq!(scene.records[&(cleared, 0)].placement.offset.y, px(21));
     assert_eq!(scene.records[&(parent, 0)].geometry.size.height, px(21));
 }
+
+/// The width of a float around a box with no place of its own, or around columns, is the same
+/// in one poll and in many.
+#[test]
+fn a_float_is_as_wide_as_its_content_with_any_budget() {
+    // `position` does not apply to a box that is not made (CSS Display 3 §2.5).
+    let contents = BoxStyle {
+        display: Display::Contents,
+        position: Position::Absolute,
+        ..Default::default()
+    };
+    let mut columns = block();
+    columns.column_style_mut().width = Some(px(50));
+    for (style, text, width) in [(contents, "ab", 32), (columns, "", 50)] {
+        for budget in [1, 7, u32::MAX] {
+            let mut tree = SimpleTree::default();
+            let root = tree.insert(None, block());
+            let float = BoxStyle {
+                float: FloatSide::Left,
+                ..block()
+            };
+            let float = tree.insert(Some(root), float);
+            let child = tree.insert(Some(float), style.clone());
+            tree.set_text(child, text.into());
+            let mut registry = registry();
+            exact_layout_columns::register_columns(&mut registry);
+            let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+            let done = run(&mut job, root, 300, budget);
+            let placed = job.arena().get(done.root).children.get(0).unwrap().fragment;
+            assert_eq!(job.arena().get(placed).size.width, px(width), "{budget}");
+        }
+    }
+}

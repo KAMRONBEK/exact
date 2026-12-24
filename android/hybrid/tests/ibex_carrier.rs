@@ -51,8 +51,10 @@ fn non_ibc_boot_and_stub_isolation_contracts_hold() {
         "base Native.kt must carry zero IBC JNI methods (P9)"
     );
     assert!(
-        real.contains("assets.open(\"app.ibc\")") && real.contains("IbexNative"),
-        "real ExactIbexBoot must read app.ibc fail-closed and call IbexNative"
+        real.contains("context.releaseFiles().open(\"app.ibc\")")
+            && !real.contains("assets.open")
+            && real.contains("IbexNative"),
+        "real ExactIbexBoot must read app.ibc of the release that runs fail-closed and call IbexNative"
     );
     assert!(
         !real.contains("UnsatisfiedLinkError"),
@@ -384,13 +386,19 @@ component App:
         for (sequence, text) in [(1, "changed"), (2, "again")] {
             let now_ms = sequence * 10;
             let bytes = Value::from(text).to_bytes();
-            assert!(session.publish_local_sample(ticket, sequence, &bytes, now_ms));
+            assert_eq!(
+                session.publish_local_sample(ticket, sequence, &bytes, now_ms),
+                Some(exact_engine_api::Verdict::Accepted)
+            );
             mirror.apply(&session.take_and_acknowledge_delta().unwrap());
             assert_eq!(
                 mirror.texts_under(mirror.roots[0]),
                 [format!("Direct: {text}"), format!("Echo: {text}")]
             );
-            assert!(!session.publish_local_sample(ticket, sequence, &bytes, now_ms));
+            assert_eq!(
+                session.publish_local_sample(ticket, sequence, &bytes, now_ms),
+                None
+            );
             assert!(session.take_and_acknowledge_delta().is_none());
         }
     }

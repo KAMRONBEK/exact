@@ -35,7 +35,7 @@ pub fn variant(
                     group: 0,
                     binding: 1,
                     visibility: Stages::Fragment,
-                    kind: BindingKind::Texture,
+                    kind: BindingKind::TextureUnfilterable,
                     min_binding_size: 0,
                 }],
                 vertex_inputs: vec![],

@@ -381,18 +381,6 @@ fn a_state_may_declare_its_type_and_a_derive_is_told_its_type_is_inferred() {
 }
 
 #[test]
-fn an_html_label_names_the_text_and_the_field_name() {
-    let src = "component App\n  view\n    label \"Name\"\n";
-    let error = contract::compile(src).unwrap_err();
-    assert!(
-        error
-            .message
-            .contains("a label is `text` beside its field, and the field is named by `aria-label`"),
-        "{error}"
-    );
-}
-
-#[test]
 fn a_view_when_and_a_state_as_name_the_contract_form() {
     let view_if = "component App\n  state on = false\n  view\n    column\n      when on\n        text \"a\"\n      else\n        text \"b\"\n";
     let error = contract::compile(view_if).unwrap_err();
@@ -426,29 +414,21 @@ fn a_view_when_and_a_state_as_name_the_contract_form() {
 
 #[test]
 fn invalid_position_literals_name_the_value_and_the_fix() {
-    for position in ["fixed", "fixd"] {
-        let mut expected = format!(
-            "`position=\"{position}\"` is not a valid `position`: expected one of \"relative\", \"absolute\", \"static\", \"sticky\""
-        );
-        if position == "fixed" {
-            expected.push_str("; `fixed` is not a row (LLP 1001): pin a box to the viewport with `absolute`, directly inside a viewport-sized root that does not scroll (its content scrolls in a `scroll` beside it)");
-        }
-        for (tag, attrs) in [
-            ("text \"toast\"", "bottom=0"),
-            ("column", "top=0"),
-            ("column", "top=0 opacity=0.5"),
-            ("column", "top=0 transition=\"opacity 200ms\""),
-            ("column", "top=0 overflow=\"hidden\""),
-            ("column", "top=0 translate=\"1px 0\""),
-            ("scroll", "top=0 height=100"),
-        ] {
-            let src = format!(
-                "component App\n  view\n    column\n      {tag} position=\"{position}\" {attrs}\n"
-            );
-            let error = contract::compile(&src).unwrap_err();
-            assert_eq!(error.id, "lower-attr-value", "{src}: {error}");
-            assert_eq!(error.message, expected, "{src}: {error}");
-        }
+    let expected = r#"`position="fixd"` is not a valid `position`: expected one of "relative", "absolute", "static", "sticky", "fixed""#;
+    for (tag, attrs) in [
+        ("text \"toast\"", "bottom=0"),
+        ("column", "top=0"),
+        ("column", "top=0 opacity=0.5"),
+        ("column", "top=0 transition=\"opacity 200ms\""),
+        ("column", "top=0 overflow=\"hidden\""),
+        ("column", "top=0 translate=\"1px 0\""),
+        ("scroll", "top=0 height=100"),
+    ] {
+        let src =
+            format!("component App\n  view\n    column\n      {tag} position=\"fixd\" {attrs}\n");
+        let error = contract::compile(&src).unwrap_err();
+        assert_eq!(error.id, "lower-attr-value", "{src}: {error}");
+        assert_eq!(error.message, expected, "{src}: {error}");
     }
 }
 
@@ -500,8 +480,8 @@ fn an_unsupported_logical_box_property_names_the_available_longhands() {
             "`padding-block-start` is not admitted: write `padding-top`",
         ),
         (
-            "margin-inline-start=4",
-            "`margin-inline-start` is not admitted: write `margin-left` in a left-to-right flow",
+            "margin-block-end=4",
+            "`margin-block-end` is not admitted: write `margin-bottom`",
         ),
         (
             "inset-block=0",

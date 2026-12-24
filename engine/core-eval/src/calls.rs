@@ -164,6 +164,7 @@ roster! {
         Sin => sin,
         Cos => cos,
         CalendarDiff => calendar_diff,
+        CalendarAdd => calendar_add,
         FormatDecimal => format_decimal,
         FormatDate => format_date,
         FormatNumber => format_number,
@@ -331,13 +332,23 @@ impl Args<'_> {
     fn format_time(&self) -> Result<Value, Trap> {
         self.localized_format(Stdlib::FormatTime)
     }
+    fn calendar_unit(&self) -> Result<exact_stdlib::time::CalendarUnit, Trap> {
+        use exact_stdlib::time::CalendarUnit::*;
+        match self.text(2)? {
+            "years" => Ok(Years),
+            "months" => Ok(Months),
+            "days" => Ok(Days),
+            _ => Err(self.mismatch()),
+        }
+    }
+    fn calendar_add(&self) -> Result<Value, Trap> {
+        use exact_stdlib::time::calendar_add;
+        let key = calendar_add(self.text(0)?, self.number(1)?, self.calendar_unit()?);
+        Ok(key.map_or(Value::NONE, |s| Value::some(s.into())))
+    }
     fn calendar_diff(&self) -> Result<Value, Trap> {
-        let months = match self.text(2)? {
-            "years" => false,
-            "months" => true,
-            _ => return Err(self.mismatch()),
-        };
-        let n = exact_stdlib::time::calendar_diff(self.text(0)?, self.text(1)?, months);
+        use exact_stdlib::time::calendar_diff;
+        let n = calendar_diff(self.text(0)?, self.text(1)?, self.calendar_unit()?);
         Ok(n.map_or(Value::NONE, |n| Value::some(Value::Number(n as f64))))
     }
     /// A mapping that changes nothing answers with its argument, as the current engine does.

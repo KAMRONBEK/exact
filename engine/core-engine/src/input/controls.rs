@@ -7,16 +7,46 @@ fn control_event(value: &Value, checked: bool) -> Value {
 }
 
 #[cfg(any(not(exact_core_product), exact_native, feature = "form-controls"))]
-fn toggle_event(props: &Properties, checked: bool) -> Value {
+fn own_value(props: &Properties) -> Value {
     use exact_core::scene_delta::StringProperty;
     // An explicit empty value stays empty. Only an omitted value defaults to "on".
-    let value = props
+    props
         .string(StringProperty::Value)
-        .map_or_else(|| Value::str("on"), |text| text.with_str(Value::str));
-    control_event(&value, checked)
+        .map_or_else(|| Value::str("on"), |text| text.with_str(Value::str))
 }
 
-#[cfg(any(exact_native, all(feature = "form-controls", not(exact_core_no_std))))]
+#[cfg(any(not(exact_core_product), exact_native, feature = "form-controls"))]
+fn toggle_event(props: &Properties, checked: bool) -> Value {
+    control_event(&own_value(props), checked)
+}
+
+/// Whether the control already shows this value, so choosing it again reports nothing.
+/// A control without an authored value keeps none here and always reports.
+#[cfg(not(exact_core_product))]
+fn shows(kind: Kind, props: &Properties, payload: &Value) -> bool {
+    use exact_core::scene_delta::StringProperty;
+    let checked = || props.flag(PropId::Checked as u16);
+    match kind {
+        Kind::Radio => checked() == Some(true),
+        Kind::Checkbox | Kind::Switch => checked().map(Value::Bool).as_ref() == Some(payload),
+        Kind::Select => props
+            .string(StringProperty::Value)
+            .zip(payload.as_str())
+            .is_some_and(|(value, text)| value == text),
+        Kind::Range => props.string(StringProperty::Value).is_some_and(|text| {
+            let (min, max, step) = crate::carried::range_bounds_from_props(props);
+            let shown = text.with_str(|s| crate::carried::shown_range_value(min, max, step, s));
+            Value::Number(shown) == *payload
+        }),
+        _ => false,
+    }
+}
+
+#[cfg(any(
+    not(exact_core_product),
+    exact_native,
+    all(feature = "form-controls", not(exact_core_no_std))
+))]
 pub(crate) fn control_args(
     node_kind: Option<Kind>,
     value: &str,
@@ -49,6 +79,7 @@ pub(crate) fn control_args(
                     crate::carried::sanitize_range_value(min, max, step, parsed)
                 })
                 .unwrap_or(parsed);
+            let sanitized = if sanitized == 0.0 { 0.0 } else { sanitized };
             let text = Value::str(&format!("{sanitized}"));
             (Value::Number(sanitized), control_event(&text, false))
         }
@@ -63,14 +94,7 @@ pub(crate) fn control_args(
 // Import URLs stay on the device. Each selected file contributes four UTF-8
 // fields. A filename can include newlines but never a NUL. Picked fields
 // follow contract/types/src/selection.rs, including absent media metrics.
-#[cfg(any(
-    all(
-        not(exact_core_product),
-        any(test, exact_native, feature = "development")
-    ),
-    exact_file_input,
-    feature = "form-controls"
-))]
+#[cfg(any(not(exact_core_product), exact_file_input, feature = "form-controls"))]
 fn picked_files(wire: &str, multiple: bool) -> Option<exact_plan::Value> {
     let mut fields = wire.split('\0');
     let mut files = Vec::new();
@@ -101,10 +125,7 @@ fn picked_files(wire: &str, multiple: bool) -> Option<exact_plan::Value> {
 }
 
 #[cfg(any(
-    all(
-        not(exact_core_product),
-        any(test, exact_native, feature = "development")
-    ),
+    not(exact_core_product),
     exact_file_input,
     feature = "form-controls",
     all(exact_native, exact_mac_paste)
@@ -126,6 +147,34 @@ pub(super) fn clipboard_event(wire: &str) -> Option<exact_plan::Value> {
             Value::list(paths.into_iter().map(Value::str).collect()),
         ])
     })
+}
+
+/// The host sends `bytes` of HTML before the text. A plan whose handlers do not read it has no
+/// field for it.
+#[cfg(any(test, all(exact_native, exact_mac_paste_html)))]
+pub(super) fn clipboard_html_event(
+    wire: &str,
+    bytes: u64,
+    field: bool,
+) -> Option<exact_plan::Value> {
+    use exact_plan::Value;
+    let at = wire.find('\0')? + 1;
+    let end = at.checked_add(usize::try_from(bytes).ok()?)?;
+    let html = wire.get(at..end)?;
+    let event = clipboard_event(&[&wire[..at], &wire[end..]].concat())?;
+    let Value::Record(fields) = &event else {
+        return None;
+    };
+    if !field {
+        return Some(event);
+    }
+    let html = match html {
+        "" => Value::NONE,
+        html => Value::some(Value::str(html)),
+    };
+    Some(Value::record(
+        fields.iter().cloned().chain([html]).collect(),
+    ))
 }
 
 #[cfg(any(not(exact_core_product), exact_date_input))]
@@ -198,6 +247,7 @@ where
         payload: Value,
         record: Value,
         writes: &mut Vec<Write>,
+        #[cfg(exact_engine_development)] change_handler: Option<&mut Option<String>>,
     ) -> Verdict {
         use EventKind::{Change, Input};
         let (has_input, has_change) = events;
@@ -215,26 +265,32 @@ where
         if verdict != Verdict::Accepted || !has_change {
             return verdict;
         }
-        let still_live = self.session.as_ref().is_some_and(|session| {
+        let change = self.session.as_ref().and_then(|session| {
             let reader = session.reader();
-            let Some(row) = reader.get(id) else {
-                return false;
-            };
+            let row = reader.get(id)?;
             #[cfg(all(feature = "form-controls", exact_dynamic_host, not(exact_native)))]
             if self.view.status.routed()
                 || modal.as_ref() != session.open_modals().and_then(|m| m.last())
             {
-                return false;
+                return None;
             }
-            !self.view.slot_inert(&reader, id)
-                && !self.view.slot_disabled(&reader, id)
-                && still_valid(self, &row.properties)
-                && session.handler(id, Change).is_some()
+            if self.view.slot_inert(&reader, id)
+                || self.view.slot_disabled(&reader, id)
+                || !still_valid(self, &row.properties)
+            {
+                return None;
+            }
+            session.handler(id, Change)
         });
-        if still_live {
+        if let Some(_action) = change {
             let refused_before = self.log.refused.len();
             if self.deliver_action_args(id, Change, &args, writes) != Verdict::Accepted {
                 self.log.refused.truncate(refused_before);
+            } else {
+                #[cfg(exact_engine_development)]
+                if let Some(handler) = change_handler {
+                    *handler = Some(self.plan.str(self.plan.action(_action).name).into());
+                }
             }
         }
         Verdict::Accepted
@@ -303,6 +359,27 @@ where
         exact_engine_development,
         all(feature = "form-controls", exact_dynamic_host, not(exact_native))
     ))]
+    pub(crate) fn dialog_target(&self, props: &Properties, dismissal: bool) -> bool {
+        use exact_core::scene_delta::StringProperty::{RoleTokens, SemanticTag};
+        let dialog = props.string(SemanticTag).is_some_and(|v| v == "dialog");
+        if dialog || !dismissal || !self.authored_test() {
+            return dialog;
+        }
+        exact_core::DialogTarget::Modal.accepts(
+            dialog,
+            props
+                .string(RoleTokens)
+                .is_some_and(|v| v.with_str(exact_core_plan::native_tables::is_alertdialog_role)),
+            props
+                .carried()
+                .is_some_and(|set| set.get(PropId::Popover as u16).is_some()),
+        )
+    }
+
+    #[cfg(any(
+        exact_engine_development,
+        all(feature = "form-controls", exact_dynamic_host, not(exact_native))
+    ))]
     pub(crate) fn dispatch_dialog(
         &mut self,
         invoker: SlotId,
@@ -310,7 +387,7 @@ where
         writes: &mut Vec<Write>,
         stale: impl Fn(&Self) -> bool,
     ) -> Verdict {
-        use exact_core::scene_delta::StringProperty::{Id, SemanticTag};
+        use exact_core::scene_delta::StringProperty::Id;
         use EventKind::{Cancel, Close, Press};
         use Verdict::{Accepted, Dropped};
         let command = input.command.as_deref().unwrap_or("request-close");
@@ -333,14 +410,17 @@ where
                 || s.commands()
                     .iter()
                     .any(|(k, _)| matches!(k.as_str(), "close" | "showModal"))
-                || !props.string(SemanticTag).is_some_and(|v| v == "dialog")
+                || !engine.dialog_target(&props, input.command.is_none())
                 || !props.string(Id).is_some_and(|v| v == input.name.as_str())
                 || engine.view.slot_inert(&reader, invoker)
-                || engine.view.slot_disabled(&reader, invoker)
             {
                 return None;
             }
             if let Some(expected) = &input.command {
+                // `disabled` applies to the button. It has no meaning on a dialog.
+                if engine.view.slot_disabled(&reader, invoker) {
+                    return None;
+                }
                 let (action, name) = crate::carried::dialog_command_of(s, invoker)?;
                 if &action != expected || name != input.name {
                     return None;
@@ -456,6 +536,7 @@ where
             files,
             control_event(&Value::str(""), false),
             writes,
+            None,
         )
     }
 
@@ -511,6 +592,8 @@ where
             value,
             record,
             writes,
+            #[cfg(exact_engine_development)]
+            None,
         )
     }
 
@@ -575,37 +658,174 @@ where
             payload,
             record,
             writes,
+            #[cfg(exact_engine_development)]
+            None,
         )
     }
 
-    /// A native switch sends input and change before its trailing press.
+    /// Choose the first enabled match. After input only that option can finish the edit,
+    /// even if a different option with the same value has become available.
     #[cfg(not(exact_core_product))]
-    pub(super) fn dispatch_toggle_press(
+    fn enabled_option(
+        &self,
+        id: SlotId,
+        text: &str,
+        original: Option<SlotId>,
+    ) -> Option<(SlotId, u32)> {
+        use exact_core::scene_delta::StringProperty::{SemanticTag, Value};
+        let reader = self.session.as_ref()?.reader();
+        let matching = |child| {
+            let row = reader.get(child)?;
+            if row.layout?.parent != Some(id)
+                || !row
+                    .properties
+                    .string(SemanticTag)
+                    .is_some_and(|tag| tag == "option")
+            {
+                return None;
+            }
+            let matches = match row.properties.string(Value) {
+                Some(value) => value == text,
+                // HTML collapses ASCII whitespace only for an omitted value.
+                None => row.text.with_str(|label| {
+                    if text.is_empty() {
+                        label.trim_ascii().is_empty()
+                    } else {
+                        label.split_ascii_whitespace().eq(text.split(' '))
+                    }
+                }),
+            };
+            (matches
+                && !self.view.slot_disabled(&reader, child)
+                && !self.view.slot_inert(&reader, child))
+            .then_some((child, row.mount_generation))
+        };
+        if let Some(child) = original {
+            return matching(child);
+        }
+        let children = reader.child_order(id);
+        (0..children.len()).find_map(|i| matching(children.get(i)?))
+    }
+
+    #[cfg(not(any(exact_core_product, exact_engine_development)))]
+    fn visible_mount(&self, id: SlotId) -> Option<u32> {
+        let session = self.session.as_ref()?;
+        let reader = session.reader();
+        let open = session.open_modals().unwrap_or_default();
+        let shown = crate::screen::Shown::new(open);
+        let row = reader.get(id)?;
+        row.layout?;
+        let top = open.last().map(String::as_str);
+        let mut dialog = None;
+        let hidden = reader.ancestor(id, |slot| {
+            reader.get(slot).is_none_or(|row| {
+                dialog = dialog.or_else(|| crate::screen::dialog(&row, top));
+                self.hidden(&row, &shown)
+            })
+        });
+        let active = dialog.map_or(top.is_none(), |(_, active)| active);
+        (active && hidden.is_none() && !self.covers(id, row.number)).then_some(row.mount_generation)
+    }
+
+    /// A press without a press handler toggles a checkbox or selects a radio.
+    /// A typed edit specifies the new value directly.
+    #[cfg(not(exact_core_product))]
+    pub(super) fn dispatch_hostless_control(
         &mut self,
         id: SlotId,
+        edit: Option<(Kind, &str)>,
         writes: &mut Vec<Write>,
+        #[cfg(exact_engine_development)] detail: Option<&mut Detail>,
     ) -> Option<Verdict> {
         if !self.hostless_input() {
             return None;
         }
         let session = self.session.as_ref()?;
-        let (Kind::Checkbox | Kind::Switch, _) = self.view.sites.site(session.core(), id)? else {
-            return None;
+        let (kind, text) = match edit {
+            Some((kind, text)) => (kind, Some(text)),
+            None => (self.view.sites.site(session.core(), id)?.0, None),
         };
+        match kind {
+            Kind::Checkbox | Kind::Switch | Kind::Radio => {}
+            Kind::Select | Kind::Range if text.is_some() => {}
+            _ => return None,
+        }
         let events = self.control_events(id, true);
         if events == (false, false) {
             return None;
         }
+        let Some(mount) = self.visible_mount(id) else {
+            return Some(Verdict::Dropped);
+        };
         let props = session.reader().get(id)?.properties;
-        let next = SELECT & exact_core_plan::CARRIED == 0
-            || props.flag(PropId::Checked as u16) != Some(true);
+        let parse = |text| control_args(Some(kind), text, || Some(props.clone()));
+        let mut option = None;
+        let (args, takes) = match kind {
+            Kind::Checkbox | Kind::Switch => (
+                match text {
+                    Some(text) => ["true", "false", "on", "off", "1", "0"]
+                        .iter()
+                        .any(|word| text.trim().eq_ignore_ascii_case(word))
+                        .then(|| parse(text))
+                        .flatten(),
+                    None => {
+                        let next = SELECT & exact_core_plan::CARRIED == 0
+                            || props.flag(PropId::Checked as u16) != Some(true);
+                        Some((Value::Bool(next), toggle_event(&props, next)))
+                    }
+                },
+                "a checkbox or switch takes `true` or `false`",
+            ),
+            Kind::Radio => {
+                let value = own_value(&props);
+                (
+                    text.is_none_or(|t| value.as_str() == Some(t))
+                        .then(|| (value.clone(), control_event(&value, true))),
+                    "a radio takes its own `value`, or `on` without one",
+                )
+            }
+            Kind::Select => {
+                let text = text?;
+                option = self
+                    .enabled_option(id, text, None)
+                    .map(|chosen| (chosen, text));
+                (
+                    option.and_then(|_| parse(text)),
+                    "a `select` takes the value of an enabled `option`",
+                )
+            }
+            Kind::Range => (parse(text?), "a range takes a finite number"),
+            _ => return None,
+        };
+        let Some((payload, record)) = args else {
+            let reason = crate::refusal::Reason::Named(takes);
+            self.log.refused.push((self.recorded(), reason));
+            return Some(Verdict::CommitRefused);
+        };
+        if shows(kind, &props, &payload) {
+            #[cfg(exact_engine_development)]
+            if let Some(detail) = detail {
+                detail.handler = None;
+                detail.repeated_control = true;
+            }
+            return Some(Verdict::Accepted);
+        }
         Some(self.deliver_input_then_change(
             id,
             events,
-            |_, _| true,
-            Value::Bool(next),
-            toggle_event(&props, next),
+            |engine, _| {
+                if engine.visible_mount(id) != Some(mount) {
+                    return false;
+                }
+                option.is_none_or(|(chosen, text)| {
+                    engine.enabled_option(id, text, Some(chosen.0)) == Some(chosen)
+                })
+            },
+            payload,
+            record,
             writes,
+            #[cfg(exact_engine_development)]
+            detail.map(|d| &mut d.change_handler),
         ))
     }
 }
@@ -648,5 +868,28 @@ fn a_paste_carries_its_text_and_only_the_files_the_host_copied() {
         "/etc/passwd\0",
     ] {
         assert_eq!(clipboard_event(refused), None, "{refused}");
+        assert_eq!(clipboard_html_event(refused, 0, true), None, "{refused}");
+    }
+    let html = |wire: &str, bytes, field| {
+        clipboard_html_event(wire, bytes, field).map(|event| match event {
+            Value::Record(fields) => fields.to_vec(),
+            other => panic!("{other:?}"),
+        })
+    };
+    let wire = format!("{a}\0<b>日本</b>日本");
+    let (text, files) = (Value::str("日本"), Value::list(vec![Value::str(a)]));
+    let fragment = Value::some(Value::str("<b>日本</b>"));
+    assert_eq!(
+        html(&wire, 13, true),
+        Some(vec![text.clone(), files.clone(), fragment])
+    );
+    assert_eq!(html(&wire, 13, false), Some(vec![text, files]));
+    assert_eq!(
+        html("\0plain", 0, true),
+        Some(vec![Value::str("plain"), Value::list(vec![]), Value::NONE])
+    );
+    // A length inside a character, past the end or past the machine's range.
+    for bytes in [4, 99, u64::MAX] {
+        assert_eq!(html(&wire, bytes, true), None, "{bytes}");
     }
 }

@@ -187,7 +187,7 @@ export function staticPublication(dist) {
   const policies = new Map(Object.entries(result.regions?.policies ?? reader ?? {}));
   for (const [file, policy] of policies) {
     if (!files.has(file) || !HTML.test(file) || typeof policy !== 'string' || !POLICY.test(policy)
-        || policy.includes("; worker-src 'self';") !== !!worker
+        || policy.includes("; worker-src 'self';") !== (!!worker || files.has('exact-pkg/notifications/push-worker.js'))
         || (worker && policy.includes(" blob:"))
         || policy.includes(" 'wasm-unsafe-eval'") !== !!reader) {
       throw Error('Invalid recorded policy for ' + file);

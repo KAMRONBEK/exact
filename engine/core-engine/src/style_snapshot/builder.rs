@@ -574,7 +574,7 @@ impl<'a> Builder<'a> {
         use_id: Option<ComponentUsesId>,
         children: &mut Vec<ViewId>,
     ) {
-        let Some(&region_id) = self.index.each_by_parent.get(&node_id) else {
+        let Some(&region_id) = self.index.window_regions.get(&node_id) else {
             self.collect_children_into(Some(node_id), arm, tuple, use_id, children);
             return;
         };

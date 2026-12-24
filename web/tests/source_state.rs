@@ -7,6 +7,9 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::{collections::BTreeMap, io::Write};
 
+#[path = "support/published.rs"]
+mod published;
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
@@ -905,8 +908,7 @@ component Card
   view
     text own testId="own"
 "#;
-/// One digest of every file `source` publishes with `manifest`, by path and bytes, without the
-/// digest of its inputs.
+/// One digest of every file `source` publishes with `manifest`, by path and bytes.
 fn site_digest(source: &str, manifest: &str, development: bool) -> String {
     use sha2::{Digest, Sha256};
     // A development site's provenance names the app's directory: one name
@@ -918,40 +920,15 @@ fn site_digest(source: &str, manifest: &str, development: bool) -> String {
     std::fs::write(app.join("app.json"), manifest).unwrap();
     let site = temp.path().join("site");
     let result = exact_static_web::build_unmeasured(&exact_static_web::Build {
-        app,
+        app: app.clone(),
         out: site.clone(),
         development,
         fragment: None,
     });
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-    let mut files = vec![];
-    let mut dirs = vec![site.clone()];
-    while let Some(dir) = dirs.pop() {
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            match path.is_dir() {
-                true => dirs.push(path),
-                false => files.push(path),
-            }
-        }
-    }
-    files.sort();
     let mut hash = Sha256::new();
-    for file in files {
-        let name = file
-            .strip_prefix(&site)
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
+    for (name, bytes) in published::files(&app, &site, &result) {
         hash.update(format!("{name}\0").as_bytes());
-        let mut bytes = std::fs::read(&file).unwrap();
-        // The record's input digest covers the encoded plan: it moves with every change of the
-        // plan format, while the pages stay the same.
-        if name == "provenance.json" {
-            let record = String::from_utf8(bytes).unwrap();
-            let (before, digest) = record.split_once(r#""inputs_sha256":""#).unwrap();
-            bytes = [before, &digest[64..]].concat().into_bytes();
-        }
         hash.update(bytes);
     }
     format!("{:x}", hash.finalize())
@@ -1037,6 +1014,46 @@ fn a_mounted_scalar_read_tracks_inputs_as_the_engine_does() {
     let mut page = mounted_page(&same_url, false);
     page["steps"] = reuse;
     assert_eq!(hostless(&page).unwrap(), expected);
+}
+
+#[test]
+fn a_refused_read_only_reply_marks_failure_and_allows_retry() {
+    // Two calls keep the component shared, so the page uses the transaction runtime.
+    let source = r#"type Reply = { value: number }
+source load() -> Reply:
+  url "https://feed.example/value"
+component App:
+  resource item = load() as shape Reply else empty()
+  derive ratio = 10 / (item.value == 2 ? 0 : 1)
+  action retry:
+    refresh item
+  view:
+    column:
+      text (failed(item) ? "Failed" : pending(item) ? "Waiting" : "Ready") testId="status"
+      text ratio
+      text item.value testId="value"
+      button "Retry" press=retry testId="retry"
+      Flag(n=item.value)
+      Flag(n=1)
+
+component Flag(n: number):
+  view:
+    text n
+"#;
+    let html = mounted_html(source, MOUNTED_APP, false);
+    assert!(!html.contains("mutations["));
+    let steps =
+        json!([{"reply":0,"body":{"value":2}},{"press":"retry"},{"reply":1,"body":{"value":3}}]);
+    let page = json!({"html":html,"steps":steps,"ids":["status","value"]});
+    assert_eq!(
+        hostless(&page).unwrap()["frames"],
+        json!([
+            {"status":"Waiting","value":"0"},
+            {"status":"Failed","value":"0"},
+            {"status":"Waiting","value":"0"},
+            {"status":"Ready","value":"3"}
+        ])
+    );
 }
 
 fn failure_frames(source: &str, steps: Value) -> Value {

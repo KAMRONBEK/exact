@@ -166,6 +166,7 @@ test('inbox load keeps a displayed viewport size and the pane in one resize turn
     await suite.run('pressure', async ({evaluate, size, frame, wait}) => {
       const css = await evaluate("node('folders').hasAttribute('data-exact-size')");
       expect(css).toBe(false);
+      if (dev) expect(await evaluate("fetch('/regions/missing.js').then(r => r.status)")).toBe(404);
       const readings = [];
       for (const width of [839, 840, 841, 839]) {
         await size(width, 720);
@@ -180,7 +181,7 @@ test('inbox load keeps a displayed viewport size and the pane in one resize turn
 }, 30000);
 
 test('inbox load reuses every row outside the old and new selection', async () => {
-  for (const size of [8, 64]) {
+  for (const [size, local] of [[8, false], [64, false], [8, true]]) {
     await suite.run('pressure', async ({evaluate}) => {
       const result = await evaluate(`(() => {
         const rows = () => Array.from(node('rows').querySelectorAll('[data-testid^="row-"]'));
@@ -193,20 +194,29 @@ test('inbox load reuses every row outside the old and new selection', async () =
           extra[7] = {...extra[7]};
           return [changed(before, after), changed(before, extra)];
         }
-        const moves = [press('pick-3'), press('pick-5'), press('expand-4'), press('expand-3')];
+        const first = press('pick-3');
+        const refused = press('pick-6');
+        const selected = text('current');
+        const moves = [first, press('pick-5'), press('expand-4'), press('expand-3')];
         const active = rows().filter(el => el.style.backgroundColor === 'rgb(199, 227, 252)');
         return {
-          count: rows().length, moves, active: active.map(el => el.dataset.testid),
+          count: rows().length, refused, selected, moves, active: active.map(el => el.dataset.testid),
           heights: [node('row-3').offsetHeight, node('row-4').offsetHeight],
           labels: [text('expand-3'), text('expand-4')],
         };
       })()`);
       expect(result).toEqual({
-        count: size, moves: [[2, 3], [2, 3], [1, 2], [2, 3]], active: ['row-5'],
+        count: size, refused: [0, 1], selected: '3', moves: [[2, 3], [2, 3], [1, 2], [2, 3]], active: ['row-5'],
         heights: [64, 32], labels: ['Less', 'More'],
       });
       return result;
-    }, {transform: source => source.replace('range(200)', 'range(' + size + ')')});
+    }, {transform(source) {
+      // Refuse selection 6 while preparing the reader, after preparing the list.
+      const rows = source.replace('range(200)', 'range(' + size + ')')
+        .replace('text draft testId="preview"', 'text range(5 - current).length.toString()');
+      return local ? rows.replace(/^  resource answer.*|^  derive result.*|^ +text .*testId="remote"$/gm, '')
+        .replace(/derive visible = .*/, 'derive visible = rows') : rows;
+    }});
   }
 }, 30000);
 
@@ -591,9 +601,15 @@ test('inbox load reuses the list index across changes of selection', async () =>
   }
 }, 30000);
 
-test('inbox load retires viewport reads without a write timer', async () => {
+test('inbox load releases the row listeners on retirement and keeps them across a persisted pagehide', async () => {
   for (const retire of ['pagehide', 'exact-retire']) {
-    await suite.run('pressure', async ({evaluate}) => {
+    await suite.run('pressure', async ({call, evaluate}) => {
+      const listeners = async () => (await call('Runtime.evaluate', {
+        includeCommandLineAPI: true, returnByValue: true,
+        expression: `[getEventListeners(window).pagehide?.length ?? 0,
+          getEventListeners(document.body)['exact-retire']?.length ?? 0]`,
+      })).result.value;
+      const [hide, unmount] = await listeners();
       const result = await evaluate(`(() => {
         const receive = node('deliver');
         dispatchEvent(new PageTransitionEvent('pagehide', {persisted: true}));
@@ -609,6 +625,7 @@ test('inbox load retires viewport reads without a write timer', async () => {
         return {restored, retired: text('unread'), failures: errors.slice()};
       })()`);
       expect(result).toEqual({restored: '101', retired: '101', failures: []});
+      expect(await listeners()).toEqual([hide - 1, unmount - 1]);
       return result;
     }, {api: respond});
   }
@@ -696,7 +713,8 @@ test('inbox load reaches the measured end of a narrow conversation in one jump',
         return {
           count: list.querySelectorAll('[data-testid^=message-]').length,
           leading: leading(), stopped: window.stopped,
-          bottom: last && Math.round(last.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom),
+          bottom: last && Math.round(last.getBoundingClientRect().bottom -
+            (list.getBoundingClientRect().top + list.clientTop + list.clientHeight)),
           gap: list.scrollHeight - list.scrollTop - list.clientHeight,
         };
       })()`);

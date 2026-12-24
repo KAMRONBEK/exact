@@ -24,6 +24,7 @@ const PROGRAMS: &[&str] = &[
     "rows/mutation-rows-reset.contract",
     "records/build-copy.contract",
     "components/hidden-resets-state.contract",
+    "text/calendar-add.contract",
     "trace/tasks.contract",
     "views/labelled-controls.contract",
 ];

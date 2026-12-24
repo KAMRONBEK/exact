@@ -166,7 +166,7 @@ extension SessionView {
     while let hit = view {
       if let id = (hit as? SceneBoxView)?.nodeId ?? macFieldNodeId(hit) ?? macFormControlNodeId(hit)
       {
-        if triggerContextMenu(for: id, at: convert(point, from: nil)) { return }
+        if triggerContextMenu(for: id, at: convert(point, from: nil), event) { return }
         break
       }
       view = hit.superview
@@ -175,8 +175,10 @@ extension SessionView {
   }
 
   @discardableResult
-  func triggerContextMenu(for nodeId: UInt32, at localPoint: NSPoint) -> Bool {
-    requestAppContextMenu(self, nodeId, localPoint)
+  func triggerContextMenu(
+    for nodeId: UInt32, at localPoint: NSPoint, _ event: NSEvent? = nil
+  ) -> Bool {
+    requestAppContextMenu(self, nodeId, localPoint, event)
   }
 
   override func keyDown(with event: NSEvent) {
@@ -267,7 +269,7 @@ extension SessionView {
     guard let node = pressTarget() else { return queuedGeneration != nil }
     if let queuedGeneration, queuedGeneration != node.generation { return true }
     // The edit can remove or disable the command before the press is posted.
-    let ready = prepareAppFieldPress(self) {
+    let ready = prepareAppFieldPress(self, action: id) {
       self.session == session && self.snapshot === snapshot
         && pressTarget()?.generation == node.generation
     }
@@ -304,7 +306,7 @@ func macMouseModifiers(_ event: NSEvent) -> Int {
     | (f.contains(.option) ? 4 : 0) | (f.contains(.command) ? 8 : 0)
 }
 
-// Keep the four keyboard fields in the same order as apple/swift/FieldKeys.swift.
+// Keep the four keyboard fields in the same order as apple/keyboard/FieldKeys.swift.
 func macKeyboardPayload(_ event: NSEvent, composing: Bool) -> String {
   let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
   let (specialName, code) = macKeyCodeToW3C(event.keyCode)

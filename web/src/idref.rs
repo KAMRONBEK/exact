@@ -3,7 +3,10 @@ use super::{binding, literal, Printer};
 use crate::{expr::Scope, plan::Plan, resource::quote};
 use exact_kernel_style::PropId;
 use exact_plan::{Code, NodesId, Opcode, RegionKind, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[path = "field_ids.rs"]
+pub(crate) mod field;
 
 const ALERT_PREFIX: &str = "_exact_alert_";
 
@@ -224,49 +227,45 @@ impl IdText {
     }
 }
 
-fn mount_prefix(parts: &[&str]) -> bool {
-    let mut bytes = parts.iter().flat_map(|part| part.bytes());
-    bytes.next() == Some(b'e')
-        && bytes.next() == Some(b'x')
-        && bytes.next().is_some_and(|b| b.is_ascii_digit())
+fn mount_prefix(name: &str) -> bool {
+    name.strip_prefix("ex")
+        .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
 }
 
-// MountedIds checks every ID in an unconditional fixed row. That check
-// survives a light DOM mount only if every row ID takes the mount prefix.
-fn fixed_row(plan: &Plan, site: usize) -> bool {
-    let Some(arm) = plan.node(NodesId(site as u32)).arm else {
-        return false;
-    };
-    let row = plan.region(plan.arm(arm).region);
+// The IDs of an unconditional fixed row. A light DOM mount keeps them apart
+// from a label only if every one takes the mount prefix.
+fn fixed_row(plan: &Plan, site: usize) -> Option<BTreeSet<String>> {
+    let row = plan.region(plan.arm(plan.node(NodesId(site as u32)).arm?).region);
     if row.arm.is_some()
         || row.kind != RegionKind::Each
-        || !crate::plan::direct(plan, row.key).is_some_and(|op| op.op == Opcode::LoadItem)
+        || crate::plan::direct(plan, row.key)?.op != Opcode::LoadItem
     {
-        return false;
+        return None;
     }
-    let Some((prefix, suffix)) = keyed_template(plan, site, PropId::Id) else {
-        return false;
-    };
+    let (prefix, suffix) = keyed_template(plan, site, PropId::Id)?;
     let Some(Value::List(keys)) = crate::expr::constant(plan, row.subject, &Scope::default())
     else {
-        return false;
+        return None;
     };
-    let safe = |key: &str| !mount_prefix(&[&prefix, key, &suffix]);
-    keys.iter().all(|key| match key {
-        // A number can complete the prefix only by supplying its first digit.
-        Value::Number(_) => safe("0"),
-        _ => key.as_str().is_some_and(safe),
-    })
+    let ids = keys.iter().map(|key| {
+        let id = match key {
+            Value::Number(n) => format!("{prefix}{}{suffix}", exact_core_eval::format_number(*n)),
+            _ => format!("{prefix}{}{suffix}", key.as_str()?),
+        };
+        (!mount_prefix(&id)).then_some(id)
+    });
+    ids.collect()
 }
 
 #[derive(Default)]
 pub(crate) struct Declarations {
     candidates: std::cell::RefCell<BTreeMap<String, Vec<usize>>>,
-    fixed_rows: std::cell::RefCell<BTreeMap<usize, bool>>,
+    fixed_rows: std::cell::RefCell<BTreeMap<usize, Option<BTreeSet<String>>>>,
     dynamic: Vec<usize>,
     constants: BTreeMap<String, Vec<usize>>,
     open: Vec<(usize, IdText)>,
     calls: std::cell::OnceCell<BTreeMap<usize, CallIds>>,
+    fields: std::cell::OnceCell<field::Names>,
 }
 
 type CallIds = BTreeMap<String, usize>;
@@ -285,6 +284,10 @@ impl Declarations {
                 && binding(plan, *target, PropId::Id).is_some_and(|b| plan.code(b.expr) == code)
         })?;
         Some((target, self.call_ids(plan).get(&target)?))
+    }
+
+    fn field_names(&self, plan: &Plan) -> &field::Names {
+        self.fields.get_or_init(|| field::find(plan))
     }
 
     fn call_ids(&self, plan: &Plan) -> &BTreeMap<usize, CallIds> {
@@ -318,7 +321,7 @@ impl Declarations {
             .flat_map(CallIds::keys)
             .chain(self.constants.keys())
             .chain(prefixes);
-        if names.any(|s| mount_prefix(&[s])) {
+        if names.any(|s| mount_prefix(s)) {
             calls.clear();
         }
         calls
@@ -345,11 +348,15 @@ impl Declarations {
                 }
                 None if text.could_be(name) || text.could_be_prefixed(name) => {
                     let mut rows = self.fixed_rows.borrow_mut();
-                    if !*rows
+                    let ids = rows
                         .entry(*other)
-                        .or_insert_with(|| fixed_row(&plan.unselected(), *other))
-                    {
+                        .or_insert_with(|| fixed_row(&plan.unselected(), *other));
+                    let Some(ids) = ids else {
                         return Err(ambiguous(name));
+                    };
+                    // A virtual list prints only its first rows for MountedIds to check.
+                    if ids.contains(name) {
+                        return Err(duplicate(plan, name, &[target, *other]));
                     }
                 }
                 _ => {}
@@ -552,9 +559,7 @@ fn native_dialog_command(
     let visit_root = router_stack
         && ancestors(plan, target).any(|site| {
             arms(plan, site) == context
-                && binding(plan, site, PropId::NavigationKey).is_some_and(|key| {
-                    !crate::active::access(plan, key.expr, exact_plan::Opcode::LoadItem).is_empty()
-                })
+                && crate::active::visit_row(plan, &plan.node(NodesId(site as u32))).is_some()
         });
     if !visit_root {
         if conditional(plan, target) {
@@ -784,7 +789,7 @@ pub(super) fn expression(
             values.push(if repeated_id(plan, target).is_some() {
                 instance_id(plan, site, target, name)
             } else {
-                quote(name)
+                quote(&field::published(plan, target, name))
             });
         }
         Ok(if values.is_empty() {
@@ -807,7 +812,7 @@ pub(super) fn expression(
             for name in names.keys() {
                 declarations(plan).check_label(plan, target, names, name)?;
             }
-            retained()?
+            field::live(plan, target, retained()?)
         } else {
             let reference = crate::expr::lower(plan, binding.expr, scope)?;
             match crate::expr::finite(plan, binding.expr, scope, &mut |v| resolve(v.text())) {
@@ -822,7 +827,7 @@ pub(super) fn expression(
                 }
                 Err(_) => {
                     let context = arms(plan, site);
-                    let matches = declarations(plan)
+                    let targets: Vec<_> = declarations(plan)
                         .dynamic
                         .iter()
                         .copied()
@@ -834,11 +839,11 @@ pub(super) fn expression(
                                         == Ok(reference.as_str())
                                 })
                         })
-                        .count();
-                    if matches != 1 {
+                        .collect();
+                    let &[target] = targets.as_slice() else {
                         return Err(nonconstant());
-                    }
-                    retained()?
+                    };
+                    field::live(plan, target, retained()?)
                 }
             }
         }

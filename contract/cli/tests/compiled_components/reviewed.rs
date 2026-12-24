@@ -34,6 +34,37 @@ test "flip":
 "#,
     ),
     (
+        "uses-size-their-component",
+        r#"style Fill:
+  flex=1  min-width=0
+style Fixed:
+  width=120
+style Wide(w: number):
+  width=w
+component App:
+  state n = 20
+  action grow:
+    n = n + 10
+  view:
+    column:
+      button "grow" press=grow testId="grow"
+      Tile(label="a", style=[Fill])
+      Tile(label="b", style=[Wide(n * 2)])
+      Tile(label="c", style=[n > 20 ? Fixed : none])
+      Tile(label="d")
+component Tile:
+  props:
+    label: string
+    style: sizing?
+  view:
+    row style=[style] testId=label:
+      text label
+test "grow":
+  tap "grow"
+  tap "grow"
+"#,
+    ),
+    (
         "uses-under-section-containers",
         r#"component App:
   state on = false

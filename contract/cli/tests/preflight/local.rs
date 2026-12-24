@@ -722,3 +722,46 @@ fn a_package_imports_a_local_provider_the_app_lists() {
     let errors = app.run(PREFLIGHT, 1);
     assert_eq!(errors[0]["id"], "contract-use-local", "{errors:?}");
 }
+
+#[test]
+fn local_effects_keep_list_action_slots_aligned() {
+    let app = meters();
+    let source = TWO
+        .replace(
+            "  view:",
+            r#"  mutation saved as shape string
+  mutation marked as shape string
+  action archive(e: ListActionEvent):
+    send saved = archiveCards(e.keys)
+  action flag(e: ListActionEvent):
+    send marked = archiveCards(e.keys)
+  view:"#,
+        )
+        .replace(
+            "      button \"Sample\" press=sample",
+            r#"      list:
+        for card in ["A"] key=card:
+          row:
+            button "Archive" press=archive
+            button "Flag" press=flag"#,
+        );
+    app.write("app.contract", &source);
+    let path = app.0.join("app.contract");
+    let (plan, map) = contract::compile_path_mapped(&path).unwrap();
+    assert_eq!(
+        plan.types
+            .iter()
+            .filter(|t| plan.str(t.name) == "@list")
+            .count(),
+        1
+    );
+    for slot in &plan.slots {
+        let name = plan.str(slot.name);
+        assert!(map.declared(name).is_some(), "{name}");
+    }
+    let extra = source.replace("    send saved", "    sample()\n    send saved");
+    assert!(contract::compile_path_source(&path, &extra)
+        .unwrap_err()
+        .message
+        .contains("one terminal"));
+}

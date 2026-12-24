@@ -174,9 +174,17 @@ if seed == "scroll":
         (
             "    scroll.panGestureRecognizer.isEnabled = false\n"
             "    if #available(iOS 17.4, *) { scroll.stopScrollingAndZooming() }\n"
+            "    resetAuthoredSwipe(self, scroll)\n"
             "    scroll.setContentOffset(.zero, animated: false)\n"
             "    scroll.panGestureRecognizer.isEnabled = true",
-            "    // Seeded: leave inner scroller motion and deceleration active.",
+            "    // Seeded: leave inner scroller motion and deceleration active.\n"
+            "    resetAuthoredSwipe(self, scroll)",
+        )
+    )
+    reports_edits.append(
+        (
+            "      retireScrollInset(id, scroll, keepingDisplay: false)\n",
+            "      // Seeded: leave the old row's insets.\n",
         )
     )
 edit("Reports.swift", reports_edits)

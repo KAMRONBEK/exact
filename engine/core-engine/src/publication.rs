@@ -27,7 +27,7 @@ pub(super) struct Sites<const SELECT: u32> {
     repeated: Option<Box<RepeatedSites>>,
     columns: Option<&'static exact_core_plan::ColumnLink>,
     #[cfg(exact_native)]
-    native: Option<&'static exact_core_plan::native_tables::NativeTables>,
+    pub(super) native: Option<&'static exact_core_plan::native_tables::NativeTables>,
     #[cfg(exact_native)]
     presentation: exact_core_plan::presentation::Policies,
     pub roots: Vec<SlotId>,
@@ -59,8 +59,6 @@ pub(super) struct Sites<const SELECT: u32> {
     pub invokers: bool,
     #[cfg(exact_native)]
     pub submit: bool,
-    #[cfg(exact_native)]
-    pub passwords: Vec<crate::input::fields::Password>,
     #[cfg(exact_native)]
     pub native_views: bool,
     #[cfg(exact_native)]
@@ -227,11 +225,6 @@ impl<const SELECT: u32> Sites<SELECT> {
             #[cfg(exact_native)]
             submit: false,
             #[cfg(exact_native)]
-            passwords: match has("prop.type") {
-                true => crate::input::fields::declared::<SELECT>(plan),
-                false => Vec::new(),
-            },
-            #[cfg(exact_native)]
             native_views: has("node.NativeView"),
             #[cfg(exact_native)]
             selectable_paragraphs: links.publishes_selectable_text::<SELECT>(plan, _uses),
@@ -390,8 +383,6 @@ impl<const SELECT: u32> Sites<SELECT> {
             .then(|| crate::native::Navigation::new(&self.plan, self.drawn_bars, self.modal_back));
         #[cfg(exact_native)]
         let mut dialogs = crate::native::Dialogs::default();
-        #[cfg(exact_native)]
-        let links = self.native.copied();
         for record in numbers.walk(&reader, &self.roots, !entries.rows.is_empty()) {
             let host = record.map_err(fault)?;
             let row_key = host.key.or_else(|| {
@@ -421,7 +412,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             #[cfg(exact_native)]
             if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-                dialogs.visit(&host, self.has_press(core, host.row.id), links)?;
+                dialogs.apply(host.node, self.dialog_entry(core, &host)?);
             }
             if SELECT & exact_core_plan::PAINT_ORDER != 0 {
                 if let Some(stacking) = &mut stacking {
@@ -520,15 +511,12 @@ impl<const SELECT: u32> Sites<SELECT> {
         mut updates: Vec<TextNode>,
         entries: &routing::Entries,
     ) -> Result<Projection, String> {
-        let links = self.native.copied();
         let mut next = last.clone();
         let tables = &mut next.tables;
         core.table_work()
             .count(|c| c.bytes_copied += last.tables.extent().1);
         let reader = core.reader();
-        #[cfg(exact_tier2_text)]
-        self.add_text_ancestors(core, &mut updates);
-        self.add_button_parents(core, numbers, last, &mut updates);
+        self.add_parents(core, numbers, last, &mut updates);
         for (at, row) in next.rows.changes(updates).map_err(fault)? {
             let node = numbers.number(&reader, row.id).map_err(fault)?;
             let children = core::mem::take(&mut tables.items[at].children);
@@ -544,8 +532,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 nav.apply(node, update);
             }
             if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-                let pressed = self.has_press(core, host.row.id);
-                next.dialogs.visit(&host, pressed, links)?;
+                next.dialogs.apply(node, self.dialog_entry(core, &host)?);
             }
             tables.items[at] = self.row(core, host, &mut tables.sides)?;
             self.keep_paint_order(node, &last.tables.sides, &mut tables.sides);
@@ -572,10 +559,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         navigation: bool,
         #[cfg(exact_native)] (scene, pushed): (&exact_scene::Snapshot, &BTreeSet<u64>),
     ) -> Result<Option<Staged>, String> {
-        #[cfg(all(exact_native, exact_tier2_text))]
-        self.add_text_ancestors(core, updates);
         #[cfg(exact_native)]
-        self.add_button_parents(core, numbers, last, updates);
+        self.add_parents(core, numbers, last, updates);
         #[cfg(exact_native)]
         if !self.keeps_bars(core, numbers, last, updates, pushed, scene) {
             return Ok(None);
@@ -634,11 +619,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     .map_err(fault)?;
                 #[cfg(exact_native)]
                 if self.dialogs {
-                    let entry = crate::native::Dialogs::entry(
-                        &host,
-                        self.has_press(core, host.row.id),
-                        self.native.copied(),
-                    )?;
+                    let entry = self.dialog_entry(core, &host)?;
                     if !last.dialogs.independent(scene, node, Some(&entry)) {
                         return Ok(None);
                     }
@@ -778,6 +759,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                 let control = dynamic_type.as_deref().or_else(|| site.control(&self.plan));
                 let margins = extended.map(|e| e.field_margins()).unwrap_or_default();
                 crate::native::field(sides, node, margins, site, control, row, linked)?;
+                #[cfg(exact_field_decorations)]
+                crate::native::decorations::publish(sides, node, &row.properties, self.columns)?;
             }
             if kind == Kind::Box && SELECT & exact_core_plan::STYLE_MASK != 0 {
                 helpers::mount_view_reader(core, row.id, node, sides);
@@ -1059,6 +1042,12 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             _ => crate::carried::separator_role(kind, row, core),
         };
+        #[cfg(exact_canvas_images)]
+        let loading = if kind == Kind::Image {
+            crate::carried::ImageLoading::read(carried_ref)
+        } else {
+            Default::default()
+        };
         // Carried columns put focus and disabled flags on the node and accessibility state on its row.
         let (flags, mut state) = match (carried_ref.is_some(), self.columns) {
             (true, Some(columns)) => {
@@ -1072,7 +1061,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     flags |= f::AUTOFOCUS;
                 }
                 #[cfg(exact_canvas_images)]
-                if kind == Kind::Image && crate::carried::image_is_lazy(&row.properties) {
+                if loading == crate::carried::ImageLoading::Lazy {
                     flags |= f::IMAGELAZY;
                 }
                 (flags, (columns.state)(&row.properties))
@@ -1102,6 +1091,19 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(exact_native)]
         {
+            #[cfg(any(not(exact_core_product), exact_control_label))]
+            if SELECT & exact_core_plan::PROPERTY_WORDS != 0
+                && kind == Kind::Box
+                && row
+                    .properties
+                    .string(StringProperty::SemanticTag)
+                    .is_some_and(|tag| tag == "label")
+            {
+                side(
+                    sides,
+                    exact_scene::FormControl::new(node, 0, 0., 0., 0., 0.),
+                );
+            }
             // A listener alone needs a form row even without carried properties.
             let cancel = cfg!(any(not(exact_core_product), exact_file_cancel))
                 && kind == Kind::File
@@ -1187,7 +1189,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
                 insert(
                     sides,
-                    exact_scene::ImageSource::new(node, image.kind),
+                    exact_scene::ImageSource::new(node, loading.kind(image.kind)),
                     image.source,
                 );
                 let fit = paint.as_ref().map_or(0, |p| p.object_fit);
@@ -1457,7 +1459,7 @@ impl<const SELECT: u32> Sites<SELECT> {
 }
 
 #[path = "publication_helpers.rs"]
-mod helpers;
+pub(crate) mod helpers;
 use helpers::fault;
 pub(super) use helpers::{is_split_placeholder, navigates, Keyed, Projection, Staged};
 

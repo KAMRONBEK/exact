@@ -156,3 +156,75 @@ fn optional_colour_scheme_follows_a_derive() {
     let p = Plan::decode(&p.encode()).unwrap();
     exact_core_link::emit_uikit(&p, false, false, true, true).unwrap();
 }
+
+#[test]
+fn literal_paint_uses_the_linked_oklch_token_name() {
+    let p = plan(
+        r#"theme:
+  divider="light-dark(oklch(1 0 0), oklch(0 0 0))"
+component App:
+  view:
+    view background-color="divider"
+"#,
+    );
+    const PAIR: [u32; 2] = [0xffffffff, 0x000000ff];
+    let parse: StyleLink = |_, b, v| {
+        (b.is_style(StyleId::BackgroundColor) && v.as_str() == Some("divider"))
+            .then(|| Declaration::Paint(PaintOp::background(PAIR)))
+    };
+    let rows = prepare::<true, true, 0>(&p, parse, None, None).unwrap();
+    rows.ensure(&p, 0);
+    assert!(matches!(rows.ops.get(0), Some(Op::Scalar(op)) if op.value == PAIR));
+}
+
+#[test]
+fn literal_paint_prefers_the_replacement_hex_over_the_linked_name() {
+    let p = plan(
+        r##"theme:
+  ink="#ff0000"
+component App:
+  view:
+    view background-color="ink"
+"##,
+    );
+    let parse: StyleLink = |_, _, v| {
+        let colour = match v.as_str()? {
+            "#ff0000ff" => 0xff0000ff,
+            "ink" => 0x112233ff,
+            _ => return None,
+        };
+        Some(Declaration::Paint(PaintOp::background([colour; 2])))
+    };
+    let rows = prepare::<true, true, 0>(&p, parse, None, None).unwrap();
+    rows.ensure(&p, 0);
+    assert!(matches!(rows.ops.get(0), Some(Op::Scalar(op)) if op.value == [0xff0000ff; 2]));
+}
+
+#[test]
+fn replacement_placeholder_must_have_a_link_for_its_new_colour() {
+    let mut p = plan(
+        r##"theme:
+  ink="#112233"
+component App:
+  view:
+    input aria-label="Name":
+      ::placeholder:
+        color="ink"
+"##,
+    );
+    const LINKS: crate::Links = crate::Links {
+        styles: Some(&crate::StyleUnit {
+            parse: |_, _, v| match v.as_str()? {
+                "ink" | "#112233ff" => Some(Declaration::PlaceholderColour([0x112233ff; 2])),
+                _ => None,
+            },
+            ..*DYNAMIC.styles.unwrap()
+        }),
+        ..DYNAMIC
+    };
+    let admitted = |p: &Plan| LINKS.admit_appkit(p).unwrap().missing;
+    assert!(admitted(&p).is_empty());
+    p.theme[0].value = exact_plan::StrId(p.strings.len() as u32);
+    p.strings.push("#ff0000");
+    assert_eq!(admitted(&p).get("value.style.placeholder_color"), Some(&1));
+}

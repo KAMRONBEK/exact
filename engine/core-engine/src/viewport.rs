@@ -1016,6 +1016,8 @@ pub(super) fn measure_points<const SELECT: u32>(
                     .unwrap_or_default(),
                 text_box_edge: exact_schema::TextBoxEdge::from_wire(r.typography.text_box_edge())
                     .unwrap_or_default(),
+                writing_mode: exact_schema::WritingMode::from_wire(r.typography.writing_mode())
+                    .unwrap_or_default(),
                 text_wrap_style: TextWrapStyle::from_wire(r.typography.text_wrap_style)
                     .unwrap_or_default(),
                 hyphens,

@@ -15,9 +15,11 @@ fn composite_roles_without_keys_warn_with_a_repair() {
         let message = &warnings[0].message;
         assert!(
             message.contains(&format!("Exact supplies no keys for `role=\"{role}\"`"))
-                && message.contains("each member is its own Tab stop")
+                && message.contains("Give the group one Tab stop")
                 && message.contains("arrows do nothing")
-                && message.contains("`keydown` action on the group or its members"),
+                && message.contains("`tabindex=0` that follows the active member")
+                && message.contains("`aria-activedescendant` on the group")
+                && message.contains("write the keys in a `keydown` action."),
             "{message}"
         );
         assert_eq!(

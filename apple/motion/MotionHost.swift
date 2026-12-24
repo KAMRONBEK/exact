@@ -67,6 +67,7 @@ final class MotionHost: NSObject {
 
   private weak var session: SessionView?
   private var pressStates: [UInt32: PressState] = [:]
+  let timelines = ScrollTimelines()
   private var animStates: [UInt32: AnimState] = [:]
   private struct ExitLayer {
     let layer: CALayer
@@ -122,6 +123,7 @@ final class MotionHost: NSObject {
         ghost.layer.removeFromSuperlayer()
       }
     }
+    host.timelines.detach()
     host.activeGhosts.removeAll()
     host.pressStates.removeAll()
     host.animStates.removeAll()
@@ -144,6 +146,7 @@ final class MotionHost: NSObject {
       syncKeyframes(id, on: session)
       syncPress(id, on: session)
     }
+    timelines.sync(self, session)
   }
 
   func reapplyTransforms(_ revision: SceneRevision, on session: SessionView) {
@@ -200,6 +203,7 @@ final class MotionHost: NSObject {
     for id in Array(animStates.keys) {
       syncKeyframes(id, on: session)
     }
+    timelines.sync(self, session)
     for (id, state) in pressStates where state.isPressed {
       applyPressVisual(id, row: state.row, pressed: true, animated: false, on: session)
     }
@@ -424,6 +428,7 @@ final class MotionHost: NSObject {
 
   func resetRecycled(_ id: UInt32, _ view: UIView, on session: SessionView) {
     self.session = session
+    timelines.remove(id)
     let old = pressStates.removeValue(forKey: id)?.control
     old?.removeTarget(self, action: nil, for: .allEvents)
     if let control = view as? UIControl, control !== old {
@@ -901,7 +906,9 @@ final class MotionHost: NSObject {
         retireKeyframes(id, departing: false, on: session)
         return
       }
-      enterSpecs = decoded.enter
+      if timelines.drives(id) { retireKeyframes(id, departing: false, on: session) }
+      let driven = timelines.update(id, decoded.timeline, decoded.enter)
+      enterSpecs = driven ? [] : decoded.enter
       exitSpecs = decoded.exit
       hasPct = enterSpecs.contains { spec in
         spec.stops.contains { s in
@@ -1152,6 +1159,35 @@ final class MotionHost: NSObject {
     animStates[id] = state
   }
 
+  func seek(_ id: UInt32, specs: [MotionAnimSpec], progress: Double?, on session: SessionView) {
+    guard let state = animStates[id] else { return }
+    let view = session.views[id]
+    let basis = KeyframeBasis(
+      size: state.lastSize, alpha: CGFloat(state.lastRestingEffect ?? 1),
+      transform: restingTransform(for: id, size: state.lastSize, on: session),
+      background: state.lastRestingBg)
+    var pose = MotionPose()
+    if let progress {
+      for spec in specs {
+        let directed: Double?
+        if state.reducedMotion {
+          directed = spec.fillsAfter ? Self.finalDirectedProgress(spec) : nil
+        } else {
+          let end = max(0, Double(spec.delayMs) / 1000 + spec.activeDuration)
+          let time = spec.infinite ? max(0, Double(spec.delayMs) / 1000) : progress * end
+          directed = Self.directedProgress(spec, atLocalTime: time)
+        }
+        if let directed { pose.merge(sampleSpec(spec, atProgress: directed, basis: basis)) }
+      }
+    }
+    animStates[id]?.committedPose = pose
+    applyPose(
+      pose, replacing: state.committedPose, for: id, view: view,
+      paintLayer: paintLayerFor(id, on: session), restTransform: basis.transform,
+      isDark: state.isDark, on: session)
+    reapplyPressedIfNeeded(id, on: session)
+  }
+
   private func clearEnterAnimations(_ state: AnimState, id: UInt32, on session: SessionView) {
     let view = session.views[id]
     let paintLayer = paintLayerFor(id, on: session)
@@ -1166,6 +1202,7 @@ final class MotionHost: NSObject {
   }
 
   private func retireKeyframes(_ id: UInt32, departing: Bool, on session: SessionView) {
+    timelines.remove(id)
     guard let old = animStates.removeValue(forKey: id) else { return }
     if departing { return }
     clearEnterAnimations(old, id: id, on: session)

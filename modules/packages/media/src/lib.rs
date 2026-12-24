@@ -1,5 +1,5 @@
 //! `@exact/media`: Unified audio, video, and live camera capture session graph with
-//! separate removable `audio` and `camera` capability slices
+//! separate `audio`, `camera` and `video` capability slices
 //! (LLP 1172.008.000 §3.5, `1172.008.000/closure-scoped-providers`).
 //!
 //! Audio-only capture links zero camera units and requires zero camera grants.
@@ -20,7 +20,9 @@ use exact_module_schema::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 
-pub use exact_module_schema::local::media::{AUDIO, LEVEL, PACKAGE_ID, START, STOP};
+pub use exact_module_schema::local::media::{
+    AUDIO, LEVEL, MUTE_VIDEO, PACKAGE_ID, START, START_VIDEO, STOP, STOP_VIDEO, VIDEO,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -154,11 +156,16 @@ impl CaptureSession {
 }
 
 pub fn schema() -> ModuleSchema {
-    ModuleSchema {
+    let video_hint =
+        format!("Use {START_VIDEO}, {MUTE_VIDEO} and {STOP_VIDEO} only in an iOS app.");
+    let no_capture =
+        "No camera or microphone capture on this host. Record on iOS or take photos on the web."
+            .to_owned();
+    let mut schema = ModuleSchema {
         package_id: PACKAGE_ID.into(),
         kind: ModuleKind::FirstParty,
         version: "0.1.0".into(),
-        doc: "Unified audio, video, and live camera capture with separate audio/camera link units."
+        doc: "Unified audio, video, and live camera capture with separate audio, photo and movie link units."
             .into(),
         allowed_profiles: vec![],
         coordinators: vec![CoordinatorDecl {
@@ -238,7 +245,7 @@ pub fn schema() -> ModuleSchema {
                     },
                 ],
                 required_config_keys: vec![],
-                doc: "Live camera viewfinder and simultaneous audio+video capture.".into(),
+                doc: "Live camera viewfinder and still photos.".into(),
             },
         ],
         providers: vec![ProviderDecl {
@@ -285,9 +292,7 @@ pub fn schema() -> ModuleSchema {
                     target: Target::Windows,
                     supported: false,
                     min_os: None,
-                    refusal_reason: Some(
-                        "Embedded live viewfinder views are gated on LLP 1185.003 E1.".into(),
-                    ),
+                    refusal_reason: Some(no_capture.clone()),
                     binding: None,
                     predicates: vec![],
                     receipt_class: ReceiptClass::Attended,
@@ -296,9 +301,7 @@ pub fn schema() -> ModuleSchema {
                     target: Target::Linux,
                     supported: false,
                     min_os: None,
-                    refusal_reason: Some(
-                        "Embedded live viewfinder views are gated on LLP 1185.003 E1.".into(),
-                    ),
+                    refusal_reason: Some(no_capture.clone()),
                     binding: None,
                     predicates: vec![],
                     receipt_class: ReceiptClass::Attended,
@@ -307,7 +310,7 @@ pub fn schema() -> ModuleSchema {
                     target: Target::Tvos,
                     supported: false,
                     min_os: None,
-                    refusal_reason: Some("No local camera or microphone capture on tvOS.".into()),
+                    refusal_reason: Some(no_capture),
                     binding: None,
                     predicates: vec![],
                     receipt_class: ReceiptClass::Attended,
@@ -334,6 +337,7 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: "media.microphone".into(),
                 }],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Start audio-only recording without touching camera slice.".into(),
@@ -362,6 +366,7 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: "media.microphone".into(),
                 }],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Finish the recording and return its metadata and available app file.".into(),
@@ -385,6 +390,7 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: "media.camera".into(),
                 }],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: true,
                 doc: "Capture a still photo from the live camera session.".into(),
@@ -445,7 +451,63 @@ pub fn schema() -> ModuleSchema {
             doc: "Live camera preview surface.".into(),
         }],
         activation_roots: vec![],
+    };
+    let mut video = schema.slice(AUDIO).unwrap().clone();
+    video.name = VIDEO.into();
+    video.link_unit = "exact_pkg_media_video".into();
+    video.doc = "Camera and microphone recorded together on one capture clock.".into();
+    let camera = schema.slice("camera").unwrap();
+    video.grants.extend(camera.grants.clone());
+    video.contributions.extend(camera.contributions.clone());
+    for (name, base, doc) in [
+        (START_VIDEO, START, "Start a movie with microphone audio."),
+        (
+            STOP_VIDEO,
+            STOP,
+            "Finish both tracks and return the temporary MP4.",
+        ),
+        (
+            MUTE_VIDEO,
+            START,
+            "Silence or restore microphone samples in the movie.",
+        ),
+    ] {
+        let mut op = schema
+            .operations
+            .iter()
+            .find(|o| o.name == base)
+            .unwrap()
+            .clone();
+        op.name = name.into();
+        op.slice = VIDEO.into();
+        op.doc = doc.into();
+        op.grants = video.grants.clone();
+        op.resources
+            .insert(0, ResourceKey::new(PACKAGE_ID, "camera"));
+        op.requires_user_activation = name == START_VIDEO;
+        op.requires_foreground = name == START_VIDEO;
+        if name == MUTE_VIDEO {
+            op.errors = vec!["NotRecording".into()];
+            op.args.push(FieldDecl {
+                name: "muted".into(),
+                ty: TypeRef::Bool,
+                optional: false,
+                doc: "True for silence.".into(),
+            });
+        }
+        schema.operations.push(op);
     }
+    for target in &mut schema.providers[0].targets {
+        if target.supported && target.target != Target::Ios {
+            target.predicates.push(SupportPredicate {
+                field: SLICE_PREDICATE.into(),
+                allowed_values: vec![AUDIO.into(), "camera".into()],
+            });
+            target.refusal_reason = Some(video_hint.clone());
+        }
+    }
+    schema.slices.push(video);
+    schema
 }
 
 /// Declared `pcmTap` ring capacity. The manifest's `LossTolerant` contract and
@@ -483,11 +545,13 @@ impl L1Reducer for MediaReducer {
                 request_id,
                 operation,
                 ..
-            } if operation == START => {
+            } if operation == START || operation == START_VIDEO => {
                 let result = if next.session["recording"] == json!(true) {
                     Err("AlreadyRecording".to_string())
                 } else {
                     next.session["recording"] = json!(true);
+                    next.session["video"] = json!(operation == START_VIDEO);
+                    next.session["muted"] = json!(false);
                     next.session["startedAtMs"] = json!(env.now_ms);
                     next.session["recordedBoxes"] = Json::Null;
                     next.session[LEVEL] = json!(0.0);
@@ -505,8 +569,10 @@ impl L1Reducer for MediaReducer {
                 request_id,
                 operation,
                 ..
-            } if operation == STOP => {
-                let result = if next.session["recording"] == json!(true) {
+            } if operation == STOP || operation == STOP_VIDEO => {
+                let result = if next.session["recording"] == true
+                    && next.session["video"] == (operation == STOP_VIDEO)
+                {
                     let started = next.session["startedAtMs"].as_u64().unwrap_or(env.now_ms);
                     let duration = env.now_ms.saturating_sub(started);
                     next.session["recording"] = json!(false);
@@ -516,20 +582,46 @@ impl L1Reducer for MediaReducer {
                         .as_array()
                         .is_some_and(|boxes| boxes.iter().any(|b| b == "moof"));
                     let limit = crate::native::MAX_RECORDING_DURATION_MS;
-                    if env.target == Target::Web && duration > limit {
+                    if (env.target == Target::Web || operation == STOP_VIDEO) && duration > limit {
                         Err("DurationExceeded".into())
                     } else {
                         let mut output = json!({
                             "durationMs": duration.min(limit),
                             "fragmentedMp4": fragmented,
                         });
-                        if env.target == Target::Web {
+                        if operation == STOP_VIDEO {
+                            output["path"] = json!(format!("app:/tmp/{request_id}.mp4"));
+                        } else if env.target == Target::Web {
                             output["path"] = json!(format!("app:/tmp/{request_id}"));
                         }
                         Ok(output)
                     }
                 } else {
                     Err("NotRecording".to_string())
+                };
+                (
+                    next,
+                    vec![ReducerEffect::Reply {
+                        request_id: *request_id,
+                        result,
+                    }],
+                )
+            }
+            ReducerInput::Call {
+                request_id,
+                operation,
+                args,
+            } if operation == MUTE_VIDEO => {
+                let result = if next.session["recording"] == true && next.session["video"] == true {
+                    match args.get("muted").and_then(Json::as_bool) {
+                        Some(muted) => {
+                            next.session["muted"] = json!(muted);
+                            Ok(Json::Null)
+                        }
+                        None => Err("InvalidArgument".into()),
+                    }
+                } else {
+                    Err("NotRecording".into())
                 };
                 (
                     next,
@@ -563,7 +655,8 @@ impl L1Reducer for MediaReducer {
                 (next, vec![])
             }
             ReducerInput::Stimulus { kind, payload } if kind == "pcmChunk" => {
-                if next.session["recording"] == true {
+                // The level belongs to voice notes. A movie has its own capture session.
+                if next.session["recording"] == true && next.session["video"] != true {
                     let peak = payload["peak_permille"].as_u64().unwrap_or(0);
                     next.session[LEVEL] = json!(peak.min(1000) as f64 / 1000.0);
                 }

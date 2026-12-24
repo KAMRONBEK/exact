@@ -400,6 +400,7 @@ fn an_export_pdf_reply_carrying_a_byte_length_object_is_refused() {
         callbacks: vec![],
         durable: None,
         grants: vec![],
+        read_only: false,
         requires_user_activation: false,
         requires_foreground: false,
         doc: String::new(),

@@ -199,6 +199,13 @@ impl Renderer {
         .mirrored(self.fault(RenderFault::ViewMirrored))
     }
 
+    /// Start recording on the first call. Subsequent calls return the last
+    /// frame's merged schedule, indexed by the pass id sent to the device.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn take_pass_names(&mut self) -> Vec<Cow<'static, str>> {
+        std::mem::take(self.pass_names.get_or_insert_default())
+    }
+
     /// One view's frame at a phase in `0..=1` between the last two presented
     /// ticks, in the fixed schedule: one colour pass, then present. The frame
     /// carries what syncs marked since the last frame, so frames are submitted in
@@ -796,6 +803,31 @@ impl Renderer {
         }
         let key = Gpu::key(&target).0;
         w.push(Command::Present { target });
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(names) = &mut self.pass_names {
+            names.clear();
+            for (pass, plans) in passes.iter().zip(&planned) {
+                // All full-screen effects share one schedule name. The selected
+                // fragment identifies the effect step even for a baked pipeline.
+                let stage = pass.post.and_then(|_| {
+                    let post = self.post?.0;
+                    let plan = plans.iter().find(|plan| plan.producer == post)?;
+                    let pipeline = plan.batches.first()?.pipeline;
+                    self.slots[post].registered.pipelines[pipeline as usize]
+                        .fragment
+                        .as_deref()
+                });
+                names.push(match stage {
+                    Some(stage) => match pass.target {
+                        PassTarget::Linear(target, _) if pass.color_only => {
+                            Cow::Owned(format!("{stage}.{target}"))
+                        }
+                        _ => Cow::Owned(stage.to_owned()),
+                    },
+                    None => Cow::Borrowed(pass.name),
+                });
+            }
+        }
         self.counters.frame_bytes += w.written;
         let post_moving = self
             .post

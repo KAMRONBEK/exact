@@ -1,4 +1,4 @@
-//! Checkboxes, switches and sliders (LLP 1271.002 D5).
+//! Checkboxes, switches, sliders and padded scrollers (LLP 1271.002 D5, LLP 1172.002 E7).
 #![cfg(feature = "standard")]
 mod support;
 use exact_windows::{
@@ -160,4 +160,49 @@ fn seeded_a_select_opens_and_takes_an_option() {
     let title = |title: &str| Action::Write(title.into());
     assert_eq!(act(&mut display, title("Medium")), "Medium");
     assert_eq!(act(&mut display, title("None")), "Medium");
+}
+
+#[test]
+fn a_setting_title_and_gap_activate_the_painted_checkbox_once() {
+    let mut display = open(
+        r#"component App:
+  state on = false
+  view:
+    column:
+      label width=300 height=50 display="flex" flex-direction="row" gap=120:
+        text "Reminders" testId="title"
+        input type="checkbox" bind=on testId="box"
+      text (on ? "On" : "Off")
+"#,
+    );
+    let watch = read(&mut display);
+    let [x, y, w, h] = bounds(&display, "title");
+    press(&mut display, x + w / 2, y + h / 2);
+    assert_eq!(said(&watch), "On");
+    let [left, _, _, _] = bounds(&display, "box");
+    assert!(left > x + w);
+    press(&mut display, (x + w + left) / 2, y + h / 2);
+    assert_eq!(said(&watch), "Off");
+    click(&mut display, "box");
+    assert_eq!(said(&watch), "On");
+}
+
+#[test]
+fn seeded_padding_shortens_the_reach_of_a_snap_position() {
+    let mut display = open(
+        r##"component App:
+  view:
+    scroll width=200 height=200 scroll-snap-type="y proximity" scroll-padding-top=60:
+      column width=200:
+        for n in range(4) key=n:
+          column width=200 height=200 flex-shrink=0:
+            box width=200 height=10 scroll-snap-align="start"
+"##,
+    );
+    // The last position is 540. A third of the 140 pixels under the padding reaches 46 away.
+    for (name, offset) in [("End", 600.), ("ArrowUp", 540.), ("ArrowUp", 493.)] {
+        send(&mut display, Input::Stroke(name, Held::default(), false));
+        let shown = display.host.presented().unwrap();
+        assert_eq!(shown.scrollers[0].offset, offset, "{name}");
+    }
 }

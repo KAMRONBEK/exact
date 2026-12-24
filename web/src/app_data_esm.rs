@@ -728,7 +728,7 @@ fn transpile_and_admit(
                             | ast::Expression::ArrowFunctionExpression(_)
                             | ast::Expression::ComputedMemberExpression(_)
                     ) {
-                        return Err("dynamic computed property access on non-array values is forbidden in app.ts".into());
+                        return Err("app.ts cannot index an object literal, a function or the result of another computed access, as in `rows[i][j]`; for an array, use `rows.at(i)`".into());
                     }
                 }
             }

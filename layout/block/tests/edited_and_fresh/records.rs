@@ -296,3 +296,47 @@ fn a_percentage_inset_moves_a_box_that_becomes_relative() {
     ];
     assert_fresh(root, &edits);
 }
+
+/// An absolute box without insets follows the box before it, and one with a `top` stays.
+#[test]
+fn an_absolute_box_without_insets_follows_the_flow_after_an_edit() {
+    let mut relative = style(Display::Block);
+    relative.position = Position::Relative;
+    let placed = |top| {
+        let mut s = sized(px(20.), px(5.));
+        s.position = Position::Absolute;
+        s.inset[0] = top;
+        node(s, vec![])
+    };
+    let mut lower = style(Display::Block);
+    lower.margin[2] = px(12.);
+    for before in [1, 20] {
+        let mut children: Vec<_> = (0..before)
+            .map(|_| text(style(Display::Block), 2))
+            .collect();
+        children.push(placed(LengthValue::Auto));
+        children.push(placed(px(3.)));
+        let root = node(relative.clone(), children);
+        let spaced = sized(LengthValue::Auto, px(7.));
+        assert_fresh(
+            node(style(Display::Block), vec![root]),
+            &[
+                Edit::Text(before + 1, 9),
+                Edit::Style(
+                    before + 1,
+                    BoxStyle {
+                        leaf_sizing: LeafSizing::BlockText,
+                        ..lower.clone()
+                    },
+                ),
+                Edit::Style(
+                    before + 2,
+                    BoxStyle {
+                        position: Position::Absolute,
+                        ..spaced
+                    },
+                ),
+            ],
+        );
+    }
+}

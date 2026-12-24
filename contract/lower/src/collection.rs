@@ -143,7 +143,7 @@ pub fn check_collection_port(file: &contract_syntax::File) -> Result<(), LowerEr
     })
 }
 
-fn is_virtual_list(tag: &str, attrs: &[Attr]) -> bool {
+pub(super) fn is_virtual_list(tag: &str, attrs: &[Attr]) -> bool {
     tag == "list"
         && matches!(
             literal(attrs, "virtualized").map(|a| &a.value),
@@ -1134,13 +1134,17 @@ impl Lowerer<'_> {
             (["top", "bottom"], [0, 2])
         };
         let main_axis = |name: &str| {
-            ["padding", "scroll-padding"].into_iter().any(|family| {
+            row && matches!(
+                name,
+                "padding-inline" | "padding-inline-start" | "padding-inline-end"
+            ) || ["padding", "scroll-padding"].into_iter().any(|family| {
                 name == family || ends.iter().any(|end| name == format!("{family}-{end}"))
             })
         };
         for a in attrs.iter().filter(|a| main_axis(&a.name)) {
             let main = match super::shorthands::sides(&a.name, &a.value)? {
-                Some(four) if !a.name.ends_with(ends[0]) && !a.name.ends_with(ends[1]) => {
+                Some(pair) if a.name == "padding-inline" => pair,
+                Some(four) if matches!(a.name.as_str(), "padding" | "scroll-padding") => {
                     sides.map(|i| four[i].clone()).to_vec()
                 }
                 _ => vec![a.value.clone()],
@@ -1252,6 +1256,9 @@ impl Lowerer<'_> {
                 }
                 _ => true,
             };
+            if !allowed && a.name == "position" && string(a) == Some("fixed") {
+                return err("lower-collection-flow", "A virtualized row moves with its window. Put the fixed box outside the `list`.", a.span);
+            }
             if !allowed
                 && a.name == "position"
                 && matches!(&a.value, Expr::Str(s, _) if s == "sticky")

@@ -1,0 +1,219 @@
+use super::*;
+use contract_syntax::{lex_raw, Span};
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct Symbols {
+    definitions: Vec<Symbol>,
+    references: Vec<Symbol>,
+}
+
+#[derive(Deserialize)]
+struct Symbol {
+    name: String,
+    kind: String,
+    file: PathBuf,
+    line: u32,
+    col: u32,
+    end_col: u32,
+    to: Option<usize>,
+}
+
+impl Symbol {
+    fn offsets(&self, text: &str) -> Option<(usize, usize)> {
+        contract::edits::span_byte_range(text, Span::at(self.line, self.col, self.end_col, 0))
+    }
+}
+
+fn position(p: &Value) -> (Option<u64>, Option<u64>) {
+    (p["line"].as_u64(), p["character"].as_u64())
+}
+
+impl Server {
+    fn action(&self, cwd: &Path, fix: &exact_diag::Fix) -> Option<Value> {
+        let exact_diag::Action::Edit { files } = &fix.action else {
+            return None;
+        };
+        if fix.applicability != exact_diag::Applicability::MachineApplicable {
+            return None;
+        }
+        let mut changes = BTreeMap::new();
+        for edit in files {
+            let file = canonical(&cwd.join(&edit.file))?;
+            let text = self.text(&file)?;
+            if exact_diag::revision(text.as_bytes()) != edit.revision {
+                return None;
+            }
+            let edits: Vec<_> = edit
+                .replacements
+                .iter()
+                .map(|r| json!({"range":self.range(&text,r.start,r.end),"newText":r.text}))
+                .collect();
+            changes.insert(self.uri(&file)?, edits);
+        }
+        Some(json!({"title":fix.title,"kind":"quickfix","edit":{"changes":changes}}))
+    }
+
+    pub(super) fn feature(
+        &mut self,
+        method: &str,
+        p: &Value,
+        file: &Path,
+        cwd: &Path,
+    ) -> Option<Value> {
+        let doc = self.docs.get(file)?;
+        if method == "textDocument/codeAction" {
+            let requested = &p["range"];
+            let actions = doc
+                .fixes
+                .iter()
+                .filter(|(range, _)| {
+                    position(&range["start"]) <= position(&requested["end"])
+                        && position(&range["end"]) >= position(&requested["start"])
+                })
+                .filter_map(|(_, fix)| self.action(cwd, fix))
+                .collect();
+            return Some(Value::Array(actions));
+        }
+        // Only navigation may use the last parsed revision. Edits always target live text.
+        let rename = method == "textDocument/rename";
+        let format = method == "textDocument/formatting";
+        let source = |d: &Buffer| {
+            if rename || format {
+                d.text.clone()
+            } else {
+                d.parsed.clone()
+            }
+        };
+        self.compiler
+            .set_contract_overlays(self.docs.iter().map(|(path, d)| (path, source(d))));
+        if format {
+            let new = self.compiler.format_source(file, &doc.text).ok()?;
+            return Some(json!([{"range":self.range(&doc.text,0,doc.text.len()),"newText":new}]));
+        }
+
+        let app = self.root(file);
+        let mut root = app.as_path();
+        let symbols = loop {
+            let graph = match self.compiler.symbols_json(root, None) {
+                Ok(json) => json,
+                Err(partial) if !rename => partial.json,
+                Err(_) => return None,
+            };
+            let symbols: Symbols = serde_json::from_str(&graph).ok()?;
+            let mut sites = symbols.definitions.iter().chain(&symbols.references);
+            if root == file || sites.any(|s| s.file == file) {
+                break symbols;
+            }
+            // The app does not use this file, so read it as its own entry.
+            root = file;
+        };
+        let location = |s: &Symbol| {
+            let text = self
+                .docs
+                .get(&s.file)
+                .map(source)
+                .or_else(|| self.text(&s.file))?;
+            let (start, end) = s.offsets(&text)?;
+            Some(json!({"uri":self.uri(&s.file)?,"range":self.range(&text,start,end)}))
+        };
+        if method == "textDocument/documentSymbol" {
+            let mut list = Vec::new();
+            for s in symbols.definitions.iter().filter(|s| s.file == file) {
+                let kind = match s.kind.as_str() {
+                    "component" => 5,
+                    "shape" => 23,
+                    "action" | "fn" => 12,
+                    "prop" => 7,
+                    "field" => 8,
+                    _ => 13,
+                };
+                list.push(json!({"name":s.name,"kind":kind,"location":location(s)?}));
+            }
+            return Some(Value::Array(list));
+        }
+        let at = position(&p["position"]);
+        let hit = |s: &Symbol| {
+            if s.file != file || Some(s.line as u64) != at.0.and_then(|n| n.checked_add(1)) {
+                return false;
+            }
+            location(s).is_some_and(|loc| {
+                position(&loc["range"]["start"]) <= at && at < position(&loc["range"]["end"])
+            })
+        };
+        let index = symbols
+            .definitions
+            .iter()
+            .position(hit)
+            .or_else(|| symbols.references.iter().find(|s| hit(s))?.to)?;
+        let def = symbols.definitions.get(index)?;
+        if method == "textDocument/definition" {
+            return location(def);
+        }
+        let refs = symbols.references.iter().filter(|s| s.to == Some(index));
+        if !rename {
+            let mut locations: Vec<_> = refs.filter_map(location).collect();
+            if p["context"]["includeDeclaration"] == true {
+                locations.push(location(def)?);
+            }
+            return Some(Value::Array(locations));
+        }
+        // A file outside the app cannot see the app's other uses of an imported name.
+        if root != app && def.file != file {
+            return None;
+        }
+        let new = p["newName"].as_str()?;
+        if !matches!(lex_raw::scan_raw(new).as_slice(), [t] if t.kind == lex_raw::RawKind::Ident) {
+            return None;
+        }
+        let mut edits = BTreeMap::<_, Vec<_>>::new();
+        for s in std::iter::once(def).chain(refs) {
+            if !s.file.is_absolute() || !check::overlays::contract_path(&s.file) {
+                return None;
+            }
+            edits.entry(&s.file).or_default().push(s);
+        }
+        // A rejected edit must leave the editor's compiler session untouched.
+        let mut draft = contract::CompileSession::new();
+        draft.set_contract_overlays(self.docs.iter().map(|(path, d)| (path, d.text.clone())));
+        let mut changes = BTreeMap::<_, Vec<_>>::new();
+        for (path, sites) in edits {
+            let mut text = self.text(path)?.to_string();
+            // Keep local aliases when the exported name changes. Decline a
+            // rename at the alias itself, whose declaration has no symbol.
+            let mut spans = BTreeSet::new();
+            for s in sites {
+                let (start, end) = s.offsets(&text)?;
+                if text.get(start..end)? == def.name {
+                    spans.insert((start, end));
+                } else if s.to.is_none()
+                    || hit(s)
+                    || !matches!(def.kind.as_str(), "component" | "shape")
+                {
+                    return None;
+                }
+            }
+            for (start, end) in spans.into_iter().rev() {
+                let range = self.range(&text, start, end);
+                changes
+                    .entry(self.uri(path)?)
+                    .or_default()
+                    .push(json!({"range":range,"newText":new}));
+                text.replace_range(start..end, new);
+            }
+            draft.set_contract_overlay(path, text);
+        }
+        // A valid spelling can still capture a reference or collide with another declaration.
+        let after: Symbols = serde_json::from_str(&draft.symbols_json(root, None).ok()?).ok()?;
+        if after.definitions.get(index)?.name != new
+            || after
+                .references
+                .iter()
+                .map(|r| r.to)
+                .ne(symbols.references.iter().map(|r| r.to))
+        {
+            return None;
+        }
+        Some(json!({"changes":changes}))
+    }
+}

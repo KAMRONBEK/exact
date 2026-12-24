@@ -102,7 +102,17 @@ impl RootSettings for Preferences {
                 kCFPreferencesCurrentApplication,
             );
         }
+        // Preferences reports no save under a key that contains dots.
+        #[cfg(exact_watch_state)]
+        unsafe {
+            exact_watch_state_saved();
+        }
     }
+}
+
+#[cfg(exact_watch_state)]
+unsafe extern "C" {
+    fn exact_watch_state_saved();
 }
 
 #[cfg(test)]

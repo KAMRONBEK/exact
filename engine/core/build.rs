@@ -3,7 +3,15 @@
 use exact_schema::metrics;
 use std::{env, fmt::Write, fs, path::PathBuf};
 
+#[path = "../../plan/build/product.rs"]
+#[allow(dead_code)]
+mod product;
+
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(exact_inline_sides)");
+    if product::inline_sides() {
+        println!("cargo:rustc-cfg=exact_inline_sides");
+    }
     let enabled = |name: &str| env::var_os(format!("CARGO_CFG_EXACT_{name}")).is_some();
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
     let development = enabled("ANDROID_DIAGNOSTICS") || enabled("IOS_DEVELOPMENT");
