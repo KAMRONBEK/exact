@@ -254,15 +254,90 @@ component Leaf:
 }
 
 #[test]
-fn lean_keeps_the_item_shape_of_an_empty_bounded_list() {
+fn lean_reads_data_only_in_value_positions() {
+    let source = r#"style badge:
+  color="red"
+data badge: string = "style"
+data chart: string = "label"
+data cond: bool = true
+data document: string = "title"
+data switch: string = "Toggle"
+data multiple: string = "Files"
+component App:
+  state enabled = false
+  view:
+    scroll document height=100:
+      canvas surface=chart width=100 height=100
+      canvas surface=chart(chart) width=100 height=100
+      text document class=badge
+      text "choice" class=(cond ? badge : none)
+      input type="checkbox" switch bind=enabled aria-label=switch
+      input type="file" multiple aria-label=multiple
+"#;
+    for emit in [contract::lean::lean, contract::lean::lean_components] {
+        let program = emit(source, "Page").unwrap();
+        for term in [
+            r#"("surface", (.var "chart"))"#,
+            r#"(.call "chart" [(.typed (.str "label") .string)])"#,
+            r#"("class", (.var "badge"))"#,
+            r#"(.ternary (.typed (.bool true) .bool) (.var "badge") .none)"#,
+            r#""scroll" [(.var "document")]"#,
+            r#""input" [(.var "switch")]"#,
+            r#""input" [(.var "multiple")]"#,
+            r#"(.str "title")"#,
+            r#"(.str "Toggle")"#,
+            r#"(.str "Files")"#,
+        ] {
+            assert!(program.contains(term), "missing {term} in {program}");
+        }
+    }
+}
+
+fn lean_with_data(source: &str, data: &str) -> [Result<String, contract::CompileError>; 2] {
     use contract::lean::{lean_components_path, lean_path};
     use std::fs;
 
-    let dir = super::llp1223_001::temp_dir("catalog");
+    let dir = super::llp1223_001::temp_dir("lean-data");
     let path = dir.join("app.contract");
+    fs::write(&path, source).unwrap();
+    fs::write(dir.join("data.json"), data).unwrap();
+    let programs = [lean_path, lean_components_path].map(|emit| emit(&path, "Page"));
+    fs::remove_dir_all(dir).unwrap();
+    programs
+}
+
+#[test]
+fn lean_refuses_unit_in_file_data() {
+    let unit = r#"data u: unit from "./data.json"
+component App:
+  state value = u
+  view:
+    text "ok"
+"#;
+    let record = r#"type Row = { u: unit, label: string }
+data row: Row from "./data.json"
+fn caption() -> string = row.label
+component App:
+  view:
+    text caption()
+"#;
+    for (source, data) in [(unit, "null"), (record, r#"{"u":null,"label":"file"}"#)] {
+        for program in lean_with_data(source, data) {
+            let error = program.unwrap_err();
+            assert_eq!(error.id, "lean-unexpanded", "{error}");
+            assert!(
+                error.message.contains("file data of type `unit`"),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn lean_keeps_the_item_shape_of_an_empty_bounded_list() {
     let source = r#"type Item = { name: string }
 enum Catalog = Pending | Ready(items: Item[4], label: string?, note: string?)
-data catalog: Catalog from "./catalog.json"
+data catalog: Catalog from "./data.json"
 fn count() -> number = match catalog {
   case Pending => 0,
   case Ready(items, label, note) => items.map(item => item.name).length
@@ -272,12 +347,7 @@ component App:
     text `${count()}`
 "#;
     let data = r#"{"$":"Ready","items":[],"label":"file","note":null}"#;
-    fs::write(&path, source).unwrap();
-    fs::write(dir.join("catalog.json"), data).unwrap();
-    let programs = [lean_path, lean_components_path].map(|emit| emit(&path, "Page"));
-    fs::remove_dir_all(dir).unwrap();
-
-    for program in programs {
+    for program in lean_with_data(source, data) {
         let emitted = program.unwrap();
         for term in [
             r#"name := "Item", fields := [{ name := "name", ty := .string }]"#,

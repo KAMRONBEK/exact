@@ -1021,7 +1021,11 @@ impl<'a> Rewriter<'a> {
                     if let Some(to) = self.scope.get(Kind::Component, tag) {
                         *tag = to.to_owned();
                     }
-                    self.exprs(positional)?;
+                    for value in positional {
+                        if !is_positional_keyword(tag, value) {
+                            self.expr(value)?;
+                        }
+                    }
                     self.element_attrs(Some(tag), attrs)?;
                     self.nodes(children)?;
                 }
@@ -1154,8 +1158,7 @@ impl<'a> Rewriter<'a> {
                 {
                     continue
                 }
-                "class" => self.class(&mut a.value)?,
-                STYLE_LIST_ATTR => {
+                "class" | STYLE_LIST_ATTR => {
                     self.style_list(&mut a.value)?;
                     continue;
                 }
@@ -1167,8 +1170,8 @@ impl<'a> Rewriter<'a> {
                 "surface" if tag == Some("canvas") => {
                     if let Expr::Call(_, args, _) = &mut a.value {
                         self.exprs(args)?;
-                        continue;
                     }
+                    continue;
                 }
                 _ => {}
             }

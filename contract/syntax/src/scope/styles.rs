@@ -2,19 +2,7 @@
 use super::*;
 
 impl Rewriter<'_> {
-    /// `class=Name` and `class=(c ? A : B)` name styles (LLP 1017 P6).
-    pub(super) fn class(&mut self, value: &mut Expr) -> R {
-        match value {
-            Expr::Ident(name, span) => self.scope.rename(Kind::Style, name, *span),
-            Expr::Ternary(_, yes, no, _) => {
-                self.class(yes)?;
-                self.class(no)
-            }
-            _ => Ok(()),
-        }
-    }
-
-    /// `style=[Base, cond ? Mod : none, chip(active)]` renames referenced styles across files.
+    /// Only conditions and arguments in `class=` and `style=[…]` read values.
     pub(super) fn style_list(&mut self, value: &mut Expr) -> R {
         match value {
             Expr::List(items, _) => {

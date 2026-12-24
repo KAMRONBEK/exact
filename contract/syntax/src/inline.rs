@@ -1303,10 +1303,7 @@ fn map_attr_value(a: &Attr, mut f: impl FnMut(&Expr) -> Expr) -> Expr {
 }
 
 fn map_positional(tag: &str, e: &Expr, f: impl FnOnce(&Expr) -> Expr) -> Expr {
-    if crate::ast::is_input_switch(tag, e)
-        || crate::ast::is_input_multiple(tag, e)
-        || crate::ast::is_scroll_document(tag, e)
-    {
+    if crate::ast::is_positional_keyword(tag, e) {
         e.clone()
     } else {
         f(e)

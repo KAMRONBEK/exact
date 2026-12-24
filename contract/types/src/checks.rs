@@ -783,12 +783,7 @@ fn check_view_element(
     sink: &mut Sink,
 ) {
     for p in positional {
-        // `scroll document` and `input switch` are words, not names
-        // (LLP 1048.003 D4, LLP 1069.001 D1).
-        if !contract_syntax::is_scroll_document(tag, p)
-            && !contract_syntax::is_input_switch(tag, p)
-            && !contract_syntax::is_input_multiple(tag, p)
-        {
+        if !contract_syntax::is_positional_keyword(tag, p) {
             sink.keep(infer(p, scope, shapes));
         }
     }
