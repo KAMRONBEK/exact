@@ -8,7 +8,7 @@ use oxc_ast::{
 };
 use oxc_parser::{Parser, ParserReturn};
 use oxc_semantic::{NodeId, ReferenceId, Semantic, SemanticBuilder, SymbolFlags, SymbolId};
-use oxc_span::{GetSpan, SourceType};
+use oxc_span::{GetSpan, SourceType, Span};
 use std::collections::HashSet;
 
 #[derive(Default)]
@@ -18,9 +18,30 @@ pub(crate) struct Locals {
     pub names: HashSet<(usize, usize)>,
     // Closing brackets of proven numeric members and of arrays, which have no key.
     pub safe_brackets: HashSet<usize>,
-    /// Sorted `(start, end, is a statement)` spans of TypeScript syntax that names
-    /// no runtime value.
-    pub types: Vec<(usize, usize, bool)>,
+    // Erased spans in source order. A declaration leaves a statement boundary.
+    types: Vec<(Span, bool)>,
+}
+
+impl Locals {
+    pub fn erase_types(&self, tokens: &mut Vec<super::Tok<'_>>) {
+        if self.types.is_empty() {
+            return;
+        }
+        let mut spans = self.types.iter().copied().peekable();
+        let mut end = 0;
+        tokens.retain_mut(|tok| {
+            while let Some((span, statement)) =
+                spans.next_if(|(s, _)| s.start as usize <= tok.start)
+            {
+                end = end.max(span.end as usize);
+                if statement && span.start as usize == tok.start {
+                    tok.kind = super::TokKind::Other(';');
+                    return true;
+                }
+            }
+            tok.start >= end
+        });
+    }
 }
 
 pub(crate) enum Scope {
@@ -49,8 +70,12 @@ pub(crate) fn parses_as_js_or_analyze_ts(src: &str) -> Option<Locals> {
     }
     drop(parsed);
     allocator.reset();
-    let mut parsed = Parser::new(&allocator, src, SourceType::ts()).parse();
-    Some(build_locals(src, Scope::Module, &mut parsed))
+    Some(analyze_typescript(src, &allocator))
+}
+
+pub(crate) fn analyze_typescript(src: &str, allocator: &Allocator) -> Locals {
+    let mut parsed = Parser::new(allocator, src, SourceType::ts()).parse();
+    build_locals(src, Scope::Module, &mut parsed)
 }
 
 // Origin segments can be incomplete JavaScript. Require a complete parse
@@ -61,7 +86,7 @@ pub(crate) fn analyze(src: &str, scope: Scope) -> Locals {
     if !parsed.diagnostics.is_empty() && matches!(scope, Scope::Module) {
         drop(parsed);
         allocator.reset();
-        parsed = Parser::new(&allocator, src, SourceType::ts()).parse();
+        return analyze_typescript(src, &allocator);
     }
     build_locals(src, scope, &mut parsed)
 }
@@ -95,26 +120,23 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
     let typescript = parsed.program.source_type.is_typescript();
     if typescript {
         for node in built.semantic.nodes().iter() {
-            let span = match node.kind() {
+            let erased = match node.kind() {
+                AstKind::TSTypeAliasDeclaration(_) | AstKind::TSInterfaceDeclaration(_) => {
+                    (node.span(), true)
+                }
                 AstKind::TSTypeAnnotation(_)
-                | AstKind::TSTypeAliasDeclaration(_)
-                | AstKind::TSInterfaceDeclaration(_)
                 | AstKind::TSTypeParameterDeclaration(_)
-                | AstKind::TSTypeParameterInstantiation(_) => node.kind().span(),
-                AstKind::TSAsExpression(e) => e.type_annotation.span(),
-                AstKind::TSSatisfiesExpression(e) => e.type_annotation.span(),
-                AstKind::TSTypeAssertion(e) => e.type_annotation.span(),
+                | AstKind::TSTypeParameterInstantiation(_) => (node.span(), false),
+                AstKind::TSAsExpression(e) => (e.type_annotation.span(), false),
+                AstKind::TSSatisfiesExpression(e) => (e.type_annotation.span(), false),
+                AstKind::TSTypeAssertion(e) => (e.type_annotation.span(), false),
+                // In `typeof x!.p`, the member still evaluates x.
+                AstKind::TSNonNullExpression(e) => (Span::new(e.span.end - 1, e.span.end), false),
                 _ => continue,
             };
-            let statement = matches!(
-                node.kind(),
-                AstKind::TSTypeAliasDeclaration(_) | AstKind::TSInterfaceDeclaration(_)
-            );
-            locals
-                .types
-                .push((span.start as usize, span.end as usize, statement));
+            locals.types.push(erased);
         }
-        locals.types.sort_unstable_by_key(|&(start, ..)| start);
+        locals.types.sort_unstable_by_key(|(span, _)| span.start);
     }
     let scoping = built.semantic.scoping();
     let mut numbers: Option<HashSet<ReferenceId>> = None;

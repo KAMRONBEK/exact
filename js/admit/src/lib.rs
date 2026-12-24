@@ -125,7 +125,12 @@ const INTL_UNAVAILABLE: &str = "Native app.ts calls have no Intl provider. Retur
 
 /// Standalone app entries have neither a trap rewriter nor an Intl provider.
 pub fn check_standalone(src: &str, grants: GrantedCapabilities) -> Result<(), Finding> {
-    let bundle = Bundle::new(src);
+    // The compiler reads app.ts as TypeScript even when a generic call would
+    // also parse as JavaScript comparisons.
+    let bundle = Bundle {
+        src,
+        locals: OnceCell::from(locals::analyze_typescript(src, &Default::default())),
+    };
     let report = inspect(&bundle, 0..src.len(), ModuleOrigin::AppAuthored, grants);
     match report
         .findings
@@ -177,33 +182,14 @@ fn inspect(
         }
     };
 
-    if src.len() == bundle.src.len() && may_have_ts_type_annotation(&tokens) {
-        if bundle.locals.get().is_none() {
+    if src.len() == bundle.src.len() {
+        if bundle.locals.get().is_none() && may_have_ts_type_annotation(&tokens) {
             if let Some(ts_locals) = locals::parses_as_js_or_analyze_ts(src) {
                 let _ = bundle.locals.set(ts_locals);
             }
         }
         if let Some(locals) = bundle.locals.get() {
-            let types = &locals.types;
-            if !types.is_empty() {
-                let mut cursor = 0usize;
-                let mut end = 0usize;
-                tokens.retain_mut(|tok| {
-                    while cursor < types.len() && types[cursor].0 < tok.start {
-                        cursor += 1;
-                    }
-                    while cursor < types.len() && types[cursor].0 == tok.start {
-                        end = end.max(types[cursor].1);
-                        if types[cursor].2 {
-                            // The code around the statement stays apart.
-                            tok.kind = TokKind::Other(';');
-                            return true;
-                        }
-                        cursor += 1;
-                    }
-                    tok.start >= end
-                });
-            }
+            locals.erase_types(&mut tokens);
         }
     }
 
@@ -382,7 +368,8 @@ fn inspect(
                         if matches!(
                             key.as_ref(),
                             "eval" | "Function" | "constructor" | "require"
-                        ) {
+                        ) && !locals().safe_brackets.contains(&tokens[close].end)
+                        {
                             report.findings.push(Finding {
                                 symbol: format!("[\"{key}\"]"),
                                 line: tok.line,

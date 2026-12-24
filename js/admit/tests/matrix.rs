@@ -747,6 +747,7 @@ fn seeded_numeric_indices() {
     ];
     let unknown = [
         "function f(a, i) { return a[i]; }",
+        "function f(a, i) { return a![i]; }",
         "function f(a) { let i = 0; return i => a[i]; }",
         "function f(a) { let i = 0; a[i]; i = 'word'; }",
         "function f(a) { let i = 0; function set(x) { i = x; } return a[i]; }",
@@ -778,7 +779,7 @@ fn seeded_numeric_indices() {
         "let i = 0; function f(a) { return a[i]; }",
         "function f(a) { let i = 0; return a[i];",
     ];
-    // One annotation makes the source TypeScript and must not change a verdict.
+    // Adding an annotation must preserve every verdict.
     let typed = |src: &str| format!("{src}\nlet typed: number;");
     let numeric = numeric.map(|src| [src.to_owned(), typed(src)]);
     let unknown = unknown.map(|src| [src.to_owned(), typed(src)]);
@@ -800,11 +801,15 @@ fn seeded_numeric_indices() {
     }
 }
 
+fn check_entry(src: &str) -> Result<(), String> {
+    check_standalone(src, Default::default()).map_err(|f| f.symbol)
+}
+
 #[test]
 fn seeded_typescript_index_needs_a_runtime_proof() {
     let check = |body: &str| {
         let src = format!("export function read(a: any, k: any, n: number) {{ {body} }}");
-        check_standalone(&src, GrantedCapabilities::default()).map_err(|f| f.symbol)
+        check_entry(&src)
     };
     for body in [
         "const i: number = 1; return a[i];",
@@ -853,8 +858,6 @@ fn seeded_typescript_index_needs_a_runtime_proof() {
 /// A type's member names and indexes are not reads. The value beside it still is.
 #[test]
 fn seeded_typescript_types_are_not_runtime_reads() {
-    let check =
-        |src: &str| check_standalone(src, GrantedCapabilities::default()).map_err(|f| f.symbol);
     for (declaration, expression) in [
         (
             "interface Post { id: number; content: string; [key: string]: any }",
@@ -881,22 +884,74 @@ fn seeded_typescript_types_are_not_runtime_reads() {
         let source = |read: &str| {
             format!("{declaration}\nexport function read(p: any, k: any) {{ return {read}; }}")
         };
-        assert_eq!(check(&source(expression)), Ok(()), "{expression}");
+        assert_eq!(check_entry(&source(expression)), Ok(()), "{expression}");
         for (read, symbol) in [
             (format!("[{expression}, content]"), "content"),
             (format!("({expression})[k]"), "[<dynamic>]"),
             (format!("[{expression}, p.constructor]"), ".constructor"),
         ] {
-            assert_eq!(check(&source(&read)), Err(symbol.into()), "{read}");
+            assert_eq!(check_entry(&source(&read)), Err(symbol.into()), "{read}");
         }
+    }
+}
+
+#[test]
+fn seeded_typescript_entry_needs_no_colon() {
+    for expr in [
+        "[1] as number[]",
+        "Array<Function>(1)",
+        "Array<typeof document.title>(1)",
+    ] {
+        let src = format!("export const run = () => {expr};");
+        assert_eq!(check_entry(&src), Ok(()), "{src}");
+    }
+    let src = "type Part = string[][number]\nexport const run = () => parts[0];";
+    assert_eq!(check_entry(src), Ok(()));
+    assert_eq!(
+        check_entry(&src.replace("[0]", "[k]")),
+        Err("[<dynamic>]".into())
+    );
+    let read = "export const run = () => Array<typeof document.title>(document.title);";
+    assert_eq!(check_entry(read), Err("document".into()));
+    // The same tokens in emitted JavaScript compare values.
+    let js = "export const run = () => Array<typeof document.title>(1);";
+    let report = admit_source(js, ModuleOrigin::AppAuthored, Default::default());
+    assert!(
+        report.findings.iter().any(|f| f.symbol == "document"),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn seeded_typescript_non_null_preserves_member_reads() {
+    for expr in [
+        "typeof window!.title",
+        "typeof window!![0]",
+        "typeof window !== 'undefined' && window.title!.extra",
+    ] {
+        let src = format!("export const read = () => {expr};");
+        let finding = check_standalone(&src, Default::default()).expect_err(expr);
+        assert_eq!(finding.symbol, "window", "{expr}");
+    }
+    let guarded = "export const read = () => typeof window! !== 'undefined' && window!.title;";
+    check_standalone(guarded, Default::default()).unwrap();
+}
+
+#[test]
+fn seeded_typescript_array_elements_are_not_property_keys() {
+    for key in ["constructor", "eval", "Function", "require"] {
+        let array = format!(r#"["{key}"]"#);
+        assert_eq!(
+            check_entry(&format!("const names: string[] = {array};")),
+            Ok(())
+        );
+        assert_eq!(check_entry(&format!("const read = a!{array};")), Err(array));
     }
 }
 
 /// Without semicolons, erasing a type must not join the code on its two sides.
 #[test]
 fn seeded_typescript_erased_types_end_their_statement() {
-    let check =
-        |src: &str| check_standalone(src, GrantedCapabilities::default()).map_err(|f| f.symbol);
     for before in [
         "a\ninterface Row { id: string }",
         "a\ntype Row = { id: string }",
@@ -908,10 +963,10 @@ fn seeded_typescript_erased_types_end_their_statement() {
         let source =
             |next: &str| format!("export function read(a: any, k: any) {{ {before}\n{next} }}");
         for next in ["[a].length", "[a, k] = [k, a]"] {
-            assert_eq!(check(&source(next)), Ok(()), "{before} {next}");
+            assert_eq!(check_entry(&source(next)), Ok(()), "{before} {next}");
         }
         for next in ["[a[k]].length", "[a][k]", "[a[k]] = [1]"] {
-            let found = check(&source(next));
+            let found = check_entry(&source(next));
             assert_eq!(found, Err("[<dynamic>]".into()), "{before} {next}");
         }
     }
@@ -926,7 +981,7 @@ fn seeded_typescript_erased_types_end_their_statement() {
         ("interface Row {}\nwindow.x", Err("window".into())),
     ] {
         let source = format!("export function read(a: any, k: any) {{ a()\n{next} }}");
-        assert_eq!(check(&source), expected, "{next}");
+        assert_eq!(check_entry(&source), expected, "{next}");
     }
 }
 
@@ -975,7 +1030,10 @@ fn seeded_typescript_local_names_must_exist_at_run_time() {
             // The read is on its own line, so its finding is not the declaration's.
             let src = named(&format!("{src}\nexport const read = () => $.size;"));
             assert!(
-                report(&src).findings.iter().any(|f| f.line == 2),
+                report(&src)
+                    .findings
+                    .iter()
+                    .any(|f| f.line == 2 && f.symbol.split('.').next() == Some(name)),
                 "{src}: {:?}",
                 report(&src)
             );
