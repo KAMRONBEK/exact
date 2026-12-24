@@ -213,6 +213,7 @@ fn a_page_of_the_wrong_type_is_refused_as_such_without_room_for_it() {
         (page("large", &[]), Verdict::CommitRefused),
         // Too many tags as well. A refusal for the type would print them.
         (page("", &["private", "private"]), Verdict::CommitRefused),
+        (Value::list(vec![Value::str("private")]), Verdict::CommitRefused),
         (Value::str("large"), Verdict::ReplyRefused),
         (Value::some(Value::str("large")), Verdict::ReplyRefused),
     ] {

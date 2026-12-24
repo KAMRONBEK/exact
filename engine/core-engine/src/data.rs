@@ -1010,7 +1010,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     Some(room) => match bounded(room) {
                         // A carrier explains a wrong type in a short string, bare or as a
                         // present option. That reason needs no room on the page.
-                        Ok(None) => bounded((2, 512))
+                        Ok(None) => bounded((1, 512))
                             .map(|v| v.filter(|value| !value.conforms(&self.plan, ty))),
                         decoded => decoded,
                     },
