@@ -437,13 +437,11 @@ pub(crate) fn selects_source(plan: &Plan) -> bool {
         && plan.nodes.iter().any(|node| source_selection(plan, &node))
 }
 
-/// Whether `site` carries a compiler-lowered `gesture="..."` dataset binding.
-pub(crate) fn node_has_gesture(plan: &Plan, site: usize) -> bool {
-    plan.node(exact_plan::NodesId(site as u32))
-        .bindings
+/// Whether `node` carries a compiler-lowered `gesture="..."` dataset binding.
+pub(crate) fn node_has_gesture(plan: &Plan, node: &NodesRow) -> bool {
+    node.bindings
         .iter()
-        .map(|id| plan.binding(id))
-        .any(|b| dataset_mentions(plan, &b, "exact-gesture"))
+        .any(|id| dataset_mentions(plan, &plan.binding(id), "exact-gesture"))
 }
 
 pub(crate) fn dataset(binding: &BindingsRow) -> bool {
@@ -467,8 +465,8 @@ pub(crate) fn layout_pan(plan: &Plan) -> bool {
     let has = |kind| plan.handlers.iter().any(|h| h.event == kind);
     has(EventKind::Pan)
         || (has(EventKind::Panrelease)
-            && plan.nodes.iter().enumerate().any(|(site, node)| {
-                handles(plan, &node, EventKind::Panrelease) && !node_has_gesture(plan, site)
+            && plan.nodes.iter().any(|node| {
+                handles(plan, &node, EventKind::Panrelease) && !node_has_gesture(plan, &node)
             }))
 }
 pub(crate) fn keyboard(kind: EventKind) -> bool {

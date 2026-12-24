@@ -1348,8 +1348,8 @@ Native hosts always supply `none` for `relatedTarget` and refuse reads of `withi
 | `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS |
 | `hover` | Any element | `hovered: bool` | | All five |
 | `contextmenu` | Any element | | `PointerEvent` (web, macOS) | All five |
-| `dblclick`, `longpress` | Any element | | | All five. iOS needs a matching `gesture`. |
-| `swipeleft`, `swiperight` | Any element | | | All five. iOS needs a matching `gesture`. |
+| `dblclick`, `longpress` | Any element | | | All five. The web and iOS refuse them without a matching `gesture`. |
+| `swipeleft`, `swiperight` | Any element | | | All five. The web and iOS refuse them without a matching `gesture`. |
 | `wheel` | Any element | | `WheelEvent` | Web, macOS |
 | `pan` | Any element | `dx: number`, `dy: number` | | Web, iOS, macOS |
 | `pancancel` | An element with `pan` | | | Web, iOS, macOS |
@@ -1370,15 +1370,15 @@ component App:
 
 `start` and `end` are the offsets that `selectionchange` gives: UTF-16 units of the string, with `end` after the character. The first 生 is 2 to 3 and the second is 6 to 7. Both halves of a glyph give the same range, and 👨‍👩‍👧 is one character. The field is `none` when the pointer is not on a character, when the menu came from the keyboard, and when the element with the handler is not a `text`. The other hosts refuse it.
 
-For iOS, add `gesture="tap(taps=2)"`, `gesture="long-press(…)"`, `gesture="swipe(left)"` or `gesture="swipe(right)"`. Linux refuses the first two, so check both hosts.
+For the web and iOS, add `gesture="tap(taps=2)"`, `gesture="long-press(…)"`, `gesture="swipe(left)"` or `gesture="swipe(right)"`. Linux refuses the first two, so check each host.
 
 These events end a drag that resizes or moves an element:
 
 | Event | Values | Hosts |
 | --- | --- | --- |
 | `heightrelease` | `height: number`, `velocity: number` | All five, with `heightDragFor` |
-| `detentrelease` | `target: number`, `velocity: number` | Web, macOS, Android, Linux |
-| `transformgeometry` | `bw: number`, `bh: number`, `pw: number`, `ph: number` (the size of the box and its parent) | All five. Use it with `transformrelease`. iOS needs `transformDragFor`. |
+| `detentrelease` | `target: number`, `velocity: number` | Web, macOS, Android, Linux. The web refuses it without a `detents(translate, …)` gesture. |
+| `transformgeometry` | `bw: number`, `bh: number`, `pw: number`, `ph: number` (the size of the box and its parent) | All five. Use it with `transformrelease`. The web and iOS need `transformDragFor`. |
 | `transformrelease` | `x`, `y`, `scale`, `vx`, `vy`, `vscale`, all `number` | The same as `transformgeometry` |
 
 `heightDragFor` needs a target whose `height` is a number in state on the web, and a box with a numeric height on Linux.

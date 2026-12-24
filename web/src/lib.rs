@@ -725,6 +725,7 @@ fn prepare_inner(
     let turn_candidate = resource::has_live_style(&plan) || standalone && head::changing(&plan);
     let previews = preview::Previews::admit(&plan, manifest, map, app, standalone)?;
     let drag = height_drag::admit(&plan, map, app, snapshot.is_some())?;
+    motion::admit_handlers(&plan, census);
     admission::admit(
         &plan,
         manifest,

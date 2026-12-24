@@ -71,7 +71,7 @@ fn shape(plan: &Plan) -> Checked {
             .events(&node)
             .any(|event| event == EventKind::Heightrelease);
         let property = props::binding(plan, site, PropId::HeightDragFor);
-        if release && property.is_none() && crate::events::node_has_gesture(plan, site) {
+        if release && property.is_none() && crate::events::node_has_gesture(plan, &node) {
             continue;
         }
         let binding = match (release, property) {
