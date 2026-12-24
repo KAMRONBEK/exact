@@ -442,6 +442,7 @@ grow = [
   [79, "The web keeps the caret's line in view when a focused textarea wraps its text anew. The browser reports no caret position in a textarea, so the script measures the line in a copy of the text."],
   [59, "Give fixed web panel tabs one Tab stop. On the Settings page in Navigation and Forms, the first Tab reached Items."],
   [11, "An editor can close while the session finishes its save without sending results or handlers to a reopened editor, and static web directs authors to a root mutation when that lifetime is unavailable."],
+  [116, "Prerendered pages update their title and metadata after local actions, preserve the previous input on a refused edit and leave unrelated pages free of script."],
 ]
 
 [[piece]]
