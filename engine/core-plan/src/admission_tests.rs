@@ -5,6 +5,16 @@ use exact_plan::{BindingKind, BindingsId, BindingsRow, NodesId, TypeKind};
 use exact_schema::{NodeType, PropId, StyleId};
 
 #[test]
+fn the_uikit_viewport_follows_the_presenter_even_with_shared_web_metrics() {
+    let web = Some(StyleColumn::Web);
+    let ios = Some(StyleColumn::Ios);
+    assert!(AdmissionHost::UIKit.uikit_viewport(web));
+    assert!(AdmissionHost::Portable.uikit_viewport(ios));
+    assert!(!AdmissionHost::Portable.uikit_viewport(web));
+    assert!(!AdmissionHost::AppKit.uikit_viewport(ios));
+}
+
+#[test]
 fn tier2_and_progress_scan_only_the_binding_body() {
     let mut plan = contract::compile(
         r#"component App:
@@ -656,6 +666,18 @@ fn native_dialog_sheets_admit_closed_heights_and_grabbers() {
 }
 
 #[test]
+fn an_action_that_nothing_calls_links_no_haptics() {
+    for (press, required) in [(" press=go", true), ("", false)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  action go:\n    haptic(\"success\")\n  view:\n    button \"Go\"{press}\n"
+        ))
+        .unwrap();
+        assert!(any_command(&plan, |name, _| name == "haptic"));
+        assert_eq!(haptic_commands_required(&plan), required);
+    }
+}
+
+#[test]
 fn android_open_url_needs_the_command_drain() {
     let compile = |args: &str| {
         contract::compile(&format!(
@@ -1065,6 +1087,18 @@ component App:
             .replace_design_plan(PlanRef::new(compile("#222222")), links, &[root])
             .unwrap();
         assert_eq!(DATASET_SCANS.get(), 2 * scans, "edit, {content}");
+    }
+}
+
+#[test]
+fn appkit_wheel_events_require_native_rows_in_products() {
+    let lookup = DYNAMIC.target_lookup::<UNREAD_ROWS>(AdmissionHost::AppKit);
+    for key in APPKIT_WHEEL_KEYS.split_whitespace() {
+        assert_eq!(
+            lookup(key).is_some(),
+            cfg!(any(not(exact_core_product), exact_native)),
+            "{key}"
+        );
     }
 }
 

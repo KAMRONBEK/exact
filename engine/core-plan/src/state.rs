@@ -107,6 +107,7 @@ struct State {
     data: Option<Box<dyn exact_core_data::Book>>,
     baked: BTreeMap<usize, data::Baked>,
     order_members: bool,
+    visit_inputs: Option<visits::Reader>,
     schedule: bool,
     mutation_start: usize,
     region: Option<MountedRegion>,
@@ -222,6 +223,7 @@ pub(crate) mod geometry;
 mod guards;
 #[cfg(not(exact_core_no_std))]
 pub mod hooks;
+pub(crate) mod visits;
 pub use guards::{RouteOps, TabGuardVerdict};
 pub(crate) mod rows;
 pub(crate) mod scheduled;

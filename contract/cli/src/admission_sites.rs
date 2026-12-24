@@ -55,6 +55,12 @@ impl SourceMap {
                 Plan::SPLIT_REMEDY.into(),
             ));
         }
+        if let Some(span) = sites.textarea_dismissal.filter(|_| target != "ios") {
+            errors.push(refusal(
+                "lower-attr-tag", span,
+                format!("`{target}` cannot dismiss the keyboard by dragging a `textarea`. Omit `keyboardDismissMode`. To dismiss explicitly, call `blur()` from a Done button."),
+            ));
+        }
         if target == "web" {
             return errors
                 .pop()
@@ -68,6 +74,12 @@ impl SourceMap {
             for &span in &sites.share_paths {
                 errors.push(refusal("share-file-target", span, message.clone()));
             }
+        }
+        if let Some(span) = sites.atoms {
+            errors.push(refusal(
+                "lower-atom-field", span,
+                format!("`{target}` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source or target web."),
+            ));
         }
         for (tag, uses) in &sites.svg_filters {
             let mut uses = uses.iter().copied();
@@ -84,6 +96,9 @@ impl SourceMap {
                 })
                 .collect();
             errors.push(error);
+        }
+        for &span in &sites.grid_reorder {
+            errors.push(crate::collection::grid_refusal(target, span).into());
         }
         for &span in &sites.frame_sizing {
             errors.push(refusal(
@@ -107,6 +122,12 @@ impl SourceMap {
             errors.push(refusal(
                 "mouse-detail-target", span,
                 format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web or macOS."),
+            ));
+        }
+        if let Some(span) = sites.interest.filter(|_| target != "macos") {
+            errors.push(refusal(
+                "lower-attr-tag", span,
+                format!("`interestfor` needs hover and keyboard tooltip presentation on `{target}`. Use `aria-describedby` for help text or an explicit `showPopover` on hosts with popovers."),
             ));
         }
         if errors.is_empty() {
@@ -167,8 +188,11 @@ impl SourceMap {
             }
         } else if let Some(name) = key.strip_prefix("node.") {
             for (idx, node) in plan.nodes.iter().enumerate() {
-                if NodeType::from_wire(node.node_type)
-                    .is_some_and(|ty| ty.name().eq_ignore_ascii_case(name))
+                let audio =
+                    name == "video" && exact_core_plan::native_tables::is_audio(plan, &node);
+                if !audio
+                    && NodeType::from_wire(node.node_type)
+                        .is_some_and(|ty| ty.name().eq_ignore_ascii_case(name))
                 {
                     sites.insert(Node(NodesId(idx as u32)));
                 }

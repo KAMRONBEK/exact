@@ -144,6 +144,7 @@ fn frame_origin(
     for id in node.handlers.iter() {
         match plan.handler(id).event {
             EventKind::Load => {}
+            EventKind::Navigate => return Err("Web previews cannot report guest links. Remove `navigate=` from the iframe and use a link in the page."),
             EventKind::Message if tokens.contains("allow-scripts") && tokens.contains("allow-same-origin") => {}
             EventKind::Message => return Err("Preview readiness messages need allow-scripts and allow-same-origin on a separately hosted preview."),
             _ => return Err("A preview frame delivers load and message handlers."),

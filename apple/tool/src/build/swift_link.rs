@@ -60,6 +60,22 @@ impl swift_hooks::SwiftHooks {
         }
     }
 
+    pub(super) fn select_appearance(
+        &self,
+        plan: &Plan,
+        required: bool,
+        sources: &mut Vec<PathBuf>,
+    ) -> bool {
+        let enabled = required
+            || self.colour_scopes
+            || self.hover
+            || self.material
+            || self.transform
+            || selection::appearance(plan);
+        sources.swift(enabled, "swift/Style");
+        enabled
+    }
+
     pub(super) fn select_foreground_blur(
         &self,
         plan: &Plan,
@@ -213,6 +229,7 @@ pub(super) fn select_opt_in_hosts(
     let app_accent = link::app_accent(plan);
     let button = reloadable || selection::native(plan, "Button");
     let mut hooks = swift_hooks::SwiftHooks {
+        tier2_text: own.is_tier2(),
         video,
         button,
         app_accent,

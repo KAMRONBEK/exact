@@ -315,8 +315,10 @@ pub unsafe extern "C" fn exact_mac_table_matches(
     len: usize,
     identifiers: *const u8,
     count: usize,
+    activation: bool,
+    type_select: bool,
 ) -> bool {
-    use exact_core_plan::{native_tables::workspace_columns, node_bindings, BindingKey};
+    use exact_core_plan::{native_tables::workspace_table, node_bindings, BindingKey};
     let bytes = core::slice::from_raw_parts(bytes, len);
     crate::let_or_return!(Ok(input) = decode::<INSPECTION_TABLES>(bytes, false) => false);
     let plan = input.plan();
@@ -330,8 +332,11 @@ pub unsafe extern "C" fn exact_mac_table_matches(
     });
     crate::let_or_return!(Some((i, _)) = tables.next() => false);
     tables.next().is_none()
-        && workspace_columns(plan, exact_plan::NodesId(i as u32))
-            .is_ok_and(|columns| columns.iter().map(|s| s.as_bytes()).eq(ids))
+        && workspace_table(plan, exact_plan::NodesId(i as u32)).is_ok_and(|table| {
+            table.unsupported_double_click(plan, activation).is_none()
+                && table.unsupported_type_select(plan, type_select).is_none()
+                && table.columns.iter().map(|s| s.as_bytes()).eq(ids)
+        })
 }
 
 pub(super) const INSPECTION_TABLES: u128 = LINKS.inspection_tables::<{ LINKS.selection() }>();

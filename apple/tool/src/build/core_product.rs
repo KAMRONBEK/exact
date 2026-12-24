@@ -902,7 +902,9 @@ pub struct CoreArchivePlan {
     pub appkit_host: bool,
     /// A virtualized AppKit list presents a local WebKit document on the worker.
     pub mac_reader: bool,
+    pub reader_links: bool,
     pub mac_table: bool,
+    pub mac_type_select: bool,
     pub selection_events: bool,
     pub composition: bool,
     pub field_length: bool,
@@ -933,6 +935,7 @@ pub struct CoreArchivePlan {
     pub shortcut_rows: bool,
     pub button_hints: bool,
     pub invokers: bool,
+    pub interest: bool,
     pub arrangement: bool,
     pub hatches: bool,
     pub key_routes: bool,
@@ -1072,6 +1075,7 @@ fn host_cfgs(
         (mac && dynamic, SELECTS),
         (mac && dynamic, DYNAMIC),
         (mac && plan.shared_settings, SHARED_SETTINGS),
+        (mac && plan.interest, "exact_interest"),
         (mac && plan.geometry_observers, "exact_geometry_observers"),
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.selection_events, "exact_selection_events"),
@@ -1081,7 +1085,9 @@ fn host_cfgs(
         (mac && plan.mac_text_export, "exact_mac_text_export"),
         (mac && plan.mac_export_check, "exact_mac_export_check"),
         (mac && plan.mac_reader, "exact_mac_reader"),
+        (mac && plan.reader_links, "exact_reader_links"),
         (mac && plan.mac_table, "exact_mac_table"),
+        (mac && plan.mac_type_select, "exact_mac_type_select"),
         (mac && inputs && plan.app_modules, "exact_mac_modules"),
         (mac && calls && plan.data_actor.is_none(), "exact_mac_calls"),
     ])
@@ -1104,6 +1110,7 @@ pub fn build_target_dynamic_core_archive(
         cfgs.extend([
             "exact_host_appkit",
             "exact_mac_selection",
+            "exact_interest",
             "exact_geometry_observers",
         ]);
     }

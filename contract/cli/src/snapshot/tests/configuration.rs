@@ -1,3 +1,4 @@
+//! A widget's configuration: what is read, what is filled in and what is refused.
 use super::*;
 
 fn configured() -> Widget {

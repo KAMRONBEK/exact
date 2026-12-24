@@ -42,7 +42,8 @@ pub(crate) fn side_array(s: LayoutSides) -> [U; 4] {
 }
 
 /// A keyword needs the general solver. An unresolved percentage has no definite size.
-#[inline]
+/// Most values are automatic: only the others take a call.
+#[inline(always)]
 pub(crate) fn resolve_border_axis(
     value: LengthValue,
     basis: Option<U>,
@@ -50,15 +51,25 @@ pub(crate) fn resolve_border_axis(
     edge: U,
     calc: &CalcTable,
 ) -> Option<Option<U>> {
-    match value {
-        LengthValue::Auto => Some(None),
-        LengthValue::Keyword(_) => None,
-        _ => Some(
-            resolve_length(value, basis, calc)
-                .ok()?
-                .map(|n| box_sizing.border_size(n, edge)),
-        ),
+    if value == LengthValue::Auto {
+        return Some(None);
     }
+    resolve_border_length(value, basis, box_sizing, edge, calc)
+}
+
+#[inline(never)]
+fn resolve_border_length(
+    value: LengthValue,
+    basis: Option<U>,
+    box_sizing: BoxSizing,
+    edge: U,
+    calc: &CalcTable,
+) -> Option<Option<U>> {
+    if matches!(value, LengthValue::Keyword(_)) {
+        return None;
+    }
+    let resolved = resolve_length(value, basis, calc).ok()?;
+    Some(resolved.map(|n| box_sizing.border_size(n, edge)))
 }
 
 #[derive(Clone, Copy)]
@@ -204,6 +215,7 @@ pub(crate) struct Container {
 }
 
 // Each gap is indexed by the logical axis along which it adds space.
+#[inline(always)]
 pub(crate) fn gaps(
     style: &BoxStyle,
     basis: [Option<U>; 2],

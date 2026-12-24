@@ -72,6 +72,7 @@ mod font_axes;
 mod fonts;
 pub mod formats;
 mod frames;
+mod gesture_handlers;
 mod grouped;
 mod handlers;
 mod headings;
@@ -378,6 +379,7 @@ pub(crate) struct Lowerer<'a> {
     route_entry_var: Option<String>,
     /// Active route arm name when lowering `if e.name == "<route>"` inside a route stack loop.
     route_arm_name: Option<String>,
+    hint_ids: menu_rows::HintIds,
     host_transforms: std::collections::BTreeSet<(Span, u32)>,
     pub(crate) inherited_styles: Vec<Vec<Attr>>,
     pub(crate) components: components::Compiled<'a>,
@@ -499,6 +501,7 @@ fn lower_with_sites(
         declared_routes: routes::DeclaredRoutesMeta::from_file(file),
         route_entry_var: None,
         route_arm_name: None,
+        hint_ids: Default::default(),
         host_transforms: Default::default(),
         inherited_styles: Vec::new(),
         arm_scopes: BTreeMap::new(),
@@ -632,6 +635,10 @@ fn lower_body<'a>(
             l.b.set_resource_transient(id);
         }
         l.resources.push(id);
+    }
+    let interest = menu_rows::interest(&full_ex.root.view, &mut l.hint_ids)?;
+    if let Some(sites) = &mut l.sites {
+        sites.interest = interest;
     }
     l.declare_module_sources(file, root_types, &full_ex.root.view)?;
     // A mutation is a slot of `option<T>`, `none` at boot, plus its row.
@@ -872,6 +879,9 @@ fn lower_body<'a>(
                 l.b.set_slot_owner(l.slots[i], id);
             }
         }
+    }
+    for &(resource, slot, initial_only) in &ex.visit_inputs {
+        l.b.visit_input(l.resources[resource], l.slots[slot], initial_only);
     }
     l.lower_component_bodies()?;
     l.bake_texts()?;

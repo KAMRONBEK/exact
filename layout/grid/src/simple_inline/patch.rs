@@ -373,9 +373,10 @@ pub(super) fn try_patch_prev_grid(
             && f.scroll.is_none()
             && f.proof != HeightProof::Unproved
             && f.overflow == border_box(f.size);
-        (ok.then_some(f.key.0), f.size, f.baselines, f.proof)
+        (ok.then_some(f.key), f.size, f.baselines, f.proof)
     });
-    let pf_sp = ctx.arena.space(prev_ok?);
+    let (pf_sp, laid_out) = prev_ok?;
+    let pf_sp = ctx.arena.space(pf_sp);
     let mut relaxed_block_fixed = false;
     let mut required_fixed_h: Option<LayoutUnit> = None;
     if pf_sp != norm {
@@ -412,7 +413,7 @@ pub(super) fn try_patch_prev_grid(
     let mut dirty_len = 0usize;
     for (i, &ch) in kids.iter().enumerate() {
         let p = list.get(i)?;
-        if !cold.stands(ctx, ch, p.fragment) {
+        if !cold.stands(ctx, ch, p.fragment, laid_out) {
             if dirty_len == MAX_DIRTY {
                 return None;
             }
@@ -820,15 +821,6 @@ fn patch_single_sparse_row(
     {
         return None;
     }
-    if dy < LayoutUnit::ZERO {
-        for j in row_hi..kids.len() {
-            let p = list.get(j)?;
-            let ov_y = arena.with(p.fragment, |f| f.overflow.y);
-            if i64::from(p.offset.y.raw()) + i64::from(ov_y.raw()) + dy_raw < 0 {
-                return None;
-            }
-        }
-    }
 
     let mut touched = 0u32;
     let mut baselines = env.old_bl;
@@ -866,14 +858,14 @@ fn patch_single_sparse_row(
     }
     drop(prebuilts);
 
-    if dy < LayoutUnit::ZERO && !arena.holds_overflow(tree, &list, row_lo, new_size.height) {
-        return None;
-    }
     if dy != LayoutUnit::ZERO {
         list.shift_y_from(arena, row_hi, dy);
         if target_row < env.max_row {
             baselines.last = baselines.last.map(|v| v + dy);
         }
+    }
+    if dy < LayoutUnit::ZERO && !arena.holds_overflow(tree, &list, new_size.height) {
+        return None;
     }
     Some(env.finish_fragment(
         new_size,

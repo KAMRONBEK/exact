@@ -508,7 +508,8 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
             window.__REMOVED_MARKDOWN = [];
             new MutationObserver((records) => {
               for (const {removedNodes} of records) for (const node of removedNodes) {
-                if (node.dataset?.k?.startsWith('m')) window.__REMOVED_MARKDOWN.push(node.dataset.k);
+                const markdown = '[data-k^="m"]';
+                if (node.matches?.(markdown) || node.querySelector?.(markdown)) window.__REMOVED_MARKDOWN.push(node.dataset.k);
               }
             }).observe(document, {childList: true, subtree: true});
             const orig = window.fetch.bind(window);
@@ -541,6 +542,39 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
         await fixtureReady({evaluate}, route, `location.pathname + location.search === '${route}' && document.readyState === 'complete'`);
       }
       return {targetId, evaluate};
+    }
+
+    // The opening page has only a fixed range. The next page needs a distinct
+    // row for each occurrence of a key, including after a reorder.
+    currentRoot = join(dir, 'lists');
+    {
+      const {targetId, evaluate} = await openPage('/second');
+      try {
+        await evaluate("window.sameDocument = true; document.querySelector('a').click()");
+        await fixtureReady({evaluate}, 'Three rows', "document.querySelectorAll('input').length === 3");
+        expect(await evaluate(`(() => {
+          const fields = () => [...document.querySelectorAll('input')];
+          const before = fields();
+          before.forEach((field, i) => { field.value = 'draft' + i; });
+          const second = before[1];
+          second.focus();
+          second.setSelectionRange(1, 4);
+          document.querySelector('button').click();
+          return {
+            sameDocument: window.sameDocument,
+            focused: document.activeElement === second,
+            selection: [second.selectionStart, second.selectionEnd],
+            rows: fields().map(field => [before.indexOf(field), field.value]),
+          };
+        })()`)).toEqual({
+          sameDocument: true,
+          focused: true,
+          selection: [1, 4],
+          rows: [[2, 'draft2'], [0, 'draft0'], [1, 'draft1']],
+        });
+      } finally {
+        await browser.cdp.send('Target.closeTarget', {targetId});
+      }
     }
 
     // 1. Control-free cold Home -> SPA nav to /products/item-1 (live resource + controlled input + POST) -> /products/item-2 -> Back!
@@ -708,7 +742,8 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
       }
     }
 
-    // 1C. A product without its own document loads the shared one, which keeps the Markdown of each row.
+    // 1C. A product without its own document loads the shared one, which keeps the Markdown of each row,
+    // also where a component shows its children in rows.
     {
       const {targetId, evaluate} = await openPage('/products/item-12', true);
       try {
@@ -716,7 +751,10 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
         expect(await evaluate(`({
           text: [...document.querySelectorAll('[data-k^="m"]')].map((node) => node.textContent),
           removed: window.__REMOVED_MARKDOWN,
-        })`)).toEqual({text: ['Free', ' for members', 'Free', ' for members'], removed: []});
+        })`)).toEqual({
+          text: ['Free', ' for members', 'Free', ' for members', ...Array(4).fill(['Ask', ' us']).flat()],
+          removed: [],
+        });
       } finally {
         await browser.cdp.send('Target.closeTarget', {targetId});
       }
