@@ -70,6 +70,7 @@ component Search:
 
 - Every host sends `focus` and `blur`, and carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches only a text field.
 - The web, iOS, macOS and Linux accept [commands to select or replace text](contract-grammar.md#focus-and-selection). A field can report `selectionchange` on the web, iOS and macOS. The `select` event is web only.
+- Set `user-select="text"` on a standalone `text` to let readers select and copy words on iOS, macOS and the web. On macOS and the web you can also [open a menu on that paragraph](#a-menu-on-selectable-text).
 
 ## Keyboard
 
@@ -194,6 +195,34 @@ component App:
 - iOS also draws a native menu in a routed navigation bar (`header` `row role="group"` inside a `navigationKey`).
 - A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS and Android draw it on elements, and iOS draws it on routed `link` elements.
 - A route with `navigationPresentation="modal"` is a sheet. The web, iOS, macOS and Android present it, and Linux refuses it. `contract vocab modal` shows one.
+
+### A menu on selectable text
+
+On macOS and the web, let the reader select one character and save the whole sentence. Pass the sentence ID to `contextmenu` and name the menu in `contextPopover`.
+
+```contract
+component App:
+  state target = ""
+  state saved = ""
+  action aim(id: string):
+    target = id
+  action save:
+    saved = target
+  view:
+    column:
+      text "今日も本を読む。" user-select="text" contextmenu=aim("first") contextPopover="actions"
+      column id="actions" popover="auto" role="menu":
+        button "Save sentence" press=save popovertarget="actions" popovertargetaction="hide"
+      text saved
+```
+
+Select 本 and right-click it. **Save sentence** saves `"first"`. On macOS, a right-click or Control-click anywhere in the paragraph keeps 本 selected while the menu is open and after it closes. Press ⌘C or choose **Edit ▸ Copy** to copy 本.
+
+If a paragraph has a `contextmenu` action and a surrounding row provides the menu, macOS runs the row's handler if it has one. Otherwise it runs the paragraph's action.
+
+Without a bound menu, macOS runs the `contextmenu` action and offers the system text menu with Look Up and Translate. To suppress that menu, call `preventDefault()` before any branch in the action. AppKit needs the decision before the action can run, even when you name a popover that might be absent.
+
+On iOS, a long press opens the text selection menu. Keep `user-select="text"` and put **Save sentence** on a separate button.
 
 ### Popovers
 

@@ -262,6 +262,7 @@ fn stripped_hello_adds_zero_placement_bytes() -> Result<()> {
         for root in [
             "ListPlacement",
             "ScrollPlacement",
+            "exact_list_index",
             "exact_scroll_placement",
             "placement_observation",
             "_place_lists",

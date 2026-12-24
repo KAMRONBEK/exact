@@ -487,7 +487,7 @@ fn version_inputs(
                     let index = crate::resource::slots(plan)
                         .binary_search(&id)
                         .map_err(|_| "binding dependency slot")?;
-                    if plan.slots[id as usize].owner.is_some() {
+                    if plan.instance_value(id) {
                         format!("bindingVersions[{index}]")
                     } else {
                         format!("s{index}")

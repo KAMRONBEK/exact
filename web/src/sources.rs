@@ -7,7 +7,7 @@ use crate::diagnostic::reject_if;
 use crate::events::Template;
 use crate::expr::request_expr;
 use crate::plan::Plan;
-use exact_plan::{Code, TypeKind, TypesId};
+use exact_plan::{Code, MutationMode, TypeKind, TypesId};
 
 #[path = "sources_pages.rs"]
 mod pages;
@@ -288,6 +288,7 @@ fn spent(
     instances: &crate::routes::InstanceSlots<'_>,
     late: bool,
 ) -> Checked<String> {
+    // A refused answer can leave a queued send ready. The ordinary turn scans it.
     let recovery = retry_turn(plan);
     let clock = pick(
         crate::admission::clock::enabled(plan) && reuse,
@@ -319,10 +320,7 @@ fn spent(
     } else {
         "forced.clear();"
     };
-    let queued = plan.mutations.iter().any(|m| {
-        m.mode == exact_plan::MutationMode::Queue && (m.then.is_some() || recovery && reuse)
-    });
-    let reschedule = pick(queued, "scan(false);schedule();");
+    let reschedule = pick(queued(plan), "scan(false);schedule();");
     let on_refusal = format!("{restore}{reschedule}verdict=");
     let lists = crate::viewport_list::enabled(plan);
     // A drawing turn closes the journal in its finally block.
@@ -543,8 +541,13 @@ pub(crate) fn read_only(plan: &Plan) -> bool {
     plan.mutations.is_empty() && (!plan.resources.is_empty() || !plan.fetches.is_empty())
 }
 
+pub(crate) fn queued(plan: &Plan) -> bool {
+    plan.mutations.iter().any(|m| m.mode == MutationMode::Queue)
+}
+
 fn retry_turn(plan: &Plan) -> bool {
-    !plan.mutation_failures.is_empty()
+    queued(plan)
+        || !plan.mutation_failures.is_empty()
         || !plan.resource_pages.is_empty()
         || (plan.facts.covered_regions.get() && !plan.fetches.is_empty())
 }
@@ -666,7 +669,9 @@ pub(crate) fn wire(
     let extended = extended(plan);
     // A recovery turn can close a dependent read. Reconcile its request
     // even when the decoder needs the extended type checks.
-    let reuse = !plan.mutation_failures.is_empty()
+    let reuse = queued(plan)
+        || !plan.conditional_mutations().is_empty()
+        || !plan.mutation_failures.is_empty()
         || !extended
         || request_helpers(plan)
         || keyed(plan)
@@ -984,7 +989,10 @@ pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String
         // Resolve against the document origin even when markup supplies a different base URL.
         let message = quote(exact_plan::Plan::MISSING_SERVING_ORIGIN);
         // A routed send can share the formatter defined in the early request script.
-        let cause = pick(!plan.mutation_failures.is_empty(), ",{cause:'refused'}");
+        let cause = pick(
+            !plan.mutation_failures.is_empty() || queued(plan),
+            ",{cause:'refused'}",
+        );
         url = format!("((path)=>{{const origin=globalThis.origin;if(!origin?.startsWith('https://')&&!origin?.startsWith('http://'))throw Error({message}{cause});return new URL(origin+path).href}})({url})");
     }
     Ok(format!(

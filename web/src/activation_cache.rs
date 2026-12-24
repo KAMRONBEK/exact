@@ -67,6 +67,7 @@ struct ActivationOutput {
     expr_helpers: crate::expr::Helpers,
     flags: ScriptFlags<bool>,
     materials: BTreeSet<String>,
+    part_rules: BTreeSet<String>,
     local_insets_fact: u32,
 }
 
@@ -268,6 +269,7 @@ impl ActivationCache {
         let prev_css_uses = census.css_sheet.snapshot_uses();
         // What the document's own markup selected is not the script's.
         let materials = plan.facts.materials.take();
+        let part_rules = plan.facts.part_rules.take();
         let layout_defaults = std::mem::take(&mut census.layout_defaults);
         crate::resource::script(plan, page, census)?;
         if census.refusals.is_empty() {
@@ -300,11 +302,13 @@ impl ActivationCache {
                 flags: script_flags(&plan.facts).map(Cell::get),
                 selections: selections(page, census).map(|flag| *flag),
                 materials: plan.facts.materials.borrow().clone(),
+                part_rules: plan.facts.part_rules.borrow().clone(),
                 local_insets_fact: plan.facts.local_insets.get(),
             });
         }
         drop(claim);
         plan.facts.materials.borrow_mut().extend(materials);
+        plan.facts.part_rules.borrow_mut().extend(part_rules);
         census.layout_defaults.include(&layout_defaults);
         Ok(())
     }
@@ -360,6 +364,8 @@ fn apply_output(plan: &Plan, page: &mut Page, census: &mut Census, out: &Activat
     let facts = &plan.facts;
     let materials = out.materials.clone();
     facts.materials.borrow_mut().extend(materials);
+    let part_rules = out.part_rules.clone();
+    facts.part_rules.borrow_mut().extend(part_rules);
     facts.expr_helpers.set(out.expr_helpers);
     facts
         .local_insets

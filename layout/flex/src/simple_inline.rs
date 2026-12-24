@@ -397,8 +397,7 @@ fn solve_simple_flex_items(
                 }
                 if let Some(content) = measured {
                     // The measure holds pixel bounds already: reaching the maximum counts as
-                    // held. An item held at its minimum needs no flex base size: a shrinking
-                    // line freezes it there (CSS Flexbox 1 §9.7 steps 2 and 4).
+                    // held. An item held at its minimum ends there in a line that shrinks.
                     let width = max[0].map_or(content, |m| content.min(m));
                     it.set_base_clamped(max[0].is_some_and(|m| content >= m));
                     probe_space.fixed[0] = Some((width, Definite(true)));
@@ -648,6 +647,7 @@ fn solve_simple_flex_items(
             if items.iter().any(|it| it.base_clamped() && it.shrink > 0.) {
                 return None;
             }
+            support::reveal_held_bases(items, m, space.env, ctx, cold, budget)?;
             if a == 0 {
                 fill_deferred_minimums(items, tree, space.env, cold.leaf_memos)?;
                 support::fill_container_minimums(items, m, space.env, ctx, cold, budget, depth)?;
@@ -1164,11 +1164,7 @@ fn solve_simple_flex_items(
         budget.layout_work.child_questions += total_children as u32;
     }
 
-    let scroll = bounds.finish(s, size, scroll_axes);
-    let overflow = scroll.as_deref().map_or_else(
-        || bounds.border_overflow(size),
-        |sc| sc.border_overflow(size),
-    );
+    let (scroll, overflow) = bounds.finish_box(s, size, scroll_axes);
     let proof = if c_definite[1] && c_inner[1] == Some(inner[1]) {
         HeightProof::Definite
     } else if proved {

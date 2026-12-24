@@ -428,7 +428,7 @@ fn side(t: &Value, native: bool) -> String {
     let text_validation = match t["text_codec"].as_str() {
         Some("exka") => format!(
             "fn validate_text(&self, text: &str) -> Result<(), String> {{ \
-             let (enter, exit) = crate::motion::decode_base64_wire(text)\
+             let crate::motion::WireMotion {{ enter, exit, .. }} = crate::motion::decode_base64_wire(text)\
              .map_err(|e| format!(\"{name}.wire invalid: {{e}}; publish a valid EXKA payload\"))?; \
              let has_enter = self.flags & crate::motion::anim_flag::HAS_ENTER != 0; \
              let has_exit = self.flags & crate::motion::anim_flag::HAS_EXIT != 0; \

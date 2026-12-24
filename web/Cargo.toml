@@ -9,6 +9,7 @@ description = "Static Contract routes as documents and scoped fragments"
 packed-toolchain = ["dep:exact-toolchain"]
 
 [dependencies]
+exact-web-sdui = { path = "sdui" }
 exact-toolchain = { path = "../toolchain", optional = true }
 exact-filesystem = { path = "../filesystem" }
 exact-style = { path = "../engine/style" }

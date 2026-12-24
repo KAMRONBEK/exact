@@ -7,7 +7,7 @@
 
 use crate::{COLUMN, ROW};
 use exact_engine_api::Metrics;
-use exact_scene::text::{AxisOffer, Measurement, StyledPlatform};
+use exact_scene::text::{AxisOffer, Measurement, OverflowWrap, StyledPlatform};
 use smol_str::SmolStr;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -146,6 +146,30 @@ pub(crate) fn rows(
     })
 }
 
+/// The columns of the widest piece of `text` that a line should not break: a word, or a wide
+/// cluster, since a line can end on either side of an ideograph (CSS Text 3 §5.1).
+fn longest_piece(text: &str, preserve_ws: bool) -> usize {
+    let mut widest = 0;
+    for word in text.split('\n').flat_map(|line| line.split_inclusive(' ')) {
+        // A kept space takes its column at the end of the line.
+        let word = if preserve_ws {
+            word
+        } else {
+            word.trim_end_matches(' ')
+        };
+        let (mut cols, mut last) = (0, 0);
+        for width in word.graphemes(true).map(cluster_cols).filter(|w| *w != 0) {
+            if width == 2 || last == 2 {
+                cols = 0;
+            }
+            cols += width;
+            widest = widest.max(cols);
+            last = width;
+        }
+    }
+    widest
+}
+
 /// [`StyledPlatform`] implementation for `CoreEngine` on a fixed `8×16` cell grid.
 pub struct CellPlatform;
 
@@ -173,7 +197,12 @@ impl StyledPlatform for CellPlatform {
         } else {
             match request.width {
                 AxisOffer::Definite(w) => Some(columns(w).max(1)),
-                AxisOffer::MinContent => Some(1),
+                AxisOffer::MinContent
+                    if request.paragraph.overflow_wrap == OverflowWrap::Anywhere =>
+                {
+                    Some(1)
+                }
+                AxisOffer::MinContent => Some(longest_piece(&text, preserve_ws)),
                 AxisOffer::MaxContent => None,
             }
         };
@@ -198,6 +227,42 @@ mod tests {
         let spans = rows(text, Some(3), false).collect::<Vec<_>>();
         assert_eq!(&spans[..2], &[(0, "ab", 2), (5, "界", 2)]);
         assert_eq!(&spans[2..], &[(10, "\t", 4), (11, "X", 1), (13, "", 0)]);
+    }
+
+    #[test]
+    fn min_content_is_the_longest_word() {
+        use exact_scene::text::{Paragraph, ResolvedStyle, TextRun, WhiteSpace};
+        use OverflowWrap::{Anywhere, BreakWord, Normal};
+        let style = ResolvedStyle::initial();
+        let cells = |text: &str, overflow_wrap, white_space| {
+            let metrics = CellPlatform.measure(&Measurement {
+                runs: &[TextRun::new(text, style)],
+                paragraph: Paragraph {
+                    overflow_wrap,
+                    white_space,
+                    ..Paragraph::initial(style)
+                },
+                width: AxisOffer::MinContent,
+                height: AxisOffer::MaxContent,
+                exclusions: &[],
+                atoms: Default::default(),
+            });
+            [metrics.width / COLUMN, metrics.height / ROW]
+        };
+        let text = "Several long words";
+        assert_eq!(cells(text, Normal, WhiteSpace::Normal), [7., 3.]);
+        assert_eq!(cells(text, BreakWord, WhiteSpace::Normal), [7., 3.]);
+        assert_eq!(cells(text, Anywhere, WhiteSpace::Normal), [1., 16.]);
+        assert_eq!(cells(text, Normal, WhiteSpace::PreWrap), [8., 3.]);
+        assert_eq!(cells("日本語", Normal, WhiteSpace::Normal), [2., 3.]);
+        assert_eq!(cells("日本語", Anywhere, WhiteSpace::Normal), [2., 3.]);
+        assert_eq!(cells("", Normal, WhiteSpace::Normal), [0., 1.]);
+        for unwrapped in [WhiteSpace::Nowrap, WhiteSpace::Pre] {
+            assert_eq!(
+                cells("one line\nthe longer", Anywhere, unwrapped),
+                [10., 2.]
+            );
+        }
     }
 
     #[test]

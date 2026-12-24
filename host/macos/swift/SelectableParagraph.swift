@@ -1,6 +1,6 @@
 import AppKit
 
-@MainActor final class MacParagraph: NSTextView {
+@MainActor final class MacParagraph: MacParagraphBase {
   // Switching off editing after creation can start text input services on the main thread.
   override var isEditable: Bool {
     get { false }
@@ -71,6 +71,7 @@ import AppKit
     if text.isSelectable != enabled { text.isSelectable = enabled }
     text.setAccessibilityHidden(view.axHidden)
     text.setAccessibilityIdentifier(view.axIdentifier)
+    text.bindMenu(host, id)
     text.selectionWatch.bind(host, id, view, text)
   }
 }

@@ -231,6 +231,20 @@ fn a_page_with_a_shared_script_keeps_its_own_rules() {
             "data-exact-layers",
         ),
         (
+            "slider",
+            two_pages(
+                r##"button "Show" press=flip
+if on
+  input type="range" value=height aria-label="Height"
+    ::slider-track
+      height=4"##,
+                "",
+                "",
+            ),
+            "other",
+            "--exact-slider-track-height:4px",
+        ),
+        (
             "shadow",
             two_pages(
                 "",

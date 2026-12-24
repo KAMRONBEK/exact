@@ -965,6 +965,14 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         };
         for id in n.handlers.iter() {
             if let Some(key) = match p.handler(id).event {
+                E::Contextmenu
+                    if PARAGRAPH_MENUS
+                        && host == AppKit
+                        && selectable_text::<SELECT>(p, node_id, host)
+                        && paragraph_menu_veto(p, &n).is_none() =>
+                {
+                    Some("handlers.contextmenu-conditional")
+                }
                 E::Drop if !node_bindings(p, &n).any(|b| b.is_prop(PropId::DropAccept)) => {
                     Some("handlers.drop-target")
                 }
@@ -1263,7 +1271,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 && !(apple
                     && links.native.is_some_and(|n| n.selectable_paragraphs)
                     && selection_binding(p, &b)
-                    && selectable_text::<SELECT>(p, node_id)
+                    && selectable_text::<SELECT>(p, node_id, host)
                     && is_leaf(i)
                     && sites::native_paragraph(&opt_outs.mounts, node_id, uikit, &mut glyph_sites))
             {

@@ -59,6 +59,7 @@ pub struct OwnedTextRun {
     pub face: crate::style_ir::TextFace,
     pub leading: Option<f32>,
     pub letter_spacing: f32,
+    pub overflow_wrap: u8,
     /// Optional packed `0xRRGGBBAA` ink color (`0` = inherit paragraph ink).
     pub color_rgba: u32,
     /// Optional decoration bitmask (`1` = underline, `2` = line-through).

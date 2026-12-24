@@ -891,6 +891,9 @@ where
                     return Verdict::Accepted;
                 }
                 if kind == NativeEvent::Contextmenu {
+                    if cfg!(exact_host_appkit) && exact_core_plan::PARAGRAPH_MENUS {
+                        return self.deliver_action_args(id, event_kind, &[], writes);
+                    }
                     return self.deliver_action(id, event_kind, None, writes);
                 }
                 let Some((payload, input_record)) = self.control_value(id, value) else {

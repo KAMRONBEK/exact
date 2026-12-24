@@ -2310,6 +2310,7 @@ dependencies = [
  "exact-core-link",
  "exact-core-regions",
  "exact-kernel-style",
+ "exact-list-index",
  "exact-motion",
  "exact-num",
  "exact-plan",
@@ -3152,6 +3153,10 @@ dependencies = [
  "sha2 0.10.9",
  "url",
 ]
+
+[[package]]
+name = "exact-list-index"
+version = "0.1.0"
 
 [[package]]
 name = "exact-loader"
@@ -4030,6 +4035,7 @@ dependencies = [
  "exact-style",
  "exact-style-api",
  "exact-toolchain",
+ "exact-web-sdui",
  "icu_casemap",
  "icu_normalizer",
  "oxc_allocator",
@@ -4466,6 +4472,10 @@ dependencies = [
  "tempfile",
  "toml",
 ]
+
+[[package]]
+name = "exact-web-sdui"
+version = "0.1.0"
 
 [[package]]
 name = "exact-windows"

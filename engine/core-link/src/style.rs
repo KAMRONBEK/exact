@@ -443,6 +443,9 @@ fn set(
         if matches!(value, Value::Option(None)) || unsets(binding.id, value) {
             return Some(Declaration::Clear);
         }
+        if field.is_timeline() {
+            return paint_values::timeline(plan, binding, value).map(Declaration::Timeline);
+        }
         return paint_values::parse(plan, binding, id, field, value, allow_roles)
             .map(Declaration::Paint);
     }

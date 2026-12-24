@@ -23,6 +23,7 @@ exact-core-data = { path = "../core-data" }
 exact-plan = { path = "../../plan" }
 exact-num = { path = "../../num" }
 exact-schema = { path = "../../kernel/schema" }
+exact-list-index = { path = "../list-index" }
 exact-scroll-placement = { path = "../scroll-placement" }
 
 [target.'cfg(not(exact_core_no_std))'.dependencies]

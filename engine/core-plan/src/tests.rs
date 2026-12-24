@@ -670,6 +670,18 @@ component App:
                 assert!(expected.remove(key), "{key}");
                 assert_eq!(lookup(key), None, "{key}");
             }
+            if cfg!(any(not(exact_core_product), exact_native)) {
+                for key in [
+                    "style.animation_timeline",
+                    "style.animation_range",
+                    "style.timeline_scope",
+                    "style.scroll_timeline_name",
+                    "style.scroll_timeline_axis",
+                ] {
+                    assert!(expected.remove(key), "{key}");
+                    assert_eq!(lookup(key), None, "{key}");
+                }
+            }
         }
         let stop = "style.scroll_snap_stop";
         if matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas) {

@@ -6,6 +6,9 @@ mod computed;
 mod controls;
 mod document;
 mod engine;
+#[cfg(test)]
+#[path = "../../api/tests/support/fast_path.rs"]
+mod fast_path;
 mod generate;
 mod geometry;
 mod ledger;

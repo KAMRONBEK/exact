@@ -1,3 +1,7 @@
+//! Keyed row heights, visible ranges and scroll anchors for a list window (LLP 1172.002 E3).
+#![cfg_attr(all(exact_core_no_std, not(test)), no_std)]
+extern crate alloc;
+
 #[cfg(exact_core_no_std)]
 use alloc::collections::BTreeMap as HashMap;
 use alloc::rc::Rc;
@@ -55,7 +59,7 @@ pub struct Anchor {
     row: Option<usize>,
     prefix: f64,
     within: f64,
-    pub(crate) follows_end: bool,
+    pub follows_end: bool,
     /// How far past the end the port was (a rubber band under a finger or a
     /// fling): kept past the end, an end it follows included, so a
     /// correction does not pull the band back.
@@ -147,18 +151,18 @@ pub struct SizeIndex {
 /// 71) and floored in WebKit (it stops at 70); native geometry rounds through
 /// f32 and device pixels. A port less than this from the end is at it, on
 /// every host, whatever the extent; a reader a whole pixel up is not.
-pub(crate) const END_SLACK: f64 = 1.0;
+pub const END_SLACK: f64 = 1.0;
 
 /// Result of replacing keys in a `SizeIndex`.
-pub(crate) struct ReplaceSummary {
+pub struct ReplaceSummary {
     /// Count of old keys that survived into the new list.
-    pub(crate) survived: usize,
+    pub survived: usize,
     /// Surviving rows that held a measured height: `(old_idx, new_idx)`.
-    pub(crate) survived_measured: Vec<(usize, usize)>,
+    pub survived_measured: Vec<(usize, usize)>,
     /// True when the leading rows are a newly prepended page: either all rows before the
     /// surviving old row 0 are new (`first_new > 0`), or old row 0 stayed at 0 and all rows
     /// strictly between 0 and surviving old row 1 (`second_new > 1`) are new.
-    pub(crate) start_paged: bool,
+    pub start_paged: bool,
 }
 
 impl SizeIndex {
@@ -179,7 +183,7 @@ impl SizeIndex {
 
     /// Rebuild membership from key slices, reusing surviving `Rc<str>` allocations
     /// and returning survival summary for `List::replace`.
-    pub(crate) fn replace_key_strs<'a>(
+    pub fn replace_key_strs<'a>(
         &mut self,
         keys: impl ExactSizeIterator<Item = &'a str> + Clone,
         anchor: Option<&mut Anchor>,
@@ -287,7 +291,7 @@ impl SizeIndex {
         })
     }
 
-    pub(crate) fn compact_after_trim(&mut self) -> Result<(), IndexError> {
+    pub fn compact_after_trim(&mut self) -> Result<(), IndexError> {
         let oversized = |cap, len| (cap > 64 && len * 4 < cap) || (len == 0 && cap > 16);
         // Later trims still pop the two ends independently of the middle rows.
         let m = &mut self.members;
@@ -391,28 +395,6 @@ impl SizeIndex {
             .map(|&p| p.wrapping_sub(self.members.origin))
     }
 
-    /// Map an old key through the retained runs of a pending membership edit.
-    /// With no runs, gaps between fresh rows retain their previous positions.
-    #[cfg(any(not(exact_core_product), exact_list_selection))]
-    pub(crate) fn retained_position(
-        &self,
-        key: &str,
-        edit: &exact_core_regions::template::Occurrences,
-    ) -> Option<usize> {
-        let i = self.position(key)?;
-        if let Some(runs) = &edit.runs {
-            return runs.iter().find_map(|&(old, new, len)| {
-                (old..old + len).contains(&i).then(|| new + (i - old))
-            });
-        }
-        (i < edit.len
-            && edit
-                .keyed
-                .binary_search_by_key(&i, |(pos, _)| *pos)
-                .is_err())
-        .then_some(i)
-    }
-
     /// The measured or provisional extent at this position.
     pub fn height(&self, index: usize) -> Option<f64> {
         (index < self.len()).then(|| self.tree.leaf(index).height)
@@ -428,25 +410,25 @@ impl SizeIndex {
     }
 
     /// The rows and the padding after them: past every offset a port takes.
-    pub(crate) fn scroll_extent(&self) -> f64 {
+    pub fn scroll_extent(&self) -> f64 {
         self.total_height() + self.trailing()
     }
 
-    pub(crate) fn set_padding(&mut self, leading: f64, trailing: f64) {
+    pub fn set_padding(&mut self, leading: f64, trailing: f64) {
         self.padding = [leading, trailing].map(|v| valid_height(v).unwrap_or(0.));
     }
 
-    pub(crate) fn leading(&self) -> f64 {
+    pub fn leading(&self) -> f64 {
         self.padding[0]
     }
 
-    pub(crate) fn trailing(&self) -> f64 {
+    pub fn trailing(&self) -> f64 {
         self.padding[1]
     }
 
     /// First row whose bottom is strictly after `offset`; zero-height prefixes
     /// are skipped in O(log N). At/past total height there is no containing row.
-    pub(crate) fn row_at(&self, offset: f64) -> Result<Option<usize>, IndexError> {
+    pub fn row_at(&self, offset: f64) -> Result<Option<usize>, IndexError> {
         valid_geometry(offset)?;
         Ok(self.tree.find(offset, false))
     }
@@ -464,7 +446,7 @@ impl SizeIndex {
     }
 
     /// Both the destination and a deferred clip can require fresh measurements.
-    pub(crate) fn bands_measured(&self, bands: [Range<usize>; 2]) -> bool {
+    pub fn bands_measured(&self, bands: [Range<usize>; 2]) -> bool {
         bands
             .into_iter()
             .all(|band| band.is_empty() || self.range_measured(band))
@@ -521,7 +503,7 @@ impl SizeIndex {
 
     /// Overscan includes both outermost positive rows, even when empty rows
     /// split its interior into several mounted segments.
-    pub(crate) fn window_band(
+    pub fn window_band(
         &self,
         offset: f64,
         viewport: f64,
@@ -557,14 +539,14 @@ impl SizeIndex {
 
     /// A host offset includes the leading inset. Allow a viewport of travel
     /// on each side before another report reaches core.
-    pub(crate) fn host_band(&self, offset: f64, viewport: f64) -> Result<Range<usize>, IndexError> {
+    pub fn host_band(&self, offset: f64, viewport: f64) -> Result<Range<usize>, IndexError> {
         self.window_band(offset - self.leading(), viewport, [viewport; 2])
     }
 
     /// Keep the host and destination bands separate. A large insertion
     /// must not mount or wait for measurements of the intervening rows.
     /// Return only a band that needs a separate measurement check.
-    pub(crate) fn cover(&self, window: &mut Window, band: Range<usize>) -> Range<usize> {
+    pub fn cover(&self, window: &mut Window, band: Range<usize>) -> Range<usize> {
         if band.start < window.overscan.start || band.end > window.overscan.end {
             window.segments.extend(self.tree.positive_ranges(&band, 0));
             Self::merge_segments(&mut window.segments);
@@ -623,7 +605,7 @@ impl SizeIndex {
     }
 
     /// Preserve the replacement key's own screen coordinate while the old extents are available.
-    pub(crate) fn retarget_anchor(
+    pub fn retarget_anchor(
         &self,
         anchor: &mut Anchor,
         survivor: impl FnOnce(usize) -> Option<usize>,
@@ -663,7 +645,7 @@ impl SizeIndex {
         Ok((offset, prefix - anchor.prefix))
     }
 
-    pub(crate) fn band(&self, start: f64, end: f64) -> Range<usize> {
+    pub fn band(&self, start: f64, end: f64) -> Range<usize> {
         let first = self.tree.find(start, false).unwrap_or(self.len());
         if start >= end {
             return first..first;
@@ -676,7 +658,7 @@ impl SizeIndex {
     /// after them, less the port (offsets count from the first row's start).
     /// A list shorter than that ends in the padding before its first row,
     /// down to `scrollTop` 0 (LLP 1010 §6.9).
-    pub(crate) fn max_offset(&self, viewport: f64) -> f64 {
+    pub fn max_offset(&self, viewport: f64) -> f64 {
         (self.scroll_extent() - viewport).max(-self.leading())
     }
 

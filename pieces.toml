@@ -112,6 +112,7 @@ grow = [
   [400, "LLP 1210.000 auto-emitting SDUI web publisher, strict CSP style hoisting/CSSOM, and live chart/remote DOM projection"],
   [100, "LLP 1210.000 opt-in exact-sdui/surface-host auto-hydrating Web runtime"],
   [60, "Reconcile web ceiling after merging main and extracting surface attribute helper from resource.rs (LLP 1210.000)."],
+  [-1519, "web/sdui owns the browser host for server-driven screens, its JavaScript emitter and the stream and webview tests."],
   [882, "Add @container + ResizeObserver Web splits with zero-CLS cold SSR and opt-in minPane/maxPane resizing, link target/window rel=noopener parity, and first-class --embed ES-module builder (LLP 1212.002 D2-D4)."],
   [1, "Add EventKind::Longpress disposition arm in web/src/events.rs (LLP 1215.003)."],
   [1146, "Split routed apps that send data, or read data their route addresses, into content-addressed route modules behind an inline boot and import-map integrity: the runtime module publishes the code every route repeats once, each route's module carries every branch of the view only it selects by name, a deferred visit yields to a later one, and held presses keep their order with edits (LLP 1191 D2.3)."],
@@ -473,12 +474,22 @@ grow = [
   [189, "Responsive pages paint the matching layout and colors before activation and share static styles across live links, theme changes and parallel route publications."],
   [20, "The frame that places a routed page leaves the boxes that a command has scrolled since the page opened."],
   [64, "Keyed lists keep timers with each mounted child, run simultaneous callbacks in mount order and present the results in one frame."],
+  [24, "Readers can save a sentence while keeping a word selected for Copy, and AppKit can decide whether to offer the system menu before a worker runs the action."],
+  [92, "A conditional editor can close while accepted saves finish and refresh their resources without changing a reopened editor."],
+  [29, "A route file brings the style rules of the slider and swatch parts in its view, and the code that keeps a slider's fill at its value."],
 ]
 
 [[piece]]
 path = "web/motion"
 exception = "copied"
 reason = "Relocated from host/web-js/motion (LLP 1241 D4); held to its ABI and parity checks in copied/web.toml."
+
+[[piece]]
+path = "web/sdui"
+check = "cargo test -p exact-web-sdui"
+seeded = "cargo test -p exact-web-sdui --lib seeded_"
+interface = "web/sdui/src/lib.rs"
+ceiling = 1519
 
 [[piece]]
 path = "cli"
@@ -641,6 +652,7 @@ grow = [
   [17, "The iOS check compiles named TypeScript sources as the standalone build does and warns when the tools are missing."],
   [42, "Linux apps with the delivery grant can post, replace and withdraw session reminders through the desktop portal while other apps keep their existing presenter and dependencies."],
   [11, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
+  [5, "Readers can save a sentence while keeping a word selected for Copy, and AppKit can decide whether to offer the system menu before a worker runs the action."],
 ]
 
 [[piece]]
@@ -1677,6 +1689,8 @@ grow = [
   [166, "Apple apps can show cached remote images offline, report misses after a resize and fetch the same URL when ordinary loading resumes."],
   [17, "Apps catch custom links their router cannot open before installation and reserve Apple authentication callbacks for selected providers."],
   [92, "The iOS builder admits an app's plan in one function that names what it reads and what it decides."],
+  [286, "An iOS app can drive keyframes from a named scroll offset with point or percentage ranges and piecewise linear easing without sending scroll events to app code."],
+  [13, "Readers can save a sentence while keeping a word selected for Copy, and AppKit can decide whether to offer the system menu before a worker runs the action."],
 ]
 
 [[piece]]
@@ -1765,7 +1779,7 @@ path = "engine"
 check = "cargo test -p exact-core-engine -p exact-engine-slice -p exact-core-route"
 seeded = "cargo test -p exact-core-route seeded_"
 interface = "engine/api/src/lib.rs"
-ceiling = 63500
+ceiling = 62600
 grow = [
   [41, "Keep compact input on the live sidebar search source while preserving the selected route (LLP 1263.002 D1)."],
   [11, "Retain shown-target checks on primary press replay in the integrated engine (LLP 1231 D11, LLP 1197 D1)."],
@@ -2609,6 +2623,8 @@ grow = [
   [39, "Apple apps can show cached remote images offline, report misses after a resize and fetch the same URL when ordinary loading resumes."],
   [69, "Hostless tests send Back to the active dialog before navigation and respect its dismissal policy even in a recycled list row."],
   [158, "Keyed lists keep timers with each mounted child, run simultaneous callbacks in mount order and present the results in one frame."],
+  [201, "An iOS app can drive keyframes from a named scroll offset with point or percentage ranges and piecewise linear easing without sending scroll events to app code."],
+  [67, "Readers can save a sentence while keeping a word selected for Copy, and AppKit can decide whether to offer the system menu before a worker runs the action."],
   [16, "Android refuses a hit slop that its scene cannot carry, and an app without one builds without the reader."],
 ]
 
@@ -5398,6 +5414,13 @@ check = "cargo test --manifest-path game/Cargo.toml -p chronobounce"
 seeded = "cargo test --manifest-path game/Cargo.toml -p chronobounce seeded_"
 interface = "game/fixtures/chronobounce/src/lib.rs"
 ceiling = 2000
+
+[[piece]]
+path = "engine/list-index"
+check = "cargo test -p exact-list-index"
+seeded = "cargo test -p exact-list-index seeded_measurement_for_a_replaced_row_is_refused"
+interface = "engine/list-index/src/lib.rs"
+ceiling = 900
 
 [[piece]]
 path = "engine/scroll-placement"

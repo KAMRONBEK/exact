@@ -41,9 +41,19 @@ pub(crate) enum Held {
     Nothing,
     /// The box's answers hold the layout that the boundary replaced.
     Below,
+    /// As `Below`, but the cache has been emptied since: all it has is new.
+    Forgotten,
     /// Its accepted layout and its cache have what the boundary answered. A layout of its
     /// parent can still hold an earlier one.
     Renewed,
+}
+
+impl Held {
+    /// Whether the box's accepted layout holds one that a boundary replaced.
+    #[inline]
+    pub(crate) fn below(self) -> bool {
+        matches!(self, Self::Below | Self::Forgotten)
+    }
 }
 
 /// Whether the recorded questions are all that the parent asked.
@@ -468,7 +478,9 @@ impl crate::job::JobState {
     #[inline(never)]
     fn renew_or_forget(&mut self, tree: &dyn LayoutTree, node: NodeKey) -> bool {
         let renewed = self.renew_within(tree, node, &mut { 512 });
-        if !renewed {
+        if !renewed && self.caches.observation(&node).unwrap().held == Held::Below {
+            self.save_observed_for_txn(node);
+            self.caches.observation_mut(&node).unwrap().held = Held::Forgotten;
             let cache = self.caches.cache_for(&self.arena, node);
             cache.evict_older_epochs(Epoch(u64::MAX));
         }
@@ -477,12 +489,14 @@ impl crate::job::JobState {
 
     /// Whether a boundary held below `node` since its accepted layout was made.
     pub(crate) fn holds_patched(&self, node: NodeKey) -> bool {
-        (self.caches.observation(&node)).is_some_and(|o| o.held == Held::Below)
+        (self.caches.observation(&node)).is_some_and(|o| o.held.below())
     }
 
     /// `left` counts the children still to visit; a box or a child that changes takes 16.
     fn renew_within(&mut self, tree: &dyn LayoutTree, node: NodeKey, left: &mut usize) -> bool {
-        let accepted = (self.caches.observation(&node)).and_then(ObservedNode::accepted);
+        let accepted = (self.caches.observation(&node))
+            .filter(|obs| obs.held != Held::Forgotten)
+            .and_then(ObservedNode::accepted);
         let renewed = accepted.and_then(|old| Some((old, self.renewed(tree, old, left)?)));
         let Some((old, new)) = renewed else {
             return false;
@@ -558,7 +572,7 @@ impl crate::job::JobState {
             let Some(obs) = self.caches.observation(&child) else {
                 continue;
             };
-            if obs.held == Held::Below && !self.renew_within(tree, child, left) {
+            if obs.held.below() && !self.renew_within(tree, child, left) {
                 return None;
             }
             let cache = self.caches.get(&child)?;
@@ -764,7 +778,7 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
         let mut mixed = had && obs.mixed();
         if let Some((id, placed)) = layout {
             let made = made.or_else(|| obs.made(id).then_some(obs.run_serial));
-            if node_run.is_some() && obs.held == Held::Below {
+            if node_run.is_some() && obs.held.below() {
                 obs.held = Held::Renewed;
             }
             mixed |= made.is_none_or(|run| run != obs.run_serial && (had || !placed));

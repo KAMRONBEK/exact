@@ -501,7 +501,10 @@ fn publisher_data_names_are_reserved() {
 
 #[path = "paint_parts.rs"]
 mod paint_parts;
-pub(crate) use paint_parts::{install_materials, part_rule, pressable_reset, surface_paint};
+pub(crate) use paint_parts::{
+    fills_slider, install_rules, part_rule, pressable_reset, slider_paint, surface_paint,
+    SCRIPT_ROOT,
+};
 
 pub(crate) fn data_name(word: &str) -> Result<String, String> {
     let name = format!("data-{word}");

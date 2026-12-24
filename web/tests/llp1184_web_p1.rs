@@ -819,11 +819,11 @@ fn p1_sdui_security_boundaries_and_csp_publish_rewrites() {
         }}
         "#,
         wb = root
-            .join("web/src/sdui/webview-bridge.mjs")
+            .join("web/sdui/src/webview-bridge.mjs")
             .to_str()
             .unwrap(),
         ch = root.join("web/src/sdui/chart.mjs").to_str().unwrap(),
-        hc = root.join("web/src/sdui/host-core.mjs").to_str().unwrap(),
+        hc = root.join("web/sdui/src/host-core.mjs").to_str().unwrap(),
     ));
 
     // 4. SDUI publish: CSSOM rewrite covers `fresh||` coldPatch sinks, externalized regions/*.js

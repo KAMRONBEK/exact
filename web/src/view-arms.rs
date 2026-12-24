@@ -33,7 +33,9 @@ pub(super) fn initializers(
     {
         for &(i, id) in locals {
             let slot = &plan.slots[id as usize];
-            initializers.push(if sources::delayed(plan, slot) {
+            initializers.push(if let Some(index) = plan.conditional_mutations().get(&id) {
+                format!("routeLocal({i},k).mutation={index}")
+            } else if sources::delayed(plan, slot) {
                 let value = crate::list_maximum::admit(
                     plan,
                     slot.ty,

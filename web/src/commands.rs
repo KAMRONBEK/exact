@@ -881,11 +881,17 @@ pub(crate) fn wire(
             script.push_str("return seek;})();\n");
         }
         if selection.popover || selection.context {
-            let popover = crate::routes::select_template(
-                include_str!("popover.js"),
-                "context",
-                selection.context,
-            );
+            use crate::plan::{first_prop, first_style, literal_string};
+            use exact_kernel_style::{PropId, StyleId};
+            let selectable = selection.context
+                && plan.view_nodes().any(|(_, node)| {
+                    first_prop(plan, &node, PropId::ContextPopover).is_some()
+                        && first_style(plan, &node, StyleId::UserSelect)
+                            .is_some_and(|b| literal_string(plan, b.expr) == Some("text"))
+                });
+            let popover =
+                crate::routes::select_template(include_str!("popover.js"), "selection", selectable);
+            let popover = crate::routes::select_template(&popover, "context", selection.context);
             script.push_str(&if selection.context {
                 crate::events::compact_script(&popover)
             } else {

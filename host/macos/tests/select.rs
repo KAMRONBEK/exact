@@ -707,7 +707,7 @@ fn selectable_paragraph_only_links_the_native_reader_when_needed() {
             let features = select_for_plan(&plan, &config, release);
             let (_, links) = emit_links(&features);
             assert_eq!(
-                links.contains("class MacParagraph: NSTextView"),
+                links.contains("class MacParagraph: MacParagraphBase"),
                 on,
                 "{view}"
             );

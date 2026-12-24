@@ -904,6 +904,7 @@ fn dynamic_recipe(
         (ios, "exact_switch_control"),
         (ios, "exact_grouped_rows"),
         (ios, "exact_section_reorder"),
+        (!ios, "exact_mac_paragraph_menus"),
         (true, "exact_select_control"),
         (ios, "exact_live_options"),
     ]));
@@ -992,6 +993,7 @@ pub struct CoreArchivePlan {
     pub mac_type_select: bool,
     pub list_selection: bool,
     pub selection_events: bool,
+    pub mac_paragraph_menus: bool,
     pub mac_paste: bool,
     pub composition: bool,
     pub field_length: bool,
@@ -1176,6 +1178,7 @@ fn host_cfgs(
         (plan.selection_events, "exact_selection_events"),
         (plan.composition, "exact_composition"),
         (mac && plan.selection_events, "exact_mac_selection"),
+        (mac && plan.mac_paragraph_menus, "exact_mac_paragraph_menus"),
         (mac && plan.mac_paste, "exact_mac_paste"),
         (mac && plan.mac_focus, "exact_mac_focus"),
         (mac && plan.mac_replacements, "exact_mac_replacements"),

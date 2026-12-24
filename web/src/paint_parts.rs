@@ -1,5 +1,6 @@
-use crate::plan::Plan;
+use crate::{control_emission::optional, plan::Plan};
 use exact_kernel_style::PropId;
+use std::collections::BTreeSet;
 
 pub(crate) fn surface_paint(
     plan: &Plan,
@@ -248,12 +249,31 @@ pub(super) fn live_material(
     })
 }
 
-/// A route template brings the material rules that the opening document may lack.
-pub(crate) fn install_materials(plan: &Plan) -> String {
-    let rules: String = plan.facts.materials.take().into_iter().collect();
-    crate::control_emission::optional(!rules.is_empty(), || {
+pub(crate) fn fills_slider(rules: &BTreeSet<String>) -> bool {
+    let fill = |rule: &String| rule.starts_with("input[data-exact-slider-fill=");
+    rules.iter().any(fill)
+}
+
+pub(crate) const SCRIPT_ROOT: &str = "document.currentScript.parentElement";
+
+/// The code that keeps a slider's fill at its value, under the element that `root` names.
+pub(crate) fn slider_paint(root: &str) -> String {
+    include_str!("slider.js").replacen(SCRIPT_ROOT, root, 1)
+}
+
+/// A route template brings the rules that the opening document may lack.
+pub(crate) fn install_rules(plan: &Plan) -> String {
+    let parts = plan.facts.part_rules.take();
+    let fill = optional(fills_slider(&parts), || {
+        format!("if(!r._rangePaint){}", slider_paint("r"))
+    });
+    let rules: String = parts
+        .into_iter()
+        .chain(plan.facts.materials.take())
+        .collect();
+    optional(!rules.is_empty(), || {
         format!(
-            "document.head.append(Object.assign(document.createElement('style'),{{textContent:{}}}));",
+            "document.head.append(Object.assign(document.createElement('style'),{{textContent:{}}}));{fill}",
             crate::resource::quote(&rules)
         )
     })

@@ -116,25 +116,28 @@ impl BoxStyle {
     /// Block and flex can fill the space between opposing insets directly
     /// only when neither axis needs a content fit or an alignment offset.
     pub fn has_simple_absolute_sizing(&self) -> bool {
+        self.is_simple_absolute_but_for_alignment()
+            && [0, 1]
+                .into_iter()
+                .all(|axis| match abspos_self_alignment(self, axis) {
+                    GridAlignment::Standard(AlignSelf::Auto | AlignSelf::Normal) => true,
+                    // Between two insets, a stretched box can overflow and move.
+                    GridAlignment::Standard(AlignSelf::Stretch) => {
+                        let [low, high] = [[3, 1], [0, 2]][axis];
+                        self.inset[low] == LengthValue::Auto
+                            || self.inset[high] == LengthValue::Auto
+                    }
+                    _ => false,
+                })
+    }
+
+    pub fn is_simple_absolute_but_for_alignment(&self) -> bool {
         self.position == Position::Absolute
             && self.writing == Writing::default()
             && self.aspect_ratio.is_none()
             && self.block.is_none()
             && !self.margin.contains(&LengthValue::Auto)
-            && [0, 1].into_iter().all(|axis| {
-                !self.uses_stretch(axis)
-                    && !self.uses_intrinsic_keyword(axis)
-                    && match abspos_self_alignment(self, axis) {
-                        GridAlignment::Standard(AlignSelf::Auto | AlignSelf::Normal) => true,
-                        // Between two insets, a stretched box can overflow and move.
-                        GridAlignment::Standard(AlignSelf::Stretch) => {
-                            let [low, high] = [[3, 1], [0, 2]][axis];
-                            self.inset[low] == LengthValue::Auto
-                                || self.inset[high] == LengthValue::Auto
-                        }
-                        _ => false,
-                    }
-            })
+            && (0..2).all(|axis| !self.uses_stretch(axis) && !self.uses_intrinsic_keyword(axis))
     }
 
     /// Resolve insets against the cleared padding box. Subtract clearance

@@ -537,7 +537,7 @@ fn classify_manifest(
                         }
                     }
                 }
-                "typescript" | "env" if !template.has_ibex_runtime() => {
+                "typescript" if !template.has_ibex_runtime() => {
                     push(
                         reasons,
                         "ibex_runtime_unlinked",
@@ -1256,13 +1256,13 @@ pub fn uikit_node_style<'p, 'plan>(
             || (id == StyleId::TextBoxTrim as u32
                 && !glyph_conflict
                 && node.node_type == exact_schema::NodeType::Text as u8
-                && !exact_core_plan::selectable_text::<{ u32::MAX }>(plan, site)
+                && !exact_core_plan::selectable_text::<{ u32::MAX }>(plan, site, AdmissionHost::UIKit)
                 && leaf(site)
                 && owns_paragraph(mounts, &node, StyleId::TextBoxTrim))
             || opt_out(binding) == Some(true)
             || exact_core_plan::selectable_group(plan, site, binding)
             || (exact_core_plan::selection_binding(plan, binding)
-                && exact_core_plan::selectable_text::<{ u32::MAX }>(plan, site))
+                && exact_core_plan::selectable_text::<{ u32::MAX }>(plan, site, AdmissionHost::UIKit))
             || (exact_core_plan::visibility::declaration(binding)
                 && opt_outs.mounts.hidden_content(site, leaf))
             || (heading_only && has_heading(plan, &node));

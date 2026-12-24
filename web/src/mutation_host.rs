@@ -271,10 +271,8 @@ pub(super) fn page_request_template(plan: &Plan, writes: bool, managed: bool) ->
     let scheduled = managed
         || !plan.mutation_failures.is_empty()
         || crate::admission::auth::declared(plan)
-        || plan
-            .mutations
-            .iter()
-            .any(|m| m.mode == exact_plan::MutationMode::Queue || m.then.is_some());
+        || sources::queued(plan)
+        || plan.mutations.iter().any(|m| m.then.is_some());
     request_template(include_str!("mutation.js"), writes, scheduled)
 }
 
@@ -282,35 +280,39 @@ pub(super) fn page_request_template(plan: &Plan, writes: bool, managed: bool) ->
 // that send without overwriting a later answer or cancelling a retry (LLP 1172.013 E11).
 pub(super) fn failure_actions(
     template: &mut String,
+    handlers: bool,
     preparation: bool,
     resources: bool,
 ) -> Checked<()> {
-    template.patch_all(&[
-        (
-            "if(success&&mutation.then)mutation.due=sample();",
-            "recordReply(mutation,answer.failure);",
-        ),
-        ("result=turn(m.then);", "result=runReply(m);"),
-        (
-            "if(hidden)return verdict='Accepted';",
-            "if(hidden||!r.isConnected)return verdict='Accepted';",
-        ),
-    ])?;
-    // A chain of synchronous failures can keep just one completion outstanding.
-    template.after(
-        "pumping=true;",
-        &format!("let remaining={};", exact_plan_analysis::TIMER_FIRE_LIMIT),
-    )?;
-    template.after("if(!due)break;", "if(--remaining<0)return stopLanding();")?;
-    template.before(
-        "if(mutation.mode==='queue'",
-        "if(mutation.completed?.length>=64)throw Error('completion queue full');",
-    )?;
-    template.patch(
-        "mutation.active.length>=64",
-        "mutation.active.length+(mutation.completed?.length||0)>=64",
-    )?;
-    template.after("m.waiting=[];", "if(m.completed)m.completed=[];")?;
+    use crate::routes::select_template;
+    if handlers {
+        template.patch_all(&[
+            (
+                "if(success&&mutation.then)mutation.due=sample();",
+                "recordReply(mutation,answer.failure);",
+            ),
+            ("result=turn(m.then);", "result=runReply(m);"),
+            (
+                "if(hidden)return verdict='Accepted';",
+                "if(hidden||!r.isConnected)return verdict='Accepted';",
+            ),
+        ])?;
+        // A chain of synchronous failures can keep just one completion outstanding.
+        template.after(
+            "pumping=true;",
+            &format!("let remaining={};", exact_plan_analysis::TIMER_FIRE_LIMIT),
+        )?;
+        template.after("if(!due)break;", "if(--remaining<0)return stopLanding();")?;
+        template.before(
+            "if(mutation.mode==='queue'",
+            "if(mutation.completed?.length>=64)throw Error('completion queue full');",
+        )?;
+        template.patch(
+            "mutation.active.length>=64",
+            "mutation.active.length+(mutation.completed?.length||0)>=64",
+        )?;
+        template.after("m.waiting=[];", "if(m.completed)m.completed=[];")?;
+    }
     if preparation {
         // A synchronous preparation failure changes status. Wait until the action
         // has read its snapshot, then prepare every send in statement order.
@@ -323,19 +325,56 @@ pub(super) fn failure_actions(
             ("head.request=requestFor(source,args);", ""),
             ("mutation.active.push(head);", "startSend(mutation,head);"),
             (
-                "head.request=requestFor(head.source,head.args);m.active.push(head);",
+                "m.failure=null;head.request=requestFor(head.source,head.args);m.active.push(head);",
                 "startSend(m,head);",
             ),
             ("if(m.active.some(e=>!e.capability))m.failure=null;", ""),
         ])?;
     }
-    let script =
-        crate::routes::select_template(include_str!("mutation-failures.js"), "refresh", resources);
-    template.push_script(&crate::routes::select_template(
-        &script,
-        "preparation",
-        preparation,
-    ));
+    let script = select_template(include_str!("mutation-failures.js"), "handlers", handlers);
+    let script = select_template(&script, "refresh", resources);
+    template.push_script(&select_template(&script, "preparation", preparation));
+    Ok(())
+}
+
+// Detached sends keep their transport tickets and refresh obligations. Only
+// sends from the current mount can publish a result, run a handler or be cancelled.
+pub(super) fn mutation_owners(template: &mut String, preparation: bool) -> Checked<()> {
+    template.patch_all(&[
+        (
+            "m.pending=!!(m.active.length||m.waiting.length);",
+            "m.pending=mutationPending(m);",
+        ),
+        (
+            "if(mutation.active.length)ended.add(index);mutation.active=[];",
+            "withdraw(mutation);if(mutation.active.length>=64)throw Error('too many outstanding writes');",
+        ),
+        (
+            "if(conclude(mutation,entry.number))",
+            "if(observed(mutation,entry)&&conclude(mutation,entry.number))",
+        ),
+    ])?;
+    template.after(
+        "if(success){for(const r of mutation.refresh)forced.add(r);}",
+        "if(!observed(mutation,entry))return;",
+    )?;
+    if preparation {
+        template.before(
+            "if (conclude(m, head.number))",
+            "if (!observed(m, head)) return;",
+        )?;
+        template.before(
+            "m.failure = null;m.active.push(head);",
+            "if (observed(m, head)) ",
+        )?;
+    } else {
+        template.patch(
+            "m.active.some(e=>!e.capability)",
+            "m.active.some(e=>!e.capability&&observed(m,e))",
+        )?;
+    }
+    let owners = include_str!("mutation-owners.js");
+    template.push_str(&crate::events::compact_script(owners));
     Ok(())
 }
 

@@ -1,0 +1,35 @@
+type Reply = { ok: bool }
+api store:
+  url "https://example.invalid"
+  source save(title: string) -> Reply:
+    post "/notes"
+    body json
+
+component App:
+  state editing = true
+  action toggle:
+    editing = !editing
+  view:
+    column:
+      button "Edit" press=toggle
+      if editing:
+        Editor(dismiss=toggle)
+
+component Editor(dismiss: action):
+  state title = ""
+  mutation saved as shape Reply then done
+    on failed(e):
+      title = "retry"
+  action done:
+    if match saved { case some(v) => v.ok, case none => false }:
+      dismiss()
+  action save:
+    send saved = store.save(title)
+  action clear:
+    saved = none
+  view:
+    column:
+      input bind=title aria-label="Title"
+      button "Save" disabled=pending(saved) press=save
+      button "Clear" press=clear
+      text `${pending(saved)}|${failed(saved)}|${match saved { case some(v) => v.ok.toString(), case none => "empty" }}` testId="status"

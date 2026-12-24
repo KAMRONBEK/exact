@@ -394,6 +394,7 @@ pub(super) struct SwiftHooks {
     pub scroll_edge: bool,
     pub refresh: bool,
     pub motion: bool,
+    pub scroll_timelines: bool,
     pub native_tab_bar: bool,
     pub custom_fonts: bool,
     pub font_lines: bool,
@@ -673,6 +674,8 @@ impl SwiftHooks {
                     "beginSnapDrag(self, scroll)",
                 );
                 *out += "}\n";
+            } else if self.scroll_timelines {
+                *out += "extension SessionView: UIScrollViewDelegate {}\n";
             }
         }
         let _ = writeln!(out, "typealias ReportingScrollBase = {scroll}");

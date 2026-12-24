@@ -12,6 +12,8 @@ mod long_lists;
 mod records;
 #[path = "edited_and_fresh/scene.rs"]
 mod scene;
+#[path = "edited_and_fresh/two_roots.rs"]
+mod two_roots;
 #[path = "edited_and_fresh/wrapping_columns.rs"]
 mod wrapping_columns;
 

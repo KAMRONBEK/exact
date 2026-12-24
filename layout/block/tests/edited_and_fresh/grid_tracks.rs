@@ -84,3 +84,48 @@ fn an_item_that_spans_one_row_less_takes_its_height_from_the_next_row() {
         assert_fresh(node(s, items.into()), &[Edit::Style(1, height(10.))]);
     }
 }
+
+/// The baseline of a row is that of the item aligned to its baseline, or else of its first or
+/// last item.
+#[test]
+fn an_item_that_leaves_the_baseline_no_longer_gives_the_grid_its_own() {
+    let plain = style(Display::Block);
+    let styles = [AlignSelf::Baseline, AlignSelf::LastBaseline].map(|align| {
+        let (mut own, mut in_grid) = (plain.clone(), plain.clone());
+        own.align_self = align;
+        in_grid.grid_item.align_self = GridAlignment::Standard(align);
+        [own, in_grid]
+    });
+    for aligned in styles.into_iter().flatten() {
+        let item = |i| match i {
+            5 => text(plain.clone(), 1),
+            _ => node(plain.clone(), vec![]),
+        };
+        let edits = [&aligned, &plain, &aligned, &plain].map(|s| Edit::Style(5, s.clone()));
+        // The place of the text beside the grid shows the baseline.
+        for align in [AlignItems::Baseline, AlignItems::LastBaseline] {
+            let mut row = style(Display::Flex);
+            row.align_items = align;
+            let mut s = grid(Display::Grid, 3);
+            s.size[0] = px(240.);
+            let grid = node(s, (0..6).map(item).collect());
+            let root = node(row, vec![grid, text(plain.clone(), 1)]);
+            assert_fresh(root, &edits);
+        }
+    }
+}
+
+/// Its rows give a box with a ratio a width, and so the columns, once its height is definite.
+#[test]
+fn a_grid_that_stretches_a_ratio_has_no_natural_height() {
+    let mut ratio = style(Display::Block);
+    ratio.aspect_ratio = Some(AspectRatio::new(3., 1.));
+    for (item, natural) in [(style(Display::Block), true), (ratio, false)] {
+        let mut tree = SimpleTree::default();
+        let s = grid(Display::Grid, 2);
+        let grid = tree.insert(None, s.clone());
+        tree.insert(Some(grid), item);
+        let arena = FragmentArena::default();
+        assert_eq!(natural_height_item(&tree, &arena, grid, &s), natural);
+    }
+}

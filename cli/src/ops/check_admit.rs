@@ -339,6 +339,11 @@ pub(super) fn push_admission_missing(
             let message =
                 format!("The `{host}` player cannot apply this setting ({uses}). {repair}");
             (message, Some(repair))
+        } else if host == "ios" && key == "value.style.user_select" && sites.is_some_and(|ids| ids.iter().any(|site| {
+            matches!(site, AdmissionSite::NodeBinding(id, _) if exact_core_plan::paragraph_context_menu(ctx.plan, &ctx.plan.node(*id)))
+        })) {
+            let hint = "Keep `user-select=\"text\"` and put the action on a separate button on iOS. macOS and the web support both on the same paragraph.";
+            (format!("On iOS, a context menu (`contextmenu` or `contextPopover`) and `user-select=\"text\"` need the same long press to open the context menu and the edit menu. {hint}"), Some(hint.into()))
         } else if host == "ios" && key == "handlers.event.paste" {
             let repair = format!("{} For attachments from Files, use a separate image picker (`input type=\"file\" accept=\"image/*\" change=picked`).", binding_repair(key).unwrap_or_default());
             let message = format!("iOS does not support `paste=` handlers ({uses}). {repair}");

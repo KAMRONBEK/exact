@@ -399,7 +399,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             }
             // Read each visit's slot once. The body can use it for every row of a list.
             for slot in crate::active::access(plan, d.body, Opcode::LoadSlot) {
-                if plan.slots[slot as usize].owner.is_some() {
+                if plan.instance_value(slot) {
                     if let Ok(i) = slots(plan).binary_search(&slot) {
                         definition.push_str(&format!("const s{i}=routeLocal({i},k).value;"));
                     }
