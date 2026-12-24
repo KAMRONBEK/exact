@@ -29,6 +29,9 @@ pub struct Recorded {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arrival: Option<exact_engine_api::Arrival>,
     pub handler: Handler,
+    /// The control had an edit action but already showed the requested value.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub repeated_control: bool,
     pub writes: Vec<Written>,
     pub issued: Vec<Issued>,
     pub cancelled: Vec<u64>,

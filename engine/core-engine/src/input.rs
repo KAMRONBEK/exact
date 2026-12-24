@@ -496,7 +496,7 @@ where
         &mut self,
         event: &mut Event,
         writes: &mut Vec<Write>,
-        #[cfg(exact_engine_development)] handlers: Option<&mut [Option<String>; 2]>,
+        #[cfg(exact_engine_development)] detail: Option<&mut Detail>,
     ) -> Verdict {
         let Some(session) = &mut self.session else {
             return if matches!(event, Event::Observed { .. }) {
@@ -584,7 +584,7 @@ where
                             Some((control, text)),
                             writes,
                             #[cfg(exact_engine_development)]
-                            handlers,
+                            detail,
                         ) {
                             return verdict;
                         }
@@ -642,7 +642,7 @@ where
                             None,
                             writes,
                             #[cfg(exact_engine_development)]
-                            handlers,
+                            detail,
                         ) {
                             return verdict;
                         }

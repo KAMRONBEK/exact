@@ -390,6 +390,7 @@ fn repeated_control_edits_record_only_the_handlers_that_ran() {
     column:
       input type="radio" value="red" checked=(color == "red") change=choose aria-label="Red" testId="red"
       input type="radio" value="green" change=choose aria-label="Green" testId="green"
+      input type="radio" value="blue" change=choose display="none" aria-label="Blue" testId="blue"
 "#,
     );
     let mut engine = CoreEngine::compiled_for_test(&app, 1, false).unwrap();
@@ -414,6 +415,11 @@ fn repeated_control_edits_record_only_the_handlers_that_ran() {
         assert_eq!(engine.run(), Verdict::Accepted);
         assert_eq!(engine.detail(turn).unwrap().handler.as_deref(), handler);
     }
+    let blue = find(&mut engine, "blue");
+    let turn = engine.next_turn_index();
+    assert_eq!(engine.post(Event::Press { node: blue }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Dropped);
+    assert_eq!(engine.detail(turn).unwrap().handler, None);
 }
 
 #[test]

@@ -125,10 +125,7 @@ fn picked_files(wire: &str, multiple: bool) -> Option<exact_plan::Value> {
 }
 
 #[cfg(any(
-    all(
-        not(exact_core_product),
-        any(test, exact_native, feature = "development")
-    ),
+    not(exact_core_product),
     exact_file_input,
     feature = "form-controls",
     all(exact_native, exact_mac_paste)
@@ -710,7 +707,7 @@ where
         id: SlotId,
         edit: Option<(Kind, &str)>,
         writes: &mut Vec<Write>,
-        #[cfg(exact_engine_development)] handlers: Option<&mut [Option<String>; 2]>,
+        #[cfg(exact_engine_development)] detail: Option<&mut Detail>,
     ) -> Option<Verdict> {
         if !self.hostless_input() {
             return None;
@@ -779,8 +776,9 @@ where
         };
         if shows(kind, &props, &payload) {
             #[cfg(exact_engine_development)]
-            if let Some(handlers) = handlers {
-                *handlers = [None, None];
+            if let Some(detail) = detail {
+                detail.handler = None;
+                detail.repeated_control = true;
             }
             return Some(Verdict::Accepted);
         }
@@ -799,7 +797,7 @@ where
             record,
             writes,
             #[cfg(exact_engine_development)]
-            handlers.map(|[_, change]| change),
+            detail.map(|d| &mut d.change_handler),
         ))
     }
 }

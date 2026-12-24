@@ -1077,7 +1077,7 @@ where
             input,
             &mut writes,
             #[cfg(exact_engine_development)]
-            dev_aimed.as_mut().map(|(_, handlers, _)| handlers),
+            dev_aimed.as_mut().map(|(detail, _)| detail),
         );
         #[cfg(exact_dispatch_receipt)]
         {
@@ -1092,7 +1092,7 @@ where
                 let passwords = self.log.passwords.get_or_insert_default();
                 passwords.edit = Some(edit);
                 #[cfg(exact_engine_development)]
-                if let (input::SecureEdit::Text, Some((_, _, old))) = (edit, &dev_aimed) {
+                if let (input::SecureEdit::Text, Some((_, old))) = (edit, &dev_aimed) {
                     passwords.records.extend(
                         old.iter()
                             .filter(|(name, value)| {
@@ -1120,8 +1120,8 @@ where
                 .extend(turn.released.iter().map(|&ticket| (ticket, origin)));
         }
         #[cfg(exact_engine_development)]
-        if let Some((target, handler, old)) = dev_aimed {
-            self.describe_last_turn(target, handler, old, secure);
+        if let Some((input, old)) = dev_aimed {
+            self.describe_last_turn(input, old, secure);
         }
         if due_verdict != Verdict::Accepted {
             due_verdict
