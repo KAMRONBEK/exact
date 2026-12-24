@@ -171,7 +171,14 @@ fn a_wrong_reply_names_its_place_and_conforms_to_no_declared_type() {
     let price = b.record("Price", &[("amount", some_number), ("tags", texts)]);
     let prices = b.list(price);
     let cart = b.record("Cart", &[("rows", prices), ("total", number)]);
+    let wordy = b.record("Wordy", &[(&"field".repeat(80), price)]);
+    let outer = b.record("Outer", &[("rows", wordy)]);
     let cases = [
+        (
+            outer,
+            "{ rows: { [\"field\".repeat(80)]: { amount: 'secret', tags: [] } } }",
+            "….amount: expected a number, got a string",
+        ),
         (number, "'5'", "expected a number, got a string"),
         (number, "undefined", "expected a number, got undefined"),
         (number, "null", "expected a number, got null"),

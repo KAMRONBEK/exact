@@ -10,6 +10,9 @@ pub(crate) struct Mismatch {
     detail: String,
 }
 
+/// A longer path keeps its inner end. Field names have no limit of their own.
+const PATH_BYTES: usize = 256;
+
 impl Mismatch {
     pub(super) fn new(detail: impl Into<String>) -> Self {
         Self {
@@ -19,10 +22,14 @@ impl Mismatch {
     }
 
     fn within(mut self, step: &str) -> Self {
+        if self.path.starts_with('…') {
+            return self;
+        }
         if !self.path.is_empty() && !self.path.starts_with('[') {
             self.path.insert(0, '.');
         }
-        self.path.insert_str(0, step);
+        let fits = self.path.len() + step.len() <= PATH_BYTES;
+        self.path.insert_str(0, if fits { step } else { "…" });
         self
     }
 }
