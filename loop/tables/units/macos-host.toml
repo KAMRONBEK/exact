@@ -84,6 +84,8 @@ paths = [
     "apple/vectors/swift/VectorRecord.swift",
     "apple/swift/ScrollPositionAxes.swift",
     "apple/swift/ShareRequest.swift",
+    "apple/excerpt/Excerpt.swift",
+    "apple/excerpt/Plain.swift",
     "apple/swift/SnapAreas.swift",
     "apple/swift/Clock.c",
     "apple/tool/src/build/core_product.rs",

@@ -31,6 +31,8 @@ pub enum StopMode {
 /// Optional controls passed into a lowering run (`LLP 1243.003` D1).
 #[derive(Clone, Default)]
 pub struct LowerOptions {
+    /// The command key for native shortcuts. Web documents resolve it on the reader's device.
+    pub shortcut_modifier: Option<&'static str>,
     /// True only for an explicit Android publication or check.
     pub android_target: bool,
     /// True only for an explicit iOS publication or check.
@@ -136,6 +138,7 @@ impl LowerReads {
 /// Per-compilation design/theme/icon/view state threaded explicitly through lowering and checks.
 #[derive(Default)]
 pub(crate) struct LowerCx {
+    pub shortcut_modifier: Option<&'static str>,
     pub android_target: bool,
     pub ios_target: bool,
     pub web_target: bool,
@@ -204,6 +207,7 @@ impl LowerCx {
     /// Build a fresh compilation context from `options`.
     pub(crate) fn from_options(options: LowerOptions) -> Self {
         Self {
+            shortcut_modifier: options.shortcut_modifier,
             android_target: options.android_target,
             ios_target: options.ios_target,
             web_target: options.web_target,

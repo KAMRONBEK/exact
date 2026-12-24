@@ -3,12 +3,12 @@
 # expect: Permission denied (os error 13); remove this cache entry
 --- a/toolchain/src/lib.rs
 +++ b/toolchain/src/lib.rs
-@@ -501,7 +501,7 @@
-     let stamps = cache::check_manifest(directory, &pinned)?;
+@@ -659,7 +659,7 @@
+     let mut buf = [0u8; 64 * 1024];
      for (name, (expected, _)) in files {
          release::observe("hash", "installed", expected.len());
--        if fs::read(directory.join(&name)).map_err(|e| cache::unread(name.as_ref(), e))? != expected
-+        if fs::read(directory.join(&name)).map_err(io)? != expected
-         {
+-        let unread = |e| cache::unread(name.as_ref(), e);
++        let unread = io;
+         let file = fs::File::open(directory.join(&name)).map_err(unread)?;
+         if !matches_bytes(file, &expected, &mut buf).map_err(unread)? {
              return Err(cache::differs(&name, "differs in bytes"));
-         }

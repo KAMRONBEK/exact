@@ -317,11 +317,14 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
     // host made, image data with no file or text among them as a PNG:
     // what a paste carries; empty on copy and cut, as the DOM's is until a
     // listener sets it — the action writes the clipboard with `copyText`.
+    // `html` is `getData("text/html")`. It stays last: lowering leaves it out
+    // of an app that does not read it.
     shapes.map.insert(
         "ClipboardEvent".into(),
         vec![
             ("text".into(), Ty::String),
             ("files".into(), Ty::List(Box::new(Ty::String))),
+            ("html".into(), Ty::Option(Box::new(Ty::String))),
         ],
     );
     // The part of the reader's selection inside one `text`, what `selectionchange` hands its

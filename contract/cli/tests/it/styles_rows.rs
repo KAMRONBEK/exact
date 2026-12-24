@@ -784,6 +784,8 @@ fn logical_insets_follow_the_positioned_nodes_inherited_direction_after_mount() 
     flip = !flip
   view:
     view direction=(flip ? "rtl" : "ltr") width=160:
+      column margin-inline="1px 7px" padding-inline-start=3 padding-inline-end=5:
+        view testId="padded" height=8
       view testId="outer" position="relative" height=50:
         view testId="badge"
           position="absolute"
@@ -826,6 +828,11 @@ fn logical_insets_follow_the_positioned_nodes_inherited_direction_after_mount() 
                 .unwrap()
                 .frame
         };
+        let padded = frame("padded");
+        assert_eq!(
+            (padded.x, padded.width),
+            (if flipped { 12.0 } else { 4.0 }, 144.0)
+        );
         let (outer, inner, badge, other) = (
             frame("outer"),
             frame("inner"),

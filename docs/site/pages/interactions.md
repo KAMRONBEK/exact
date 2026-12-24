@@ -92,7 +92,9 @@ component Keys:
 - iOS sends hardware keyboard presses to the focused editor or a page listener. It runs `keycapture` from the outside in, then `keydown` from the target out. UIKit still handles native editing. iOS does not send `keyup`.
 - Android accepts both events, but does not send them yet.
 
-A button's `aria-keyshortcuts`, such as `"Control+K Meta+K"`, names the keys that press it. On the web, the manifest's `web_shortcuts` turns it on (see [Declare editor shortcuts](../../@main/web/INTERACTIONS.md#declare-editor-shortcuts)). macOS and Linux press a button whose `aria-keyshortcuts` names the keys.
+Write `aria-keyshortcuts="Mod+K"` for Command+K on macOS, iOS and iPadOS and Control+K elsewhere. Use spaces to offer alternatives, as in `"Mod+K /"`. The other modifiers are `Control`, `Alt`, `Shift` and `Meta`. Keep `Control` and `Meta` out of a chord that uses `Mod`.
+
+On the web, add `"web_shortcuts": {}` to `app.json` to activate buttons and links by keyboard (see [Declare editor shortcuts](../../@main/web/INTERACTIONS.md#declare-editor-shortcuts)). Apple hosts and Linux support button shortcuts. On Windows, use a standard menu button in the apps runner. Android does not dispatch these shortcuts.
 
 ## Dialogs, menus and sheets
 
@@ -485,9 +487,9 @@ With a handle focused, press Space to lift, use the arrows to move, then press E
 | `longpress`, `dblclick` | After a long press, or a double click or tap | Yes | Yes | Not yet | Yes | Yes |
 | `swipeleft`, `swiperight` | On release after a sideways drag of at least 64 points by default | Yes | Yes | Not yet | Yes | Yes |
 | `hover` | With `true` and `false` as the pointer enters and leaves | Yes | Yes | Yes | Not yet | Yes |
-| `pan` | With the distance moved | Yes | Yes | Yes | Refused | Refused |
+| `pan` | With the distance moved | Yes | Yes | Yes | Yes | Refused |
 | `pointerdown`, `pointermove`, `pointerup` | With a `PointerEvent` | Yes | Refused | Yes | Refused | Refused |
-| `wheel` | With a `WheelEvent` | Yes | Refused | Refused | Refused | Refused |
+| `wheel` | With a `WheelEvent` | Yes | Refused | Yes | Refused | Refused |
 
 "Not yet" means that `exact check` accepts the event, but the host does not send it yet.
 

@@ -152,6 +152,13 @@ test('a moved page keeps the query before the section in both HTML and Markdown 
   expect((await get(path, asksMarkdown)).location).toBe('/docs/learn/styles.md?from=a%2Fb&utm=1#foldables');
 });
 
+test('old Contract grammar links reach the same section with or without /docs', () => {
+  const mismatches = Object.entries(redirects).filter(([path, target]) =>
+    path.startsWith('/docs/reference/contract-grammar/') && redirects[path.slice('/docs'.length)] !== target
+  );
+  expect(mismatches).toEqual([]);
+});
+
 test('every moved page redirects from all three old URLs and an archived page redirects from its trailing slash', async () => {
   for (const [from, to] of Object.entries(redirects)) {
     const [page, section] = to.split('#');

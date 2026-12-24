@@ -54,7 +54,23 @@ async function exerciseSource(source, builds, run, manifest = edits) {
 }
 
 test('a button moves a keyed stack without a navigate handler and Back restores input', async () => {
-  const source = `routes nav:
+  const pages = [`        column navigationKey=visit.id.toString() testId=visit.name:
+          if visit.name == "home":
+            button press=add:
+              text \`Count \${count}\`
+            button "Open" press=open
+          else:
+            text "About"
+`, `        if visit.name == "home":
+          column navigationKey=visit.id.toString() testId="home":
+            button press=add:
+              text \`Count \${count}\`
+            button "Open" press=open
+        else:
+          column navigationKey=visit.id.toString():
+            text "About"
+`];
+  for (const panes of pages) await exerciseSource(`routes nav:
   home "/" render=build
   about "/about" render=build
   notfound render=build
@@ -67,15 +83,7 @@ component App:
   view:
     main navigationKey=top(nav).id.toString():
       for visit in stack(nav) key=visit.id:
-        column navigationKey=visit.id.toString() testId=visit.name:
-          if visit.name == "home":
-            button press=add:
-              text \`Count \${count}\`
-            button "Open" press=open
-          else:
-            text "About"
-`;
-  await exerciseSource(source, [[], ['--dev']], async (page, {click, show}) => {
+${panes}`, [[], ['--dev']], async (page, {click, show}) => {
     await page.goto('https://app.test/');
     await click('Count 0');
     await click('Open');
@@ -88,6 +96,31 @@ component App:
     await page.waitForURL('https://app.test/');
     await click('Count 1');
     await show('Count 2');
+  });
+}, 20000);
+
+test('the selected tab receives clicks and restores focus inside its page', async () => {
+  await exercise('tab-outlet', async (page, {click, show}) => {
+    await page.goto('https://app.test/');
+    await page.getByRole('link', {name:'More'}).click();
+    const about = page.getByRole('heading', {name:'About'}).and(page.locator(':focus'));
+    await about.waitFor();
+    // With no saved control, traversal falls back to the page heading.
+    await page.evaluate(() => document.activeElement.blur());
+    await page.goBack();
+    await page.getByRole('link', {name:'More'}).and(page.locator(':focus')).waitFor();
+    await page.goForward();
+    await about.waitFor();
+    await click('Ask');
+    await click('Close');
+    await page.getByRole('dialog').waitFor({state:'hidden'});
+    await page.getByRole('tab', {name:'Search'}).click();
+    await show('Find');
+    expect(await page.getByText('About', {exact:true}).isVisible()).toBe(false);
+    await page.goBack();
+    await show('About');
+    await page.goForward();
+    await show('Find');
   });
 }, 20000);
 

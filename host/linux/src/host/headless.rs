@@ -132,7 +132,9 @@ fn admit(plan: &Plan) -> Result<(), String> {
             PositionType => allow(&["static", "relative", "absolute"], "position")?,
             Width | Height | MinWidth | MinHeight | MaxWidth | MaxHeight | AspectRatio
             | BoxSizing | PaddingTop | PaddingRight | PaddingBottom | PaddingLeft | MarginTop
-            | MarginRight | MarginBottom | MarginLeft | Top | Right | Bottom | Left => continue,
+            | MarginRight | MarginBottom | MarginLeft | Top | Right | Bottom | Left
+            | PaddingInlineStart | PaddingInlineEnd | MarginInlineStart | MarginInlineEnd
+            | InsetInlineStart | InsetInlineEnd => continue,
             FlexDirection | FlexWrap | FlexGrow | FlexShrink | FlexBasis | JustifyContent
             | JustifyItems | AlignItems | AlignSelf | AlignContent | Order | RowGap | ColumnGap
             | GridAutoFlow | GridTemplateColumns | GridTemplateRows | GridColumn | GridRow => {

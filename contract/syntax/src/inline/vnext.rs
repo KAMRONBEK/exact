@@ -7,6 +7,7 @@ use super::{
     Instance, Subst,
 };
 use crate::ast::vnext::{EnumMatchArm, MatchPattern, OutcomeSubject, ViewMatchArm};
+use crate::normalize_vnext::sizing;
 use crate::{Attr, Expr, File, Node, Span, SyntaxError};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -181,7 +182,16 @@ pub(super) fn inline_element(
     }
     let check_panel = ctx.tabs && !children.is_empty();
     for a in attrs {
-        let value = map_attr_value(a, |e| subst_expr(e, subst));
+        let mut value = map_attr_value(a, |e| subst_expr(e, subst));
+        if matches!(value, Expr::None(_)) && sizing::is_choice(&a.value) {
+            let own = sizing::unsized_value(&a.value);
+            if matches!(own, Expr::None(_)) {
+                continue;
+            }
+            // `none` alone has no type. The size that it clears gives it one.
+            let (cleared, own) = (Box::new(value), Box::new(subst_expr(own, subst)));
+            value = Expr::Ternary(Box::new(Expr::Bool(true, a.span)), cleared, own, a.span);
+        }
         if a.name == "navigationKey" {
             has_nav_key = true;
         } else if a.name == "virtualized" && !matches!(literal(&value), Expr::Bool(false, _)) {

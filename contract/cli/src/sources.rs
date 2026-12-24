@@ -1003,6 +1003,8 @@ impl Loader<'_, '_> {
             file.uses.clear();
             return Ok((file, vec![Scope::default()]));
         }
+        let files: Vec<&File> = self.units.iter().map(|unit| &unit.file).collect();
+        contract_syntax::check_style_name(&files).map_err(|e| vec![e.into()])?;
         let (unique, mut scopes) = match self.imports.take() {
             Some(imports) if imports.0.len() == self.units.len() => imports,
             _ => self.import_scopes()?,
@@ -1089,6 +1091,7 @@ impl Loader<'_, '_> {
                 })
                 .collect(),
         );
+        let sized = Arc::new(uses::sized_components(&self.units, &unique));
         let builtin_types = Arc::new(builtin_types());
         // @ref LLP 1121 D3 — the design's duration and easing tokens are
         // written into each motion row before scoping reads an animation's
@@ -1110,6 +1113,7 @@ impl Loader<'_, '_> {
             scope.shapes = Arc::clone(&shapes);
             scope.modules = Arc::clone(&modules);
             scope.data_bindings = Arc::clone(&data_bindings);
+            scope.sized = Arc::clone(&sized);
             scope.builtin_types = Arc::clone(&builtin_types);
             let mut aliases: Vec<_> = scope
                 .names

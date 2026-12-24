@@ -414,11 +414,7 @@ fn run_product(seed: usize, draw: Draw, edge: Option<f32>, touching: bool, incid
 #[test]
 #[ignore = "run by the sweep replay"]
 fn contact_product() {
-    for seed in std::env::var("SWEEP_CASES")
-        .unwrap()
-        .split(',')
-        .map(|v| v.parse::<usize>().unwrap())
-    {
+    for seed in crate::capture::cases() {
         contact_product_case(seed, Draw::new(seed), None, false);
     }
 }
@@ -426,11 +422,7 @@ fn contact_product() {
 #[test]
 #[ignore = "run by the sweep replay"]
 fn touching_product() {
-    for seed in std::env::var("SWEEP_CASES")
-        .unwrap()
-        .split(',')
-        .map(|s| s.parse::<usize>().unwrap())
-    {
+    for seed in crate::capture::cases() {
         contact_product_case(seed, Draw::new(seed), None, true);
     }
 }
@@ -442,8 +434,7 @@ fn incident_product() {
         .map(Draw::new)
         .filter(|&d| needs_incident(d))
         .collect();
-    for id in std::env::var("SWEEP_CASES").unwrap().split(',') {
-        let seed = id.parse::<usize>().unwrap();
+    for seed in crate::capture::cases() {
         run_product(seed, draws[seed], None, true, true);
     }
 }
@@ -453,11 +444,7 @@ fn incident_product() {
 #[test]
 #[ignore = "run by the sweep replay"]
 fn coordinate_endpoints() {
-    for seed in std::env::var("SWEEP_CASES")
-        .unwrap()
-        .split(',')
-        .map(|x| x.parse::<usize>().unwrap())
-    {
+    for seed in crate::capture::cases() {
         let limit = f32::from_bits(
             exact_game_physics_core::SWEEP_MAX_COORDINATE.to_bits() - (seed % 2) as u32,
         );
@@ -471,11 +458,7 @@ fn coordinate_endpoints() {
 #[test]
 #[ignore = "run by the sweep replay"]
 fn successive_carriers() {
-    for seed in std::env::var("SWEEP_CASES")
-        .unwrap()
-        .split(',')
-        .map(|v| v.parse::<usize>().unwrap())
-    {
+    for seed in crate::capture::cases() {
         let wedge = seed % 2 != 0;
         let gap = [0., 0.006][seed / 2 % 2];
         let spin = [0., 8.][seed / 4];
@@ -574,11 +557,7 @@ fn successive_carriers() {
 #[test]
 #[ignore = "run by the sweep replay"]
 fn parallel_corridors() {
-    for seed in std::env::var("SWEEP_CASES")
-        .unwrap()
-        .split(',')
-        .map(|s| s.parse::<usize>().unwrap())
-    {
+    for seed in crate::capture::cases() {
         let speed = [18., 1_048_576., 8_388_608.][seed / 5];
         let y = f32::from_bits((f32::to_bits(speed * 0.75) as i32 + (seed % 5) as i32 - 2) as u32);
         let incoming = Vec3::new(-speed, y, 0.);

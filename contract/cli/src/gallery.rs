@@ -1066,11 +1066,7 @@ fn args(
     let mut taken: Vec<u8> = Vec::new();
     let mut colours = Vec::new();
     let mut out = Vec::new();
-    for p in c
-        .props
-        .iter()
-        .filter(|p| p.name != contract_syntax::LOCAL_ID_PATH)
-    {
+    for p in c.props.iter().filter(|p| p.is_authored()) {
         let value = match values.iter().find(|(q, _)| *q == p.name) {
             Some((_, v)) if matches!(&p.ty, Some(TypeExpr::Named(t, _)) if t == "bool") => {
                 v.clone()

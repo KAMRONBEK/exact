@@ -1,6 +1,6 @@
 # closes: A known foreign target is refused before its core runs.
 # test: cargo:targets:seeded_foreign_target_is_named_before_core_runs
-# expect: foreign core ran
+# expect: target fixture ran
 --- a/toolchain/api/src/lib.rs
 +++ b/toolchain/api/src/lib.rs
 @@ -194,3 +194,3 @@

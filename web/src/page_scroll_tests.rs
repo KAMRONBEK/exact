@@ -104,10 +104,12 @@ fn page_scroll_knows_a_visit_under_a_condition() {
     let derived = site
         .replace("  view:\n", "  derive visits = stack(nav)\n  view:\n")
         .replace("in stack(nav)", "in visits");
-    for source in [derived, bare, text] {
-        let error = publish(&source, false).expect_err(&source);
-        assert!(error.contains("when another page covers"), "{error}");
+    for source in [derived, text] {
+        let html = publish(&source, false).unwrap();
+        assert!(html.contains("'data-route-pane':"), "{html}");
     }
+    let error = publish(&bare, false).expect_err(&bare);
+    assert!(error.contains("when another page covers"), "{error}");
 }
 
 #[test]

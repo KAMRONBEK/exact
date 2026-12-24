@@ -3,11 +3,13 @@
 # expect: the pack restores the archive once it matches
 --- a/toolchain/src/publish.rs
 +++ b/toolchain/src/publish.rs
-@@ -151,7 +151,7 @@
+@@ -159,8 +159,8 @@
+     let mut archives = Vec::new();
      let fetch = |hash: &str, size| read_blob(pack.unwrap_or(origin), hash, Some(size));
      parsed.verify_archives(fetch, |archive| {
-         let name = blob_path(&archive.hash);
 -        if pack.is_some() {
+-            let name = blob_path(&archive.hash);
++        let name = blob_path(&archive.hash);
 +        if pack.is_some() && matches!(look(origin, &name)?, Held::Nothing) {
              archives.extend(Pending::new(origin, origin, name, &archive.bytes)?);
          }

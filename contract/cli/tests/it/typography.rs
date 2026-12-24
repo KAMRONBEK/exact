@@ -490,6 +490,8 @@ fn writing_mode_names_the_block_and_incompatible_declaration() {
         r#"markup="markdown""#,
         r#"text-overflow="ellipsis""#,
         "padding-inline=12",
+        "padding-inline-start=12",
+        "margin-inline-end=12",
         "padding-block=12",
         "margin-inline=12",
         "margin-block=12",

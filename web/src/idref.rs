@@ -559,9 +559,7 @@ fn native_dialog_command(
     let visit_root = router_stack
         && ancestors(plan, target).any(|site| {
             arms(plan, site) == context
-                && binding(plan, site, PropId::NavigationKey).is_some_and(|key| {
-                    !crate::active::access(plan, key.expr, exact_plan::Opcode::LoadItem).is_empty()
-                })
+                && crate::active::visit_row(plan, &plan.node(NodesId(site as u32))).is_some()
         });
     if !visit_root {
         if conditional(plan, target) {

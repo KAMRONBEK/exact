@@ -1,0 +1,29 @@
+routes nav:
+  reader "/" window=new:
+    notes "/notes" modal
+component App:
+  state off = false
+  action stop:
+    off = true
+  action send:
+    share(title="Article", url="https://example.org/article")
+  action open:
+    nav = push(nav, "/notes")
+  action again:
+    openWindow("/", reuse=false)
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationBar="auto" position="absolute" inset=0:
+          header:
+            h1 (e.name == "notes" ? "Notes" : "Article")
+            button "Share" press=send testId=`words-${e.name}`
+            button press=send testId=`icon-${e.name}` aria-label="Send" disabled=off:
+              image "sf:square.and.arrow.up"
+          button "Open notes" press=open testId=`open-${e.name}`
+          button "Stop" press=stop testId=`stop-${e.name}`
+          button "Open again" press=again testId=`again-${e.name}`
+          list virtualized=true width=120 height=80 estimated-item-height=40:
+            for i in range(20) key=i:
+              row height=40:
+                text i

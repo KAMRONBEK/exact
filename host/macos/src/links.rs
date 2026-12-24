@@ -181,6 +181,15 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         if selected.archive_plan.mac_paste {
             swift.push_str(&format!("typealias MacPasteBase = {area}\n"));
             swift.push_str(include_str!("../swift/FieldPaste.swift"));
+            swift_sources!(swift; selected.archive_plan.mac_paste_html => [include_str!("../swift/PasteHTML.swift")] else r#"
+struct MacPasteHTML: Sendable {
+  @MainActor @inline(__always) static func read<T>(_: NSPasteboard, plain _: Bool, _ contents: () -> T) -> (T, Self) {
+    (contents(), Self())
+  }
+  @inline(__always) var request: UInt64 { 0 }
+  @inline(__always) func payload(_ text: String) -> String { text }
+}
+"#);
         } else {
             swift.push_str(&format!(
                 "typealias MacAreaView = {area}\ntypealias MacLineCell = SceneTextFieldCell\n"
@@ -685,8 +694,14 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
   var edges = NSEdgeInsets()
   var pendingAlignment: NSTextAlignment?
   var placeholderCache: MacPlaceholderCache?
+  var linePadding: CGFloat?
+
+  override func drawInterior(withFrame rect: NSRect, in view: NSView) {
+    super.drawInterior(withFrame: stillFrame(rect, in: view), in: view)
+  }
 
   override func endEditing(_ textObj: NSText) {
+    restoreLinePadding(of: textObj)
     super.endEditing(textObj)
     finishAlignment()
   }
@@ -714,6 +729,13 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
   }
 }
 "#;
+    const EDITOR: &str = r#"
+  override func setUpFieldEditorAttributes(_ textObj: NSText) -> NSText {
+    let editor = super.setUpFieldEditorAttributes(textObj)
+    removeLinePadding(of: editor)
+    return editor
+  }
+"#;
     const ACCESSIBILITY: &str = r#"
   override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
     if selector == #selector(setAccessibilityValue(_:)) { return isEnabled && isEditable }
@@ -734,10 +756,11 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
     if let field = controlView as? SceneTextField, let view = editor as? NSTextView {
       MacWritingSettings(field.fieldHints).apply(to: view)
     }
+    removeLinePadding(of: editor)
     return editor
   }
 "#, ACCESSIBILITY, GEOMETRY,
-            "final class SceneSecureTextFieldCell: NSSecureTextFieldCell, MacInsetCell {", ACCESSIBILITY, GEOMETRY
+            "final class SceneSecureTextFieldCell: NSSecureTextFieldCell, MacInsetCell {", EDITOR, ACCESSIBILITY, GEOMETRY
         ];
     }
     if selected.field {
@@ -758,7 +781,7 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
         }
     }
     swift_sources! { swift;
-        selected.recipient_fields => ["final class SceneRecipientCell: NSTokenFieldCell, MacInsetCell {", GEOMETRY];
+        selected.recipient_fields => ["final class SceneRecipientCell: NSTokenFieldCell, MacInsetCell {", EDITOR, GEOMETRY];
     }
 }
 

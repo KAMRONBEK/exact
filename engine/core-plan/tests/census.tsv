@@ -1,5 +1,5 @@
-apps	94
-plans	114
+apps	95
+plans	115
 fixtures	16
 plan	apple-alerts	app	0	0
 default	plan	apple-appearance	app	3	3	style.scroll_margin_left=1 style.scroll_padding_left=1 style.scroll_padding_right=1
@@ -34,6 +34,8 @@ native	plan	files	app	4	6	command.copyText=3 node.Head=1 prop.headTitle=1 value.
 plan	forma-starter	app	0	0
 plan	frame	app	1	1	command.copyText=1
 plan	hello	app	0	0
+portable	plan	koma	app	0	0
+native	plan	koma	app	2	2	node.Head=1 prop.headTitle=1
 portable	default	plan	local-chat	app	4	10	command.copyText=1 command.saveFile=6 command.setRangeText=2 handlers.event.beforeunload=1
 portable	appkit	plan	local-chat	app	2	2	command.copyText=1 handlers.event.beforeunload=1
 native	default	plan	local-chat	app	6	12	command.copyText=1 command.saveFile=6 command.setRangeText=2 handlers.event.beforeunload=1 node.Head=1 prop.headTitle=1
@@ -171,7 +173,7 @@ used	completion.exactSurface	3
 used	completion.exactTime	2
 used	completion.exactViewport	13
 used	completion.fetches	94
-used	completion.sources	67
+used	completion.sources	68
 used	completion.startActivity	2
 used	completion.timers.change	7
 used	completion.timers.interval_ms	9
@@ -208,7 +210,7 @@ used	handlers.event.longpress	1
 used	handlers.event.message	10
 used	handlers.event.navigate	13
 used	handlers.event.panrelease	1
-used	handlers.event.press	984
+used	handlers.event.press	985
 used	handlers.event.ratechange	2
 used	handlers.event.reachend	6
 used	handlers.event.reorderdrop	4
@@ -218,12 +220,12 @@ used	handlers.event.swipeleft	2
 used	handlers.event.swiperight	1
 used	handlers.event.timeupdate	2
 used	handlers.event.transformrelease	1
-used	header.app_id	110
+used	header.app_id	111
 used	header.locale	1
 used	header.router	49
 used	header.snapshot_entry	3
 used	header.snapshot_refresh	1
-used	header.surface	114
+used	header.surface	115
 used	layout.image-paint-order	56
 used	layout.positioned-paint-order	84
 used	mutations.assigned	2
@@ -235,8 +237,8 @@ used	mutations.then	16
 used	navigation.tab-panel	4
 used	node.Audio	1
 used	node.Canvas	10
-used	node.Control	682
-used	node.Head	17
+used	node.Control	683
+used	node.Head	18
 used	node.Image	64
 used	node.List	29
 used	node.NativeView	9
@@ -246,16 +248,16 @@ used	node.Svg	48
 used	node.SvgCircle	10
 used	node.SvgPath	64
 used	node.SvgRect	3
-used	node.Text	2936
+used	node.Text	2939
 used	node.TextInput	100
 used	node.Video	2
-used	node.View	1696
+used	node.View	1697
 used	node.WebView	2
-used	nodes.arm	4861
+used	nodes.arm	4863
 used	nodes.surface	10
 used	opcode.Add	531
 used	opcode.BindLocal	3790
-used	opcode.Bool	1271
+used	opcode.Bool	1273
 used	opcode.Call	3866
 used	opcode.CappedResource	1
 used	opcode.Command	385
@@ -265,7 +267,7 @@ used	opcode.DropLocal	4941
 used	opcode.Eq	1494
 used	opcode.FailedMoreResource	2
 used	opcode.FailedMutation	21
-used	opcode.FailedResource	74
+used	opcode.FailedResource	75
 used	opcode.FailureMutation	9
 used	opcode.FailureResource	7
 used	opcode.Field	4868
@@ -273,8 +275,8 @@ used	opcode.Filter	144
 used	opcode.Ge	71
 used	opcode.Gt	180
 used	opcode.HasMoreResource	2
-used	opcode.Jump	4130
-used	opcode.JumpIfFalse	3180
+used	opcode.Jump	4132
+used	opcode.JumpIfFalse	3182
 used	opcode.JumpIfNone	950
 used	opcode.Le	133
 used	opcode.List	326
@@ -284,8 +286,8 @@ used	opcode.LoadIndex	112
 used	opcode.LoadItem	1763
 used	opcode.LoadLocal	6948
 used	opcode.LoadParam	710
-used	opcode.LoadResource	896
-used	opcode.LoadSlot	2982
+used	opcode.LoadResource	897
+used	opcode.LoadSlot	2985
 used	opcode.Lt	132
 used	opcode.Map	113
 used	opcode.MoreResource	2
@@ -298,23 +300,23 @@ used	opcode.Not	840
 used	opcode.Number	13529
 used	opcode.PendingMoreResource	2
 used	opcode.PendingMutation	22
-used	opcode.PendingResource	93
+used	opcode.PendingResource	94
 used	opcode.Pop	950
 used	opcode.Record	331
 used	opcode.Refresh	28
 used	opcode.Rem	16
 used	opcode.RetryResource	2
-used	opcode.Return	37886
+used	opcode.Return	37906
 used	opcode.Send	67
 used	opcode.Some	129
-used	opcode.StoreSlot	2163
-used	opcode.Str	27575
+used	opcode.StoreSlot	2164
+used	opcode.Str	27590
 used	opcode.Sub	453
-used	opcode.Unit	897
+used	opcode.Unit	898
 used	opcode.Unwrap	950
-used	pool.code	274971
+used	pool.code	275102
 used	pool.data	834
-used	pool.strings	13395
+used	pool.strings	13414
 used	prop.accessibilityBusy	3
 used	prop.accessibilityChecked	24
 used	prop.accessibilityControls	25
@@ -323,11 +325,11 @@ used	prop.accessibilityElementsHidden	62
 used	prop.accessibilityHasPopup	4
 used	prop.accessibilityHeadingLevel	146
 used	prop.accessibilityInvalid	5
-used	prop.accessibilityKeyShortcuts	79
+used	prop.accessibilityKeyShortcuts	80
 used	prop.accessibilityLabel	398
 used	prop.accessibilityLive	1
 used	prop.accessibilityPressed	46
-used	prop.accessibilityRole	1359
+used	prop.accessibilityRole	1360
 used	prop.accessibilitySelected	15
 used	prop.alertPart	24
 used	prop.autocapitalize	2
@@ -347,7 +349,7 @@ used	prop.datetime	10
 used	prop.defaultSurface	2
 used	prop.destructive	6
 used	prop.directionalLayoutMargins	2
-used	prop.disabled	75
+used	prop.disabled	76
 used	prop.disabledStyled	29
 used	prop.draggable	1
 used	prop.editable	7
@@ -362,7 +364,7 @@ used	prop.groupedRowSeparator	30
 used	prop.hatch	17
 used	prop.headDescription	4
 used	prop.headStatus	2
-used	prop.headTitle	16
+used	prop.headTitle	17
 used	prop.heightDragFor	1
 used	prop.href	62
 used	prop.id	296
@@ -418,14 +420,14 @@ used	prop.step	2
 used	prop.systemBarsHidden	2
 used	prop.tabBarMinimize	1
 used	prop.tabIndex	19
-used	prop.testId	2697
-used	prop.text	2925
+used	prop.testId	2699
+used	prop.text	2928
 used	prop.textReplacement	2
 used	prop.timeFormat	10
 used	prop.title	2
 used	prop.toolbarPlacement	1
 used	prop.transferText	1
-used	prop.type	690
+used	prop.type	691
 used	prop.value	90
 used	prop.viewBox	48
 used	prop.viewportFit	6
@@ -433,7 +435,7 @@ used	prop.virtualized	22
 used	prop.volume	2
 used	regions.kind.each	243
 used	regions.kind.match	41
-used	regions.kind.when	754
+used	regions.kind.when	755
 used	resource.exactActivities	1
 used	resource.exactDelivery	1
 used	resource.exactGeometry	118
@@ -443,10 +445,10 @@ used	resource.exactSurface	3
 used	resource.exactTime	2
 used	resource.exactViewport	13
 used	resource.fetches	64
-used	resource.sources	35
+used	resource.sources	36
 used	resources.args	227
 used	resources.each	4
-used	resources.gate	33
+used	resources.gate	34
 used	resources.keep	4
 used	resources.placeholder_value	63
 used	routes.activate.inferred	226
@@ -472,7 +474,7 @@ used	send.scheduled	29
 used	send.sources	32
 used	send.startActivity	2
 used	send.updateActivity	1
-used	slots.init	574
+used	slots.init	575
 used	slots.late	1
 used	slots.owner	69
 used	stdlib.at	192
@@ -522,11 +524,11 @@ used	stdlib.toString	1565
 used	stdlib.toUpperCase	2
 used	stdlib.top	77
 used	stdlib.trim	44
-used	style-binding.implied	6956
+used	style-binding.implied	6961
 used	style.accent_color	1
 used	style.align_items	513
 used	style.align_self	44
-used	style.appearance	1058
+used	style.appearance	1059
 used	style.aspect_ratio	5
 used	style.background_color	587
 used	style.border_color_bottom	114
@@ -547,7 +549,7 @@ used	style.border_width_right	104
 used	style.border_width_top	109
 used	style.bottom	114
 used	style.box_shadow	1
-used	style.box_sizing	865
+used	style.box_sizing	866
 used	style.color_scheme	3
 used	style.column_gap	690
 used	style.contain_intrinsic_height	1
@@ -556,10 +558,10 @@ used	style.corner_shape	12
 used	style.cx	8
 used	style.cy	8
 used	style.direction	2
-used	style.display	2326
+used	style.display	2328
 used	style.fill	47
 used	style.flex_basis	360
-used	style.flex_direction	1444
+used	style.flex_direction	1445
 used	style.flex_grow	385
 used	style.flex_shrink	491
 used	style.flex_wrap	31
@@ -591,8 +593,10 @@ used	style.overflow_wrap	37
 used	style.overflow_x	130
 used	style.overflow_y	134
 used	style.padding_bottom	525
-used	style.padding_left	588
-used	style.padding_right	589
+used	style.padding_inline_end	1
+used	style.padding_inline_start	1
+used	style.padding_left	587
+used	style.padding_right	588
 used	style.padding_top	534
 used	style.placeholder_color	1
 used	style.pointer_events	37
@@ -635,11 +639,11 @@ used	style.y	3
 used	style.z_index	5
 used	surfaces.mode.named	3
 used	surfaces.mode.positional	7
-used	table.actions	793
+used	table.actions	794
 used	table.activity_slots	16
-used	table.args	826
-used	table.arms	1833
-used	table.bindings	32731
+used	table.args	827
+used	table.arms	1835
+used	table.bindings	32746
 used	table.component_def_frames	6
 used	table.component_defs	16
 used	table.component_use_actions	9
@@ -650,7 +654,7 @@ used	table.fetch_parts	89
 used	table.fetches	84
 used	table.field_defaults	1
 used	table.fields	1480
-used	table.handlers	1203
+used	table.handlers	1204
 used	table.hatches	6
 used	table.icons	8
 used	table.list_maxima	151
@@ -658,30 +662,30 @@ used	table.locales	3
 used	table.modules	10
 used	table.mutation_refreshes	16
 used	table.mutations	40
-used	table.nodes	6191
+used	table.nodes	6197
 used	table.params	282
 used	table.query_params	4
 used	table.redirects	2
-used	table.regions	1038
+used	table.regions	1039
 used	table.resource_pages	2
-used	table.resources	292
+used	table.resources	293
 used	table.route_form_widths	1
 used	table.route_sheet_options	2
 used	table.route_sheet_sizes	3
 used	table.routes	226
-used	table.slots	574
+used	table.slots	575
 used	table.source_params	145
-used	table.sources	154
-used	table.stack_members	912
-used	table.stacks	912
+used	table.sources	155
+used	table.stack_members	920
+used	table.stacks	920
 used	table.surface_args	28
 used	table.surfaces	10
 used	table.texts	5
 used	table.theme	8
 used	table.timers	16
-used	table.types	1073
+used	table.types	1075
 used	table.views	8
-used	table.writes	1795
+used	table.writes	1796
 used	timers.change	7
 used	timers.gate	13
 used	timers.gated	13
@@ -689,17 +693,17 @@ used	timers.interval_ms	9
 used	timers.key	13
 used	timers.keyed	13
 used	timers.once	12
-used	types.kind.bool	54
+used	types.kind.bool	55
 used	types.kind.list	237
 used	types.kind.number	87
 used	types.kind.option	92
 used	types.kind.record	497
-used	types.kind.string	105
+used	types.kind.string	106
 used	types.kind.unit	1
 native	used	value.prop.href	2
 appkit	used	value.style.transition	1
-native	missing	node.Head	8	17
-native	missing	prop.headTitle	7	16
+native	missing	node.Head	9	18
+native	missing	prop.headTitle	8	17
 missing	command.copyText	5	7
 default	missing	command.saveFile	4	10
 default	missing	command.setRangeText	2	3

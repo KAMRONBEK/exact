@@ -8,6 +8,7 @@ import { brotliCompressSync, constants } from 'node:zlib';
 import { contract, fixtures, modes } from '../routed-turn-differential/generate.mjs';
 import { runner } from '../routed-turn-differential/run.mjs';
 import { once } from '../support/differential.mjs';
+import { inlineDevelopment } from '../support/route-scripts.mjs';
 import { fixtureReady } from '../support/browser.mjs';
 import { publicationStyle, styleDifferences } from '../support/publication-style.mjs';
 import { documentFor } from '../routes-publication.mjs';
@@ -296,6 +297,7 @@ ${rowPane}`)});
       const row = location(dir,url.pathname+url.search);
       if (row.redirect) return Response.redirect(new URL(row.redirect,url),row.status);
       let html = readFileSync(join(dir,row.document),'utf8');
+      if (mode==='development' && (mutate || beforeScript)) html = inlineDevelopment(dir,html);
       if (mutate) html = mutate(html);
       if (beforeScript) {
         const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];

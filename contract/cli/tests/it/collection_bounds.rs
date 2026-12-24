@@ -361,3 +361,22 @@ fn a_scroll_bounded_by_its_parent_or_its_own_longhands_compiles() {
         assert_eq!(e.id, "lower-scroll-unbounded", "{parent} / {scroll}: {e}");
     }
 }
+
+#[test]
+fn horizontal_virtual_lists_require_resolvable_inline_padding() {
+    let list = |attrs| {
+        source(&format!(
+            r#"virtualized=true width=200 height=40 display="flex" {attrs}"#
+        ))
+    };
+    for attrs in [
+        r#"padding-inline-start="10%""#,
+        r#"padding-inline-end="10%""#,
+        r#"padding-inline="8px 10%""#,
+        r#"padding-inline="10%""#,
+    ] {
+        let err = contract::compile(&list(attrs)).unwrap_err();
+        assert_eq!(err.id, "lower-collection-flow", "{err}");
+    }
+    contract::compile(&list(r#"padding-inline="8px 16px""#)).unwrap();
+}

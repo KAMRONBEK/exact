@@ -109,44 +109,37 @@ fn logical(name: &str) -> Option<String> {
         ),
         "-block-start" => side("top"),
         "-block-end" => side("bottom"),
-        "-inline-start" => format!("{} in a left-to-right flow", side("left")),
-        "-inline-end" => format!("{} in a left-to-right flow", side("right")),
         _ => return None,
     })
 }
 
+fn physical_edges(logical: &str) -> &'static [&'static str] {
+    match logical {
+        "inset-block-start" => &["top", "inset"],
+        "inset-block-end" => &["bottom", "inset"],
+        "inset-inline-start" | "inset-inline-end" => &["left", "right", "inset"],
+        "padding-inline" | "padding-inline-start" | "padding-inline-end" => {
+            &["padding", "padding-left", "padding-right"]
+        }
+        "margin-inline" | "margin-inline-start" | "margin-inline-end" => {
+            &["margin", "margin-left", "margin-right"]
+        }
+        "padding-block" => &["padding", "padding-top", "padding-bottom"],
+        "margin-block" => &["margin", "margin-top", "margin-bottom"],
+        _ => &[],
+    }
+}
+
 /// A physical and a logical declaration can address the same used edge (`LLP 1261.001`).
 pub(crate) fn inset_conflict(attrs: &[Attr]) -> Option<LowerError> {
-    for logical in attrs.iter().filter(|a| {
-        a.written
-            && (a.name.starts_with("inset-")
-                || matches!(
-                    a.name.as_str(),
-                    "padding-inline" | "padding-block" | "margin-inline" | "margin-block"
-                ))
-    }) {
-        let physical = attrs.iter().find(|a| {
-            a.written
-                && matches!(
-                    (logical.name.as_str(), a.name.as_str()),
-                    ("inset-block-start", "top" | "inset")
-                        | ("inset-block-end", "bottom" | "inset")
-                        | (
-                            "inset-inline-start" | "inset-inline-end",
-                            "left" | "right" | "inset"
-                        )
-                        | (
-                            "padding-inline",
-                            "padding" | "padding-left" | "padding-right"
-                        )
-                        | (
-                            "padding-block",
-                            "padding" | "padding-top" | "padding-bottom"
-                        )
-                        | ("margin-inline", "margin" | "margin-left" | "margin-right")
-                        | ("margin-block", "margin" | "margin-top" | "margin-bottom")
-                )
-        });
+    for logical in attrs.iter().filter(|a| a.written) {
+        let physical = physical_edges(&logical.name);
+        if physical.is_empty() {
+            continue;
+        }
+        let physical = attrs
+            .iter()
+            .find(|a| a.written && physical.contains(&a.name.as_str()));
         if let Some(physical) = physical {
             return Some(LowerError {
                 id: "lower-attr-value",
@@ -292,6 +285,8 @@ fn overlap(a: &str, b: &str) -> bool {
         || prefix(b, a)
         || family(a, b)
         || family(b, a)
+        || physical_edges(a).contains(&b)
+        || physical_edges(b).contains(&a)
         || rows(a)
             .iter()
             .any(|row| rows(b).contains(row) && (*row != StyleId::Animation || !animation_parts))

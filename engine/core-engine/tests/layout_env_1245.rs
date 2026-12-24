@@ -1289,6 +1289,7 @@ mod text_size;
 
 #[path = "layout_env_1245/grouped.rs"]
 mod grouped;
+mod inline_sides;
 #[path = "layout_env_1245/local_regions.rs"]
 mod local_regions;
 mod reserved;

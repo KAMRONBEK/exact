@@ -286,3 +286,80 @@ for method in ["unmark", "cancel", "blur"] {
   precondition(plain.draftText == saved && plain.pendingValue == nil, "held write on \(method)")
   precondition(host.changes.count == 2)
 }
+
+// Bare text starts at the authored inset and stays there when an edit begins.
+@MainActor func firstInk(_ field: NSTextField) -> CGFloat {
+  let image = field.bitmapImageRepForCachingDisplay(in: field.bounds)!
+  field.cacheDisplay(in: field.bounds, to: image)
+  for x in 0..<image.pixelsWide {
+    for y in 0..<image.pixelsHigh where image.colorAt(x: x, y: y)!.alphaComponent > 0.5 {
+      return CGFloat(x) * field.bounds.width / CGFloat(image.pixelsWide)
+    }
+  }
+  fatalError("no text")
+}
+for (field, side) in [
+  (token, .left), (secure, .right), (secure, .left), (plain, .right), (plain, .center),
+  (plain, .left),
+] as [(NSTextField, NSTextAlignment)] {
+  window.contentView!.addSubview(field)
+  field.frame = frame
+  precondition(window.makeFirstResponder(other))
+  field.alignment = side
+  field.isBezeled = false
+  field.isBordered = false
+  field.drawsBackground = false
+  field.font = .systemFont(ofSize: 14)
+  field.stringValue = "First"
+  let cell = field.cell as! any MacInsetCell
+  cell.edges = NSEdgeInsets(top: 4, left: 33, bottom: 4, right: 11)
+  let still = firstInk(field)
+  let native = (window.fieldEditor(true, for: field) as! NSTextView).textContainer!
+  defer {
+    precondition(window.makeFirstResponder(other) && native.lineFragmentPadding > 0, "kept padding")
+  }
+  precondition(window.makeFirstResponder(field))
+  field.layoutSubtreeIfNeeded()
+  let editor = field.currentEditor() as! NSTextView
+  editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
+  let origin = editor.convert(editor.textContainerOrigin, to: field)
+  precondition(origin.y == cell.contentRect(field.bounds).minY)
+  precondition(abs(firstInk(field) - still) < 1, "the text moved on focus")
+  guard side == .left else { continue }
+  precondition(origin.x + editor.textContainer!.lineFragmentPadding == 33 && still >= 33)
+}
+
+// An edit can reveal another control alongside the field.
+precondition(window.makeFirstResponder(plain))
+let bare = plain.activeEditor!
+(plain.cell as! SceneTextFieldCell).edges = NSEdgeInsets()
+plain.setFrameSize(NSSize(width: 140, height: 24))
+let query = "Sidebar שלום 42 خطة?"
+bare.insertText(query, replacementRange: NSRange(location: 0, length: bare.string.utf16.count))
+let end = NSRange(location: query.utf16.count, length: 0)
+bare.scrollRangeToVisible(end)
+plain.setFrameSize(NSSize(width: 112, height: 24))
+plain.layoutSubtreeIfNeeded()
+let rect = bare.firstRect(forCharacterRange: end, actualRange: nil)
+let visible = window.convertToScreen(bare.convert(bare.visibleRect, to: nil))
+precondition(bare.string == query && bare.selectedRange() == end)
+precondition(rect.height > 0 && rect.minX >= visible.minX - 0.5 && rect.minX <= visible.maxX + 0.5)
+
+// A selection and marked text keep the place where the person left them.
+let bareClip = bare.superview as! NSClipView
+for marked in [false, true] {
+  if marked {
+    bare.setMarkedText("かな", selectedRange: caret, replacementRange: end)
+  } else {
+    bare.selectAll(nil)
+  }
+  let (draft, selection, mark) = (bare.string, bare.selectedRange(), bare.markedRange())
+  plain.setFrameSize(NSSize(width: plain.frame.width - 8, height: 24))
+  plain.layoutSubtreeIfNeeded()
+  precondition(
+    bare.string == draft && bare.selectedRange() == selection && bare.markedRange() == mark
+      && bare.hasMarkedText() == marked, "a resize changed the edit")
+  bareClip.scroll(to: NSPoint(x: 5, y: bareClip.bounds.minY))
+  plain.alignMacEditor(fieldNarrowed: true)
+  precondition(bareClip.bounds.minX == 5, "a resize scrolled away")
+}

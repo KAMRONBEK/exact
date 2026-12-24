@@ -701,6 +701,11 @@ pub(crate) fn attribute(
         _ => value.as_str().ok_or_else(bad)?.to_string(),
     };
     let text = printer.static_text(plan, text, namespace)?;
+    if id == PropId::AccessibilityKeyShortcuts && text.contains("Mod") {
+        if let Some(plan) = plan {
+            return Ok(crate::shortcuts::markup(plan, &text));
+        }
+    }
     Ok(html_attribute(name, &text))
 }
 
@@ -1053,6 +1058,11 @@ pub(crate) fn expression_scoped(
         value = idref::field::live(plan, site, value);
     }
     let value = value.as_str();
+    if id == PropId::AccessibilityKeyShortcuts {
+        if let Some(keys) = crate::shortcuts::live(plan, code, scope, value) {
+            return Ok(script_attribute("aria-keyshortcuts", &keys));
+        }
+    }
     if id == PropId::AccessibilityRole {
         if let Some(role) = crate::press_keys::role_props(plan, site, code, value) {
             return Ok(role);

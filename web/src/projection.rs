@@ -75,6 +75,7 @@ pub(crate) struct Page {
     /// a request can hold it.
     pub(crate) measures_bar: bool,
     pub(crate) press_haptic: bool,
+    pub(crate) command_key: bool,
     pub(crate) window_baked: bool,
     /// At least one published component or list row still needs its instance key.
     pub(crate) stamp_keys: bool,
@@ -266,6 +267,7 @@ pub(crate) fn project_plan<'p>(
     if live {
         crate::commands::prove_row_ids(&plan);
     }
+    plan.facts.split_navigation = crate::routes::split::active(&plan, census);
     let plan = &plan;
     if census.development && census.selections.is_none() {
         let (map, app) = sources.ok_or_else(|| unsupported("Development needs source ranges"))?;
@@ -310,7 +312,7 @@ pub(crate) fn project_plan<'p>(
         && !census.defer_cover
         && plan.router.is_some()
         && crate::routes::joined(plan);
-    let split = crate::routes::split::active(plan, census);
+    let split = plan.facts.split_navigation;
     if split {
         page.covered = true;
     }
@@ -449,9 +451,15 @@ pub(crate) fn project_plan<'p>(
     if page.press_haptic && context.census.embed.is_none() {
         crate::press_haptic::publish(&mut page, plan.session_fieldset(context.census));
     }
-    if let Some(policy) = &plan.facts.shortcuts {
-        crate::shortcuts::publish(policy, plan, &mut page);
+    page.command_key = plan.facts.command_key.get();
+    if page.command_key && context.census.embed.is_none() {
+        let root = context.census.fragment.as_deref().map_or_else(
+            || "document.currentScript.parentElement".into(),
+            crate::embed_build::fragment_root,
+        );
+        page.run_once(&crate::shortcuts::init(&root));
     }
+    crate::shortcuts::publish(plan, &mut page);
     page.close_root();
     crate::routes::requests::join_constant_launch(&mut page, context.census);
     page.tail = page.html.len() - tail;

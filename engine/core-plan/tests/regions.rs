@@ -351,7 +351,7 @@ fn window_start_requires_a_literal_and_a_presenter_that_places_the_end() {
 }
 
 #[test]
-fn zero_list_radius_requires_every_eager_choice_to_be_exact() {
+fn root_list_insets_and_radii_check_every_choice() {
     let source = |attrs: &str| {
         format!(
             r#"component App:
@@ -363,22 +363,22 @@ fn zero_list_radius_requires_every_eager_choice_to_be_exact() {
 "#
         )
     };
-    for attrs in [
-        r#"border-top-left-radius="1%""#,
-        r#"border-bottom-right-radius=(on ? "0%" : "1%")"#,
-        r#"border-top-left-radius=(on ? "0%" : "1em")"#,
-        "border-top-right-radius=(on ? 0 : 4) + 1",
-        r#"virtualized=true border-bottom-left-radius="0%""#,
+    let inset = "list.root-inset";
+    let size = "list.percentage-box";
+    for (attrs, reason) in [
+        ("inset-inline-start=10", inset),
+        ("inset-inline-end=(on ? 0 : 10)", inset),
+        (r#"border-top-left-radius="1%""#, size),
+        (r#"border-bottom-right-radius=(on ? "0%" : "1%")"#, size),
+        (r#"border-top-left-radius=(on ? "0%" : "1em")"#, size),
+        ("border-top-right-radius=(on ? 0 : 4) + 1", size),
+        (r#"virtualized=true border-bottom-left-radius="0%""#, size),
     ] {
         let plan = contract::compile(&source(attrs)).unwrap();
         let gaps = admit(&Plan::decode(&plan.encode()).unwrap())
             .unwrap()
             .missing;
-        assert_eq!(
-            gaps.get("list.percentage-box"),
-            Some(&1),
-            "{attrs}: {gaps:?}"
-        );
+        assert_eq!(gaps.get(reason), Some(&1), "{attrs}: {gaps:?}");
     }
     let plan = compile(&source(
         r#"border-top-left-radius="0%" border-bottom-right-radius=(on ? "8px" : "0%")"#,

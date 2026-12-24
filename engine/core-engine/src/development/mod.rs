@@ -38,6 +38,10 @@ pub struct Detail {
     pub target: Option<String>,
     /// The action the node's handler for the input names.
     pub handler: Option<String>,
+    /// A change action that committed after input in the same turn.
+    pub change_handler: Option<String>,
+    /// A wired control accepted its current value without running either action.
+    pub repeated_control: bool,
     /// Each write's value before the turn, in the turn's order; none at launch.
     pub old: Vec<Option<String>>,
     /// The cause of a refused turn or a dropped command in an accepted turn.
@@ -690,17 +694,14 @@ where
         match (kind, control) {
             (Input, _) if authored && root && listens(Navigate) => Navigate,
             (Press, Some(Kind::Field)) if authored => Focus,
-            (Press, Some(Kind::Checkbox | Kind::Switch)) if self.hostless_input() => {
+            (Press, Some(Kind::Checkbox | Kind::Switch | Kind::Radio)) if self.hostless_input() => {
                 self.edit_kind(id).unwrap_or(kind)
             }
             _ => kind,
         }
     }
 
-    pub(super) fn dev_aim_input(
-        &self,
-        event: &Event,
-    ) -> Option<(Option<String>, Option<String>, Vec<(String, String)>)> {
+    pub(super) fn dev_aim_input(&self, event: &Event) -> Option<(Detail, Vec<(String, String)>)> {
         self.inspect.dev.as_ref()?;
         let session = self.session.as_ref()?;
         let (node, kind) = match event {
@@ -739,7 +740,7 @@ where
         let old = self.snapshot_slots(session);
         let reader = session.reader();
         let Some(id) = reader.resolve(node) else {
-            return Some((None, None, old));
+            return Some((Detail::default(), old));
         };
         let target = reader
             .get(id)
@@ -755,7 +756,14 @@ where
         let handler = session
             .handler(id, kind)
             .map(|action| self.plan.str(self.plan.action(action).name).to_string());
-        Some((target, handler, old))
+        Some((
+            Detail {
+                target,
+                handler,
+                ..Detail::default()
+            },
+            old,
+        ))
     }
 
     pub(super) fn dev_snapshot_slots(&self) -> Option<Vec<(String, String)>> {
@@ -796,8 +804,7 @@ where
 
     pub(super) fn describe_last_turn(
         &mut self,
-        target: Option<String>,
-        handler: Option<String>,
+        input: Detail,
         old_slots: Vec<(String, String)>,
         secure: bool,
     ) {
@@ -807,8 +814,10 @@ where
         let Some(detail) = dev.details.get_mut(&turn.index) else {
             return;
         };
-        detail.target = target;
-        detail.handler = handler;
+        detail.target = input.target;
+        detail.handler = input.handler.filter(|_| turn.verdict != Verdict::Dropped);
+        detail.change_handler = input.change_handler;
+        detail.repeated_control = input.repeated_control;
         detail.secure_input = secure;
         for (old, write) in detail.old.iter_mut().zip(&turn.writes) {
             if let Some((_, value)) = old_slots.iter().find(|(slot, _)| *slot == write.slot) {

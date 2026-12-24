@@ -48,6 +48,8 @@ pub(crate) fn covers(id: StyleId, style: &StyleProps) -> Option<bool> {
         | MarginRight
         | MarginBottom
         | MarginLeft
+        | MarginInlineStart
+        | MarginInlineEnd
         | BorderRadiusTopLeft
         | BorderRadiusTopRight
         | BorderRadiusBottomRight

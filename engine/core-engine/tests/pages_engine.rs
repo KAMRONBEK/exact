@@ -250,7 +250,7 @@ fn page_share_support_survives_a_focus_change() {
     use exact_plan::Value;
     let mut engine = boot(
         r#"
-type PageFacts = { canShare: bool, canShareFiles: bool, hasFocus: bool }
+type PageFacts = { canShare: bool, canShareFiles: bool, hasFocus: bool, canSharePictures: bool }
 component App:
   resource page = exactPage() as shape PageFacts
   view:
@@ -268,6 +268,7 @@ component App:
         assert_eq!(page[0], Value::Bool(available));
         assert_eq!(page[1], Value::Bool(false));
         assert_eq!(page[2], Value::Bool(focused));
+        assert_eq!(page[3], Value::Bool(available));
     }
 }
 

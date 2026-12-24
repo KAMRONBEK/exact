@@ -322,13 +322,6 @@ fn spent(
     };
     let reschedule = pick(queued(plan), "scan(false);schedule();");
     let on_refusal = format!("{restore}{reschedule}verdict=");
-    let lists = crate::viewport_list::enabled(plan);
-    // A drawing turn closes the journal in its finally block.
-    let end = choose(
-        lists && !plan.facts.drawings.enabled(),
-        "}viewportEnd();return verdict;",
-        "}return verdict;",
-    );
     let normal_release = format!("{clock}release();scan(true);verdict='Accepted';");
     let family = keyed(plan);
     let (call, mark) = if family {
@@ -344,7 +337,7 @@ fn spent(
     runtime.patch_all(&[
         (normal_release.as_str(), release.as_str()),
         ("forced.clear();scan(false);verdict=", on_refusal.as_str()),
-        ("}schedule();return verdict;", end),
+        ("}schedule();return verdict;", "}return verdict;"),
         (
             "turn(apply({failure:['error',turn.error.message,'']}))",
             call,
@@ -354,6 +347,10 @@ fn spent(
     runtime.push_str(mark);
     runtime.push_if(reuse || family, APPLY_FAILURE);
     runtime.push_if(family, "familyRows(resources[row?.family]);");
+    let lists = crate::viewport_list::enabled(plan);
+    if lists {
+        crate::viewport_list::journal(plan, &mut runtime)?;
+    }
     let viewport = lists && !recovery && !plan.fetches.is_empty();
     runtime.push_if(viewport, "viewportBegin();try{");
     let sync = pick(reuse && !plan.mutations.is_empty(), "sync();");

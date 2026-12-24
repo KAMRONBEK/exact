@@ -250,6 +250,7 @@ pub(crate) fn prop_row(id: exact_kernel_style::PropId, expr: Code, written: bool
 }
 
 pub(crate) struct Lowerer<'a> {
+    file: &'a File,
     authored_choices: Option<selection::Authored<'a>>,
     pub b: PlanBuilder,
     window_margin_themes: std::cell::OnceCell<Vec<exact_kernel_style::style::theme::Table>>,
@@ -458,6 +459,7 @@ fn lower_with_sites(
         .collect();
     cx.native_scene = profile != Profile::Terminal && !matches!(capture, CaptureSites::Publication { .. });
     let mut l = Lowerer {
+        file,
         authored_choices: (capture == CaptureSites::Selection).then(|| selection::Authored::new(file)),
         b: PlanBuilder::new(exact_kernel_style::SCHEMA_DIGEST, compiler_identity()),
         window_margin_themes: std::cell::OnceCell::new(),
@@ -969,7 +971,10 @@ impl<'a> Lowerer<'a> {
                 if let Some(id) = self.ty_ids.get(name) {
                     return Ok(*id);
                 }
-                let fields = self.types.shapes.map.get(name).cloned().unwrap_or_default();
+                let mut fields = self.types.shapes.map.get(name).cloned().unwrap_or_default();
+                if name == "ClipboardEvent" && !expr::reads_paste_html(self.file, self.types) {
+                    fields.retain(|(field, _)| field != "html");
+                }
                 let mut resolved = Vec::new();
                 for (field, ty) in &fields {
                     resolved.push((field.as_str(), self.ty_id(ty)?));

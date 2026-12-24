@@ -11,6 +11,8 @@ pub struct ShareRequest<Id> {
     pub text: String,
     pub url: Option<String>,
     pub pictures: Vec<Id>,
+    #[cfg(any(not(exact_core_product), exact_share_html))]
+    pub html: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -248,7 +250,7 @@ fn text_export(args: &[Value]) -> Option<Box<(String, String)>> {
 }
 
 fn share(args: &[Value], origin: Option<u32>) -> Option<Box<ShareRequest<String>>> {
-    let [title, text, url, files] = args else {
+    let [title, text, url, files, ..] = args else {
         return None;
     };
     let pictures = match files {
@@ -272,6 +274,12 @@ fn share(args: &[Value], origin: Option<u32>) -> Option<Box<ShareRequest<String>
         text: text.as_str().unwrap_or_default().to_owned(),
         url: url.as_str().map(str::to_owned),
         pictures,
+        #[cfg(any(not(exact_core_product), exact_share_html))]
+        html: args
+            .get(4)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
     }))
 }
 
@@ -592,6 +600,8 @@ where
                         text: r.text,
                         url: r.url,
                         pictures,
+                        #[cfg(any(not(exact_core_product), exact_share_html))]
+                        html: r.html,
                     }))
                 }))),
                 OpenUrl(url) => Some(OpenUrl(url)),

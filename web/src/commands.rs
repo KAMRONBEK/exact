@@ -4,7 +4,7 @@ use crate::control_emission::optional;
 use crate::events::Template;
 use crate::plan::Plan;
 use crate::projection::props::{self, idref};
-use exact_plan::{ActionsId, Code, EventKind, Opcode};
+use exact_plan::{bytecode::Instruction, ActionsId, Code, EventKind, Opcode};
 use std::{cell::Cell, collections::BTreeSet, rc::Rc};
 
 const ROWS: &[(&str, &str)] = &[("showModal", "dialog"), ("close", "dialog")];
@@ -241,7 +241,12 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             plan.view_bindings(),
             exact_kernel_style::PropId::ContextPopover,
         );
-        for instruction in crate::active::walk(plan, roots) {
+        let mut instructions = vec![];
+        crate::active::visit(plan, roots, |ops, _| {
+            let runs = |&at: &usize| !other_host(plan, ops, at);
+            instructions.extend((0..ops.len()).filter(runs).map(|at| ops[at].clone()));
+        });
+        for instruction in instructions {
             if instruction.op == Opcode::Call {
                 use exact_plan::Stdlib;
                 match Stdlib::from_wire(instruction.args[0] as u8) {
@@ -471,6 +476,64 @@ fn can_remove_dialog(plan: &Plan, body: Code, dialog: usize) -> bool {
     })
 }
 
+/// Whether `ops[at]` is a `share` that runs on other hosts only: an `if` around it tests an
+/// `exactPage()` field that has one value on the web.
+pub(crate) fn other_host(plan: &Plan, ops: &[Instruction], at: usize) -> bool {
+    use Opcode::{Eq, Field, Jump, JumpIfFalse, JumpIfNone, LoadResource, Ne, Not, Str};
+    let op = &ops[at];
+    if op.op != Opcode::Command || plan.str(exact_plan::StrId(op.args[0] as u32)) != "share" {
+        return false;
+    }
+    let field = |page: &Instruction, field: &Instruction| {
+        let row = (page.op == LoadResource && field.op == Field)
+            .then(|| &plan.resources[page.args[0] as usize])
+            .filter(|row| plan.str(row.source) == exact_plan_analysis::page::SOURCE)?;
+        let id = plan
+            .type_(row.ty)
+            .fields
+            .iter()
+            .nth(field.args[0] as usize)?;
+        Some(plan.str(plan.field(id).name))
+    };
+    // The first instruction of the test, and what it answers on the web.
+    let answer = |test: &[Instruction]| match test {
+        [.., page, name] if field(page, name) == Some("canSharePictures") => Some((page.pc, false)),
+        [.., page, name, not] if not.op == Not => {
+            (field(page, name) == Some("canSharePictures")).then_some((page.pc, true))
+        }
+        [.., a, b, c, same] if matches!(same.op, Eq | Ne) => {
+            let (host, page, name) = if a.op == Str { (a, b, c) } else { (c, a, b) };
+            let web = host.op == Str && plan.str(exact_plan::StrId(host.args[0] as u32)) == "web";
+            (host.op == Str && field(page, name) == Some("platform"))
+                .then_some((a.pc, web == (same.op == Eq)))
+        }
+        _ => None,
+    };
+    let pc = ops[at].pc as u64;
+    ops[..at].iter().enumerate().any(|(test, branch)| {
+        let otherwise = branch.args[0];
+        if branch.op != JumpIfFalse {
+            return false;
+        }
+        let Some((start, answer)) = answer(&ops[..test]) else {
+            return false;
+        };
+        // A jump into the test brings the value of another expression, as in `a ? b : test`.
+        let joined = ops[..test].iter().any(|op| {
+            matches!(op.op, Jump | JumpIfFalse | JumpIfNone)
+                && (start as u64 + 1..=branch.pc as u64).contains(&op.args[0])
+        });
+        !joined
+            && if answer {
+                ops[..at]
+                    .windows(2)
+                    .any(|w| w[0].op == Jump && w[1].pc as u64 == otherwise && pc < w[0].args[0])
+            } else {
+                pc < otherwise
+            }
+    })
+}
+
 pub(crate) fn lower(
     plan: &Plan,
     name: &str,
@@ -552,12 +615,19 @@ pub(crate) fn lower(
                 "browserCommands.push([outbound,['openURL',null,null,{url}]]);"
             ))
         }
-        ("share", [title, text, url, files]) if files == "null" => {
+        // The Web Share API has no HTML. Its receivers get the text.
+        ("share", [title, text, url, files] | [title, text, url, files, _]) if files == "null" => {
             return Ok(format!(
                 "browserCommands.push([outbound,['share',{title},{text},{url}]]);"
             ))
         }
-        ("share", _) => return Err("Web share accepts title, text and url. Remove files.".into()),
+        ("share", _) => {
+            return Err(
+                "Web share accepts title, text, html and url. Remove files, or share them only \
+                 where the `canSharePictures` field of `exactPage()` is true. It is false on the web."
+                    .into(),
+            )
+        }
         ("copyText", _) => {
             return Err("`copyText(value)` needs the `clipboard.write` grant in app.json.".into())
         }
@@ -1173,5 +1243,62 @@ mod tests {
         use crate as exact_static_web;
         include!("../tests/dialog_commands.rs");
         include!("../tests/modal_derive.rs");
+    }
+
+    #[test]
+    fn a_picture_is_shared_only_where_the_page_can_share_one() {
+        let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/viewport/app.contract");
+        let app = |action: &str| {
+            r##"type Page = { canSharePictures: bool, canShare: bool, platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  action send:
+    ACTION
+  view:
+    column:
+      text "12 reviewed" id="report"
+      button "Share" press=send
+"##
+            .replace("ACTION", action)
+        };
+        let findings = |action: &str| crate::check_source(&entry, &app(action));
+        let picture = "share(files=[\"#report\"])";
+        let text = "share(text=\"12 reviewed\")";
+        for action in [
+            format!(
+                "if page.canSharePictures:\n      {picture}\n    elif page.canShare:\n      {text}"
+            ),
+            format!("if !page.canSharePictures:\n      {text}\n    else:\n      {picture}"),
+            format!("if page.platform == \"ios\":\n      {picture}\n    else:\n      {text}"),
+            format!("if \"ios\" == page.platform:\n      {picture}"),
+            format!("if page.platform != \"web\":\n      if page.canShare:\n        {picture}"),
+            format!("if page.platform == \"web\":\n      {text}\n    else:\n      {picture}"),
+        ] {
+            let found = findings(&action);
+            assert!(found.is_empty(), "{action}\n{found:?}");
+            let plan = contract::compile(&app(&action)).unwrap();
+            let plan = crate::plan::Plan::new(&plan);
+            assert_eq!(selected(&plan).outbound, action.contains(text), "{action}");
+        }
+        for action in [
+            picture.to_owned(),
+            format!("if page.canSharePictures:\n      {text}\n    {picture}"),
+            format!("if page.canSharePictures:\n      {text}\n    else:\n      {picture}"),
+            format!("if page.canShare:\n      {picture}"),
+            format!("if page.platform == \"web\":\n      {picture}"),
+            format!("if page.platform != \"web\":\n      {text}\n    else:\n      {picture}"),
+            format!("if (page.canShare ? true : page.canSharePictures):\n      {picture}"),
+            format!("if (page.canShare || page.canSharePictures):\n      {picture}"),
+            format!("if (page.canShare && !page.canSharePictures):\n      {text}\n    else:\n      {picture}"),
+            format!("if !(page.canShare ? false : page.canSharePictures):\n      {picture}"),
+            format!("if (page.canShare ? \"ios\" : page.platform) == \"ios\":\n      {picture}"),
+        ] {
+            let found = findings(&action);
+            assert!(
+                matches!(&found[..], [one] if one.message.contains("`canSharePictures`")),
+                "{action}\n{found:?}"
+            );
+        }
     }
 }

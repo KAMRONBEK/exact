@@ -27,6 +27,7 @@ mod colours;
 pub mod cst;
 mod cst_build;
 mod dependencies;
+pub mod flex;
 pub mod fmt;
 pub mod fmt_slate;
 pub mod grammar_table;
@@ -68,7 +69,10 @@ pub use inline::{
 pub use lexer::{Lexer, Token, TokenKind};
 pub use midi::MidiStep;
 pub use module_decl::{ModuleDecl, ModuleKind, PlatformWords};
-pub use normalize_vnext::{normalize_merged, EXACT_RM_RESOURCE, EXACT_RM_SHAPE, STYLE_SHORTHANDS};
+pub use normalize_vnext::sizing::{check_style_name, sized_components};
+pub use normalize_vnext::{
+    normalize_merged, COMPUTED_SIZE, EXACT_RM_RESOURCE, EXACT_RM_SHAPE, STYLE_SHORTHANDS,
+};
 pub use notfound::implicit_notfound;
 pub use parser::{
     is_launch, is_reserved, parse, parse_source, parse_source_all, parse_source_partial,

@@ -568,6 +568,58 @@ extension MacImageLoader {
     loader.expectNoNetwork()
   }
 
+  @MainActor func checkRemoteSVG() {
+    let svg = Data(
+      """
+      <?xml version="1.0"?>
+      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="8">
+        <rect width="8" height="4" fill="red"/>
+      </svg>
+      """.utf8)
+    let url = URL(string: "https://example.org/icon")!
+    let flight = Flight()
+    let request = Request(url: url, kind: CacheOnlyField(0))
+    flights[request] = flight
+    var images: [UInt32: MacLoadedImage] = [:]
+    for fit: UInt32 in [2, 3, 4] {
+      let box = CGSize(width: 64, height: 64)
+      flight.waiters[UUID()] = (
+        box, CacheKey(url.absoluteString, box, fit),
+        { result in
+          images[fit] = try! result.get()
+        }
+      )
+    }
+    decodeAndFinish(request, flight: flight, data: svg)
+    let deadline = Date().addingTimeInterval(5)
+    while hasPendingLoads && Date() < deadline {
+      _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+    }
+    let contained = images[2]!
+    precondition(!contained.decodedOnMain && contained.natural == CGSize(width: 16, height: 8))
+    let large = CGSize(width: 8192, height: 8192)
+    precondition(
+      Self.vectorEdge(contained.natural, pixels: large, fit: 3) == 4096)
+    let bitmap = contained.cgImage
+    precondition(bitmap.width == 64 && bitmap.height == 32)
+    precondition(images[3]?.cgImage.width == 128 && images[4]?.cgImage.width == 32)
+    let bytes = bitmap.dataProvider!.data! as Data
+    precondition(bytes[4 * bitmap.bytesPerRow + 8 * 4 + 3] == 255)
+    precondition(bytes[28 * bitmap.bytesPerRow + 8 * 4 + 3] == 0)
+    precondition(bytes[4 * bitmap.bytesPerRow + 56 * 4 + 3] == 0)
+
+    // The larger bitmap of an unscaled drawing still covers 16 points.
+    let retina = CGSize(width: 128, height: 128)
+    remember(images[4]!, CacheKey(url.absoluteString, retina, 4))
+    let view = SceneImageView(nodeId: 4, frame: NSRect(x: 0, y: 0, width: 64, height: 64))
+    view.configure(
+      source: url.absoluteString, kind: 0, fit: 4, tint: nil, label: "Icon", scale: 2, loader: self,
+      onNatural: nil)
+    let drawn = view.layer!.sublayers!.first { $0.contents as AnyObject? === images[4]!.cgImage }
+    precondition(drawn!.contentsScale == 2)
+    expectNoNetwork()
+  }
+
   @MainActor func checkFreshDiskHit() throws {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -740,6 +792,7 @@ MainActor.assumeIsolated {
   try! MacImageLoader.checkDecodedEviction()
   MacImageLoader.checkDecodedTrim()
   MacImageLoader.checkCancelledStart()
+  MacImageLoader().checkRemoteSVG()
   try! MacImageLoader().checkFreshDiskHit()
   try! MacImageLoader.checkAppFiles()
   MacImageLoader.checkRasterChanges()

@@ -103,7 +103,7 @@ mod surface;
 pub use surface::SURFACE_ARGUMENTS_FILE;
 mod symbols;
 mod termination;
-pub use contract_analyze::SuggestionCheck;
+pub use contract_analyze::{split_chord, SuggestionCheck};
 pub use properties::{
     app_tests, check_properties_path, check_suggestions_path, load_program,
     load_program_for_verification, properties, standalone_root, tests,

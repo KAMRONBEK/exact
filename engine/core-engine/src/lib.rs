@@ -118,7 +118,12 @@ mod transfer;
 pub use carried::Offered;
 #[cfg(not(exact_core_no_std))]
 pub use reorder::{ListAnchor, ListDestination, ReorderPart};
-#[cfg(any(exact_orientationlock, exact_wakelock, feature = "development"))]
+#[cfg(any(
+    not(exact_core_product),
+    exact_orientationlock,
+    exact_wakelock,
+    feature = "development"
+))]
 mod screen;
 #[cfg(all(test, exact_engine_development))]
 mod screen_tests;
@@ -1020,7 +1025,7 @@ where
             return Verdict::AppRefused;
         }
         #[cfg(exact_engine_development)]
-        let dev_aimed = self.dev_aim_input(input);
+        let mut dev_aimed = self.dev_aim_input(input);
         #[cfg(exact_back_fence_active)]
         if let Some(want) = back_fence {
             #[cfg(exact_native)]
@@ -1068,7 +1073,12 @@ where
         let mut writes = Vec::new();
         #[cfg(any(exact_native, exact_engine_development))]
         self.start_password_turn();
-        let verdict = self.dispatch(input, &mut writes);
+        let verdict = self.dispatch_event(
+            input,
+            &mut writes,
+            #[cfg(exact_engine_development)]
+            dev_aimed.as_mut().map(|(detail, _)| detail),
+        );
         #[cfg(exact_dispatch_receipt)]
         {
             self.receiver.dispatched = verdict;
@@ -1082,7 +1092,7 @@ where
                 let passwords = self.log.passwords.get_or_insert_default();
                 passwords.edit = Some(edit);
                 #[cfg(exact_engine_development)]
-                if let (input::SecureEdit::Text, Some((_, _, old))) = (edit, &dev_aimed) {
+                if let (input::SecureEdit::Text, Some((_, old))) = (edit, &dev_aimed) {
                     passwords.records.extend(
                         old.iter()
                             .filter(|(name, value)| {
@@ -1110,8 +1120,8 @@ where
                 .extend(turn.released.iter().map(|&ticket| (ticket, origin)));
         }
         #[cfg(exact_engine_development)]
-        if let Some((target, handler, old)) = dev_aimed {
-            self.describe_last_turn(target, handler, old, secure);
+        if let Some((input, old)) = dev_aimed {
+            self.describe_last_turn(input, old, secure);
         }
         if due_verdict != Verdict::Accepted {
             due_verdict

@@ -1,6 +1,6 @@
 # Contract language reference
 
-This is the formal reference for the language of a `.contract` file in Exact 3, called Contract Slate v1. The chapters give the grammar, the rules the compiler adds to it, and examples that compile:
+This is the formal reference for the language of a `.contract` file in Exact, called Contract Slate v1. The chapters give the grammar, the rules the compiler adds to it, and examples that compile:
 
 - [Lexical rules](#lexical-rules): lines, comments, names and literals.
 - [Declarations](#declarations): each form at the top level of a file.
@@ -61,17 +61,17 @@ component App:
       button("Add one", press=add)
 ```
 
-- A block header ends in `:`. The parser accepts a header without it, and `exact fmt --canonical` adds it.
-- Braces never make a block (`syntax-legacy-brace-block`).
+- A block header ends in `:`. The parser accepts a header without it (except on a `fn` block without `=`), and `exact fmt --canonical` adds it.
+- Braces never make a block (`syntax-legacy-brace-block`). Braces are used only for `use { … }`, `type = { … }`, `with { … }` record updates and braced `match` expressions.
 - Inside `( )` and `[ ]`, line breaks and indentation have no meaning, so an expression or a list of attributes can span lines.
 - Outside them, a line that ends in `||`, `&&`, `??`, `+`, `-`, `*`, `/`, `==`, `!=`, `<=` or `>=` continues on the next line. Put a ternary that spans lines in parentheses.
-- `;` can separate two items on one line.
+- `;` can separate two items on one line at the top level and in `type`, `style`, action and declaration blocks (not between view nodes).
 
 ### Comments
 
 `//` starts a comment that runs to the end of the line. There is no block comment. A comment inside `${…}` is refused (`syntax-template-expr`).
 
-`/-` removes the next item from the program and still parses it. It works before a declaration, a component member, a view node, a list item, a field, an enum case, a `match` case, a style row or an attribute in parentheses. It cannot stand before an operand (`syntax-slashdash-placement`).
+`/-` removes the next item from the program and still parses it. It works before a declaration, a component member, an action statement, a view node, a list item, a `use { … }` name, an `app` capability, a `type` field, a `with { … }` update, an enum case, a `match` case, a `routes`/`source`/`api`/`assert` entry, a style row, a component call argument or an attribute in parentheses. It cannot stand before an operand (`syntax-slashdash-placement`).
 
 ```contract
 component App:
@@ -90,7 +90,7 @@ letter = "a" … "z" | "A" … "Z" ;
 digit  = "0" … "9" ;
 ```
 
-A hyphen belongs to a name only when a letter follows it. `max-size` is one name, and `max - size` is a subtraction.
+A hyphen belongs to a name only when a letter follows it. `max-size` is one name, and `max - size` is a subtraction. Before `=`, attribute names can also start with `-exact-`, `-webkit-`, `-apple-` or `--`, and `tag#id` sets an element's `id`.
 
 These 16 words are reserved, so a state, an action or a parameter cannot use them:
 
@@ -102,14 +102,14 @@ Other words, such as `state` and `view`, are keywords only where the grammar exp
 
 | Literal | Form | Rules |
 | --- | --- | --- |
-| Number | `12`, `12.5`, `1e3` | Starts with a digit. No leading zero (`syntax-bad-number`) and no leading dot. |
-| Length, angle or time | `8px`, `50%`, `2s` | The unit touches the number, and the value is a string. Units: `px`, `ms`, `s`, `deg`, `rem`, `em`, `vh`, `vw`, `dvh`, `dvw`, `fr`, `ch`, `%`. Put any other unit in quotes (`syntax-unquoted-length`). |
+| Number | `12`, `12.5`, `1e3`, `1e-3`, `1E3` | Starts with a digit. No leading zero (`syntax-bad-number`), no leading dot, and must fit in a finite double. |
+| Length, angle or time | `8px`, `-8px`, `50%`, `2s` | The unit touches the number, and the value is a string (except `ms` and `s` in a `task` duration, which evaluate to a number of milliseconds; other units there fail with `syntax-unit-mismatch`). Units: `px`, `ms`, `s`, `deg`, `rem`, `em`, `vh`, `vw`, `dvh`, `dvw`, `fr`, `ch`, `%`. Put any other unit in quotes (`syntax-unquoted-length`). |
 | String | `"text"` | On one line. |
-| Template | `` `Hello, ${name}` `` | On one line. Each `${…}` holds an expression whose type is a number, a string or a bool. |
+| Template | `` `Hello, ${name}` `` | On one line. Each `${…}` holds an expression whose type is a number, a string, a string enum or a bool. |
 | Bool | `true`, `false` | |
 | Missing value | `none` | The empty case of an option. |
 | List | `[1, 2, 3]` | A trailing comma is allowed. |
-| Colour | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` | An attribute value. |
+| Colour | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` | A string literal, valid anywhere a string is accepted. |
 
 A string and the text of a template take these escapes: `\n`, `\t`, `\"`, `\\`, `` \` ``, `\$`, `\u2011` (four hex digits) and `\u{1F600}` (one to six). Any other escape is refused (`syntax-bad-escape`).
 
@@ -117,7 +117,7 @@ A string and the text of a template take these escapes: `\n`, `\t`, `\"`, `\\`, 
 
 ## Declarations
 
-A file is a list of declarations. An app's first `component` is its root, which is the screen that opens.
+A file is a list of declarations. An app's first `component` is its root (the screen that opens), unless an [`app`](#app) declaration names another component.
 
 ```text
 file        = { declaration } ;
@@ -125,10 +125,13 @@ declaration = use | type | enum | fn | data
             | source | api | collection
             | style | keyframes | theme | font | sound | timeline
             | decoration | atom | color-profile
-            | app | routes | component | assert | preview ;
+            | app | routes | component | members | assert | preview ;
+members     = "members" NAME block(member) ;
 ```
 
-Tests and properties (`test`, `always`, `after` and `never`) go in a [test file](testing.md) beside the app.
+To split a component across files, write its [members](#components-and-actions) in a separate file under `members Name:`, where `Name` is the component's name. Load the file with `members "./path.contract"` inside the component.
+
+Write tests (`test`) and top-level properties (`always`, `after` and `never`) in a [test file](testing.md) beside the app. A component can also declare properties inside its body.
 
 ### use
 
@@ -138,18 +141,20 @@ names    = use-name { "," use-name } [ "," ] ;
 use-name = NAME [ "as" NAME ] ;
 ```
 
-`use Card, Row as ListRow from "./parts.contract"` brings in declarations from another file. A relative path ends in `.contract`. The string can also name a package. A TypeScript or JSON file cannot be imported (`contract-no-imports`): call its exports as a [source](typescript.md), or read a JSON file with [`data`](#data).
+`use Card, Row as ListRow from "./parts.contract"` brings in declarations from another file. The specifier is a relative `.contract` path, a built-in `exact:` module (`exact:content`, `exact:motion`) or a package name. A TypeScript or JSON file cannot be imported (`contract-no-imports`): call its exports as a [source](typescript.md), or read a JSON file with [`data`](#data).
 
 ### type and enum
 
 ```text
-type    = "type" NAME "=" "{" member-field { "," member-field } [ "," ] "}" ;
-member-field = NAME ":" type-expr [ where ] ;
-enum    = "enum" NAME "=" ( cases | strings ) ;
-cases   = [ "|" ] case { "|" case } ;
-case    = NAME [ "(" member-field { "," member-field } ")" ] ;
-strings = [ "|" ] [ "*" ] STRING { "|" [ "*" ] STRING } ;
-where   = "where" ( [ "-" ] NUMBER ".." [ "-" ] NUMBER | "!isEmpty" ) ;
+type          = "type" NAME "=" "{" member-field { ( "," | ";" | NL ) member-field } [ "," ] "}" ;
+member-field  = NAME ":" type-expr [ where ] [ "=" field-default ] ;
+field-default = [ "-" ] NUMBER | STRING | "true" | "false" | "none" | "[" "]" ;
+variant-field = NAME ":" type-expr ;
+enum          = "enum" NAME "=" ( cases | strings ) ;
+cases         = [ "|" ] case { "|" case } ;
+case          = NAME [ "(" variant-field { "," variant-field } [ "," ] ")" ] ;
+strings       = [ "|" ] [ "*" ] STRING { "|" [ "*" ] STRING } ;
+where         = "where" ( [ "-" ] NUMBER ".." [ "-" ] NUMBER | "!isEmpty" ) ;
 ```
 
 ```contract
@@ -176,21 +181,23 @@ component App:
       button("Rate it 5", press=rate)
 ```
 
-- Build a record with its type's name and every field: `Book(title="Dune", rating=4)`. A missing field is refused (`type-record-missing`). Contract has no `{ … }` record literal.
-- An enum's cases start with a capital letter and can carry fields. A string enum lists quoted strings instead, and `*` marks its default.
+- Build a record with its type's name and its fields, as in `Book(title="Dune", rating=4)`. Contract has no `{ … }` record literal.
+- You can leave out a field that declares a default, such as `rating: number = 4`. Use a literal of the field's type, including a quoted string enum member, `none` for an option or `[]` for a list. Any other missing field is refused (`type-record-missing`).
+- An enum's cases start with a capital letter and can carry typed fields (without `where`). A string enum lists quoted strings instead, and `*` marks its default.
 - After `=` you can also indent one member per line, each with an optional leading `|`. The old headers `shape Name:` and `enum Name:` are refused (`syntax-legacy-shape`, `syntax-legacy-enum`).
 
 ### fn
 
 ```text
 fn      = "fn" NAME "(" [ params ] ")" "->" type-expr [ where ]
-          ( "=" expr NL | block(fn-line) ) ;
+          ( "=" ( expr NL | NL INDENT fn-body DEDENT )
+          | ":" NL INDENT fn-body DEDENT ) ;
 params  = param { "," param } [ "," ] ;
 param   = NAME ":" type-expr [ where ] ;
-fn-line = "let" NAME "=" expr NL | expr NL | if-expr | match-block ;
-if-expr = "if" expr block(fn-line)
-          { "elif" expr block(fn-line) }
-          "else" block(fn-line) ;
+fn-body = { "let" NAME "=" expr NL } ( expr NL | if-expr | match-block ) ;
+if-expr = "if" expr block(fn-body)
+          { "elif" expr block(fn-body) }
+          "else" block(fn-body) ;
 ```
 
 A `fn` can read its parameters, local bindings and file-level `data`. It cannot read component state. Its block ends with one result after any `let` bindings. Each branch of an `if` follows the same rule. A `fn` cannot call itself (`type-fn-recursive`).
@@ -214,18 +221,20 @@ component App:
 ### data
 
 ```text
-data = "data" NAME ":" type-expr [ where ] ( "from" STRING | "=" literal ) NL ;
+data = "data" NAME ":" type-expr [ where ] ( "from" STRING | "=" const-expr ) NL ;
 ```
 
-`data` holds a value fixed when the app compiles, and nothing can assign it (`type-assign-const`). `from "./file.json"` reads a `.json`, `.md` or `.txt` file. After `=`, write a literal such as `6` or `["a", "b"]`, not a calculation (`data-const-expr`). See [Data from a file at build time](contract.md#data-from-a-file-at-build-time).
+`data` holds a value fixed when the app compiles, and nothing can assign it (`type-assign-const`). `from "./file.json"` reads a `.json`, `.md` or `.txt` file. After `=`, write a constant value (a literal, negative number, `!bool`, `none`, `some(…)`, list, record constructor or earlier `data` name), not a runtime calculation (`data-const-expr`). See [Data from a file at build time](contract.md#data-from-a-file-at-build-time).
 
 ### source and api
 
 ```text
 source      = "source" NAME "(" [ params ] ")"
-              ( "->" type-expr | "as" "remote" "X3RS" ) block(source-line) ;
+              ( "->" type-expr | "as" ( "shape" type-expr | "remote" "X3RS" ) )
+              block(source-line) ;
 api         = "api" NAME block( source-line | endpoint ) ;
-endpoint    = "source" NAME "(" [ params ] ")" "->" type-expr block( verb-line | source-line ) ;
+endpoint    = "source" NAME "(" [ params ] ")" ( "->" type-expr | "as" "shape" type-expr )
+              [ block( verb-line | source-line ) ] ;
 verb-line   = ( "get" | "post" | "patch" | "put" | "delete" ) STRING NL ;
 source-line = ( "url" STRING
               | "origin" "serving"
@@ -242,7 +251,7 @@ source-line = ( "url" STRING
 
 | Line | Meaning |
 | --- | --- |
-| `url "https://…/{id}"` | The address. `{id}` inserts the parameter `id`. An `api` can set a shared base URL, including `url "{env:NAME}"` for a declared build setting. |
+| `url "https://…/{id}"` | The address. `{id}` inserts the parameter `id`. An `api` can set a shared base URL, including `url "{env:NAME}"` as the entire base URL for a declared build setting (endpoints that inherit `url` can omit their body). |
 | `origin serving` | Lets `url` be a path on the server that serves the app. |
 | `method "POST"` | The HTTP method defaults to `GET` for requests without a body. |
 | `header "Name" "value"` | A request header. `{id}` inserts a parameter, and `{secret:name}` a stored secret. |
@@ -262,15 +271,16 @@ Only `header` can appear more than once in a source. [Resources and mutations](c
 ```text
 collection = "collection" NAME ":" NAME
              ( "key" key ( "origin" | "from" call ) [ block(clause) ]
-             | ":" NL INDENT "key" NAME NL { clause } DEDENT ) ;
+             | [ ":" ] NL INDENT "key" NAME NL { clause } DEDENT ) ;
 key        = NAME | "(" NAME "," NAME ")" ;
-clause     = "order" ( "(" NAME [ "asc" | "desc" ] ")" | "served" ) NL
+clause     = "order" ( "(" ( NAME [ "asc" | "desc" ] | NAME "," NAME ) ")" | "served" ) NL
            | "partition" "account" "keep-sealed" NL
            | NAME "from" STRING NL ;
 ```
 
 A collection is a set of records of one type, each found by its key. With `origin`, or with the indented form, the app creates the records. With `from source()`, a server does, and the collection must set an `order`.
 
+- Composite keys (`key (a, b)` with `order (a, b)`) and `order served` are for `from` collections only. `desc` is for `origin` collections only; a `from` collection's `order (…)` matches its key ascending.
 - `partition account keep-sealed` keeps each signed-in account's records apart. Only an `origin` collection takes it.
 - `title from "/meta/title"` reads a field from another place in the reply. Only a collection with `from` takes it.
 
@@ -279,16 +289,19 @@ An `origin` collection has one string key. A served collection can use a two-fie
 ### style
 
 ```text
-style      = "style" NAME block(style-line)
-           | "style" NAME "=" NAME "with" block(style-line)
-           | "style" NAME "(" params ")" block(row) ;
-style-line = row | style-state | part | media ;
-row        = NAME "=" value { NAME "=" value } NL ;
-style-state = ":" ( "hover" | "active" | "focus-visible" | "disabled" | "checked" ) block(row) ;
-part       = "::" NAME block(row) ;
-media      = "@media" "(" ( "min-width" | "max-width" ) ":" LENGTH ")" block(row)
-           | "@media" "(" "prefers-reduced-motion" ":" "reduce" ")" block(row)
-           | "when" "env" "." "reducedMotion" block(row) ;
+style        = "style" NAME block(style-line)
+             | "style" NAME "=" NAME "with" block(style-line)
+             | "style" NAME "(" style-params ")" block(style-line) ;
+style-params = NAME ":" type-expr { "," NAME ":" type-expr } [ "," ] ;
+style-line   = row | style-state | part | media ;
+row          = NAME "=" value { NAME "=" value } NL ;
+style-state  = [ "&" ] ":" ( "hover" | "active" | "focus-visible" | "disabled" | "checked" ) block(row)
+             | ":" ( "hover" | "active" ) "::slider-thumb" block(row) ;
+part         = "::" NAME block(row) ;
+media        = "@media" "(" ( "min-width" | "max-width" ) ":" NUMBER [ "px" ] ")" block(media-line)
+             | "@media" "(" "prefers-reduced-motion" ":" "reduce" ")" block(media-line)
+             | "when" "env" "." "reducedMotion" block(media-line) ;
+media-line   = row | part | [ "&" ] ":" ( "active" | "disabled" | "checked" ) block(row) ;
 ```
 
 ```contract
@@ -319,10 +332,11 @@ component App:
       button("Change", press=toggle)
 ```
 
-- Apply a style with `class=Card`, or choose among up to 16 with ternaries. `none` applies no style. An element's own attributes win over its class.
+- Apply a style with `class=Card`, choose among up to 16 with ternaries, or compose styles in order with `style=[Card, wide ? Wide : none, Inset(amount)]`. `none` applies no style. An element's own attributes win over its class or style list.
 - `style Child = Base with:` copies `Base` and changes some rows.
-- A style with parameters can compute its rows. Apply it with `style=Inset(amount)`.
-- The rows in a plain style are literals.
+- A style with parameters can compute its rows. Apply it with `style=Inset(amount)` or inside `style=[…]`.
+- The rows in a plain style are literals (plus unquoted `animation-timeline=Name` for a declared `timeline`).
+- `@media` widths take a nonnegative pixel number (`600px` or `600`); other units are refused (`syntax-media-unsupported`). `:hover` and `:focus-visible` cannot go inside `@media` (`lower-media-state-literal`).
 
 [Style parts and states](#style-parts-and-states) lists the names that `::` and `:` accept and the hosts that draw them.
 
@@ -333,7 +347,7 @@ keyframes = "keyframes" NAME block(stop) ;
 stop      = ( "from" | "to" | NUMBER "%" ) { "," ( "from" | "to" | NUMBER "%" ) } row ;
 ```
 
-Use one with the `animation` attribute, as in `animation="Fade 1s"`. The rows are literals.
+Use one with the `animation` attribute, as in `animation="Fade 1s"`. Percentages run from `0%` to `100%`. The rows take literals or constant palette calls (such as `accent()` or `tone(…)`), never booleans.
 
 ### theme, font, sound and other resources
 
@@ -343,16 +357,18 @@ font          = "font" STRING ( "=" STRING NL | block(face) ) ;
 face          = NUMBER [ NUMBER ] [ "italic" ] "=" STRING NL ;
 sound         = "sound" STRING NL ;
 timeline      = "timeline" NAME NL ;
-decoration    = "decoration" NAME row ;
-atom          = "atom" NAME row [ INDENT { row | style-state } DEDENT ] ;
+decoration    = "decoration" NAME ( row | block(row) ) ;
+atom          = "atom" NAME [ row ] [ INDENT { row | style-state } DEDENT ] ;
 color-profile = "color-profile" "--" NAME row ;
 ```
 
 - `theme` names colours for the app. [Name colours, lengths and modes](forma.md) covers `app.forma`, which does more.
-- A `font` names a TTF or OTF file. A face starts with its weight, or the two ends of a variable font's weight range.
-- `timeline` names a scroll timeline that an `animation-timeline` can follow.
+- A `font` names a TTF or OTF file. A face starts with its whole-number weight (`1` to `1000`), or the lighter and heavier ends of a variable font's weight range (`syntax-font-weight`).
+- `sound` registers a WAV file under `assets/` (16-bit int or 32-bit float PCM, 1 or 2 channels, 8 to 96 kHz, up to 10 seconds).
+- `timeline Beat` names an animation clock. The compiler reads `animation-timeline=Beat` as `-exact-clock(Beat)`. All five hosts refuse that clock. The web accepts [CSS scroll and view timelines](../../@main/web/ELEMENTS-AND-STYLES.md) such as `animation-timeline="--feed"`, `animation-timeline="scroll()"` and `animation-timeline="view()"`. On iOS, give the scroller a name with `scroll-timeline="--feed y"` and set `animation-timeline="--feed"` on the animated view.
 - `decoration` [colours a range](#decorations) in a plain `textarea` on iOS.
-- `atom` styles an inline token in Markdown text. It takes `prefix="@"` or `link="user:"`, which say which text or links become tokens. The web and Linux refuse text that uses one.
+- `atom` draws a token in a `textarea` as an inline label. It takes `prefix="@"`, or `link="user:"` or `link="relative"` in a field with `markup="markdown"`, and an optional `role` of `"button"`, `"link"` or `"none"`. Only the web draws atoms. It takes their colours from [`atomFaces`](../../@main/web/DATA.md#edit-plain-text-with-mentions) and refuses style rows on the declaration.
+- `color-profile` registers an ICC profile with `src="assets/…"` and optional `rendering-intent` (`"relative-colorimetric"`, `"absolute-colorimetric"`, `"perceptual"` or `"saturation"`).
 
 ### decorations
 
@@ -385,17 +401,18 @@ Other targets require you to omit `decorations`. A single-line `input` and a Mar
 ### routes
 
 ```text
-routes   = "routes" NAME [ field { field } ] block( route | redirect ) ;
-route    = [ "tab" ] NAME STRING [ route-query ] [ "split" ] [ present ]
-           ( NAME { field } | { field } [ NAME ] )
-           [ block( route-query NL | field { field } NL | guard | route | redirect ) ]
-         | "notfound" [ NAME ] { field } ;
-present  = "modal" | "fullscreen" | "modal-on-compact" ;
+routes      = "routes" NAME [ field { field } ] block( route | redirect ) ;
+route       = [ "tab" ] NAME STRING [ route-query ] [ "split" ] [ present ]
+              ( NAME { field } | { field } [ NAME ] )
+              [ block( route-query NL | field { field } NL | guard | route | redirect ) ]
+            | "notfound" [ NAME ] { field } ;
+present     = "modal" | "fullscreen" | "modal-on-compact" | "modalOnCompact" ;
 route-query = "?" param-q { "&" param-q } ;
-param-q  = NAME ":" type-expr [ "=" literal ] ;
-field    = NAME "=" value ;
-guard    = "when" expr "else" "redirect" NAME NL ;
-redirect = "redirect" STRING "->" NAME [ "status" "=" NUMBER ] NL ;
+param-q     = NAME [ ":" route-type ] [ "identity" ] [ "=" literal ] [ "identity" ] ;
+route-type  = "string" | "uint" | "int" | "bool" | NAME ;
+field       = ( NAME | "android.detents" ) "=" value ;
+guard       = "when" expr "else" "redirect" NAME NL ;
+redirect    = "redirect" STRING "->" NAME [ "status" "=" NUMBER ] NL ;
 ```
 
 ```contract
@@ -424,16 +441,17 @@ component Edit(id: number):
     text(`Edit ${id}`)
 ```
 
-- `:id` in a path is a parameter, and the route's component takes it as a prop of the same name. It is a `string` unless you type it as `uint`, `int`, `bool` or an enum: `/item/:id: uint`.
+- The `routes` header takes optional `back="back"` (back action name), `shell=Component` and `pending=Component` (default guard pending component).
+- `:id` in a path is a parameter, and the route's component takes it as a prop of the same name. It is a `string` unless you type it as `uint`, `int`, `bool` or a unit enum (one without payload fields): `/item/:id: uint`.
 - A `number` or `Id<Book, number>` prop requires a `uint` or `int` parameter. A `bool` prop requires a `bool` parameter. A `string` or `Id<Book>` prop takes the decoded text of any parameter, including an enum. Use `formatId(id)` to display either kind of ID. A route always passes a value, so the prop cannot be optional. A mismatch gives `route-param-type`.
 - An indented route opens on top of the one above it. Repeat the parent's parameters with their types, as `edit` does.
-- `search "/search" ?q: string = "" Search` declares a query parameter that supplies the `q` prop. Separate two with `&`. Give path and query parameters distinct names.
+- `search "/search" ?q: string = "" Search` declares a query parameter that supplies the `q` prop. Separate two with `&`. Give path and query parameters distinct names. The `: type` is optional (defaults to `string`), and `identity` marks a parameter that identifies the screen visit.
 - The default must match the query parameter's type, even on a route without a component. For a non-string parameter, `""` can mean missing only when a `string` or `Id<Book>` prop reads that query.
 - If no parameter has the same name, the outlet supplies `url` and `visitId` as text and `entry` as an `Entry`.
-- `when signedIn else redirect login`, indented under a route, is its guard. A route has at most one. Query, field and guard lines come before the indented routes (`syntax-route-clause-order`).
-- The status of a redirect is 301, 302, 307 or 308, and 302 unless you set it.
+- `when signedIn else redirect login`, indented under a route, is its guard. A route has at most one. Query, field and guard lines come before the indented routes (`syntax-route-clause-order`). The target route cannot require path parameters or query parameters without defaults (`route-guard-target-params`), guards cannot cycle (`route-guard-cycle`), and guarded routes cannot use `render=build` or `render=cached` (`route-guard-static-render`).
+- A `redirect` can capture typed path parameters (`redirect "/old/:id: uint" -> item`) and can appear nested under a route. Its status is 301, 302, 307 or 308, and 302 unless you set it.
 
-`exact check web` can refuse a routed app that the other hosts accept, for example when a screen reads a query as it opens, or when the root keeps state. Run it for your routes.
+Run `exact check web` for your routes. For example, a screen can pass a query parameter to a resource, but the web refuses a [resource that reads the screen’s own state](#restrictions-on-the-web).
 
 A route line takes these fields:
 
@@ -442,14 +460,15 @@ A route line takes these fields:
 | `render` | `client`, `build`, `cached`, `request` | Defaults to `client`. Use `build` to prerender pages. The static web publisher emits a shell for an open route even with `cached` or `request`. The browser renders the requested URL. |
 | `activate` | `idle`, `never`, `interaction` | When the web page starts its script. |
 | `paint` | `settled`, `boot` | Defaults to `settled`. `boot` requires `render=cached` or `render=request`. Neither option enables server rendering. |
-| `pages` | An expression | The parameter values to make pages for. A route with parameters needs it for `render=build`, and `render=client` refuses it. |
-| `scroll` | A string | The ID of the element that scrolls for the screen. |
+| `pages` | A `string[]` expression or external `source` call | The parameter values to make pages for. Requires a route with exactly one path parameter (`type-route-pages`); needed for `render=build` and refused on `render=client`. |
+| `scroll` | A string or template (referencing `id`) | The ID of the element that scrolls for the screen. |
 | `window` | `current`, `reuse`, `single`, `new` | The window that opens the route. |
 | `pending` | A component | Drawn while a guard waits for an answer. |
-| `detents` | `"medium"`, `"large"`, `"fit-content"`, a height or a percentage, separated by commas | The heights where a modal rests. |
+| `detents` | `"medium"`, `"large"`, `"fit-content"`, a height or a percentage, separated by commas or spaces | The heights where a modal rests. |
+| `android.detents` | A second list of detents | Overrides `detents` on Android. Supply both lists. |
 | `sizing` | `"form"`, `"page"` | The size of a modal on a large screen. |
 | `width` on a form | A positive number literal | The preferred width in points on iOS and macOS or CSS pixels on the web. Omit it on other hosts. |
-| `undimmed` | One of the route's detents | The largest detent that leaves the screen behind it undimmed. |
+| `undimmed` | A quoted string that occurs exactly once in each detent list | The largest detent that leaves the screen behind it undimmed. |
 | `edgeAttached`, `scrollExpands`, `widthFollowsPreferredContentSize` | `true`, `false` | How a modal attaches, grows and sizes itself. |
 | `width`, `minWidth`, `minPane`, `maxPane` | A whole number | The pane widths of a `split` route. Set `minPane` and `maxPane` together. |
 | `empty` | A component | Drawn in the second pane of a `split` route before a child opens. |
@@ -465,18 +484,20 @@ A `component` holds state, actions and a view. [Components and actions](#compone
 ### app
 
 ```text
-app        = "app" NAME "uses" "[" capability { "," capability } "]" NL ;
+app        = "app" NAME [ "uses" "[" [ capability { "," capability } [ "," ] ] "]" ] NL ;
 capability = "http" "(" STRING ")" | "routes" | "timers" | "storage" | NAME ;
 ```
 
-`app App uses [http("https://api.example.com"), timers]` states what the app may use. The compiler refuses a use that the list leaves out (`analyze-undeclared-capability`).
+`app App uses [http("https://api.example.com"), timers]` names the root component (reordering it ahead of earlier components; an unknown component fails with `syntax-app-unknown-root`) and states what the app may use. Omitting `uses […]` declares an empty capability list. Built-in named capabilities are `audio`, `camera`, `clipboard`, `files`, `haptics`, `midi`, `open-url`, `share`, `wakelock` and `window`, plus any declared module name (an unknown name fails with `analyze-unknown-capability`). The compiler refuses a use that the list leaves out (`analyze-undeclared-capability`).
 
 ### assert and preview
 
 ```text
-assert  = "assert" expr [ "===" expr ] NL
-        | "assert" NAME "(" [ args ] ")" block( "do" call NL | "expect" expr [ "===" expr ] NL ) ;
-preview = "preview" STRING [ "(" args ")" ] block( node ) ;
+assert   = "assert" expr [ "===" expr ] NL
+         | "assert" NAME "(" [ named-args ] ")" block( "do" NAME [ "(" [ args ] ")" ] NL | "expect" expr [ "===" expr ] NL ) ;
+preview  = "preview" STRING [ "(" [ named-args ] ")" ] [ ":" ] NL INDENT [ provide ] node DEDENT ;
+provide  = "provide" block( NAME "=" expr NL ) ;
+named-args = NAME "=" expr { "," NAME "=" expr } [ "," ] ;
 ```
 
 ```contract
@@ -499,29 +520,36 @@ preview "Dark" (scheme="dark"):
   App()
 ```
 
-An `assert` runs when the file compiles, and a false one is an error (`type-assert-mismatch`). `===` is valid only here. A `preview` draws a component in [Studio](studio.md).
+An `assert` runs when the file compiles. A false top-level assertion fails with `assert-failed`, a false `expect` in a component scenario fails with `assert-state-failed`, and a type mismatch fails with `type-assert-mismatch`. `===` is valid only in `assert` and scenario `expect` lines. `assert Component(…)` names an uppercase component with `prop=expr` arguments (no positional arguments), and `do action` can omit `()`.
+
+A `preview` shows one root node. An optional `provide:` block supplies values to that node. The options are `width`, `height` and `text-scale` (positive numbers), `scheme` (`"light"` or `"dark"`), `reduced-motion` (a boolean) and `now` (milliseconds since the epoch). Run `contract previews app.contract --verify` to check the preview. It reports unknown options as `preview-unknown-option`.
 
 ## Components and actions
 
-A component is a header, then sections and members in any order, with one `view`. The first component in the app's file is the root. It takes no props (`analyze-root-props`).
+A component is a header, then sections and members in any order, with one `view`. The first component in the app's file is the root unless an [`app`](#app) declaration names another component. The root takes no props (`analyze-root-props`).
 
 ```text
-component = "component" NAME [ "(" header { "," header } ")" ] block( section | member ) ;
-header    = param [ "=" expr ] | "@" NAME [ "?" ] ":" "view" ;
-section   = "props" block( param [ "=" expr ] NL )
-          | "in" param [ "=" expr ] NL
-          | "event" NAME "(" [ params ] ")" NL
-          | "slot" [ NAME ] NL
-          | "provide" block( NAME [ "=" expr ] NL )
-          | "inject" block( param NL )
-          | "fragment" NAME "(" [ params ] ")" block( node )
-          | "chrome" block( field NL )
-          | "parts" block( NAME ":" NAME { NAME } NL )
-          | "params" block( NAME ":" NAME "=" STRING { field } NL )
-          | "requires" expr NL
-          | "view" block( node ) ;
-member    = state | derive | query | resource | mutation
-          | task | sequence | tool | action ;
+component  = "component" NAME [ "(" header { "," header } [ "," ] ")" ] block( section | member ) ;
+header     = param [ "=" expr ] | "@" NAME [ "?" ] [ ":" "view" ] ;
+section    = "props" block( param [ "=" expr ] NL )
+           | "in" param [ "=" expr ] NL
+           | "event" NAME "(" [ action-param { "," action-param } [ "," ] ] ")" NL
+           | "bind" NAME "=" NAME NL
+           | "slot" ( [ NAME ] NL | block( NAME [ "=" expr ] NL ) )
+           | "provide" block( NAME [ "=" expr ] NL )
+           | "inject" block( NAME ":" type-expr [ "=" expr ] NL )
+           | "fragment" NAME [ "(" [ frag-param { "," frag-param } [ "," ] ] ")" ] block( node )
+           | "chrome" block( chrome-row NL )
+           | "parts" block( NAME ":" NAME { NAME } NL )
+           | "params" block( NAME ":" NAME "=" STRING { NAME "=" ( STRING | NUMBER ) } NL )
+           | "members" STRING NL
+           | "requires" expr NL
+           | ( "always" | "after" | "never" ) ...
+           | "view" block( node ) ;
+frag-param = NAME [ ":" type-expr ] ;
+chrome-row = ( "title" | "tab-bar" | "bar" ) "=" expr | "scroll-edge" "=" "primary" ;
+member     = state | derive | query | resource | mutation
+           | task | sequence | tool | action ;
 ```
 
 ### Props, events and slots
@@ -553,22 +581,27 @@ component Choice(label: string, chosen: action(string)):
 ```
 
 - Give a prop a default of its declared type to make it optional. A default can use file-level `data`, functions and enum cases. Pass values that depend on other props or state at the use site. An `action` prop takes no default. A use that leaves out a required prop is refused (`syntax-missing-prop`).
-- `in label: string` and `event chosen(name: string)` declare one prop each, on their own lines. An `event` is a prop that takes an action.
-- `slot` accepts the unnamed nodes indented under a use, and `children` draws them.
-- `@footer: view` requires a fill at every use (`type-missing-slot`). Write `@footer?: view` or put `slot footer` on its own line to allow omission. A route cannot fill a named slot.
+- `in label: string` and `event chosen(name: string)` (or `event chosen(string)`) declare one prop each, on their own lines. An `event` is a prop that takes an action.
+- `style: sizing?` lets a use set the component's size with `style=[Name]`. The component writes `style=[style]` once, on its one outer element. See [Size a component where it is used](styles.md#size-a-component-where-it-is-used).
+- `slot` accepts the unnamed nodes indented under a use, and `children` draws them. A component has at most one unnamed `slot`. A [`slot:` block](contract.md#let-a-group-own-the-selection) lists values and actions that components in that content can read with `inject:`.
+- `@footer: view` (or `@footer`) requires a fill at every use (`type-missing-slot`). Write `@footer?: view` or put `slot footer` on its own line to allow omission. A route cannot fill a named slot.
 - Draw each declared slot in the component’s view with a placeholder such as `@footer` (`type-undrawn-slot`).
 - Put `@footer:` directly under the use. For a conditional fill, write `@footer when shown:`. Indent content under either form, even for an optional slot. A bare `@footer` under the use goes to `children`. To forward a slot, put its placeholder inside the fill. The compiler refuses unknown names (`type-unknown-slot`) and misplaced fills (`type-misplaced-slot`).
-- `provide:` gives a value to every component below, and `inject:` reads it.
-- Data goes down as props and comes back through actions. Two-way bindings (`in-out`) are refused (`syntax-no-two-way-binding`).
+- `provide:` supplies a value to components below it. An `inject:` row reads the nearest binding by name. A default such as `compact: bool = true` applies only when no binding supplies that name.
+- In `component WordField(value: string, edit: action(string))`, declare `bind value = edit` to let the caller write `WordField(bind=draft.front)`. This passes `draft.front` as `value` and supplies an `edit` action that updates the field.
+- `params:` rows accept optional `range`, `step`, `control`, `options`, `label`, `help`, `group` and `priority` fields.
+- Data goes down as props and comes back through actions. Two-way bindings (`in-out`) and `out` members are refused (`syntax-no-two-way-binding`, `syntax-no-out-member`).
 
 ### State and derived values
 
 ```text
 state  = "state" NAME [ ":" type-expr [ where ] ] "=" expr [ "persist" ] NL ;
 derive = "derive" NAME "=" expr NL ;
-query  = "query" NAME "=" "from" NAME "in" NAME [ "where" expr ]
-         [ "order" "by" expr [ "asc" | "desc" ] ] [ "limit" NUMBER ] NL ;
+query  = "query" NAME "=" "from" NAME "in" expr [ "where" expr ]
+         [ "order" "by" expr [ "asc" | "desc" ] ] [ "limit" expr ] NL ;
 ```
+
+`query` clauses (`from`, `where`, `order by`, `limit`) can continue on indented lines.
 
 Write the type of a state when its first value does not say it, as in `state items: string[] = []`. Otherwise the compiler infers it from the value and the actions that write it.
 
@@ -579,17 +612,19 @@ Write the type of a state when its first value does not say it, as in `state ite
 ```text
 resource = "resource" NAME "=" call
            [ "for" NAME "in" expr [ "key" "=" expr ] ]
-           [ "with" NAME { "," NAME } ]
-           [ "pages" "cursor" ":" type-expr "next" NAME "=>" expr "limit" NUMBER ]
-           [ "as" "shape" type-expr ]
-           [ "else" ( "empty" "(" [ args ] ")" | call ) ]
-           [ "transient" ] [ "keep" ] [ "when" expr ] NL ;
-mutation = "mutation" NAME [ "as" "shape" type-expr ] [ "queue" | "parallel" ]
+           [ "with" expr { "," expr } ]
+           [ "pages" NAME ":" type-expr "next" ( NAME | "(" NAME "," NAME ")" ) "=>" expr "limit" NUMBER ]
+           ( "when" expr options [ "keep" ]
+           | options [ "keep" [ "when" expr ] | "when" expr [ "keep" ] ] ) NL ;
+options  = [ "as" ( "shape" type-expr | "remote" "X3RS" ) ]
+           [ "else" ( "empty" "(" [ named-args ] ")" | call ) ]
+           [ "transient" ] ;
+mutation = "mutation" NAME [ "as" ( "shape" type-expr | "remote" "X3RS" ) ] [ "queue" | "parallel" ]
            [ "refreshes" NAME { "," NAME } ] [ "then" NAME ]
            [ "on" "failed" "(" NAME ")" block( statement ) ] ;
 ```
 
-The clauses go in this order. The clauses of a mutation can also go on indented lines under it.
+The clauses of a mutation, and the clauses of a paginated `resource`, can also go on indented lines under it.
 
 ```contract
 type Note = {
@@ -649,7 +684,7 @@ component App:
 | `with a, b` | Passes these values as further arguments. |
 | `for x in xs key=x` | One request for each item. It excludes `with`, `when` and `else`. |
 | `pages … limit N` | Reads a list page by page, up to `N` pages. `more` asks for the next one. It excludes `with`, `else`, `keep` and `for`. |
-| `else empty()` | The value until the first answer. |
+| `else empty(…)`, `else source(…)` | The value until the first answer: a zero record with optional field overrides (`empty(field=val)`), or a fallback source call. |
 | `keep` | Keeps the last answer while a new one is on its way. |
 | `transient` | Leaves the answer out of the cache for the next launch. |
 | `queue`, `parallel` | Sends a mutation's requests one after another, or all at once. Without either, a new `send` replaces the one in flight. |
@@ -697,29 +732,30 @@ component App:
 - `mount` starts the timer when the component appears. `when` runs it while the condition is true. `key=` starts it again when the value changes.
 - `every` and a `mount` task's `after` need a literal duration. With `when` or `key=`, `after(delay, act)` reads the delay in milliseconds each time the timer starts.
 - `change(act)` calls the action when the `key=` value changes. It needs `key=` and takes no options.
-- `wait=` holds the action for the next frame, the next update, the end of a scroll or an idle moment. `max=` limits that wait in milliseconds, for `scrollend` and `idle`. `tolerance=` lets the host group timers, and cannot be used with `wait=`. `every(frame, …)` takes no `wait=` or `tolerance=`.
+- `wait=` holds the action for the next frame, the next update, the end of a scroll or an idle moment. `max=` limits that wait in milliseconds (`1` to `4,294,967,295`), for `scrollend` and `idle`. `tolerance=` (`0` to `4,294,967,295`) lets the host group timers, and a positive tolerance cannot be used with `wait=`. `every(frame, …)` takes no `wait=` or `tolerance=`.
 
 ### Sequences and tools
 
 ```text
 sequence = "sequence" NAME gate block( "play" "(" expr { "," arg } ")" NL ) ;
-tool     = "tool" NAME ( "reads" | "writes" [ "additive" ] | "destroys" )
-           [ "idempotent" ] [ "closed" ] STRING "=" NAME
-           { "returns" expr | "fails" "when" expr | "available" "when" expr } NL ;
+tool     = "tool" NAME ( "reads" | "writes" | "destroys" )
+           { "additive" | "idempotent" | "closed" } STRING "=" NAME
+           [ "returns" expr ] [ "fails" "when" expr ] [ "available" "when" expr ] NL ;
 ```
 
 A `sequence` describes tracks of sounds and notes on one clock. `contract build` accepts the declaration, but `exact check` refuses it on all five hosts. Its `play` takes the tracks then `bpm=` or `clock=`, and any of `from=`, `countIn=`, `clockOut=` and `ended=`.
 
-A `tool` offers a root action to an agent or the system. Its string describes it to the caller. The `returns`, `fails when` and `available when` clauses can go on indented lines.
+A `tool` offers a root action to an agent or the system. Its string describes it to the caller. Each modifier (`additive`, `idempotent`, `closed`) can appear at most once in any order, and `additive` is valid only with `writes`. The `returns`, `fails when` and `available when` clauses appear at most once each in that order, and can go on indented lines.
 
 ### Actions
 
 ```text
-action    = "action" NAME [ "(" [ params ] ")" ] block( statement ) ;
+action    = "action" NAME [ "(" [ act-param { "," act-param } [ "," ] ] ")" ] block( statement ) ;
+act-param = NAME [ ":" type-expr [ where ] ] ;
 statement = "requires" expr NL
           | NAME "=" expr NL
           | "let" NAME "=" expr NL
-          | NAME "(" [ args ] ")" NL
+          | NAME [ "." NAME ] "(" [ args ] ")" NL
           | "send" NAME "=" call NL
           | ( "refresh" | "more" | "retry" ) NAME NL
           | "write" [ NAME "=" ] NAME "." write-op "(" args ")" NL
@@ -733,14 +769,14 @@ write-op  = "add" | "put" | "set" | "remove" ;
 | Statement | Rule |
 | --- | --- |
 | `requires cond` | Comes first. It is checked only when an [`assert`](#assert-and-preview) runs the action, and the app does not include it. Use an `if` to stop an action in the app. |
-| `count = count + 1` | Writes a state, the router, or `none` to a mutation. A derived value cannot be written (`type-assign-not-state`). |
+| `count = count + 1` | Writes a state, the router, or an `option<T>` (`none` or `some(…)`) to a mutation. A derived value cannot be written (`type-assign-not-state`), nor a `data` binding (`type-assign-const`). |
 | `let next = count + 1` | Names a value for the rest of its block. It cannot be written again (`type-let-reassign`) or reuse a name in scope (`type-let-shadow`). |
-| `reset()` | Runs another action or a [host command](#host-commands). |
+| `reset()`, `mod.cmd(…)` | Runs another action, a [host command](#host-commands) or a module command. |
 | `send saved = save(draft)` | Starts a request for a mutation (`type-send-not-mutation`). |
 | `refresh`, `retry` | Asks a resource again. `retry` does so only when it failed. |
 | `more feed` | Asks for the next page of a resource with `pages` (`type-more-not-paginated`). |
 | `write notes.add(…)` | Changes an `origin` collection. |
-| `match value:` | Runs one case of an option or an enum. |
+| `match value:` | Runs one case of an option, an enum, a `string` (with `_`) or a resource or mutation (`Outcome`). |
 
 An action with an empty body does nothing. The compiler works out what an action writes, so an Exact 2 `writes` clause is refused (`syntax-writes-clause`).
 
@@ -749,22 +785,25 @@ An action with an empty body does nothing. The compiler works out what an action
 A `view` holds exactly one root element (`lower-one-root`). The root cannot be an `if`, a `for` or a `match` (`lower-root-region`): put those in a `column` or a `main`.
 
 ```text
-node      = element | use-node | if-node | for-node | match-node | let-node
-          | "children" NL | "@" NAME NL | "outlet" NL | with-node ;
-element   = TAG [ "#" NAME ]
-            ( "(" [ ( content | attr ) { "," attr } [ "," ] ] ")" | [ content ] { attr } )
-            [ block( attr-line | style-state | part | media | node ) ] ;
-attr-line = attr { attr } NL ;
-content   = expr ;
-use-node  = NAME "(" [ args ] ")" [ "key" "=" expr ]
-            [ block( node | "@" NAME [ "when" expr ] block(node) ) ] ;
-attr      = NAME [ "." NAME ] "=" value | NAME ;
-if-node   = "if" expr block(node) { "elif" expr block(node) } [ "else" block(node) ] ;
-for-node  = "for" NAME [ "," NAME ] "in" expr [ "key" "=" expr ] block(node)
-            [ "empty" block(node) ] ;
-match-node = "match" expr block( [ "case" ] pattern block(node) ) ;
-let-node  = "let" NAME "=" expr NL ;
-with-node = "with" "style" "(" attr { "," attr } ")" block(node) ;
+node         = element | use-node | if-node | for-node | match-node | let-node
+             | "children" NL | "@" NAME NL | "outlet" NL
+             | "empty" NL | "?" NL | with-node ;
+element      = TAG [ "#" NAME ]
+               ( "(" [ ( content | attr ) { "," attr } [ "," ] ] ")" | [ content ] { attr } )
+               [ block( attr-line | style-state | part | media | node | section-node ) ] ;
+attr-line    = attr { attr } NL ;
+content      = expr ;
+use-node     = NAME "(" [ args ] ")" [ "key" "=" expr ] [ block( node | fill ) ] ;
+fill         = "@" NAME [ "when" expr ] ( for-node | block(node) ) ;
+section-node = "@" NAME [ "(" [ attr { "," attr } ] ")" ] [ "when" expr ]
+               ( for-node | block(node) ) ;
+attr         = NAME [ "." NAME ] "=" value | NAME ;
+if-node      = "if" expr block(node) { "elif" expr block(node) } [ "else" block(node) ] ;
+for-node     = "for" NAME [ "," NAME ] "in" expr [ "key" "=" expr ] block(node)
+               [ "empty" block(node) ] ;
+match-node   = "match" expr block( [ "case" ] pattern block(node) ) ;
+let-node     = "let" NAME "=" expr NL ;
+with-node    = "with" "style" "(" attr { "," attr } ")" block(node) ;
 ```
 
 ### Elements
@@ -786,7 +825,10 @@ component App:
 - Put an element's content first: `text("Hi")`, `button("Save", …)`, `link("Docs", …)`, `image("symbol:…", …)`. The headings `h1` to `h6` take content too.
 - In the form without parentheses, put a value with operators in parentheses: `opacity=(on ? 1 : 0.5)`.
 - `tag#name` sets the element's `id`.
-- In parentheses, a bare name passes the value of the same name: `input(value, …)` is `input(value=value, …)`. `autofocus`, `switch` and `multiple` stand for `true`.
+- In parentheses, a bare name passes the value of the same name: `input(value, …)` is `input(value=value, …)`. Bare `autofocus` (on any element), `switch` and `multiple` (on `input`), and `document` (on `scroll`) stand for `true`.
+- Use `bind=stateName` or `bind=draft.front` to edit a state or one field of a record in that state. On `textarea`, `select` and `input`, the binding supplies the value and update action. Omit `value`, `checked`, `input` and `change`. An `input` can use a literal type of text, search, email, url, tel, password, checkbox, range, date, time or datetime-local.
+- On macOS, `bind=selected` on a `list virtualized=true` with one keyed loop keeps the selected keys in a root state. Give each list its own list of keys or optional list of keys.
+- A `list` accepts `@section` blocks: `@header`, `@sticky`, `@grid(columns=N)` (`1` to `64`, default `2`), `@rows`, `@loading` / `@loading-more`, `@error` / `@error-more`, `@empty` and `@footer` (with optional `when cond` and optional inline `for`). A `virtualized=true` list accepts only `@rows` and `@empty` (`lower-virtualized-list-slot`, `lower-grid-virtualized`).
 - A handler names an action, with or without arguments: `press=save` or `press=remove(item.id)`.
 - `part="title"` names a part from the component's `parts` section.
 - An attribute can appear once (`syntax-duplicate-attr`).
@@ -823,11 +865,11 @@ component App:
 - `Card(id=selected) key=selected` gives one child a string, finite number or Boolean key. While the key stays equal, the child receives new props and keeps its state. Changing the key starts the child and its descendants afresh. Inside the parentheses, `key` is an ordinary prop.
 - `for` needs `key=`, a value that no two items share, so that each row keeps its state. A loop over a collection takes no `key=`.
 - `empty:` follows a `for` at the same indentation, and draws when the list has no items.
-- `match` draws one case of an option, an enum, a string or the outcome of a resource or mutation. The outcome cases are `Ok(value)`, `Pending` and `Failed(e)`. Every mutation also has an `Idle` case. A resource has one only if it declares `when`.
+- `match` draws one case of an option, an enum, a string or the outcome of a resource or mutation. The outcome cases are `Ok(value)`, `Pending` and `Failed(e)`. Every mutation also has an `Idle` case. A resource needs `when` to admit `Idle` (`type-match-unreachable`).
 
 ### Local defaults
 
-`with style(…):` sets text and colour rows for the nodes inside it, without adding an element. It takes only properties that children inherit, such as `color`, `font-size`, `font-weight`, `text-align` and `color-scheme` (`syntax-with-style-non-inherited`).
+`with style(…):` sets inherited text and colour rows for the nodes inside it, without adding an element. It accepts only these 11 properties: `color`, `font-size`, `font-weight`, `font-family`, `font-style`, `line-height`, `letter-spacing`, `text-align`, `color-scheme`, `direction` and `accent-color` (`syntax-with-style-non-inherited`).
 
 ```contract
 component App:
@@ -867,7 +909,7 @@ unary      = { "-" | "!" } postfix ;
 postfix    = primary { "." NAME [ "(" [ args ] ")" ] | "?." NAME
            | "with" "{" update { "," update } [ "," ] "}" } ;
 update     = NAME ":" expr ;
-primary    = NUMBER | STRING | template | "true" | "false" | "none"
+primary    = NUMBER | LENGTH | STRING | template | "true" | "false" | "none"
            | "some" "(" expr ")" | list | "(" expr ")" | match-expr
            | "parseId" "<" NAME [ "," ( "string" | "number" ) ] ">" "(" expr ")"
            | NAME [ "(" [ args ] ")" ] | "?" ;
@@ -876,7 +918,7 @@ args       = arg { "," arg } [ "," ] ;
 arg        = expr | NAME "=" expr | arrow ;
 arrow      = ( NAME | "(" [ NAME { "," NAME } ] ")" ) "=>" expr ;
 match-expr = "match" expr "{" "case" pattern "=>" expr { [ "," ] "case" pattern "=>" expr } [ "," ] "}" ;
-match-block = "match" expr block( [ "case" ] pattern ":" expr NL ) ;
+match-block = "match" expr block( [ "case" ] pattern ( ":" | "=>" ) expr NL ) ;
 pattern    = "some" "(" NAME ")" | "none"
            | [ NAME "." ] NAME [ "(" binding { "," binding } ")" ]
            | STRING { "|" STRING } | "_" ;
@@ -889,9 +931,11 @@ binding    = NAME | "_" ;
 
 ### match
 
-A `match` must cover every case. Write cases in any order, with `_` last to cover the rest. A string enum's cases are strings, which `|` can join. A plain string needs a final `_` (`type-match-nonexhaustive`). Compare numbers with `==`.
+A `match` must cover every case. Write cases in any order, with `_` last to cover the rest. A string enum or a plain `string` matches quoted strings, which `|` can join. A plain string needs a final `_` (`type-match-nonexhaustive`). Compare numbers with `==`.
 
 An option has two cases, `some(x)` and `none`. You can replace the second case with `_`. For example, `match note { case none => "Empty", case _ => "Saved" }` tests for a value without naming it. Cover both cases (`contract-match-arms`) unless this is a view, where omitting `none` draws nothing for a missing value.
+
+A `match` expression in braces also reads a resource or a mutation. Its cases are `Ok(v)`, `Pending` and `Failed(e)`, plus `Idle` for a mutation or a resource with `when`.
 
 ```contract
 enum Size = Small | Medium | Large
@@ -918,7 +962,7 @@ component App:
       button("Grow", press=grow)
 ```
 
-Use the form in braces anywhere an expression goes. An indented `match` expression works as the result of a `fn` block or one of its `if` branches.
+Use the form in braces anywhere an expression goes. An indented `match` expression works as the result of a `fn` body (including an indented `fn … =` body) or one of its `if` branches.
 
 ### Options
 
@@ -942,7 +986,7 @@ A file input passes a list of `Picked` records to its `change` action. To add a 
 
 Give the size in bytes, dimensions in pixels and duration in seconds. Use `none` for unknown dimensions or duration. Building or updating a `Picked` record does not read the file or grant access to it.
 
-List methods leave the original list unchanged. Use `xs.concat([x])`, `xs.append(x)` or `xs.prepend(x)` instead of a spread. `xs.prepend(x, 20)` also keeps only the first 20 items.
+List methods leave the original list unchanged. Use `xs.concat([x])`, `xs.append(x)`, `xs.prepend(x)` or `xs.toggle(x)` instead of a spread. `xs.prepend(x, 20)` and `xs.toggle(x, 20)` also keep at most the first 20 items.
 
 ### Types
 
@@ -963,15 +1007,15 @@ type-atom   = "number" | "string" | "bool" | NAME
 | `T[]`, `T[20]` | A list, and a list of at most 20 items. The limit is 1 to 4,294,967,295 (`syntax-list-maximum`). `number[2][3]` holds up to three lists of at most two numbers each. |
 | `T?` | A `T` or `none`. `option<T>` is the same type, and `option<T>[]` is a list of options. |
 | `enum<"a", "b">` | One of these strings. |
-| `Id<Book>`, `Id<Book, number>` | An ID for one `Book`. The default is `string`. Use `parseId<Book>("b1")` for text or `parseId<Book, number>(4)` for a number. |
-| `action`, `action(string)` | The type of a prop that takes an action. |
+| `Id<Book>`, `Id<Book, number>` | An ID for one `Book`. The default is `string`. Use `parseId<Book>("b1")` for text, `parseId<Book, number>(4)` for a number, and `formatId(id)` to turn an ID into a string. |
+| `action`, `action()`, `action(string)` | The type of a prop that takes an action (parameters can carry optional names, such as `action(id: string)`). Cannot take `[]` or `?`. |
 | `Book`, `Size` | A declared `type` or `enum`. |
 
 `list<T>` is the Exact 2 spelling (`syntax-list-type`).
 
-The two results of a ternary need compatible types. For `+`, use two numbers or two strings (`type-operand`).
+Both sides of an operator need compatible types (`type-operand`), and the branches of a ternary or `match` do too (`type-branches`).
 
-`where` narrows a type. A `number where 0..10` is a number from 0 to 10, and a `string where !isEmpty` has at least one character. The compiler must be able to prove the condition (`type-refinement-unproved`). For example, `max(0, min(10, n))` keeps `n` in range.
+`where` narrows a type. A `number where -10..10` is a number from -10 to 10, and a `string where !isEmpty` or `T[] where !isEmpty` has at least one character or item. The compiler must be able to prove the condition (`type-refinement-unproved`). For example, `max(0, min(10, n))` keeps `n` in range.
 
 ### Forms from JavaScript and Exact 2
 
@@ -992,14 +1036,15 @@ A program can follow the grammar and still be refused. These rules cover names, 
 
 ### Names
 
-- The props, states, derived values, resources, mutations and actions of a component share one set of names (`type-duplicate-name`).
-- A `let`, an action and a method cannot reuse a name that is already in scope (`type-let-shadow`, `syntax-method-shadowed`).
+- The props, `inject` bindings, states, derived values, resources, mutations and actions of a component share one set of names (`type-duplicate-name`).
+- A `let` cannot reuse a name that is already in scope (`type-let-shadow`). A `fn`, `type` or `action` cannot share the name of a built-in method (such as `trim`, `map` or `length`) that the same file calls with dot syntax (`syntax-method-shadowed`).
 - Actions cannot call each other in a loop (`syntax-call-cycle`), derived values cannot depend on each other in one (`type-derive-cycle`), and a component cannot use itself (`syntax-inline-depth`).
 - A state whose type cannot be inferred, such as `state items = []` that nothing writes, needs a type (`type-cannot-infer`).
 
 ### State and actions
 
-- Every read in an action sees the state from before the action. Reading a state after writing it is refused (`analyze-read-after-assign`): keep the new value in a `let`.
+- Every read in an action sees the state from before the action. To use a new value, keep it in a `let`. Reading the state after writing it is refused (`analyze-read-after-assign`).
+- In one block without branches, successive `draft = draft with { … }` updates can change different fields of the same record. To change one field twice, compute its final value and write it once.
 - An action's writes take effect together when it ends.
 - One path through an action sends a mutation at most once (`analyze-send-twice`), unless the mutation is `queue` or `parallel`.
 - One path through an action makes at most 8 collection writes (`lower-collection-write-limit`).
@@ -1008,9 +1053,9 @@ A program can follow the grammar and still be refused. These rules cover names, 
 
 | Member | Place |
 | --- | --- |
-| `persist`, `tool` | The root component (`type-persist-child`, `tool-root`). |
-| `routes`, `app` | Once in an app. |
-| A child's `resource` | At a fixed use, under `if` and view `match` arms, in a route screen or in a keyed row as described below. An option `match` arm or a tab panel cannot own it. |
+| `persist`, `tool`, `sequence`, list `resource … for …` | The root component (`type-persist-child`, `tool-root`, `type-child-resource`, `syntax-child-request-place`). Host-owned resources other than device facts (`exactViewport`, `exactPage`) are also root-only or on a route screen rendered only through `outlet`. |
+| `routes`, `app`, `collection` | Once in an app (`type-collection-count` for a second collection). |
+| A child's `resource` | At a fixed use, under `if` and view `match` arms, in a route screen or in a keyed row as described below. An option `match` arm, a tab panel or a use with its own `key=` cannot own it (`syntax-child-request-place`). On a route screen, it cannot use `pages`, `keep` or `for` (`syntax-resource-pages-for`, `type-route-resource-keep`). |
 | A child's `mutation` | At a fixed use or under `if` and view `match` arms. A row, an option `match` arm, a tab panel, a route screen or a component `key=` cannot own it (`syntax-child-request-place`). |
 | A child's `task` | At a fixed use or under `if` and view `match` arms. In a keyed `for` row, a child that keeps its own state in a component frame can own `after`, `every` or `every(frame)` without scheduling options. A virtualized list accepts the call directly. On hosts that accept `listStyle="none"` (all except Windows), a non-virtualized list with that style can wrap the call in a `column`, `row` or `view`. Keep tasks outside option `match` arms, tab panels and route screens. |
 | `chrome` | A component that a route draws (`lower-chrome-non-route`). |
@@ -1048,11 +1093,15 @@ Read the value directly. To show when a read is idle, test its `when` condition 
 
 - Use `press` on a control or give the element a widget role, as in `text "Apple" role="option" press=choose`. A computed role can come from state or data. Each literal arm must name a widget, including `row`, or clear the role with `""` or `"none"`. At least one arm must be able to name a widget (`lower-press-not-control`).
 - A [hidden mark](accessibility.md#focus) with a literal `aria-hidden=true` can also take `press` if the same action is available another way.
-- A field needs a name, such as `aria-label` (`lower-control-unnamed`).
+- Give each control an accessible name with `aria-labelledby` or `aria-label` (`lower-control-unnamed`). A `label` can name a field. Buttons, links, options and some widget roles also take their name from their text or an image’s `alt`. A control showing only an unnamed image or SVG needs a name of its own (`lower-control-image-unnamed`).
 
 ### Restrictions on the web
 
 The web compiler selects a script for the page’s actions and [state-bound attributes](controls.md#state-bound-attributes-on-the-web). If it cannot translate an expression or action, `exact check web` points to it with `web.static-required`.
+
+- An action cannot send and assign the same mutation. Move the assignment to a separate action.
+- A route screen’s `resource` cannot read the screen’s own state. Pass a query parameter or filter the results locally.
+- Expressions that run in the browser cannot call `sin`, `cos`, `formatDecimal`, `elementFromPoint`, `elementsFromPoint` or `sharedFiles`. In an action, use `frame`, `measure` or `rangeFrame` to [measure elements](geometry.md#the-functions).
 
 ### Compile limits
 
@@ -1061,9 +1110,10 @@ The web compiler selects a script for the page’s actions and [state-bound attr
 | Nested parentheses, calls and lists in an expression | 64 | `syntax-expression-depth` |
 | Depth of an expression, counting each operator | 100 | `syntax-expression-depth` |
 | Nested `if` and `match` statements | 64 | `syntax-statement-depth` |
+| Nested component uses | 32 | `syntax-inline-depth` |
 | Nested view nodes | 256 | `syntax-view-depth` |
-| Nested types, such as a list of records of lists | 64 | `type-too-deep` |
-| Styles in one `class=` choice | 16 | `type-class-name` |
+| Nested types, such as a list of records of lists | 64 (128 written syntax) | `type-too-deep`, `syntax-type-depth` |
+| Styles in one `class=` choice | 16 | `type-class-limit` |
 | Errors in one report | 20 | The compiler still reports typed holes and reads after writes past this limit. |
 
 ### Evaluation limits
@@ -1077,13 +1127,13 @@ These limits apply each time the app evaluates an action, a derived value or a p
 | Reads of derived values | 65,536 |
 | Nesting of a value, such as lists in records in lists | 64 |
 | Values in one list, record or option, counting nested ones | 16,777,216 |
-| Length of a string that an expression builds | 64 MiB |
+| Length of one string, or total string bytes inside one list, record or option | 64 MiB |
 
 An evaluation that passes a limit stops, and its result is discarded. The compiler warns when it cannot prove that the list steps stay within the limit (`lower-termination-bound`). Give the list a maximum, as in `state items: Item[256] = []`, or cut it with `slice` first. [Evaluation limits](contract.md#evaluation-limits) in the guide has an example.
 
 ## Built-in tags
 
-The compiler has 102 tags, including the headings `h1` to `h6`. Other tags with a hyphen, such as `map-view`, come from [native modules](../../@main/modules/AUTHORING.md). `contract vocab <tag>` prints what a tag sets.
+The compiler has 105 tags, including the headings `h1` to `h6`. Other tags with a hyphen, such as `map-view`, come from [native modules](../../@main/modules/AUTHORING.md). `contract vocab <tag>` prints what a tag sets.
 
 ### Layout and structure
 
@@ -1100,7 +1150,7 @@ The compiler has 102 tags, including the headings `h1` to `h6`. Other tags with 
 | `table`, `caption`, `thead`, `tbody`, `tfoot`, `tr`, `th`, `td` | A table. `colspan` and `rowspan` go on a cell, and `scope` on a `th`. A `rowspan` of 0 covers the rest of the row group. | All five. Linux refuses `colspan` and `rowspan`. |
 | `dl`, `dt`, `dd` | A list of terms and descriptions. | All five. Only the web accepts a `dd` directly inside a `for`. |
 | `dialog` | A modal dialog. | All five |
-| `head` | A page's `title`, `description`, `image`, `canonical`, `robots`, `status` and `edited`. | All five |
+| `head` | A page's `title`, `description`, `image`, `canonical`, `robots`, `status` and `edited`. | All five. The web refuses `edited`; Linux accepts only `title`, `description` and `status`. |
 
 ### Text
 
@@ -1129,13 +1179,15 @@ Each column of text is 130 px tall. The first block stretches to the width of it
 
 Switch with `writing-mode=(vertical ? "vertical-rl" : "horizontal-tb")`. The default is `horizontal-tb`. Omit the attribute on native hosts and in terminal entries.
 
-On the vertical `text` itself, use physical sides such as `padding-top` and `margin-right`. Exact refuses `padding-inline`, `padding-block`, `margin-inline` and `margin-block` there. Keep Markdown and inline images outside the preview. Leave `text-overflow`, `line-clamp` and `text-box-trim` at their defaults. Set `hyphens="auto"` and `text-wrap="balance"` only on a surrounding box if you want the preview to inherit them. Put `columns`, `column-count` or `column-width` on a surrounding box so each vertical line can use the full height.
+On the vertical `text` itself, use physical sides such as `padding-top` and `margin-right`. Exact refuses `padding-inline`, `margin-inline`, their `-start` and `-end` sides, `padding-block` and `margin-block` there. Keep Markdown and inline images outside the preview. Leave `text-overflow`, `line-clamp` and `text-box-trim` at their defaults. Set `hyphens="auto"` and `text-wrap="balance"` only on a surrounding box if you want the preview to inherit them. Put `columns`, `column-count` or `column-width` on a surrounding box so each vertical line can use the full height.
 
 ### Controls
 
 | Tags | Meaning | Hosts |
 | --- | --- | --- |
 | `button`, `link` | A button, and a link with `href`. | All five |
+| `label` | A title and one `input`, `textarea` or `select`. Put the title in a `text` inside the label. | All five. On Android, wrap only a text field or `textarea`. |
+| `fieldset`, `legend` | A group of controls and its caption. Put `legend` directly inside `fieldset`. The group’s `disabled` setting applies to every control except those inside its first legend. | All five |
 | `input`, `textarea` | A field. `type` chooses its kind. | All five. [Controls on each host](controls.md) lists the types. |
 | `select`, `option` | A choice from a list. | All five |
 | `progress` | A progress bar with `value`, or a spinner without it. | All five. `start` with `end` runs on iOS, macOS and Android. |
@@ -1146,8 +1198,8 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | --- | --- | --- |
 | `image` | A picture or a `symbol:` icon. | All five |
 | `video` | A video. | Web, iOS, macOS, Android |
-| `audio` | A sound with playback events. | Web, iOS |
-| `canvas` | A surface that a module or a game draws. | macOS, Android. The web needs a module or a game that draws it. |
+| `audio` | A sound with playback events. | Web and standalone iOS apps. On iOS, omit `controls`. For background audio, include `"audio"` in `host.ios.backgroundModes` and set `audio_session` to `"playback"` or `"playback-mix"`. |
+| `canvas` | A surface that a module or a game draws. | macOS, Android. Web, iOS and Linux need a drawing module or a game. |
 | `iframe` | Another page. Set `sandbox`. | Web, Android. macOS takes a local HTML file or a `data:text/html` URL. |
 | `remote-surface`, `widget-surface` | A place for content from a server or a widget. | Web, iOS, macOS, Android |
 
@@ -1157,27 +1209,33 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | --- | --- |
 | `svg`, `g`, `path`, `line`, `rect`, `circle`, `ellipse`, `polyline`, `polygon` | All five |
 | `text` in an `svg`, `tspan`, `defs`, `linearGradient`, `radialGradient`, `stop`, `use`, `symbol`, `mask`, `pattern`, `marker`, `foreignObject` | Web |
-| `clipPath`, `filter` | None yet |
-| `feBlend`, `feColorMatrix`, `feComponentTransfer`, `feComposite`, `feConvolveMatrix`, `feDiffuseLighting`, `feDisplacementMap`, `feDistantLight`, `feDropShadow`, `feFlood`, `feFuncA`, `feFuncB`, `feFuncG`, `feFuncR`, `feGaussianBlur`, `feMerge`, `feMergeNode`, `feMorphology`, `feOffset`, `fePointLight`, `feSpecularLighting`, `feSpotLight`, `feTile`, `feTurbulence` | None yet |
+| `clipPath` | Web, which refuses a `clip-path="url(#id)"` reference to it |
+| `filter`, `feBlend`, `feColorMatrix`, `feComponentTransfer`, `feComposite`, `feConvolveMatrix`, `feDiffuseLighting`, `feDisplacementMap`, `feDistantLight`, `feDropShadow`, `feFlood`, `feFuncA`, `feFuncB`, `feFuncG`, `feFuncR`, `feGaussianBlur`, `feMerge`, `feMergeNode`, `feMorphology`, `feOffset`, `fePointLight`, `feSpecularLighting`, `feSpotLight`, `feTile`, `feTurbulence` | Web |
 
 ### HTML names with another spelling
 
-`div`, `a` and `img` compile as `view`, `link` and `image`. These names are refused, and the message gives the one to use:
+`div`, `a` (with content, attributes or children) and `img` compile as `view`, `link` and `image`. These names are refused, and the message gives the one to use:
 
 | Name | Write |
 | --- | --- |
-| `span`, `b`, `i`, `small`, `code`, `pre`, `label` | `text`, styled with attributes |
+| `span`, `b`, `i`, `small`, `code`, `pre`, `paragraph`, `subtitle` | `text`, styled with attributes |
+| `heading` | `h1` to `h6` |
 | `br` | A new `text`, or `\n` with `white-space="pre-line"` |
 | `form` | Nothing. Enter in a field is its `submit`, and a `button` has `press`. |
 | `details`, `summary` | A `button` that changes a state, and an `if` |
+| `hstack`, `vstack`, `stack`, `flex` | `row` or `column` |
+| `container`, `card` | `view` (or `column`, `row`), styled with a `style` |
+| `divider` | `hr` |
 | `grid` | `view display="grid"` |
 | `spacer` | `view flex=1` |
 | `picture`, `icon` | `image` |
 | `title`, `meta` | `head` |
 
+The compiler also refuses unsupported SVG tags (`textPath`, `feImage`, `hatch`, `hatchpath`, `mesh`, `meshgradient`, `solidcolor`, `animate`, `animateTransform`, `animateMotion` and `set`) with targeted messages.
+
 ### Attributes
 
-An attribute is a CSS property (`padding`, `font-size`), an HTML or ARIA attribute (`href`, `aria-label`), an [event](#events), or one of Exact's own. Exact's own names start with `-exact-` or are in camel case, such as `testId`.
+An attribute is a CSS property (`padding`, `font-size`), an HTML or ARIA attribute (`href`, `aria-label`), an [event](#events), or one of Exact's own. Exact's own names start with `-exact-`, use camel case (such as `testId`), or use hyphenated names (such as `estimated-item-height` and `reach-margin`).
 
 - A length without a unit is in pixels: `padding=12`.
 - `position` takes `"static"`, `"relative"`, `"absolute"`, `"sticky"` or, on the web, [`"fixed"`](styles.md#pin-a-header-or-button-on-the-web).
@@ -1223,24 +1281,24 @@ Android refuses the range in this example, and Linux refuses its `::slider-track
 | Part | Element | Rows | Hosts |
 | --- | --- | --- | --- |
 | `::placeholder` | `input`, `textarea` | `color` | All five, with a literal colour |
-| `::selection` | A field, or `text` with `user-select="text"` | `background-color` | Web, iOS, macOS. Android accepts it on a field. |
+| `::selection` | A field, `text`, or a container | `color`, `background-color` | Web, iOS, macOS, Android (Android refuses `user-select="text"`, not `::selection`) |
 | `::backdrop` | `dialog` | `background-color`, `backdrop-filter` | Web |
 | `::slider-track` | A range `input` | `height`, `background-color` | Web, iOS, macOS |
 | `::slider-fill` | A range `input` | `background-color` | Web, iOS, macOS |
 | `::slider-thumb` | A range `input` | `width`, `background-color`, `box-shadow`, `transition` | Web, iOS, macOS |
 | `::color-swatch` | A colour `input` | `border-width`, `border-radius` | Web, iOS, Android |
 
-Slider part colours are literal, such as `#808080`. `:hover::slider-thumb` and `:active::slider-thumb` set the shadow of the thumb in those states.
+Slider part colours must be 6- or 8-digit hex literals (`#RRGGBB` or `#RRGGBBAA`), and `transition` on `::slider-thumb` accepts a single easing transition on `box-shadow`. `:hover::slider-thumb` and `:active::slider-thumb` set the shadow of the thumb in those states.
 
 | State | Hosts |
 | --- | --- |
 | `:hover`, `:focus-visible` | Web |
-| `:active` | Web, iOS, Android |
+| `:active` | Web, iOS, Android. iOS and Android accept `background-color`, `opacity` and `scale` only (`color` and `cursor` are web-only). |
 | `:disabled`, `:checked` | All five |
 
-A native control draws its own states, so a state block needs an element that you style yourself, such as a `button` with `appearance="none"` (`lower-state-target`). The rows of a state are literals (`lower-state-literal`).
+A native control draws its own states, so most state blocks need an element that you style yourself, such as a `button` with `appearance="none"` (`lower-state-target`). Native buttons and list rows still accept `:active`, and native controls accept `:focus-visible` with `outline*` rows. `:hover` and `:focus-visible` require literal rows (`lower-state-literal`), while `:active`, `:disabled` and `:checked` accept expressions on an element (inside a plain `style`, all rows are literals).
 
-An element accepts `@media` with `min-width` or `max-width`. Put `prefers-reduced-motion` in a `style`.
+An element accepts `@media` with `min-width` or `max-width`. Put `prefers-reduced-motion: reduce` in a `style`.
 
 ### Popover position-area
 
@@ -1278,20 +1336,22 @@ component App:
 
 Here `"name"` is the written argument, `value` the event's value and `event` its record. An action with the wrong parameters is refused, and the message shows the ones to declare (`analyze-handler-arity`).
 
-The tables give the values in order. **Hosts** lists the hosts whose `exact check` accepts the event. A host may not send it yet: see [Interactions across hosts](interactions.md).
+The tables give the values in order. **Hosts** lists the hosts whose `exact check` accepts the event. See [Interactions across hosts](interactions.md) for which events each host sends.
 
 ### Controls
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `press` | A control or a hidden mark | | `MouseEvent` | All five. Only the web and macOS accept reads of `detail`, the click count. |
+| `press` | A control or a hidden mark | | `MouseEvent` | All five. The web, macOS, iOS and Android accept `detail`, the click count. On iOS and Android, use an ordinary button. Native actions such as alert buttons have no click count. |
 | `input`, `change` | A text field, `textarea` or `select` | `value: string` | `InputEvent` | All five |
 | `input`, `change` | A range `input` | `value: number` | `InputEvent` | Web, iOS, macOS, Linux |
-| `change` | A checkbox or switch | `checked: bool` | `InputEvent` | All five |
-| `change` | A file `input` | `files: Picked[]` | `InputEvent` | iOS, Linux. The web needs [a module that picks files](../../@main/web/DATA.md). |
+| `change`, `input` | A checkbox or switch | `checked: bool` | `InputEvent` | All five for a switch (`input type="checkbox" switch`). iOS refuses a plain checkbox. |
+| `change`, `input` | A radio `input` | `value: string` | `InputEvent` | Android |
+| `change`, `input` | A file `input` | `files: Picked[]` | `InputEvent` | iOS, Linux. The web needs [a module that picks files](../../@main/web/DATA.md) and refuses the `InputEvent` record. |
 | `cancel` | A file `input` | | | The same as `change` on a file `input` |
-| `submit` | A field | | | All five |
+| `submit` | A single-line `input` (not `textarea`) | | | All five |
 | `beforeinput` | A text field | | `InputEvent` | None yet |
+| `compositionend` | A plain text `input` or `textarea` | `value: string` (the whole field) | `CompositionEvent` | Web, iOS, macOS, Android |
 | `select` | A text field | | `InputEvent` | Web |
 | `select` | A Markdown editor | `selection: MarkdownSelection` | | Web |
 | `selectionchange` | A text field | | `InputEvent` | Web, iOS, macOS |
@@ -1347,12 +1407,13 @@ Native hosts always supply `none` for `relatedTarget` and refuse reads of `withi
 | --- | --- | --- | --- | --- |
 | `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS |
 | `hover` | Any element | `hovered: bool` | | All five |
-| `contextmenu` | Any element | | `PointerEvent` (web, macOS) | All five |
-| `dblclick`, `longpress` | Any element | | | All five. iOS needs a matching `gesture`. |
+| `contextmenu` | Any element | | `PointerEvent` | All five. Only the web and macOS send the record. |
+| `dblclick` | Any element | | `TapEvent` | All five. iOS needs a matching `gesture`. macOS refuses the record. |
+| `longpress` | Any element | | | All five. iOS needs a matching `gesture`. |
 | `swipeleft`, `swiperight` | Any element | | | All five. iOS needs a matching `gesture`. |
 | `wheel` | Any element | | `WheelEvent` | Web, macOS |
-| `pan` | Any element | `dx: number`, `dy: number` | | Web, iOS, macOS |
-| `pancancel` | An element with `pan` | | | Web, iOS, macOS |
+| `pan` | Any element | `dx: number`, `dy: number` | | Web, iOS, macOS, Android. Android refuses it beside `gesture`, `reorderFor`, `heightDragFor` or `transformDragFor`. |
+| `pancancel` | An element with `pan` | | | Web, iOS, macOS, Android |
 | `panrelease` | Any element | `vx: number`, `vy: number` | | All five. iOS needs `pan` too. |
 
 On the web, `characterRange` says which character of a `text` the pointer is on:
@@ -1370,18 +1431,18 @@ component App:
 
 `start` and `end` are the offsets that `selectionchange` gives: UTF-16 units of the string, with `end` after the character. The first 生 is 2 to 3 and the second is 6 to 7. Both halves of a glyph give the same range, and 👨‍👩‍👧 is one character. The field is `none` when the pointer is not on a character, when the menu came from the keyboard, and when the element with the handler is not a `text`. The other hosts refuse it.
 
-For iOS, add `gesture="tap(taps=2)"`, `gesture="long-press(…)"`, `gesture="swipe(left)"` or `gesture="swipe(right)"`. Linux refuses the first two, so check both hosts.
+For iOS, add `gesture="tap(taps=2)"`, `gesture="long-press(…)"`, `gesture="swipe(left)"` or `gesture="swipe(right)"`. To read where the tap ended, take a `TapEvent` in the `dblclick` action. Linux accepts the tap as part of a [photo transform gesture](motion.md#gestures).
 
 These events end a drag that resizes or moves an element:
 
 | Event | Values | Hosts |
 | --- | --- | --- |
 | `heightrelease` | `height: number`, `velocity: number` | All five, with `heightDragFor` |
-| `detentrelease` | `target: number`, `velocity: number` | Web, macOS, Android, Linux |
+| `detentrelease` | `target: number`, `velocity: number` | All five. iOS needs a matching `gesture` (`detents(translate, …)`); Linux needs `gesture="detents(translate, …, scroll=handoff)"` on a container. |
 | `transformgeometry` | `bw: number`, `bh: number`, `pw: number`, `ph: number` (the size of the box and its parent) | All five. Use it with `transformrelease`. iOS needs `transformDragFor`. |
 | `transformrelease` | `x`, `y`, `scale`, `vx`, `vy`, `vscale`, all `number` | The same as `transformgeometry` |
 
-`heightDragFor` needs a target whose `height` is a number in state on the web, and a box with a numeric height on Linux.
+`heightDragFor` needs a target whose `height` is a number in state on the web, and a `border-box` container with a numeric `height` on Linux.
 
 ### Scrolling and layout
 
@@ -1389,11 +1450,11 @@ These events end a drag that resizes or moves an element:
 | --- | --- | --- | --- | --- |
 | `scroll` | `scroll`, `list` | `scrollLeft: number`, `scrollTop: number` | `ScrollEvent` | All five |
 | `scrollend` | `scroll`, `list` | | | All five |
-| `scrolldragstart` | `scroll` | | | iOS |
-| `scrolldragend` | `scroll` | | `ScrollDragEvent` | None yet |
+| `scrolldragstart` | `scroll`, `list` | | | iOS |
+| `scrolldragend` | `scroll`, `list` | | `ScrollDragEvent` | None yet |
 | `reachstart`, `reachend` | A virtualized `list` with one `for` | | | All five |
 | `refresh` | `scroll`, `list` | | | Web, iOS, macOS, Linux |
-| `resize` | Any element | `width: number`, `height: number` | `DOMRectReadOnly` | Web, macOS |
+| `resize` | Any element | `width: number`, `height: number` | `DOMRectReadOnly` | Web, macOS. The web refuses the record. |
 | `intersect` | Any element | | `IntersectionObserverEntry` | macOS, standalone iOS. On the web, use a virtualized `list` row or a marker with `intersect-margin`. |
 | `keyboardgeometrychange` | The root `main` | | `KeyboardGeometryEvent` | iOS, macOS, Android, Linux |
 
@@ -1403,10 +1464,13 @@ These events end a drag that resizes or moves an element:
 | --- | --- | --- | --- | --- |
 | `dragstart`, `dragend` | A `link` with `draggable` and `dataTransfer` | | | iOS, macOS, Android, Linux |
 | `dragenter`, `dragover`, `dragleave` | Any element | | `DragEvent` | iOS, macOS, Android. Linux needs a drag source in the same app. |
-| `drop` | An element with `dropAccept` | | `DragEvent` | iOS, macOS, Android, Linux. The web accepts it without `dropAccept`, and its record only in an app with a module that picks files. |
+| `drop` | An element with `dropAccept` | | `DragEvent` | iOS, macOS, Android. Linux needs a drag source in the same app. The web accepts it without `dropAccept`, and its record only in an app with a module that picks files. |
 | `reorderdrop` | A vertical virtualized `list` | `item: string`, `before: string?` | `ReorderEvent` | All five |
 | `reorderdrop` | One keyed section in a `grouped` or `inset-grouped` list | `item: string`, `before: string?` | `ReorderEvent` | Web, iOS |
 | `reorderdrop` | A [fully mounted grid of tiles](interactions.md#reorder-a-grid-of-tiles-on-the-web) | `item: string`, `before: string?` | `ReorderEvent` | Web |
+| `delete` | A `list` row (swipe to delete) | | `ListActionEvent` | iOS, macOS, Android. Android refuses the record. |
+
+On iOS and macOS, a button’s `press` or a row’s `delete` in a list keyed by strings can call `action archive(e: ListActionEvent)`. Pass no arguments at the call site. The action receives the row key in `e.keys`.
 
 ### Clipboard
 
@@ -1424,8 +1488,9 @@ To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `close`, `cancel` | `dialog` | | | All five |
+| `close` | `iframe` | | | Android. macOS needs a local document with `sandbox="allow-scripts"` and a `message` handler. |
 | `toggle` | An element with `popover` | | `ToggleEvent` | Web, macOS |
-| `navigate` | The root with `navigationKey` | `location: string`, which the action can leave out | | All five |
+| `navigate` | The root with `navigationKey` | `location: string` (optional; no call-site arguments) | | All five |
 | `historyswipe` | The root with `navigationKey` | | `HistorySwipeEvent` | macOS |
 | `beforeunload` | Any element | | | Web |
 
@@ -1434,7 +1499,7 @@ To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 | Event | On | Values | Hosts |
 | --- | --- | --- | --- |
 | `load` | `image`, `iframe` | | All five on an `image`. On an `iframe`, Android, web previews and local macOS documents. |
-| `error` | `image`, `video`, `audio` | `message: string` | iOS, macOS, Android and Linux on an `image`. Web on a `video` or `audio`. iOS on an `audio`. |
+| `error` | `image`, `video`, `audio` | `message: string` | All five on an `image`. Web on a `video` or `audio`. iOS on an `audio`. |
 | `play`, `pause`, `ended` | `video`, `audio` | | Web. iOS on an `audio`. |
 | `loadedmetadata`, `canplay`, `playing`, `waiting`, `seeking`, `seeked`, `ratechange`, `volumechange` | `video`, `audio` | | Web |
 | `timeupdate` | `video`, `audio` | `currentTime: number` | Web. iOS on an `audio`. |
@@ -1449,7 +1514,7 @@ To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `message` | `canvas`, `iframe` | `data: string` | | macOS and Android. On the web, an `iframe` needs a separately hosted page. |
+| `message` | `canvas`, `iframe` | `data: string` | | macOS and Android (bare `canvas` or `iframe`; macOS `iframe` needs local HTML or `data:text/html` with `sandbox="allow-scripts"`). Web, iOS and Linux accept it on a `canvas` with a drawing module or a game; a web `iframe` needs `allow-scripts allow-same-origin` and a configured `web_previews` origin. |
 | `navigate` | `iframe` | | `FrameNavigation` | macOS with `sandbox=""` |
 | `currententrychange`, `navigatesuccess`, `navigateerror` | `iframe` | | `FrameNavigation` | None yet |
 | `newwindow` | `iframe` | | `FrameNewWindow` | None yet |
@@ -1469,40 +1534,43 @@ component App
 
 ### Event records
 
-The fields of each record, in order. A field is a `number` unless the table says otherwise.
+The fields of each record, in order, with each field's Contract type.
 
 | Record | Fields |
 | --- | --- |
-| `MouseEvent` | `shiftKey`, `ctrlKey`, `altKey`, `metaKey` (bool), `clientX`, `clientY`, `detail` |
-| `PointerEvent` | `offsetX`, `offsetY`, `button`, `buttons`, `pressure`, `pointerType` (string), `pointerId`, `clientX`, `clientY`, `shiftKey`, `ctrlKey`, `altKey`, `metaKey` (bool), `characterRange` (`CharacterRange?`, [web only](#pointer)) |
-| `CharacterRange` | `start`, `end` |
-| `WheelEvent` | `offsetX`, `offsetY`, `deltaX`, `deltaY`, `deltaMode` (0 pixels, 1 lines, 2 pages), `shiftKey`, `ctrlKey`, `altKey`, `metaKey` (bool), `phase` (string), `momentum` (bool) |
-| `KeyboardEvent` | `key` (string), `shiftKey`, `ctrlKey`, `altKey`, `metaKey` (bool), `code` (string), `repeat`, `isComposing` (bool) |
-| `InputEvent` | `value` (string), `checked` (bool), `selectionStart`, `selectionEnd`, `selectionDirection` (`"forward"`, `"backward"` or `"none"`), `inputType` (string), `data` (`string?`), `cancelable`, `isComposing` (bool) |
-| `FocusEvent` | `target` (string), `relatedTarget` (`string?`), `within` (bool, [web only](#focus)) |
-| `Selection` | `text` (string), `start`, `end`, `rects` (`Geometry[]`) |
-| `Geometry` | `x`, `y`, `width`, `height`, `provisional`, `unavailable` (bool) |
-| `MarkdownSelection` | `formats` (string), `mixed` (bool), `link`, `unavailable`, `atom` (string) |
-| `AtomEvent` | `kind`, `source`, `href` (string), `start`, `end`, `shiftKey`, `ctrlKey`, `altKey`, `metaKey` (bool) |
-| [`Picked`](#records-and-lists) | `path`, `name`, `type` (string), `size` (number), `width`, `height`, `duration` (`number?`) |
-| `ScrollEvent` | `scrollLeft`, `scrollTop`, `scrollWidth`, `scrollHeight`, `clientWidth`, `clientHeight`, `firstVisibleKey` (`string?`), `firstVisibleOffset` |
-| `ScrollDragEvent` | `velocityX`, `velocityY`, `targetLeft`, `targetTop` (`number?`) |
-| `DOMRectReadOnly` | `x`, `y`, `width`, `height`, `top`, `right`, `bottom`, `left` |
-| `IntersectionObserverEntry` | `isIntersecting` (bool), `intersectionRatio` |
-| `KeyboardGeometryEvent` | `height` |
-| `DragEvent` | `offsetX`, `offsetY`, `files` (`string[]`, on `drop` only), `shiftKey`, `ctrlKey`, `altKey`, `metaKey` (bool), `clientX`, `clientY`, `types` (`string[]`), `items` (`DragDataItem[]`) |
-| `DragDataItem` | `index`, `type`, `data` (string) |
-| `ReorderEvent` | `from`, `to` (string) |
-| `ClipboardEvent` | `text` (string), `files` (`string[]`) |
-| `ToggleEvent` | `oldState`, `newState` (string) |
-| `HistorySwipeEvent` | `phase`, `direction` (string), `amount`, `clientX`, `clientY` |
-| `MediaSessionActionDetails` | `action` (string), `seekOffset`, `seekTime`, `fastSeek` (bool) |
-| `MIDIMessageEvent` | `input` (string), `data` (`number[]`), `timeStamp`, `beat` |
-| `FrameNavigation` | `url`, `destination` (string), `navigationId`, `navigationType`, `title` (string), `icons` (`string[]`), `canGoBack`, `canGoForward`, `loading`, `partitioned` (bool), `controller`, `error`, `message` (string), `recovering` (bool) |
-| `FrameNewWindow` | `url`, `disposition` (string) |
-| `FrameDownload` | `url`, `suggestedFilename`, `state`, `path` (string) |
-| `FrameCapture` | `path` (string), `width`, `height`, `error`, `message` (string) |
-| `FrameUserPrompt` | `type`, `message`, `defaultValue` (string) |
+| `MouseEvent` | `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `clientX: number`, `clientY: number`, `detail: number` |
+| `PointerEvent` | `offsetX: number`, `offsetY: number`, `button: number`, `buttons: number`, `pressure: number`, `pointerType: string`, `pointerId: number`, `clientX: number`, `clientY: number`, `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `characterRange: CharacterRange?` ([web only](#pointer)) |
+| `CharacterRange` | `start: number`, `end: number` |
+| `TapEvent` | `offsetX: number`, `offsetY: number` |
+| `WheelEvent` | `offsetX: number`, `offsetY: number`, `deltaX: number`, `deltaY: number`, `deltaMode: number` (0 pixels, 1 lines, 2 pages), `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `phase: string`, `momentum: bool` |
+| `KeyboardEvent` | `key: string`, `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `code: string`, `repeat: bool`, `isComposing: bool` |
+| `InputEvent` | `value: string`, `checked: bool`, `selectionStart: number`, `selectionEnd: number`, `selectionDirection: string` (`"forward"`, `"backward"` or `"none"`), `inputType: string`, `data: string?`, `cancelable: bool`, `isComposing: bool` |
+| `FocusEvent` | `target: string`, `relatedTarget: string?`, `within: bool` ([web only](#focus)) |
+| `CompositionEvent` | `data: string` (the committed text) |
+| `Selection` | `text: string`, `start: number`, `end: number`, `rects: Geometry[]` |
+| `Geometry` | `x: number`, `y: number`, `width: number`, `height: number`, `provisional: bool`, `unavailable: bool` |
+| `MarkdownSelection` | `formats: string`, `mixed: bool`, `link: string`, `unavailable: string`, `atom: string` |
+| `AtomEvent` | `kind: string`, `source: string`, `href: string`, `start: number`, `end: number`, `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool` |
+| [`Picked`](#records-and-lists) | `path: string`, `name: string`, `type: string`, `size: number`, `width: number?`, `height: number?`, `duration: number?` |
+| `ScrollEvent` | `scrollLeft: number`, `scrollTop: number`, `scrollWidth: number`, `scrollHeight: number`, `clientWidth: number`, `clientHeight: number`, `firstVisibleKey: string?`, `firstVisibleOffset: number` |
+| `ScrollDragEvent` | `velocityX: number`, `velocityY: number`, `targetLeft: number?`, `targetTop: number?` |
+| `DOMRectReadOnly` | `x: number`, `y: number`, `width: number`, `height: number`, `top: number`, `right: number`, `bottom: number`, `left: number` |
+| `IntersectionObserverEntry` | `isIntersecting: bool`, `intersectionRatio: number` |
+| `KeyboardGeometryEvent` | `height: number` |
+| `DragEvent` | `offsetX: number`, `offsetY: number`, `files: string[]` (on `drop` only), `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `clientX: number`, `clientY: number`, `types: string[]`, `items: DragDataItem[]` |
+| `DragDataItem` | `index: number`, `type: string`, `data: string` |
+| `ReorderEvent` | `from: string`, `to: string` |
+| `ListActionEvent` | `keys: string[]` |
+| `ClipboardEvent` | `text: string`, `files: string[]`, `html: string?` |
+| `ToggleEvent` | `oldState: string`, `newState: string` |
+| `HistorySwipeEvent` | `phase: string`, `direction: string`, `amount: number`, `clientX: number`, `clientY: number` |
+| `MediaSessionActionDetails` | `action: string`, `seekOffset: number`, `seekTime: number`, `fastSeek: bool` |
+| `MIDIMessageEvent` | `input: string`, `data: number[]`, `timeStamp: number`, `beat: number` |
+| `FrameNavigation` | `url: string`, `destination: string`, `navigationId: number`, `navigationType: string`, `title: string`, `icons: string[]`, `canGoBack: bool`, `canGoForward: bool`, `loading: bool`, `partitioned: bool`, `controller: string`, `error: string`, `message: string`, `recovering: bool` |
+| `FrameNewWindow` | `url: string`, `disposition: string` |
+| `FrameDownload` | `url: string`, `suggestedFilename: string`, `state: string`, `path: string` |
+| `FrameCapture` | `path: string`, `width: number`, `height: number`, `error: string`, `message: string` |
+| `FrameUserPrompt` | `type: string`, `message: string`, `defaultValue: string` |
 
 ## Host commands
 
@@ -1525,7 +1593,7 @@ component App:
 
 In the forms below, `id` is an element's `id` as a string, and square brackets mark an optional argument. **Hosts** lists the hosts whose `exact check` accepts the command. A command that Contract does not have is refused with `type-unknown-command`.
 
-A host can accept a command and do nothing. For example, `haptic` plays only on the web and iOS. [Where built-ins run](../../@main/modules/BUILTINS.md#where-built-ins-run) lists these cases.
+A host can accept a command and do nothing. For example, [`haptic`](interactions.md#haptics) requests feedback on the web, iOS and Android. [Where built-ins run](../../@main/modules/BUILTINS.md#where-built-ins-run) lists these cases.
 
 ### Focus and selection
 
@@ -1550,15 +1618,15 @@ A host can accept a command and do nothing. For example, `haptic` plays only on 
 
 | Command | Does | Hosts |
 | --- | --- | --- |
-| `preventDefault()` | Stops what the host does for the event. | All five for `press`, `keydown` and `contextmenu`. Web and macOS for `wheel`. |
-| `stopPropagation()` | Keeps the event from the elements around this one. | Web, iOS and macOS for `keydown`. Web for `press` and pointer events. |
+| `preventDefault()` | Prevents the event's default action where the host supports it. | All five on `press`, `keydown`, `keyup`, `keycapture`, `contextmenu` and a dialog's `cancel`. Web and macOS also accept it on pointer events and `wheel`. On macOS, call it before any branch in a `wheel` handler and in the `contextmenu` handler of selectable `text`. The web also accepts it on `beforeunload`. |
+| `stopPropagation()` | Keeps the event from the elements around this one. | Web, iOS and macOS on `keydown` and `keycapture`. Web also on `keyup`, `press`, `contextmenu` and pointer events. |
 
 ### Scrolling
 
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `scrollIntoView(id[, block=, inline=, behavior=])` | Scrolls an element into view. `block` and `inline` are `"start"`, `"center"`, `"end"` or `"nearest"`. `behavior` is `"auto"`, `"instant"` or `"smooth"`. | All five |
-| `scrollIntoView(list, key[, row=, offset=])` | Scrolls a virtualized list to the row with this key. | All five |
+| `scrollIntoView(list, key[, block=, inline=, behavior=, row=, offset=])` | Scrolls a virtualized list (named by its literal `id`) to the row with this key. | All five. The web refuses `row=`. |
 | `scrollBy(id, x, y)` | Scrolls by a distance in pixels. | Web, iOS, macOS |
 
 ### Dialogs, popovers and windows
@@ -1586,9 +1654,9 @@ and returns immediately.
 | --- | --- | --- |
 | `openURL(url)` | Opens an address in the browser or another app. | Web, iOS, macOS, Android |
 | `openURL(url, id)` | The same, with an ID for the reply. | None yet |
-| `share(title=, text=, url=, files=)` | Opens the share sheet. It needs `text`, `url` or `files`. | Web, iOS, macOS. The web refuses `files`. |
-| `saveFile(id, text=, suggestedName=)` | Saves text to a file that the person picks. It needs an `fs.write` grant. | macOS |
-| `saveFile(id, path, name)` | Saves a copy of a file that the app holds. | Web, in an app with [a module that picks files](../../@main/web/DATA.md) |
+| `share(title=, text=, html=, url=, files=)` | Opens the share sheet. It needs `text`, `url` or `files`. `html` is a formatted version of `text` and needs it. | Web, iOS, macOS. The web shares `text` without `html` and refuses `files`; iOS and macOS accept only `"#id"` element pictures in `files`. |
+| `saveFile(id, text=, suggestedName=)` | Saves text to a file that the person picks. It needs the `fs.write doc:/` grant. | macOS |
+| `saveFile(id, path, name)` | Saves a copy of a file that the app holds. | Web, in an app with `app.ts` sources or [a module that picks files](../../@main/web/DATA.md) |
 | `showPicker(id)` | Opens a file input's picker. | Web, in an app with a module that picks files |
 | `showOpenFilePicker(id[, multiple])`, `showDirectoryPicker(id)`, `showSaveFilePicker(id, name)` | Asks for a file, a folder or a place to save. | None yet |
 | `requestPermission(id, path, mode)` | Asks to read (`"read"`) or change (`"readwrite"`) a picked file. | None yet |
@@ -1597,7 +1665,7 @@ and returns immediately.
 
 | Command | Does | Hosts |
 | --- | --- | --- |
-| `haptic(kind)` | Plays a haptic: `"selection"`, `"impact-light"`, `"impact-medium"`, `"impact-heavy"`, `"impact-soft"`, `"impact-rigid"`, `"success"`, `"warning"` or `"error"`. | All five |
+| `haptic(kind)` | Plays a haptic: `"selection"`, `"impact"`, `"impact-light"`, `"impact-medium"`, `"impact-heavy"`, `"impact-soft"`, `"impact-rigid"`, `"success"`, `"warning"` or `"error"`. | All five |
 | `setScheme(scheme)` | Uses `"light"`, `"dark"` or `"system"` colours. | All five |
 | `setRootFontSize(size)` | Sets the size that `rem` follows: a number of pixels, a percentage such as `"125%"`, or `"medium"` for the host's own. | All five |
 | `setMode(axis, value)` | Sets a mode that `app.forma` declares. | Web |
@@ -1608,9 +1676,9 @@ and returns immediately.
 
 | Command | Does | Hosts |
 | --- | --- | --- |
-| `postMessage(text, id)` | Sends text to a `canvas` or an `iframe`. | macOS, Android. On macOS, an `iframe` must show a local file. |
-| `sendGameMessage(id, topic, payload[, reply])` | Sends a message to a game. | Web, in an app that [mounts a game](../../@main/web/GAME-INPUT.md) |
-| `reload(id[, ignoreCache=true])` | Loads an `iframe` again. | macOS with a local file, Android |
+| `postMessage(text, target)` | Sends text to a `canvas` by surface name or an `iframe` by element `id`. | macOS and Android accept either target. A macOS `iframe` needs a local HTML file or `data:text/html` with `sandbox="allow-scripts"`. Web, iOS and Linux accept a game surface declared in `worlds`. |
+| `sendGameMessage(surface, topic, payload[, reply])` | Sends a message to a game (`surface` and nonempty `topic` are string literals). | Web, in an app that [mounts a game](../../@main/web/GAME-INPUT.md) |
+| `reload(id[, ignoreCache=])` | Loads an `iframe` again. | macOS (with a local HTML file or `data:text/html`), Android |
 | `navigate(id, url)`, `traverseHistory(id, delta)`, `stopLoading(id)` | Moves an `iframe` to a page, moves through its history, or stops it loading. | None yet |
 | `captureScreenshot(id, path[, clip=])`, `openDevTools(id)` | Saves a picture of an `iframe`, or opens its inspector. | None yet |
 
@@ -1621,9 +1689,9 @@ and returns immediately.
 | `load(id)` | Loads a `video` or `audio` again. | None yet |
 | `fastSeek(id, seconds)` | Moves a `video` or `audio` to a time. | iOS on an `audio` |
 | `requestFullscreen(id)` | Asks the browser to show an element full screen. Call it from a press. To [keep custom video controls visible](migrate.md#keep-custom-video-controls-in-full-screen-on-the-web), pass the container's ID. | Web |
-| `requestPictureInPicture(id[, presentation=, title=, width=, height=])`, `exitPictureInPicture()` | Opens and closes a floating picture. The options are for an `image`. | Web for a [`video`](../../@main/web/INTERACTIONS.md#float-a-video) with a `src`, without options |
+| `requestPictureInPicture(id[, presentation=, title=, width=, height=])`, `exitPictureInPicture()` | Opens and closes a floating picture. For an `image`, the grammar accepts `presentation="window"` or `"panel"`. The other options require `presentation=`. | Web on a [`video`](../../@main/web/INTERACTIONS.md#float-a-video) with a `src`, without options |
 | `playSound(src[, at=, gain=, group=, playbackRate=, pan=])`, `playSounds(hits)` | Plays one or more declared sounds. | None yet |
-| `setSounds(group=, gain=, playbackRate=, pan=, ramp=)`, `stopSounds([group=])` | Changes and stops sounds. | None yet |
+| `setSounds(group=, gain=, playbackRate=, pan=, ramp=)`, `stopSounds([group=])` | Changes (requires at least one of `gain=`, `playbackRate=` or `pan=`) and stops sounds. | None yet |
 | `requestMIDIAccess()`, `sendMIDI(output, bytes[, at=])` | Asks for MIDI devices, and sends to one. Both need the `device.midi` grant. | None yet |
 
 ### The app and its updates
@@ -1632,7 +1700,7 @@ and returns immediately.
 | --- | --- | --- |
 | `reload()` | Starts the app again. | iOS, macOS, Android, Linux |
 | `relaunch()` | Quits the app and opens it again. | None yet |
-| `deliveryActivate()` | Starts the update that the app has downloaded. | iOS, macOS, Android, Linux |
-| `deliveryCheck()` | Looks for an update. | None under a plain `exact check`. It needs a [build with an update channel](../../@main/modules/BUILTINS.md). |
-| `observe(name[, attributes[, "warn"]])`, `observeAttributes(attributes)`, `observeError(message[, type])` | Records an event, attributes or an error for monitoring. | None yet |
+| `deliveryActivate()` | Starts the update that the app has downloaded. | iOS, macOS, Android, Linux (Linux refuses it when reading `exactDelivery()` without live updates) |
+| `deliveryCheck()` | Looks for an update. | iOS (with a signed `delivery.json`) and Linux (with live updates in `app.json`). Refused without an [update channel](../../@main/modules/BUILTINS.md), and on the web, macOS and Android. |
+| `observe(name[, attributes[, severity]])`, `observeAttributes(attributes)`, `observeError(message[, type])` | Records an event (`attributes` is an inline record; `severity` defaults to `"info"`), attributes or an error for monitoring. | None yet |
 | `startTrace_EXPERIMENTAL()`, `stopTrace_EXPERIMENTAL([maxBytes])` | Records how frames are drawn, and copies the result. | None yet |

@@ -158,7 +158,8 @@ impl BoxStyle {
     }
 
     pub fn apply(&mut self, property: P, value: V) {
-        if matches!(property, P::TOP | P::RIGHT | P::BOTTOM | P::LEFT) {
+        let property = property.physical(self.style.direction);
+        if property.offset() {
             self.style.insets[usize::from(property.0 - P::TOP.0)] = value;
         }
         self.style.apply_box(property, value);

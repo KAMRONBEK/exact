@@ -847,11 +847,7 @@ fn guide_examples_publish_logical_insets_and_a_script_free_grid() {
         .unwrap();
     let badge = actions.split_once("aria-label=\"Open updates\"").unwrap().1;
     let badge = badge.split_once('>').unwrap().0;
-    for declaration in [
-        "position:absolute;",
-        "inset-block-start:0px;",
-        "inset-inline-end:8px;",
-    ] {
+    for declaration in ["position:absolute;", "top:0px;", "inset-inline-end:8px;"] {
         assert!(badge.contains(declaration), "{badge}");
     }
 

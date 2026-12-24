@@ -10,6 +10,8 @@
 use crate::ast::{
     EnumMatchArm, Expr, MatchPattern, OutcomeSubject, Stmt, StmtMatchArm, TemplatePart,
 };
+use crate::class::eval_const_bool;
+use crate::normalize_vnext::sizing;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -354,12 +356,20 @@ pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -
             Box::new(subst_expr(b, s)),
             *span,
         ),
-        Expr::Ternary(a, b, c, span) => Expr::Ternary(
-            Box::new(subst_expr(a, s)),
-            Box::new(subst_expr(b, s)),
-            Box::new(subst_expr(c, s)),
-            *span,
-        ),
+        Expr::Ternary(a, b, c, span) => {
+            let cond = subst_expr(a, s);
+            // A use that chooses a size with a literal leaves only that size.
+            let settled = sizing::is_choice(e).then(|| eval_const_bool(&cond));
+            if let Some(yes) = settled.flatten() {
+                return subst_expr(if yes { b } else { c }, s);
+            }
+            Expr::Ternary(
+                Box::new(cond),
+                Box::new(subst_expr(b, s)),
+                Box::new(subst_expr(c, s)),
+                *span,
+            )
+        }
         Expr::Match {
             subject,
             var,

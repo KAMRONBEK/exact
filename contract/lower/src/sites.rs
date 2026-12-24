@@ -295,29 +295,34 @@ impl Origin {
     }
 }
 
-/// A state write or comparison can carry the event inside another value.
-pub(crate) fn carries_focus(ty: &Ty, shapes: &Shapes) -> bool {
-    fn visit<'a>(ty: &'a Ty, shapes: &'a Shapes, seen: &mut BTreeSet<&'a str>) -> bool {
+/// A state write, a comparison or a source can carry the event inside another value.
+pub(crate) fn carries(event: &str, ty: &Ty, shapes: &Shapes) -> bool {
+    fn visit<'a>(
+        event: &str,
+        ty: &'a Ty,
+        shapes: &'a Shapes,
+        seen: &mut BTreeSet<&'a str>,
+    ) -> bool {
         match ty {
-            Ty::List(t) | Ty::BoundedList(t, _) | Ty::Option(t) => visit(t, shapes, seen),
-            Ty::Record(name) if name == "FocusEvent" => true,
+            Ty::List(t) | Ty::BoundedList(t, _) | Ty::Option(t) => visit(event, t, shapes, seen),
+            Ty::Record(name) if name == event => true,
             Ty::Record(name) if seen.insert(name) => shapes
                 .map
                 .get(name)
-                .is_some_and(|fields| fields.iter().any(|(_, t)| visit(t, shapes, seen))),
+                .is_some_and(|fields| fields.iter().any(|(_, t)| visit(event, t, shapes, seen))),
             Ty::TaggedEnum(name) if seen.insert(name) => shapes.tagged_enums[name]
                 .iter()
-                .any(|(_, fields)| fields.iter().any(|(_, t)| visit(t, shapes, seen))),
+                .any(|(_, fields)| fields.iter().any(|(_, t)| visit(event, t, shapes, seen))),
             _ => false,
         }
     }
-    visit(ty, shapes, &mut BTreeSet::new())
+    visit(event, ty, shapes, &mut BTreeSet::new())
 }
 
 impl Sites {
     pub(crate) fn compare_events(&mut self, a: &Ty, b: &Ty, shapes: &Shapes, span: Span) {
         // Comparing an option with none never inspects its payload.
-        if carries_focus(a, shapes) && carries_focus(b, shapes) {
+        if carries("FocusEvent", a, shapes) && carries("FocusEvent", b, shapes) {
             self.read_event_field("FocusEvent", "within", span, None);
         }
     }

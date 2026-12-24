@@ -591,7 +591,7 @@ impl Component {
         let missing = self
             .props
             .iter()
-            .filter(|prop| !args.iter().any(|arg| arg.name == prop.name))
+            .filter(|prop| prop.is_authored() && !args.iter().any(|arg| arg.name == prop.name))
             .map(|prop| format!("`{}`", prop.name))
             .collect::<Vec<_>>()
             .join(", ");

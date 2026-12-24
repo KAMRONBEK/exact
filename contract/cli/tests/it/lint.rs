@@ -496,7 +496,12 @@ fn empty_controls_can_take_their_size_from_logical_padding() {
         format!("component App\n  action go\n  view\n    column\n      {control} {attrs} aria-label=\"Close\"\n")
     };
     for control in ["button press=go", "link href=\"/close\""] {
-        for attrs in ["padding-inline=12", "padding-block=8"] {
+        for attrs in [
+            "padding-inline=12",
+            "padding-inline-start=12",
+            "padding-inline-end=12",
+            "padding-block=8",
+        ] {
             if let Err(e) = contract::compile(&source(control, attrs)) {
                 panic!("{control} {attrs}: {e}");
             }
@@ -956,6 +961,9 @@ fn the_style_hint_suggests_only_what_compiles() {
 #[test]
 fn the_style_hint_keeps_importance_for_properties_with_shared_rows() {
     for (a, b) in [
+        ("padding-inline: 8px", "padding-left: 4px"),
+        ("padding-inline-start: 8px", "padding-left: 4px"),
+        ("margin-inline-end: 4px", "margin-right: 8px"),
         ("border-color: red", "border-bottom-color: blue"),
         ("border-width: 2px", "border-top: 1px solid red"),
         ("border-top: 1px solid red", "border-color: blue"),

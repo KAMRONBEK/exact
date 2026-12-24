@@ -3,21 +3,12 @@
 # expect: an entry that should be refused ran
 --- a/toolchain/src/cache.rs
 +++ b/toolchain/src/cache.rs
-@@ -211,16 +211,7 @@
-     let mut files = BTreeMap::new();
-     stamps(root, root, &mut files)?;
+@@ -247,7 +247,7 @@
      names(&files, &marker.files)?;
--    let kept = |s: &Stamp| {
--        (
--            s.bytes,
--            s.mode & 0o111 != 0,
--            s.modified,
--            s.changed,
--            s.device,
--            s.inode,
--        )
--    };
-+    let kept = |s: &Stamp| (s.bytes, s.mode & 0o111 != 0, s.modified.0, s.device, s.inode);
-     let (was, is) = (marker.files.values().map(kept), files.values().map(kept));
-     Ok(marker.hash == hash && was.eq(is))
+     let kept = |s: &Stamp| {
+         let exec = s.mode & 0o111 != 0;
+-        (s.bytes, exec, s.modified, s.changed, s.device, s.inode)
++        (s.bytes, exec, s.modified.0, s.device, s.inode)
+     };
+     Ok(marker.hash == hash && marker.files.values().map(kept).eq(files.values().map(kept)))
  }

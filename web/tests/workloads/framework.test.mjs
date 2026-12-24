@@ -230,7 +230,7 @@ test('history keeps independent offsets for repeated scrollers at one site', asy
 }, 30000);
 
 test('navigation pinball retires old screens and restores the URL and stack', async () => {
-  await suite.run('routes', async ({call, evaluate, click, frame}) => {
+  await suite.run('routes', async ({call, evaluate, click, frame, wait}) => {
     const rounds = full ? 1000 : 20;
     const memory = [];
     let burstStart;
@@ -264,8 +264,10 @@ test('navigation pinball retires old screens and restores the URL and stack', as
         if (await evaluate("node('route').getAnimations().some(a => a.playState === 'running')")) interrupted++;
       }
       await click('close');
-      expect(await evaluate("[text('route'), location.pathname, text('depth'), !!node('detail')]"))
-        .toEqual(['/', '/', '1', false]);
+      expect(await evaluate("[text('route'), text('depth'), !!node('detail')]"))
+        .toEqual(['/', '1', false]);
+      // The view closes in the click turn. The browser commits the history traversal later.
+      await wait("location.pathname==='/'");
       if (i === rounds / 2 || i === rounds) {
         await frame();
         await call('HeapProfiler.collectGarbage');

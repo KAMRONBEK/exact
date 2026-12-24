@@ -3,12 +3,12 @@
 # expect: ('toolchain.ledger-behind', 'toolchain.head-ledger-mismatch
 --- a/toolchain/src/publish.rs
 +++ b/toolchain/src/publish.rs
-@@ -64,7 +64,7 @@
-         return Ok(false);
-     };
-     let row = ledger.heads.get((head.sequence as usize).wrapping_sub(1));
--    if row.map(signed_message) != Some(signed_message(&head)) {
-+    if row.is_none() {
+@@ -73,7 +73,7 @@
+             && r.record_sha256 == head.record_sha256
+             && r.core_sha256 == head.core_sha256
+     });
+-    if !same {
++    if !same && row.is_none() {
          let reason = row.map_or(LEDGER_BEHIND, |_| LEDGER_FORK);
          return Err(refusal("toolchain.ledger-behind", reason));
      }

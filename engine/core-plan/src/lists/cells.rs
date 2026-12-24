@@ -10,18 +10,24 @@ use exact_core::style_ir::{StylePropId as P, StyleRule, StyleValue};
 use exact_core_eval::Trap;
 
 // The same bits select the static rules and the fields of each rendered occurrence.
-const DEFAULTS: [(u8, StyleId, P); 4] = [
+const DEFAULTS: &[(u8, StyleId, P)] = &[
     (1, StyleId::FlexShrink, P::SHRINK),
     (2, StyleId::PaddingLeft, P::PAD_LEFT),
     (4, StyleId::PaddingRight, P::PAD_RIGHT),
     (8, StyleId::BoxSizing, P::BOX_SIZING),
+    #[cfg(exact_inline_sides)]
+    (16, StyleId::PaddingInlineStart, P::PAD_INLINE_START),
+    #[cfg(exact_inline_sides)]
+    (32, StyleId::PaddingInlineEnd, P::PAD_INLINE_END),
 ];
-const MASK_PAD_ALL: u8 = 0b1110;
+const PHYSICAL: u8 = 2 | 4;
+const INLINE: u8 = 16 | 32;
+const MASK_PAD_ALL: u8 = PHYSICAL | 8;
 
 fn properties(mask: u8) -> impl Iterator<Item = P> {
     DEFAULTS
-        .into_iter()
-        .filter_map(move |(bit, _, prop)| (mask & bit != 0).then_some(prop))
+        .iter()
+        .filter_map(move |&(bit, _, prop)| (mask & bit != 0).then_some(prop))
 }
 
 pub(crate) fn pads_rows(p: &Plan, parent: NodesId) -> bool {
@@ -44,6 +50,10 @@ fn node_mask(p: &Plan, id: NodesId, mut mask: u8) -> u8 {
     }
     for b in bindings(p, id).filter(|b| b.written && b.kind == BindingKind::Style) {
         if let Some((bit, _, _)) = DEFAULTS.iter().find(|(_, style, _)| *style as u16 == b.id) {
+            // A conditional side still reserves its edge when it evaluates to none.
+            if cfg!(exact_inline_sides) && bit & INLINE != 0 && mask & PHYSICAL != 0 {
+                mask = (mask & !PHYSICAL) | INLINE;
+            }
             mask &= !bit;
         }
     }

@@ -19,7 +19,14 @@ fn sources(directory: &Path, out: &mut Vec<std::path::PathBuf>) {
 /// Folders of the UIKit host whose files are compiled only when a feature of the app, or a host
 /// that can reload it, selects them. They keep the source rules of `swift` and share its limit on
 /// distinct flags; its limits on lines and `#if` directives count `swift` alone.
-const OPTIONAL_HOSTS: &[&str] = &["accessibility", "fold", "keyboard", "panes", "search"];
+const OPTIONAL_HOSTS: &[&str] = &[
+    "accessibility",
+    "excerpt",
+    "fold",
+    "keyboard",
+    "panes",
+    "search",
+];
 
 fn swift_files(folder: &str) -> Vec<std::path::PathBuf> {
     fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(folder))

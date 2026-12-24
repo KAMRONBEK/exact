@@ -138,8 +138,9 @@ extension ExactMacAppDelegate {
     window.appearance = before
     host.refreshAllAppearances()
     guard let prompt = area.subviews.compactMap({ $0 as? NSTextField }).first,
-      prompt.stringValue == "Write a message", prompt.frame.origin == area.textContainerOrigin,
-      prompt.frame.width == area.bounds.width
+      prompt.stringValue == "Write a message",
+      prompt.alignmentRect(forFrame: prompt.frame).origin == area.textContainerOrigin,
+      prompt.alignmentRect(forFrame: prompt.frame).width == area.bounds.width
     else { fatalError("message placeholder missed its content box") }
     guard area.font == noteFace, prompt.font == noteFace, secure.font == passwordFace
     else { fatalError("wrong message or password font") }

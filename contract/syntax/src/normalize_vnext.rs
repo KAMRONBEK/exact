@@ -9,6 +9,7 @@
 //! - Resolves `style Child = Base with` inheritance (including `media`) across `file.styles`.
 //! - Expands local `fragment` calls before checking which styles are applied.
 //! - Binds applied media queries to a shared root viewport and folds rows in source order.
+//! - Replaces `style: sizing?` props, and the styles that calls pass for them, by numbers.
 //! - Expands `style=[...]`, `list` `@section`s (`@grid`/`@empty`/`@sticky`/`@rows`),
 //!   validates `with style(...)` inherited properties (leaving `Node::WithStyle` for post-inlining lowering),
 //!   drops `Node::Empty`, and performs lexically hygienic `Outcome` rewriting + gated `when` hoisting.
@@ -25,6 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod bind;
 mod outcome;
+pub(crate) mod sizing;
 mod view;
 use bind::{desugar_binds, ComponentPairs};
 use outcome::rewrite_component_outcomes;
@@ -35,6 +37,9 @@ pub use view::STYLE_SHORTHANDS;
 pub const EXACT_RM_RESOURCE: &str = "@exact_rm";
 /// Synthesized shape for `@exact_rm`, with the fields its rows read (`LLP 1223.001` D2).
 pub const EXACT_RM_SHAPE: &str = "@ExactRM";
+
+/// Begins the name of the prop that carries a computed size from a call's style.
+pub const COMPUTED_SIZE: &str = "@size:";
 
 /// Marks a guarded width row until its owner's base rows are known.
 pub(crate) const WIDTH_PREFIX: &str = "@width ";
@@ -115,8 +120,6 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
 
     fold_media(file)?;
 
-    let empty = VNextSyntax::default();
-    let vnext = file.names.vnext().unwrap_or(&empty);
     let route_comps: BTreeSet<String> = file
         .routes
         .as_ref()
@@ -132,6 +135,9 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
         .iter()
         .map(|s| (s.name.clone(), s.clone()))
         .collect();
+    sizing::apply(file, &styles_map)?;
+    let empty = VNextSyntax::default();
+    let vnext = file.names.vnext().unwrap_or(&empty);
 
     // Resolve the payload after module scoping and enum resolution, before any use is shared.
     let mut pairs = ComponentPairs::new();
@@ -170,6 +176,11 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
     crate::scope::local_ids::expand(file)
 }
 
+/// `style=[...]`, whose name differs between an element and a call.
+fn is_style_list(attr: &Attr) -> bool {
+    attr.name == STYLE_LIST_ATTR || attr.name == "style"
+}
+
 fn style_needs_normalization(s: &StyleDecl) -> bool {
     s.base.is_some() || !s.params.is_empty() || !s.media.is_empty()
 }
@@ -194,6 +205,7 @@ fn component_needs_normalization(c: &Component) -> bool {
             .any(|m| matches!(m.shape, TypeExpr::Infer(_)));
     c.binding.is_some()
         || has_vnext_node
+        || c.props.iter().any(sizing::is_sizing)
         || has_vnext_stmt
         || has_infer
         || !c.resources.is_empty()
@@ -588,7 +600,7 @@ fn resolve_one_style(
     Ok(depth)
 }
 
-/// Styles and components with element queries reachable through the expanded outlet.
+/// Styles and components with element queries that the app draws.
 fn media_uses(file: &File) -> (BTreeSet<String>, BTreeSet<String>) {
     fn from_expr(e: &Expr, out: &mut BTreeSet<String>) {
         match e {
@@ -612,35 +624,53 @@ fn media_uses(file: &File) -> (BTreeSet<String>, BTreeSet<String>) {
     }
     let mut styles = BTreeSet::new();
     let mut elements = BTreeSet::new();
+    let sized: BTreeSet<_> = sizing::sized_components(file).map(|c| &c.name).collect();
+    reached(file, &mut |component, node| match node {
+        Node::Use { name, args, .. } if sized.contains(name) => {
+            for a in args.iter().filter(|a| is_style_list(a)) {
+                from_expr(&a.value, &mut styles);
+            }
+        }
+        Node::Element { attrs, .. } => {
+            for a in attrs {
+                if a.name == "class" || a.name == STYLE_LIST_ATTR {
+                    from_expr(&a.value, &mut styles);
+                } else if a.name.starts_with(WIDTH_PREFIX) {
+                    elements.insert(component.to_owned());
+                }
+            }
+        }
+        _ => {}
+    });
+    (styles, elements)
+}
+
+/// Visit the nodes that the app draws, with the component of each, and name the components.
+fn reached(file: &File, visit: &mut dyn FnMut(&str, &Node)) -> BTreeSet<String> {
     let Some(root) = file.components.first() else {
-        return (styles, elements);
+        return BTreeSet::new();
     };
     // Outlet expansion includes pending components only when a guard reads a resource.
     let expanded = crate::inline::routes::expand_outlets(file, &root.view);
     let mut worklist = vec![(&root.name, expanded.as_deref().unwrap_or(&root.view))];
-    let mut seen = BTreeSet::from([root.name.as_str()]);
+    let mut seen = BTreeSet::from([root.name.clone()]);
     while let Some((component, view)) = worklist.pop() {
         for node in Node::walk(view) {
-            match node {
-                Node::Use { name, .. } if seen.insert(name.as_str()) => {
-                    if let Some(c) = file.components.iter().find(|c| c.name == *name) {
-                        worklist.push((&c.name, &c.view));
-                    }
+            visit(component, node);
+            if let Node::Use { name, .. } = node {
+                if !seen.contains(name) {
+                    seen.insert(name.clone());
+                    worklist.extend(
+                        file.components
+                            .iter()
+                            .find(|c| c.name == *name)
+                            .map(|c| (&c.name, c.view.as_slice())),
+                    );
                 }
-                Node::Element { attrs, .. } => {
-                    for a in attrs {
-                        if a.name == "class" || a.name == STYLE_LIST_ATTR {
-                            from_expr(&a.value, &mut styles);
-                        } else if a.name.starts_with(WIDTH_PREFIX) {
-                            elements.insert(component.clone());
-                        }
-                    }
-                }
-                _ => {}
             }
         }
     }
-    (styles, elements)
+    seen
 }
 
 /// Reuse a viewport only if it answers every query even when the app's gates are closed.

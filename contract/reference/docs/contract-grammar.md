@@ -301,9 +301,9 @@ Exact 3 runtimes do not yet execute all of them:
   table on macOS. Other native targets accept only the default `en-US` format
   locale.
 - **Static web compiler (`web/`)** — For expressions that run in the browser,
-  the compiler refuses `sin`, `cos`, `depth`, `params`,
-  `formatDecimal`, `elementFromPoint`,
-  `elementsFromPoint`, and `sharedFiles`.
+  the compiler refuses `sin`, `cos`, `formatDecimal`, `elementFromPoint`,
+  `elementsFromPoint` and `sharedFiles`. For `params`, pass the literal name
+  of a path parameter, as in `params(nav, "id")`.
   Live `formatNumber` calls support all four styles, including an optional
   fraction digit count for `"decimal"` and `"percent"`. Like `formatTime`, `formatDate` and
   `formatDay`, they require the default `en-US` format locale.
