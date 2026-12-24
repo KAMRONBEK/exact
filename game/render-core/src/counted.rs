@@ -22,19 +22,8 @@ pub(crate) fn draw(pass: &mut Pass<'_>, mut batch: Batch) {
         crate::refusal::counted_vertices();
     }
     if selected.is_some() || pass.store.seeded(crate::RenderFault::ValidateDeclinedCount) {
-        if p.role != pass.pass.role {
-            crate::refusal::batch_role(
-                pass.registered.name,
-                pass.pass.name,
-                crate::refusal::role_name(p.role),
-                crate::refusal::role_name(pass.pass.role),
-            );
-        }
-        for (_, texture, _) in &p.samples {
-            if pass.validate_reads && !pass.pass.reads.contains(texture) {
-                crate::refusal::batch_sample(pass.registered.name, pass.pass.name, texture);
-            }
-        }
+        pass.check_role(p.role);
+        pass.check_reads(p);
     }
     let counts = Counts::new(pass.store.counts(pass.scope, &batch.keys));
     #[cfg(all(test, debug_assertions))]

@@ -29,7 +29,7 @@ final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
   func apply(_ host: SessionView, _ id: UInt32) {
     guard let snapshot = host.snapshot, let node = snapshot.node(id) else { return }
     if self.host == nil {
-      addTarget(self, action: #selector(choose), for: .touchUpInside)
+      addTarget(self, action: #selector(choose), for: .primaryActionTriggered)
       setTitleColor(.link, for: .normal)
     }
     if let target = request?.input.target,

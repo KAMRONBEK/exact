@@ -117,7 +117,8 @@ verbs = 56 # Inspect and prune native build products (LLP 1172.008.002).
 # +1657 documents offline key generation and signing (LLP 1172.014 E5).
 # +19 lists the module inspection refusal (LLP 1172.008.003 D6).
 # Native cache management and build tracing guidance (LLP 1172.008.002).
-help_bytes = 50779
+# +51 covers the app folder that `check`, `test` and `verify` take.
+help_bytes = 50830
 
 [[flag]]
 name = "json"
@@ -2019,7 +2020,7 @@ verb = "test"
 summary = "Run Contract tests in fresh sessions."
 description = "Defaults to app.test.contract. Reports failures, replies, checkpoints and refusals."
 handler = "crate::ops::verify::test"
-target = { name = "file", required = false, help = "Test file or standalone component file." }
+target = { name = "file", required = false, help = "Test or component file, or app folder." }
 hosts = ["web"]
 without_host = "runs hostless"
 side_effects = ["writes-files", "spawns"]
@@ -2049,6 +2050,7 @@ Exhaustive walks keep every path. In app.test.contract use
 with `times == N` or `has header "name"`. Failures replay in fresh sessions.
 Long walks return a handle."""
 handler = "crate::ops::verify::verify"
+target = { name = "folder", required = false, help = "App folder (default: the current one)." }
 flags = [
     { name = "handle", help = "Return the walk's handle immediately; take its receipt with exact wait." },
 ]
@@ -2337,7 +2339,7 @@ add --strict for preview. Use --stdin with --stdin-as for editor buffers."""
 handler = "crate::ops::check::run"
 hosts = ["web", "ios", "macos", "android", "linux", "windows"]
 without_host = "checks Contract and configured hosts"
-target = { name = "path", required = false, help = "Contract file to check (default app.contract)." }
+target = { name = "path", required = false, help = "Contract file or app folder (default app.contract)." }
 flags = [
   { name = "release", help = "Check dataActor release eligibility." },
   { name = "unsigned", help = "Check an unsigned device build." },

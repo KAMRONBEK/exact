@@ -97,6 +97,28 @@ pub(crate) fn outlet_key(plan: &Plan) -> Option<Code> {
     })
 }
 
+// Whether a node's `navigationKey` reads the visit of a loop over the stack. An `outlet` puts
+// each page under a test of the route's name, so the visit is not always the nearest scope.
+pub(crate) fn shows_visits(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        let Some(key) = crate::plan::first_prop(plan, &node, PropId::NavigationKey) else {
+            return false;
+        };
+        // A `Scope` asks whether the page is joined, which depends on this answer.
+        let arms = plan.lexical_arms(node.arm);
+        exact_plan::bytecode::instructions(plan.code(key.expr))
+            .flatten()
+            .filter(|op| op.op == exact_plan::Opcode::LoadItem)
+            .any(|op| {
+                // The loop's own key can have another form than the plain `id`.
+                op.args[0] == 0 && crate::active::reached(plan).stack
+                    || arms.get(op.args[0] as usize).is_some_and(|&(_, region)| {
+                        crate::route_scroll::entries(plan, region, false).is_some()
+                    })
+            })
+    })
+}
+
 // Pane properties can read expressions declared outside the pane. Their
 // resource inputs belong to the pane even when none of its arms read them.
 pub(crate) fn pane_inputs(plan: &Plan, site: usize) -> Option<Code> {

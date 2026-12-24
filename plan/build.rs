@@ -512,7 +512,16 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_flat_code)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
     println!("cargo:rustc-check-cfg=cfg(exact_no_page)");
-    let (flat, url, ibex_digest, page, field_defaults, functions, live) = product::selected(".");
+    let product::Selection {
+        flat,
+        url,
+        digest: ibex_digest,
+        normalize,
+        page,
+        field_defaults,
+        functions,
+        live,
+    } = product::selected(".");
     if flat {
         println!("cargo:rustc-cfg=exact_flat_code");
     }
@@ -1089,14 +1098,19 @@ fn main() {
     check_code::write_check_code(&mut w, &all_enums, &table_names);
     let _ = writeln!(w, "}}");
     writeln!(w, "pub const IBEX_DIGEST: bool = {ibex_digest};").unwrap();
-    let body = if url { "$($item)*" } else { "" };
-    writeln!(
-        w,
-        "/// Link the native URL binding for a program that can use it.
-        #[macro_export]
-        macro_rules! link_ibex_url {{ ($($item:tt)*) => {{ {body} }} }}"
-    )
-    .unwrap();
+    for (name, binding, linked) in [
+        ("url", "URL binding", url),
+        ("normalize", "`normalize` method", normalize),
+    ] {
+        let body = if linked { "$($item)*" } else { "" };
+        writeln!(
+            w,
+            "/// Link the native {binding} for a program that can use it.
+            #[macro_export]
+            macro_rules! link_ibex_{name} {{ ($($item:tt)*) => {{ {body} }} }}"
+        )
+        .unwrap();
+    }
     let out = Path::new(&std::env::var("OUT_DIR").unwrap()).join("format.rs");
     std::fs::write(out, w).unwrap();
 }

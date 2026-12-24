@@ -1,6 +1,6 @@
 //! Decoded immutable records retain their identity and their parsed fields.
 use crate::{active::events::replace_once, control_emission::choose, plan::Plan};
-use exact_plan::{bytecode::is_literal, Opcode, ResourcesId, ResourcesRow, TypeKind};
+use exact_plan::{bytecode::is_literal, Opcode, ResourcesId, ResourcesRow, TypeKind, TypesId};
 
 /// Whether the page keeps the records of an answer that did not change. A cache compares its inputs
 /// by content, and equal records compare at once only when they are the same objects.
@@ -19,7 +19,7 @@ pub(crate) fn repeats(plan: &Plan, reads: impl Fn(&ResourcesRow) -> bool) -> boo
     refreshed.extend(plan.mutation_refreshes.iter().map(|row| row.resource.0));
     (0..).zip(plan.resources.iter()).any(|(id, resource)| {
         reads(resource)
-            && has_records(plan, resource)
+            && has_rows(plan, resource)
             && !crate::resource::sources::platform(plan, resource)
             && !crate::world::resource(plan, resource)
             && plan.pagination(ResourcesId(id)).is_none()
@@ -32,16 +32,23 @@ pub(crate) fn repeats(plan: &Plan, reads: impl Fn(&ResourcesRow) -> bool) -> boo
     })
 }
 
-/// Whether one answer is a list or a record. A resource with `each` gets an answer per item.
-fn has_records(plan: &Plan, resource: &ResourcesRow) -> bool {
-    crate::resource::sources::family_member(plan, resource).is_ok_and(|member| {
-        let answer = plan.type_(member.ty);
-        let kind = match (answer.kind, answer.elem) {
-            (TypeKind::Option, Some(some)) => plan.type_(some).kind,
-            (kind, _) => kind,
-        };
-        matches!(kind, TypeKind::List | TypeKind::Record)
-    })
+/// Whether one answer holds a list. A record without a list has a fixed number of fields, so a
+/// comparison by content stays short. A resource with `each` gets an answer per item.
+fn has_rows(plan: &Plan, resource: &ResourcesRow) -> bool {
+    fn holds_list(plan: &Plan, ty: TypesId) -> bool {
+        let row = plan.type_(ty);
+        match row.kind {
+            TypeKind::List => true,
+            TypeKind::Option => row.elem.is_some_and(|some| holds_list(plan, some)),
+            TypeKind::Record => {
+                let mut fields = row.fields.iter();
+                fields.any(|field| holds_list(plan, plan.field(field).ty))
+            }
+            _ => false,
+        }
+    }
+    crate::resource::sources::family_member(plan, resource)
+        .is_ok_and(|member| holds_list(plan, member.ty))
 }
 
 pub(crate) fn wire(plan: &Plan, source: String, transaction: bool) -> Result<String, String> {

@@ -304,7 +304,7 @@ func macMouseModifiers(_ event: NSEvent) -> Int {
     | (f.contains(.option) ? 4 : 0) | (f.contains(.command) ? 8 : 0)
 }
 
-// Keep the four keyboard fields in the same order as apple/swift/FieldKeys.swift.
+// Keep the four keyboard fields in the same order as apple/keyboard/FieldKeys.swift.
 func macKeyboardPayload(_ event: NSEvent, composing: Bool) -> String {
   let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
   let (specialName, code) = macKeyCodeToW3C(event.keyCode)

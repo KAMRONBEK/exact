@@ -125,11 +125,11 @@ internal class OcclusionSyncCache {
             if (x1 < nextClipR) nextClipR = x1
             if (y1 < nextClipB) nextClipB = y1
         } else if (n.clipEnabled) {
-            if (n.clipW <= 0f || n.clipH <= 0f) return true
+            if (n.shownClipW <= 0f || n.shownClipH <= 0f) return true
             val cx0 = x0 + n.clipX
             val cy0 = y0 + n.clipY
-            val cx1 = cx0 + n.clipW
-            val cy1 = cy0 + n.clipH
+            val cx1 = cx0 + n.shownClipW
+            val cy1 = cy0 + n.shownClipH
             if (cx0 > nextClipL) nextClipL = cx0
             if (cy0 > nextClipT) nextClipT = cy0
             if (cx1 < nextClipR) nextClipR = cx1
@@ -389,8 +389,8 @@ internal class OcclusionSyncCache {
         } else if (n.clipEnabled) {
             val cx0 = x0 + n.clipX
             val cy0 = y0 + n.clipY
-            val cx1 = cx0 + n.clipW
-            val cy1 = cy0 + n.clipH
+            val cx1 = cx0 + n.shownClipW
+            val cy1 = cy0 + n.shownClipH
             if (cx0 > nextClipL) nextClipL = cx0
             if (cy0 > nextClipT) nextClipT = cy0
             if (cx1 < nextClipR) nextClipR = cx1

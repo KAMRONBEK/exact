@@ -338,7 +338,7 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(scopes && self.header_search, "controls/HeaderScopes");
         sources.swift(scopes, "controls/SearchSegments");
         sources.swift(detail, "search/SearchResults");
-        sources.swift(keyboard, "swift/KeyboardHost");
+        sources.swift(keyboard, "keyboard/KeyboardHost");
         sources.swift(self.textarea, "swift/TextArea");
         sources.swift(self.decoration_checks, "tool/tests/fields/DecorationChecks");
         sources.swift(self.field_decorations, "controls/DecoratedTextArea");

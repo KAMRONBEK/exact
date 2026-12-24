@@ -104,7 +104,14 @@ pub fn served(app: &Path, request: VerifyRequest) -> Result<OpenVerdict, String>
         let printed = dir.0.join(format!("stderr-{run}"));
         std::fs::create_dir(&session).map_err(|e| e.to_string())?;
         let stderr = File::create(&printed).map_err(|e| e.to_string())?;
-        let mut child = Command::new(&exe)
+        let mut command = Command::new(&exe);
+        for (name, value) in &request.settings {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
+        let mut child = command
             .arg("--session")
             .args([app.as_os_str(), session.as_os_str()])
             .arg("verify")

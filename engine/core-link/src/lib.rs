@@ -745,6 +745,7 @@ fn style_entries<const EMIT: bool>(
                         (F::TranslatePercent, V::Pair(p)) => format!("translate_percent({p:?})"),
                         (F::TranslateZ, V::Points(n)) => format!("translate_z({n})"),
                         (F::ForegroundBlur, V::Points(bits)) => format!("foreground_blur({bits})"),
+                        (F::PositionArea, V::Fit(n)) => format!("popover_side({n})"),
                         (F::PressHaptic, V::Fit(n)) => format!("press_haptic({n})"),
                         (F::Scale, V::Points(n)) => format!("scale({n})"),
                         (F::Rotate, V::None) => "clear_rotation()".into(),
@@ -817,6 +818,13 @@ fn style_entries<const EMIT: bool>(
             };
             Some(expr)
         };
+        if id == StyleId::PositionArea
+            && !(host == AdmissionHost::AppKit
+                || host == AdmissionHost::UIKit
+                    && exact_core_plan::native_tables::uikit_popover_side(p))
+        {
+            continue;
+        }
         if exact_core_plan::unread_style(id)
             || exact_core_plan::implicit_control_size(&b)
             || exact_core_plan::visibility::declaration(&b)

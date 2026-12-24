@@ -284,7 +284,11 @@ final class SessionView {
     func openFile(from presenter: UIViewController) async -> UIDocumentPickerViewController {
       await wait { presenter.presentedViewController == nil }
       file.apply(host, 8)
-      file.sendActions(for: .touchUpInside)
+      if #available(iOS 17.4, *) {
+        file.performPrimaryAction()
+      } else {
+        file.sendActions(for: .primaryActionTriggered)
+      }
       host.fileAuthority = scene.authority
       await wait { presenter.presentedViewController?.isBeingPresented == false }
       return presenter.presentedViewController as! UIDocumentPickerViewController

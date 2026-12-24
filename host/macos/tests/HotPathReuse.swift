@@ -88,6 +88,7 @@ private func checkLiveRecycleAndRetiredSubtreeLeaves() {
   let layers = box.layer!.sublayers!
   precondition(layers.count == 4 && layers.first === face && layers.last === child)
   precondition(layers[1].shadowOffset.width == -3 && layers[2].shadowOffset.width == 1)
+  precondition(box.isFlipped && layers[2].shadowOffset.height == 2, "inset shadow direction")
   let carrier = host.shadows.outerCarriers(for: 12)[0]
   carrier.removeFromSuperview()
   host.shadows.sync(box, 12, snap, host)
@@ -207,9 +208,12 @@ final class ReferenceDrawShadowView: NSView {
   let offset: CGSize
   let blur, corner: CGFloat
   let rect: CGRect
+  let box: (CGRect, CGFloat)
   init(
-    frame: NSRect, color: CGColor, offset: CGSize, blur: CGFloat, rect: CGRect, corner: CGFloat
+    frame: NSRect, color: CGColor, offset: CGSize, blur: CGFloat, rect: CGRect, corner: CGFloat,
+    box: (CGRect, CGFloat)
   ) {
+    self.box = box
     self.color = color
     self.offset = offset
     self.blur = blur
@@ -224,12 +228,13 @@ final class ReferenceDrawShadowView: NSView {
   override func draw(_ dirtyRect: NSRect) {
     guard let ctx = NSGraphicsContext.current?.cgContext else { return }
     ctx.saveGState()
+    let down = superview!.isFlipped ? offset.height : -offset.height
     ctx.setShadow(
-      offset: CGSize(width: offset.width + bounds.width, height: -offset.height),
+      offset: CGSize(width: offset.width + bounds.width, height: down),
       blur: blur, color: color)
     let path = CGPath(roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil)
     ctx.addRect(bounds)
-    ctx.addPath(path)
+    ctx.addPath(CGPath(roundedRect: box.0, cornerWidth: box.1, cornerHeight: box.1, transform: nil))
     ctx.clip(using: .evenOdd)
     ctx.translateBy(x: -bounds.width, y: 0)
     ctx.addPath(path)
@@ -239,10 +244,46 @@ final class ReferenceDrawShadowView: NSView {
   }
 }
 
+@MainActor private func checkSharpInsets() {
+  let win = ScaledWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 80, height: 60), styleMask: [.titled],
+    backing: .buffered, defer: false)
+  win.forcedScale = 1
+  let host = SessionView(frame: win.contentView!.bounds)
+  host.wantsLayer = true
+  win.contentView = host
+  for (wire, ring) in [(lineWire, false), (ringWire, true)] {
+    let snap = Snapshot()
+    (snap.wire, snap.shadows) = (wire, [1])
+    snap.paints[1] = ExactScenePaint()
+    let box = SceneBoxView(nodeId: 1, frame: NSRect(x: 10, y: 10, width: 40, height: 20))
+    host.addSubview(box)
+    let shadows = MacBoxShadowHost()
+    shadows.sync(box, 1, snap, host)
+    let edge = box.layer!.sublayers!.last as! CAShapeLayer
+    precondition(edge.shadowOpacity == 0, "a sharp inset shadow draws offscreen")
+    let rep = box.bitmapImageRepForCachingDisplay(in: box.bounds)!
+    box.cacheDisplay(in: box.bounds, to: rep)
+    let scale = rep.pixelsWide / 40
+    func alpha(_ x: Int, _ y: Int) -> CGFloat {
+      rep.colorAt(x: x * scale, y: y * scale)!.alphaComponent
+    }
+    let half = { (value: CGFloat) in abs(value - 0.5) < 0.02 }
+    precondition(half(alpha(20, 0)) && half(alpha(20, 1)), "the top edge has another ink")
+    precondition(alpha(20, 2) == 0 && alpha(20, 10) == 0, "the inside of the box is painted")
+    for (x, y) in [(20, 19), (0, 10), (39, 10)] {
+      precondition(ring ? half(alpha(x, y)) : alpha(x, y) == 0, "wrong edge at \(x), \(y)")
+    }
+    shadows.retire(1)
+    box.removeFromSuperview()
+  }
+}
+
 @MainActor private func checkOuterShadows() {
+  checkSharpInsets()
   func pixels(_ x: CGFloat, _ y: CGFloat) -> Data {
     let image = MacOuterShadowView.Raster(
-      color: 20, offset: CGSize(width: x, height: y), blur: 2, corner: 6, inset: 12,
+      color: 20, offset: CGSize(width: x, height: y), blur: 2, corner: 6, inset: 12, spread: 0,
       size: CGSize(width: 64, height: 48), scale: 2
     ).draw()!
     return image.dataProvider!.data! as Data
@@ -252,12 +293,22 @@ final class ReferenceDrawShadowView: NSView {
     expected.contains { $0 != 0 } && pixels(-1.75, 1.25) == expected,
     "shadow shifted at a half pixel")
 
+  let drop = MacOuterShadowView.Raster(
+    color: 0xff, offset: CGSize(width: 0, height: 6), blur: 4, corner: 6, inset: 16,
+    spread: -2, size: CGSize(width: 80, height: 64)
+  ).draw()!
+  let bytes = drop.dataProvider!.data! as Data
+  func alpha(_ y: Int) -> UInt8 { bytes[y * drop.bytesPerRow + 40 * 4 + 3] }
+  precondition(alpha(14) == 0 && alpha(49) > 0, "positive offsets fall below the box")
+  precondition((16..<48).allSatisfy { alpha($0) == 0 }, "negative spread exposed the shadow")
+
   let parsed = ShadowWire.decode(shadowWire)!
   let outerSpec = parsed.first(where: { !$0.inset })!
   let sizes: [(String, CGSize, CGFloat, Bool)] = [
     ("row", CGSize(width: 480, height: 68), 0, false),
     ("drawer", CGSize(width: 240, height: 340), 8, true),
     ("small", CGSize(width: 60, height: 40), 6, false),
+    ("pill", CGSize(width: 480, height: 40), 999, false),
   ]
   let shadowHost = MacBoxShadowHost()
   for scale: CGFloat in [1, 2] {
@@ -331,7 +382,11 @@ final class ReferenceDrawShadowView: NSView {
           frame: NSRect(x: 10, y: 10, width: sz.width + 2 * pad, height: sz.height + 2 * pad),
           color: packedCGColor(rgba),
           offset: CGSize(width: CGFloat(outerSpec.offsetX), height: CGFloat(outerSpec.offsetY)),
-          blur: CGFloat(outerSpec.blur), rect: sRect, corner: clampedCr)
+          blur: CGFloat(outerSpec.blur), rect: sRect, corner: clampedCr,
+          box: (
+            CGRect(x: pad, y: pad, width: sz.width, height: sz.height),
+            min(cr, min(sz.width, sz.height) / 2)
+          ))
         host.addSubview(refView)
         let ref = captureRGBA(host)
         precondition(

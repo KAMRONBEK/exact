@@ -354,6 +354,9 @@ node ID. Zero and `UInt32.max` remain node IDs. Reading order for
 text queries includes covered entries, while the accessibility order excludes them.
 `exact_session_error` consumes a reported refusal and lends its bytes until the
 next output, so a later quiet take cannot report it as a failed apply.
+Look for `Exact refused` in the app log. A development host also shows the
+diagnostic on screen. A release app keeps the current page visible. If the
+first page fails to open, it asks the user to open the app again.
 
 ## Interface gaps and later passes
 

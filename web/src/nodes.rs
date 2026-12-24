@@ -207,9 +207,9 @@ pub(crate) fn inline_run(tag: &str, href: bool) -> &str {
 
 /// The semantic tags that name their own HTML element.
 const SEMANTIC: &[&str] = &[
-    "a", "option", "time", "hr", "main", "section", "article", "aside", "nav", "header", "footer",
-    "dialog", "progress", "ul", "ol", "li", "span", "strong", "em", "table", "caption", "form",
-    "fieldset", "legend", "thead", "tbody", "tfoot", "tr", "th", "td", "dl", "dt", "dd",
+    "a", "option", "time", "hr", "main", "label", "section", "article", "aside", "nav", "header",
+    "footer", "dialog", "progress", "ul", "ol", "li", "span", "strong", "em", "table", "caption",
+    "form", "fieldset", "legend", "thead", "tbody", "tfoot", "tr", "th", "td", "dl", "dt", "dd",
 ];
 
 pub(crate) fn element(kind: NodeType, props: &PropList) -> Result<(&str, &'static str), String> {

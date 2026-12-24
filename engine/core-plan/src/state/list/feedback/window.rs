@@ -175,7 +175,7 @@ impl List {
     }
 
     // A gap between indices cannot extend the loaded scroll buffer.
-    pub(super) fn contiguous_rows(&self) -> Option<(usize, usize)> {
+    pub(in crate::state::list) fn contiguous_rows(&self) -> Option<(usize, usize)> {
         let mut rows = self.mounted_row_indices();
         let first = rows.next()?;
         let last = rows.next_back().unwrap_or(first);

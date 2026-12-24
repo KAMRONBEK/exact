@@ -287,6 +287,8 @@ impl Selected {
         if self.module_host {
             self.packages.enable_installed_abi();
         }
+        self.config.popover_side =
+            resident || self.is_dynamic_core() || selection::popover_side(plan);
         self.config.positions = !has_canvas && !resident && keyed_translation(plan);
         let standalone = !resident && !origin && !has_canvas && !self.config.worlds;
         self.select_app_providers(plan, manifest, standalone)
@@ -496,6 +498,7 @@ impl Selected {
         self.config.images = images;
         if matches!(self.own, Some(Own::Core | Own::Tier2)) {
             self.config.markdown_runs = crate::selection::markdown_labels(plan);
+            self.config.control_label = crate::selection::control_label(plan);
             self.config.select_control = exact_core_link::plan_uses_select(plan);
             self.config.live_options = exact_core_plan::select_mounts(plan).next().is_some();
             self.config.key_routes = crate::selection::window_keys(plan);
@@ -800,6 +803,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.worlds, "exact_apple_world"),
         (actor, "exact_data_actor"),
         (plan.tier2, TIER2_TEXT),
+        (plan.control_label, "exact_control_label"),
         (plan.switch_control, "exact_switch_control"),
         (plan.select_control, "exact_select_control"),
         (plan.date_picker, "exact_date_input"),
@@ -891,6 +895,7 @@ fn dynamic_recipe(
         (true, "exact_arrangement"),
         (true, "exact_date_input"),
         (true, "exact_field_length"),
+        (true, "exact_popover_side"),
         (true, "exact_wall_clock"),
         (true, "exact_localized"),
         (catalogue.starts_with("rust-vectors"), "exact_bound_path"),
@@ -904,6 +909,7 @@ fn dynamic_recipe(
         (true, "exact_composition"),
         (ios, "exact_switch_control"),
         (ios, "exact_grouped_rows"),
+        (true, "exact_control_label"),
         (ios, "exact_section_reorder"),
         (!ios, "exact_mac_paragraph_menus"),
         (true, "exact_select_control"),
@@ -998,6 +1004,7 @@ pub struct CoreArchivePlan {
     pub mac_paste: bool,
     pub composition: bool,
     pub field_length: bool,
+    pub popover_side: bool,
     pub mac_replacements: bool,
     pub mac_focus: bool,
     pub mac_text_export: bool,
@@ -1038,6 +1045,7 @@ pub struct CoreArchivePlan {
     pub slider_text: bool,
     pub bound_path: bool,
     pub date_picker: bool,
+    pub control_label: bool,
     pub select_control: bool,
     pub live_options: bool,
     pub switch_control: bool,
@@ -1174,6 +1182,7 @@ fn host_cfgs(
         (mac && dynamic, DYNAMIC),
         (mac && plan.shared_settings, SHARED_SETTINGS),
         (mac && plan.interest, "exact_interest"),
+        (plan.popover_side, "exact_popover_side"),
         (plan.geometry_observers, "exact_geometry_observers"),
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.selection_events, "exact_selection_events"),

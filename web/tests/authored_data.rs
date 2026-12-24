@@ -4,6 +4,8 @@ use std::path::Path;
 
 #[path = "../src/dataset-format.rs"]
 mod data_format;
+#[path = "support/published.rs"]
+mod published;
 
 const ESCAPED: &str = "\"<&\n";
 const MARKERS: &str = "Literal data- and hatch= stay text.";
@@ -1122,26 +1124,18 @@ fn snapshot_constant_data_preserves_delivery() {
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
         let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
         assert!(html.contains("data-fixed=\"baked\""));
-        let mut files = delivered_files(&request.out);
-        files.sort();
         observed.push(
-            files
+            published::files(&request.app, &request.out, &result)
                 .into_iter()
-                .map(|file| {
-                    format!(
-                        "{} {:x}",
-                        file.strip_prefix(&request.out).unwrap().display(),
-                        Sha256::digest(std::fs::read(&file).unwrap())
-                    )
-                })
+                .map(|(name, bytes)| format!("{name} {:x}", Sha256::digest(bytes)))
                 .collect::<Vec<_>>(),
         );
     }
     let markup = "404.html eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265";
-    let document = "index.html a3f15afb84e41103be4114a43033291ff68fe688da1728813c9821036ebee0ad";
+    let document = "index.html 5aebbb0d925ab8d07faf6900967ae47bf8431d5cd3360c2045bafe709372d4b3";
     let routes = "routes.json 1705165c75dd510aa390b77336353efa49e02e699055f4b4690d81c93a49af8a";
     let provenance =
-        "provenance.json 2cdb808ee9d8604e31b9e1bfadb4a0dc54a00671467503fda8584e135dec592c";
+        "provenance.json 73a1f5b2eb841f302e39412e37181d05a0691c9797f5bec2c84ff3a171d5660d";
     assert_eq!(
         observed,
         [

@@ -61,7 +61,7 @@ To disable a group of controls while saving, put them in a `fieldset disabled=sa
 
 Put each `legend` directly inside its `fieldset`. If the fieldset has a `disabled` attribute, keep its first `legend` unconditional. Put conditions, loops, `let` and `with style` inside that `legend`.
 
-For saved logins, put a single-line input with `autocomplete="username"` or `autocomplete="email"` before an `input type="password" autocomplete="current-password" submit=signIn`. Keep the two fields consecutive among text inputs in the same branch and autofill section. Labels and separate columns are fine. The browser sees one form, and Enter runs only the focused field’s `submit` action.
+For saved logins, put a single-line input with `autocomplete="username"` or `autocomplete="email"` before an `input type="password" autocomplete="current-password" submit=signIn`. Keep both fields in the same branch and autofill section. They can be in separate columns or reusable components. An ordinary text field such as a company name can sit between them. Each login gets its own form, and Enter runs only the focused field’s `submit` action.
 
 Bind a string to `input type="date"` or `input type="time"`. Use `YYYY-MM-DD` for a date and `HH:mm` for a time in minutes. The browser’s native picker sends its local value through `input` and `change`.
 
@@ -107,7 +107,6 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `grid` | Contract spelling — a grid is `view display="grid"` with `grid-template-columns`, or a `column` of `row`s. |
 | `heading` | Contract spelling — a heading is `h1` (to `h6` for the level). |
 | `flex`, `hstack`, `stack`, `vstack` | Contract spelling — a horizontal stack is `row`, a vertical one `column`. |
-| `label` | Contract spelling — a label is `text` beside its field, and the field is named by `aria-label` (or `aria-labelledby` with the text's `id`). |
 | `br` | Contract spelling — a line break is a new `text`, or `\n` in a string with `white-space="pre-line"`. |
 | `a` | Contract spelling — a link is `link`. |
 | `meta`, `title` | Contract spelling — a page's title and description are `head title=… description=…`. |
@@ -121,9 +120,9 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `head` | Document metadata |
 | `canvas` | Drawing only. Otherwise refused because a drawing surface needs its renderer and lifecycle. |
 | `article`, `aside`, `audio`, `button`, `caption`, `dd`, `dialog`, `dl`, `dt`, `em`, `fieldset`, `footer` | HTML element of the same name |
-| `h1`, `h2`, `h3`, `h4`, `h5`, `h6`, `header`, `hr`, `iframe`, `input`, `legend`, `li` | HTML element of the same name |
-| `main`, `nav`, `ol`, `option`, `progress`, `section`, `select`, `strong`, `table`, `tbody`, `td`, `textarea` | HTML element of the same name |
-| `tfoot`, `th`, `thead`, `time`, `tr`, `ul`, `video` | HTML element of the same name |
+| `h1`, `h2`, `h3`, `h4`, `h5`, `h6`, `header`, `hr`, `iframe`, `input`, `label`, `legend` | HTML element of the same name |
+| `li`, `main`, `nav`, `ol`, `option`, `progress`, `section`, `select`, `strong`, `table`, `tbody`, `td` | HTML element of the same name |
+| `textarea`, `tfoot`, `th`, `thead`, `time`, `tr`, `ul`, `video` | HTML element of the same name |
 | `input type="radio"` | Refused. control Radio projection: radio needs controlled group selection; use a select. |
 | `circle`, `clipPath`, `defs`, `ellipse`, `feBlend`, `feColorMatrix`, `feComponentTransfer`, `feComposite`, `feConvolveMatrix`, `feDiffuseLighting`, `feDisplacementMap`, `feDistantLight` | SVG element of the same name |
 | `feDropShadow`, `feFlood`, `feFuncA`, `feFuncB`, `feFuncG`, `feFuncR`, `feGaussianBlur`, `feMergeNode`, `feMerge`, `feMorphology`, `feOffset`, `fePointLight` | SVG element of the same name |

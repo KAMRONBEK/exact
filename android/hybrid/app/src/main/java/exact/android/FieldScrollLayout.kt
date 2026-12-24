@@ -13,6 +13,9 @@ import exact.android.ExactFieldHost.ExactEditText
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/** Whether a frame can move an editor between two scenes. */
+internal const val FIELD_MOTION = GESTURE_TRANSFORMS || LAYOUT_MOTION
+
 // Walk from the editor toward the surface. Each viewport clips in editor
 // coordinates, before its own position is added to the running origin.
 internal class FieldPlacement {
@@ -66,13 +69,17 @@ internal class FieldPlacement {
                 }
                 x -= (node.scrollX * density).roundToInt() / density
                 y -= (scene.shownScrollY(node) * density).roundToInt() / density
-                intersect(0f, 0f, node.width, node.height)
+                intersect(0f, 0f, node.shownWidth, node.shownHeight)
             } else if (node.clipEnabled) {
-                intersect(node.clipX, node.clipY, node.clipW, node.clipH)
+                intersect(node.clipX, node.clipY, node.shownClipW, node.shownClipH)
             }
         }
         return false
     }
+
+    /** Whether the node still shows where, and as much of it as, it did at [other]. */
+    fun sameAs(other: FieldPlacement) = x == other.x && y == other.y && left == other.left &&
+        top == other.top && right == other.right && bottom == other.bottom
 
     private fun intersect(l: Float, t: Float, w: Float, h: Float) {
         left = maxOf(left, (l - x) / scale)

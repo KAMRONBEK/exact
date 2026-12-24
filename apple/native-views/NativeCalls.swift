@@ -87,11 +87,12 @@ extension SessionView {
         result = try await invokeAppModule(host, target, context, arguments) {
           [weak self] sample in
           guard let self, !Task.isCancelled, live() else { return false }
+          var needsTake = false
           let accepted = sample.withUnsafeBytes { bytes in
             exact_app_modules_publish(
-              session, id, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+              session, id, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, &needsTake)
           }
-          if accepted { self.take() }
+          if needsTake { self.take() }
           return accepted
         }
         success = true

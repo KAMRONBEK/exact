@@ -77,7 +77,19 @@ fn property_program(
 /// The file's top-level launch lines lead each test's steps, unless the test
 /// names the same fact itself.
 pub fn tests(src: &str) -> Result<Vec<TestDecl>, CompileError> {
-    let file = contract_syntax::parse(src)?;
+    launched(contract_syntax::parse(src)?)
+}
+
+/// [`tests`] to run against the app whose entry is `entry`: `{env:NAME}` in a request
+/// address is the API base that the app's own `url` would read.
+pub fn app_tests(src: &str, entry: &Path) -> Result<Vec<TestDecl>, CompileError> {
+    let mut file = contract_syntax::parse(src)?;
+    let root = crate::app_root(entry).map_err(|mut errors| errors.remove(0))?;
+    crate::sources::resolve_test_addresses(&mut file, &root)?;
+    launched(file)
+}
+
+fn launched(file: contract_syntax::File) -> Result<Vec<TestDecl>, CompileError> {
     contract_lower::check_collection_port(&file)?;
     Ok(file
         .tests

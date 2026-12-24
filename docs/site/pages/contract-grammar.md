@@ -1224,7 +1224,7 @@ An element accepts `@media` with `min-width` or `max-width`. Put `prefers-reduce
 
 ### Popover position-area
 
-`position-area` says which side of its button a [popover](interactions.md#popovers) opens on. The web follows it. iOS, macOS and Android accept every value and place the popover themselves. Linux accepts only `right span-bottom`, on a menu.
+`position-area` says which side of its button a [popover](interactions.md#popovers) opens on. The web follows the full value. On iOS and macOS, the first word gives an anchored panel its preferred physical side, even in a right-to-left layout. For example, `top right` prefers above. The system centers the panel on the button, so `span-…` has no effect. Omit the property or use `center` or `none` for the system default. Android centers the panel on the screen. Linux accepts only `right span-bottom`, on a menu.
 
 | Side | Values |
 | --- | --- |
@@ -1236,7 +1236,7 @@ An element accepts `@media` with `min-width` or `max-width`. Put `prefers-reduce
 | Over the button | `center` |
 | Not set | `none` |
 
-`span-right` starts the popover at the button's left edge and extends it to the right. The other `span-` values follow the same pattern.
+On the web, `span-right` starts the popover at the button's left edge and extends it to the right. The other `span-` values follow the same pattern.
 
 ## Events
 

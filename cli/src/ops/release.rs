@@ -514,6 +514,7 @@ fn build_ios(
         |ev| emit_step_event(&ev),
         Tools {
             link: module_link.then_some(&module_pack::link as &LinkModules),
+            icons: Some(module_pack::stamp_icons),
             prepare_signer: (!unsigned).then_some(&prepare as &PrepareSigner),
             archive: archive.then_some(&module_pack::archive as &ArchiveBundle),
         },

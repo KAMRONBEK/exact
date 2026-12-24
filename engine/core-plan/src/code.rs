@@ -792,6 +792,7 @@ mod domain {
                     || b.id == StyleId::Transition as u16);
             let single = allow_identical_arms
                 || crate::paint::rotates(b)
+                || b.is_style(StyleId::PositionArea)
                 || b.is_style(StyleId::PressHaptic)
                 || b.is_style(StyleId::Filter);
             if values.len() < 2 && !single && !repeated_policy {

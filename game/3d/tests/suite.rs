@@ -46,6 +46,8 @@ mod arch;
 mod arch_heightfield;
 #[path = "cascades.rs"]
 mod cascades;
+#[path = "caster_ranges.rs"]
+mod caster_ranges;
 #[path = "cinematic_hooks.rs"]
 mod cinematic_hooks;
 #[path = "cluster_bounds.rs"]

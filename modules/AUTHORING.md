@@ -2265,10 +2265,11 @@ and `app.json`. Put the purpose text in `apple.permissions`.
 | `device.health-write` | `NSHealthUpdateUsageDescription` |
 
 Use `device.photos-add` alone to save photos without requesting library
-read access. For HealthKit, the builder writes the selected descriptions
-to `Info.plist`. The app also needs the
-[HealthKit entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.healthkit),
-which the builder does not generate.
+read access. When a selected iOS provider requires either health grant,
+the builder writes the corresponding purpose to `Info.plist` and requests
+the [HealthKit entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.healthkit).
+Enable HealthKit for the App ID and regenerate the provisioning profile
+before signing. Background delivery requires a separate capability.
 
 Changing a selected purpose requires a new native release.
 
@@ -2485,10 +2486,19 @@ app or open a screen in an existing session.
 ```
 
 Declare the `/open` route in Contract. Read the original link with
-`searchParam(top(nav), "source")` when that route is active. A query
-parameter preserves slashes, the inner query and the fragment. A path
-parameter refuses decoded slashes. Treat the link as external input.
-Validate its contents before starting a new operation.
+`searchParam(top(nav), "source")` when that route is active. That call
+declares the query parameter. You can also declare it on the route, as in
+`open "/open" ?source: string = ""`. A query parameter preserves slashes,
+the inner query and the fragment. A path parameter refuses decoded
+slashes. Treat the link as external input. Validate its contents before
+starting a new operation.
+
+For iOS, macOS and Android, `exact check <host>` and `exact build <host>`
+(also with `--plan`) resolve an example link against the app's routes.
+The command fails if no route other than `notfound` matches, `%s` fills a
+path parameter, the query parameter is undeclared or its type cannot hold
+the link. Handlers for `http` and `https`, and those with
+`distribution_only: true`, skip this check.
 
 Keep authentication callbacks on distinct schemes. A link cannot resume
 an operation from a previous process. The receiving activity, scene or

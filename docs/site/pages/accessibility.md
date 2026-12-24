@@ -163,7 +163,7 @@ component App:
 
 **Text size.** Text set in `rem` or in a named font, such as `font="-exact-body"`, follows the reader's text size on iOS, Android and the web. A plain number does not. macOS and Linux keep one size.
 
-**Touch targets.** Give a small button padding. `-exact-hit-slop=12` enlarges the target without moving anything on the web, iOS and macOS. It does nothing on Android, and Linux refuses it. Nothing warns about a small target or low contrast between text and its background.
+**Touch targets.** Give a small button padding. `-exact-hit-slop=12` enlarges the target without moving anything on the web, iOS, Android and macOS. iOS and Android take only a fixed length, such as `12` or `12px`, and Linux refuses the style. Nothing warns about a small target or low contrast between text and its background.
 
 ## Windows and the terminal
 

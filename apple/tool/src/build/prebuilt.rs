@@ -186,6 +186,7 @@ impl Recipe {
             (true, "exact_native"),
             (shared || app.button_hints, "exact_advisory"),
             (shared || app.press_detail, "exact_press_detail"),
+            (shared || app.popover_side, "exact_popover_side"),
             (true, "exact_scene_admission"),
             (canvas, "exact_canvas_draw"),
             (canvas, "exact_apple_canvas"),
@@ -692,6 +693,9 @@ pub(super) fn stamp_with<'a>(
     )?
     .with_protocol_routes(exact_module_schema::local::protocol_routes(app)?);
     opts.app_accent = exact_core_link::app_accent(&plan);
+    if exact_apple_stamp::icons::has_alternates(&manifest.json) {
+        module_pack::compile_icon(&manifest, app, "iphonesimulator", &bundle, &mut opts, false)?;
+    }
     let plist = exact_apple_stamp::plist::render_info_plist(&opts);
     fs::write(bundle.join("Info.plist"), &plist)?;
     fs::write(bundle.join("hello.plan"), &bytes)?;

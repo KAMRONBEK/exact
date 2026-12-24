@@ -352,6 +352,18 @@ impl Loader<'_, '_> {
         {
             issues.add("contract-module-target-unsupported", "/dataActor", reason);
         }
+        if let Some(host) = target.filter(|host| *host != "ios") {
+            if manifest.json["alternate_icons"]
+                .as_array()
+                .is_some_and(|sets| !sets.is_empty())
+            {
+                issues.add(
+                    "contract-module-target-unsupported",
+                    "/alternate_icons",
+                    format!("Remove alternate_icons for {host} or build for iOS."),
+                );
+            }
+        }
         if let Some(host) = target.filter(|_| manifest.frame_health_core()) {
             let minimum = manifest.json["host"]["ios"]["minimumOS"]
                 .as_str()

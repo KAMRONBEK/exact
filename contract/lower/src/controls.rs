@@ -15,6 +15,10 @@ use contract_syntax::{Expr, Span};
 use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{BindingKind, BindingsRow, Value};
 
+pub(crate) fn labelable(tag: &str) -> bool {
+    matches!(tag, "input" | "textarea" | "select")
+}
+
 /// HTML's `input type` is ASCII-case-insensitive. Keep the prop every host
 /// reads in its canonical lowercase spelling as well as classifying it that
 /// way, including the literal arms of the admitted text-field choice.

@@ -918,5 +918,55 @@ fn local_scheme_updates_auto_icons_and_shadow_ink() {
     );
 }
 
+#[cfg(exact_native)]
+#[test]
+fn hit_slop_arrives_with_each_mount() {
+    let plan = compile_plan(
+        r#"component App:
+  state open = true
+  state taps = 0
+  action toggle:
+    open = !open
+  action tap:
+    taps = taps + 1
+  view:
+    column:
+      button press=toggle width=20 height=20 aria-label="Toggle" testId="toggle"
+      if open:
+        button press=tap width=20 height=20 aria-label=`Taps ${taps}` testId="icon" -exact-hit-slop="1px 2px 3px 4px"
+"#,
+    );
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut mirror = wire::Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let toggle = mirror.by_test_id("toggle").unwrap();
+    assert_eq!(mirror.nodes[&toggle].hit_slop, None);
+    let edges = Some([1., 2., 3., 4.]);
+    let mut press = |mirror: &mut wire::Mirror, name: &str, time| {
+        let node = mirror.by_test_id(name).unwrap();
+        let generation = mirror.nodes[&node].generation;
+        assert!(session.press(mirror.revision, node, generation, time));
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap())
+    };
+    let icon = mirror.by_test_id("icon").unwrap();
+    assert_eq!(mirror.nodes[&icon].hit_slop, edges);
+    assert_eq!(mirror.nodes[&icon].frame[2..], [20., 20.]);
+    let delta = press(&mut mirror, "icon", 1);
+    assert!(!delta.whole && delta.masks[&icon] & 0x80 != 0);
+    assert_eq!(mirror.nodes[&icon].hit_slop, edges);
+    press(&mut mirror, "toggle", 2);
+    assert!(mirror.by_test_id("icon").is_none());
+    let delta = press(&mut mirror, "toggle", 3);
+    assert!(!delta.whole);
+    let icon = mirror.by_test_id("icon").unwrap();
+    assert_eq!(mirror.nodes[&icon].hit_slop, edges);
+}
+
 #[path = "session/scheme.rs"]
 mod scheme;

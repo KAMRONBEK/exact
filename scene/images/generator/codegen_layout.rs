@@ -17,6 +17,8 @@ pub(super) fn optional_record(c: &mut String, table: &Value, r: &Value, extra: &
         ("EXACT_GEOMETRY_OBSERVERS", fields)
     } else if let Some(fields) = r["type_select_fields"].as_array() {
         ("EXACT_MAC_TYPE_SELECT", fields)
+    } else if let Some(fields) = r["popover_side_fields"].as_array() {
+        ("EXACT_POPOVER_SIDE", fields)
     } else if let Some(fields) = r["interest_fields"].as_array() {
         ("EXACT_INTEREST", fields)
     } else {

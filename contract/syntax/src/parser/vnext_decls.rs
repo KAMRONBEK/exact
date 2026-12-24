@@ -891,7 +891,7 @@ impl Parser<'_> {
                 words.extend(path.map(|p| SourceWord::Quoted(p.to_owned())));
                 return words;
             }
-            vec![SourceWord::api_url(&base_url, path)]
+            vec![SourceWord::Quoted(SourceWord::api_url(&base_url, path))]
         };
         for (ep_name, params, shape, ep_lines, sspan) in endpoints {
             let lowered_name = format!("{api_name}__{ep_name}");

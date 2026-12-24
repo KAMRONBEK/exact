@@ -7,7 +7,7 @@ use exact_apple_tool::swift_sources;
 /// stays in the list: it changes which provider answers a call. A flag that only corrects AppKit
 /// is left out too: an installed app without it runs the update as before.
 const BUILD_ONLY: &str =
-    "core.development core.debug_info styled_measure keep_running accessory launch workspace menu_titles first_click bare_field password_field";
+    "core.development core.debug_info styled_measure keep_running hidden_title window_background accessory launch workspace menu_titles first_click bare_field password_field";
 
 /// The final selection's features that a delivered plan can need, and the engine's native
 /// tables, which the core link emits only for a build with native hints.

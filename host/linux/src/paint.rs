@@ -115,6 +115,9 @@ pub struct Painted {
     /// Every pressable, editable or focusable node shown that is not inert, enabled or
     /// not, in paint order: a later one is above an earlier one.
     pub controls: Vec<Control>,
+    /// Label hits share the control's action without adding a keyboard stop.
+    #[cfg(feature = "toggles")]
+    pub(crate) labels: Vec<Control>,
     pub scrollers: Vec<Scroller>,
     /// Nodes that listen for the pointer passing over them, in paint order.
     #[cfg(feature = "pointing")]
@@ -447,6 +450,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
     let mut out = Painted {
         frame,
         controls: controls.unwrap_or_default(),
+        #[cfg(feature = "toggles")]
+        labels: Vec::new(),
         scrollers: Vec::new(),
         #[cfg(feature = "pointing")]
         hovers: Vec::new(),
@@ -517,6 +522,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         } else {
             // An open dialog takes input, dims the frame and centres its box.
             out.controls.clear();
+            #[cfg(feature = "toggles")]
+            out.labels.clear();
             out.scrollers.clear();
             #[cfg(feature = "pointing")]
             out.hovers.clear();
@@ -858,14 +865,19 @@ fn node<'scene, const HARDWARE: bool>(
             }
         }
     }
+    let target = || Control {
+        node: id,
+        rect,
+        clip: from.clip.rect,
+        pointer_ignored: meta.is_some_and(|m| m.pointer_ignored),
+    };
     let reachable = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
     if out.rows.is_none() && flags & reachable != 0 && !snapshot.authored_inert(id) {
-        out.controls.push(Control {
-            node: id,
-            rect,
-            clip: from.clip.rect,
-            pointer_ignored: meta.is_some_and(|m| m.pointer_ignored),
-        });
+        out.controls.push(target());
+    }
+    #[cfg(feature = "toggles")]
+    if kind == Kind::Box && meta.is_some_and(|m| m.semantic_tag.as_deref() == Some("label")) {
+        out.labels.push(target());
     }
     #[cfg(feature = "places")]
     if view.places {

@@ -804,7 +804,7 @@ mod tests {
     use super::*;
 
     fn specifiers(code: &str) -> Vec<String> {
-        imports(Path::new("app.ts"), code, |_| {})
+        imports(Path::new("app.ts"), code, &mut BTreeSet::new(), |_| {})
             .into_iter()
             .map(|(spec, _)| spec)
             .collect()

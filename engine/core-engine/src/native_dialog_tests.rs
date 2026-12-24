@@ -20,6 +20,8 @@ fn dialog_rows_follow_published_positions() {
                 closes: 0,
                 detents: String::new(),
                 grabber: 0,
+                #[cfg(exact_popover_side)]
+                side: 0,
                 popover: false,
             },
         );
@@ -659,6 +661,98 @@ component App:
     assert_eq!(commands[0].target, host.node("discard"));
     assert_eq!(commands[0].action, DialogAction::ShowModal);
     assert!(host.engine.take_revision().unwrap().is_none());
+}
+
+#[test]
+fn a_shared_cancel_guards_the_keyed_editor_sheet() {
+    use exact_engine_api::{DialogAction, DialogCommands, Engine};
+    let source = r#"routes nav:
+  home "/":
+    editor "/editor" modal
+component App:
+  action open:
+    nav = push(nav, "/editor")
+  view:
+    main navigationBack="CONTROL" navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          if e.name == "home":
+            button "Edit" press=open testId="open" id="other"
+          else:
+            input aria-label="Draft"
+      button "Cancel" id="shared" commandfor="discard" command="show-modal"
+      dialog id="discard" testId="prompt":
+        text "Discard?"
+"#;
+    let open_sheet = |control: &str| {
+        let mut host = presented(&source.replace("CONTROL", control));
+        assert_eq!(host.apply(&Op::Press("open")), "(Queued, Accepted)");
+        host.apply(&Op::Present);
+        let sheet = *host
+            .scene
+            .entries()
+            .into_iter()
+            .map(|(entry, _)| entry)
+            .find(|entry| entry.modal_group != 0)
+            .unwrap();
+        assert_ne!(sheet.node, sheet.outlet);
+        (host, sheet)
+    };
+    // A matching control in the covered home visit cannot guard the editor.
+    assert!(!open_sheet("other").1.back_guarded());
+    let (mut host, sheet) = open_sheet("shared");
+    // UIKit posts Back for a guarded swipe and dismisses the group otherwise.
+    if sheet.back_guarded() {
+        assert_eq!(host.apply(&Op::Back), "(Queued, Accepted)");
+    } else {
+        host.engine.dismiss_modal(sheet.visit);
+    }
+    assert_eq!(host.engine.url(), "/editor");
+    assert!(host.apply(&Op::Take).starts_with("taken"));
+    let commands = host.engine.acknowledge_dialogs(host.last.unwrap()).unwrap();
+    assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0].target, host.node("prompt"));
+    assert_eq!(commands[0].action, DialogAction::ShowModal);
+}
+
+#[test]
+fn an_inert_ancestor_disables_the_shared_sheet_guard() {
+    let mut host = presented(
+        r#"routes nav:
+  home "/":
+    editor "/editor" modal
+component App:
+  state locked = false
+  action open:
+    nav = push(nav, "/editor")
+  action toggle:
+    locked = !locked
+  view:
+    column inert=locked:
+      main navigationBack="cancel":
+        for e in stack(nav) key=e.id:
+          column navigationKey=`${e.id}`:
+            if e.name == "home":
+              button "Edit" press=open testId="open"
+            else:
+              button "Toggle" press=toggle testId="toggle"
+        button "Cancel" id="cancel" commandfor="discard" command="show-modal"
+        dialog id="discard":
+          text "Discard?"
+"#,
+    );
+    for (step, guarded) in [("open", true), ("toggle", false), ("toggle", true)] {
+        assert_eq!(host.apply(&Op::Press(step)), "(Queued, Accepted)");
+        host.apply(&Op::Present);
+        let (sheet, _) = host
+            .scene
+            .entries()
+            .into_iter()
+            .find(|(entry, _)| entry.modal_group != 0)
+            .unwrap();
+        assert_eq!(host.engine.find_active_back_guard().is_some(), guarded);
+        assert_eq!(sheet.back_guarded(), guarded);
+    }
 }
 
 const CANCEL: &str = r#"routes nav:

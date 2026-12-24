@@ -966,10 +966,13 @@ extension SessionView {
       return n.flags & SceneFlag.nativeHover != 0 ? SceneTier.view : snapshot.tier(n)
     #elseif APPEARANCE
       return snapshot.tier(n)
-    #elseif ALERTS
-      return n.tier { $0 == .dialog && dialogues.row(n.node) != nil }
     #else
-      return n.tier
+      if hasControlLabel(self, n) { return .view }
+      #if ALERTS
+        return n.tier { $0 == .dialog && dialogues.row(n.node) != nil }
+      #else
+        return n.tier
+      #endif
     #endif
   }
   func update(
@@ -1411,6 +1414,7 @@ private func addTextBoxFrames(_: some UIView, _: SceneRevision, _: inout [UInt32
 private func paragraphOwner(_: some UIView, _: UInt32) -> Bool { false }
 private func retireBoxShadowHook(_: some UIView, _: UInt32) {}
 private func mountBoxShadowHook(_: some UIView, _: UInt32) {}
+private func hasControlLabel<T>(_: T, _: ExactSceneNode) -> Bool { false }
 private func selectedViewType<T>(_: T, _: ExactSceneNode) -> UIView.Type? { nil }
 private func applyControlFace<T>(_: T, _: UInt32, _: UInt32) {}
 private func applyRadioGroups(
@@ -1419,9 +1423,6 @@ private func applyRadioGroups(
 func refreshGradient(_: some UIView) {}
 private func makeControlView(_: some UIView, _: UIView.Type) -> UIView? { nil }
 private func bindPressFeedback(_: some UIView, _: UInt32) {}
-@inline(__always) func syncBoxShadowTransformHook<T: UIView>(
-  _: T, _: UInt32, _: CATransform3D
-) {}
 private func applyTransformOnlyHook(_: some UIView, _: SceneRevision, _: UInt64, _: Bool) -> Bool {
   false
 }

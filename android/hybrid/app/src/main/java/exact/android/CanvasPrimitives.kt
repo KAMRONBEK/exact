@@ -366,8 +366,8 @@ internal class CanvasPrimitives(
     fun clipChildren(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float, hasRadius: Boolean) {
         val left = node.clipX * density
         val top = node.clipY * density
-        val right = (node.clipX + node.clipW) * density
-        val bottom = (node.clipY + node.clipH) * density
+        val right = (node.clipX + node.shownClipW) * density
+        val bottom = (node.clipY + node.shownClipH) * density
         if (!hasRadius || left >= right || top >= bottom) {
             canvas.clipRect(left, top, right, bottom)
             return
