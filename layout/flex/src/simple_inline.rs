@@ -224,7 +224,7 @@ fn solve_simple_flex_items(
             cold_path();
             if opt_base.is_none()
                 && cross_known.is_none()
-                && (min[b] > edges[b] || max[b].is_some())
+                && (ratio_transfer(r, cs, edges, a, min[b]) > edges[a] || max[b].is_some())
             {
                 return None;
             }

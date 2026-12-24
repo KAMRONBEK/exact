@@ -3,6 +3,8 @@
 use exact_layout::*;
 use std::rc::Rc;
 
+#[path = "edited_and_fresh/grid_tracks.rs"]
+mod grid_tracks;
 #[path = "edited_and_fresh/long_lists.rs"]
 mod long_lists;
 #[path = "edited_and_fresh/wrapping_columns.rs"]

@@ -173,9 +173,7 @@ impl BoxMetrics {
         Some(self.ratio?.transfer(from - edges[1 - to], width) + edges[to])
     }
     pub fn ratio_inline_limits(&self, style: &BoxStyle) -> [U; 2] {
-        let min = (self.min[1] > self.edges[1])
-            .then(|| self.ratio(style, 0, self.min[1]))
-            .flatten();
+        let min = self.ratio(style, 0, self.min[1]);
         let max = self.max[1].and_then(|v| self.ratio(style, 0, v.max(self.min[1])));
         [min.unwrap_or(U::MIN), max.unwrap_or(U::MAX)]
     }

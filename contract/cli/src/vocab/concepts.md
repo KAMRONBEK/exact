@@ -1433,7 +1433,7 @@ component App
   takes such an announcement (out of flow, `aria-live`, letting taps through) as lying over
   the page by design, so a test may end while it shows.
 - The action the task runs clears the message whatever it reads: a gated task is armed at
-  commits, not by the clock (docs/agent-pitfalls.md, "A gate reads state at commits").
+  commits, not by the clock.
 
 ## titlebar: a row beside the Mac's traffic lights
 names: titlebar-area, titlebar-area-x, titlebar-area-y, titlebar-area-width, titlebar-area-height, title-bar, traffic-lights, trafficLightPosition, window-controls-overlay, hiddenInset
@@ -1641,7 +1641,8 @@ its first box pads `var(--exact-safe-area-inset-top)` itself. A box may set
 - A scroller's last row sits its `padding-bottom` above UIKit's inset: subtract the inset
   from the original's gap rather than adding `env(safe-area-inset-bottom)`.
 
-More: docs/agent-pitfalls.md ("Native presentation and navigation (iOS)"), docs/contract-grammar.md (length strings)
+See https://exact.expo.dev/docs/reference/pitfalls/layout#a-safe-area-inset-is-zero-inside-a-route
+and https://exact.expo.dev/docs/learn/styles#safe-areas-and-layout-regions
 
 ## var: a design token by CSS's `var(--name)`, and a stylesheet's custom properties
 names: var(), custom-property, custom-properties, tokens.css

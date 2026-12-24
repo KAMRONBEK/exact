@@ -335,7 +335,7 @@ component PhotoZoom:
       column id="photo" width="100%" height="100%" box-sizing="border-box" padding=0 border-width=0:
         translate=`${x}px ${y}px`
         scale=zoom
-        column transformDragFor="photo" transformgeometry=measure transformrelease=place touch-action="none" aria-label="Drag photo":
+        column transformDragFor="photo" transformgeometry=measure transformrelease=place touch-action="none" width="100%" height="100%" aria-label="Drag photo":
           box width="100%" height="100%" background-color="AccentColor"
 ```
 
