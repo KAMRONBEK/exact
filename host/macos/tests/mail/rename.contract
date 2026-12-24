@@ -16,11 +16,16 @@ component App:
     closes = closes + 1
   state selected = false
   state focuses = 0
+  state disabled = false
   action selectOnce:
     focuses = focuses + 1
     if !selected:
       selected = true
       selectText("name")
+  action toggle:
+    disabled = !disabled
+  action remove:
+    saved = "Deleted"
   action edit(value: string):
     draft = value
     remember = true
@@ -41,13 +46,19 @@ component App:
         if draft != "":
           input id="name" bind=draft focus=selectOnce testId="name" aria-label="Deck name"
         input type="checkbox" bind=remember aria-label="Remember" disabled=(draft == "Locked") inert=(draft == "Read only")
-        button "Save" press=save command="close" commandfor="rename"
         button "Cancel" command="close" commandfor="rename"
+        button "Save" press=save command="close" commandfor="rename" -exact-return-presses="default"
+      button "Discard" commandfor="discard" command="show-modal" testId="discard"
+      button "Toggle" testId="toggle" press=toggle
+      dialog id="discard" role="alertdialog" aria-label="Discard edits?":
+        text "Unsaved edits will be lost."
+        button "Delete" press=remove destructive=true commandfor="discard" command="close"
+        button "Weiter bearbeiten" commandfor="discard" command="close" -exact-return-presses="default" disabled=disabled
       button "Rename on commit" testId="commit" command="show-modal" commandfor="deferred"
       dialog id="deferred" role="alertdialog" aria-label="Rename deck":
         input value=draft change=edit testId="pending" aria-label="Deck name"
         input type="checkbox" bind=remember aria-label="Remember"
-        button "Save" press=save command="close" commandfor="deferred"
+        button "Save" press=save command="close" commandfor="deferred" -exact-return-presses="default" disabled=(disabled || draft == "")
         button "Cancel" command="close" commandfor="deferred"
       button "Archive…" testId="ask" command="show-modal" commandfor="archive"
       dialog id="archive" role="alertdialog" aria-label="Archive message?" close=discard:

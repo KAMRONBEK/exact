@@ -280,6 +280,8 @@ selection_flags! {
         // The engine's submit site is part of the native input layer.
         field_submit: true [hint] derived(base.field && selection::field_submit(plan)),
         recipient_fields: true from node_has(plan, NodeType::TextInput, PropId::Multiple),
+        password_field: true from selection::password_field(plan),
+        bare_field: true from selection::bare_field(plan),
         markdown_editor: true [hint, standard_library] from selection::markdown_editor(plan),
         textarea: true from selection::textarea(plan),
         editor_padding: true [hint] derived(base.textarea && selection::inset_readers::inset_readers(plan).scroll_credit),
@@ -312,10 +314,13 @@ selection_flags! {
         status_items: true,
         tooltips: true [hint] from selection::native_property(plan, &[PropId::Title]),
         tab_indices: true [hint] from selection::native_property(plan, &[PropId::TabIndex]),
-        return_presses: true [hint] from selection::native_property(plan, &[PropId::ReturnPresses]),
+        return_presses: true [hint] from plan.bindings.iter().any(|b| {
+            b.is_prop(PropId::ReturnPresses) && b.direct_text(plan) != Some("default")
+        }),
         retain_focus: true [hint] from selection::native_property(plan, &[PropId::RetainFocus]),
         dialogs: true [shown] => "macosHasDialogs",
         prompt_fields: true,
+        alert_default: true [hint] from selection::alert_default(plan),
         alert_checkboxes: true,
         dialog_commands: true from exact_core_link::dialog_commands_required(plan),
         dialog_sheets: true,

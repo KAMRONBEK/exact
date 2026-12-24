@@ -307,9 +307,7 @@ pub(super) fn populate_all_sides_for_node(
             .fields
             .insert(key, (FieldHints { node, ..FieldHints::default() }, format!("ph-{node}")));
         sides.dialogs.insert(key, (Dialog { node, ..Dialog::default() }, format!("dlg-{node}")));
-        sides
-            .dialogparts
-            .insert(key, (DialogPart { node, owner: outlet, part: 1, style: 0 }, String::new()));
+        sides.dialogparts.insert(key, (DialogPart::new(node, outlet, 1, 0, 0), String::new()));
         sides
             .invocations
             .insert(key, (Invocation { node, target: outlet, command: 1 }, String::new()));

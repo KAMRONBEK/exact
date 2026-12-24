@@ -521,6 +521,27 @@ impl Lowerer<'_> {
                 );
             }
         }
+        const RETURN: &str = "-exact-return-presses";
+        if let Some(a) = attrs.iter().rev().find(|a| a.name == RETURN) {
+            if literal(attrs, RETURN) == Some("default") {
+                if tag != "button" || self.menu_parent != Some(crate::menu_rows::Parent::Alert) {
+                    return err(
+                        "lower-attr-tag",
+                        r#"`-exact-return-presses="default"` belongs on a button in an alert. Remove it or move the button into a `dialog role="alertdialog"`"#,
+                        a.span,
+                    );
+                }
+                if let Some(sites) = &mut self.sites {
+                    sites.alert_default.get_or_insert(a.span);
+                }
+            } else if tag == "button" {
+                return err(
+                    "lower-attr-value",
+                    r#"On a button, write `-exact-return-presses="default"` literally. Put "descendants" or "none" on its container"#,
+                    a.span,
+                );
+            }
+        }
         let dialog = tag == "dialog";
         if literal(attrs, "role") != Some("alertdialog") || !(dialog || has(attrs, "popover")) {
             return Ok(false);
@@ -564,6 +585,29 @@ impl Lowerer<'_> {
             if let Some(sites) = &mut self.sites {
                 sites.alert_checkboxes.insert(row.span);
             }
+        }
+        let mut defaults: Vec<&Row> = Vec::new();
+        for row in rows
+            .iter()
+            .filter(|r| literal(&r.attrs, RETURN) == Some("default"))
+        {
+            if !alert
+                || (has(attrs, "closedby") && literal(attrs, "closedby") != Some("closerequest"))
+            {
+                return err(
+                    "lower-alertdialog",
+                    r#"An action sheet cannot take `-exact-return-presses="default"`. Remove it or use an alert with text, one cancel and at most three buttons"#,
+                    row.span,
+                );
+            }
+            if defaults.iter().any(|earlier| !earlier.exclusive(row)) {
+                return err(
+                    "lower-alertdialog",
+                    r#"Only one visible alert button can take `-exact-return-presses="default"`. Remove it from the other button"#,
+                    row.span,
+                );
+            }
+            defaults.push(row);
         }
         // A prompt asks one thing, whatever its `id`:
         // fields on arms of one `if` or `match` never show together.

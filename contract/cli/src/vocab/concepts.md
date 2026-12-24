@@ -827,7 +827,7 @@ component App
 ```
 
 - A constructor, JSON data file or source answer can omit a field with a literal default such as `done: bool = false`.
-  Use a matching boolean, finite number or string. A supplied `null` requires `T?` and stays `none`.
+  Use a matching boolean, finite number, string or enum member, `[]` for a list or `none` for `T?`. A supplied `null` requires `T?` and stays `none`.
 - A settled record has every field. Use `T?` for a field whose value can be absent.
 
 ## props: a component's inputs, and its children

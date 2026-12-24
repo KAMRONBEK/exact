@@ -764,6 +764,7 @@ pub fn check_declarations(
     }
     shapes.collections = collections::declare(file, &shapes)?;
     shapes.refused = collections::unheld_fields(file, &shapes);
+    prop_defaults::check_fields(file, &shapes)?;
     static_data::declare(file, &mut shapes)?;
     declared::record(file, &mut shapes);
     // Declare all signatures first so a file `fn` shadows even a later

@@ -467,6 +467,122 @@ For a view prop, you can declare a default in `module.contract` with
 `prop card: Id<Card> = "01"`. Omit the prop to use that ID or pass a typed
 value such as `card=parseId<Card>("02")` to override it.
 
+### Read a picked file in place
+
+On iOS, pass the selected `Picked.path` to a Swift provider. This input
+filters for ZIP archives without registering the app to open ZIP files.
+In `app.contract`, send the path to a mutation and read progress from a stream.
+
+```contract
+use importDictionary, importProgress, ImportResult from "local/dictionary"
+
+component App:
+  mutation result as shape ImportResult
+  resource fraction = importProgress() as shape number
+  action pick(files: Picked[]):
+    let path = match files.at(0) { case some(f) => f.path, case none => "" }
+    if path != "":
+      send result = importDictionary(path=path)
+  view:
+    column:
+      input type="file" accept=".zip" change=pick aria-label="Import dictionary"
+      progress value=fraction max=1 aria-label="Import progress"
+      text (match result { case some(r) => `Entries: ${r.count}`, case none => "" })
+```
+
+Grant read access to temporary files in `app.json`.
+
+```json
+{
+  "app": {"name": "Reader", "id": "org.example.reader"},
+  "packages": ["local/dictionary"],
+  "grants": ["fs.read app:/tmp"]
+}
+```
+
+In `modules/dictionary/module.contract`, declare the same capability.
+
+```text
+type ImportResult = { count: int }
+
+module:
+  requires fs.read
+  async importDictionary(path: string) -> ImportResult
+  stream importProgress: number latest-value
+```
+
+Put this provider in `modules/dictionary/ios/Dictionary.swift`. It counts
+entries in a single-disk ZIP with no archive comment or ZIP64 records.
+It reads the trailer and the fixed part of each directory entry. Use
+your archive library inside `withFile` to validate and import the entries.
+This example uses one progress subscription and imports one archive at a time.
+Subscribe before starting the import.
+
+```swift
+import ExactAppModules
+import ExactModules
+import Foundation
+
+final class DictionaryModule: ExactModule {
+  private var progress: AsyncStream<Double>.Continuation?
+
+  func importProgress(context: CallContext) -> AsyncStream<Double> {
+    progress?.finish()
+    return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+      progress = continuation
+      continuation.yield(0)
+    }
+  }
+
+  func importDictionary(context: CallContext, args: LocalDictionary_ImportDictionaryArgs)
+    async throws -> ImportResult
+  {
+    try await self.context.withFile(args.path, for: context) { [progress] url in
+      let file = try FileHandle(forReadingFrom: url)
+      defer { try? file.close() }
+      let invalid = CocoaError(.fileReadCorruptFile)
+      let size = try file.seekToEnd()
+      guard size >= 22 else { throw invalid }
+      try file.seek(toOffset: size - 22)
+      guard let end = try file.read(upToCount: 22), end.count == 22,
+        end.starts(with: [80, 75, 5, 6, 0, 0, 0, 0]), end.suffix(2).elementsEqual([0, 0])
+      else { throw invalid }
+      func number(_ data: Data, _ range: Range<Int>) -> UInt64 {
+        data[range].reversed().reduce(0) { ($0 << 8) + UInt64($1) }
+      }
+      let count = number(end, 10..<12)
+      var offset = number(end, 16..<20)
+      guard count < 65535, count == number(end, 8..<10),
+        offset + number(end, 12..<16) == size - 22
+      else { throw invalid }
+      progress?.yield(count == 0 ? 1 : 0)
+      for index in 0..<count {
+        try Task.checkCancellation()
+        try file.seek(toOffset: offset)
+        guard let entry = try file.read(upToCount: 46), entry.count == 46,
+          entry.starts(with: [80, 75, 1, 2])
+        else { throw invalid }
+        offset += 46 + number(entry, 28..<30) + number(entry, 30..<32) + number(entry, 32..<34)
+        guard offset <= size - 22 else { throw invalid }
+        progress?.yield(Double(index + 1) / Double(count))
+      }
+      guard offset == size - 22 else { throw invalid }
+      try Task.checkCancellation()
+      return ImportResult(count: Int64(count))
+    }
+  }
+}
+```
+
+The URL names a private read-only copy. Keep all reads inside the closure.
+When the call is cancelled, `Task.checkCancellation()` throws at the next
+entry. Exact waits for the closure to finish before deleting the copy.
+The picked file remains available for retry until you remove it or the
+session ends. For small files,
+`try await self.context.readFile(args.path, for: context)` returns all the
+bytes. To discard the pick, also declare `requires fs.write`, grant
+`"fs.write app:/tmp"` and call `try await self.context.removeFile(args.path, for: context)`.
+
 ### Keep 64-bit IDs and revisions exact
 
 An `int` in `module.contract` is an `Int64` in Swift and a `number` in

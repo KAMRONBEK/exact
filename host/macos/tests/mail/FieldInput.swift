@@ -113,6 +113,19 @@ token.cell = SceneRecipientCell(textCell: "")
 token.isEditable = true
 token.isSelectable = true
 token.usesSingleLineMode = true
+token.lineBreakMode = .byClipping
+func click(_ field: NSTextField, at point: NSPoint) {
+  func mouse(_ type: NSEvent.EventType) -> NSEvent {
+    NSEvent.mouseEvent(
+      with: type, location: point, modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+  }
+  NSApp.postEvent(mouse(.leftMouseUp), atStart: true)
+  field.cell!.edit(
+    withFrame: field.bounds, in: field, editor: window.fieldEditor(true, for: field)!,
+    delegate: field, event: mouse(.leftMouseDown))
+}
 for field in [plain, secure, token] as [NSTextField] {
   window.contentView!.addSubview(field)
   let cell = field.cell as! MacInsetCell
@@ -123,18 +136,9 @@ for field in [plain, secure, token] as [NSTextField] {
     field.stringValue = "abcdefghijklmnopqrst"
     window.layoutIfNeeded()
     let expected = cell.drawingRect(forBounds: field.bounds)
-    for click in [false, true] {
-      if click {
-        func mouse(_ type: NSEvent.EventType) -> NSEvent {
-          NSEvent.mouseEvent(
-            with: type, location: NSPoint(x: 64, y: 14), modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-            context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
-        }
-        NSApp.postEvent(mouse(.leftMouseUp), atStart: true)
-        cell.edit(
-          withFrame: field.bounds, in: field, editor: window.fieldEditor(true, for: field)!,
-          delegate: field, event: mouse(.leftMouseDown))
+    for clicks in [false, true] {
+      if clicks {
+        click(field, at: NSPoint(x: 64, y: 14))
       } else {
         precondition(window.makeFirstResponder(field))
       }
@@ -142,7 +146,7 @@ for field in [plain, secure, token] as [NSTextField] {
       let clip = editor.superview as! NSClipView
       precondition(
         clip.frame == expected, "\(type(of: field)) expected \(expected), got \(clip.frame)")
-      if click && field !== token { precondition(editor.selectedRange().length == 0) }
+      if clicks && field !== token { precondition(editor.selectedRange().length == 0) }
       window.layoutIfNeeded()
       precondition(clip.frame == expected)
       if field !== token {
@@ -162,6 +166,63 @@ for field in [plain, secure, token] as [NSTextField] {
   field.removeFromSuperview()
 }
 
+// AppKit insets the editor of a bare field that has no focus ring. Its text stays where a field
+// with a ring shows it. Long text stays on the one line that the field shows.
+let padding = NSEdgeInsets(top: 2, left: 26, bottom: 4, right: 9)
+for (field, edges) in [plain, secure, token].flatMap({ [($0, NSEdgeInsets()), ($0, padding)] }) {
+  let cell = field.cell as! MacInsetCell
+  cell.edges = edges
+  field.frame = NSRect(x: 0, y: 0, width: 60, height: 14)
+  (field.isBezeled, field.isBordered) = (false, false)
+  window.contentView!.addSubview(field)
+  let line = NSLayoutManager().defaultLineHeight(for: field.font!)
+  var place: NSPoint?
+  for (ring, clicks) in [(NSFocusRingType.default, false), (.none, false), (.none, true)] {
+    field.focusRingType = ring
+    field.stringValue = "a"
+    if clicks {
+      click(field, at: NSPoint(x: 40, y: 7))
+    } else {
+      precondition(window.makeFirstResponder(field))
+    }
+    let editor = field.currentEditor() as! NSTextView
+    func rect(_ index: Int) -> NSRect {
+      editor.firstRect(forCharacterRange: NSRange(location: index, length: 1), actualRange: nil)
+    }
+    func check(_ step: String, start: Bool = true) {
+      let label = "\(step), \(type(of: field)), left \(edges.left), click \(clicks)"
+      let beside = rect(max(0, editor.selectedRange().location - 1))
+      let clip = editor.superview!
+      let shown = window.convertToScreen(clip.convert(clip.bounds, to: nil))
+      precondition(!beside.isEmpty && shown.contains(beside), "\(label): \(beside) in \(shown)")
+      precondition(editor.frame.height < 2 * line, "\(label): the text wrapped")
+      if start {
+        place = place ?? rect(0).origin
+        precondition(rect(0).origin == place, "\(label): \(rect(0)) left \(place!)")
+      }
+    }
+    func layout() {
+      field.needsLayout = true
+      field.layoutSubtreeIfNeeded()
+    }
+    check("focus")
+    layout()
+    check("layout")
+    // AppKit scrolls the editor before the field's next layout.
+    editor.insertText("b", replacementRange: editor.selectedRange())
+    check("edit")
+    if field !== token {
+      editor.insertText(
+        String(repeating: " wide", count: 20), replacementRange: editor.selectedRange())
+      layout()
+      check("typing", start: false)
+      editor.moveToBeginningOfDocument(nil)
+      check("home")
+    }
+    precondition(window.makeFirstResponder(nil))
+  }
+  field.removeFromSuperview()
+}
 window.contentView!.addSubview(plain)
 host.changes.removeAll()
 plain.changeOnly = false

@@ -83,6 +83,7 @@ contract = { path = "../contract/cli" }
 exact-js-ibex-compile = { path = "../js/ibex-compile" }
 exact-plan = { path = "../plan" }
 exact-grants = { path = "../grants" }
+exact-location = { path = "../location" }
 toml = "1"
 
 [lints.rust]

@@ -1111,7 +1111,6 @@ fn check_text_profile(file: &File) -> Result<(), CompileError> {
     if !file.collections().is_empty() {
         return Ok(());
     }
-    // A text has no app, so no `file_handlers` (LLP 1069.002 D1).
     picker::check_manifest(file, &Manifest::default())
         .and(orientationlock::check_manifest(file, &Manifest::default()))
         .map_err(first)

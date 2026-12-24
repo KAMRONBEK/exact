@@ -1968,7 +1968,7 @@
       "id": 299,
       "name": "returnPresses",
       "kind": "str",
-      "_comment": "@ref LLP 1115.000 D7.3: `-exact-return-presses` on a container, `descendants` or `none` (the default). Under `descendants` the Mac presses a focused pressable descendant on Return as on Space, before a dialog's default button, as Chromium presses a focused `<button>` on Enter. The web already does, and other hosts ignore it."
+      "_comment": "@ref LLP 1115 D6. On one alert button, `-exact-return-presses=\"default\"` assigns Return on iOS and macOS. On a Mac container, `descendants` makes Return press the focused control like Space and `none` restores platform behavior."
     },
     {
       "id": 300,

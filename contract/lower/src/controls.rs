@@ -465,66 +465,69 @@ fn email_input(attrs: &[contract_syntax::Attr]) -> bool {
     })
 }
 
-/// The picker's admission bound (LLP 1069.002 D1), cited by each refusal.
-pub const PICKER_ADMISSION: &str = "An unrestricted file input is admitted; `capture` stays refused and specific `accept` types are bounded to media or the app's `file_handlers`";
+/// A filter for this input only (LLP 1069.002 D1).
+pub const PICKER_ADMISSION: &str = "Use a comma-separated list of extensions (.zip), MIME types (application/zip), image/*, audio/* or video/*. Omit `accept` for any file.";
 
-/// `input type="file"` (LLP 1069.002 D1): specific `accept` is a literal list of
-/// `image/*`, `video/*`, `image/<subtype>`, `video/<subtype>`, or a MIME
-/// type or extension the manifest's `file_handlers` declares (checked at
-/// bake, where the manifest is read: `contract::picker`); `capture` is
-/// refused, naming the camera's route. Missing, empty, and `*/*` accept
-/// take any file.
 fn file_input(attrs: &[contract_syntax::Attr]) -> Result<(), LowerError> {
     if let Some(a) = attrs.iter().find(|a| a.name == "capture") {
         return err(
             "lower-picker-capture",
-            format!("`capture` is not admitted on the picker; take a photo with an app native module behind the `device.camera` grant, as `apps/recorder` is for the microphone: {PICKER_ADMISSION}"),
+            "`capture` is not admitted on the picker; take a photo with an app native module behind the `device.camera` grant, as `apps/recorder` is for the microphone".to_owned(),
             a.span,
         );
     }
     let Some(a) = attrs.iter().find(|a| a.name == "accept") else {
         return Ok(());
     };
-    let Expr::Str(list, _) = &a.value else {
+    let Expr::Str(list, span) = &a.value else {
         return err(
             "lower-picker-accept",
-            format!("`accept` is a literal, so the bake can bound it: {PICKER_ADMISSION}"),
+            format!("Write `accept` as a literal. {PICKER_ADMISSION}"),
             a.span,
         );
     };
-    let tokens = accept_tokens(list);
-    for t in tokens {
-        let wild = t
-            .split_once('/')
-            .is_some_and(|(k, s)| s == "*" && k != "*" && k != "image" && k != "video");
-        if t == "*" || wild || !(t.contains('/') || t.starts_with('.')) {
+    let mut start = span.col + 1;
+    for part in list.split(',') {
+        let token = part.trim();
+        if !token.is_empty() && !valid_filter(token) {
+            let col = start + (part.len() - part.trim_start().len()) as u32;
             return err(
                 "lower-picker-accept",
-                format!("`accept` may not name `{t}`: {PICKER_ADMISSION}"),
-                a.span,
+                format!("Invalid file filter `{token}`. {PICKER_ADMISSION}"),
+                // Escapes change the byte offsets in the decoded string.
+                if span.end_col == span.col + list.len() as u32 + 2 {
+                    Span::at(span.line, col, col + token.len() as u32, span.source_id)
+                } else {
+                    *span
+                },
             );
         }
+        start += part.len() as u32 + 1;
     }
     Ok(())
 }
 
-/// `accept`'s comma-separated tokens, trimmed and lowercased, as HTML reads them.
-pub fn accept_tokens(list: &str) -> Vec<String> {
-    list.split(',')
-        .map(|t| t.trim().to_ascii_lowercase())
-        .filter(|t| !t.is_empty())
-        .collect()
-}
-
-/// Whether an `accept` token is a media type every app may pick (LLP
-/// 1069.002 D1): `image/*`, `video/*`, or one image or video subtype.
-pub fn media_accept(token: &str) -> bool {
+fn valid_filter(token: &str) -> bool {
+    if let Some(ext) = token.strip_prefix('.') {
+        return !ext.is_empty()
+            && !ext.contains(['/', '\\', '*'])
+            && !ext.contains(char::is_whitespace);
+    }
+    // MIME type without parameters. Only the media wildcards and */* are filters.
+    let word = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'+-.^_`|~".contains(&b))
+    };
     token.split_once('/').is_some_and(|(kind, sub)| {
-        matches!(kind, "image" | "video")
-            && !sub.is_empty()
-            && sub
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"*.+-_".contains(&b))
+        if sub == "*" {
+            matches!(
+                kind.to_ascii_lowercase().as_str(),
+                "*" | "image" | "audio" | "video"
+            )
+        } else {
+            word(kind) && word(sub)
+        }
     })
 }
 

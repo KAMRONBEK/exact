@@ -653,6 +653,8 @@ impl Links {
                         | "field_defaults.kind.bool"
                         | "field_defaults.kind.number"
                         | "field_defaults.kind.string"
+                        | "field_defaults.kind.option"
+                        | "field_defaults.kind.list"
                 )
             {
                 return Some(Lower::Metadata);

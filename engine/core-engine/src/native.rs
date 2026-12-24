@@ -1113,7 +1113,14 @@ impl Dialogs {
                     } else {
                         u32::from(closes && !authored.is_some_and(|(_, pressed)| *pressed))
                     };
-                    side(&mut tables.sides, DialogPart::new(child, node, 4, style));
+                    let preferred = root.kind == 0 && authored.is_some_and(|(props, _)| {
+                        matches!(props.carried().as_ref().and_then(|c| c.get(PropId::ReturnPresses as u16)),
+                            Some(Value::Str(word)) if *word == "default")
+                    });
+                    side(
+                        &mut tables.sides,
+                        DialogPart::new(child, node, 4, style, preferred.into()),
+                    );
                     continue;
                 }
                 let mut fallback = None;
@@ -1133,7 +1140,7 @@ impl Dialogs {
                     }
                 }
                 if let Some(part) = part.or(fallback) {
-                    side(&mut tables.sides, DialogPart::new(child, node, part, 0));
+                    side(&mut tables.sides, DialogPart::new(child, node, part, 0, 0));
                 }
                 stack.extend(item.children.iter().copied().rev());
             }

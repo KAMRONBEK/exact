@@ -493,6 +493,7 @@ fn an_account_product_links_its_own_archive_in_place_of_the_sign_in_archive() {
             completion: false,
             commands: true,
             autofocus: true,
+            prompt_return: false,
             image_queue_probe: false,
             secure: false,
             shown: true,

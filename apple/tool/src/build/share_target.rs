@@ -1,13 +1,30 @@
-//! A text share reaches the app as a route (LLP 1172.016 E1, E10).
+//! A share reaches the app as a route (LLP 1172.016 E1, E10).
 use super::*;
 use exact_apple_stamp::plist::{share_group, Entitlements, PlistOptions};
 use serde_json::{json, Value};
 
 pub(super) const EXTENSION: &str = "PlugIns/ExactShare.appex";
 
-fn prefix(target: &Value) -> String {
-    let name = exact_core_route::encode_uri_component(target["params"]["text"].as_str().unwrap());
-    format!("{}?{name}=", target["action"].as_str().unwrap())
+/// The parts of a share, in the order that apple/share/Page.swift writes them.
+const PARTS: [&str; 3] = ["url", "title", "text"];
+
+fn parameter(target: &Value, part: &str) -> Option<String> {
+    let name = target["params"][part].as_str()?;
+    Some(exact_core_route::encode_uri_component(name))
+}
+
+/// The parts that Page.swift takes, or none for an app that takes text alone. With parts, the
+/// extension also takes a link, and runs Page.js in the page that a reader shares.
+fn parts(target: &Value) -> Vec<&'static str> {
+    let named = PARTS
+        .into_iter()
+        .filter(|p| target["params"][p].is_string());
+    let parts: Vec<_> = named.collect();
+    if parts == ["text"] {
+        vec![]
+    } else {
+        parts
+    }
 }
 
 pub(crate) fn check(
@@ -32,32 +49,54 @@ pub(crate) fn check(
     reject_if!(target.get("method").is_some_and(|m| m != "GET")
         || target.get("enctype").is_some_and(|e| e != "application/x-www-form-urlencoded")
         || target.get("apple").is_some()
-        || !params.is_some_and(|p| p.len() == 1) || !target["params"]["text"].is_string() =>
-        refuse("GET with only share_target.params.text and no share_target.apple overrides"));
+        || !params.is_some_and(|p| !p.is_empty() && p.iter().all(|(part, name)| {
+            PARTS.contains(&part.as_str()) && name.as_str().is_some_and(|n| !n.is_empty())
+        })) =>
+        refuse("GET with only url, title or text in share_target.params and no share_target.apple overrides"));
+    let named: Vec<_> = params.into_iter().flatten().collect();
+    reject_if!(named.iter().map(|(_, name)| name.as_str()).collect::<std::collections::BTreeSet<_>>().len() < named.len() =>
+        refuse("a different query parameter for each name in share_target.params"));
     reject_if!(exact_core_route::route_table(plan).matches_pattern(action).is_none() =>
         refuse("a share_target.action that matches a declared route and its published pages"));
-    let name = &target["params"]["text"];
-    let probe = format!("{}a%2Bb", prefix(target));
-    exact_core_route::canonical_url(plan, Some(&probe)).map_err(|e| {
-        refuse(&format!(
-            "a text query parameter on {action}. Read searchParam(top(nav), {name}) on that route. {e}"
-        ))
-    })?;
+    for (part, name) in named {
+        let probe = format!("{action}?{}=a%2Bb", parameter(target, part).unwrap());
+        exact_core_route::canonical_url(plan, Some(&probe)).map_err(|e| {
+            refuse(&format!(
+                "a {part} query parameter on {action}. Read searchParam(top(nav), {name}) on that route. {e}"
+            ))
+        })?;
+    }
     Ok(())
 }
 
 pub(super) fn link(manifest: &Value, id: &str, registry: &mut String, sources: &mut Vec<PathBuf>) {
     let_or_return!(Some(target) = manifest.get("share_target") => ());
     sources.group("share", &["Inbox", "Receive"]);
+    let mut prefix = target["action"].as_str().unwrap().to_owned();
+    if parts(target).is_empty() {
+        prefix += &format!("?{}=", parameter(target, "text").unwrap());
+    } else {
+        sources.group("share", &["Query"]);
+        let names = PARTS.map(|part| parameter(target, part).unwrap_or_default());
+        *registry += &format!("let shareNames = {names:?}\n");
+    }
     *registry += &format!(
-        "let shareGroup = {:?}\nlet sharePrefix = {:?}\n",
+        "let shareGroup = {:?}\nlet sharePrefix = {prefix:?}\n",
         share_group(id),
-        prefix(target)
     );
 }
 
-pub(super) fn info(opts: &PlistOptions, app: &Entitlements) -> Value {
-    json!({
+pub(super) fn info(target: &Value, opts: &PlistOptions, app: &Entitlements) -> Value {
+    let parts = parts(target);
+    let mut rule = json!({});
+    if parts.is_empty() || parts.contains(&"text") {
+        rule["NSExtensionActivationSupportsText"] = true.into();
+    }
+    if !parts.is_empty() {
+        rule["NSExtensionActivationSupportsWebURLWithMaxCount"] = 1.into();
+        rule["NSExtensionActivationSupportsWebPageWithMaxCount"] = 1.into();
+    }
+    let mut info = json!({
         "CFBundleIdentifier": format!("{}.share", opts.bundle_id),
         "CFBundleName": "ExactShare",
         "CFBundleDisplayName": opts.display_name.as_ref().unwrap_or(&opts.bundle_name),
@@ -71,11 +110,15 @@ pub(super) fn info(opts: &PlistOptions, app: &Entitlements) -> Value {
         "NSExtension": {
             "NSExtensionPointIdentifier": "com.apple.share-services",
             "NSExtensionPrincipalClass": "ExactShare.Controller",
-            "NSExtensionAttributes": {
-                "NSExtensionActivationRule": {"NSExtensionActivationSupportsText": true}
-            }
+            "NSExtensionAttributes": {"NSExtensionActivationRule": rule}
         }
-    })
+    });
+    if !parts.is_empty() {
+        info["ExactShareParts"] = json!(parts);
+        info["NSExtension"]["NSExtensionAttributes"]["NSExtensionJavaScriptPreprocessingFile"] =
+            "Page".into();
+    }
+    info
 }
 
 pub(super) fn package(
@@ -85,7 +128,8 @@ pub(super) fn package(
 ) -> Result<()> {
     let bundle = ctx.bundle.join(EXTENSION);
     fs::create_dir_all(&bundle)?;
-    let info = info(opts, app);
+    let target = &ctx.manifest.json["share_target"];
+    let info = info(target, opts, app);
     let plist = bundle.join("Info.plist");
     fs::write(&plist, serde_json::to_vec(&info).unwrap())?;
     run(
@@ -102,8 +146,13 @@ pub(super) fn package(
         "-Xlinker",
         "_NSExtensionMain",
     ]));
+    let mut files = vec!["Inbox", "Controller"];
+    if !parts(target).is_empty() {
+        fs::copy(root().join("apple/share/Page.js"), bundle.join("Page.js"))?;
+        files.extend(["Page", "Parts"]);
+    }
     let executable = bundle.join("ExactShare");
-    for file in ["Inbox", "Controller"] {
+    for file in files {
         args.push(
             root()
                 .join(format!("apple/share/{file}.swift"))

@@ -86,7 +86,7 @@ How the app appears outside its own window: the system's menus, share sheets, li
 | `shortcuts` | list of `{ name, url, short_name, description, icons }` | Menu items for the app icon. Each opens its `url` at the navigation root. Set `navigate=` on the root component's outermost node. |
 | `protocol_handlers` | list of `{ protocol, url }` | URL schemes the app opens. A native host delivers the whole incoming URL at the `%s` of `url`, an absolute app path such as `/open?u=%s`. On macOS, the app can [choose the window](#protocol-links-on-macos). `distribution_only: true` registers a handler in Apple bundles only for an archive or `--distribution` build (and skips registering it on local module routes). |
 | `file_handlers` | list of `{ action, accept, name }` | The file types the app can open and the action to run for each. |
-| `share_target` | `{ action, params, method, enctype }` | Set `action` to the receiving route. On the web, publish a [web app manifest](#identity-and-install) and give at least one of `params.title`, `params.text` and `params.url` a distinct query parameter name. The browser sends these fields by GET. Static sites cannot receive files. A [standalone iOS app](#receiving-text-on-ios) can receive plain text. |
+| `share_target` | `{ action, params, method, enctype }` | Set `action` to the receiving route. On the web, publish a [web app manifest](#identity-and-install) and give at least one of `params.title`, `params.text` and `params.url` a distinct query parameter name. The browser sends these fields by GET. Static sites cannot receive files. A [standalone iOS app](#receiving-a-share-on-ios) receives them too. |
 | `launch_handler` | `{ client_mode }` | Where a launch or an opened document lands: `navigate-existing` (default) delivers it to the front window, `navigate-new` opens a window per document, and `focus-existing` brings the front window forward. |
 | `open_url` | `{ schemes }` | URL schemes `openURL` may hand to the system beyond `http`, `https`, `mailto` and `tel`, such as an editor's `vscode`. An undeclared scheme stays refused. |
 | `intents` | `{ entities, tools }` | Describes Contract tools for Apple App Intents, Android AppFunctions and WebMCP. The prebuilt iOS host cannot run these tools through Siri or Shortcuts. |
@@ -109,17 +109,23 @@ Windows that are hidden or minimized come after the visible ones.
 
 This applies to an app that can open more than one window: it calls `openWindow`, has a link that opens a window, or sets `window=` to `reuse`, `single` or `new` on a route. Any other app, and any app with a collection, opens the link in its first window.
 
-### Receiving text on iOS
+### Receiving a share on iOS
 
-Declare the receiving route and the name of its text query parameter in `app.json`.
+Declare the receiving route and the names of its query parameters in `app.json`. Leave out the parts that the app does not need, and give each of the others a name of its own.
 
 ```json
-"share_target": { "action": "/share", "method": "GET", "params": { "text": "text" } }
+"share_target": { "action": "/inbox", "params": { "url": "url", "title": "title", "text": "text" } }
 ```
 
-Read the value with `searchParam(top(nav), "text")` on `/share`. The extension accepts one inline text item up to 65,536 UTF-8 bytes. It keeps the text of an attributed string and ignores formatting. Share text directly, without a file attachment. The extension saves the text and returns to the sender.
+Read a value with `searchParam(top(nav), "url")` on `/inbox`. A part that the sender did not give arrives as `""`.
 
-The inbox holds up to 32 shares. On each foreground entry the app opens the oldest valid share once the receiving view is ready. It removes the item after the route opens. If opening fails, the app tries the same item on the next foreground entry. If the user needs to sign in, save the text in persistent app state when the route opens.
+- **`url`** takes one page or link that starts with `http` or `https`. The extension refuses a link with a user name or password in it. For a page that is shared from Safari it is the address in the page's `<link rel="canonical">`, or the page's own address when it names none.
+- **`title`** is the title of the Safari page, or the title that the sending app puts on the shared item. The `title=` of `share(…)` is no such title: iOS gives it to Mail as the subject, and to no extension. The title is cut at 4,096 UTF-16 units. A link that the reader holds down in a Safari page arrives without a title, because the page's title is not the link's.
+- **`text`** takes one inline text item. It keeps the text of an attributed string and ignores formatting. Share text directly, without a file attachment.
+
+The app appears in the share sheet for text when it names `text`, and for pages and links when it names `url` or `title`. An app that names `text` and not `url` gets the address in `text`. The extension saves the share, up to 65,536 UTF-8 bytes in all, and returns to the sender.
+
+The inbox holds up to 32 shares. On each foreground entry the app opens the oldest valid share once the receiving view is ready. It removes the item after the route opens. If opening fails, the app tries the same item on the next foreground entry. If the user needs to sign in, save the share in persistent app state when the route opens.
 
 Use a single-window app without collections, Canvas drawers or worlds. Build from source with `exact build ios --sdk simulator`. For `exact build ios --sdk device --unsigned`, enable the same App Group `group.<bundle-id>.share` on the app and the `<bundle-id>.share` extension. Use `host.ios.bundleId` when set, otherwise `app.id`. Sign the extension first using `share-entitlements.plist`, then the app using `entitlements.plist`. Release plans report the required archive or catalogue link. Omit `share_target` for Android, macOS, Linux and Windows builds.
 

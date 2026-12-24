@@ -957,6 +957,9 @@ fn build_at(
                     selected: selected_inputs,
                     companion,
                     submit: field_submit,
+                    prompt_return: hooks.alerts
+                        && hooks.alert_default
+                        && (reloadable || flags.prompt_fields),
                     completion: selection::field_completion(&plan),
                     image_queue_probe: simulator
                         && matches!(action, BuildAction::LinkImageFieldProbe),

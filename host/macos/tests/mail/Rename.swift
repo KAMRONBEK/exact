@@ -38,6 +38,15 @@ extension ExactMacAppDelegate {
       }
       return editor
     }
+    func key(_ value: String, _ code: UInt16) {
+      let sheet = dialogs.inputWindow!
+      NSApp.sendEvent(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: sheet.windowNumber,
+          context: nil, characters: value, charactersIgnoringModifiers: value, isARepeat: false,
+          keyCode: code)!)
+    }
     func button(_ label: String) -> NSButton {
       func search(_ view: NSView) -> NSButton? {
         if let button = view as? NSButton, button.title == label { return button }
@@ -63,9 +72,33 @@ extension ExactMacAppDelegate {
     let editor = open("Practice")
     editor.insertText("Lesson", replacementRange: editor.selectedRange())
     editor.insertText("s", replacementRange: editor.selectedRange())
-    click("Save")
+    precondition(
+      dialogs.inputWindow?.defaultButtonCell === button("Save").cell, "Save must be the default")
+    key("\r", 36)
+    until("Return saves the name") { window.attachedSheet == nil && dialogs.openDialogCount == 0 }
     precondition(parent.subviews == order, "Save changed the field’s sibling order")
     until("saved last character") { host.snapshot?.text(find("saved")!) == "Lessons" }
+    for escape in [false, true] {
+      precondition(host.performAccessiblePress(find("discard")!))
+      until("discard alert") { dialogs.inputWindow?.sheetParent === window }
+      let sheet = dialogs.inputWindow!
+      let keep = button("Weiter bearbeiten")
+      let delete = button("Delete")
+      guard sheet.defaultButtonCell === keep.cell, keep.keyEquivalent == "\r",
+        delete.keyEquivalent != "\r", delete.hasDestructiveAction
+      else { fatalError("Return must keep editing even when Delete comes first") }
+      if !escape {
+        precondition(host.performAccessiblePress(find("toggle")!))
+        until("disabled default") { !keep.isEnabled }
+        key("\r", 36)
+        precondition(host.performAccessiblePress(find("toggle")!))
+        until("enabled default") { keep.isEnabled }
+        precondition(sheet.sheetParent === window && delete.isEnabled)
+      }
+      if escape { key("\u{1b}", 53) } else { key("\r", 36) }
+      until("keep editing") { window.attachedSheet == nil && dialogs.openDialogCount == 0 }
+      precondition(host.snapshot?.text(find("saved")!) == "Lessons")
+    }
     let next = open("Lessons")
     let sheet = next.window!
     let name = host.views[find("name")!] as! NSTextField
@@ -119,13 +152,40 @@ extension ExactMacAppDelegate {
     until("change before Save") { host.snapshot?.text(find("saved")!) == "Review" }
     precondition(host.snapshot?.text(find("remember")!) == "Yes")
 
-    let retiring = open("Review")
+    let deferred = open("Review", button: "commit", fieldID: "pending")
+    let save = button("Save")
+    precondition(host.performAccessiblePress(find("toggle")!))
+    key("\r", 36)
+    until("disabling turn before Return") {
+      !save.isEnabled || window.attachedSheet == nil
+    }
+    guard dialogs.openDialogCount == 1, !save.isEnabled else {
+      fatalError("Return dismissed the prompt during a pending disable")
+    }
+    precondition(host.performAccessiblePress(find("toggle")!))
+    until("re-enabled Save") { save.isEnabled }
+    deferred.selectAll(nil)
+    deferred.deleteBackward(nil)
+    precondition(button("Save").isEnabled)
+    key("\r", 36)
+    until("Return commits empty name") { host.snapshot?.text(find("draft")!) == "" }
+    guard dialogs.openDialogCount == 1, !button("Save").isEnabled else {
+      fatalError("Return closed the prompt after clearing the name")
+    }
+    deferred.insertText("Changed", replacementRange: deferred.selectedRange())
+    precondition(!button("Save").isEnabled)
+    key("\r", 36)
+    until("Return saves the committed name") {
+      window.attachedSheet == nil && host.snapshot?.text(find("saved")!) == "Changed"
+    }
+
+    let retiring = open("Changed")
     let opening = dialogs.openAlerts.values.first!
     retiring.deleteBackward(nil)
     until("removed field") { find("name") == nil }
     until("retired prompt") { window.attachedSheet == nil && dialogs.openDialogCount == 0 }
     dialogs.finishAlert(opening, .alertFirstButtonReturn)
-    precondition(host.snapshot?.text(find("saved")!) == "Review")
+    precondition(host.snapshot?.text(find("saved")!) == "Changed")
     precondition(host.snapshot?.text(find("draft")!) == "")
 
     func ask(_ initial: NSControl.StateValue) -> NSButton {

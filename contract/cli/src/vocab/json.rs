@@ -255,7 +255,7 @@ pub(super) fn attr_json(name: &str, a: &AttrTarget) -> Value {
         doc["note"] = KEEP_MOUNTED.into();
     }
     if name == "accept" {
-        doc["note"] = "On input type=file, omit, leave empty, or use */* for any file; specific types are media or app file_handlers types".into();
+        doc["note"] = contract_lower::controls::PICKER_ADMISSION.into();
     }
     if matches!(name, "width" | "font-size") {
         doc["note"] = TEXT_PX_WIDTH.into();
