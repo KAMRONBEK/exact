@@ -103,15 +103,6 @@ impl Session {
         }
     }
 
-    #[inline]
-    fn placeholder_role_argb(&self, _dark: bool) -> Option<u32> {
-        #[cfg(exact_dynamic_colours)]
-        if let Some(p) = self.dynamic_colours.palette {
-            return Some(p.role(dynamic_colours::MaterialRole::OnSurfaceVariant, _dark));
-        }
-        None
-    }
-
     // A theme refresh and a full revision use the same scene order and metadata.
     fn whole_entries(&mut self, _gestures: &mut Vec<(u32, String)>) -> Vec<(u32, u8)> {
         self.sent_nodes.clear();
@@ -496,6 +487,8 @@ impl Session {
                 );
                 #[cfg(exact_caret_color)]
                 for id in inv.caret {
+                    #[cfg(exact_dynamic_colours)]
+                    dynamic_colours::update_surface_chain(snapshot, id, &mut self.dynamic_colours);
                     add_mask(id, MASK_META_STR);
                 }
                 for &id in &inv.scheme {
@@ -1159,7 +1152,10 @@ impl Session {
                     id,
                     dark,
                     false,
-                    self.placeholder_role_argb(dark),
+                    #[cfg(exact_dynamic_colours)]
+                    host_dark,
+                    #[cfg(exact_dynamic_colours)]
+                    self.dynamic_colours.palette.as_ref(),
                 );
             }
         }

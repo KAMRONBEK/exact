@@ -110,12 +110,16 @@ pub struct Sites {
     pub grid_reorder: std::collections::BTreeSet<Span>,
     /// First read of the click count, for hosts that cannot supply it.
     pub mouse_detail: Option<Span>,
+    /// Suppression checkboxes, once per declaration.
+    pub alert_checkboxes: std::collections::BTreeSet<Span>,
     /// First button receiving an ordered snapshot of row keys.
     pub list_action: Option<Span>,
     /// First keyed list selection binding.
     pub list_selection: Option<Span>,
     /// First query of a split decision.
     pub split_read: Option<Span>,
+    /// First preferred width requested by a form sheet.
+    pub form_width: Option<Span>,
     /// Literal file paths in share requests, once per authored entry.
     pub share_paths: std::collections::BTreeSet<Span>,
     /// First field with inline atoms, for host admission.
@@ -447,9 +451,11 @@ impl Sites {
             },
             grid_reorder: Default::default(),
             mouse_detail: None,
+            alert_checkboxes: Default::default(),
             list_action: None,
             list_selection: None,
             split_read: None,
+            form_width: None,
             share_paths: Default::default(),
             atoms: None,
             backdrop: None,

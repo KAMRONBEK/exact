@@ -341,6 +341,8 @@ fn seeded_inline_speech_replaces_a_subtree_once_and_skips_hidden_runs() {
     t.sides.labels.insert(5, (Label::new(5), "tree".into()));
     t.items.last_mut().unwrap().node.flags |= flag::AUTHOREDINERT;
     assert_eq!(result_name(&t), ("Park tree!".into(), "Park tree!?".into()));
+    t.sides.roles.get_mut(&3).unwrap().0.state = state::DISPLAYNONE;
+    assert_eq!(result_name(&t), ("Park tree!".into(), "Park tree!?".into()));
     t.sides.roles.clear();
     t.sides.labels.clear();
     assert_eq!(result_name(&t).0, "Park decoration🌲!");

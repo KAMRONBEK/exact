@@ -231,6 +231,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
 
   var pull: MacPull?
   var wheelState = MacWheelState()
+  let swipe = MacSwipe()
   private var quietReveal = false
   private var wheelLive = false
   private var settleTimer: Timer?
@@ -375,6 +376,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   }
 
   override func scrollWheel(with event: NSEvent) {
+    if swipe.wheel(self, event) { return }
     let phase = event.phase
     let momentum = event.momentumPhase
     if !momentum.isEmpty || phase == .began { pull?.cancel() }
@@ -580,8 +582,11 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     // Attachment can reset automatic insets. Restore only an existing primary reader.
     let previous = primary && !automaticallyAdjustsContentInsets ? documentPadding : nil
     super.viewDidMoveToWindow()
-    if window == nil { pull?.cancel() }
-    if window == nil && isLiveScrolling { isLiveScrolling = false }
+    if window == nil {
+      pull?.cancel()
+      swipe.close(self)
+      if isLiveScrolling { isLiveScrolling = false }
+    }
     fitRoundedClip()
     applyNavigationInsets(previous: previous)
     if let host { host.scrollGeometry.schedule(host, node: nodeId) }
@@ -1087,6 +1092,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   func updateExtent(_ size: CGSize, paneSize: CGSize? = nil, place: () -> Void = {}) {
     geometryDepth += 1
     defer { geometryDepth -= 1 }
+    defer { swipe.place(self) }
     // NSClipView fills spare space. Filling it twice adds toolbar height to the range.
     let target = CGSize(
       width: size.width.isFinite ? max(0, size.width) : 0,
@@ -1277,6 +1283,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   }
 
   func resetForRecycle(oldId: UInt32, newId: UInt32, host: SessionView?) {
+    swipe.reset(self)
     pull?.remove()
     pull = nil
     deferredDisplays = nil

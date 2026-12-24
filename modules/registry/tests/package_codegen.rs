@@ -308,7 +308,10 @@ fn seeded_missing_and_extra_declarations_are_refused() {
         ),
     ] {
         let mut seeded = files.clone();
-        let camera = seeded.last_mut().unwrap();
+        let camera = seeded
+            .iter_mut()
+            .find(|file| file.content.contains(from))
+            .unwrap();
         assert_eq!(camera.content.matches(from).count(), 1, "{from}");
         camera.content = camera.content.replace(from, to);
         let path = camera.relative_path.clone();

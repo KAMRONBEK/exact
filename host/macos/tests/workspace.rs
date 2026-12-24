@@ -225,6 +225,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
     let start = plain.find("struct MacHeaderFace").unwrap();
     let end = plain.find("func applyMacSectionHeaders(").unwrap();
     let headers = &plain[start..end + plain[end..].find('\n').unwrap()];
+    let swipe = &plain[plain.find("struct MacSwipe").unwrap()..];
     let scroll_links = plain
         .lines()
         .filter(|line| {
@@ -280,6 +281,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             include_str!("../swift/Controls.swift"),
             include_str!("../swift/TabStrip.swift"),
             include_str!("../swift/WorkspaceRules.swift"),
+            &swipe[..swipe.find("\n}").unwrap() + 2],
             &scroll_links,
             include_str!("../swift/Scroll.swift"),
             include_str!("../swift/ScrollReports.swift"),

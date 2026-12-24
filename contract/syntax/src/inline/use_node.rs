@@ -973,6 +973,8 @@ fn prepare_use<'a>(
     let fill = (c.slot && !ctx.discarded_slots.contains(name)).then(|| {
         let (default_nodes, named) = split_slot_children(children);
         Rc::new(Fill {
+            local_ids: Node::has_local_id_calls(children)
+                || ctx.fill.as_ref().is_some_and(|f| f.local_ids),
             nodes: default_nodes,
             named,
             subst: subst.map().clone(),

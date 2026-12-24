@@ -87,7 +87,8 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
       var offset = 0
       var stack = Array(snapshot.children(id).reversed())
       while let child = stack.popLast() {
-        guard snapshot.node(child)?.kind == SceneKind.text.rawValue else { continue }
+        guard snapshot.node(child)?.kind == SceneKind.text.rawValue, !snapshot.displayNone(child)
+        else { continue }
         let nested = snapshot.children(child)
         if !nested.isEmpty {
           stack.append(contentsOf: nested.reversed())

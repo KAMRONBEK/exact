@@ -418,12 +418,15 @@ A route line takes these fields:
 | `pending` | A component | Drawn while a guard waits for an answer. |
 | `detents` | `"medium"`, `"large"`, `"fit-content"`, a height or a percentage, separated by commas | The heights where a modal rests. |
 | `sizing` | `"form"`, `"page"` | The size of a modal on a large screen. |
+| `width` on a form | A positive number literal | The preferred width in points on iOS and macOS or CSS pixels on the web. Omit it on other hosts. |
 | `undimmed` | One of the route's detents | The largest detent that leaves the screen behind it undimmed. |
 | `edgeAttached`, `scrollExpands`, `widthFollowsPreferredContentSize` | `true`, `false` | How a modal attaches, grows and sizes itself. |
 | `width`, `minWidth`, `minPane`, `maxPane` | A whole number | The pane widths of a `split` route. Set `minPane` and `maxPane` together. |
 | `empty` | A component | Drawn in the second pane of a `split` route before a child opens. |
 
 `detents`, `sizing` and the sheet options need `modal` or `modal-on-compact`. See [Routes and overlays](contract.md#routes-and-overlays).
+
+Use `results "/results" modal sizing="form" width=640 detents="fit-content"` to fit the height to the text at the width the form gets. Compact presentations use the available width. On macOS, resizing the sheet by hand takes precedence over the preference.
 
 ### component
 

@@ -716,7 +716,7 @@ fn build_at(
         let separator_keys = resident_submit || selection::separator_keys(&plan);
         sources.swift(separator_keys, "swift/Separator");
         let keys = hooks.field_keys || separator_keys;
-        let media = hooks.video || own.config.audio;
+        let media = hooks.video || own.config.playback.audio;
         let input_controls =
             hooks.slider || hooks.switch_control || hooks.file_picker || hooks.date_picker.any();
         hooks.press_detail = reloadable || plan.takes_mouse_record();
@@ -1240,7 +1240,6 @@ fn build_at(
             image_edges: images && (reloadable || images::uses_edges(&plan)),
             symbol_paint: images && (reloadable || images::uses_symbol_paint(&plan)),
             image_events,
-            audio: own.config.audio,
             app_modules: own.packages.calls,
             background_calls: own.packages.background_calls,
             scene_content: navigation || hooks.alerts,

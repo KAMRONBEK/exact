@@ -119,11 +119,15 @@ The plan census compiles [Local Chat](../apps/local-chat/app.contract) as the Wi
 
 When a conditional returns fixed colours, the product generator includes every reachable colour even if only one branch calls a helper. A jump over an inlined helper skips that helper’s local cleanup. The plan reader strips only cleanup shared by both branches. A branch that returns a runtime value keeps the set open (`a_paint_choice_can_call_a_helper_in_just_its_last_arm`).
 
-An open border, background, pressed background, text or caret colour links the sRGB parser (`only_open_colours_link_the_srgb_parser`). It shares the literal reader’s hex, named, RGB, HSL and HWB rules and reads both colours of a `light-dark()` pair. A malformed colour refuses the whole turn, including any text change from the same press (`live_border_and_label_commit_together_on_press`).
+An open border, background, pressed background, text or caret colour links the sRGB parser (`only_open_colours_link_the_srgb_parser`). Android links the role names for open accent, glass tint and tint colours independently. Those properties read literal pairs without the sRGB parser. It shares the literal reader’s hex, named, RGB, HSL and HWB rules and reads both colours of a `light-dark()` pair. A malformed update refuses the whole turn, including any text change from the same press (`live_border_and_label_commit_together_on_press`).
 
 For wide-gamut backgrounds, pressed backgrounds and borders, the product generator clips each literal to 8-bit sRGB at build time. It preserves alpha and clips each half of `light-dark()` separately. `wide_gamut_paint_bakes_both_appearances_on_apple_hosts` checks both appearances, the pressed colour and all four border sides in the UIKit and AppKit links.
 
 On each border side, an `includes()` condition can choose between two literal colours. Whether the condition appears inline or in a `derive`, UIKit and AppKit links carry both colours without the runtime parser. Android needs no dynamic palette for that choice. If either branch uses `currentcolor`, a visible solid border needs a literal text colour or a host that supports colour roles (`includes_keeps_border_colour_choices_closed_on_every_side`).
+
+Android checks a colour read from a literal record initializer at the binding. When an ordinary binding first mounts outside a region, an unreadable open colour clears the declaration and adds a journal entry. A later valid value can replace it. An invalid update to mounted paint refuses the press and any accompanying text changes. Conditional and repeated rows use a separate publisher that still refuses an unreadable initial colour.
+
+Android links a system colour that reaches an open style through state. Follow the assigning action through each component use, including arguments bound by the caller and those supplied by the handler. An argument can supply a label or a length token. Link only values the colour reader accepts so one unrelated argument cannot remove the product’s style reader.
 
 Android products resolve `currentcolor` and `unset` on open border colours before trying sRGB. Both can follow the text colour, even when identical conditional branches leave only one value or a shorthand omits the colour. With no text colour, the scene supplies the `CanvasText` role. With a fixed text colour, the border needs no palette (`android_list_borders`).
 
@@ -928,7 +932,7 @@ Literal and computed `flex-grow` and `flex-shrink` factors must be nonnegative b
 
 A generated product with a computed `z-index` selects the paint reader even when the index is its only open binding. The reader accepts a signed 32-bit integer or `auto`. Zero establishes a stacking context where `auto` would let a descendant escape. A keyed row can supply its own index on insertion. `open_z_index_links_on_its_own_and_matches_literal_paint` checks AppKit selection and agreement with the literal parser at both limits, and rejects fractional and out-of-range values.
 
-AppKit and Android admit `caret-color` as paint. Their linked operations distinguish an explicit `auto` from a colour pair. Publish the choice at the declaring node in `ColourScope` so a change on an ancestor can reach an active editor without restyling every descendant.
+AppKit and Android admit `caret-color` as paint. Their linked operations distinguish an explicit `auto` from a colour pair. Android also carries a system role until the field resolves its palette and accent. Publish the choice at the declaring node in `ColourScope` so a change on an ancestor can reach an active editor without restyling every descendant.
 
 Generate `TableDesc { tag, key_size, row_size, row_align }` from the owning schema, including `scene/tables/scene.json` under LLP 1185.000 D1. Typed accessors validate descriptors at the boundary. One implementation over aligned byte slices performs table lookup, insert, erase, copy and delta encoding. Session-owned instances share the implementation of keyed open addressing. Fixed-width slot addressing covers tables that require no hash. A single descriptor store replaces repeated collection, serializer and formatting instantiations across row shapes.
 

@@ -93,6 +93,8 @@ extension SessionView {
           return restoreRowOffset(scroll, rect, kind)
         }
         let padding = edges[key] ?? .zero
+        let border = scrollBorder(scroll)
+        let local = rect.offsetBy(dx: -border, dy: -border)
         // Padding can pay part of a safe edge. It obscures the row but does
         // not increase the scroll view's native content range.
         let credit = reorderCredit(self, key)
@@ -100,11 +102,11 @@ extension SessionView {
           let x = revealOffset(
             current.x, port.width,
             inset.left, inset.right, credit.left, credit.right, padding.left, padding.right,
-            rect.minX, rect.maxX, (kind >> 2) & 3)
+            local.minX, local.maxX, (kind >> 2) & 3)
           let y = revealOffset(
             current.y, port.height,
             inset.top, inset.bottom, credit.top, credit.bottom, padding.top, padding.bottom,
-            rect.minY, rect.maxY, kind & 3)
+            local.minY, local.maxY, kind & 3)
           return (x, y)
         }
         rect = rect.offsetBy(dx: -next.x, dy: -next.y)
@@ -115,6 +117,7 @@ extension SessionView {
   }
 }
 
+private func scrollBorder<T>(_: T?) -> CGFloat { 0 }
 private func revealOffset(
   _ current: CGFloat, _ size: CGFloat, _ low: CGFloat, _ high: CGFloat,
   _ leadingCredit: CGFloat, _ trailingCredit: CGFloat, _ start: CGFloat, _ end: CGFloat,

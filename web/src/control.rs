@@ -30,7 +30,7 @@ use crate::projection::{
 };
 use crate::sanitize::escape_inline_script;
 use exact_kernel_style::{NodeType, PropId};
-use exact_plan::EventKind::{Change, Input, Press, Submit};
+use exact_plan::EventKind::{Change, Compositionend, Input, Press, Submit};
 
 /// A request kernel adopts the published models without replaying the source document's input.
 pub(crate) const COLD_MODELS: &str = "for(const [n,v]of controlEarly)n.model=v;controlEarly=null;";
@@ -477,6 +477,7 @@ pub(crate) fn readonly(plan: &Plan, site: usize, node: &exact_plan::NodesRow) ->
     node.node_type == NodeType::TextInput as u8
         && bound_value(plan, node)
         && !reads_control(plan, node)
+        && !plan.events(node).any(|event| event == Compositionend)
         && !props::has_prop(plan, site, PropId::Editable)
         && (crate::projection::nodes::controlled(plan)
             || crate::list_window::contains_node(plan, node))
@@ -485,6 +486,7 @@ pub(crate) fn readonly(plan: &Plan, site: usize, node: &exact_plan::NodesRow) ->
 #[derive(Clone, Default)]
 pub(crate) struct Hooks {
     input_detail: bool,
+    completion: bool,
     selected: bool,
     retired_events: bool,
     unread: bool,
@@ -698,7 +700,10 @@ impl Hooks {
                 );
                 hooks.unbound_text |= !bound;
                 hooks.text |= reads;
-                let offered = !reads && bound_value(plan, &node) && editable(plan, site);
+                let completion = events().any(|event| event == Compositionend);
+                hooks.completion |= completion;
+                let offered =
+                    !reads && bound_value(plan, &node) && editable(plan, site, completion);
                 hooks.editable |= offered;
                 let always = |prop, value| {
                     props::binding(plan, site, prop).and_then(|binding| {
@@ -821,6 +826,16 @@ impl Hooks {
             return self.text_activation(adopting);
         }
         self.shared_activation(adopting)
+    }
+
+    fn settled_value(&self) -> &'static str {
+        // A final input can precede the DOM end. Only the DOM end has the segment.
+        pick(
+            self.completion,
+            "if(n._composition){if(e.type==='input'){const c=n._composition;\
+             setTimeout(()=>{if(n._composition===c){n._composition=null;finish({})}});return}\
+             if(e.type==='compositionend'&&e.target)n._composition.end(e);}",
+        )
     }
 
     fn editor_input(&self, observed: &str) -> String {
@@ -1097,6 +1112,7 @@ impl Hooks {
             ("hold-start", hold_clear),
             ("hold-end", if self.ordinary { hold_clear } else { pick(hold, "if(n._hold?.value!==n.value)n._hold=false;") }),
             ("prior", &format!("{}{prior}", pick(self.text, if !self.ordinary && self.routed { "n._ending=false;n._heard=n.value;" } else { "n._ending=false;n._heard=undefined;" }))),
+            ("settled", self.settled_value()),
             ("commit", &commit),
             ("debt", &debt),
             ("settle", &settle),
@@ -1341,8 +1357,9 @@ impl Hooks {
             format!("c._retired=true;{drop_composing}{drop_hold}{drop_owed}{drop_prior}{drop_offer}")
         };
         if self.drops_controls() {
+            let clear_end = pick(self.completion, "c._composition=null;");
             hooks.listeners.push_str(&format!(
-                "function controlDrop(n){{for(const c of n._control?[n]:n.firstElementChild?n.querySelectorAll('{targets}'):[])if(c._control){{{clear_node}}}}}"
+                "function controlDrop(n){{for(const c of n._control?[n]:n.firstElementChild?n.querySelectorAll('{targets}'):[])if(c._control){{{clear_node}{clear_end}}}}}"
             ));
         }
         if self.change && self.routed {

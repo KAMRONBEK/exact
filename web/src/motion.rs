@@ -200,6 +200,9 @@ fn read_module(path: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
         ("m_in", ExternalKind::Func),
         ("m_out", ExternalKind::Func),
         ("m_lower", ExternalKind::Func),
+        ("m_set_still", ExternalKind::Func),
+        ("m_scratch", ExternalKind::Func),
+        ("m_gp_translate_target", ExternalKind::Func),
         ("m_gp_register_dsl", ExternalKind::Func),
         ("m_gp_pointer", ExternalKind::Func),
     ]);

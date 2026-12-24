@@ -687,6 +687,27 @@ mod native {
     }
 
     #[test]
+    fn a_hidden_run_is_not_painted_with_its_paragraph() {
+        let paragraph = |run: &str| {
+            render(&format!(
+                r##"component App:
+  view:
+    column align-items="flex-start" background-color="#ffffff":
+      text font-size=22:
+        text "Ticket "
+        {run}
+        text "two"
+"##
+            ))
+        };
+        let plain = paragraph("text \"for \"");
+        let hidden = paragraph("text \"for \"\n        text \"nobody or \" display=\"none\"");
+        assert!(plain.pixels == hidden.pixels);
+        let shown = paragraph("text \"for \"\n        text \"nobody or \"");
+        assert!(plain.pixels != shown.pixels);
+    }
+
+    #[test]
     fn seeded_field_stays_centered_after_matching_text() {
         use display::paint::{paint_native, Surface};
         use exact_windows::{Host, Labels};

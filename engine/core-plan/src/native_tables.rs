@@ -467,7 +467,12 @@ pub(crate) fn binding(b: &BindingsRow) -> u8 {
 
 fn binding_for(b: &BindingsRow, reader: impl FnOnce(u16) -> u8) -> u8 {
     #[cfg(not(exact_core_no_std))]
-    if crate::presentation::resolves_policy(b) || crate::presentation::grouped_row(b) {
+    if crate::presentation::resolves_policy(b)
+        || crate::presentation::grouped_row(b)
+        || (!b.written
+            && (b.is_prop(exact_schema::PropId::SwipeLeading)
+                || b.is_prop(exact_schema::PropId::SwipeTrailing)))
+    {
         return PRESENTATION;
     }
     use exact_schema::StyleId;

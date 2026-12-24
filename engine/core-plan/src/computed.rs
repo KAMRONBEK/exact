@@ -933,6 +933,18 @@ impl<F: Fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>> BoundStyle for D
                             .map(Declaration::Set)
                     })
                 })
+                .or_else(|| {
+                    #[cfg(exact_android_canvas)]
+                    if self.binding.is_style(crate::vocab::StyleId::TextColor)
+                        && value.as_str().is_some()
+                        && write.turn.read(write.site).is_none()
+                    {
+                        return Some(Declaration::Invalid(
+                            "invalid color value, using inherited ink".into(),
+                        ));
+                    }
+                    None
+                })
                 .ok_or(CoreFault::MalformedStyle)?
         };
         if self.open_height.is_some()

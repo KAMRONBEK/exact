@@ -160,7 +160,10 @@ pub(super) fn select_for(
     plan: &CollectionPlan,
     ios: bool,
 ) -> std::result::Result<Option<Account>, String> {
-    super::native_views::local::check_unbound_calls(plan.plan())?;
+    // On iOS `Origin::select` reports each of these calls at the collection.
+    if !ios {
+        super::native_views::local::check_unbound_calls(plan.plan())?;
+    }
     let name = &plan.declaration().name;
     return_if!(plan.account_partition().is_none() => Ok(None));
     let partition = format!("The collection `{name}` declares `partition account keep-sealed`");

@@ -203,6 +203,9 @@ pub(crate) fn framed_candidate<'a>(
             {
                 return Err("styled-children")
             }
+            Node::Use { children, .. } if Node::has_local_id_calls(children) => {
+                return Err("slot-local-id")
+            }
             Node::Use { .. } | Node::Children { .. } | Node::WithStyle { .. } => {
                 saw_framed_feature = true;
             }
@@ -317,6 +320,68 @@ pub(crate) fn direct_use_targets(c: &Component) -> Vec<&str> {
         }
     }
     out
+}
+
+/// A shared body passes the enclosing condition on to its own calls.
+pub(crate) fn grouped_calls<'a>(
+    root: &'a Component,
+    components: &BTreeMap<&'a str, (usize, &'a Component)>,
+    native: bool,
+) -> BTreeSet<&'a str> {
+    use crate::fieldset;
+
+    // Shared definitions form an acyclic graph of depth at most 16. Visit
+    // every nested call even when the caller itself already needs the input.
+    fn visit<'a>(
+        nodes: &'a [Node],
+        components: &BTreeMap<&'a str, (usize, &'a Component)>,
+        native: bool,
+        reads: &mut BTreeMap<&'a str, bool>,
+    ) -> bool {
+        let mut needed = false;
+        for n in Node::walk(nodes) {
+            match n {
+                Node::Element { .. } => needed |= fieldset::may_read_group(n, native),
+                Node::Use { name, .. } => {
+                    let Some((_, c)) = components.get(name.as_str()) else {
+                        continue;
+                    };
+                    let needs = reads.get(name.as_str()).copied().unwrap_or_else(|| {
+                        let child = visit(&c.view, components, native, reads);
+                        reads.insert(name, child);
+                        child
+                    });
+                    needed |= needs;
+                }
+                _ => {}
+            }
+        }
+        needed
+    }
+
+    let mut reads = BTreeMap::new();
+    for n in Node::walk(&root.view) {
+        let Node::Element {
+            tag,
+            attrs,
+            children,
+            ..
+        } = n
+        else {
+            continue;
+        };
+        if tag == "fieldset" && attrs.iter().any(|a| a.name == "disabled") {
+            for (child, grouped) in fieldset::grouped(children, true) {
+                if grouped {
+                    visit(std::slice::from_ref(child), components, native, &mut reads);
+                }
+            }
+        }
+    }
+    reads
+        .into_iter()
+        .filter_map(|(name, used)| used.then_some(name))
+        .collect()
 }
 
 /// Filter `keep` to a valid acyclic DAG of depth <= 16.

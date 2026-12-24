@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {frozenDocument, webPublisher} from './support/browser.mjs';
+import {registerCompositionEnd} from './support/composition-end.mjs';
 import {contextMenu, staysOpen, staysOpenInShadow} from './support/context-menu.mjs';
 
 const exact = webPublisher(process.env.EXACT_BIN);
@@ -500,6 +501,8 @@ ${rows}`;
         'composition reader count');
     }
   });
+  // `facts` is declared below, so the tests read it when they run.
+  registerCompositionEnd({browserEngines, compose, drive, engineBrowser, field, fixture, mode, publications, publish, removable: () => facts.removable.source, text});
   test(`4 ${mode} distinct input after compositionend without beforeinput is never dropped`, async () => {
     for (const sibling of ['select', 'reader', 'none']) {
       await drive(chromium, publish(`compose-next-${sibling}`, mode, fixture('controlled', sibling)), async page => {
@@ -654,7 +657,7 @@ ${rows}`;
   view:
     column:
       if visible:
-        input value=text change=commit aria-label="Name" testId="field"
+        input value=text change=commit compositionend=commit aria-label="Name" testId="field"
       button press=hide testId="hide":
         text "Hide"
 `;
@@ -667,7 +670,7 @@ ${rows}`;
         const hadOffer = !!n._offer;
         n.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
         document.querySelector('[data-testid=hide]').click();
-        const retiredAfterHide = !!n._retired && !n._offer && n._prior === null;
+        const retiredAfterHide = !!n._retired && !n._offer && n._prior === null && !n._composition;
         n.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
         return { hadOffer, retiredAfterHide, offerAfterCancel: n._offer, priorAfterCancel: n._prior, composingAfterCancel: n.composing };
       });

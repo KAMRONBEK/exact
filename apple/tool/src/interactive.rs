@@ -358,16 +358,22 @@ pub fn launch_interactive(
     publication: &Publication,
     url: &str,
 ) -> Result<Option<u32>> {
-    let bundle = publication
-        .bundle
-        .to_str()
-        .ok_or("stamped bundle path is not UTF-8")?;
+    launch_bundle(sim, &publication.bundle, &publication.identifier, url)
+}
+
+pub fn launch_bundle(
+    sim: &HumanSimulator,
+    bundle: &Path,
+    identifier: &str,
+    url: &str,
+) -> Result<Option<u32>> {
+    let bundle = bundle.to_str().ok_or("stamped bundle path is not UTF-8")?;
     simulator::simctl(&["install", &sim.udid, bundle])?;
     let stdout = simulator::simctl(&[
         "launch",
         "--terminate-running-process",
         &sim.udid,
-        &publication.identifier,
+        identifier,
         "--interactive",
         "--url",
         url,

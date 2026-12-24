@@ -312,10 +312,10 @@ final class WorkerCoreTextMeasurer {
 
   private static func fontMetrics(_ font: CTFont, _ fixedLH: CGFloat?) -> (CGFloat, CGFloat) {
     let (a, d, l) = (CTFontGetAscent(font), CTFontGetDescent(font), CTFontGetLeading(font))
-    guard let fixedLH else { return (ceil(a + d + l), a) }
     #if os(macOS)
-      return (ceil(a + d + l), a + (fixedLH - a - d) * 0.5)
+      return (ceil(a + d + l), macLineBaseline(a, d, fixedLH))
     #else
+      guard let fixedLH else { return (ceil(a + d + l), a) }
       // Labels draw at `typographyBaseline`.
       return (ceil(a + d + l), floor((fixedLH + a.rounded() - d.rounded()) / 2))
     #endif
@@ -328,6 +328,11 @@ final class WorkerCoreTextMeasurer {
     let maxW: CGFloat = width.isFinite ? CGFloat(width) : 1_000_000.0
     if clamp == 0 {
       let framesetter = CTFramesetterCreateWithAttributedString(combined)
+      let first = workerFirstBaseline(self, combined, fixedLH) {
+        let typesetter = CTFramesetterGetTypesetter(framesetter)
+        let count = CTTypesetterSuggestLineBreak(typesetter, 0, Double(maxW))
+        return CTTypesetterCreateLine(typesetter, CFRange(location: 0, length: count))
+      }
       let fit = CTFramesetterSuggestFrameSizeWithConstraints(
         framesetter, CFRange(location: 0, length: 0), nil,
         CGSize(width: maxW, height: .greatestFiniteMagnitude), nil)
@@ -338,12 +343,15 @@ final class WorkerCoreTextMeasurer {
       let mh = Float(ceil(rawH))
       return ExactSceneMetrics(
         width: Float(workerTextAdvance(self, fit.width)), height: mh,
-        baseline: clampBaseline(baseAscender, height: mh))
+        baseline: clampBaseline(first ?? baseAscender, height: mh))
     }
     let frame = workerTextFrame(self, combined, maxW, clamp)
+    let first = workerFirstBaseline(self, combined, fixedLH) {
+      (CTFrameGetLines(frame) as! [CTLine]).first
+    }
     return measureFrame(
       frame, maxW: maxW, clamp: clamp, fixedLH: fixedLH, naturalLH: naturalLH,
-      baseAscender: baseAscender)
+      baseAscender: first ?? baseAscender)
   }
 
   private func measureFrame(
@@ -466,6 +474,9 @@ func measureWorkerCoreText(
 @inline(__always) private func workerTextAdvance<T: AnyObject>(_: T, _ width: CGFloat) -> CGFloat {
   ceil(width)
 }
+@inline(__always) private func workerFirstBaseline<T: AnyObject>(
+  _: T, _: CFAttributedString, _: CGFloat?, _: () -> CTLine?
+) -> CGFloat? { nil }
 @inline(__always) private func workerNormalLine<T: AnyObject>(
   _: T, _: @autoclosure () -> [CTFont]
 ) -> CGFloat? { nil }

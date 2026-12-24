@@ -314,6 +314,15 @@ macro_rules! gesture_session {
     };
 }
 
+/// Apply the system motion preference to this gesture session.
+///
+/// # Safety
+/// `raw` must be a live handle.
+#[no_mangle]
+pub unsafe extern "C" fn exact_gesture_set_still(raw: *mut c_void, still: bool) {
+    gesture_session!(mut raw).engine.set_still(still);
+}
+
 /// Registers a UTF-8 `gesture="..."` DSL string on `node`; returns the first `ProgramId` (`0` on error).
 ///
 /// # Safety

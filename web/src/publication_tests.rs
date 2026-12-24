@@ -5,6 +5,7 @@ fn appending_tab_keys_does_not_double_a_large_document() {
     let script = crate::tab_keys::Script {
         keys: Some(crate::tab_keys::Keys::Tabs),
         menu: false,
+        fieldset: false,
     };
     crate::tab_keys::emit(&mut html, None, script);
     html.extend_from_slice(super::DOCUMENT_END.as_bytes());

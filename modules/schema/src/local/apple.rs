@@ -92,10 +92,11 @@ pub fn requests_background_audio(manifest: &Value) -> bool {
 }
 
 /// Standard Swift providers also use the local/ prefix. Only an app-owned
-/// package can supply the player for the app's background audio request.
+/// package or an element of the app can play for its background audio request.
 pub fn ios_background_audio<'a>(
     manifest: &Value,
     providers: impl IntoIterator<Item = &'a str>,
+    elements: bool,
 ) -> Result<bool, String> {
     if !requests_background_audio(manifest) {
         return Ok(false);
@@ -107,8 +108,8 @@ pub fn ios_background_audio<'a>(
         location_keys(manifest)?;
         return Err(format!("Remove {other} from host.ios.backgroundModes. Only audio can be set here. Declare scheduled work in background_tasks."));
     }
-    if !providers.into_iter().any(app_owned) {
-        return Err("Remove audio from host.ios.backgroundModes or link a local/ package that plays audio. The UIKit audio element plays only in the foreground.".into());
+    if !elements && !providers.into_iter().any(app_owned) {
+        return Err("Remove audio from host.ios.backgroundModes, link a local/ package that plays audio, or use audio or a video with audiovisualBackgroundPlaybackPolicy.".into());
     }
     Ok(true)
 }
@@ -243,12 +244,26 @@ pub fn apple_provider(
     let recording = matches!(target, Target::Ios | Target::Macos)
         && provider_interface(id) == media::PACKAGE_ID;
     let (schema, folder, sources) = if recording {
-        let schema = recording_schema(plan, id, media_schema())?;
+        let schema = recording_schema(plan, id, media_schema(), target)?;
         let folder = root.join("modules/packages/media/swift");
         let mut sources = vec![
             folder.join("ExactMedia.swift"),
             folder.join("RecordingProvider.swift"),
         ];
+        let audio = schema.slice(media::AUDIO).is_some();
+        if audio {
+            sources.push(folder.join("Voice.swift"));
+            sources.push(folder.join("VoiceProvider.swift"));
+        }
+        if schema.slice(media::VIDEO).is_some() {
+            sources.push(folder.join("Movie.swift"));
+            sources.push(folder.join("VideoProvider.swift"));
+            if !audio {
+                sources.push(folder.join("MovieProvider.swift"));
+            }
+        } else {
+            sources.push(folder.join("AudioProvider.swift"));
+        }
         if !schema.streams.is_empty() {
             sources.push(folder.join("RecordingLevel.swift"));
         }
@@ -256,6 +271,13 @@ pub fn apple_provider(
     } else if provider_interface(id) == browser::PACKAGE_ID {
         let schema = browser_provider(plan, id, browser_schema())?;
         let folder = root.join("modules/packages/in-app-browser");
+        if fs::read(folder.join("swift/Browser.swift")).as_deref().ok()
+            != Some(
+                include_bytes!("../../../packages/in-app-browser/swift/Browser.swift").as_slice(),
+            )
+        {
+            return Err(format!("openBrowser needs the matching Browser.swift. Reinstall the Apple toolchain with {}.", browser::PACKAGE_ID).into());
+        }
         let paths = schema.slices[0]
             .adapter_sources(target)
             .ok_or_else(|| format!("No browser provider for {}", target.as_str()))?;

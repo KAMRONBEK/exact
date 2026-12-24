@@ -43,7 +43,8 @@ const BETA: &[(&str, &[Adapter])] = &[
 
 #[derive(Clone, Default)]
 pub(crate) struct Modules {
-    /// Extension short name -> asset path or the inline browser adapter.
+    browser: bool,
+    /// Extension short name -> asset path.
     pub(crate) loaders: BTreeMap<String, String>,
     /// Extension short name -> admitted settings for the web adapter.
     pub(crate) configs: BTreeMap<String, Value>,
@@ -64,7 +65,7 @@ pub(crate) struct Modules {
 
 impl Modules {
     pub(crate) fn enabled(&self) -> bool {
-        !self.loaders.is_empty()
+        self.browser || !self.loaders.is_empty()
     }
 
     /// Held clicks in a shared document cannot supply transient activation.
@@ -138,14 +139,13 @@ impl Modules {
         let mut loaders = BTreeMap::new();
         let mut local_grants = BTreeSet::new();
         let mut configs = BTreeMap::new();
-        let mut ops = BTreeMap::new();
+        let mut modules = Self::default();
         let mut views: BTreeMap<String, (String, String)> = BTreeMap::new();
         let mut needs_auth_callback = false;
-        let mut needs_activation = false;
 
         for (index, row) in plan.modules.iter().enumerate() {
             let source = plan.str(plan.sources[row.source.0 as usize].name);
-            ops.insert(source.into(), index);
+            modules.ops.insert(source.into(), index);
         }
         for row in &plan.views {
             let tag = plan.str(row.tag);
@@ -196,8 +196,12 @@ impl Modules {
             if pkg.starts_with("local/") {
                 let (path, activation) =
                     local::bundle(app, pkg, &mut views, assets, &mut local_grants)?;
-                needs_activation |= activation;
+                modules.needs_activation |= activation;
                 loaders.insert(ext.to_owned(), path);
+            } else if pkg == exact_module_schema::local::browser::PACKAGE_ID {
+                modules.browser = true;
+                modules.needs_activation = true;
+                continue;
             } else if pkg == NOTIFICATIONS {
                 let has = |slice: &str| reached.iter().any(|(p, s)| p == pkg && s == slice);
                 let mut entry = "exact-pkg/notifications/notifications.mjs";
@@ -223,8 +227,6 @@ impl Modules {
                     assets.insert(entry.into(), source.into_bytes());
                 }
                 loaders.insert(ext.to_owned(), entry.into());
-            } else if slug == BROWSER {
-                loaders.insert(ext.to_owned(), BROWSER.to_owned());
             } else if let Some(&(_, files)) = BETA.iter().find(|(name, _)| *name == slug) {
                 let mut slices = reached.iter().filter(|(name, _)| name == pkg);
                 let single = match (slices.next(), slices.next()) {
@@ -349,7 +351,7 @@ impl Modules {
             );
         }
         if loaders.is_empty() {
-            return Ok(Self::default());
+            return Ok(modules);
         }
 
         let files = assets.contains_key("exact-pkg/media/audio.mjs");
@@ -364,7 +366,6 @@ impl Modules {
             );
         }
         runtime = select_template(&runtime, "files", files);
-        runtime = select_template(&runtime, "browser", loaders.contains_key(BROWSER));
         runtime = select_template(&runtime, "named", account_named);
         runtime = select_template(&runtime, "login", account_sources);
         if local {
@@ -404,10 +405,9 @@ impl Modules {
             loaders,
             configs,
             grants,
-            ops,
             clipboard,
-            needs_activation,
             views,
+            ..modules
         })
     }
 
@@ -637,31 +637,42 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
         return String::new();
     }
     let m = &plan.facts.modules;
+    // A popup must open in the press handler, even before the module host downloads.
+    let mut init = optional(m.browser, || {
+        let source = include_str!("../../modules/packages/in-app-browser/web/in-app-browser.mjs")
+            .strip_prefix("export ")
+            .unwrap();
+        let adapter = crate::sanitize::escape_inline_script(&crate::events::compact_script(source));
+        format!("const $browser=({adapter})({{root:r}});")
+    });
+    let host = !m.loaders.is_empty();
+    let mounted = "$modReady.then(h=>h.call(ext,op,args,signal,command,v=>moduleSample(entry,v)))";
+    let direct = "$browser[op](args[0],signal)";
+    let (call, stop) = match (m.browser, host) {
+        (true, true) => (
+            format!("(ext==='{BROWSER}'?{direct}:{mounted})"),
+            "{$browser.destroy();$modHost?.destroy();}",
+        ),
+        (true, false) => (direct.into(), "$browser.destroy();"),
+        _ => (mounted.into(), "$modHost?.destroy();"),
+    };
+    if host {
+        init.push_str(&module_host(plan, census));
+    }
+    format!(
+        "{init}function moduleSend(idx,ext,op,args,command){{send(idx,[ext,op,command],args);}}\
+        function moduleStart(entry){{const {{module:[ext,op,command],args}}=entry.request,{{capability}}=entry;const signal=(entry.controller??=new AbortController()).signal;\
+        {call}.then(v=>{{if(!signal.aborted)complete(capability,{{status:200,body:JSON.stringify(v??null)}});}}).catch(e=>{{if(!signal.aborted)complete(capability,{{kind:'Refused',message:String(e?.message??e)}});}});}}\
+        addEventListener('pagehide',e=>{{if(!e.persisted){stop}}});"
+    )
+}
+
+fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
+    let m = &plan.facts.modules;
     let routed = !plan.routes.is_empty() && census.embed.is_none() && census.fragment.is_none();
     let base = if routed { "/" } else { "./" };
     let import = |file: &str| quote(&format!("{base}{file}"));
-    // A popup must open in the press handler, even before the module host downloads.
-    let browser = m.loaders.contains_key(BROWSER);
-    let init = optional(browser, || {
-        let adapter = include_str!("../../modules/packages/in-app-browser/web/in-app-browser.mjs")
-            .strip_prefix("export ")
-            .unwrap();
-        format!("const $browser=({adapter})({{root:r}});")
-    });
-    let call = "$modReady.then(h=>h.call(ext,op,args,signal,command,v=>moduleSample(entry,v)))";
-    let stop = "$modHost?.destroy();";
-    let (call, stop) = if browser {
-        (
-            format!("(ext==='{BROWSER}'?$browser[op](args[0],signal):{call})"),
-            format!("{{$browser.destroy();{stop}}}"),
-        )
-    } else {
-        (call.into(), stop.into())
-    };
     let bound = crate::resource::comma(m.loaders.iter().map(|(ext, path)| {
-        if path == BROWSER {
-            return format!("{}:()=>$browser", quote(ext));
-        }
         if let Some(asset) = path.strip_prefix("exact-pkg/local/") {
             use base64::Engine;
             let hex = asset.rsplit('/').next().unwrap().trim_end_matches(".mjs");
@@ -695,22 +706,20 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
     } else {
         "function moduleCommand([ext,op,args]){$modReady.then(h=>h?.command(ext,op,args),()=>{});}"
     };
-    let view_helpers = pick(m.has_views(), "function $modDispatch(node,name,payload){const h=node._modEvents?.[name];if(h){const args=h.moduleArgs?$modHost.decode(payload,h.moduleArgs):null;if(h.moduleArgs&&!args)return;h({args,target:node,key:payload,data:payload,value:payload,payload,type:name==='hover'?(payload?'pointerenter':'pointerleave'):name,stopPropagation(){}});}}\
+    let view_helpers = pick(m.has_views(), "function $modDispatch(node,name,payload){const h=node._modEvents?.[name];if(h){const args=h.moduleArgs?$modHost.decode(payload,h.moduleArgs):null;if(h.moduleArgs&&!args)return;h({args,target:node,key:payload,data:payload,value:payload,payload,type:name==='hover'?(payload?'pointerenter':'pointerleave'):name,/*cancel{*/preventDefault(){},/*}else{*//*}cancel*/stopPropagation(){}});}}\
         function $modMountView(node,spec){if(!spec)return;const [tag,props]=spec;node._modSpec=spec;const emit=(n,p)=>$modDispatch(node,n,p);if($modHost){$modHost.mountView(node,tag,props,emit);}else{$modReady.then(h=>{if(!hidden&&node.isConnected&&node._modSpec)h.mountView(node,node._modSpec[0],node._modSpec[1],emit);},()=>{});}}\
         function $modUnmountView(node){if(node._modSpec)delete node._modSpec;$modHost?.unmountView(node);if(node.children)for(const c of node.children)$modUnmountView(c);}");
+    let cancel = crate::commands::reaches_command(plan, "preventDefault");
+    let view_helpers = select_template(view_helpers, "cancel", cancel);
     // V8 reads the whole function around an `import()` again for its position, so this one has a
     // function of its own.
     format!(
-        "{init}let $modHost=null;const $modReady=(()=>import({host_url}))().then(m=>{{const pinned=m.pinned;$modHost=m.modules({{}},{{{bound}}},{views},{{}},{{configs:{configs},grants:{grants}{login}}});$modHost(r);return $modHost;}});\
+        "let $modHost=null;const $modReady=(()=>import({host_url}))().then(m=>{{const pinned=m.pinned;$modHost=m.modules({{}},{{{bound}}},{views},{{}},{{configs:{configs},grants:{grants}{login}}});$modHost(r);return $modHost;}});\
         {command}\
-        function moduleSend(idx,ext,op,args,command){{send(idx,[ext,op,command],args);}}\
         function moduleRequest(ext,op,args){{return {{module:[ext,op],args}};}}\
         function moduleSample(entry,v){{const row=resources[entry.resource];if(hidden||entry.status!=='Pending'||row?.active!==entry)throw Error('module-cancelled');\
         const value=row.decode(v);if(turn(()=>{{row.value=value;row.pending=false;row.failed=false;row.failure=null;}})!=='Accepted')throw Error('module sample refused');}}\
-        function moduleStart(entry){{const {{module:[ext,op,command],args}}=entry.request,{{capability}}=entry;const signal=(entry.controller??=new AbortController()).signal;\
-        {call}.then(v=>{{if(!signal.aborted)complete(capability,{{status:200,body:JSON.stringify(v??null)}});}}).catch(e=>{{if(!signal.aborted)complete(capability,{{kind:'Refused',message:String(e?.message??e)}});}});}}\
-        {view_helpers}{picker}\
-        addEventListener('pagehide',e=>{{if(!e.persisted){stop}}});"
+        {view_helpers}{picker}"
     )
 }
 

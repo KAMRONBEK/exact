@@ -226,6 +226,12 @@ impl Origin {
         let declaration = compiled.plan.declaration();
         let name = &declaration.name;
         let range = locate(&compiled.map);
+        let unavailable = exact_module_schema::local::standalone_ios_refusals(compiled.plan.plan())
+            .map(|(message, fix)| diagnostic(source, range.clone(), message).expected(fix))
+            .collect::<Vec<_>>();
+        if !unavailable.is_empty() {
+            return Err(Failure::Findings(unavailable));
+        }
         let message = match (declaration.authority, target) {
             (SERVED, _) => {
                 format!("Apple builds do not yet carry the served collection `{name}`.")

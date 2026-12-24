@@ -2754,3 +2754,13 @@ style Waiting:
 component A:
   view:
     text "a" class=Waiting
+---
+== syntax-local-id
+component Entry:
+  derive fieldID = localId("field")
+  action edit:
+    focus(fieldID)
+  view:
+    column:
+      input aria-label="Title"
+      button "Edit" press=edit

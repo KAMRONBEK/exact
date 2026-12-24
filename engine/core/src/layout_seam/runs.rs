@@ -104,7 +104,8 @@ impl LayoutSeam {
                 break;
             };
             let next = row.next;
-            if is_text_slot(row.kind) {
+            // A `display: none` run makes no run and no width (CSS Display 3 §2.5).
+            if is_text_slot(row.kind) && row.style.get().display != crate::style_ir::Display::None {
                 if row.first.is_some() && !row.formatted_time {
                     self.collect_descendant_runs(child, para_color, out)?;
                 } else if row.kind == LayoutKind::Text {

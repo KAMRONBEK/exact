@@ -605,6 +605,7 @@ fn android_check_and_build_admit_field_caret_colours() {
     column caret-color="light-dark(#123456, #abcdef)":
       input aria-label="Name"
       textarea aria-label="Body" caret-color="transparent"
+      input aria-label="City" caret-color="-exact-platform-color(ios systemMintColor, #123456)"
 "##;
     for command in [
         "exact check android --strict",
@@ -616,7 +617,24 @@ fn android_check_and_build_admit_field_caret_colours() {
 }
 
 #[test]
-fn android_refuses_system_colours_in_caret_color_and_reads_open_values() {
+fn android_checks_the_initial_colour_field_of_a_record() {
+    let source = r#"type Palette = { ink: string, title: string }
+component App:
+  state palette = Palette(ink="bad-ink", title="Not a colour")
+  view:
+    input aria-label=palette.title caret-color=palette.ink
+"#;
+    let out = run_app("exact check android", source);
+    assert_eq!(
+        finding_sites(&out, "host.android.initial-colour"),
+        [("app.contract", 5)]
+    );
+    let fixed = source.replace("bad-ink", "#123456");
+    assert_eq!(run_app("exact check android", &fixed).exit_code, 0);
+}
+
+#[test]
+fn android_checks_system_colours_in_caret_color_and_reads_open_values() {
     let app = |theme: &str, caret: &str| {
         format!(
             r##"{theme}component App:
@@ -639,7 +657,10 @@ fn android_refuses_system_colours_in_caret_color_and_reads_open_values() {
     let alias = "theme:\n  brand = \"AccentColor\"\n  AccentColor = \"#a92d21\"\n\n";
     let settled =
         app(fixed, "tint").replace("  action", "  derive tint = \"accentcolor\"\n  action");
-    let refused = [
+    // Product themes still require fixed tokens, even on a field with a role-aware caret.
+    let contextual = run_app("exact check android", &app(role, r#""brand""#));
+    assert!(finding(&contextual, "theme.contextual").is_some());
+    let admitted = [
         settled,
         app(choose, r#"(choose(ink, "AccentColor"))"#),
         app(canvas, "ink").replace("#abc", "canvastext"),
@@ -648,29 +669,10 @@ fn android_refuses_system_colours_in_caret_color_and_reads_open_values() {
         app("", r#"(ink == "" ? "auto" : "CanvasText")"#),
         app("", r#"(ink == "" ? "AccentColor" : ink)"#),
         app("", r#"(ink == "" ? none : "AccentColor")"#),
-        app(role, r#""brand""#),
         app("", "ink").replace("\"#abc\"", "\"AccentColor\""),
         app("", "ink").replace("= next", r#"= next == "auto" ? "auto" : "AccentColor""#),
         app("", "ink").replace("  ink = next", kept),
         app(fixed, "ink").replace("#abc", "accentcolor"),
-    ];
-    for source in refused {
-        let out = run_app("exact check android", &source);
-        let key = "host.android.caret-role";
-        let line = source
-            .lines()
-            .position(|l| l.contains("caret-color"))
-            .unwrap()
-            + 1;
-        assert_eq!(
-            finding_sites(&out, key),
-            [("app.contract", line)],
-            "{source}"
-        );
-        let repair = finding(&out, key).unwrap().expected.as_deref().unwrap();
-        assert!(repair.contains("light-dark"), "{repair}");
-    }
-    let admitted = [
         app("", "ink"),
         app(fixed, r#""AccentColor""#),
         app(alias, "ink").replace("#abc", "brand"),

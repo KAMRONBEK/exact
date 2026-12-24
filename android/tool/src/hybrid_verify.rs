@@ -266,6 +266,11 @@ pub(crate) fn normalize_package(raw: &str) -> Result<String> {
     Ok(folded)
 }
 
+pub(crate) fn build_package() -> Result<String> {
+    let raw = std::env::var("EXACT_ANDROID_PACKAGE").map_err(|_| "missing Android package")?;
+    normalize_package(&raw)
+}
+
 fn app_json(app: &Path) -> Result<Option<PathBuf>> {
     reject_if!(!app.is_dir() => "--app-dir {} does not exist or is not a directory", app.display());
     let path = app.join("app.json");
@@ -308,7 +313,7 @@ pub(crate) fn hybrid_manifest(min_sdk: u32) -> String {
     )
 }
 
-fn hybrid_package(value: &serde_json::Value) -> Result<String> {
+pub(crate) fn hybrid_package(value: &serde_json::Value) -> Result<String> {
     if let Some(id) = value["host"]["android"]["applicationId"].as_str() {
         Ok(id.to_owned())
     } else if let Some(id) = value["app"]["id"].as_str().or(value["id"].as_str()) {
@@ -478,6 +483,76 @@ pub(crate) fn check_cleartext(tree: &str, allow_cleartext: bool) -> Result<()> {
     reject_if!(!allow_cleartext && !matches!(values.as_slice(), [] | ["false"]) =>
         "release hybrid APK declares non-false android:usesCleartextTraffic ({values:?}); omit cleartext traffic or pass --allow-cleartext for local dev");
     Ok(())
+}
+
+/// Separate the library subtrees from the launcher protocol audit. Hash the same
+/// AAPT2 output at preview and verification, including nested filters and metadata.
+pub(crate) fn component_tree(tree: &str) -> (Option<[u8; 32]>, String) {
+    let mut host = String::new();
+    let mut components = Sha256::new();
+    let mut required = false;
+    let mut application = false;
+    let mut lines = tree.split_inclusive('\n').peekable();
+    while let Some(line) = lines.next() {
+        if line.starts_with("    A: package=") {
+            components.update(line);
+        }
+        let tag = line.split_whitespace().nth(1);
+        if line.starts_with("      E: ") {
+            application = tag == Some("application");
+        }
+        let app_child = application && line.starts_with("          E: ");
+        let rtl = application
+            && line
+                .starts_with("        A: http://schemas.android.com/apk/res/android:supportsRtl(");
+        let queries = line.starts_with("      E: queries ");
+        let root = queries || line.starts_with("      E: uses-permission ");
+        if !(app_child || rtl || root) {
+            host.push_str(line);
+            continue;
+        }
+        let mut block = line.to_owned();
+        let indent = if root { "       " } else { "           " };
+        while let Some(row) = lines.next_if(|r| r.starts_with(indent)) {
+            block.push_str(row);
+        }
+        if queries {
+            host.push_str(&block);
+        }
+        if tag == Some("activity") {
+            let attr = |key| verify::attribute(&block, "          E: activity ", key);
+            let name = attr("name(0x01010003)");
+            if matches!(name.as_deref(), Some([v]) if matches!(verify::quoted(v), Some(HYBRID_ACTIVITY | protocol::DOCUMENT)))
+            {
+                host.push_str(&block);
+                continue;
+            }
+            required |= attr("exported(0x01010010)") != Some(vec!["false"])
+                || block.contains("E: intent-filter ");
+        } else {
+            required |= rtl
+                || matches!(
+                    tag,
+                    Some("provider" | "receiver" | "activity-alias" | "service")
+                );
+        }
+        // Packaging can insert a feature before the application, shifting source lines.
+        for row in block.lines() {
+            let value = if row.trim_start().starts_with("E: ") {
+                row.split_once(" (line=")
+                    .map_or(row, |(element, _)| element)
+            } else {
+                row
+            };
+            components.update(value);
+            components.update(b"\n");
+        }
+    }
+    if required {
+        (Some(components.finalize().into()), host)
+    } else {
+        (None, tree.into())
+    }
 }
 
 pub(crate) fn dex_entry_index(name: &str) -> Option<usize> {
@@ -857,7 +932,6 @@ pub(crate) fn verify_hybrid_with(
     } else {
         None
     };
-    native_views::check_release_class(&dex_classes, modules, resource_inventory, notice_digest)?;
 
     // Fail-closed app.plan / app.ibc / IbexNative DEX & ELF P9 parity.
     let android_exports_raw = tools.exported(HYBRID_LIB, android_lib)?;
@@ -1141,7 +1215,15 @@ pub(crate) fn verify_hybrid_with(
     native_extraction(&tree)?;
     check_cleartext(&tree, expected.allow_cleartext)?;
     crate::activity::verify_orientation(&tree, HYBRID_ACTIVITY, options.app_dir.as_deref())?;
-    protocol::verify(&tree, HYBRID_ACTIVITY, routes, document)?;
+    let (components, host) = component_tree(&tree);
+    native_views::check_release_class(
+        &dex_classes,
+        modules,
+        resource_inventory,
+        notice_digest,
+        components,
+    )?;
+    protocol::verify(&host, HYBRID_ACTIVITY, routes, document)?;
 
     let accounted = sizes.android_library
         + sizes.surface_library

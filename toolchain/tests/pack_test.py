@@ -165,6 +165,8 @@ class PackHost(unittest.TestCase):
             core = Path(tmp) / "core"
             pack.stage_mac_sources(core)
             for name in ["modules/apple-runtime/ExactSDK.swift", "host/macos/swift/SessionView.swift",
+                         "modules/packages/in-app-browser/swift/Browser.swift",
+                         "apple/scene/SceneReads.swift",
                          "apple/include/Session.h", "apple/swift/Clock.c",
                          "modules/packages/in-app-browser/swift/Browser.swift",
                          "modules/packages/media/swift/RecordingProvider.swift",

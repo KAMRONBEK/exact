@@ -169,9 +169,13 @@ fn sheet_sizing_keeps_its_wire_id_without_a_timer_decoder() {
     let page = builder.route("page", "/page", Some(home), false, false);
     builder.set_route_presentation(form, RoutePresentation::Sheet, "");
     builder.set_route_presentation(page, RoutePresentation::ModalOnCompact, "medium,large");
-    builder.route_sheet_size(form, true);
-    builder.route_sheet_size(page, false);
+    builder.route_sheet_size(form, true, Some(640.5));
+    builder.route_sheet_size(page, false, None);
     let plan = builder.finish().unwrap();
+    let mut without_page = plan.clone();
+    without_page.route_sheet_sizes.pop();
+    // A sheet without a preferred width still stores a route index and a flag.
+    assert_eq!(plan.encode().len() - without_page.encode().len(), 5);
     let id = table_id::ROUTE_SHEET_SIZES;
     assert_eq!(id, 62);
     let schema = table();
@@ -201,6 +205,17 @@ fn sheet_sizing_keeps_its_wire_id_without_a_timer_decoder() {
             })
         ));
     };
+    for (route, width) in [(form, 0.), (form, -1.), (form, f64::INFINITY), (page, 640.)] {
+        let mut invalid = plan.clone();
+        invalid.route_form_widths[0] = exact_plan::RouteFormWidthsRow { route, width };
+        assert!(matches!(
+            Plan::decode(&invalid.encode()),
+            Err(PlanError::BadReference {
+                table: "route_form_widths",
+                ..
+            })
+        ));
+    }
     let mut duplicate = plan.clone();
     duplicate.route_sheet_sizes[1].route = form;
     reject(duplicate);

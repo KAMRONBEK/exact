@@ -1794,8 +1794,8 @@
         [
           "grouped_edges",
           "u32",
-          [0, 255],
-          "LLP 1263.004. Bit 0 requests a grouped row separator. Bits 1 and 2 reserve the top and bottom edges for the author. Bit 3 requests the native list size on an image. Bit 4 marks a generated swipe to delete. Bits 5 and 6 select the UIKit grouped ground and card fill. Bit 7 selects the system separator at the card edges."
+          [0, 4294967295],
+          "LLP 1263.004. Bit 0 requests a grouped row separator. Bits 1 and 2 reserve the top and bottom edges for the author. Bit 3 requests the native list size on an image. Bit 4 marks a generated swipe to delete. Bits 5 and 6 select the UIKit grouped ground and card fill. Bit 7 selects the system separator at the card edges. Bit 8 selects authored swipe groups. Bits 9 and 10 permit a full swipe on the leading and trailing edges. Bits 11 through 31 count the leading buttons."
         ]
       ],
       "key": [
@@ -3639,7 +3639,7 @@
           "u32",
           [
             0,
-            2
+            3
           ]
         ],
         [
@@ -6266,6 +6266,12 @@
     "inherit",
     "auto",
     "rgba"
+  ],
+  "scope_carets": [
+    "inherit",
+    "auto",
+    "rgba",
+    "role"
   ],
   "native_style_groups": {
     "accent_color": "colour_scope",

@@ -550,6 +550,11 @@ impl Session {
         &self.error
     }
 
+    #[cfg(any(test, target_os = "android", exact_android_open_url))]
+    pub(crate) fn take_error(&mut self) -> String {
+        std::mem::take(&mut self.error)
+    }
+
     pub fn snapshot(&self) -> &Snapshot {
         &self.snapshot
     }

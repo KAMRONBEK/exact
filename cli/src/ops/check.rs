@@ -222,6 +222,35 @@ pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option
     Some(out)
 }
 
+/// Apple development packs and Android host packs can bypass source admission.
+/// Check the provider after option validation and before resolving the pack.
+pub(super) fn browser_refusal(
+    request: &Request,
+    manifest: Option<&contract::Manifest>,
+) -> Option<Outcome> {
+    if !manifest?.lists_package(exact_module_schema::local::browser::PACKAGE_ID) {
+        return None;
+    }
+    let target = "app.contract";
+    let path = request.cwd.join(target);
+    let mut report = contract::check_path(&path);
+    let (checked, _) = check_report(request, target, path, Default::default(), &mut report);
+    // Target compilation also checks for unused packages. Only a target refusal
+    // takes precedence over a missing host or signing prerequisite.
+    let apple_plan = request.host != Some("android") && request.flag("plan");
+    if !apple_plan
+        && !report.ok
+        && !report
+            .diagnostics
+            .iter()
+            .any(|d| d.error.id == "contract-module-target-unsupported")
+    {
+        return None;
+    }
+    (exact_op::Verdict::of(&checked.findings, request.flag("strict")) != exact_op::Verdict::Pass)
+        .then(|| Outcome::refused(checked.findings))
+}
+
 /// Android and iOS release builds already run the full target check.
 /// Other packagers need a Contract check only for a candidate grant.
 pub(super) fn build_grant_warning(request: &Request) -> Option<Diagnostic> {
@@ -274,7 +303,6 @@ pub(super) fn check_source(
     stdin: bool,
     overlays: Option<contract::CompileSession>,
 ) -> (Outcome, Option<Diagnostic>) {
-    let mut tools = None;
     let path = request.cwd.join(target);
     let read_stdin = stdin && overlays.is_none();
     let mut session = overlays.unwrap_or_default();
@@ -294,6 +322,17 @@ pub(super) fn check_source(
         None => contract::check_path(&path),
     };
 
+    check_report(request, target, path, session, &mut report)
+}
+
+fn check_report(
+    request: &Request,
+    target: &str,
+    path: std::path::PathBuf,
+    mut session: contract::CompileSession,
+    report: &mut contract::CheckReport,
+) -> (Outcome, Option<Diagnostic>) {
+    let mut tools = None;
     let is_error = |d: &Diagnostic| d.severity == exact_diag::Severity::Error;
     let mut findings = Vec::with_capacity(report.diagnostics.len());
     let calculations = |ctx: &admit::AdmissionContext, errors: &mut Vec<Diagnostic>| {
@@ -716,7 +755,7 @@ pub(super) fn check_source(
             if let Err(message) = exact_js_ts_build::calls::check_android(app_dir) {
                 refuse(message, Some("exact:http".into()), None, Default::default());
             }
-            if request.verb == "build" && request.string("host-pack").is_some() {
+            if request.args.get("host-pack").is_some_and(Option::is_some) {
                 let mut unsupported = |feature: &str| {
                     refuse(
                         format!("Android host packs do not support {feature}."),
@@ -730,6 +769,14 @@ pub(super) fn check_source(
                 }
                 if exact_core_link::plan_uses_native_views(&plan) {
                     unsupported("native views");
+                }
+                for row in &plan.modules {
+                    let id = plan.str(row.package);
+                    if id.starts_with("local/") {
+                        let name = plan.str(row.declared);
+                        let package = exact_module_schema::local::provider_interface(id);
+                        unsupported(&format!("{name} from {package}"));
+                    }
                 }
             }
             if plan.account_call().is_some() {

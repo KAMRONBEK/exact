@@ -116,10 +116,10 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `form` | Contract spelling — there is no `form`: a field's Enter is its `submit` (`input … submit=save`), and a `button`'s `press` acts. |
 | `head` | Document metadata |
 | `canvas` | Drawing only. Otherwise refused because a drawing surface needs its renderer and lifecycle. |
-| `article`, `aside`, `audio`, `button`, `caption`, `dialog`, `em`, `footer`, `h1`, `h2`, `h3`, `h4` | HTML element of the same name |
-| `h5`, `h6`, `header`, `hr`, `iframe`, `input`, `li`, `main`, `nav`, `ol`, `option`, `progress` | HTML element of the same name |
-| `section`, `select`, `strong`, `table`, `tbody`, `td`, `textarea`, `tfoot`, `th`, `thead`, `time`, `tr` | HTML element of the same name |
-| `ul`, `video` | HTML element of the same name |
+| `article`, `aside`, `audio`, `button`, `caption`, `dialog`, `em`, `fieldset`, `footer`, `h1`, `h2`, `h3` | HTML element of the same name |
+| `h4`, `h5`, `h6`, `header`, `hr`, `iframe`, `input`, `legend`, `li`, `main`, `nav`, `ol` | HTML element of the same name |
+| `option`, `progress`, `section`, `select`, `strong`, `table`, `tbody`, `td`, `textarea`, `tfoot`, `th`, `thead` | HTML element of the same name |
+| `time`, `tr`, `ul`, `video` | HTML element of the same name |
 | `input type="radio"` | Refused. control Radio projection: radio needs controlled group selection; use a select. |
 | `dd` | Refused. semantic element dd needs its web cases. |
 | `dl` | Refused. semantic element dl needs its web cases. |

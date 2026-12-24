@@ -136,6 +136,7 @@ extension SessionView: UIScrollViewDelegate {
     scroll.delegate = nil
     scroll.panGestureRecognizer.isEnabled = false
     if #available(iOS 17.4, *) { scroll.stopScrollingAndZooming() }
+    resetAuthoredSwipe(self, scroll)
     scroll.setContentOffset(.zero, animated: false)
     scroll.panGestureRecognizer.isEnabled = true
     scroll.delegate = delegate
@@ -430,6 +431,7 @@ private func listCoastHook(_: some UIView, _: UInt32, _: UInt32, _: Double, _: D
 }
 private func beginListGestureHook(_: some UIView, _: UIScrollView) {}
 private func resumeListPlacementsHook(_: some UIView, _: UIScrollView) {}
+private func resetAuthoredSwipe(_: some UIView, _: UIScrollView) {}
 private func beginSnapDrag(_: some UIView, _: UIScrollView) {}
 
 private func endRevealActive(_: some UIScrollView) -> Bool { false }

@@ -12,6 +12,7 @@ typedef bool (*ExactReorderListQuery)(void *, uint32_t, double *);\n\
 typedef void (*ExactReorderHandleEmit)(void *, uint32_t, bool);\n\
 typedef void (*ExactReorderVisit)(const void *, void *, ExactReorderRowEmit);\n\
 void *exact_gesture_session_create(void);\n\
+void exact_gesture_set_still(void *, bool);\n\
 void exact_gesture_session_free(void *);\n\
 uint32_t exact_gesture_register_dsl(void *, uint64_t, const uint8_t *, size_t);\n\
 uint32_t exact_gesture_scroll_arbitration(void *, uint32_t, uint32_t);\n\

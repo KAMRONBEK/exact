@@ -286,9 +286,9 @@ fn resolve_packages(
             .collect::<Vec<_>>()
             .join(", ");
         let mut bindings = String::new();
-        for slice in &schema.slices {
-            bindings
-                .push_str(&codegen::generate_swift6(&schema, &slice.name, "ExactModules")?.content);
+        let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
+        for file in codegen::generate_swift6_package(&schema, &slices, "ExactModules")? {
+            bindings.push_str(&file.content);
         }
         bindings.push_str("import Foundation\nimport ExactAppModules\n");
         writeln!(
@@ -555,6 +555,67 @@ impl Packages {
         self.views = true;
     }
 
+    // Only plain providers have a closed input set. SwiftPM, frameworks and
+    // resource bundles need the complete build and embedding steps on every save.
+    pub(in crate::build) fn simulator_inputs(
+        &mut self,
+        app: &Path,
+        work: &Path,
+    ) -> crate::Result<Option<Vec<(String, String)>>> {
+        use exact_apple_stamp::{fs_confined::read_no_follow, host_manifest::sha256_hex};
+        if !self.can_reuse_host() || !self.shares_compiler_work() {
+            return Ok(None);
+        }
+        for provider in &self.providers {
+            // Decide for the whole graph before redirecting any source to the snapshot.
+            if !provider.directory.starts_with(app)
+                || provider.sources.iter().any(|path| !path.starts_with(app))
+            {
+                return Ok(None);
+            }
+            for dir in ["Frameworks", "Resources"] {
+                let path = provider.directory.join(dir);
+                if path.is_symlink() || path.try_exists()? {
+                    return Ok(None);
+                }
+            }
+        }
+
+        let mut inputs = Vec::new();
+        let snapshot = work.join("inputs");
+        for provider in &mut self.providers {
+            for path in &mut provider.sources {
+                let relative = path.strip_prefix(app).map_err(|e| e.to_string())?;
+                let bytes = read_no_follow(path).map_err(|e| e.to_string())?;
+                inputs.push((relative.display().to_string(), sha256_hex(&bytes)));
+                // Compile the bytes we compared even if the author saves again.
+                let copy = snapshot.join(relative);
+                fs::create_dir_all(copy.parent().unwrap())?;
+                fs::write(&copy, bytes)?;
+                *path = copy;
+            }
+            provider.directory = snapshot.join(
+                provider
+                    .directory
+                    .strip_prefix(app)
+                    .map_err(|e| e.to_string())?,
+            );
+            inputs.push((
+                format!("{} bindings", provider.module),
+                sha256_hex(provider.bindings.as_bytes()),
+            ));
+        }
+        self.lock = snapshot.join("modules/Package.resolved");
+        let mut registry = String::new();
+        self.register_routes(&mut registry);
+        self.emit_registration(&mut registry, Composition::Installed(work));
+        inputs.push((
+            "module registration".into(),
+            sha256_hex(registry.as_bytes()),
+        ));
+        Ok(Some(inputs))
+    }
+
     /// Compile only the selected app code. The caller supplies the matching host
     /// object and links the two SDK archives once in the final executable.
     pub fn attach_installed(&self, ctx: &Build<'_>, sdk_dir: &Path) -> Result<Vec<String>, String> {
@@ -688,7 +749,7 @@ impl Packages {
         self.attach_swift(ctx, sources, Some(&help))
     }
 
-    fn write_receipt(&self, ctx: &Build<'_>) -> Result<(), String> {
+    pub(in crate::build) fn write_receipt(&self, ctx: &Build<'_>) -> Result<(), String> {
         if let Some(bytes) = &self.receipt {
             fs::write(ctx.resources.join("ExactModules.json"), bytes).map_err(|e| e.to_string())?;
         }

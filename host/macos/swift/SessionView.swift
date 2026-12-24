@@ -56,8 +56,10 @@ final class SessionView: SessionViewBase {
   var routeOwners = AppRouteOwners()
   let scrollGeometry = MacScrollGeometry()
   var deferredWrites = MacDeferredWrites()
+  var swipePresentation = MacSwipe.Presentation()
   let routeSheets = AppRouteSheets()
   var windowUpdates = AppWindowUpdates()
+  var pendingCompletions = MacPendingCompletions()
   let protocolOpens = AppProtocolOpens()
   var openingKeys = AppOpeningKeys()
   var shortcutInput = AppShortcutInput()
@@ -407,6 +409,7 @@ final class SessionView: SessionViewBase {
       protocolOpens.finish(self)
       if macCoreOffMain {
         if !retired, self.session == session {
+          pendingCompletions.retry(self)
           routeOwners.retry(self)
           routeSheets.retry(self)
           scrollGeometry.retry(self)

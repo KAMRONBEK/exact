@@ -302,8 +302,6 @@ fn cases() -> Value {
                     " data-exact-epoch=\"0\""
                 } else if kind == N::Control {
                     " type=\"button\""
-                } else if tag == "dialog" {
-                    " style=\"position:absolute;\""
                 } else {
                     ""
                 };
@@ -961,4 +959,27 @@ fn svg_filters_reject_foreign_tags_and_attributes() {
         );
         assert!(crate::prepare(&request).is_err(), "{seed}");
     }
+}
+
+/// The stylesheet of the browser fixes a modal dialog to the viewport. An inline position
+/// would replace that and put the dialog at the top of a scrolled page.
+#[test]
+fn a_dialog_leaves_its_position_to_the_browser() {
+    let manifest = r#"{"name":"Ask","app":{"id":"com.example.ask","name":"Ask"}}"#;
+    let page = |attributes: &str| {
+        let source = format!(
+            "component App:\n  state n = 0\n  action ask:\n    n = n + 1\n    showModal(\"ask\")\n  view:\n    column:\n      button \"Ask\" press=ask\n      text n\n      dialog id=\"ask\" aria-label=\"Ask\"{attributes}:\n        text \"Sure?\"\n"
+        );
+        let (dir, result) = crate::tests::build_app(manifest, &source, false);
+        assert_eq!(result.exit_code, 0, "{result:?}");
+        std::fs::read_to_string(dir.path().join("out/index.html")).unwrap()
+    };
+    assert!(!page("").contains("position:"));
+    let written = page(" position=\"absolute\"");
+    let dialog = written.split_once("<dialog").unwrap().1;
+    assert!(dialog
+        .split_once('>')
+        .unwrap()
+        .0
+        .contains("position:absolute"));
 }

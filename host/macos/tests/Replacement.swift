@@ -4,6 +4,13 @@ typealias SceneTextAreaScroll = NSScrollView
 
 final class SessionView {
   var changes: [String] = []
+  var ends: [String] = []
+  func compositionGeneration(_ field: any MacTextDraft) -> UInt32? { generation }
+  func deliverComposition(
+    _ field: any MacTextDraft, _ generation: UInt32, _ text: String, _ data: String
+  ) {
+    ends.append(text + "|" + data)
+  }
   var generation: UInt32 = 1
   var settled = true
   @discardableResult func deliverFieldText(nodeId: UInt32, value: String) -> Bool {

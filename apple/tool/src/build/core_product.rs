@@ -216,7 +216,8 @@ impl Selected {
         self.config.button_hints = selection::control_hints(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
         self.config.button_metrics = per_app && super::button_metrics::sized(plan);
-        self.config.audio = crate::admit::audio(plan, manifest, per_app)?;
+        self.config.playback =
+            crate::admit::playback(plan, manifest, per_app).map_err(|(_, message)| message)?;
         let local = (!self.account_files && super::native_views::local::has_calls(plan))
             || super::native_views::local::has_views(plan);
         reject_if!(local && !standalone =>
@@ -241,7 +242,8 @@ impl Selected {
         reject_if!(hatches && !per_app =>
             "UIKit element hatches require a per-app standalone UIKit archive".into());
         let screen = self.config.wakelock || self.config.orientationlock;
-        if !self.config.audio
+        if !self.config.playback.audio
+            && !self.config.playback.video_policy
             && self.config.data_actor.is_none()
             && !local
             && !hatches
@@ -340,6 +342,13 @@ impl Selected {
                 "-Xlinker",
                 ["-u", "_exact_snapshot_admits_canvas"],
             ));
+        }
+    }
+
+    pub(super) fn apply_plist(&self, opts: &mut exact_apple_stamp::plist::PlistOptions) {
+        self.packages.apply_plist(opts);
+        if self.config.playback.background {
+            opts.add_background_modes(["audio".into()]);
         }
     }
 
@@ -802,7 +811,8 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.date_picker, "exact_date_input"),
             (plan.field_length, "exact_field_length"),
             (plan.orientationlock, "exact_orientationlock"),
-            (plan.audio, "exact_audio"),
+            (plan.playback.audio, "exact_audio"),
+            (plan.playback.video_policy, "exact_video_policy"),
             (plan.wakelock, "exact_wakelock"),
             (plan.uses_no_std(), NO_STD),
         ]));
@@ -849,7 +859,7 @@ fn dynamic_recipe(
         (ios, "exact_advisory"),
         (ios, "exact_file_input"),
         (ios, "exact_file_cancel"),
-        (ios, "exact_composition"),
+        (true, "exact_composition"),
         (ios, "exact_switch_control"),
         (ios, "exact_grouped_rows"),
         (ios, "exact_section_reorder"),
@@ -967,7 +977,7 @@ pub struct CoreArchivePlan {
     /// the app links `Wakelock.swift`.
     pub wakelock: bool,
     pub orientationlock: bool,
-    pub audio: bool,
+    pub playback: crate::admit::Playback,
     pub bar_menus: bool,
     pub leading_titles: bool,
     pub shortcut_rows: bool,
@@ -1089,8 +1099,8 @@ pub fn core_archive_recipe(
 ) -> Result<Vec<String>> {
     admit(plan.development, &plan.catalogue, &plan.piece)?;
     let screen = plan.wakelock || plan.orientationlock;
-    reject_if!(links_path.is_none() && (plan.audio || plan.hatches || screen || plan.shortcut_rows) =>
-        "Generate per-app links for audio, hatches, shortcuts, wakelock or orientationlock.".into());
+    reject_if!(links_path.is_none() && (plan.playback.audio || plan.playback.video_policy || plan.hatches || screen || plan.shortcut_rows) =>
+        "Generate per-app links for media playback, hatches, shortcuts, wakelock or orientationlock.".into());
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {
         args.extend(strings(&[

@@ -68,6 +68,7 @@ pub mod expr;
 mod fetches;
 pub use fetches::{header_secrets, send_using};
 mod fields;
+mod fieldset;
 mod font_axes;
 mod fonts;
 pub mod formats;
@@ -439,7 +440,7 @@ fn lower_with_sites(
         .iter()
         .map(|f| contract_syntax::share_calls(&f.body, &is_fn))
         .collect();
-    cx.scene_names = profile != Profile::Terminal && !matches!(capture, CaptureSites::Publication { .. });
+    cx.native_scene = profile != Profile::Terminal && !matches!(capture, CaptureSites::Publication { .. });
     let mut l = Lowerer {
         authored_choices: (capture == CaptureSites::Selection).then(|| selection::Authored::new(file)),
         b: PlanBuilder::new(exact_kernel_style::SCHEMA_DIGEST, compiler_identity()),
@@ -1223,14 +1224,22 @@ impl<'a> Lowerer<'a> {
         let group = parent_tag == Some("dl") && tables::is_div(step.tag);
         let in_dl_group = std::mem::replace(&mut self.in_dl_group, group);
         let route_entry_var = self.route_entry_var.take();
-        let lowered = self.nodes_ordered(
-            step.children.as_ref(),
-            Some(step.id),
-            arm,
-            &mut 0,
+        let mut next = 0;
+        let lowered = fieldset::lower_children(
+            &step.children,
             scope,
-            locals,
-            Some(step.tag),
+            step.group.as_deref(),
+            |nodes, scope| {
+                self.nodes_ordered(
+                    nodes,
+                    Some(step.id),
+                    arm,
+                    &mut next,
+                    scope,
+                    locals,
+                    Some(step.tag),
+                )
+            },
         );
         self.route_entry_var = route_entry_var;
         self.site_parent = site_parent;

@@ -1,11 +1,7 @@
 use super::{link_product, Admission, AdmissionHost, StyleColumn, DYNAMIC_LITERAL_COLOURS};
 use exact_core_plan::{AdmissionSite, BindingKey};
 use exact_kernel_style::StyleId;
-use exact_plan::{
-    BindingsId, BindingsRow,
-    EventKind::{Compositionend, Scrolldragstart},
-    NodesId, Plan,
-};
+use exact_plan::{BindingsId, BindingsRow, EventKind::Scrolldragstart, NodesId, Plan};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write,
@@ -163,12 +159,24 @@ pub fn emit_apple_with_sites(
         .map(|(src, _, mask)| (src, mask))
 }
 
+pub const ANDROID_STYLES: super::Links = {
+    use super::{dynamic, style, Links, StyleUnit};
+    const BASE: Links = dynamic(StyleColumn::Web);
+    Links {
+        styles: Some(&StyleUnit {
+            parse: style::android,
+            ..*BASE.styles.unwrap()
+        }),
+        ..BASE
+    }
+};
+
 pub(super) fn product_styles(
     terminal_surface: bool,
     literal_colours: bool,
     host: AdmissionHost,
 ) -> super::Links {
-    use super::{column_links, terminal, ANDROID_STYLES, APPKIT_LITERAL_COLOURS, BOUND_ROWS};
+    use super::{column_links, terminal, APPKIT_LITERAL_COLOURS, BOUND_ROWS};
     match (terminal_surface, literal_colours, host) {
         (true, _, _) => terminal(),
         // Computed choices use the parser directly. Give it the same column as the Android session.
@@ -589,6 +597,20 @@ pub(super) fn emit_for(
         .map(|(src, data, _)| (src, data))
 }
 
+pub(super) fn uses_open_srgb(
+    host: AdmissionHost,
+    id: StyleId,
+    field: Option<exact_core_plan::paint::PaintField>,
+) -> bool {
+    use exact_core_plan::paint::PaintField as F;
+    id == StyleId::TextColor
+        || matches!(
+            field,
+            Some(F::Background | F::PressBackgroundColor | F::CaretColor | F::Border(_))
+        )
+        || host == AdmissionHost::AndroidCanvas && matches!(field, Some(F::Fill | F::Stroke))
+}
+
 pub(super) fn supports_open_paint(
     host: AdmissionHost,
     id: StyleId,
@@ -916,6 +938,9 @@ mod interactive;
 pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
     use exact_core_plan::vocab::{NodeType, PropId, StyleId::*};
 
+    if super::plan_uses_composition_end(plan) {
+        return Err("For compositionend on Windows, supply --host-pack STAGE built with the Android hybrid host for this plan.".into());
+    }
     let paragraphs = super::plan_uses_paragraphs(plan);
     if plan.nodes.iter().any(|node| {
         node.node_type != NodeType::View as u8
@@ -1081,7 +1106,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         OpenTransition,
         OpenAnimation,
         BorderPattern,
-        CaretRole,
+        InitialColour,
         Range,
         PullToRefresh,
         FrameNavigation,
@@ -1130,7 +1155,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         let site = AdmissionSite::Binding(id);
         if b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation) {
             if super::literal_value(p, &b).is_none()
-                && product_forms(p, &b, super::ANDROID_STYLES).is_none()
+                && product_forms(p, &b, ANDROID_STYLES).is_none()
             {
                 record(Gap::OpenAnimation, site);
             }
@@ -1155,9 +1180,8 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             }
         } else if border_pattern(b) {
             record(Gap::BorderPattern, site);
-        } else if b.is_style(StyleId::CaretColor) && super::style::caret_follows_host(p, &b, index)
-        {
-            record(Gap::CaretRole, site);
+        } else if super::style::invalid_initial_colour(p, &b) {
+            record(Gap::InitialColour, site);
         }
     }
     gaps.into_iter().map(|(gap, sites)| {
@@ -1185,10 +1209,10 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "Android draws dashed and dotted borders as solid lines.".into(),
                 "Use `solid` for the border style or `none` to hide the border.".into(),
             ),
-            Gap::CaretRole => (
-                "host.android.caret-role".into(),
-                "Android cannot follow a system colour in `caret-color`.".into(),
-                "Use a fixed colour, such as `light-dark(#0b57d0, #a8c7fa)`, or omit `caret-color` to keep the device's cursor.".into(),
+            Gap::InitialColour => (
+                "host.android.initial-colour".into(),
+                "Android cannot read this record field as a colour.".into(),
+                "Initialize the field with a colour such as `#123456` or `AccentColor`.".into(),
             ),
             Gap::Range => (
                 "input.range".into(),
@@ -1219,10 +1243,12 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
     let host = target.map(|t| t.host.presenter());
     // The Apple metric column alone does not select a scene presenter.
     let apple_scene = scene && matches!(host, Some(AdmissionHost::UIKit | AdmissionHost::AppKit));
-    let reason = if host != Some(AdmissionHost::UIKit)
-        && p.handlers.iter().any(|h| h.event == Compositionend)
+    let reason = if !matches!(
+        host,
+        Some(AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas)
+    ) && super::plan_uses_composition_end(p)
     {
-        "compositionend requires UIKit. Use submit on a single-line input."
+        "This host cannot report compositionend. Use submit on a single-line input."
     } else if !scene && p.handlers.iter().any(|h| h.event == Scrolldragstart) {
         "scrolldragstart requires the native UIKit scroll delegate"
     } else if !scene && exact_core_plan::uses_text_selection(p) {

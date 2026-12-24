@@ -34,7 +34,9 @@ struct MacInlineRuns: Hashable {
     var atStart = true
     var stack: [(UInt32, UInt32?)] = children.reversed().map { ($0, nil) }
     while let (child, parentLink) = stack.popLast() {
-      guard let node = snapshot.node(child), node.kind == SceneKind.text.rawValue else { continue }
+      guard let node = snapshot.node(child), node.kind == SceneKind.text.rawValue,
+        standalone || !snapshot.displayNone(child)
+      else { continue }
       let link = snapshot.role(child) == .link ? child : parentLink
       let nested = standalone ? [] : snapshot.children(child)
       if !nested.isEmpty {

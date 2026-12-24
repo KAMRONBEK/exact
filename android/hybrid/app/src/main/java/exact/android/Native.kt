@@ -113,8 +113,9 @@ object Native {
         leadingEdge: Double,
         trailingEdge: Double,
         hitNodes: LongArray,
+        still: Boolean,
     ): Int
-    @JvmStatic external fun gestureAdvance(handle: Long, nowS: Double): Int
+    @JvmStatic external fun gestureAdvance(handle: Long, nowS: Double, still: Boolean): Int
     @JvmStatic external fun gestureNextDeadline(handle: Long): Double
     @JvmStatic external fun gestureDetachNode(handle: Long, nodeId: Long)
     @JvmStatic external fun gestureSampleTransform(handle: Long, nodeId: Long, nowS: Double, out8: DoubleArray): Boolean

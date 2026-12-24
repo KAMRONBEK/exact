@@ -6,7 +6,7 @@ use crate::projection::{
     props,
 };
 use exact_kernel_style::{NodeType, PropId};
-use exact_plan::EventKind::Change;
+use exact_plan::EventKind::{Change, Compositionend};
 use std::{collections::BTreeSet, path::Path};
 
 #[derive(Default, serde::Serialize)]
@@ -57,9 +57,9 @@ pub(crate) fn readonly_diagnostic(range: Option<exact_diag::Range>) -> exact_dia
     finding
 }
 
-pub(super) fn editable(plan: &Plan, site: usize) -> bool {
-    props::binding(plan, site, PropId::Editable).is_some_and(|binding| {
-        crate::expr::lower(plan, binding.expr, &Default::default()).as_deref() != Ok("false")
+pub(super) fn editable(plan: &Plan, site: usize, completion: bool) -> bool {
+    props::binding(plan, site, PropId::Editable).map_or(completion, |binding| {
+        crate::bindings::constant_value(plan, binding.expr).and_then(|v| v.as_bool()) != Some(false)
     })
 }
 
@@ -89,13 +89,14 @@ pub(crate) fn needs(plan: &Plan, map: &contract::SourceMap, app: &Path) -> Needs
         let bound = bound_value(plan, &node);
         let reader = reads_control(plan, &node);
         let change = plan.events(&node).any(|event| event == Change);
+        let completion = plan.events(&node).any(|event| event == Compositionend);
         let changed_choice = (change && !text)
             .then(|| props::literal(plan, site, PropId::Type))
             .flatten();
         #[rustfmt::skip]
         let parts: Vec<_> = [
             ("cancel", matches!(changed_choice.as_deref(), Some("range" | "select"))),
-            ("composition", text && (reader || bound && editable(plan, site)) && turns),
+            ("composition", text && (reader || bound && editable(plan, site, completion)) && turns),
             ("early", reader),
             ("hold", text && reader && turns),
             ("offer", change),

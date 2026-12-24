@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 mod calls;
+pub(crate) mod local_ids;
 mod motion;
 mod summary;
 pub(crate) use calls::fill_shape_field_defaults;
@@ -452,6 +453,7 @@ struct Rewriter<'a> {
     seen: Option<&'a mut Seen>,
     defaults: Option<&'a calls::Defaults>,
     command: Option<&'a mut dyn FnMut(&str)>,
+    targets: Option<local_ids::Targets<'a>>,
 }
 
 /// The written types no declaration can be (`types` reads them first).
@@ -469,6 +471,7 @@ impl<'a> Rewriter<'a> {
             seen,
             defaults: None,
             command: None,
+            targets: None,
         }
     }
 
@@ -917,6 +920,13 @@ impl<'a> Rewriter<'a> {
                     }
                     self.source(name, *span);
                     self.scope.rename_source(name);
+                    if self.targets.is_some()
+                        && name == "focus"
+                        && args.len() == 1
+                        && self.private_target(&args[0], false)?
+                    {
+                        continue;
+                    }
                     for arg in args {
                         if let Expr::Call(name, fields, at) = arg {
                             self.call(name, fields, *at, Some(*span))?;
@@ -1007,7 +1017,7 @@ impl<'a> Rewriter<'a> {
                         *tag = to.to_owned();
                     }
                     self.exprs(positional)?;
-                    self.element_attrs(tag == "canvas", attrs)?;
+                    self.element_attrs(Some(tag), attrs)?;
                     self.nodes(children)?;
                 }
                 Node::Use {
@@ -1022,7 +1032,7 @@ impl<'a> Rewriter<'a> {
                     for arg in args.iter_mut() {
                         self.expr(&mut arg.value)?;
                     }
-                    self.nodes(children)?;
+                    self.region_nodes(Some(name), children)?;
                 }
                 Node::Children { .. } => {}
                 Node::When {
@@ -1046,7 +1056,7 @@ impl<'a> Rewriter<'a> {
                     self.expr(list)?;
                     let mark = self.bind(std::iter::once(var.clone()).chain(index.clone()));
                     self.expr(key)?;
-                    self.nodes(body)?;
+                    self.region_nodes(None, body)?;
                     self.unbind(mark);
                 }
                 Node::Match {
@@ -1115,19 +1125,25 @@ impl<'a> Rewriter<'a> {
     }
 
     fn attrs(&mut self, attrs: &mut [Attr]) -> R {
-        self.element_attrs(false, attrs)
+        self.element_attrs(None, attrs)
     }
 
     /// `canvas` owns `surface` (lower/src/lib.rs): only there is a
     /// `surface=name(args)` head the drawing module's; on any other element
     /// or component argument it is a call like any other.
-    fn element_attrs(&mut self, canvas: bool, attrs: &mut [Attr]) -> R {
+    fn element_attrs(&mut self, tag: Option<&str>, attrs: &mut [Attr]) -> R {
         for a in attrs {
             let name = a
                 .name
                 .strip_prefix(crate::normalize_vnext::WIDTH_PREFIX)
                 .unwrap_or(&a.name);
             match name {
+                "id" if tag.is_some()
+                    && self.targets.is_some()
+                    && self.private_target(&a.value, true)? =>
+                {
+                    continue
+                }
                 "class" => self.class(&mut a.value)?,
                 STYLE_LIST_ATTR => {
                     self.style_list(&mut a.value)?;
@@ -1138,7 +1154,7 @@ impl<'a> Rewriter<'a> {
                 "animation-timeline" | "animationTimeline" => self.timeline(&mut a.value)?,
                 // `surface=name(args)`: the name is the drawing module's, not
                 // a function (types/checks.rs); only its arguments are Contract.
-                "surface" if canvas => {
+                "surface" if tag == Some("canvas") => {
                     if let Expr::Call(_, args, _) = &mut a.value {
                         self.exprs(args)?;
                         continue;
@@ -1388,6 +1404,9 @@ impl<'a> Rewriter<'a> {
     }
 
     fn expr(&mut self, e: &mut Expr) -> R {
+        if self.targets.is_some() && self.private_target(e, false)? {
+            return Err(local_ids::escape(e.span()));
+        }
         match e {
             Expr::Ident(name, span) => {
                 if !self.local(name) {

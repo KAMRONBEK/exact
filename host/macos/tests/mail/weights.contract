@@ -36,6 +36,7 @@ component App:
         text (heavy ? "**Updated** and `Today`" : "`Updated` and **Today**") markup="markdown" font-size=13 testId="reply" flex-shrink=0
         text font-size=13 white-space="nowrap" testId="summary" flex-shrink=0:
           text "Subject" color="#ff0000" font-weight=700
+          text "archived" display="none"
           text (heavy ? "  Notes" : "  Draft") white-space="pre" color="#0000ff"
         text font-size=13 white-space="nowrap" testId="normal" flex-shrink=0:
           text "  One   "

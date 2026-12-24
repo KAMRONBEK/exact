@@ -858,8 +858,19 @@ impl Dialogs {
         Some(ContextMenu::new(node, target))
     }
 
-    /// A dialog's title and parts read its entire subtree. Outside it, a changed
-    /// id can retarget a command or menu on a node absent from the delta.
+    // An alert's direct checkbox publishes its state on the control alone.
+    fn suppression_checkbox(&self, scene: &Snapshot, node: u32) -> bool {
+        scene
+            .item(node)
+            .is_some_and(|i| i.node.kind == Kind::Checkbox as u32)
+            && scene
+                .parent(node)
+                .and_then(|p| self.roots.get(&p))
+                .is_some_and(|r| r.kind == 0)
+    }
+
+    /// A dialog's title and actions can depend on any other descendant.
+    /// A changed id can retarget a command or menu outside the delta.
     pub fn independent(&self, scene: &Snapshot, node: u32, next: Option<&DialogEntry>) -> bool {
         if UIKIT_BAR_MENUS
             && next
@@ -877,6 +888,7 @@ impl Dialogs {
         if self.ids.get(&node) != next.and_then(|e| e.id.as_ref())
             || next.is_some_and(|e| e.root.is_some())
             || self.in_dialog(scene, node)
+                && (next.is_none() || !self.suppression_checkbox(scene, node))
         {
             return false;
         }
@@ -1273,7 +1285,7 @@ fn record_gesture(
 #[cfg(exact_scene_admission)]
 pub(super) fn record_colour_scope(sides: &mut Sides, node: u32, paint: Option<&PaintInputs<'_>>) {
     use exact_core_plan::paint::ScopeColor;
-    use exact_scene::{ColourScope, ScopeAccent, ScopeScheme};
+    use exact_scene::{ColourScope, ScopeAccent, ScopeCaret, ScopeScheme};
     let Some(scope) = paint.and_then(PaintInputs::colour_scope) else {
         return;
     };
@@ -1283,9 +1295,10 @@ pub(super) fn record_colour_scope(sides: &mut Sides, node: u32, paint: Option<&P
         None => ScopeScheme::Inherit,
     };
     let resolve = |color| match color {
-        ScopeColor::Auto => (ScopeAccent::Auto, 0, 0),
-        ScopeColor::Pair([l, d]) => (ScopeAccent::Rgba, l, d),
-        ScopeColor::Inherit => (ScopeAccent::Inherit, 0, 0),
+        ScopeColor::Role(id) => (ScopeCaret::Role as u32, id.into(), 0),
+        ScopeColor::Auto => (ScopeAccent::Auto as u32, 0, 0),
+        ScopeColor::Pair([l, d]) => (ScopeAccent::Rgba as u32, l, d),
+        ScopeColor::Inherit => (ScopeAccent::Inherit as u32, 0, 0),
     };
     let (accent, light, dark) = resolve(scope.accent);
     let (caret, caret_light, caret_dark) = resolve(scope.caret);
@@ -1294,10 +1307,10 @@ pub(super) fn record_colour_scope(sides: &mut Sides, node: u32, paint: Option<&P
         ColourScope::new(
             node,
             scheme as u32,
-            accent as u32,
+            accent,
             light,
             dark,
-            caret as u32,
+            caret,
             caret_light,
             caret_dark,
         ),

@@ -1263,17 +1263,82 @@ component App:",
         for n in notes:
           text n.title
 ";
-    let (out, _) = run(
-        "exact check macos",
-        &[files[0], ("app.contract", collection.as_bytes())],
+    let mut world: serde_json::Value = serde_json::from_slice(manifest).unwrap();
+    world["worlds"] = serde_json::json!({"world":"exact-game-plant-life"});
+    let world = world.to_string();
+    let canvas = format!(
+        "{}      canvas surface=world() width=40 height=32\n",
+        String::from_utf8_lossy(entry)
     );
-    assert!(
-        out.findings
+    fn refuse(command: &str, inputs: super::Files<'_>, reason: &str) {
+        let (out, _) = run(command, inputs);
+        let mut errors = out
+            .findings
             .iter()
-            .any(|f| f.message.contains("openBrowser") && f.message.contains("collections")),
-        "{:?}",
-        out.findings
-    );
+            .filter(|d| d.message.contains("openBrowser"));
+        let error = errors
+            .next()
+            .unwrap_or_else(|| panic!("{command}: {:?}", out.findings));
+        assert!(
+            error.message.contains(reason) && errors.next().is_none(),
+            "{command}: {:?}",
+            out.findings
+        );
+        assert_ne!(out.exit_code, 0);
+    }
+    for host in ["android", "ios", "macos"] {
+        for command in [
+            format!("exact check {host}"),
+            format!("exact build {host} --plan"),
+        ] {
+            refuse(
+                &command,
+                &[files[0], ("app.contract", collection.as_bytes())],
+                "collections",
+            );
+            if host == "android" {
+                refuse(&format!("{command} --host-pack stage"), &files, "host pack");
+            } else {
+                refuse(
+                    &command,
+                    &[
+                        ("app.json", world.as_bytes()),
+                        ("app.contract", canvas.as_bytes()),
+                    ],
+                    "worlds",
+                );
+            }
+        }
+    }
+    let bare = String::from_utf8_lossy(entry).replace("send reader = ", "");
+    let invalid = [files[0], ("app.contract", bare.as_bytes())];
+    for command in [
+        "exact build macos --dmg",
+        "exact build android --host-pack stage --sdk simulator",
+        "exact build android --host-pack stage --release --plan",
+        "exact build ios --profile play",
+        "exact build ios --store-input bad",
+    ] {
+        let (out, _) = run(command, &invalid);
+        assert_eq!(out.exit_code, 2, "{command}: {:?}", out.findings);
+    }
+    let (out, _) = run("exact check web", &invalid);
+    assert!(finding(&out, "[contract-module-kind]")
+        .unwrap()
+        .message
+        .contains("send"));
+
+    for text in ["missingName", "\"Ready\""] {
+        let source = format!("component App:\n  view:\n    text {text}\n");
+        let unused = [files[0], ("app.contract", source.as_bytes())];
+        let (out, _) = run("exact build ios --sdk device", &unused);
+        assert_eq!(out.findings[0].id, "build.signing-unavailable");
+        if !cfg!(windows) {
+            let (out, _) = run("exact build android --host-pack stage", &unused);
+            assert_eq!(out.exit_code, 2, "{:?}", out.findings);
+            assert!(out.findings[0].message.contains("Windows"));
+        }
+    }
 }
 
 #[test]
@@ -1287,12 +1352,9 @@ fn compositionend_requires_an_editor_with_a_commit_signal() {
                 ("app.json", include_bytes!("../../../apps/hello/app.json")),
             ],
         );
-        assert_eq!(
-            report.exit_code,
-            if host == "ios" { 0 } else { 1 },
-            "{host} {report:?}"
-        );
-        if host != "ios" {
+        let admitted = matches!(host, "ios" | "macos" | "web" | "android");
+        assert_eq!(report.exit_code, i32::from(!admitted), "{host} {report:?}");
+        if !admitted {
             assert!(
                 report
                     .findings

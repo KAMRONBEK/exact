@@ -20,7 +20,9 @@ rustup target add aarch64-apple-ios-sim
 exact dev ios
 ```
 
-The first run compiles the Simulator host, which can take several minutes. Later runs reuse it. `exact dev ios` then boots a Simulator, installs the app and opens it, and relaunches it after each saved change. It also serves the web build at a local address, as `exact dev` does.
+The first run can take several minutes to prepare the Simulator host. `exact dev ios` then boots a Simulator, installs the app and opens it, and relaunches it after each saved change. It also serves the web build at a local address, as `exact dev` does.
+
+For a plain Swift provider in an [app-owned module](../../../@main/modules/AUTHORING.md), keep `exact dev ios` running. Changing a Contract label or event handler reuses the linked executable. Changing the Swift source links a new one. If you built the CLI from source, each invocation needs Git and the Exact checkout to prepare the module SDK.
 
 While it runs, press `I` to pick another Simulator, `l` to show the app's logs, `w` to open the web build and `q` to quit. The Simulator you pick is saved in `.exact/simulator` in the app's directory.
 
@@ -30,7 +32,7 @@ The development host cannot do everything a built app can. `exact dev ios` stops
 
 - An HTTP data source: `The interactive iOS simulator host cannot send requests for HTTP source`.
 - An `app.ts`: the message says that the app's sources `need a data carrier`, or that interactive iOS mode does not yet host app-source carriers.
-- App-owned Swift files: `prebuilt iOS development host cannot load app-owned Swift`.
+- Swift files outside a declared module.
 - Gestures, `wakelock`, `scroll-start="end"`, collections or declared game worlds.
 
 ### Build a standalone Simulator app

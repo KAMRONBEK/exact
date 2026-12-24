@@ -218,10 +218,61 @@ fn retained_source(size: usize) -> String {
 }
 
 #[test]
+fn a_cold_fieldset_records_submission_only_in_its_first_legend() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"component Edit:
+  state title = ""
+  state saved = ""
+  action edit(value: string):
+    title = value
+  action save:
+    saved = title
+  view:
+    fieldset disabled=true:
+      input value=title input=edit submit=save aria-label="Title"
+"#;
+    for (name, src, count) in [
+        ("locked", source.to_string(), 0),
+        (
+            "open",
+            source.replace("input value=", "legend:\n        input value="),
+            1,
+        ),
+    ] {
+        let app = derived_fixture(dir.path(), name, &src);
+        let html = published(&app, &app.join("out"), false);
+        let (body, _) = html.split_once("</fieldset>").unwrap();
+        assert_eq!(body.matches(" data-submit").count(), count, "{body}");
+    }
+}
+
+#[test]
+fn static_fieldset_disables_the_group_without_script() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = derived_fixture(
+        dir.path(),
+        "editor",
+        r#"component Edit:
+  view:
+    fieldset disabled=true:
+      legend:
+        text "Editing"
+      input value="" aria-label="Title"
+      button "Save" disabled=true
+"#,
+    );
+    let html = published(&app, &app.join("out"), false);
+    assert!(inline_script(&html).is_empty());
+    assert!(html.contains("<fieldset") && html.contains("<legend"));
+    assert_eq!(html.matches(" disabled").count(), 2, "{html}");
+}
+
+#[test]
 #[ignore = "Chrome reads both publications and compares their settled pages to the runner"]
 fn form_cases_for_chrome() {
     let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path();
+    let editor = derived_fixture(root, "editor", include_str!("form-fieldset.contract"));
     let boundary = root.join("boundary");
     std::fs::create_dir(&boundary).unwrap();
     std::fs::copy(fixture().join("app.json"), boundary.join("app.json")).unwrap();
@@ -244,6 +295,7 @@ fn form_cases_for_chrome() {
         }
         publications.insert(mode.into(), json!({
             "form": html,
+            "editor": published(&editor, &root.join(format!("{mode}-editor")), development),
             "boundary": published(&boundary, &root.join(format!("{mode}-boundary")), development)
         }));
     }

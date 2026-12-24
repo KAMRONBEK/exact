@@ -225,7 +225,9 @@ extension SessionView {
       return true
     }
     if let text = view as? SceneTextView, MacParagraph.reader(text) != nil { return false }
-    guard let leaf = view as? MacAccessibilityLeaf else { return false }
+    guard let leaf = view as? MacAccessibilityLeaf, !MacSwipe.needsPlacement(view) else {
+      return false
+    }
     leaf.axHidden = hidden
     return true
   }
@@ -747,6 +749,7 @@ extension SessionView {
       ? 0
       : reorderSubviews(
         in: snapshot, revision: revision, onlyParents: whole ? nil : dirtyParentViews)
+    MacSwipe.applyAccessibility(self, snapshot, placementIds)
     // Install the incoming keyframe before adding the transition to its scale.
     fades.apply(self, snapshot, updates)
     transitions.apply(self, snapshot)

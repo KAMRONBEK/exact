@@ -1176,7 +1176,7 @@ pub(crate) fn resource(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<S
     )
 }
 pub(crate) fn value(v: &exact_plan::Value) -> Checked<String> {
-    super::script_value::<true>(v)
+    super::js_value::script_value::<true>(v)
 }
 
 /// A standalone read with a state-dependent argument has one stable member.

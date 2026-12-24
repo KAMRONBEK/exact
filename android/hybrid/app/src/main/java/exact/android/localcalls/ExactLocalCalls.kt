@@ -129,7 +129,13 @@ internal class LocalCalls(context: Activity) {
                         check(leases[id] === lease)
                         val code = presentation.begin(id, null)
                         activityReply = callback
-                        activity.startActivityForResult(intent, code)
+                        try {
+                            activity.startActivityForResult(intent, code)
+                        } catch (error: Exception) {
+                            // The request never started. Retirement has no activity to finish.
+                            presentation.take(code, null)
+                            throw error
+                        }
                     }.onFailure {
                         if (activityReply === callback) releasePresentation(id, activity)
                         else callback.resumeWith(Result.failure(it))

@@ -135,6 +135,47 @@ component App:
 }
 
 #[test]
+fn alert_checkbox_has_a_targeted_plain_dialog_remedy() {
+    let app = r#"component App:
+  state suppress = false
+  action archive:
+    suppress = false
+  view:
+    dialog id="ask" role="alertdialog" aria-label="Archive?":
+      input type="checkbox" bind=suppress aria-label="Do not ask again"
+      button "Archive" press=archive command="close" commandfor="ask"
+      button "Cancel" command="close" commandfor="ask"
+"#;
+    let manifest = br#"{"name":"Archive","app":{"id":"org.example.archive","name":"Archive"}}"#;
+    for host in ["macos", "web", "ios", "android", "windows", "linux"] {
+        let check = |source: &str| {
+            let files: Files = &[("app.json", manifest), ("app.contract", source.as_bytes())];
+            run(&format!("exact check {host}"), files).0
+        };
+        let out = check(app);
+        if matches!(host, "macos" | "web") {
+            assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
+        } else {
+            let error = finding(&out, "[lower-alertdialog]").unwrap();
+            assert_eq!(error.range.as_ref().unwrap().line, 7);
+            assert!(error.message.contains("checkbox") && error.message.contains("plain `dialog`"));
+            let mut plain = app.replace(" role=\"alertdialog\"", "");
+            if host == "ios" {
+                assert!(error.message.contains("`switch`"));
+                plain = plain.replace(" bind=", " switch bind=");
+            }
+            let repaired = check(&plain);
+            assert_eq!(
+                repaired.verdict,
+                Verdict::Pass,
+                "{host} {:?}",
+                repaired.findings
+            );
+        }
+    }
+}
+
+#[test]
 fn frame_sizing_is_specific_to_web_previews() {
     let source = r#"component App:
   state count = 0

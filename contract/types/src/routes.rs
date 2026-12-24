@@ -178,7 +178,10 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                 field.span,
             );
         };
-        let has_required_prop = !comp.props.is_empty();
+        let has_required_prop = comp
+            .props
+            .iter()
+            .any(|p| p.name != contract_syntax::LOCAL_ID_PATH);
         let has_effects = !comp.resources.is_empty() || !comp.mutations.is_empty();
         if has_required_prop || has_effects {
             return err(
@@ -436,7 +439,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
             for field in &row.fields {
                 if matches!(
                     field.name.as_str(),
-                    "width" | "minWidth" | "minPane" | "maxPane" | "empty"
+                    "minWidth" | "minPane" | "maxPane" | "empty"
                 ) {
                     return err(
                         "route-split-field",

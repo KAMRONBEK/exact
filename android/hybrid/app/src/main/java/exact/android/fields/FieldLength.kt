@@ -82,6 +82,8 @@ private class FieldLimit(
         from = -1
         if (to !in start..value.length) return
         val kept = super.filter(value, start, to, value, start, to) ?: return
-        value.delete(start + kept.length, to)
+        val cut = start + kept.length
+        if (FIELD_COMPOSITION && binding.hasMark) binding.trimComposition(cut, to, value.length)
+        value.delete(cut, to)
     }
 }

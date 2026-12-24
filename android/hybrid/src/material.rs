@@ -1,7 +1,9 @@
 //! Android control and surface paint (LLP 1172.001, LLP 1053.000, LLP 1069.011).
 
-#[cfg(all(exact_scene_admission, any(exact_caret_color, exact_dynamic_colours)))]
+#[cfg(all(exact_scene_admission, exact_dynamic_colours))]
 use exact_scene::ScopeAccent;
+#[cfg(all(exact_scene_admission, exact_caret_color))]
+use exact_scene::ScopeCaret;
 #[cfg(exact_native)]
 use exact_scene::{ButtonFace, Material, Node, Snapshot};
 #[cfg(all(exact_native, exact_scene_admission))]
@@ -143,7 +145,7 @@ pub(crate) fn collect_scope_invalidations(
     for &id in reparented_roots {
         let scope = snapshot.row::<ColourScope>(id).map(|(s, _)| s);
         #[cfg(exact_caret_color)]
-        if scope.is_none_or(|s| s.caret == ScopeAccent::Inherit as u32) {
+        if scope.is_none_or(|s| s.caret == ScopeCaret::Inherit as u32) {
             caret_roots.push(id);
         }
         if scope.is_none_or(|s| s.scheme == ScopeScheme::Inherit as u32) {
@@ -172,7 +174,7 @@ pub(crate) fn collect_scope_invalidations(
             continue;
         }
         #[cfg(exact_caret_color)]
-        if prev.caret[0] != ScopeAccent::Inherit as u32 {
+        if prev.caret[0] != ScopeCaret::Inherit as u32 {
             caret_roots.push(id);
         }
         if prev.scheme != ScopeScheme::Inherit as u32 {
@@ -205,7 +207,7 @@ pub(crate) fn collect_scope_invalidations(
     }
     let walk = |mut roots: Vec<u32>,
                 stops_at: fn(&ColourScope) -> bool,
-                include: fn(&Snapshot, u32) -> bool|
+                include: &mut dyn FnMut(&Snapshot, u32) -> bool|
      -> Vec<u32> {
         if roots.is_empty() {
             return Vec::new();
@@ -237,19 +239,30 @@ pub(crate) fn collect_scope_invalidations(
     let scheme = walk(
         scheme_roots,
         |s| s.scheme != ScopeScheme::Inherit as u32,
-        |_, _| true,
-    );
-    #[cfg(exact_dynamic_colours)]
-    let accent = walk(
-        accent_roots,
-        |s| s.accent != ScopeAccent::Inherit as u32,
-        crate::dynamic_colours::node_follows_accent,
+        &mut |_, _| true,
     );
     #[cfg(exact_caret_color)]
     let caret = walk(
         caret_roots,
-        |s| s.caret != ScopeAccent::Inherit as u32,
-        |snap, id| snap.row::<exact_scene::FieldHints>(id).is_some(),
+        |s| s.caret != ScopeCaret::Inherit as u32,
+        &mut |snap, id| snap.row::<exact_scene::FieldHints>(id).is_some(),
+    );
+    #[cfg(all(exact_dynamic_colours, exact_caret_color))]
+    let mut caret = caret;
+    #[cfg(exact_dynamic_colours)]
+    let accent = walk(
+        accent_roots,
+        |s| s.accent != ScopeAccent::Inherit as u32,
+        &mut |snap, id| {
+            #[cfg(exact_caret_color)]
+            if snap.row::<exact_scene::FieldHints>(id).is_some()
+                && crate::fields::caret_role(snap, id)
+                    .is_some_and(crate::dynamic_colours::role_follows_accent)
+            {
+                caret.push(id);
+            }
+            crate::dynamic_colours::node_follows_accent(snap, id)
+        },
     );
     ScopeInvalidations {
         scheme,

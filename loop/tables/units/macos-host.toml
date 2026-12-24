@@ -36,6 +36,7 @@ paths = [
     "apple/native-views/NativeViewHost.swift",
     "apple/list-placement/AppliedPlacement.swift",
     "apple/list-placement/SectionPinning.swift",
+    "apple/list-placement/SwipeRow.swift",
     "apple/gradient/NativeGradient.swift",
     "apple/selection/ParagraphLinks.swift",
     "apple/selection/NoParagraphLinks.swift",

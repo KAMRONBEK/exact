@@ -70,7 +70,10 @@ const regressions = {
     ['case none => false })', 'case none => itemId == "0" })'],
   ],
   feedback: [['if saveOf == visit && failed(saved)', 'if failed(saved)']],
-  enabledSave: [['disabled=(!canSave) testId="save"', 'testId="save"']],
+  enabledSave: [
+    ['fieldset disabled=saving', 'fieldset'],
+    ['disabled=(!valid) testId="save"', 'testId="save"'],
+  ],
   reselect: [['if nav.tab == tab && tab == "items"', 'if false']],
   backId: [['button id="back" press=leave', 'button press=leave']],
   wrongSelection: [
@@ -416,9 +419,13 @@ async function heldSave(page, size, profile, visitSettings) {
   await patchCount(page, 1, 'held save and two refused repeats issue exactly one PATCH');
   const disabledFailure = await availability;
   if (disabledFailure) throw disabledFailure;
+  await page.ax('title', 'textbox', 'Title', { disabled: true });
+  await page.ax('quantity', 'textbox', 'Quantity', { disabled: true });
   page.api.release();
   await wait('successful delayed reply refreshes list and item', () => page.api.requests.filter(r => r.method === 'GET').length, 4);
   await patchCount(page, 1, 'one accepted save has exactly one PATCH including its settlement');
+  await page.ax('title', 'textbox', 'Title', { disabled: undefined });
+  await page.ax('quantity', 'textbox', 'Quantity', { disabled: undefined });
   assert.deepEqual(page.api.patches()[0].body, { id: '1', title: 'Markers', quantity: 6 });
   assert.deepEqual(await page.form(), ['Markers', '6', 'numeric']);
   console.info(`${profile} network work: ${visitSettings ? 'after Settings' : 'Items only'}, ${size} list rows, ${page.api.requests.length} requests, ${(performance.now() - began).toFixed(1)} ms`);
