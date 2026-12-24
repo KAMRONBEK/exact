@@ -722,7 +722,9 @@ impl Session {
             return false;
         }
         #[cfg(all(exact_native, exact_dialogs))]
-        if let Some(handled) = self.try_press_dialog(revision, node, generation, now_ms) {
+        if let Some(handled) =
+            self.try_press_dialog(Target::new(revision, node, generation), "", now_ms)
+        {
             return handled;
         }
         let event = Event::Press { node };
@@ -901,6 +903,17 @@ impl Session {
             let Some(kind) = NativeEvent::of(wire_kind) else {
                 return false;
             };
+            let press =
+                cfg!(exact_press_detail) && kind == NativeEvent::Activate && !value.is_empty();
+            if press {
+                if !self.snapshot.accepts_target(&target) {
+                    return false;
+                }
+                #[cfg(exact_dialogs)]
+                if let Some(handled) = self.try_press_dialog(target, &value, now_ms) {
+                    return handled;
+                }
+            }
             // A source can change in place without renewing the node generation.
             // Other captured inputs may legitimately refer to an older revision.
             #[cfg(not(all(
@@ -985,7 +998,7 @@ impl Session {
                 }
                 return accepted;
             }
-            self.run_displayed(revision, generation, ev.into(), now_ms, false)
+            self.run_displayed(revision, generation, ev.into(), now_ms, press)
         }
         #[cfg(not(exact_native))]
         {

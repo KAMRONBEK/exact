@@ -458,3 +458,66 @@ fn a_refused_answer_reports_the_reader_and_the_other_committed_write() {
     assert_eq!(record.released.len(), 1);
     assert_eq!(h.engine.take_calls()[0].target, "answer");
 }
+
+#[test]
+fn archive_follows_the_key_across_reuse_and_rejects_duplicate_replies() {
+    let source = include_str!("archive.contract");
+    let plan = contract::compile(source).unwrap();
+    let mut h = Host::new(&plan);
+    h.engine.open("/").unwrap();
+    settle(&mut h).unwrap();
+    let request = |h: &mut Host| {
+        let [work] = h.engine.take_work().try_into().ok().expect("one Archive");
+        assert_eq!(work.method, "POST");
+        assert_eq!(work.body, br#"{"keys":["B"]}"#);
+        work.capability
+    };
+    let state = |h: &Host, name: &str| {
+        checks::slot_value(&h.engine, |n| n == name)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(press(&mut h, "archive-B"), Accepted);
+    let first = request(&mut h);
+    assert_eq!(press(&mut h, "other-B"), Dropped);
+    assert_eq!(press(&mut h, "insert"), Accepted);
+    settle(&mut h).unwrap();
+    let old = h.node("archive-B");
+    for id in [
+        "archive-A",
+        "second-delete",
+        "archive-B",
+        "other-B",
+        "other-C",
+    ] {
+        assert_eq!(press(&mut h, id), Dropped);
+    }
+    assert!(h.engine.take_work().is_empty());
+    assert_eq!(state(&h, "count"), Value::Number(1.));
+    let failed = Reply::Response {
+        status: 500,
+        headers: vec![],
+        body: vec![],
+    };
+    assert_eq!(h.engine.deliver(&first, failed), Accepted);
+    settle(&mut h).unwrap();
+    assert_eq!(state(&h, "status"), Value::str("Retry"));
+    assert_eq!(press(&mut h, "archive-B"), Accepted);
+    let retry = request(&mut h);
+    let success = || response(br#""B""#.to_vec());
+    assert_ne!(h.engine.deliver(&first, success()), Accepted);
+    assert_eq!(press(&mut h, "other-B"), Dropped);
+    assert_eq!(press(&mut h, "toggle"), Accepted);
+    settle(&mut h).unwrap();
+    assert!(h.scene.item(old).is_none());
+    assert_ne!(h.engine.deliver(&first, success()), Accepted);
+    assert_eq!(h.engine.deliver(&retry, success()), Accepted);
+    assert_ne!(h.engine.deliver(&retry, success()), Accepted);
+    assert_eq!(press(&mut h, "toggle"), Accepted);
+    settle(&mut h).unwrap();
+    assert_eq!(state(&h, "count"), Value::Number(2.));
+    assert_eq!(
+        state(&h, "cards"),
+        Value::list(["X", "A", "C"].map(Value::str).into())
+    );
+}

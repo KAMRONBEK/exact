@@ -1,5 +1,9 @@
 package exact.android
 
+/**
+ * The app calls `setScheme`, so the session decides what a window shows and hands it over with
+ * the scene. A call in one window also wakes the others.
+ */
 internal const val APP_SCHEME = true
 
 internal object SchemeNative {

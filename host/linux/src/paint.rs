@@ -959,7 +959,15 @@ fn node<'scene, const HARDWARE: bool>(
                     moved.rect.y += shift;
                     moved
                 }));
+                // The old pixels hold the bar where it was.
+                #[cfg(feature = "pointing")]
+                let barred = crate::bars::bars(snapshot, &port)
+                    .iter()
+                    .any(Option::is_some);
+                #[cfg(not(feature = "pointing"))]
+                let barred = false;
                 if batch.is_none()
+                    && !barred
                     && rect == out.frame.bounds()
                     && below.clip == Clip::to(rect)
                     && widths == [0; 4]
@@ -1303,7 +1311,7 @@ fn face<const HARDWARE: bool>(
                 &label,
                 (bounds, layout_clip),
                 alpha,
-                (native_field.map_or(Palette::default(), |f| f.0), ink),
+                (palette, ink),
                 batch,
                 native,
             )
@@ -1312,6 +1320,9 @@ fn face<const HARDWARE: bool>(
             if native.label(view, frame, title(&label, bounds, ink, Nowrap), batch) {
                 return CONTROL_RADII;
             }
+            // The symbol takes its part of the button.
+            #[cfg(feature = "artwork")]
+            let rect = grid.rect(bounds);
             let left = rect.x + (rect.w - font::width(&label) as i32) / 2;
             caption::<HARDWARE>(frame, batch, &label, (left, middle), 1, clip, ink);
             CONTROL_RADII

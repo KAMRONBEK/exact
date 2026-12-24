@@ -285,6 +285,7 @@ fn entry(name: &str) -> Option<Entry> {
         "scheduleLocal"
         | "subscribePush"
         | "unsubscribePush"
+        | "pushEvents"
         | "showNotification"
         | "closeNotification"
         | "notificationclick"
@@ -845,9 +846,11 @@ fn function_text(f: &Function) -> String {
 /// the notes an app sends are listed whether or not an output is connected.
 const MIDI_SOURCE: &str = "reserved source, `resource midi = exactMIDI() as shape MIDI`: `state`, `inputs` and `outputs` by Web MIDI's names, and `sent`, the last 128 messages that went out ({output, data, timeStamp}) by the runner's clock. `\"\"` is no output: a track's `output=\"\"` and `sendMIDI(\"\", …)` reach no device and need no access, and `sent` lists them with `output: \"\"`, so an activity log shows what plays with no device connected (filter on `output` for what reached one). A message to a named output that is not connected, or before access is granted, goes nowhere: `sendMIDI` and a sequence's notes drop it, the journal (`logs`) says so, and `sent` never lists it (LLP 1125 D6, D7)";
 
-/// `@exact/notifications`' names (LLP 1209.003 D1/D2), which a package declares
-/// in `modules/registry/declarations/notifications.json`.
-const NOTIFICATIONS: &str = "On the web and in standalone iOS and macOS apps without collections, use `scheduleLocal` from `@exact/notifications` with the `notifications.deliver` grant. Pass `body` for detail and `requestPermission=true` from a button press. Standalone iOS apps can call `subscribePush` and `unsubscribePush` with the `notifications.push` grant and an APNs provisioning profile (LLP 1209.003 D1).";
+/// See `modules/registry/declarations/notifications.json` (LLP 1209.003 D1/D2).
+const NOTIFICATIONS: &str = "On the web and in standalone iOS and macOS apps without collections, use `scheduleLocal` from `@exact/notifications` with the `notifications.deliver` grant. Pass `body` for detail and `requestPermission=true` from a button press. \
+    Grant `notifications.push` for `subscribePush()` and `unsubscribePush()`. Standalone iOS apps need an APNs provisioning profile. \
+    On the web, set `config[\"@exact/notifications\"][\"web.vapidPublicKey\"]` in app.json and subscribe from a button press. \
+    With the same grant, open web pages can read receipts and clicks through `resource alert = pushEvents() as shape PushEvent`.";
 
 /// A host command: an action statement, never a value.
 fn command_text(name: &str) -> String {

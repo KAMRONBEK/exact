@@ -405,6 +405,28 @@ final class Observe: XCTestCase {
   }
 
   @MainActor
+  func testPressDetail() {
+    let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.hold-press-core.release")
+    app.launch()
+    defer { app.terminate() }
+    let button = app.buttons["Talk"]
+    let status = app.staticTexts["counts"]
+    button.press(forDuration: 0.67)
+    XCTAssertEqual(status.label, "Counts 1 opens 0")
+    app.typeKey("s", modifierFlags: [.command, .shift])
+    XCTAssertEqual(status.label, "Counts 10 opens 1")
+  }
+
+  @MainActor
+  func testDoubleTapDetail() {
+    let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.hold-press-core.release")
+    app.launch()
+    defer { app.terminate() }
+    app.buttons["Talk"].doubleTap()
+    XCTAssertEqual(app.staticTexts["counts"].label, "Counts 12 opens 0")
+  }
+
+  @MainActor
   func testDoubleTapInScaledBox() {
     let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.hold-press-core.release")
     app.launch()
@@ -462,6 +484,36 @@ final class Observe: XCTestCase {
     expectation(for: condition, evaluatedWith: self)
     waitForExpectations(timeout: 5) { error in
       if error != nil { XCTFail(description) }
+    }
+  }
+
+  @MainActor
+  func testFullSwipeWaitsForArchive() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.archive-rows-core.release")
+    app.launch()
+    defer { app.terminate() }
+
+    let row = app.staticTexts["second-card"]
+    let sibling = app.staticTexts["card-B"]
+    settle("Both lists should show B") { row.exists && sibling.exists }
+    let x = row.frame.minX
+    let other = sibling.frame.minX
+    func swipe(_ label: XCUIElement, _ distance: CGFloat) {
+      let start = app.coordinate(withNormalizedOffset: .zero).withOffset(
+        CGVector(dx: app.frame.width - 40, dy: label.frame.midY))
+      start.press(
+        forDuration: 0, thenDragTo: start.withOffset(CGVector(dx: -distance, dy: 0)),
+        withVelocity: 780, thenHoldForDuration: 0.05)
+    }
+    swipe(row, app.frame.width - 75)
+    let saving = app.staticTexts["Saving 1"]
+    settle("A full swipe should leave Delete revealed while the request is pending") {
+      saving.exists && row.frame.minX < x - 40 && !app.buttons["second-delete"].isEnabled
+    }
+    swipe(sibling, 110)
+    settle("The next drag should dismiss Delete without opening the other list's B") {
+      saving.exists && abs(row.frame.minX - x) < 1 && abs(sibling.frame.minX - other) < 1
     }
   }
 

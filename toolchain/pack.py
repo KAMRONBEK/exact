@@ -485,7 +485,8 @@ def stage_android(core, directory, commit):
             raise SystemExit("toolchain.android-recipe: invalid or duplicate host recipe")
         dest.mkdir(parents=True)
         shutil.copyfile(kit / "libexact_android.so", dest / "libexact_android.so")
-    for name in ("android/hybrid/build.sh", "android/hybrid/compile/ExactProtocol.kt",
+    for name in ("android/hybrid/build.sh", "android/hybrid/kotlin.sh",
+                 "android/hybrid/compile/ExactProtocol.kt",
                  "android/hybrid/compile/ImageResultsStub.kt",
                  "modules/packages/clipboard/android/ClipboardText.kt"):
         dest = core / name

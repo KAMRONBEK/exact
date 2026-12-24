@@ -168,7 +168,7 @@ pub(crate) fn sample(plan: &Plan) -> String {
             "$textsReady"
         } else if fields.contains("resolvedLocale") && !plan.locales.is_empty() {
             js.push_str(&crate::texts::lookup(plan));
-            "resolved??tags[0]"
+            "resolved"
         } else {
             "navigator.language"
         };

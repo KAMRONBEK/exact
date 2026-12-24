@@ -931,7 +931,8 @@ fn stack_keys(plan: &Plan) -> impl Iterator<Item = (String, u16)> + '_ {
     })
 }
 
-fn font_stack(plan: &Plan, family: &str) -> Option<u16> {
+/// The stack for a family that a page computes: one that the plan holds, or a generic one.
+pub fn font_stack(plan: &Plan, family: &str) -> Option<u16> {
     let key = typeface::family_key_of(family);
     if let Some((_, id)) = stack_keys(plan).find(|(k, _)| *k == key) {
         return Some(id);

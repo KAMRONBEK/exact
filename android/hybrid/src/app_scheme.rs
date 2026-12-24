@@ -17,6 +17,12 @@ impl AppScheme {
             window_dark: None,
         }
     }
+
+    /// The window also draws in the palette. It repaints itself when it takes the scheme.
+    #[cfg(exact_dynamic_colours)]
+    pub(crate) fn show_again(&mut self) {
+        self.window_dark = None;
+    }
 }
 
 impl Session {

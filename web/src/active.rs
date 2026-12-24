@@ -190,7 +190,6 @@ pub(crate) fn form(plan: &Plan) -> bool {
 /// A page that would otherwise use direct assignments needs a turn when
 /// a binding has no direct writer or an action exceeds the scalar emitter.
 pub(crate) fn needs_turns(plan: &Plan) -> bool {
-    use TypeKind::{Bool, Number, String};
     *plan.facts.scalar_fallback.get_or_init(|| {
         if plan.handlers.is_empty()
             || crate::resource::independent_live(plan)
@@ -198,20 +197,27 @@ pub(crate) fn needs_turns(plan: &Plan) -> bool {
         {
             return false;
         }
-        if crate::bindings::needs_turns(plan) {
-            return true;
-        }
-        if plan.router.is_some() {
-            return false;
-        }
         let mut probe = Active::default();
-        // A scalar that does not start from a constant is refused for itself, not for its actions.
-        for (id, slot) in plan.slots.iter().enumerate() {
-            if matches!(plan.type_(slot.ty).kind, Number | String | Bool) {
-                probe.slots.insert(id as u32, Expr::Unit);
+        // Lowering checks each slot's type. Check its initializer only when emitting the script.
+        probe
+            .slots
+            .extend((0..plan.slots.len() as u32).map(|id| (id, Expr::Unit)));
+        let binding_needs_turns = plan.view_nodes().any(|(_, node)| {
+            // Each document chooses the writer of its own head (head::action_script).
+            if node.node_type == NodeType::Head as u8 {
+                return false;
             }
-        }
-        crate::regions::emitted_handlers(plan).any(|id| probe.handler(plan, id).is_err())
+            crate::plan::bindings(plan, &node).any(|b| {
+                b.kind == BindingKind::Prop
+                    && depends(plan, b.expr)
+                    && !crate::projection::props::fixed_markup(plan, &node, &b)
+                    && crate::regions::emitted_node(plan, &node)
+                    && probe.binding(plan, &node, &b).is_err()
+            })
+        });
+        binding_needs_turns
+            || plan.router.is_none()
+                && crate::regions::emitted_handlers(plan).any(|id| probe.handler(plan, id).is_err())
     })
 }
 
@@ -333,8 +339,11 @@ impl Active {
         let prop = (binding.kind == BindingKind::Prop)
             .then(|| PropId::from_wire(binding.id))
             .flatten()
-            .filter(|&id| crate::bindings::direct_prop(plan, node, id))
-            .ok_or("active binding needs the script with turns")?;
+            .filter(|&id| crate::bindings::direct_prop(plan, node, id));
+        if prop.is_none() && slots.iter().all(|&id| !changing_slot(plan, id)) {
+            return Ok(None);
+        }
+        let prop = prop.ok_or("active binding needs the script with turns")?;
         self.keep(plan, &slots)?;
         Ok(Some((prop, body.value)))
     }

@@ -429,9 +429,11 @@ pub(crate) struct OwnerPolicy {
     pub document_regions: bool,
     pub inspector: bool,
     pub search_detail: bool,
+    pub search_controls: bool,
     pub reorder_credit: bool,
     pub section_reorder: bool,
     pub element_scroll: bool,
+    pub smooth_end: bool,
     pub scroll_policy: bool,
     pub scroll_content_inset: bool,
     pub view_margins: bool,
@@ -545,6 +547,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         keyboard_guide: exact_core_plan::geometry_keyboard_guide(plan),
         keyboard_tracking: exact_core_plan::geometry_keyboard_tracking(plan),
         inspector,
+        search_controls: selection::search_controls(plan),
         search_detail: owner_keyboard && has(PropId::SearchResultsPlacement),
         scroll_geometry: selection::geometry_scroll(plan),
         scroll_indicators: selection::scroll_indicators(plan),
@@ -554,6 +557,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         reorder_credit: insets.scroll_credit && has(PropId::ReorderFor),
         section_reorder: exact_core_plan::lists::uses_section_reorder(plan),
         element_scroll: exact_core_link::plan_uses_element_scroll(plan),
+        smooth_end: selection::smooth_end_reveal(plan),
         keep_height: owner_keyboard
             || (insets.routed && keyboard_reader)
             || matches!(widget, Some("overlays-content" | "resizes-visual")),

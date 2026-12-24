@@ -15,14 +15,6 @@ class SnapScroll: SnapScrollBase {
   }
 }
 
-#if !REPORTS
-  extension SessionView: UIScrollViewDelegate {
-    func scrollViewWillBeginDragging(_ scroll: UIScrollView) {
-      beginSnapDrag(self, scroll)
-    }
-  }
-#endif
-
 @MainActor func beginSnapDrag(_ host: SessionView, _ scroll: UIScrollView) {
   guard let view = scroll as? SnapScroll else { return }
   var origin = scroll.contentOffset

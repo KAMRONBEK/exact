@@ -73,7 +73,7 @@ pub struct Server {
     documents: Vec<(String, String)>,
     missing: String,
     title: String,
-    lang: String,
+    lang: Option<String>,
     scheme: &'static str,
     fonts: String,
     app_head: String,
@@ -165,7 +165,7 @@ impl Server {
             documents: shared.routes.to_vec(),
             missing,
             title: shared.title.into(),
-            lang: shared.lang.into(),
+            lang: census.lang.clone(),
             scheme: census.edit_scheme,
             fonts: shared.fonts.into(),
             app_head: shared.app_head.into(),
@@ -276,7 +276,7 @@ impl Server {
         .map_err(|d| Answer::refused(d.message))?;
         let html = output::open_document(
             &self.title,
-            &self.lang,
+            crate::texts::document(&source, self.lang.as_deref()),
             &page,
             (census.ink_order, &sheets.root_css, self.pointer.sheets().1),
             &self.viewport,

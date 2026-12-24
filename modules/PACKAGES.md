@@ -50,7 +50,7 @@ Check each package's entry for browser requirements.
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
 | [`@exact/maps`](#exactmaps) | Pan and zoom a map and read its bounds | Refused |
 | [`@exact/media`](#exactmedia) | Record audio and take photos | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto` |
-| [`@exact/notifications`](#exactnotifications) | Local reminders and iOS push registration | `scheduleLocal` |
+| [`@exact/notifications`](#exactnotifications) | Local reminders and push notifications | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
@@ -58,7 +58,8 @@ Check each package's entry for browser requirements.
 | [`@exact/webview`](#exactwebview) | Web view storage partitions | Refused |
 
 Contract imports operations, result shapes, the `Map` view from
-`@exact/maps` and the `audioLevel` stream from `@exact/media`.
+`@exact/maps`, the `audioLevel` stream from `@exact/media` and, on the web,
+the `pushEvents` stream from `@exact/notifications`.
 For other standard streams and views, such as `networkChanges` or
 `Viewfinder`, `exact check` reports
 `contract-module-stream-unsupported` or
@@ -428,8 +429,8 @@ component App:
 
 ### `@exact/notifications`
 
-The web supports `scheduleLocal`, as do standalone macOS apps without
-collections. Standalone iOS apps without collections, Canvas drawers or
+The web supports local reminders and Web Push. Standalone macOS apps
+without collections support `scheduleLocal`. Standalone iOS apps without collections, Canvas drawers or
 `worlds` support both `scheduleLocal` and registration with Apple Push
 Notification service (APNs).
 
@@ -470,9 +471,11 @@ also supply a reply with `answer call "scheduleLocal" with null` or
 `fail call "scheduleLocal" as unavailable times 1`. Without a preference
 or a reply, the test fails when the app calls `scheduleLocal`.
 
-For remote notifications on iOS, enable push on the app identifier,
-use a matching provisioning profile and add `notifications.push` to
-`grants`. Request registration from a button press.
+#### Register for push
+
+Add `notifications.push` to `grants`. On iOS, enable push on the app identifier
+and use a matching provisioning profile. On the web, set the public key as
+described below. Request registration from a button press.
 
 ```contract
 use PushSubscription, subscribePush, unsubscribePush from "@exact/notifications"
@@ -488,13 +491,58 @@ component Alerts:
       button "Stop alerts" press=disable
 ```
 
-Send the returned hex token and `apnsEnvironment` to your service
+On iOS, send the returned hex token and `apnsEnvironment` to your service
 over HTTPS. The development build uses `sandbox` and a distribution
 build uses `production`. Refresh registration on subsequent launches.
 Unregistering applies to the app on this device. Remove the token
 from your server when the user opts out. The OS delivers visible alerts.
 Silent background wakes and notification actions are outside this API.
 See [Registering your app with APNs](https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns).
+
+#### Web Push
+
+Set `config["@exact/notifications"]["web.vapidPublicKey"]` in `app.json`
+to your sender's public VAPID key, an uncompressed 65-byte P-256 point
+encoded as base64url without padding. Keep the private key on the server.
+
+Serve the app over HTTPS. If you set a Content Security Policy, allow
+`worker-src 'self'`. Only a build that uses push registration ships
+`exact-pkg/notifications/push-worker.js`. The worker's scope is that
+directory, leaving the page's own worker in place.
+
+`subscribePush()` requests permission if needed. A refusal gives
+`PermissionDenied` and a browser without Web Push gives `Unavailable`.
+Send `token` to your server over HTTPS. It holds the browser's
+[subscription](https://developer.mozilla.org/en-US/docs/Web/API/PushManager/subscribe)
+as JSON with an endpoint and keys. The web leaves `apnsEnvironment` empty.
+When the user opts out, call `unsubscribePush()` and remove the subscription
+on your server.
+
+Send a [declarative payload](https://webkit.org/blog/16535/meet-declarative-web-push/)
+such as this one.
+
+```json
+{
+  "web_push": 8030,
+  "notification": {
+    "title": "Review", "body": "Chapter 3", "tag": "note",
+    "navigate": "https://example.org/notes/3", "data": {"id": 3}
+  }
+}
+```
+
+The worker shows the notification even with the page closed. A click
+focuses or opens the destination under the app's base URL. If the destination
+is missing or outside the app, the worker uses the app root and leaves
+`navigate` empty on both receipt and click.
+
+In an open web page, import `PushEvent, pushEvents` and declare
+`resource alert = pushEvents() as shape PushEvent` as in
+[Alerts](packages/notifications/tests/alerts/app.contract).
+`alert.kind` is `push` on display and `notificationclick` on a click.
+The other fields are strings. Read `title`, `body`, `tag`, `action`,
+`navigate` and the JSON text in `data`. The stream needs only the
+`notifications.push` grant and never prompts for permission.
 
 ### `@exact/oauth`
 

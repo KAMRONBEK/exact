@@ -406,7 +406,7 @@ fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) 
     swift_sources!(swift; !selected.field => [r#"@inline(__always) func addMacPlainPaste(to menu: NSMenu) {}
 @inline(__always) func macWorkspaceComposing(_ host: SessionView) -> Bool { false }
 @inline(__always) func finishAppFieldComposition(_ host: SessionView) -> Bool { false }
-@inline(__always) func prepareAppFieldPress(_ host: SessionView, _ valid: () -> Bool) -> Bool { true }
+@inline(__always) func prepareAppFieldPress(_ host: SessionView, action: UInt32? = nil, _ valid: () -> Bool) -> Bool { true }
 "#]);
     swift_sources!(swift; selected.local_drops => [
         include_str!("../../../apple/motion/LocalDrop.swift"),
@@ -1006,6 +1006,27 @@ fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut Str
   return true
 }
 "#] else "@inline(__always) func prepareAppBackEdit(_ host: SessionView) -> Bool { true }\n");
+    swift_sources!(swift; selected.search_controls && selected.field => [r#"@MainActor func ownsSearchEdit(_ host: SessionView, _ action: UInt32) -> Bool {
+  guard let scene = host.snapshot, let control: ExactSceneKeyboardHints = scene.row(action, .keyboardhints),
+    control.flags & 32 != 0, let id = host.activeFocusedMacNodeId(),
+    let field: ExactSceneFieldHints = scene.row(id, .fieldhints), field.search != 0
+  else { return false }
+  return scene.parent(action) == scene.parent(id)
+}
+"#] else "@inline(__always) func ownsSearchEdit(_ host: SessionView, _ action: UInt32) -> Bool { false }\n");
+    let scopes = selected.search_controls && selected.form_controls && selected.native_hints;
+    swift_sources!(swift; scopes => [
+        include_str!("../../../apple/scene/SearchOptions.swift"),
+        include_str!("../swift/SearchScopes.swift")
+    ]);
+    swift_sources!(swift; selected.nav_chrome && scopes => [r#"@MainActor func macToolbarScopes(_ host: SessionView?, _ id: UInt32, _ enabled: Bool) -> NSControl? {
+  guard let host, let scene = host.snapshot else { return nil }
+  let control = MacSearchScopes()
+  control.configure(host, id, scene, !enabled, scene.name(id), host.testIds[id])
+  control.sizeToFit()
+  return control
+}
+"#] else "@inline(__always) func macToolbarScopes(_ host: SessionView?, _ id: UInt32, _ enabled: Bool) -> NSControl? { nil }\n");
     let search = selected.header_search && selected.nav_chrome && selected.native_hints;
     swift_sources!(swift; search => [include_str!("../swift/ToolbarSearch.swift")]
         else "@inline(__always) func appSearchField(_ host: SessionView, _ id: UInt32) -> NSTextField? { nil }\n\
@@ -1092,13 +1113,16 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
       return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, item: item, field: true)
     }
     let (title, symbol, label) = decodeLenPrefixed3(snapshot.sideText(id, .chromeitem))
-    let display = title.isEmpty ? (label.isEmpty ? "Action" : label) : title
+    let scopes = row.flags & 1024 != 0
+    let fallback = scopes ? "Search" : "Action"
+    let display = scopes || title.isEmpty ? (label.isEmpty ? fallback : label) : title
     // The native action replaces its covered header. Scene admission excludes
     // that cover alone while retaining disabled, authored inert and modal checks.
     let enabled = snapshot.acceptsTarget(id, generation: node.generation) && (row.flags & (1 << 1)) == 0
     let item = MacToolbarHost.ItemSpec(identifier: "exact.chrome.\(id)", title: display,
       toolTip: macAdvisoryTitle(snapshot, id), symbolName: symbol.isEmpty ? nil : symbol,
-      nodeId: id, enabled: enabled, leading: (row.flags & 1) == 0)
+      nodeId: id, enabled: enabled, leading: (row.flags & 1) == 0,
+      searchFlags: row.flags & (2048 | 512 | 1024), scopeContents: scopes ? title : nil)
     return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, item: item)
   }
   let backChanged = appToolbarBack(host).map { changed.contains($0.id) || removed.contains($0.id) } ?? false
@@ -1114,7 +1138,10 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     let actions = source.actions.values
     let search = macToolbarSearch(host, snapshot, win, th, activeRoutes, actions)
     let items = actions.filter { action in
-      !action.field && (activeRoutes.isEmpty || action.route == 0 || activeRoutes.contains(action.route))
+      if action.item.searchFlags != 0 {
+        return actions.contains { $0.field && $0.route == action.route && $0.item.identifier == search?.itemIdentifier.rawValue }
+      }
+      return !action.field && (activeRoutes.isEmpty || action.route == 0 || activeRoutes.contains(action.route))
     }.sorted {
       $0.item.leading != $1.item.leading ? $0.item.leading : $0.ordinal < $1.ordinal
     }.map(\.item)

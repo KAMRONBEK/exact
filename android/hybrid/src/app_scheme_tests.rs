@@ -261,3 +261,18 @@ fn every_window_of_the_app_draws_in_the_chosen_scheme() {
     assert_eq!(colours(&mut third).unwrap(), dark);
     assert_eq!(third.take_scheme(), Some(true));
 }
+
+#[test]
+#[cfg(exact_dynamic_colours)]
+fn a_new_palette_reaches_the_window_with_the_scene() {
+    let app = app();
+    let mut session = open(&app, 1, || {});
+    colours(&mut session).unwrap();
+    session.take_scheme();
+    assert!(session.set_dynamic_palette(&[-1; 24]).unwrap());
+    assert_eq!(session.take_scheme(), None);
+    colours(&mut session).unwrap();
+    assert_eq!(session.take_scheme(), Some(false));
+    assert!(!session.set_dynamic_palette(&[-1; 24]).unwrap());
+    assert_eq!(session.take_scheme(), None);
+}

@@ -8,6 +8,17 @@ component App:
   state events = ""
   state submitted = ""
   state query = ""
+  state all = false
+  state term = ""
+  state searches = ""
+  state proposed = ""
+  action propose(value: string):
+    proposed = value
+  action toggle:
+    all = !all
+  action searchDecks(value: string):
+    term = value
+    searches = searches + (all ? "all" : "one") + value
   state showFilter = false
   state filterText = ""
   state draft = ""
@@ -152,6 +163,17 @@ component App:
               color="#365ab7"
         else:
           input(type="email", multiple=true, bind=addresses, aria-label="Draft recipients", testId="draft-to", width=320, height=30)
+        row height=32:
+          input id="q" type="search" value=term input=searchDecks aria-label="Search" testId="q" width=160
+          button "All decks" aria-pressed=all aria-controls="q" toolbarPlacement="search" press=toggle testId="scope" width=110
+          text (all ? "All" : "One") testId="range"
+        row height=32:
+          input id="filter-query" type="search" aria-label="Filter" bind=query testId="filter-query" width=150
+          select value="in" change=propose aria-controls="filter-query" toolbarPlacement="search" aria-label="Location" testId="locations" width=150 height=32:
+            option "Inbox" value="in"
+            option "Sent" value="out"
+          text proposed testId="proposed"
+        text searches testId="searches"
         text(addresses, testId="addresses")
         textarea(value=draft, placeholder=draftPrompt, input=editDraft, blur=exited, aria-label="Draft", testId="draft", width=320, height=60)
         text(draft, testId="draft-value")

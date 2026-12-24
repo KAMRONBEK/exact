@@ -15,6 +15,8 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     let nodeId: UInt32
     let enabled: Bool
     let leading: Bool
+    var searchFlags: UInt32 = 0
+    var scopeContents: String?
   }
 
   struct Action: Equatable {
@@ -121,14 +123,27 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     item.toolTip = spec.toolTip ?? spec.title
     item.isEnabled = spec.enabled
     item.tag = Int(spec.nodeId)
-    if let sym = spec.symbolName,
-      let img = macTemplateIcon(sym, 17)
-        ?? NSImage(systemSymbolName: sym, accessibilityDescription: spec.title)
-    {
-      item.image = img
+    if spec.searchFlags & 1024 != 0 {
+      item.view = macToolbarScopes(host, spec.nodeId, spec.enabled)
+      return item
+    }
+    let icon = spec.symbolName.flatMap {
+      macTemplateIcon($0, 17) ?? NSImage(systemSymbolName: $0, accessibilityDescription: spec.title)
+    }
+    if let icon, spec.searchFlags == 0 {
+      item.image = icon
     } else {
       let btn = NSButton(title: spec.title, target: self, action: #selector(handleItem(_:)))
       btn.bezelStyle = .texturedRounded
+      if spec.searchFlags != 0 {
+        if let icon {
+          btn.image = icon
+          btn.imagePosition = .imageOnly
+        }
+        btn.setButtonType(.pushOnPushOff)
+        btn.state = spec.searchFlags & 512 != 0 ? .on : .off
+        btn.setAccessibilityLabel(spec.title)
+      }
       btn.tag = Int(spec.nodeId)
       btn.isEnabled = spec.enabled
       btn.toolTip = item.toolTip

@@ -38,7 +38,7 @@ const INTERNET: &str = "android.permission.INTERNET";
 const NETWORK_STATE: &str = "android.permission.ACCESS_NETWORK_STATE";
 
 /// Every slice of every Beta roster package, by package and slice.
-const SLICES: [(&str, &str, Android); 21] = [
+const SLICES: [(&str, &str, Android); 22] = [
     ("@exact/in-app-browser", "core", Presentation("Browser.kt")),
     (
         "@exact/auth-session",
@@ -78,6 +78,11 @@ const SLICES: [(&str, &str, Android); 21] = [
     (
         "@exact/notifications",
         "push",
+        Refused("push delivery has no Android adapter"),
+    ),
+    (
+        "@exact/notifications",
+        "events",
         Refused("push delivery has no Android adapter"),
     ),
     (

@@ -951,7 +951,7 @@ extension SessionView {
     if isImageSceneKind(node.kind) { return reuse(isMacImageView) { makeMacImageView(id) } }
     if isSvgSceneKind(node.kind) { return reuse(isMacVectorView) { makeMacVectorView() } }
     if let surface = macReaderView(node.kind, existing) ?? macNativeView(node.kind, existing)
-      ?? macFormControlView(node.kind, existing, id)
+      ?? macFormControlView(node.kind, existing, id, snapshot)
     {
       return reuse({ $0 === surface }) { surface }
     }

@@ -3,8 +3,12 @@
 //! These lists name what is accepted. A new style, property, event or command
 //! is therefore refused until a change adds it here with its behaviour.
 use crate::App;
-use exact_core_plan::{native_tables::literal_string, AdmissionSite, StyleColumn};
-use exact_plan::{BindingKind, BindingsRow, EventKind, FetchesRow, NodesId, NodesRow, Plan, Value};
+use exact_core_plan::{result_literals, AdmissionSite, StyleColumn};
+use exact_kernel_style::{style::theme::typeface, StyleValue};
+use exact_plan::{
+    launch_set::is_readonly_graphql_document, BindingKind, BindingsRow, EventKind, FetchesRow,
+    NodesId, NodesRow, Plan, StackMemberKind, Value,
+};
 use exact_schema::{NodeType, PropId, StyleId};
 use sha2::{Digest, Sha256};
 
@@ -451,6 +455,13 @@ impl Report<'_> {
             }
             _ => (),
         }
+        if style == StyleId::FontFamily {
+            // A name the page computes can be any installed font.
+            let values = result_literals(self.plan, b.expr);
+            if !values.is_some_and(|all| all.iter().all(|v| draws_family(self.plan, v))) {
+                self.refuse(FONT.into(), Some(site));
+            }
+        }
         // Only a scroll view or a list moves its content.
         let scrolls = matches!(on, NodeType::ScrollView | NodeType::List);
         if matches!(style, StyleId::OverflowX | StyleId::OverflowY) && !scrolls {
@@ -487,6 +498,44 @@ fn css(style: StyleId) -> String {
     }
     out
 }
+
+/// Whether a `font-family` value is drawn in the font it asks for. A literal is a stack of the
+/// plan (LLP 1019 D1). One read through a derive is still the text that was written.
+fn draws_family(plan: &Plan, value: &Value) -> bool {
+    use StackMemberKind::{SansSerif, SystemUi, UiRounded, UiSansSerif};
+    // The plan starts with one stack for each generic family. The painter draws every other
+    // stack in the system font.
+    let system = |kind| matches!(kind, SystemUi | UiSansSerif | SansSerif | UiRounded);
+    let drawn = |id: usize| {
+        let stack = plan.stacks.get(id);
+        let first = stack.and_then(|stack| stack.members.iter().next());
+        id < 8 || first.is_some_and(|id| system(plan.stack_member(id).kind))
+    };
+    if let Value::Number(n) = value {
+        return drawn(*n as usize);
+    }
+    // No value and a CSS-wide word both leave the default font.
+    let Some(text) = value.as_str().map(str::trim) else {
+        return true;
+    };
+    // A design's token of kind 6 is a family. One of kind 5 is a `font` that can name one.
+    let mut theme = plan.theme.iter();
+    let token = theme.find(|row| matches!(row.kind, 5 | 6) && plan.str(row.name) == text);
+    let family = match token {
+        Some(row) if row.kind == 5 => typeface::parts(plan.str(row.value)).and_then(|p| p.family),
+        Some(row) => Some(plan.str(row.value)),
+        None => Some(text),
+    };
+    let word = |word: &&str| text.eq_ignore_ascii_case(word);
+    StyleValue::text_unsets(text, StyleId::FontFamily)
+        || ["initial", "revert", "revert-layer"].iter().any(word)
+        || family
+            .and_then(|family| exact_core_link::font_stack(plan, family.trim()))
+            .is_some_and(|id| drawn(id.into()))
+}
+
+const FONT: &str =
+    "Windows draws the generic font families, such as `sans-serif`, `serif` and `monospace`. Write one of them, or a list in `font-family` itself that starts with `system-ui` or `sans-serif`.";
 
 const HEAD: &str =
     "Windows shows the title of one `head`, directly under the root view and outside any `if`.";
@@ -600,14 +649,15 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             .iter()
             .filter(|r| plan.sources[r.source.0 as usize].name == resource.source);
         // The one other request the carrier sends for a page is a GraphQL document
-        // that only reads. The build has to see that document.
+        // that only reads. The build has to see each document that can be sent.
         let reads = |r: &FetchesRow| {
             let mut names = plan.fetch_parts(r.params).map(|(name, _)| name);
             let at = names.position(|name| name == "query");
             let argument = at.and_then(|at| resource.args.iter().nth(at));
-            let document = argument.and_then(|a| literal_string(plan, plan.arg(a).expr));
+            let documents = argument.and_then(|a| result_literals(plan, plan.arg(a).expr));
+            let read = |v: &Value| v.as_str().is_some_and(is_readonly_graphql_document);
             (plan.str(r.method), plan.str(r.body)) == ("POST", "json")
-                && document.is_some_and(exact_plan::launch_set::is_readonly_graphql_document)
+                && documents.is_some_and(|all| all.iter().all(read))
         };
         if named.any(|r| plan.str(r.method) != "GET" && !reads(r)) {
             let name = plan.str(resource.source);

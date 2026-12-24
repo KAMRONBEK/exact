@@ -371,6 +371,10 @@ pub(super) fn declare(shapes: &mut Shapes) {
         "ReorderEvent".into(),
         vec![("from".into(), Ty::String), ("to".into(), Ty::String)],
     );
+    shapes.map.insert(
+        "ListActionEvent".into(),
+        vec![("keys".into(), Ty::List(Box::new(Ty::String)))],
+    );
     // Press carries the viewport point and click count in Core's field order (LLP 1190 C10).
     shapes.map.insert(
         "MouseEvent".into(),

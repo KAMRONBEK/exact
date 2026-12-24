@@ -3,6 +3,8 @@
 
 #[cfg(windows)]
 use exact_android_tool::windows_host as android;
+#[cfg(any(unix, test))]
+mod build_log;
 mod expressions;
 mod installed;
 #[path = "sets.rs"]
@@ -440,9 +442,18 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
         )]);
     }
 
+    let source_simulator = cfg!(target_os = "macos")
+        && sdk == SdkTarget::Simulator
+        && request.string("host-pack").is_none()
+        && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
     let (host_pack_dir, expected_commit, resolved_pin) =
         match resolve_host_pack_for_stamp(request, sdk) {
             Ok(v) => v,
+            Err(mut e) if source_simulator => {
+                e.push_str(". In a source clone, use `exact dev ios` for the Simulator");
+                let fix = "Build and open the app in the Simulator";
+                return refuse(e, fix, &["exact", "dev", "ios"]);
+            }
             Err(e) => return refuse(e, pack_help, &help),
         };
 
@@ -899,6 +910,7 @@ fn build_android(
             .arg("--out")
             .arg(&apk)
             .args(["--profile", flavor, "--core"])
+            .envs(exact_android_tool::builder_java()?)
             .output()
             .map_err(|e| format!("Cannot start the Android builder: {e}"))?;
         if !built.status.success() {
@@ -907,11 +919,10 @@ fn build_android(
             if let Some((_, report)) = diagnostic.split_once("exact-android-tool: ") {
                 return Err(report.trim_end().into());
             }
-            let lines = diagnostic.lines().rev().take(18).collect::<Vec<_>>();
             return Err(format!(
                 "Android build failed ({}).\n{}",
                 built.status,
-                lines.into_iter().rev().collect::<Vec<_>>().join("\n")
+                build_log::cause(&diagnostic)
             ));
         }
     }

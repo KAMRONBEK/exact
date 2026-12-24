@@ -83,7 +83,7 @@ others are called as functions.
 | `searchParam(entry, name)` | String | `searchParam(top(push(nav, "/item/7?tab=notes")), "tab")` is `"notes"` |
 | `fragment(entry)` | String: what the entry's location had after `#`, fragment-encoded as the browser's `hash` is, `""` when none. It is no part of the screen: `/item/7#moves` is the visit to `/item/7`, and a `push`, `replace` or `go` that changes only the fragment changes it on that visit. Written as `path("item", id) + "#moves"`, or `href="#moves"` on a `link` to the screen shown. On the web, a session that reads `fragment(entry)` looks for the matching `id` as content arrives. A missing target leaves the reader in place on the same visit. Native hosts fall back to the top of the route. | `fragment(top(push(nav, "/item/7#moves")))` is `"moves"` |
 | `sharedFiles(entry, name)` | `SharedFiles`: `{files: Picked[], dropped, pending}`, the files a received share carried, by the token in the entry's `name` parameter; `pending` counts those still being copied, and a token the host did not set this launch answers no files | `sharedFiles(top(nav), "files").files.length` is the count of shared files that have landed |
-| `t("key", name=value, …)` | Looks up text in the selected table. A web page shows the base text until that table loads. | `t("greeting", name=user.name)` is the `greeting` string of the app's locale with `{name}` filled |
+| `t("key", name=value, …)` | Looks up text in the selected table. A web page opens with the base text and changes it once the table has loaded. On macOS and live standalone web pages, an action can select another table with [`setLocale`](#formatting-by-locale). | `t("greeting", name=user.name)` is the `greeting` string of the app's locale with `{name}` filled |
 | `frame(id)` | `Geometry`, actions only; last layout where the viewer sees it, as `getBoundingClientRect`: in the viewport, every scroll offset and transform applied | `frame("card").height`, in an action, is the card's height as drawn |
 | `rangeFrame(id, start, end)` | `Geometry` (actions only). The web host reads `start` and `end` as UTF-16 offsets in a text control such as a `textarea` and returns the range's bounding rectangle. Equal offsets give the caret's rectangle. A missing control or a range past the text sets `unavailable`. Browsers without `createValueRange` measure a temporary text node and set `provisional`. | `rangeFrame("composer", caret, caret)`, in an action, is where a mention popover goes |
 | `measure("id")` | `Geometry`, actions only; literal id, the border box as if `height` were `auto`, other styles kept (padding, border, `min-height`, `max-height`, insets): 0 for a bare box whose children are all absolutely positioned (a navigation root). The web measures this natural height. The other hosts and `exact test` give the height the element has now, as `frame` does | `measure("note").height`, in an action, is the note's natural height on the web |
@@ -119,7 +119,14 @@ an open one is included when it matches. A wide split list is included only
 where the host presents it (on the web); native hosts hide the unselected route.
 
 The router functions (`open` through `sharedFiles`) and `encodeRouteSegment`
-exist only in an app with a `routes` declaration.
+exist only in an app with a `routes` declaration. In an app with a `split`
+route, `splitCollapsed(router, "split")` returns whether that split shows one
+column (for example, `splitCollapsed(nav, "home")` is `true` when the panes
+share one column). The second argument is the literal name of a declared
+`split` route. It works on macOS, Linux, standalone iOS builds and apps with
+their own Windows host; `exact check windows` and `exact build windows` refuse
+it, as do Android, tvOS and the web. Root state initializers and route guards
+cannot read it, even through a function or a `derive`.
 
 `<`, `<=`, `>` and `>=` take two numbers or two strings. Two strings compare as
 JavaScript's do, by UTF-16 code units in order with a proper prefix first, no
@@ -156,7 +163,7 @@ Compiler intrinsics and special forms additionally include:
 | `empty(field=value, …)` | Resource placeholder's zero record with overrides | `resource days = loadDays() as shape Days else empty()` shows `Days`' zero until the answer |
 | `some(expr)` | Construct an option | `some(3)` is an `option<number>` holding 3 |
 | `DeclaredShape(field=value, …)` | Construct a record. Omitted fields take their declared defaults, such as `ml: number = 0`. | `Day(key="mon", ml=0)` is a `Day` |
-| `base with { field: value, … }` | Update a record | `d with { ml: d.ml + 250 }` is `d` with `ml` changed |
+| `base with { field: value, … }` | Update a record. In one block of an action, including the actions it calls, `d = d with { … }` updates of one state `d` combine if no later one reads the whole record, or reads or changes a field that an earlier one changed. | `d with { ml: d.ml + 250 }` is `d` with `ml` changed |
 | `pendingMore(feed)` | Boolean. A resource with `pages` is loading a page after the first. `pending` covers the first page. | `pendingMore(feed)` is `true` from `more feed` until its reply |
 | `failedMore(feed)` | Boolean. The request for a page after the first failed. Earlier pages stay. `retry` asks for the page again. | `failedMore(feed)` is `true` once the second page fails |
 | `failureMore(feed)` | `Failure?`. Gives the error for a failed request for a later page. Use `failure(feed)` for the first page. | `match failureMore(feed)` with `case some(f)` reads `f.code` |
@@ -586,5 +593,10 @@ A property states what should hold across runs. Write it at the top level of
 even one line uses `expect state` or `command`. It also skips `never refuses`.
 
 You can also write a property inside a component. Only `exact verify` considers those
-properties. It reports `unknown` when it cannot establish a claim. Neither `exact test`
-nor `exact test web` checks properties.
+properties. Neither `exact test` nor `exact test web` checks properties.
+
+`exact verify` reports `unknown` when it cannot establish a claim. In either place, a
+comparison with a written enum case, such as `expect mode != Mode.Dark`, can be
+`unknown`, including when the property reads it through a derive. String enums compare as
+strings and, in `after`, `expect mode != old(mode)` compares two values of the state
+`mode`; neither has this limit.

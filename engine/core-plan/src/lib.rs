@@ -42,6 +42,7 @@ pub use code::{
     active_press_cue, binding_closed_values, binding_closed_values_with, binding_literal_value,
     closed_string_words, closed_values, closed_words, display_toggles, fixed_template,
     has_press_action, literal_numbers, literal_values, optional_displays, plain_list_border,
+    result_literals,
 };
 mod computed;
 pub mod paint;
@@ -280,6 +281,8 @@ impl Decoder {
             refusals: false,
             #[cfg(exact_field_defaults)]
             field_defaults: false,
+            #[cfg(exact_functions)]
+            functions: false,
         };
         Self {
             validate: tables.validator(),
@@ -305,6 +308,18 @@ impl Decoder {
         {
             self
         }
+    }
+
+    pub const fn with_functions(self) -> Self {
+        #[cfg(exact_functions)]
+        {
+            let mut reader = self;
+            reader.tables.functions = true;
+            reader.validate = reader.tables.validator();
+            reader
+        }
+        #[cfg(not(exact_functions))]
+        self
     }
 
     pub const fn with_refusals(mut self) -> Self {
@@ -611,6 +626,10 @@ impl Links {
                         | "field_defaults.kind.string"
                 )
             {
+                return Some(Lower::Metadata);
+            }
+            #[cfg(exact_functions)]
+            if self.decoder.tables.functions && key == "table.functions" {
                 return Some(Lower::Metadata);
             }
             let terminal = self.style_column == Some(StyleColumn::Terminal);

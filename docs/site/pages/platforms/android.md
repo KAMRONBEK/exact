@@ -10,6 +10,7 @@ On a Mac or Linux computer, follow [Install Exact](../start.md#install-exact), t
 - The `zip` command on your `PATH`.
 - The Android SDK with platform 36 or later, platform-tools for `adb`, build-tools 37.0.0 and NDK 27.1.12297006. Set `ANDROID_HOME` to the SDK directory. Without it, the build looks in `$HOME/Library/Android/sdk` on macOS and `$HOME/Android/Sdk` on Linux.
 - A Kotlin compiler. On macOS the build uses the one in Android Studio. Otherwise put `kotlinc` on your `PATH` or set `KOTLINC` to it.
+- Python 3, as `python3` on your `PATH`.
 - The Rust target for Android, added from the clone so that it matches the pinned Rust version.
 
 ```sh
@@ -17,7 +18,7 @@ sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;37.0.0' 'ndk;27.
 rustup target add aarch64-linux-android
 ```
 
-Run `exact setup --check` to check the SDK platform, build tools, NDK, JDK and `zip`. For a build from the clone, it also checks Cargo and the Android target for the pinned Rust version. If a tool is missing, setup tells you how to install or select it. The build checks Kotlin separately.
+Run `exact setup --check` to check the SDK platform, build tools, NDK, JDK, Kotlin, Python and `zip`. For a build from the clone, it also checks Cargo and the Android target for the pinned Rust version. If a tool is missing, setup tells you how to install or select it.
 
 An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools), including `exact-ts-build`.
 

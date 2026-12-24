@@ -110,6 +110,8 @@ pub struct Sites {
     pub grid_reorder: std::collections::BTreeSet<Span>,
     /// First read of the click count, for hosts that cannot supply it.
     pub mouse_detail: Option<Span>,
+    /// First button receiving an ordered snapshot of row keys.
+    pub list_action: Option<Span>,
     /// First keyed list selection binding.
     pub list_selection: Option<Span>,
     /// First query of a split decision.
@@ -136,6 +138,8 @@ pub struct Sites {
     pub translations: Option<std::collections::BTreeSet<Span>>,
     /// Authored commands and sends keyed by action and instruction offset.
     pub commands: Option<std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>>,
+    /// Actions that read the click count, including inlined callees.
+    pub mouse_detail_actions: Vec<exact_plan::ActionsId>,
     /// Authored writes keyed by action index (high 32 bits) and instruction offset.
     pub writes: Vec<(u64, Span)>,
 }
@@ -443,6 +447,7 @@ impl Sites {
             },
             grid_reorder: Default::default(),
             mouse_detail: None,
+            list_action: None,
             list_selection: None,
             split_read: None,
             share_paths: Default::default(),
@@ -455,6 +460,7 @@ impl Sites {
             frame_sizing: Default::default(),
             interest: None,
             translations: (capture == CaptureSites::Admission).then(Default::default),
+            mouse_detail_actions: Vec::new(),
             commands: matches!(
                 capture,
                 CaptureSites::Admission | CaptureSites::Publication { .. }

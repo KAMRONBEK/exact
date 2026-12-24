@@ -586,12 +586,6 @@ extension SessionView {
     }
     func apply(_ revision: Revision) throws -> [UInt32] { [] }
 }
-final class OpenPresentation {
-    enum End { case presented, refused(String) }
-    private(set) var end: End?
-    var attempts = 0
-    func finish(_ result: End) { if end == nil { end = result } }
-}
 final class HostWitness { func delivered() {} }
 
 func check(_ cond: Bool, _ msg: String) {

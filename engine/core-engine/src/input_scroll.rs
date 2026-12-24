@@ -49,6 +49,15 @@ where
         moved
     }
 
+    /// Whether a list holds only the rows near its port.
+    pub fn holds_window(&self, node: u32) -> bool {
+        if const { SELECT & WINDOWS == 0 } {
+            return false;
+        }
+        let mounted = self.mounted_node(node);
+        mounted.is_some_and(|(session, id)| session.window_position(id).is_some())
+    }
+
     /// Safe scroll-offset interval over which active drag/deceleration frames
     /// need not wake the engine.
     pub fn scroll_quiet_interval(&self, node: u32) -> Option<(f64, f64)> {

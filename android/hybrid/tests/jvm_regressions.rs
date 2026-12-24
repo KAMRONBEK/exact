@@ -561,6 +561,8 @@ object PlainStubParityTest {
     fs::remove_file(android.join("HapticsStubKt.class")).unwrap();
     fs::remove_file(android.join("OpenUrlStubKt.class")).unwrap();
     fs::remove_file(android.join("AppSchemeStubKt.class")).unwrap();
+    fs::remove_file(android.join("PressDetailStubKt.class")).unwrap();
+    fs::remove_file(android.join("ExactExternalLinkStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactGradientsStubKt.class")).unwrap();
     fs::remove_file(android.join("ScrollSnapStubKt.class")).unwrap();
     fs::remove_file(android.join("TextDecorationStubKt.class")).unwrap();
@@ -699,6 +701,8 @@ object PlainStubParityTest {
         assert!(!activity.contains("OpenUrlStubKt."));
         assert_eq!(activity.contains("SchemeNative.take:"), selected);
         assert!(!activity.contains("AppSchemeStubKt."));
+        assert!(!activity.contains("PressDetailStubKt."));
+        assert!(!activity.contains("ExactExternalLinkStubKt."));
         assert_eq!(activity.contains("exact.android.HapticActivity"), selected);
         assert_eq!(activity.contains("Method bindMotion"), selected);
         assert!(!activity.contains("java.lang.Object motion;"));

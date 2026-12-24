@@ -142,6 +142,15 @@ pub(crate) fn framed_candidate<'a>(
     classes: Option<&BTreeSet<&str>>,
     keyed: bool,
 ) -> Result<(bool, BTreeSet<&'a str>), &'static str> {
+    if ct.actions.iter().any(|params| Ty::list_action(params))
+        || ct
+            .props
+            .iter()
+            .filter_map(action_prop_params)
+            .any(Ty::list_action)
+    {
+        return Err("needs-list-row");
+    }
     let mut untyped = BTreeSet::new();
     let mut action_props = BTreeMap::new();
     for (p, ty) in component_inputs(c).zip(&ct.props) {

@@ -10,10 +10,12 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
     (value * 64).rounded() == (edge * 64).rounded()
   }
 
+  private func endRevealActive(_: some UIScrollView) -> Bool { false }
+
   extension UIScrollView {
     fileprivate var halfPixel: CGFloat { 0.5 / max(1, traitCollection.displayScale) }
     fileprivate var readerIsMoving: Bool {
-      if isDragging || isDecelerating { return true }
+      if isDragging || isDecelerating || endRevealActive(self) { return true }
       if #available(iOS 17.4, *) { return isScrollAnimating }
       return false
     }

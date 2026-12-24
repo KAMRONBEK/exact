@@ -124,6 +124,29 @@ fn compiled_route_reuses_the_publication_but_never_a_previous_answer() {
 }
 
 #[test]
+fn a_request_document_uses_the_base_tables_language_and_direction() {
+    let dir = app(&edit(r#"text "List""#, r#"text t("list")"#));
+    std::fs::write(
+        dir.path().join("app.json"),
+        MANIFEST.replacen('{', r#"{"strings":{"base":"ur"},"#, 1),
+    )
+    .unwrap();
+    let strings = dir.path().join("strings");
+    std::fs::create_dir(&strings).unwrap();
+    std::fs::write(strings.join("ur.json"), r#"{"list":"فہرست"}"#).unwrap();
+    let server = prepare(dir.path()).unwrap();
+    let (answer, _) = serve(&server, DETAIL, LIMITS, answers);
+    assert!(
+        answer.html.contains(r#"<html lang="ur" dir="rtl">"#),
+        "{answer:?}"
+    );
+    assert_eq!(
+        document(answer),
+        (200, "7 first-answer second-answer فہرست".into())
+    );
+}
+
+#[test]
 fn settlement_drains_work_released_by_the_first_reply() {
     let source = edit(
         "extra(id, query) when detail",

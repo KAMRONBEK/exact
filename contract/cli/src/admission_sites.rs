@@ -39,6 +39,9 @@ pub fn binding_declarations(
     uses
 }
 
+#[path = "press_detail.rs"]
+mod press_detail;
+
 pub(crate) fn section_reorder_error(target: &str, span: Span) -> Option<CompileError> {
     (!matches!(target, "ios" | "web")).then(|| contract_lower::LowerError {
         id: "lower-reorder-collection",
@@ -75,6 +78,12 @@ impl SourceMap {
                 "lower-attr-tag", span,
                 format!("`{target}` cannot dismiss the keyboard by dragging a `textarea`. Omit `keyboardDismissMode`. To dismiss explicitly, call `blur()` from a Done button."),
             ));
+        }
+        if let Some(error) = sites
+            .list_action
+            .and_then(|span| crate::module_targets::list_action_refusal(target, span))
+        {
+            errors.push(error);
         }
         if target == "web" {
             return self.resolve_refusals(errors);
@@ -138,10 +147,22 @@ impl SourceMap {
                 ),
             ));
         }
-        if let Some(span) = sites.mouse_detail.filter(|_| target != "macos") {
+        if sites.mouse_detail.is_some() && matches!(target, "ios" | "android") {
+            let plan = self.unpruned().map_or(plan, |(plan, _)| plan);
+            if let Some((node, kind)) =
+                press_detail::unsupported(plan, &sites.mouse_detail_actions, target)
+            {
+                errors.push(refusal(
+                    "mouse-detail-target", sites.nodes[node].span,
+                    format!("On `{target}` a native {kind} supplies no pointer count for `press`. Omit `MouseEvent.detail` here or use an ordinary button in the page."),
+                ));
+            }
+        }
+        let counts = matches!(target, "macos" | "ios" | "android");
+        if let Some(span) = sites.mouse_detail.filter(|_| !counts) {
             errors.push(refusal(
                 "mouse-detail-target", span,
-                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web or macOS."),
+                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web, macOS, iOS or Android."),
             ));
         }
         if let Some(span) = sites.section_reorder {

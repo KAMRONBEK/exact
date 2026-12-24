@@ -155,6 +155,75 @@ fn popover_commands_publish_the_same_invocations_as_target_actions() {
     }
 }
 
+#[cfg(exact_press_detail)]
+#[test]
+fn counted_activations_leave_declarative_invocations_to_the_host() {
+    use exact_engine_api::{Engine, Event, Verdict};
+    use exact_scene::{NativeEvent, Target};
+
+    let mut host = presented(
+        r#"routes nav:
+  home "/"
+  next "/next"
+component App:
+  state count = 0
+  action record(e: MouseEvent):
+    count = count + e.detail
+  view:
+    column:
+      button "Target" popovertarget="p" testId="target"
+      button "Show" command="show-popover" commandfor="p" testId="show"
+      button "Hide" command="hide-popover" commandfor="p" testId="hide"
+      button "Toggle" command="toggle-popover" commandfor="p" testId="toggle"
+      button "Open" command="show-modal" commandfor="m" testId="open"
+      button "Close" command="close" commandfor="m" testId="close"
+      button "Record" popovertarget="p" press=record testId="record"
+      column id="p" popover="auto":
+        text "Panel"
+      dialog id="m":
+        text "Sheet"
+      text `count=${count}` testId="result"
+      link "Next" href="/next" testId="next"
+"#,
+    );
+    let activate = |host: &mut Host, name: &str, value: &str| {
+        let node = host.node(name);
+        let generation = host.scene.item(node).unwrap().node.generation;
+        let event = Event::Native {
+            target: Target::new(host.scene.header.revision, node, generation),
+            kind: NativeEvent::Activate,
+            request: 0,
+            value: value.into(),
+        };
+        assert_eq!(host.engine.post(event), Verdict::Queued);
+        assert_eq!(host.engine.run(), Verdict::Accepted, "{name} {value}");
+    };
+    for name in [
+        "target", "show", "hide", "toggle", "open", "close", "record",
+    ] {
+        let node = host.node(name);
+        assert!(host.scene.row::<Invocation>(node).is_some(), "{name}");
+        let session = host.engine.session.as_mut().unwrap();
+        if name == "close" {
+            session.open_modal("m");
+        }
+        let before = session.open_modals().unwrap().to_vec();
+        for value in ["", "0,0,0,2"] {
+            activate(&mut host, name, value);
+            let session = host.engine.session.as_ref().unwrap();
+            assert_eq!(session.open_modals().unwrap(), before, "{name} {value}");
+        }
+    }
+    host.apply(&Op::Present);
+    let result = host.node("result");
+    assert_eq!(
+        host.scene.row::<exact_scene::Text>(result).unwrap().1,
+        "count=2"
+    );
+    activate(&mut host, "next", "0,0,0,1");
+    assert_eq!(host.engine.url(), "/next");
+}
+
 #[test]
 fn repeated_targets_belong_to_the_invoking_row() {
     let mut host = presented(

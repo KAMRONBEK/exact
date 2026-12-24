@@ -203,7 +203,6 @@ open class ExactActivity : HapticActivity() {
             override fun onAuthFenceWake() {
                 owner.execute {
                     val h = sessionHandle
-                    // setScheme in another window also wakes this one.
                     if (h != 0L && (Native.syncAuthFence(h) || APP_SCHEME)) {
                         drainOwner()
                     }
@@ -627,6 +626,11 @@ open class ExactActivity : HapticActivity() {
         owner.execute {
             val h = sessionHandle
             if (h != 0L) {
+                if (PRESS_DETAIL && pointerPress(wireKind, payload)) {
+                    externalLink.dispatchPress(this, appHandle, h, rev, node, gen, nowMs(), payload)
+                    drainOwner()
+                    return@execute
+                }
                 val ok = Native.nativeEvent(h, rev, node, gen, wireKind, payload, nowMs())
                 if (wireKind == 17 && !ok) postOwnerResult { targetCanvas.rejectReorderHold() }
                 if (settled != null && (ok || wireKind == HEIGHT_HANDLE)) {
@@ -902,10 +906,7 @@ open class ExactActivity : HapticActivity() {
 
     private fun requestTheme(nextDark: Boolean, paletteChanged: Boolean) {
         val darkChanged = !VIEWPORT_SCHEME && nextDark != darkMode
-        if (APP_SCHEME) {
-            // setScheme overrides the system, so the session decides what the window shows.
-            if (paletteChanged) showTheme(darkMode, syncingDialogs = false)
-        } else if (!VIEWPORT_SCHEME) {
+        if (!VIEWPORT_SCHEME && !APP_SCHEME) {
             if (!darkChanged && !paletteChanged) return
             showTheme(nextDark, syncingDialogs = false)
         }

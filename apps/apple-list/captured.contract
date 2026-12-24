@@ -1,0 +1,48 @@
+// The timer repairs a bad link first with identical rows, then with a transform-only change.
+routes nav:
+  home "/"
+
+component App:
+  state draft = ""
+  state searching = true
+  state requests = 0
+  state shrink = false
+  state destination = "/"
+  state searches = 0
+  action edit(v: string):
+    draft = v
+  action seek:
+    searches = searches + 1
+  action closeSearch:
+    searching = false
+  action aim:
+    if requests == 2 || requests == 4:
+      destination = "relative"
+    requests = requests + 1
+  action repair:
+    destination = "/"
+    shrink = requests == 5
+  task restore when requests == 3 || requests == 5:
+    after(1000, repair)
+  task debounce when searching && draft != "" key=draft:
+    after(300, seek)
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` height="100%" width="100%":
+          if searching:
+            input value=draft input=edit testId="search" aria-label="Search"
+          button "Close search" press=closeSearch testId="close-search" scale=(shrink ? 0.8 : 0.9)
+          link href="/" contextmenu=aim contextPopover=`actions-${e.id}`:
+            text "Menu"
+          link href=destination:
+            text "Destination"
+          column id=`actions-${e.id}` popover="auto" role="menu":
+            button popovertarget=`inner-${e.id}`:
+              text (requests == 0 ? "Before" : "After")
+            column id=`inner-${e.id}` popover="auto" role="menu":
+              button press=closeSearch popovertarget=`inner-${e.id}` popovertargetaction="hide":
+                text "Close search"
+          list virtualized=true flex=1 min-height=0 width="100%" estimated-item-height=44 testId="rows":
+            for row in ["First", "Second"] key=row:
+              text row height=44

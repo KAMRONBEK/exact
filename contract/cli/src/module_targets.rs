@@ -153,6 +153,13 @@ pub fn check_plan_target(
     check_target(plan, target, map.map(|m| m.parts().1), input)
 }
 
+pub(crate) fn list_action_refusal(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "ios" | "macos")).then(|| contract_lower::LowerError {
+        id: "lower-handler-type", span,
+        message: format!("`{target}` cannot complete a `ListActionEvent`. Pass the row key to an explicit button, for example `press=archive(card.id)` with `action archive(id: string)`, and send `archiveCards([id])`."),
+    }.into())
+}
+
 pub(crate) fn list_selection_refusal(target: &str, span: Span) -> CompileError {
     contract_lower::LowerError {
         id: "lower-attr-tag",
@@ -196,6 +203,9 @@ fn check_target_with(
     let mut seen = BTreeSet::new();
     let mut reported = BTreeSet::new();
     let mut errors = Vec::new();
+    if sources.is_none() && plan.params.iter().any(|p| plan.str(p.name) == "@list") {
+        errors.extend(list_action_refusal(target, Span::default()));
+    }
     let saved = std::cell::LazyCell::new(|| encoded_use(plan, input).unwrap_or_default());
     // Each reached slice is checked: a package can be admitted on a target while one of
     // its slices is refused there. A package-wide finding is reported once.

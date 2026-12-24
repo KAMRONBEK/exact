@@ -13,14 +13,14 @@ extension SessionView {
     let dx = CGFloat(Float(bitPattern: x))
     let dy = CGFloat(Float(bitPattern: y))
     guard dx.isFinite, dy.isFinite else { return }
-    moveScroll(scroll, id: id, animated: false) { current, _, _ in
+    moveScroll(scroll, id: id) { current, _, _ in
       (current.x + dx, current.y + dy)
     }
   }
 
   // An outer scroll view needs the inner destination even during an animation.
   @discardableResult private func moveScroll(
-    _ scroll: UIScrollView, id: UInt32, animated: Bool,
+    _ scroll: UIScrollView, id: UInt32, kind: UInt32 = 0,
     target: (CGPoint, CGSize, UIEdgeInsets) -> (CGFloat?, CGFloat?)
   ) -> CGPoint {
     let current = scroll.contentOffset
@@ -38,18 +38,21 @@ extension SessionView {
     if x == nil { next.x = current.x }
     if y == nil { next.y = current.y }
     guard next != current else { return current }
+    let animated = kind >= 32 && !UIAccessibility.isReduceMotionEnabled
+    if animated && kind & 3 == 2 && retargetEnd(scroll, next) { return next }
     scroll.setContentOffset(next, animated: animated)
     if !animated { acceptScrollMovement(scroll, id: id, from: current, clamp: clamp) }
     return next
   }
 
-  // A command-only host has no viewport positions to update.
+  // Hosts link only the viewport, list and animation hooks their commands use.
   @inline(__always) private func acceptScrollMovement<T>(
     _ scroll: T, id: UInt32, from: CGPoint, clamp: (CGPoint) -> CGPoint
   ) {}
 
-  // Only list products need the scroll report's axis and signed offset.
   @inline(__always) private func restoreRowOffset<T>(_ scroll: T, _ rect: CGRect, _ kind: UInt32) {}
+
+  private func retargetEnd(_: some UIScrollView, _: CGPoint) -> Bool { false }
 
   // Insets precede their reveal in the acknowledged batch. Looking up the scene
   // parents also supports a target that UIKit paints without a separate view.
@@ -79,7 +82,6 @@ extension SessionView {
       rect.size.height = max(0, rect.height + margin.top + margin.bottom)
     }
 
-    let animated = kind >= 32 && !UIAccessibility.isReduceMotionEnabled
     var parent = snapshot.parent(id)
     while let key = UInt32(exactly: parent) {
       guard self.snapshot === snapshot, let ancestor = snapshot.node(key) else { return }
@@ -94,7 +96,7 @@ extension SessionView {
         // Padding can pay part of a safe edge. It obscures the row but does
         // not increase the scroll view's native content range.
         let credit = reorderCredit(self, key)
-        let next = moveScroll(scroll, id: key, animated: animated) { current, port, inset in
+        let next = moveScroll(scroll, id: key, kind: kind) { current, port, inset in
           let x = revealOffset(
             current.x, port.width,
             inset.left, inset.right, credit.left, credit.right, padding.left, padding.right,

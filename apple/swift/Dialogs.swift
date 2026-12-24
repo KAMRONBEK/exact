@@ -1144,7 +1144,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       }
     }
   }
-  @discardableResult func activate(_ id: UInt32) -> Bool {
+  @discardableResult func activate(_ id: UInt32, detail: UInt32 = 0) -> Bool {
     guard let host = host, let s = host.snapshot else { return false }
     let part: ExactSceneDialogPart? = s.row(id, .dialogpart)
     let invocation: ExactSceneInvocation? = s.row(id, .invocation)
@@ -1155,7 +1155,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     // Ordinary sheet buttons keep their captured press and its user activation.
     guard let i = invocation else { return false }
     guard let captured = s.nativeTarget(id) else { return false }
-    host.nativeInput(captured, .activate)
+    host.nativeInput(captured, .activate, value: detail == 0 ? "" : "0,0,0,\(detail)")
     switch i.command {
     case 1, 4: show(i.target, invoker: id)
     case 2, 5:

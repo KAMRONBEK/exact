@@ -23,6 +23,7 @@ nothing.
 | `openWindow` | Yes | Yes | Yes | Yes | Yes |
 | `saveFile` | With an app module | No | No | Text only | No |
 | `setScheme` | Yes | Yes | Yes | Yes | Yes |
+| [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | No | No | Yes | No |
 | `haptic` | Yes | Yes | Yes | Accepted | Accepted |
 | `wakelock` attribute | No | Yes | Yes | Yes | No |
 | `orientationlock` attribute | No | Yes | No | No | No |
@@ -471,6 +472,12 @@ component App:
 `volume` goes from 0 to 1. `playbackRate` is the speed, and iOS, macOS
 and Android keep it between 0.25 and 4. `currentTime` is a position in
 seconds. The video jumps there each time the value changes.
+
+The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
+`disableremoteplayback`, `disablepictureinpicture`, `preservesPitch` and
+`playbackVisibilityThreshold` on `video`. `exact check` refuses them for
+iOS, macOS and Android, except that iOS and macOS accept the literal
+`disablepictureinpicture=true`.
 
 The `audio` element plays sound on the web and in standalone iOS apps.
 On iOS, playback pauses when the app enters the background. The only

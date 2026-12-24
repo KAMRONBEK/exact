@@ -29,7 +29,7 @@ test: prepare
 	target/debug/contract build $(src)/Counter.contract -o $(out)/counter.plan
 	target/debug/contract build $(src)/Styled.contract -o $(out)/styled.plan
 	$(call watch_plan,$(src)/workout,$(out)/workout.plan)
-	swiftc $(driver) $(src)/Conformance.swift target/debug/libexact_apple_session.a -o $(out)/check
+	swiftc -D WATCH_SYNC $(driver) $(src)/Conformance.swift target/debug/libexact_apple_session.a -o $(out)/check
 	$(out)/check $(out)/counter.plan $(out)/styled.plan $(out)/workout.plan
 
 prepare:
@@ -47,8 +47,10 @@ simulator: prepare
 		if test "$$keeps" = 1; then settings="--cfg exact_root_settings"; fi && \
 		WATCHOS_DEPLOYMENT_TARGET=26.0 cargo rustc --locked --release --lib --crate-type staticlib \
 		--target $(target) -p exact-apple-session -- $$settings
-	xcrun --sdk watchsimulator swiftc -Osize -Xlinker -dead_strip -target arm64-apple-watchos26.0-simulator \
-		$(driver) $(src)/WatchApp.swift \
+	sync=; if plutil -extract watch.sync json -o - "$(project)/app.json" > /dev/null 2>&1; then \
+		sync="-D WATCH_SYNC $(src)/PhoneLink.swift"; fi && \
+		xcrun --sdk watchsimulator swiftc -Osize -Xlinker -dead_strip -target arm64-apple-watchos26.0-simulator \
+		$(driver) $(src)/WatchApp.swift $$sync \
 		target/$(target)/release/libexact_apple_session.a -o $(app)/WatchTrial
 	cp $(src)/Info.plist $(app)
 	codesign --force --sign - $(app)

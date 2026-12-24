@@ -87,6 +87,7 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
         ),
         ("text \"a\" box-shadow=\"0 1px 2px #000\"", "`box-shadow`"),
         ("text \"Photo\" rotate=5", "Remove `rotate`"),
+        ("text \"a\" font-family=\"Inter, serif\"", "generic font"),
         ("column overflow-y=\"auto\"", "`scroll` or a list"),
         ("input type=\"date\" aria-label=\"Day\"", "`date`"),
         ("textarea aria-label=\"Letter\"", "`textarea`"),
@@ -95,6 +96,86 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
     ] {
         let found = refused(&view(body));
         assert!(found.contains(reason), "{body}: {found:?}");
+    }
+    let family = |value: &str| {
+        refused(&plan(&format!(
+            r#"component App:
+  state on = true
+  state name = "Georgia"
+  state choice: string? = none
+  derive derived = on ? "serif" : "initial"
+  derive held = on ? "revert" : "system-ui, Arial, sans-serif"
+  derive layered = on ? "revert-layer" : "serif"
+  derive listed = on ? "serif" : "system-ui, monospace"
+  derive matched = match choice {{ case some(v) => "serif", case none => "monospace" }}
+  derive named = on ? "Georgia" : "serif"
+  action go:
+    on = !on
+    choice = some("a")
+  view:
+    button press=go:
+      text "Go" font-family={value}
+      text "Held" font-family="system-ui, Arial, sans-serif"
+"#
+        )))
+    };
+    for value in [
+        r#"(on ? "serif" : "monospace")"#,
+        r#"(name.length > 0 ? "serif" : on && name != "a" ? "monospace" : "inherit")"#,
+        r#"(match choice { case some(v) => "serif", case none => on ? "ui-serif" : "monospace" })"#,
+        // The first name is the font in use.
+        r#""system-ui, Roboto, sans-serif""#,
+        "derived",
+        "held",
+        "layered",
+        "matched",
+    ] {
+        assert_eq!(family(value), "", "{value}");
+    }
+    for value in [
+        "name",
+        "named",
+        // The engine drops a list that the plan does not hold.
+        "listed",
+        "(on ? name : \"serif\")",
+        r#"(match choice { case some(v) => v, case none => "serif" })"#,
+        r#"(match choice { case some(v) => "Georgia", case none => "serif" })"#,
+        // The painter would draw this list in the system font.
+        r#""ui-monospace, monospace""#,
+    ] {
+        assert!(family(value).contains("generic font"), "{value}");
+    }
+}
+
+#[test]
+fn seeded_a_theme_names_only_families_that_are_drawn() {
+    let page = |token: &str, style: &str| {
+        let folder = tempfile::tempdir().unwrap();
+        let entry = folder.path().join("app.contract");
+        let source = format!("component App:\n  view:\n    text \"Title\" {style}\n");
+        std::fs::write(&entry, source).unwrap();
+        let design = format!("forma t\n\ntheme\n  {token}\n");
+        std::fs::write(folder.path().join("app.forma"), design).unwrap();
+        refused(&contract::compile_path(&entry).unwrap_or_else(|e| panic!("{e}")))
+    };
+    for (family, drawn) in [
+        ("serif", true),
+        ("system-ui, sans-serif", true),
+        ("Georgia, serif", false),
+        ("ui-monospace, monospace", false),
+    ] {
+        let found = page(
+            &format!("family.title: family = {family}"),
+            "font-family=\" family.title \"",
+        );
+        assert_eq!(found.contains("generic font"), !drawn, "{family}: {found}");
+        assert_eq!(found.is_empty(), drawn, "{family}: {found}");
+        // The engine refuses every `type` token here. The family must not get the blame.
+        let found = page(
+            &format!("type.title = 16px/1.4 {family}"),
+            "font=\"type.title\"",
+        );
+        assert_eq!(found.contains("generic font"), !drawn, "{family}: {found}");
     }
 }
 
@@ -297,14 +378,24 @@ component App:
     assert!(refusals[0].message.contains("send"), "{refusals:?}");
     // The carrier sends only a GraphQL document that reads.
     let query = |argument: &str, body: &str| {
-        let app_reads = format!("  state typed = \"{{ me }}\"\n  resource found = search({argument})\n  view:\n    text found");
+        let app_reads = format!("  state typed = \"{{ me }}\"\n  state on = true\n  resource found = search({argument})\n  view:\n    text found");
         let text = format!("source search(query: string) -> string:\n  url \"https://example.com/search\"\n  method \"POST\"\n{body}\ncomponent App:\n{app_reads}\n");
         admit(&plan(&text), &app).is_ok()
     };
     let json = "  body json\n";
-    assert!(query("\"query { me }\"", json));
+    for argument in [
+        "\"query { me }\"",
+        "(on ? \"query { me }\" : \"query { you }\")",
+    ] {
+        assert!(query(argument, json), "{argument}");
+    }
     assert!(!query("\"query { me }\"", ""));
-    for argument in ["\"cats\"", "\"mutation { like }\"", "typed"] {
+    for argument in [
+        "\"cats\"",
+        "\"mutation { like }\"",
+        "typed",
+        "(on ? \"query { me }\" : \"mutation { like }\")",
+    ] {
         assert!(!query(argument, json), "{argument}");
     }
     let write = source("  mutation found as shape string\n  action go:\n    send found = search(\"a\")\n  view:\n    button press=go:\n      text \"Go\"");

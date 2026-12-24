@@ -8,6 +8,7 @@ gate = true
 paths = [
     "android/hybrid/Cargo.toml",
     "android/hybrid/build.sh",
+    "android/hybrid/kotlin.sh",
     "android/hybrid/tests/build_script.rs",
 ]
 

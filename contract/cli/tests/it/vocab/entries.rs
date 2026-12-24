@@ -268,6 +268,21 @@ fn diagnostics_and_recipes_name_no_retired_exact_mjs_tooling() {
 }
 
 #[test]
+fn web_push_lookup_names_registration_and_page_events() {
+    for name in ["subscribePush", "unsubscribePush", "pushEvents"] {
+        let answer = stdout(&vocab(&[name]));
+        for word in [
+            "notifications.push",
+            "web.vapidPublicKey",
+            "pushEvents",
+            "APNs",
+        ] {
+            assert!(answer.contains(word), "{answer}");
+        }
+    }
+}
+
+#[test]
 fn viewport_lookup_points_to_segments_and_current_syntax() {
     let answer = stdout(&vocab(&["exactViewport"]));
     assert!(answer.contains("horizontalViewportSegments"));

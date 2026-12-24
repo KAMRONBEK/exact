@@ -85,6 +85,64 @@
   "publishedValues": {},
   "schemaVersion": 1,
   "shapes": {
+    "PushEvent": {
+      "action": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 4096
+        }
+      },
+      "body": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 4096
+        }
+      },
+      "data": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 4096
+        }
+      },
+      "kind": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 4096
+        }
+      },
+      "navigate": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 4096
+        }
+      },
+      "tag": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 4096
+        }
+      },
+      "title": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 4096
+        }
+      }
+    },
     "PushSubscription": {
       "apnsEnvironment": {
         "optional": true,
@@ -108,6 +166,20 @@
     }
   },
   "slices": {
+    "events": {
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.push"
+        }
+      ],
+      "linkUnit": "exact_pkg_notifications_events",
+      "targetRefusals": {
+        "android": "Remote push delivery has no Android adapter. Remove subscribePush(), unsubscribePush() and pushEvents() or use the web.",
+        "ios": "Remove pushEvents() on iOS. Use it only on the web.",
+        "macos": "macOS supports scheduleLocal only. Remove subscribePush(), unsubscribePush() and pushEvents() or use the web."
+      }
+    },
     "local": {
       "androidManifestFragments": [
         "android/AndroidManifest.xml"
@@ -131,10 +203,12 @@
         }
       ],
       "linkUnit": "exact_pkg_notifications_push",
+      "requiredConfigKeys": [
+        "web.vapidPublicKey"
+      ],
       "targetRefusals": {
-        "android": "Android serves local notifications only; push delivery has no Android adapter.",
-        "macos": "macOS supports scheduleLocal only. Remote push is unavailable.",
-        "web": "Remote push is not available on the web yet. `scheduleLocal` remains available for local reminders."
+        "android": "Remote push delivery has no Android adapter. Remove subscribePush(), unsubscribePush() and pushEvents() or use the web.",
+        "macos": "macOS supports scheduleLocal only. Remove subscribePush(), unsubscribePush() and pushEvents() or use the web."
       }
     }
   },
@@ -158,6 +232,25 @@
       "name": "actions",
       "slice": "local"
     },
+    "pushEvents": {
+      "contract": {
+        "capacity": 128,
+        "kind": "lossless"
+      },
+      "doc": "Visible push receipts and clicks on the web.",
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.push"
+        }
+      ],
+      "item": {
+        "kind": "named",
+        "name": "PushEvent"
+      },
+      "name": "pushEvents",
+      "slice": "events"
+    },
     "silentPush": {
       "contract": {
         "capacity": 128,
@@ -179,9 +272,9 @@
     }
   },
   "targetRefusals": {
-    "linux": "This host has no provider for local notifications or remote push.",
+    "linux": "This host has no provider for local notifications or remote push. Use subscribePush(), unsubscribePush() and pushEvents() on the web.",
     "tvos": "tvOS does not show interactive notification banners.",
-    "windows": "This host has no provider for local notifications or remote push."
+    "windows": "This host has no provider for local notifications or remote push. Use subscribePush(), unsubscribePush() and pushEvents() on the web."
   },
   "version": "0.1.0",
   "views": {}

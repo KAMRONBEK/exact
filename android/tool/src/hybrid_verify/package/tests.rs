@@ -726,6 +726,14 @@ fn windows_compiles_selected_kotlin_in_private_storage() {
         "package exact.android\nconst val unused = 0",
     )
     .unwrap();
+    fs::copy(
+        crate::workspace()
+            .unwrap()
+            .join(android::KOTLIN)
+            .join("PressDetailStub.kt"),
+        src.join("PressDetailStub.kt"),
+    )
+    .unwrap();
     fs::write(src.join("Tier2HostStub.kt"), "package exact.android").unwrap();
     fs::write(src.join("Tier2Shaper.kt"), "must not compile").unwrap();
     fs::create_dir(src.join("optional")).unwrap();
@@ -743,6 +751,7 @@ fn windows_compiles_selected_kotlin_in_private_storage() {
     assert!(contains(b"Lexact/android/ExactActivity;"));
     assert!(contains(b"Lkotlin/Unit;"));
     assert!(!contains(b"ImageEventsStubKt"));
+    assert!(!contains(b"PressDetail"));
     for path in ["classes", "app-classes.jar", "dex"] {
         assert!(!stage.join(path).exists());
     }
@@ -920,8 +929,9 @@ fn set_scheme_selects_its_bridge_in_kotlin_and_rust() {
         .unwrap();
         let features = Features::for_plan(&plan);
         let sources = features.kotlin_sources(&root, dir.path()).unwrap();
-        assert_eq!(sources.contains(&root.join("scheme/AppScheme.kt")), selected);
-        assert_eq!(sources.contains(&root.join("AppSchemeStub.kt")), !selected);
+        let has = |name: &str| sources.contains(&root.join(name));
+        assert_eq!(has("scheme/AppScheme.kt"), selected);
+        assert_eq!(has("AppSchemeStub.kt"), !selected);
         assert_eq!(features.jni_map().contains("SchemeNative_take;"), selected);
     }
 }

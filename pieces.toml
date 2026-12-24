@@ -447,6 +447,10 @@ grow = [
   [16, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
   [116, "Prerendered pages update their title and metadata after local actions, preserve the previous input on a refused edit and leave unrelated pages free of script."],
   [40, "Web apps keep drafts, focus and selection with their keyed controls across startup and retries, initialize components from the first accepted sample and deliver early actions once with their original arguments."],
+  [79, "Translated web pages and embedded views keep their language and reading direction in sync with the text on screen."],
+  [68, "A static web build records what it published and replaces only that output on a rebuild."],
+  [37, "Apps can display Web Push notifications and receive clicks on ordinary and server-driven pages while local reminders ship without a worker."],
+  [55, "Apps can share a repeated arithmetic function across Contract calls while native builds include the reader only when needed and small web rows avoid a per-row cache."],
 ]
 
 [[piece]]
@@ -603,6 +607,9 @@ grow = [
   [11, "The Apple builder and module inspector record the same linked Swift calls so updates cannot use operations missing from the installed app."],
   [18, "The iOS development launcher warns when the prebuilt host omits a declared split and gives the app’s standalone build command without repeating it on every reload."],
   [29, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
+  [1, "Android setup checks Kotlin and Python as the build does, and the build uses the JDK that setup accepted."],
+  [22, "A failed Android build quotes the first compiler error instead of trailing warnings."],
+  [9, "An iOS Simulator build in a source clone without a host pack names the command that works."],
 ]
 
 [[piece]]
@@ -1607,6 +1614,13 @@ grow = [
   [62, "A label or paragraph in a font with a line gap measures and draws at the font's ascent, descent and gap, as it does with an authored line height, and an app without its own fonts links none of it."],
   [6, "The iOS development launcher warns when the prebuilt host omits a declared split and gives the app’s standalone build command without repeating it on every reload."],
   [16, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
+  [43, "UIKit keeps commands and URL openings with the frame that presents them and restores link actions when an app repairs a failed projection."],
+  [129, "Lets a phone app send chosen saved states to its watch app, and lets the watch app take each one in a single turn when it can hold it."],
+  [2, "A full swipe keeps Delete visible until the write finishes or the next horizontal drag dismisses it."],
+  [200, "Apps can switch search scopes with a button or native selector while keeping the mounted editor and its marked text on iOS and macOS."],
+  [8, "Apps can share a repeated arithmetic function across Contract calls while native builds include the reader only when needed and small web rows avoid a per-row cache."],
+  [193, "A streaming chat can keep its growing last line in view while yielding to a drag or a jump and preserving the settled position across inset changes."],
+  [71, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
 ]
 
 [[piece]]
@@ -2515,6 +2529,11 @@ grow = [
   [106, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
   [140, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
   [219, "The core keeps the text of password fields out of the turn record on every way an action can copy it, and drops edits to a field that the app has made read-only."],
+  [16, "Lets a host settle root states that arrive from another device in one turn, and leaves every state alone when the turn is refused."],
+  [39, "A host can list every literal that a page may give a style, and ask whether a list holds only the rows near its port."],
+  [22, "Apps can switch search scopes with a button or native selector while keeping the mounted editor and its marked text on iOS and macOS."],
+  [79, "Apps can share a repeated arithmetic function across Contract calls while native builds include the reader only when needed and small web rows avoid a per-row cache."],
+  [35, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
 ]
 
 [[piece]]
@@ -3858,6 +3877,7 @@ grow = [
   [5, "Compile Android apps that show no image. An Android app without images did not compile."],
   [3, "Keep the Android motion encoder in a file of its own. android/hybrid/src/delta.rs is at the 1,500-line limit, so the next change to it cannot land."],
   [79, "An Android select opens the system menu and delivers the choice."],
+  [41, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
 ]
 
 [[piece]]
@@ -3896,6 +3916,9 @@ grow = [
   [133, "Direct Android APKs carry the app’s version and build number, and Android checks, build plans and signed package verification enforce the same values before publication."],
   [1, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
   [2, "An Android select opens the system menu and delivers the choice."],
+  [30, "Android setup checks Kotlin and Python as the build does, and the build uses the JDK that setup accepted."],
+  [2, "Apps can share a repeated arithmetic function across Contract calls while native builds include the reader only when needed and small web rows avoid a per-row cache."],
+  [1, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
 ]
 
 [[piece]]
@@ -4191,7 +4214,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1015
+ceiling = 1056
 
 [[piece]]
 path = "host/windows/app"
@@ -4666,6 +4689,7 @@ grow = [
   [11, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
   [62, "A dialog opened by an action gives the focus back to its button, focus stays inside an open dialog, and blur leaves any control."],
   [210, "Desktop apps can highlight a matching word across wrapped lines and writing directions while preserving each text run’s colour, opacity and spacing."],
+  [65, "Scroll bars, keys and the wheel move the scroller on top and rest on the next snap position when the scroller holds all of them, and a button's symbol stands where the page puts it."],
 ]
 
 [[piece]]
@@ -5166,6 +5190,9 @@ grow = [
   [1, "A virtualized list keeps selection in collection order through scrolling and edits so AppKit gestures, accessibility, resource requests and batch actions use the same keys."],
   [118, "An empty Apple time input shows a clock and keeps its suggested minute in a native editor until the user accepts it."],
   [1, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
+  [1, "Names the watch state switch among those that a macOS build leaves off."],
+  [92, "Apps can switch search scopes with a button or native selector while keeping the mounted editor and its marked text on iOS and macOS."],
+  [1, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
 ]
 
 [[piece]]
