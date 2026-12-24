@@ -689,7 +689,18 @@ impl Active {
                     .argument
                     .as_ref()
                     .is_some_and(|arg| arg.name.is_some() || !arg.staging.is_empty());
-            let staged = needs_snapshot || trapping || guarded;
+            let updates: BTreeMap<_, _> = writes
+                .iter()
+                .flat_map(|(id, _)| readers[id].iter().copied())
+                // A source can fail URL validation. Publish bound alternatives first.
+                .map(|(key, value)| ((key.1 != PropId::AccessibilityLabel, key), value))
+                .collect();
+            let head_checks: Vec<_> = updates
+                .iter()
+                .filter(|((_, (_, prop)), _)| crate::head::field(*prop).is_some())
+                .filter_map(|(_, value)| value.extent_check(Some(plan)))
+                .collect();
+            let staged = needs_snapshot || trapping || guarded || !head_checks.is_empty();
             for value in writes
                 .iter()
                 .map(|(_, value)| value)
@@ -776,6 +787,10 @@ impl Active {
                     }
                 }
             }
+            for check in head_checks {
+                check.helpers(&mut helpers);
+                js.push_str(&format!("if(!{}){}", check.js_at(&proposed), refusal()));
+            }
             js.push_if(
                 trapping && census.development,
                 "r.exact.verdict='Accepted';",
@@ -797,17 +812,11 @@ impl Active {
                     .as_ref()
                     .is_some_and(|hooks| hooks.input_text() || hooks.ordinary_inputs_only());
             let delivery_node = node;
-            let updates: BTreeMap<_, _> = writes
-                .iter()
-                .flat_map(|(id, _)| readers[id].iter().copied())
-                // A source can fail URL validation. Publish bound alternatives first.
-                .map(|(key, value)| ((key.1 != PropId::AccessibilityLabel, key), value))
-                .collect();
             for ((_, (node, prop)), value) in updates {
                 value.helpers(&mut helpers);
                 let value = value.js();
-                if let Some((selector, attr)) = crate::head::text_target(*prop) {
-                    js.push_str(&format!("{{const n=document.head.querySelector('{selector}'),v={value};if(n.{attr}!==v)n.{attr}=v}}"));
+                if let Some(write) = crate::head::write_text(*prop, &value) {
+                    js.push_str(&write);
                 } else if *prop == PropId::Value && settling_text && node == delivery_node {
                     // The input door repairs its own element when this callback returns.
                     js.push_str(&format!("n{node}.model=String({value});"));

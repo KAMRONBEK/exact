@@ -413,9 +413,7 @@ fn root_document_head_cases() {
         let html = publish(name, development);
         serde_json::json!({"name": name, "html": html, "presses": presses})
     });
-    std::fs::write(
-        &entry,
-        r#"component App:
+    let editor = r#"component App:
   state s = "ok"
   state previous = ""
   action edit(value: string):
@@ -426,17 +424,23 @@ fn root_document_head_cases() {
       head title=escapeHtml(s)
       input aria-label="Title" input=edit value=s
       text previous testId="previous"
-"#,
-    )
-    .unwrap();
-    let editor = publish("editor", false);
+"#;
+    let editors = [
+        ("escape", "escapeHtml(s)"),
+        ("concat", "`${s}${s}`"),
+        ("encoded", "encodeURIComponent(s)"),
+    ]
+    .map(|(name, title)| {
+        std::fs::write(&entry, editor.replace("escapeHtml(s)", title)).unwrap();
+        publish(name, false)
+    });
     if let Ok(path) = std::env::var("EXACT_ROOT_HEAD") {
         let data = serde_json::json!({
             "pages": pages,
             "frames": frames,
             "embedded": fragment,
             "standalone": standalone,
-            "editor": editor,
+            "editors": editors,
         });
         std::fs::write(path, serde_json::to_vec(&data).unwrap()).unwrap();
     }

@@ -151,12 +151,18 @@ pub(crate) fn action_script(
     Some(active)
 }
 
-pub(crate) fn text_target(prop: PropId) -> Option<(String, &'static str)> {
+pub(crate) fn write_text(prop: PropId, value: &str) -> Option<String> {
     match prop {
-        PropId::HeadTitle => Some(("title".into(), "text")),
+        PropId::HeadTitle => Some(format!(
+            "{{const v={value};if(document.head.querySelector('title')?.text!==v)document.title=v}}"
+        )),
         PropId::HeadDescription | PropId::HeadRobots => {
             let (_, [_, tag, key, name, attr]) = TAGS.into_iter().find(|(id, _)| *id == prop)?;
-            Some((format!("{tag}[{key}={name}]"), attr))
+            Some(format!(
+                "{{const h=document.head,v={value};let n=h.querySelector('{tag}[{key}={name}]');\
+                 if(!n){{n=document.createElement('{tag}');n.{key}='{name}';h.append(n)}}\
+                 if(n.getAttribute('{attr}')!==v)n.{attr}=v}}"
+            ))
         }
         _ => None,
     }

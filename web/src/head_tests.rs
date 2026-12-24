@@ -328,10 +328,14 @@ fn standalone_pages_update_a_changing_head() {
     assert!(publish(source, None).contains("if(parent===r)documentHead();"));
     let lone = include_str!("../tests/counter-head.contract");
     let formatted = lone.replace("`Count ${count}`", "count.toFixed(1)");
-    assert!(publish(&formatted, None).contains("if(parent===r)documentHead();"));
-    for app in [lone, &format!("{ROUTES}{lone}")] {
+    let list = lone
+        .replace("  state count", "  state names = [\"zero\"]\n  state count")
+        .replace("Count ${count}", "Count ${count} ${names.length}");
+    assert!(publish(&list, None).contains("if(parent===r)documentHead();"));
+    for app in [lone, &formatted, &format!("{ROUTES}{lone}")] {
         let html = publish(app, None);
         assert!(html.contains("document.head"), "missing the title update");
+        assert!(!html.contains("$fits"), "a numeric title has a known bound");
         assert!(
             !html.contains("documentHead"),
             "the action script can write a title directly"
