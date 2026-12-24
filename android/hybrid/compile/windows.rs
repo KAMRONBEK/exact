@@ -36,6 +36,7 @@ pub(crate) struct Features {
     tier2: bool,
     colours: bool,
     viewport_scheme: bool,
+    set_scheme: bool,
     material: Option<String>,
     pub link_flags: Vec<&'static str>,
 }
@@ -96,6 +97,7 @@ impl Features {
             decoration,
             colours,
             viewport_scheme: crate::reads_viewport_scheme(plan),
+            set_scheme: link::plan_uses_set_scheme(plan),
             material,
             link_flags: flags,
         }
@@ -105,6 +107,9 @@ impl Features {
         let mut map = String::from("{ global: Java_exact_android_Native_*;");
         if self.viewport_scheme {
             map.push_str(" Java_exact_android_WindowScheme_setDark;");
+        }
+        if self.set_scheme {
+            map.push_str(" Java_exact_android_SchemeNative_take;");
         }
         if self.colours {
             map.push_str(" Java_exact_android_DynamicPaletteNative_*;");
@@ -142,6 +147,7 @@ impl Features {
             (self.backdrop_blur, "backdrop", "ExactBackdropBlur"),
             (self.colours, "colours", "ExactDynamicPalette"),
             (self.viewport_scheme, "scheme", "WindowScheme"),
+            (self.set_scheme, "scheme", "AppScheme"),
             (self.paragraphs, "paragraph", "Paragraph"),
             (self.inline_controls, "paragraph", "InlineControls"),
             (self.link_role, "links", "LinkRole"),
@@ -366,6 +372,7 @@ pub(crate) fn compile_rust(
         (!features.stub_inputs, "--cfg=exact_single_line_inputs"),
         (features.colours, "--cfg=exact_dynamic_colours"),
         (features.viewport_scheme, "--cfg=exact_viewport_scheme"),
+        (features.set_scheme, "--cfg=exact_app_scheme"),
         (features.child_order, "--cfg=exact_android_child_order"),
         (features.select, "--cfg=exact_select_control"),
         (features.gradients, "--cfg=exact_gradients"),
