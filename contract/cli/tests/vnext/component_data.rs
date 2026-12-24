@@ -252,3 +252,41 @@ component Leaf:
         assert!(!emitted.contains("shadowed"), "{emitted}");
     }
 }
+
+#[test]
+fn lean_keeps_the_item_shape_of_an_empty_bounded_list() {
+    use contract::lean::{lean_components_path, lean_path};
+    use std::fs;
+
+    let dir = super::llp1223_001::temp_dir("catalog");
+    let path = dir.join("app.contract");
+    let source = r#"type Item = { name: string }
+enum Catalog = Pending | Ready(items: Item[4], label: string?, note: string?)
+data catalog: Catalog from "./catalog.json"
+fn count() -> number = match catalog {
+  case Pending => 0,
+  case Ready(items, label, note) => items.map(item => item.name).length
+}
+component App:
+  view:
+    text `${count()}`
+"#;
+    let data = r#"{"$":"Ready","items":[],"label":"file","note":null}"#;
+    fs::write(&path, source).unwrap();
+    fs::write(dir.join("catalog.json"), data).unwrap();
+    let programs = [lean_path, lean_components_path].map(|emit| emit(&path, "Page"));
+    fs::remove_dir_all(dir).unwrap();
+
+    for program in programs {
+        let emitted = program.unwrap();
+        for term in [
+            r#"name := "Item", fields := [{ name := "name", ty := .string }]"#,
+            r#"(.list (.record "Item"))"#,
+            r#"("Ready__items", (.list []))"#,
+            r#"("Ready__label", (.some (.str "file")))"#,
+            r#"("Ready__note", .none)"#,
+        ] {
+            assert!(emitted.contains(term), "missing {term} in {emitted}");
+        }
+    }
+}

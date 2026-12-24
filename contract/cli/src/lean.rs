@@ -285,7 +285,7 @@ fn quoted_after(text: &str, prefix: &str) -> Vec<String> {
 fn record_names(t: &Ty, out: &mut Vec<String>) {
     match t {
         Ty::Record(s) | Ty::TaggedEnum(s) => out.push(s.clone()),
-        Ty::Option(t) | Ty::List(t) => record_names(t, out),
+        Ty::Option(t) | Ty::List(t) | Ty::BoundedList(t, _) => record_names(t, out),
         Ty::Action(ts) => ts.iter().flatten().for_each(|t| record_names(t, out)),
         _ => {}
     }
