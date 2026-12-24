@@ -897,7 +897,7 @@ internal class ExactFieldHost(
                 edit.portScale = placement.portScale
             }
         }
-        if (GESTURE_TRANSFORMS && edit.fieldScale != placement.scale) {
+        if (NODE_TRANSFORMS && edit.fieldScale != placement.scale) {
             edit.fieldScale = placement.scale
             if (!edit.backPreview) edit.applyFieldScale()
         }

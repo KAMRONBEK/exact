@@ -147,8 +147,8 @@ This app passes `exact check` on the web, iOS, macOS and Android, so one style s
 | State | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
 | `:hover`, `:focus-visible` | Yes | Not yet | Not yet | Not yet | Not yet |
-| `:active` with `background-color` | Yes | Yes | Not yet | Not yet | Refused |
-| `:active` with `opacity` or `scale` | Refused | Yes | Not yet | Not yet | Refused |
+| `:active` with `background-color` | Yes | Yes | Not yet | Yes | Refused |
+| `:active` with `opacity` or `scale` | Refused | Yes | Not yet | Yes | Refused |
 | `:active` with `color` or `cursor` | Yes | Refused | Refused | Refused | Refused |
 | `:disabled`, `:checked` on a literal, such as `disabled=true` | Yes | Yes | Yes | Yes | Yes |
 | `:disabled`, `:checked` on state, such as `aria-pressed=bold` | Refused | Yes | Yes | Yes | Yes |

@@ -2848,6 +2848,7 @@ grow = [
   [8, "An audio element plays a bundled sound, a web address or a saved file on Android, through a list and a player that only an app with an audio carries."],
   [170, "Inspecting a grouped row or route header shows the selected layout, the presenter mounted in the app and the first authored child that changes the layout."],
   [398, "A child can filter or sort a list once per evaluation pass while each reader keeps its subscriptions and execution limits."],
+  [2, "Android plays a control's press paint while it is held, linked only into an app that declares it."],
 ]
 
 [[piece]]
@@ -4242,6 +4243,7 @@ grow = [
   [26, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
   [96, "An audio element plays a bundled sound, a web address or a saved file on Android, through a list and a player that only an app with an audio carries."],
   [269, "An Android app can run a linked Rust source on a worker and wake an idle session to display its reply or start a dependent request."],
+  [14, "Android plays a control's press paint while it is held, linked only into an app that declares it."],
 ]
 
 [[piece]]

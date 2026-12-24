@@ -75,7 +75,7 @@ component Save:
 
 - In a web keyframe, `scale="0.4 0.55"` scales width to 40% and height to 55%. One number scales both axes. Use one number on native hosts and outside keyframes.
 - A node takes at most 8 animations, and a rule at most 32 keyframes. A computed value, such as a delay worked out from a row's index, is refused on every host.
-- Android accepts keyframes, exit animations and press feedback (`:active` or `-exact-press-opacity`) in checks and builds. It shows the resting styles and runs the press action without playing those effects. `exact check android` warns at each `animation` and `-exact-exit-animation`, except with `--strict`. To animate a change of `opacity`, `scale` or `translate` there, use `transition`. macOS shows the resting style for press feedback too.
+- Android accepts keyframes and exit animations in checks and builds. It shows the resting styles without playing those effects. `exact check android` warns at each `animation` and `-exact-exit-animation`, except with `--strict`. To animate a change of `opacity`, `scale` or `translate` there, use `transition`. macOS shows the resting style for press feedback (`:active` or `-exact-press-opacity`).
 - The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate` and `background-color` tracks. macOS plays `opacity`, `translate`, `scale` and planar `rotate` tracks. Scale keyframes on macOS use the layer center. A view with a static scale of zero stays hidden. On macOS, do not run a `scale` transition or a layout transition on a view while its `scale` keyframes play: both move the layer, and the view can leave its center. Linux refuses an app that declares any `keyframes`.
 
 Android check and build point to `animation` or `-exact-exit-animation` if the product cannot read every possible value. For a fixed delay, write `animation="wiggle 5000ms ease-in-out 1200ms infinite"`. To vary the delay, choose between complete strings as in the Save example.
@@ -234,9 +234,12 @@ component Counter:
 
 | Feedback | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
-| `:active` with `scale` | Refused | Yes | Not yet | Not yet | Refused |
+| `:active` with `scale` | Refused | Yes | Not yet | Yes | Refused |
 | `-exact-press-haptic` | Yes | Yes | Refused | Refused | Refused |
 | `:hover` or `:focus-visible` with `scale` | Yes | Not yet | Not yet | Not yet | Not yet |
+
+- iOS and Android play a press over 120 ms with an ease-out curve in each direction, whatever the `transition` says. The control keeps its resting touch area.
+- On Android, a control with `:active` paint or `-exact-press-opacity` plays that in place of the default ripple. Inside a `scroll` or `list`, the press waits a moment so that a scroll does not set it off. A quick tap still reaches the full effect. A link inside a paragraph keeps the ripple.
 
 ## Respect reduced motion
 
@@ -261,7 +264,7 @@ component Welcome:
 - **Web** reports the preference. Transitions and animations keep their timing, so switch them with the resource. `when env.reducedMotion:` in a `style` block also works on the web, and the other hosts refuse it with `resources.transient`.
 - **iOS** reports Reduce Motion. With it on, transitions jump to their end, keyframes and exit animations are skipped, and press feedback is instant.
 - **macOS** always reports `false` from `exactViewport()`. With Reduce motion on, transitions jump to their end and the host skips keyframe and exit playback. A finite animation with `forwards` or `both` fill keeps its final value.
-- **Android** reports `true` when system animators are disabled. It checks at launch and on resume. On Android 13 and later, it also reports changes while the app is active. With Remove animations on, `opacity`, `scale`, `translate` and layout transitions jump to their end.
+- **Android** reports `true` when system animators are disabled. It checks at launch and on resume. On Android 13 and later, it also reports changes while the app is active. With Remove animations on, `opacity`, `scale`, `translate` and layout transitions jump to their end, and press feedback is instant.
 - **Windows** always reports `false`, and refuses this example for its `keyframes`.
 - **Linux** always reports `false`, and refuses this example for its `keyframes`. With GTK animations off, a sheet skips its settle.
 

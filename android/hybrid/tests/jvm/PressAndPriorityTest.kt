@@ -142,13 +142,11 @@ internal object PressAndPriorityTest {
     private fun sampleTargetCenterAlpha(
         ripple: PressRipple,
         scene: SceneState,
-        nodeId: Int,
-        generation: Int,
         width: Int = 120,
         height: Int = 60,
     ): Pair<Boolean, Int> {
         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val active = ripple.drawForTarget(Canvas(bmp), scene, nodeId, generation, 0)
+        val active = ripple.drawForTarget(Canvas(bmp), scene)
         val pixel = bmp.getPixel(width / 2, height / 2)
         return active to ((pixel ushr 24) and 0xFF)
     }
@@ -445,7 +443,7 @@ internal object PressAndPriorityTest {
         // Before the first frame is drawn, content grows so the container can now scroll.
         scene.nodes[1]!!.contentHeight = 2000f
         now = 416L
-        val (activeBeforeTimeout, alphaBeforeTimeout) = sampleTargetCenterAlpha(ripple, scene, btn.id, btn.generation)
+        val (activeBeforeTimeout, alphaBeforeTimeout) = sampleTargetCenterAlpha(ripple, scene)
         requireHybridTrue(activeBeforeTimeout) { "deferred press stays active while waiting for tap timeout" }
         requireHybridEquals(0, alphaBeforeTimeout, "first draw must not flash once container becomes scrollable")
         requireHybridEquals(1, host.delayedCallbacks.size, "first draw defers via remaining tap timeout")
@@ -455,7 +453,7 @@ internal object PressAndPriorityTest {
         ripple.cancel()
         requireHybridTrue(!ripple.isActive) { "cancelled deferred ripple is inactive" }
         requireHybridEquals(0, host.delayedCallbacks.size, "cancel removes deferred callback")
-        val (activeAfterCancel, alphaAfterCancel) = sampleTargetCenterAlpha(ripple, scene, btn.id, btn.generation)
+        val (activeAfterCancel, alphaAfterCancel) = sampleTargetCenterAlpha(ripple, scene)
         requireHybridTrue(!activeAfterCancel && alphaAfterCancel == 0) { "cancelled ripple paints nothing" }
 
         // If the user holds past the remaining timeout instead of swiping, the callback starts and draws.
@@ -465,11 +463,11 @@ internal object PressAndPriorityTest {
         ripple.pressNode(scene2, btn2, hits2, 0xFF000000.toInt(), null)
         scene2.nodes[1]!!.contentHeight = 2000f
         now = 510L
-        val (_, alphaHeldWait) = sampleTargetCenterAlpha(ripple, scene2, btn2.id, btn2.generation)
+        val (_, alphaHeldWait) = sampleTargetCenterAlpha(ripple, scene2)
         requireHybridEquals(0, alphaHeldWait, "held press waits for tap timeout after content growth")
         now = 600L
         host.delayedCallbacks.removeAt(0).first.run()
-        val (activeAfterTimeout, alphaAfterTimeout) = sampleTargetCenterAlpha(ripple, scene2, btn2.id, btn2.generation)
+        val (activeAfterTimeout, alphaAfterTimeout) = sampleTargetCenterAlpha(ripple, scene2)
         requireHybridTrue(activeAfterTimeout && alphaAfterTimeout > 0) {
             "held press draws after tap timeout fires (active=$activeAfterTimeout, alpha=$alphaAfterTimeout)"
         }
@@ -499,7 +497,7 @@ internal object PressAndPriorityTest {
         requireHybridTrue(!ExactCanvasView.isRippleTargetLive(scene, btn.id, btn.generation)) {
             "disabled button is no longer a live ripple target"
         }
-        val (active, alpha) = sampleTargetCenterAlpha(ripple, scene, btn.id, btn.generation)
+        val (active, alpha) = sampleTargetCenterAlpha(ripple, scene)
         requireHybridTrue(!active && alpha == 0) {
             "disabled button must not paint feedback (active=$active, alpha=$alpha)"
         }
@@ -523,7 +521,7 @@ internal object PressAndPriorityTest {
         ripple.pressNode(scene, btn, hits, 0xFF000000.toInt(), null)
 
         // Frame 1 with animations enabled paints partial fade-in alpha and schedules next frame.
-        val (active0, alpha0) = sampleTargetCenterAlpha(ripple, scene, btn.id, btn.generation)
+        val (active0, alpha0) = sampleTargetCenterAlpha(ripple, scene)
         requireHybridTrue(active0 && alpha0 in 1..25) {
             "animated first frame paints partial alpha (active=$active0, alpha=$alpha0)"
         }
@@ -533,7 +531,7 @@ internal object PressAndPriorityTest {
         animators = false
         now = 816L
         val animBeforeReduced = host.animationInvalidateCount
-        val (activeReduced, alphaReduced) = sampleTargetCenterAlpha(ripple, scene, btn.id, btn.generation)
+        val (activeReduced, alphaReduced) = sampleTargetCenterAlpha(ripple, scene)
         requireHybridTrue(activeReduced && alphaReduced == 26) {
             "reduced motion toggled mid-ripple settles immediately to full state layer (active=$activeReduced, alpha=$alphaReduced)"
         }
@@ -542,20 +540,20 @@ internal object PressAndPriorityTest {
         // Releasing clears immediately without fade-out animation.
         ripple.release()
         requireHybridTrue(!ripple.isActive) { "release after mid-ripple reduced motion clears immediately" }
-        val (activeAfter, alphaAfter) = sampleTargetCenterAlpha(ripple, scene, btn.id, btn.generation)
+        val (activeAfter, alphaAfter) = sampleTargetCenterAlpha(ripple, scene)
         requireHybridTrue(!activeAfter && alphaAfter == 0) { "released reduced-motion ripple paints nothing" }
 
         // Turning on reduced motion during a release fade-out ends the fade on the next draw without extra frames.
         animators = true
         now = 900L
         ripple.pressNode(scene, btn, hits, 0xFF000000.toInt(), null)
-        val (fadeStartActive, fadeStartAlpha) = sampleTargetCenterAlpha(ripple, scene, btn.id, btn.generation)
+        val (fadeStartActive, fadeStartAlpha) = sampleTargetCenterAlpha(ripple, scene)
         requireHybridTrue(fadeStartActive && fadeStartAlpha in 1..25) { "animated press starts before fade-out" }
         ripple.release()
         animators = false
         now = 916L
         val animBeforeFadeStop = host.animationInvalidateCount
-        val (fadeStopActive, fadeStopAlpha) = sampleTargetCenterAlpha(ripple, scene, btn.id, btn.generation)
+        val (fadeStopActive, fadeStopAlpha) = sampleTargetCenterAlpha(ripple, scene)
         requireHybridTrue(!fadeStopActive && fadeStopAlpha == 0) {
             "reduced motion toggled during release fade-out ends at once (active=$fadeStopActive, alpha=$fadeStopAlpha)"
         }
@@ -577,7 +575,7 @@ internal object PressAndPriorityTest {
         ripple.pressNode(scene, btn, hitTestScene(scene, 0, { null }, 5f, 5f), 0xFF000000.toInt(), null)
         fun cornerAlpha(): Int {
             val bmp = Bitmap.createBitmap(120, 60, Bitmap.Config.ARGB_8888)
-            ripple.drawForTarget(Canvas(bmp), scene, btn.id, btn.generation, 0)
+            ripple.drawForTarget(Canvas(bmp), scene)
             return (bmp.getPixel(118, 58) ushr 24) and 0xFF
         }
         requireHybridEquals(26, cornerAlpha(), "reduced motion paints the whole layer")

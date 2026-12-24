@@ -406,7 +406,7 @@ internal inline fun isNodeOccludedByOpaqueChild(
         val child = scene.nodeById(cid) ?: continue
         if ((NATIVE_CONTROLS && child.nativeControl) || child.isCovered || child.isDialogRoot || child.opacity < 0.999f || scene.transforms.hasTransform(child.id)) continue
         if (nativeViewsEnabled && child.kind == KIND_NATIVE_VIEW) continue
-        if (GESTURE_TRANSFORMS) {
+        if (NODE_TRANSFORMS) {
             val cgt = transformFor(child.id)
             if (cgt != null && (cgt.opacity < 0.999f || cgt.hasNonIdentity() || !cgt.heightOverride.isNaN())) continue
         }

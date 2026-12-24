@@ -517,6 +517,7 @@ for option in \
     "$has_status_bar:status-bar" \
     "$has_shadows:box-shadows" \
     "$has_hit_slop:hit-slop" \
+    "$has_press:press" \
     "$has_select:select"; do
     if [ "${option%:*}" = 1 ]; then
         cargo_feature_flags="$cargo_feature_flags --features ${option#*:}"
@@ -765,6 +766,7 @@ for f in "$host_dir"/*.kt; do
         StatusBarStub.kt) [ "$has_status_bar" = 0 ] || f="$host_dir/window/StatusBar.kt" ;;
         BoxShadowStub.kt) [ "$has_shadows" = 0 ] || f="$host_dir/paint/BoxShadow.kt" ;;
         PressDetailStub.kt) [ "$has_press_detail" = 0 ] || f="$host_dir/press/PressDetail.kt" ;;
+        PressFeedbackStub.kt) [ "$has_press" = 0 ] || f="$host_dir/press/PressFeedback.kt" ;;
         TextBoxStub.kt) [ "$has_text_box" = 0 ] || f="$host_dir/text/TextBox.kt" ;;
         TextDecorationStub.kt) [ "$has_text_decoration" = 0 ] || f="$host_dir/text/TextDecoration.kt" ;;
         WheelScrollStub.kt)
@@ -1160,7 +1162,7 @@ compile_host() {
             InputEditTextStubKt.class GrowingFieldStubKt.class DeliveryStubKt.class FieldLengthStubKt.class \
             WheelScrollStubKt.class ExactDocumentActivityStubKt.class \
             PressDetailStubKt.class ExactExternalLinkStubKt.class \
-            HitSlopStubKt.class
+            HitSlopStubKt.class PressFeedbackStubKt.class
     )
     if [ "$has_frames" = 0 ]; then
         rm -f "$stage/classes/exact/android/ExactFrameHostStubKt.class" \

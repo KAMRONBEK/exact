@@ -863,15 +863,21 @@ fn pre_text_remeasures_when_android_wraps_at_a_narrower_width() {
 
 #[cfg(exact_native)]
 fn toggle_frames(style: &str) -> [wire::Node; 3] {
+    frames(&format!("testId=\"box\" {style}"), "")
+}
+
+/// The "box" node before and after two presses of a button that flips `on`.
+#[cfg(exact_native)]
+fn frames(main: &str, child: &str) -> [wire::Node; 3] {
     let plan = compile_plan(&format!(
         r#"component App:
   state on = true
   action toggle:
     on = !on
   view:
-    main width="100%" height="100%" viewport-fit="cover" testId="box" {style}:
+    main width="100%" height="100%" viewport-fit="cover" {main}:
       button "Toggle" press=toggle testId="toggle"
-"#
+{child}"#
     ));
     let viewport = exact_engine_api::DEFAULT_VIEWPORT;
     let mut session =
@@ -902,6 +908,35 @@ fn outer_shadow_changes_without_a_fill_change() {
     let frames = toggle_frames(r##"box-shadow=(on ? "0 12px 22px #06445AC0" : "none")"##);
     let expected = Some(([0., 12., 22., 0.], 0xc006445a));
     assert_eq!(frames.map(|n| n.shadow), [expected, None, expected]);
+}
+
+#[cfg(all(exact_native, exact_scene_admission))]
+const PRESSED: &str = r##"      button testId="box" press=toggle:
+        :active:
+          scale=0.97
+          opacity=0.6
+          background-color="light-dark(#06445AC0, #ABCDEF)"
+        text "Go"
+"##;
+
+/// The canvas plays a press without asking the app, so the style has to arrive before the touch.
+#[test]
+#[cfg(exact_native)]
+fn press_style_reaches_the_canvas_and_clears() {
+    let frames =
+        toggle_frames(r##"-exact-press-opacity=(on ? 0.5 : 1) box-shadow="0 1px 2px #000000""##);
+    assert!(frames.iter().all(|n| n.shadow.is_some()));
+    let expected = Some((1, [0.5, 1.], 0));
+    assert_eq!(frames.map(|n| n.press), [expected, None, expected]);
+}
+
+#[test]
+#[cfg(all(exact_native, exact_scene_admission))]
+fn press_style_carries_the_effective_scheme() {
+    let held = |argb| Some((0b1111, [0.6, 0.97], argb));
+    let (light, dark) = (held(0xc006445a), held(0xffabcdef));
+    let frames = frames(r#"color-scheme=(on ? "dark" : "light")"#, PRESSED);
+    assert_eq!(frames.map(|n| n.press), [dark, light, dark]);
 }
 
 #[test]

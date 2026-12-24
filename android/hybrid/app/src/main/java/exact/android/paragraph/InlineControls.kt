@@ -132,7 +132,7 @@ internal fun CanvasAccessibility.collectInline(
         if (!pixels.intersect(clip)) return@inlineFragments
         if (scene.coveredByLaterSibling(
                 node.id, pixels.left / density, pixels.top / density, pixels.right / density, pixels.bottom / density,
-                view::gestureTransform, view.height / density, view.renderRootOverride, forAccessibility = true,
+                view::restingTransform, view.height / density, view.renderRootOverride, forAccessibility = true,
                 hiddenReorderRowId = view.hiddenReorderRowId(),
             )
         ) return@inlineFragments

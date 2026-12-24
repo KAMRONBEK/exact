@@ -1202,16 +1202,17 @@ final class CanvasHandoffTest {
     // The ripple draws on a layer of its own, at the place of the press.
     private void rippleWhileItsPanelMoves() {
         try {
-            var target = ExactCanvasView.class.getDeclaredField("rippleNodeId");
-            target.setAccessible(true);
+            var field = ExactCanvasView.class.getDeclaredField("ripple");
+            field.setAccessible(true);
+            var ripple = (PressRipple) field.get(canvas);
             var panel = scene.getNodes().get(1);
             owner(ACTION_DOWN, 300);
             panel.setLayoutSample$main(new double[]{0, 0, 400, 800});
             canvas.layoutFrame$main();
-            expect(target.getInt(canvas) == 3, "a panel that grows below its button dropped the ripple");
+            expect(ripple.getTargetId() == 3, "a panel that grows below its button dropped the ripple");
             panel.setLayoutSample$main(new double[]{0, 20, 400, 800});
             canvas.layoutFrame$main();
-            expect(target.getInt(canvas) == 0, "the ripple stayed where the button was");
+            expect(ripple.getTargetId() == 0, "the ripple stayed where the button was");
         } catch (ReflectiveOperationException e) {
             throw new AssertionError(e);
         }
