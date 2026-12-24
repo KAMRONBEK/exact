@@ -47,7 +47,7 @@ struct ExactSceneChrome {
   var node: UInt32
   var bar: UInt32
   var mode: UInt32
-  var large: UInt32
+  var title_mode: UInt32
   var scroll: UInt32
   var header: UInt32
   var back: UInt32 = 0
@@ -194,7 +194,13 @@ final class FakeModals {
   var navigation: [UInt32: UINavigationController] = [:]
 }
 
+@MainActor
+func arrangementOwnsBar(_ host: SessionView, _ controller: UIViewController) -> Bool {
+  host.arrangementOwner === controller
+}
+
 final class SessionView: UIView {
+  weak var arrangementOwner: UIViewController?
   let editor = UITextField()
   var snapshot: Snapshot?
   var mountedRoots: [UInt32] = []
@@ -303,7 +309,8 @@ struct ChromeBarItemsMain {
       session.identifiedContainer(21, forAutomation: true, children: automationChildren) == nil,
       "a build without test identifiers must omit automation markers")
     snap.kids[21] = [22, 23, 24]
-    snap.chromes[20] = ExactSceneChrome(node: 20, bar: 0, mode: 0, large: 0, scroll: 0, header: 21)
+    snap.chromes[20] = ExactSceneChrome(
+      node: 20, bar: 0, mode: 0, title_mode: 0, scroll: 0, header: 21)
     snap.covered[21] = ExactSceneCovered(node: 21, whole: 1)
     snap.store.texts[(UInt64(SceneTable.chrome.rawValue) << 32) | 20] = "Detail"
     snap.chromeItems[22] = ExactSceneChromeItem(
@@ -764,7 +771,8 @@ struct ChromeBarItemsMain {
       !chromeOwnsReadoutView(session, 27, spinner), "removed readout must release view ownership")
 
     // Hiding the bar removes its projected buttons and reveals the header.
-    snap.chromes[20] = ExactSceneChrome(node: 20, bar: 2, mode: 1, large: 0, scroll: 0, header: 0)
+    snap.chromes[20] = ExactSceneChrome(
+      node: 20, bar: 2, mode: 1, title_mode: 0, scroll: 0, header: 0)
     snap.covered.removeValue(forKey: 21)
     session.applyNavigationChrome(changed: true, coverage: [21])
     check(!headerView.isHidden, "header view must unhide when Covered row is removed")

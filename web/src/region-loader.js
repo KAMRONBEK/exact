@@ -22,24 +22,6 @@ const regionDoor=event=>{
     /*}redirect*/
     /*redirect{*//*region.redirects*//*}else{*//*}redirect*/
     const [kernel,...initial]=await Promise.all(/*redirect{*/[continuation,clicked,current]/*}else{*/[get(/*region.kernel*/),/*literal{*/get(regionPaths.get(name)),get(regionPaths.get(regionTarget(regionState.entry.split('?')[0])))/*}else{*/get(regionPaths[name]),get(regionPaths[regionTarget(regionState.entry.split('?')[0])])/*}literal*/]/*}redirect*/);
-    loaded=true;
-    event.signal.throwIfAborted();
-    /*redirect{*/const prepare=kernel.default;
-    const requests=new Map(),fetchCode=path=>{
-      if(!requests.has(path))requests.set(path,get(path));
-      return requests.get(path);
-    };let activate;
-    for(;;){
-      const slots=regionState.slots.slice();
-      activate=await prepare({r,regionState,destination:url.pathname+url.search,regionInitial:initial,regionFallback/*region.hints*/})(event.signal,fetchCode);
-      if(slots.every((value,i)=>Object.is(value,regionState.slots[i])))break;
-    }
-    navigation.removeEventListener('navigate',regionDoor);
-    /*}else{*/const activate=kernel.default({r,regionState,destination:url.pathname+url.search,regionInitial:initial,signal:event.signal,regionFallback});
-    navigation.removeEventListener('navigate',regionDoor);
-    /*}redirect*/
-    const refusal=activate();
-    if(refusal){loaded=false;throw refusal;}
-    }catch(error){if(loaded)regionFallback(event,error);if(!event.signal.aborted&&regionState.entry){const entry=regionState.entry,st=depart.state??null,dk=depart.key,pushed=event.navigationType==='push';navigation.addEventListener('navigateerror',()=>{if(navigation.currentEntry===depart.pending&&location.pathname+location.search!==entry){regionState.native=true;try{if(pushed&&dk&&navigation.entries().some(e=>e.key===dk))navigation.traverseTo(dk).finished?.catch?.(()=>{});else history.replaceState(st,'',entry);}finally{regionState.native=false;}}},{once:true});}throw error;}
+/*region.resume*/
   }});};
 if(typeof navigation!=='undefined')navigation.addEventListener('navigate',regionDoor);

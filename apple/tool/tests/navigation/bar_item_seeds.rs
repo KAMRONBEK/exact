@@ -1,6 +1,21 @@
 //! Single changes that the bar item walk must detect.
 pub(super) const SEEDS: &[(&str, &str, &str)] = &[
         (
+            "updateLeadingTitleFont(item)",
+            "",
+            "leading title missed a change in text size",
+        ),
+        (
+            "prepareLeadingTitle(c, arranged ? nil : row)",
+            "",
+            "missing leading heading",
+        ),
+        (
+            "arranged ? nil : row",
+            "row",
+            "arrangement kept a second heading beside its large title",
+        ),
+        (
             "let hidden = page.toolbarItems?.isEmpty != false",
             "let hidden = true",
             "bottom tools must appear once below a page with a hidden title",

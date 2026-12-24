@@ -307,7 +307,7 @@ struct ExactSceneChrome {
   var header: UInt32 = 8
   var bar: UInt32 = 1
   var mode: UInt32 = 0
-  var large: UInt32 = 1
+  var title_mode: UInt32 = 1
 }
 struct ExactSceneScrollPolicy {}
 struct Revision {
@@ -406,9 +406,9 @@ extension StyleCornerClipMain {
     host.bar.scroll = 12
     check(place(small) == small, "unselected list moved under the bar")
     host.bar.scroll = 11
-    host.bar.large = 0
+    host.bar.title_mode = 0
     check(place(small) == small, "inline list moved under the bar")
-    host.bar.large = 1
+    host.bar.title_mode = 1
     host.bar.bar = 2
     check(place(small) == small, "hidden bar changed the list frame")
     host.bar.bar = 1
@@ -493,7 +493,7 @@ extension StyleCornerClipMain {
     mounted(true, "sheet did not return to native adjustment")
     check(frames(Revision()).isEmpty, "an idle sheet moved its list")
     check(
-      Set(frames(Revision(chrome: [ExactSceneChrome(large: 0)]))) == [7, 11],
+      Set(frames(Revision(chrome: [ExactSceneChrome(title_mode: 0)]))) == [7, 11],
       "hiding the large title left an extended route")
     check(
       Set(frames(Revision(roles: [.init(node: 11)]))) == [7, 11],

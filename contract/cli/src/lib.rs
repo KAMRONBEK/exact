@@ -1398,7 +1398,7 @@ pub fn check_plan_target(
         }
     }
     if let Some(map) = map {
-        map.check_host_support(target)?;
+        map.check_host_support(target, plan)?;
     }
     if map.is_none() && target != "web" && has_mounted_reorder(plan) {
         return Err(vec![

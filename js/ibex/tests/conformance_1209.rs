@@ -716,7 +716,7 @@ fn seeded_url_links_cover_indirect_global_access() {
     let selected = |body: &str| {
         let source = format!("export function check(key) {{ {body} }}");
         let module = compile_module("use.js", &source).unwrap();
-        exact_js_ibex::links::for_module(&module.bytes) != code_links::NO_URL
+        !exact_js_ibex::links::for_module(&module.bytes).contains(code_links::NO_URL)
     };
     assert!(!selected("return String(key)"));
     assert_eq!(exact_js_ibex::links::for_module(b""), "");
@@ -726,4 +726,24 @@ fn seeded_url_links_cover_indirect_global_access() {
     assert!(selected(
         "const scope = globalThis; return new scope[key]('a')"
     ));
+}
+
+#[test]
+fn seeded_digest_links_require_a_granted_call() {
+    use exact_plan::code_links::{NO_DIGEST, NO_URL};
+    let links = |body: &str, grants| {
+        let source = format!("export function check(key) {{ {body} }}");
+        let module = compile_module("digest.js", &source)
+            .unwrap()
+            .with_grants(grants);
+        exact_js_ibex::links::for_module(&module.bytes)
+    };
+    let crypto = StatelessGrants::CRYPTO_RANDOM;
+    let digest = "return crypto.subtle.digest(key, new Uint8Array(1))";
+    assert!(links(digest, StatelessGrants::CLOCK).contains(NO_DIGEST));
+    assert_eq!(links(digest, crypto), NO_URL);
+    assert_eq!(links("return new URL(key).href", crypto), NO_DIGEST);
+    let random = links("return crypto.randomUUID()", crypto);
+    assert!(random.contains(NO_DIGEST) && random.contains(NO_URL));
+    assert_eq!(links("return globalThis[key]", crypto), "");
 }

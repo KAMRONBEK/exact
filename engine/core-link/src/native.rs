@@ -661,9 +661,21 @@ fn linked_lengths(
         whole(&value);
         return out;
     }
-    // An open line height also reads the words of literal declarations.
-    let word = exact_core_plan::literal_value(p, b).filter(|_| b.is_style(StyleId::LineHeight));
-    word.iter().for_each(&mut whole);
+    if b.is_style(StyleId::LineHeight) {
+        if let Some(value) = exact_core_plan::literal_value(p, b) {
+            whole(&value);
+        } else if let Some((known, _)) = exact_core_plan::LineHeights::known(p, b) {
+            for (v, _) in known {
+                if super::style::metric(p, b, &v, StyleColumn::Web)
+                    .or_else(|| parse(p, b, &v))
+                    .as_ref()
+                    .is_some_and(super::style::lowers)
+                {
+                    whole(&v);
+                }
+            }
+        }
+    }
     open_literals(p, b, parse, &mut |v, _| Some(whole(v)));
     let terms = open_lengths(p, b, parse).unwrap_or_default();
     out.extend((terms.iter()).map(|term| (term.prefix.into(), term.suffix.into())));

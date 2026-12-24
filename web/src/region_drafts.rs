@@ -7,7 +7,7 @@ use super::{
 };
 use crate::control_emission::optional;
 use crate::events::Template;
-use crate::{active, census::Census, plan::Plan, projection, resource};
+use crate::{census::Census, plan::Plan, projection, resource};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn split_drafts(
@@ -98,10 +98,15 @@ pub(super) fn split_drafts(
         let view = &page.activation[page.activation_view.ok_or("selected route view")?];
         // The continuation's transaction already defines equal. The chunk
         // context binds it only for templates that compare structured values.
-        let helpers = page.view_helpers.definitions(false, true)?;
+        let mut helpers = page.view_helpers.definitions(false, true)?;
         let row_tables = crate::markup::row::tables(&mut local);
         let tables = local.member_tables.as_deref().unwrap_or_default();
         let code = &local.region_view_code;
+        // A route can have arithmetic where the continuation, which defines `finite`, has none.
+        let calls = [helpers.as_str(), code.as_str(), view].map(|text| text.contains("finite("));
+        if calls.contains(&true) && !crate::resource::guarded(plan, None) {
+            helpers.push_str(include_str!("finite.js"));
+        }
         let materials = projection::props::install_materials(&selected_plan);
         let login = crate::control::submit::split_guard(&selected_plan);
         let view = format!(
@@ -125,9 +130,9 @@ pub(super) fn split_drafts(
     let factory = crate::routes::select_template(&factory, "redirect", redirects);
     let factory = crate::routes::select_template(&factory, "literal", literal_build);
     let factory: String = factory.lines().map(str::trim).collect();
-    let routed_press = active::walk(plan, codes_for(plan, true, &BTreeSet::new()))
-        .iter()
-        .any(|op| writes_router(plan, op));
+    let routed_press = plan.any_instruction(codes_for(plan, true, &BTreeSet::new()), |op| {
+        writes_router(plan, op)
+    });
     let view_for = |context: &str| {
         let factory =
             format!("let regionScope;const regionContext=()=>regionScope??={context};{factory}");

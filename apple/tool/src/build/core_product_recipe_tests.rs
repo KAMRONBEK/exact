@@ -1,5 +1,35 @@
 use super::*;
 
+#[test]
+fn stock_materials_link_for_loaded_plans_not_per_app_hello() {
+    let app = root().join("apps/hello");
+    let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+    for (action, resident, linked) in [
+        (BuildAction::LinkOwn(Own::Core), false, false),
+        (BuildAction::LinkOwn(Own::DynamicCore), false, true),
+        (BuildAction::ModuleHost(&app), false, false),
+        (BuildAction::LinkOwn(Own::Core), true, true),
+    ] {
+        let own = Selected::of(&action);
+        let mut sources = vec![];
+        let hooks = swift_link::select_opt_in_hosts(
+            &plan,
+            &app,
+            false,
+            resident,
+            own.is_dynamic_core(),
+            &mut sources,
+            &own,
+        )
+        .unwrap();
+        assert_eq!(hooks.material, linked);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("glass/GlassHost.swift")),
+            linked
+        );
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn recipe(
     directory: &str,

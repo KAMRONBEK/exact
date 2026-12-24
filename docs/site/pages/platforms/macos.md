@@ -69,6 +69,30 @@ exact build macos --release --profile direct --dmg \
 
 `--release` adds a zip of the debug symbols. `--dmg` also writes a disk image. `--notary-profile` names a profile that `xcrun notarytool store-credentials` saved in your Keychain: the build submits the app to Apple, waits and staples the ticket. `--dmg`, `--sign-identity` and `--notary-profile` need `--release`.
 
+### Include a signed helper
+
+A direct release can carry one command-line tool that your Swift module runs. Put the executable in the app directory. In `app.json`, map it to a file directly under `Helpers/`. Keep ordinary files and directories under `Resources/`.
+
+```json
+{
+  "host": {
+    "macos": {
+      "resources": [
+        { "from": "speech", "to": "Helpers/speech" }
+      ]
+    }
+  }
+}
+```
+
+Supply a single arm64 macOS executable with execute permission and a deployment target at or below `host.macos.minimumOS`. Use the system loader, omit linker environment settings and link non-system dependencies statically. The helper must work without entitlements.
+
+Run `exact check macos` with the file in place. This checks the helper for a signed direct release. If you specify `--unsigned` or a different `--profile`, the check refuses the mapping. A build plan checks the selected build mode without opening the file.
+
+Use `exact build macos --release --profile direct` to test locally. For distribution, add the signing and notarization flags above. Exact signs the helper before the app with the same identity and keeps the app’s entitlements on the app. Development builds, other distribution profiles and `--unsigned` require removing the helper mapping.
+
+In Swift, use `Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/speech")` as the executable URL. Your module owns the process, its pipes and shutdown. Ship a new app build to change the helper.
+
 ## Wait for a control in a background probe
 
 If a native view mounts a button after a callback, wait for its `testId` before pressing it. This example gives the `Step` button up to two seconds to appear.

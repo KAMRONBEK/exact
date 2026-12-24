@@ -57,6 +57,12 @@ pub(crate) struct Census {
     pub(crate) shell_codec: Option<String>,
     /// A route module hands the loader a continuation after preparing its first view.
     pub(crate) cooperative_boot: bool,
+    /// What the early input and media events of each document of a data split need.
+    pub(crate) cold_documents: BTreeMap<String, crate::control::ColdControls>,
+    /// The documents being projected all keep a log, and whether it has the edits of a choice.
+    pub(crate) shared_log: Option<bool>,
+    /// The documents being projected keep their scripts, although others share modules.
+    pub(crate) own_scripts: bool,
     pub(crate) route_targets: crate::regions::RouteTargets,
     /// The region that emitted each (test, arm function) pair.
     pub(crate) route_selectors: BTreeMap<(String, String), usize>,
@@ -536,7 +542,7 @@ impl Census {
                             if crate::bindings::length(&b) {
                                 d.fixes[0].title = "Bind a number or choose between literal lengths with a condition".into();
                             }
-                            if active::walk(plan, vec![b.expr]).iter().any(|i| i.op == exact_plan::Opcode::LoadResource) {
+                            if plan.any_instruction(vec![b.expr], |i| i.op == exact_plan::Opcode::LoadResource) {
                                 d.fixes.push(exact_diag::Fix::command(
                                     "Move style values out of `app.ts`/resources into a Contract `derive` with literal arms or theme tokens",
                                     exact_diag::Applicability::None,

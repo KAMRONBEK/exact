@@ -128,6 +128,10 @@ extension ExactMacAppDelegate {
     surface.additionalSafeAreaInsets.bottom = 12
     checkFit(180, top: 0, bottom: 12)
     checkChild(96)
+    precondition(child is NSPanel && child.makeFirstResponder(view("inspect")))
+    until("glass focus") { host.snapshot?.text(find("events")!) == "I" }
+    precondition(child.makeFirstResponder(view("accept")))
+    until("glass blur") { host.snapshot?.text(find("events")!) == "IO" }
     press("accept")
     until("close options") { child.sheetParent == nil && dialogs.inputWindow === sheet }
     surface.additionalSafeAreaInsets.bottom = 24
@@ -160,6 +164,14 @@ extension ExactMacAppDelegate {
     until("standard cleared") {
       container.bounds.height == initial && standard.frame == container.bounds
     }
+    precondition(host.focusMacNodeById(find("pick")!, notifyEngine: true))
+    precondition(standard.window?.firstResponder === view("pick"))
+    until("sheet focus") { host.snapshot?.text(find("events")!) == "IOI" }
+    precondition(standard.window!.makeFirstResponder(view("dismiss")))
+    until("sheet blur") { host.snapshot?.text(find("events")!) == "IOIO" }
+    precondition(host.focusMacNodeById(find("pick")!, notifyEngine: true))
+    precondition(host.blurMacNode(host.activeFocusedMacNodeId()))
+    until("sheet refocus") { host.snapshot?.text(find("events")!) == "IOIOIO" }
     press("dismiss")
     until("standard closed") { window.attachedSheet == nil }
   }

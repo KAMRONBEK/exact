@@ -918,6 +918,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             &self.plan,
             state.columns::<SELECT>(),
             self.styles.as_deref(),
+            state.theme.as_ref(),
             region.descriptions,
             &refused_style,
         );
@@ -1048,9 +1049,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Ok(feedback)
     }
 
-    pub fn list_item_top(&self, id: SlotId, ident: &str) -> Option<f64> {
+    /// Only a live index can confirm deletion (Some(None)). A missing
+    /// window or unavailable geometry gives no answer.
+    pub fn list_item_top(&self, id: SlotId, ident: &str) -> Option<Option<f64>> {
         let index = self.list(id)?.index.borrow();
-        Some(index.prefix(index.position(ident)?)? + index.leading())
+        let Some(position) = index.position(ident) else {
+            return Some(None);
+        };
+        Some(Some(index.prefix(position)? + index.leading()))
     }
 }
 

@@ -109,6 +109,8 @@ fn field_focus_bubbles_from_the_shown_target_in_order() {
         column focusin=visit("in") focusout=visit("out")
           input id="a" testId="first" aria-label="First"
           input id="b" testId="second" aria-label="Second" focus=note("F") blur=note("B")
+          row id="row" testId="row" tabindex=0
+            text "Row"
           if show
             column focusin=note("retired")
               input id="c" testId="third" aria-label="Third" focus=retire
@@ -150,7 +152,17 @@ fn field_focus_bubbles_from_the_shown_target_in_order() {
         ("first", Blur, mask, "outa-O"),
         ("second", Focus, mask, "Finb-I"),
         ("second", Blur, mask, "Boutb-O"),
+        #[cfg(exact_mac_focus)]
+        ("row", Focus, mask, "inrow-I"),
+        #[cfg(exact_mac_focus)]
+        ("row", Blur, mask, "outrow-O"),
+        #[cfg(exact_mac_focus)]
+        ("third", Focus, mask, "inc-Ioutc-O"),
+        #[cfg(not(exact_mac_focus))]
         ("third", Focus, mask, "inc-I"),
+        #[cfg(exact_mac_focus)]
+        ("unnamed", Blur, mask, "self-"),
+        #[cfg(not(exact_mac_focus))]
         ("unnamed", Blur, flag::FIELDBLUR, "self-"),
     ] {
         let node = host.node(name);

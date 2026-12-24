@@ -284,7 +284,7 @@ fn macos_checker<'a>(
 
         let (mut refusals, has_motion_refusal) = preflight
             .get_or_init(|| {
-                crate::resources::plan(app_dir).map_err(general)?;
+                crate::resources::plan(app_dir, true).map_err(general)?;
                 crate::launch::sources(app_dir, &config.launch).map_err(general)?;
                 crate::reader::documents(plan, app_dir, is_origin).map_err(general)?;
                 local::check_macos(plan, app_dir).map_err(|errors| {

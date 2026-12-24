@@ -101,9 +101,6 @@ pub(crate) fn outlet_key(plan: &Plan) -> Option<Code> {
 // resource inputs belong to the pane even when none of its arms read them.
 pub(crate) fn pane_inputs(plan: &Plan, site: usize) -> Option<Code> {
     (!plan.resources.is_empty() && crate::routes::split::pane(plan, site)).then_some(())?;
-    outlet_key(plan).filter(|&code| {
-        active::walk(plan, vec![code])
-            .iter()
-            .any(|i| crate::active::uses_resource(i.op))
-    })
+    outlet_key(plan)
+        .filter(|&code| plan.any_instruction(vec![code], |i| active::uses_resource(i.op)))
 }

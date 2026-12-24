@@ -40,13 +40,10 @@ pub(super) const GROUP: &str = "$group:";
 /// at its own lexical depth, even inside the implicit not-found conditional.
 fn direct<'p>(plan: &'p Plan, id: usize) -> Option<&'p str> {
     let row = &plan.regions[id];
-    if let Some(name) = super::direct_name_guard(plan, row.subject) {
+    let test = crate::plan::guard_ops(plan, row.subject)?;
+    if let Some(name) = super::guarded_name(plan, &test) {
         return Some(name);
     }
-    let test = exact_plan::bytecode::instructions(plan.code(row.subject))
-        .map(|i| i.map(|i| (i.op, i.args[0])))
-        .collect::<Result<Vec<_>, _>>()
-        .ok()?;
     let [entry @ .., (O::Str, name), (O::Eq, _), (O::Return, _)] = test.as_slice() else {
         return None;
     };

@@ -281,6 +281,12 @@ fn image_callbacks_must_match_the_published_target() {
         request: 0,
         value: String::new(),
     };
+    assert_eq!(
+        session
+            .images
+            .dispatch_shown(engine, shown, button, Input::Text.event(probe), false),
+        Verdict::Dropped
+    );
     for (event, target, other) in [(press, button, probe), (submit, probe, button)] {
         assert_eq!(
             session
@@ -359,8 +365,7 @@ fn image_submit_reports_a_missing_receiver_at_post() {
     }
 }
 
-#[test]
-fn ordinary_change_draft_survives_an_unrelated_image_publication_in_the_record() {
+fn tick_before_edit() -> (ImageSession, Target, ShownIdentity) {
     let plan = contract::compile(
         r#"component App
   state draft = "old"
@@ -390,6 +395,34 @@ fn ordinary_change_draft_survives_an_unrelated_image_publication_in_the_record()
     let mut queued = false;
     assert!(unsafe { exact_images_press(raw, &tick, &shown, &mut queued) } && queued);
     assert!(unsafe { exact_images_run(raw) });
+    (session, owner, shown)
+}
+
+#[test]
+fn an_older_image_flight_cannot_release_a_later_field_edit() {
+    let (mut session, owner, shown) = tick_before_edit();
+    let older = session.take(false).cast::<Revision>();
+    assert!(!older.is_null());
+    let h = unsafe { Box::from_raw(older) }.header;
+    // The host still shows the acknowledged field while it prepares this revision.
+    assert_eq!(owner.revision, h.base);
+    let raw = (&mut session as *mut ImageSession).cast();
+    assert!(Input::Text.post(raw, owner, shown));
+    assert!(unsafe { exact_images_run(raw) });
+    assert!(session.pending.is_empty());
+    assert!(session.take(false).is_null());
+    assert!(session.field_edit_queued(owner));
+    let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+    assert!(unsafe { exact_images_acknowledge(raw, &ack) });
+    assert!(session.field_edit_queued(owner));
+    session.publish();
+    assert!(!session.field_edit_queued(owner));
+}
+
+#[test]
+fn ordinary_change_draft_survives_an_unrelated_image_publication_in_the_record() {
+    let (mut session, owner, shown) = tick_before_edit();
+    let raw = (&mut session as *mut ImageSession).cast();
     assert!(session.publish().header.revision > owner.revision);
     assert_eq!(
         session

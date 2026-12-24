@@ -1,5 +1,8 @@
 use super::*;
 
+mod modules;
+use modules::check_app_modules;
+
 pub(super) enum WindowMode {
     Offscreen,
     Visible,
@@ -75,6 +78,9 @@ fn check_damaged_bundle(build_image: bool) {
     let executable = bundle.join("Contents/MacOS/Sample");
     fs::create_dir_all(executable.parent().unwrap()).unwrap();
     fs::copy("/usr/bin/true", &executable).unwrap();
+    let helpers = bundle.join("Contents/Helpers");
+    fs::create_dir(&helpers).unwrap();
+    fs::copy("/usr/bin/true", helpers.join("tool")).unwrap();
     let plist = bundle.join("Contents/Info.plist");
     fs::write(
         &plist,
@@ -125,6 +131,8 @@ fn check_damaged_bundle(build_image: bool) {
     }
     let image = fs::read(&dmg).unwrap();
     assert!(!image.is_empty());
+    let why = package_dmg(&product, dir.path(), Some("Example")).unwrap_err();
+    assert!(why.contains("sign the app and helper together"), "{why}");
     fs::write(plist, b"invalid").unwrap();
     let failure = package_dmg(&product, dir.path(), None).unwrap_err();
     assert!(failure.contains("verify signature"), "{failure}");
@@ -774,162 +782,6 @@ fn seeded_probe_settings_stay_in_the_selected_directory() {
     assert_eq!(defaults("read", &[]), b"7\n");
 }
 
-#[test]
-#[ignore = "links and launches a routed AppKit release without native chrome"]
-fn routed_home_links_with_the_minimal_session() {
-    let ws = workspace_root();
-    let out = ws.join("target/macos-routed-home");
-    let product = build_app(
-        &ws.join("host/macos/tests/package/routed"),
-        &release_in(out.clone()),
-    )
-    .unwrap();
-    assert!(product.no_std);
-    let probe = run_with_probe(&product.executable, &out.join("home.json"));
-    assert_eq!(probe["window_count"], 1);
-    assert_eq!(probe_texts(&probe), ["Home"]);
-}
-
-#[test]
-#[ignore = "builds Shop and navigates to its AppKit entry control"]
-fn shop_loads_local_modules_in_the_search_tab() {
-    shop_search(false);
-}
-
-#[test]
-#[ignore = "builds release Shop with the AppKit list worker and navigates to its entry control"]
-fn shop_loads_local_modules_on_the_list_worker() {
-    shop_search(true);
-}
-
-fn shop_search(release: bool) {
-    let dir = tempfile::tempdir().unwrap();
-    let product = build_app(
-        &workspace_root().join("apps/shop"),
-        &MacosBuildOptions {
-            release,
-            out_dir: Some(dir.path().join("out")),
-            unsigned: true,
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let receipt =
-        fs::read_to_string(product.bundle.join("Contents/Resources/ExactModules.json")).unwrap();
-    assert!(receipt.contains("local/item-entry") && receipt.contains("local/item-code"));
-    let probe = run_with_probe_and_script(
-        &product.executable,
-        &dir.path().join("report.json"),
-        Some("press:tab-search"),
-    );
-    assert!(
-        probe_texts(&probe).contains(&"Search products by name."),
-        "{probe}"
-    );
-}
-
-fn check_app_modules(cache: &Path) {
-    let dir = tempfile::tempdir().unwrap();
-    let app = dir.path();
-    fs::write(app.join("app.contract"), include_str!("Panel.contract")).unwrap();
-    fs::create_dir_all(app.join("modules/apple")).unwrap();
-    fs::write(
-        app.join("modules/apple/Panel.swift"),
-        include_str!("../NativePanel.swift"),
-    )
-    .unwrap();
-    fs::write(
-        app.join("app.json"),
-        r#"{
-        "app":{"id":"org.example.launchparts","name":"LaunchParts"},
-        "modules":["sample-panel","later-panel"],
-        "launch":["reader","gate"],
-        "host":{"macos":{"resources":[{"from":"sample","to":"Resources/Example/data.txt"}]}}
-    }"#,
-    )
-    .unwrap();
-    fs::write(app.join("sample"), "sample data").unwrap();
-    for (name, source) in [
-        (
-            "reader",
-            r#"import Foundation
-enum ReaderLaunch: ExactLaunchPart {
-  static func launch() throws -> () -> Void {
-    let file = Bundle.main.resourceURL!.appendingPathComponent("Example/data.txt")
-    print(try String(contentsOf: file, encoding: .utf8))
-    return { print("reader closed") }
-  }
-}"#,
-        ),
-        (
-            "gate",
-            r#"import Foundation
-enum GateLaunch: ExactLaunchPart {
-  static func launch() throws -> () -> Void {
-    print("gate open")
-    if CommandLine.arguments.contains("--refuse") { throw CocoaError(.userCancelled) }
-    return { print("gate closed") }
-  }
-}"#,
-        ),
-    ] {
-        let root = app.join(format!("modules/{name}/apple/launch"));
-        fs::create_dir_all(&root).unwrap();
-        fs::write(root.join(format!("{name}.swift")), source).unwrap();
-    }
-    let host = exact_macos::build::build_or_stamp_dev_host_generation(app, cache, Some(3)).unwrap();
-    assert!(host.bundle.starts_with(cache.join("app-gen-3")));
-    let log = app.join("events");
-    for mode in ["--refuse", "--refuse-props", "normal", "--close-at-quit"] {
-        let report = app.join(format!("{mode}.json"));
-        let mut cmd = Command::new(&host.executable);
-        cmd.current_dir(app)
-            .env("CFFIXED_USER_HOME", app)
-            .args([
-                "--exact-background",
-                "--exact-exit-after-probe",
-                "--exact-probe",
-            ])
-            .arg(&report)
-            .stdout(fs::File::create(&log).unwrap());
-        if mode != "normal" {
-            cmd.arg(mode);
-        }
-        if mode != "--refuse" {
-            cmd.args([
-                "--exact-script",
-                "scroll:rows:900;scroll-settle:rows;press:other",
-            ]);
-        }
-        let status = run_probe_command(&host.executable, &mut cmd);
-        let events = fs::read_to_string(&log).unwrap();
-        if mode == "--refuse" {
-            assert!(!status.success() && !report.exists());
-            assert_eq!(events, "sample data\ngate open\nreader closed\n");
-        } else {
-            assert!(status.success());
-            let scene = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
-            let labels = probe_texts(&scene);
-            assert!(
-                labels.contains(&"mounted") && !labels.contains(&"stale"),
-                "{scene}"
-            );
-            assert_eq!(scene["script"]["steps"], 3, "{scene}");
-            assert_eq!(scene["script"]["missed"], serde_json::json!([]), "{scene}");
-            assert_eq!(scene["window_count"], 2, "{scene}");
-            let recovery = if mode == "--refuse-props" {
-                "panel recovered\n"
-            } else {
-                ""
-            };
-            assert_eq!(
-                events,
-                format!("sample data\ngate open\n{recovery}panel module closed\nauxiliary module closed\ngate closed\nreader closed\n")
-            );
-        }
-    }
-}
-
 pub(super) fn check_image_results(app: &Path, out: &Path) {
     let fixture = r#"component App:
   state fallback = false
@@ -1414,54 +1266,4 @@ fn localized_window(declarations: &str, list: &str) {
     }
 }
 
-#[test]
-#[ignore = "builds a release app and re-signs its unsigned copy for a disk image"]
-fn mcp_relay_is_signed_inside_the_release_and_disk_image() {
-    let temp = tempfile::tempdir().unwrap();
-    let app = temp.path();
-    for name in ["app.contract", "store.rs"] {
-        fs::copy(
-            workspace_root().join("host/macos/tests/mail").join(name),
-            app.join(name),
-        )
-        .unwrap();
-    }
-    fs::write(app.join("app.json"),
-        r#"{"app":{"name":"Mail","id":"test.mail"},"host":{"macos":{"store":true,"mcpRelay":true}}}"#,
-    ).unwrap();
-    let mut options = release_in(workspace_root().join("target/macos-mcp"));
-    options.signing_identity = Some("-".into());
-    let mut product = build_app(app, &options).unwrap();
-    let helper = product.bundle.join("Contents/Helpers/exact-mcp");
-    assert!(product.hardened_runtime && helper.is_file());
-    let symbols = Command::new("/usr/bin/unzip")
-        .arg("-Z1")
-        .arg(product.dsym_archive.as_ref().unwrap())
-        .output()
-        .unwrap();
-    let files = String::from_utf8_lossy(&symbols.stdout);
-    assert!(
-        symbols.status.success() && files.contains("DWARF/exact-mcp"),
-        "{files}"
-    );
-    let unsigned = app.join("Mail.app");
-    assert!(Command::new("/usr/bin/ditto")
-        .arg(&product.bundle)
-        .arg(&unsigned)
-        .status()
-        .unwrap()
-        .success());
-    product.bundle = unsigned;
-    let helper = product.bundle.join("Contents/Helpers/exact-mcp");
-    for path in [&product.bundle, &helper] {
-        assert!(Command::new("/usr/bin/codesign")
-            .arg("--remove-signature")
-            .arg(path)
-            .status()
-            .unwrap()
-            .success());
-    }
-    product.signed = false;
-    product.hardened_runtime = false;
-    exact_macos::package::package_dmg(&product, app, Some("-")).unwrap();
-}
+mod helpers;

@@ -60,7 +60,8 @@ with `--fragment`, `--embed` or `--agent-manifest`.
   browser's request controls for HTTP sources.
 
 The manifest supplies `name` and optional `lang`. The initial `<html lang>`
-defaults to the base `strings` table's locale, or `en` without tables. A
+defaults to the base `strings` table's locale, or `en` without tables. A live
+page with a `setLocale` picker always starts in the base language. A
 right-to-left base adds `dir="rtl"` even when the manifest overrides its
 language tag. A generated 404 page uses `lang` or `en` and omits `dir`.
 The compiler also requires its normal `app.id` and `app.name`. The document
@@ -208,6 +209,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.environment`: output | Choose a new destination; restore parent-directory write access or disk space for staging, artifact writes and publication. Correct a system clock before the Unix epoch. |
 | `web.environment`: measurement | Restore Brotli measurement as named by the failing step. |
 | `web.environment`: provenance encoding | Rebuild if development-table serialization fails. |
+| `toolchain.*` | A tool that the app needs, such as the TypeScript checker, cannot be installed or started on this computer. The finding says what failed. Repair that, then run the command again. |
 | `web.rust-bake-type` | Match the Rust answer's field names and order to its declared shapes, and supply values of the declared types. |
 | `web.rust-bake-plan` | Check that the plan selects a Rust data source, that the build can fold resource reads into the plan and that the initial render settles. The message identifies which step failed. |
 | `web.rust-bake-carrier` | Give each Rust resource arguments known when the site is built. Resources that refresh or take runtime arguments need a runtime carrier, as do app mutations. |

@@ -272,6 +272,44 @@ for (const engine of ['chromium','firefox']) test(engine+'/release/Back activate
   } finally { await page.context().close().finally(origin.close); }
 });
 
+for (const engine of ['chromium','firefox']) test(engine+'/development/Back adopts a draft with an image pending', async () => {
+  const origin = site(published.dirs.get('split/development'), 'back-image');
+  const page = await (await browserFor(engine, 'none')).newPage();
+  try {
+    await page.goto(origin.url);
+    await page.goto(origin.url+'outside');
+    await page.goBack({waitUntil:'commit'});
+    await origin.imageRequested;
+    await page.getByTestId('bound').fill('early');
+    expect(await page.getByTestId('accepted-bound').textContent()).toBe('a');
+    origin.release();
+    await page.waitForFunction(() => window.scriptArrived);
+    origin.finish();
+    origin.releaseImage();
+    await page.waitForLoadState();
+    expect(await page.getByTestId('accepted-bound').textContent()).toBe('early');
+  } finally { await page.context().close().finally(origin.close); }
+});
+
+for (const engine of ['chromium','firefox']) test(engine+'/development/a patch removes the pending retry script', async () => {
+  const dir = published.dirs.get('split/development');
+  const html = readFileSync(join(dir, 'index.html'), 'utf8');
+  const [, retry] = html.match(/<script data-exact-retry src="([^"]+)"/);
+  const origin = site(dir);
+  const page = await (await browserFor(engine, 'none')).newPage();
+  const pending = Promise.withResolvers();
+  try {
+    await page.route('**'+retry, route => pending.resolve(route));
+    await page.goto(origin.url, {waitUntil:'commit'});
+    const request = await pending.promise;
+    await page.locator('script[data-exact-retry]').evaluate(node => node.remove());
+    await request.continue();
+    await page.waitForLoadState();
+    await page.getByTestId('revise').click();
+    expect(await page.getByTestId('presses').textContent()).toBe('1');
+  } finally { await page.context().close().finally(origin.close); }
+});
+
 // The source already owns these three editors when the first destination is requested.
 for (const engine of ['chromium','firefox']) for (const mode of ['release','development']) {
   for (const outcome of mode==='release'?['accepted','refused','seed']:['accepted','refused']) {
@@ -434,13 +472,14 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     if (engine === 'firefox' && name === 'deliver refused input') console.info(`seed refused: deliver refused input :: edits were delivered after refusal (${mode})`);
   });
 
-  test([engine,mode,'seed','discard another turn'].join('/'), async () => {
+  const nested = mode === 'development' ? ['routed','split'] : ['routed'];
+  for (const kind of nested) test([engine,mode,'seed','discard another turn',kind].join('/'), async () => {
     for (const seeded of [false,true]) {
       const edit = editSource('if(cacheUndo){queueMicrotask(()=>turn(body));return;}',
         `if(cacheUndo){${seeded ? 'drain(true);' : ''}queueMicrotask(()=>{
           (window.nestedTurns ??= []).push({attempts:window.attempts,edits:window.deliveries(),verdict:turn(body)});
         });return;}`);
-      const row = {kind:'routed',mode,time:'script',action:'type',turn:'nested',history:'none',
+      const row = {kind,mode,time:'script',action:'type',turn:'nested',history:'none',
         nestedTurns:[{attempts:1,edits:seeded ? 0 : 1,verdict:'CommitRefused'}]};
       const failures = await run(engine,row,edit.apply);
       expect(edit.hits()).toBe(1);
@@ -607,6 +646,60 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
       } finally { await page.context().close().finally(origin.close); }
     }, 12000);
   }
+}
+
+// No state reads the notes, so only the published elements hold what was typed.
+for (const engine of ['chromium','firefox']) for (const [mode, seeded] of [['release',false],['development',false],['release',true]]) {
+  test([engine,mode,...(seeded ? ['seed'] : []),'text, focus and selection of a row before activation stay'].join('/'), async () => {
+    const typed='.some(n=>n.value!==n.defaultValue)';
+    const origin=site(published.dirs.get('notes/'+mode),'script',html => {
+      if (!seeded) return html;
+      expect(html.split(typed).length).toBe(2);
+      return html.replace(typed,'.some(n=>false)');
+    });
+    const page=await (await browserFor(engine,'none')).newPage();
+    try {
+      await page.goto(origin.url,{waitUntil:'commit'});
+      await origin.requested;
+      const field=await page.getByLabel('Note 2').elementHandle();
+      await field.fill('early');
+      const read=() => field.evaluate(n => [n.isConnected, n===document.activeElement, n.value, n.selectionStart, n.selectionEnd]);
+      await field.evaluate(n => n.setSelectionRange(1,3));
+      origin.release();
+      await page.waitForLoadState();
+      if (seeded) {
+        expect((await read()).slice(0,2)).toEqual([false,false]);
+        expect(await page.getByLabel('Note 2').inputValue()).toBe('');
+        return;
+      }
+      expect(await read()).toEqual([true,true,'early',1,3]);
+      // The press starts a turn and leaves the focus where it is.
+      await page.getByRole('button').nth(1).evaluate(n => n.click());
+      expect(await page.getByTestId('picked').textContent()).toBe('2 row');
+      expect(await read()).toEqual([true,true,'early',1,3]);
+    } finally { await page.context().close().finally(origin.close); }
+  });
+}
+
+// A color well reports a color that the page did not publish, and that is not typing.
+for (const engine of ['chromium','firefox']) for (const seeded of [false,true]) {
+  test([engine,'release',...(seeded ? ['seed'] : []),'an untouched page with a color well starts without adoption'].join('/'), async () => {
+    const well=',[type=color]';
+    const origin=site(published.dirs.get('notes/release'),'script',html => {
+      if (!seeded) return html;
+      expect(html.split(well).length).toBe(2);
+      return html.replace(well,'');
+    });
+    const page=await (await browserFor(engine,'none')).newPage();
+    try {
+      await page.goto(origin.url,{waitUntil:'commit'});
+      await origin.requested;
+      const field=await page.getByLabel('Note 2').elementHandle();
+      origin.release();
+      await page.waitForLoadState();
+      expect(await field.evaluate(n => n.isConnected)).toBe(seeded);
+    } finally { await page.context().close().finally(origin.close); }
+  });
 }
 
 // A text field read only by `change` keeps its document outside admission: an open change

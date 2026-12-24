@@ -1007,59 +1007,147 @@ pub fn closed_values(
     domain::values::<0>(p, b, None, false, false, add)
 }
 
-/// A helper can construct a fixed CSS expression after lowering its arguments
-/// to locals. Evaluate only straight-line templates with the plan's own text
-/// conversions. The emitted guard still compares the entire runtime string.
-pub fn fixed_template(
-    p: &exact_plan::Plan,
-    b: &exact_plan::BindingsRow,
-) -> Option<exact_plan::Value> {
-    use exact_core_eval::{op, Scope, Step, Trap};
-    use exact_plan::{Opcode, Stdlib, Value};
-    struct Closed;
-    impl Scope for Closed {
-        fn slot(&mut self, _: exact_plan::SlotsId, pc: usize) -> Result<Value, Trap> {
-            Err(Trap::Malformed { pc })
-        }
-        fn executable(&self, _: u32) -> Option<alloc::rc::Rc<[Step]>> {
-            None
-        }
-        fn cut(&self, _: Option<u32>) -> Option<u16> {
-            None
-        }
-    }
-    let code = p.code_at(b.expr);
-    let mut reader = exact_plan::bytes::Reader::new(&code);
-    let mut steps = Vec::new();
-    let mut joined = false;
-    while !reader.is_empty() {
-        let pc = reader.position();
-        let (opcode, [mut operand, ..]) = exact_core_eval::instruction(&mut reader).ok()?;
-        // Select only the template instructions. A product never links the dynamic resolver.
-        let run: fn(&mut exact_core_eval::Frame<'_>, &Step) -> Result<(), Trap> = match opcode {
-            Opcode::Number => op::number,
-            Opcode::Str => op::string,
-            Opcode::BindLocal => op::bind,
-            Opcode::LoadLocal => op::local,
-            Opcode::DropLocal => op::drop_local,
-            Opcode::Neg => op::neg,
-            Opcode::Return => op::finish,
-            Opcode::Call if operand == Stdlib::ToString as u64 => {
-                operand = Stdlib::ToString.arity() as u64;
-                exact_core_eval::calls::to_string
+// A helper's parameters occupy local slots even when their values are unknown.
+// Keep their indices across stores and restore them on each control-flow edge.
+#[derive(Clone, Default, PartialEq)]
+struct Template {
+    locals: Vec<Option<exact_plan::Value>>,
+    stack: Vec<exact_plan::Value>,
+    joined: bool,
+}
+
+impl Template {
+    fn step(&mut self, p: &Plan, op: Opcode, arg: u64) -> Option<()> {
+        use exact_plan::Value;
+        let value = match op {
+            Opcode::BindLocal => {
+                self.locals.push(self.stack.pop());
+                return Some(());
+            }
+            Opcode::DropLocal => {
+                self.locals.pop()?;
+                return Some(());
+            }
+            Opcode::LoadLocal => self.locals.get(arg as usize)?.clone()?,
+            Opcode::Str => Value::str(p.strings.get(arg as usize)?),
+            Opcode::Number => Value::Number(f64::from_bits(arg)),
+            Opcode::Neg => Value::Number(-self.stack.pop()?.as_number()?),
+            Opcode::Call if arg == Stdlib::ToString as u64 => {
+                exact_core_eval::calls::text_of(&self.stack.pop()?)?
             }
             Opcode::Concat => {
-                joined = true;
-                op::concat
+                let right = self.stack.pop()?;
+                exact_core_eval::op::join_text(self.stack.last_mut()?, right, 0).ok()?;
+                self.joined = true;
+                return Some(());
             }
             _ => return None,
         };
-        steps.push(Step { run, pc, operand });
+        self.stack.push(value);
+        Some(())
     }
-    if !joined {
-        return None;
+
+    fn result(code: &[u8], p: &Plan, require_join: bool) -> Option<exact_plan::Value> {
+        let mut template = Self::default();
+        let mut reader = exact_plan::bytes::Reader::new(code);
+        while !reader.is_empty() {
+            let (op, [arg, ..]) = exact_core_eval::instruction(&mut reader).ok()?;
+            if op == Opcode::Return && reader.is_empty() && (!require_join || template.joined) {
+                return template.stack.pop();
+            }
+            template.step(p, op, arg)?;
+        }
+        None
     }
-    exact_core_eval::run(&steps, p, &mut Closed).ok()
+}
+
+pub fn fixed_template(p: &Plan, b: &BindingsRow) -> Option<exact_plan::Value> {
+    Template::result(&p.code_at(b.expr), p, true)
+}
+
+// Carry each arm's locals and result to its destination. In particular, the
+// two paths through && or || each drop the same temporary exactly once.
+fn height_writes(
+    p: &Plan,
+    code: &[u8],
+    slot: u32,
+    values: &mut Vec<(exact_plan::Value, bool)>,
+) -> Option<()> {
+    use Opcode::{Jump, JumpIfFalse, JumpIfNone, StoreSlot};
+    let mut reader = exact_plan::bytes::Reader::new(code);
+    let mut paths = alloc::vec![Template::default()];
+    let mut branches = alloc::collections::BTreeMap::<usize, Vec<Template>>::new();
+    while !reader.is_empty() {
+        let pc = reader.position();
+        if let Some(incoming) = branches.remove(&pc) {
+            for path in incoming {
+                if !paths.contains(&path) {
+                    // Bound the expansion without losing a reachable result.
+                    (paths.len() < MAX_CHOICE_DEPTH).then_some(())?;
+                    paths.push(path);
+                }
+            }
+        }
+        let (op, [arg, ..]) = exact_core_eval::instruction(&mut reader).ok()?;
+        if op == Jump {
+            branches.entry(arg as usize).or_default().append(&mut paths);
+            continue;
+        }
+        for path in &mut paths {
+            if op == StoreSlot && arg == u64::from(slot) {
+                if let Some(v) = path.stack.pop() {
+                    values.push((v, false));
+                }
+            }
+            if path.step(p, op, arg).is_none() {
+                path.stack.clear();
+            }
+        }
+        if matches!(op, JumpIfFalse | JumpIfNone) {
+            branches
+                .entry(arg as usize)
+                .or_default()
+                .extend_from_slice(&paths);
+        }
+    }
+    Some(())
+}
+
+impl crate::LineHeights {
+    /// Visit the known values, marking those that can be selected at mount.
+    /// A restored slot or a computed write leaves the domain open.
+    pub fn known(p: &Plan, b: &BindingsRow) -> Option<(Vec<(exact_plan::Value, bool)>, bool)> {
+        let mut values = Vec::new();
+        if guarded_values::<{ crate::GUARD_CALLS }>(p, b, |v| {
+            values.push((v, true));
+            Some(())
+        })
+        .is_some()
+        {
+            return Some((values, true));
+        }
+        values.clear();
+        if let Some(value) = fixed_template(p, b) {
+            return Some((alloc::vec![(value, true)], true));
+        }
+        let Some(slot) =
+            value_expr(p, b).and_then(|expr| crate::direct(&p.code_at(expr), Opcode::LoadSlot))
+        else {
+            return Some((values, false));
+        };
+        let id = exact_plan::SlotsId(slot);
+        if let Some(v) = Template::result(&p.code_at(p.slot(id).init), p, false) {
+            values.push((v, true));
+        }
+        for action in p
+            .actions
+            .iter()
+            .filter(|a| a.writes.iter().any(|i| p.write(i).slot == id))
+        {
+            height_writes(p, &p.code_at(action.body), slot, &mut values)?;
+        }
+        Some((values, false))
+    }
 }
 
 /// [`closed_values`] with the selected guard calls and display option matches.
@@ -1071,7 +1159,9 @@ pub(crate) fn guarded_values<const SELECT: u32>(
     let position = const { crate::links::positions(SELECT) }
         && b.is_style(crate::vocab::StyleId::PositionType)
         && crate::literal_value(p, b).is_none();
-    let strict_slots = position || b.is_style(crate::vocab::StyleId::Filter);
+    let strict_slots = position
+        || b.is_style(crate::vocab::StyleId::Filter)
+        || b.is_style(crate::vocab::StyleId::LineHeight);
     domain::values::<SELECT>(p, b, None, position, strict_slots, add)
 }
 

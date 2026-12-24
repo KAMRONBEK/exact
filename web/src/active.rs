@@ -4,7 +4,7 @@ pub(crate) mod events;
 use crate::control_emission::choose;
 use crate::diagnostic::reject_if;
 use crate::events::Template;
-use crate::lowering::{lower, parameters, Expr, Stage};
+use crate::lowering::{live, lower, Expr, Stage};
 use crate::plan::Plan;
 use crate::projection::props::{disposition, Disposition};
 use exact_kernel_style::{NodeType, PropId, PropList};
@@ -98,25 +98,24 @@ pub(crate) fn admits_text_plan(plan: &Plan) -> bool {
     }
     let mut probe = Active::default();
     let mut census = crate::census::Census::default();
-    for (site, node) in plan.nodes.iter().enumerate() {
+    plan.nodes.iter().enumerate().all(|(site, node)| {
         if node.node_type == NodeType::TextInput as u8 {
             if crate::projection::props::has_prop(plan, site, PropId::Editable) {
                 return false;
             }
-            if node.handlers.iter().any(|id| {
-                let event = plan.handler(id).event;
-                !(matches!(event, EventKind::Input | EventKind::Change)
-                    || form && event == EventKind::Submit)
+            if !plan.events(&node).all(|event| {
+                matches!(event, EventKind::Input | EventKind::Change)
+                    || form && event == EventKind::Submit
             }) {
                 return false;
             }
         }
-        probe.node(plan, NodesId(site as u32), "", None, form, &mut census);
-        if !census.refusals.is_empty() {
-            return false;
+        // The form proof already tried the scalar emitter on every node.
+        if !form {
+            probe.node(plan, NodesId(site as u32), "", None, false, &mut census);
         }
-    }
-    true
+        census.refusals.is_empty()
+    })
 }
 
 pub(crate) fn numeric(plan: &Plan, ty: TypesId) -> bool {
@@ -337,7 +336,8 @@ impl Active {
         let body = match lower(plan, binding.expr) {
             Ok(body) => body,
             Err(_) if !reads_changing_state(plan, binding.expr) => return Ok(None),
-            Err(why) => return Err(crate::lowering::refusals(plan, binding.expr, why)),
+            Err(_) => live(plan, binding.expr, None)
+                .map_err(|why| crate::lowering::refusals(plan, binding.expr, why))?,
         };
         let mut slots = BTreeSet::new();
         body.value.slots(&mut slots);
@@ -394,7 +394,7 @@ impl Active {
             (0, 0, false) => vec![],
             (1, 1, false) => {
                 let code = plan.arg(handler.args.iter().next().unwrap()).expr;
-                let body = parameters(plan, code, &[]).map_err(|why| {
+                let body = live(plan, code, Some(&[])).map_err(|why| {
                     format!(
                         "an event handler argument: {}",
                         crate::lowering::refusals(plan, code, why)
@@ -446,7 +446,7 @@ impl Active {
             }
             _ => return Err("an event handler beyond one scalar parameter".into()),
         };
-        let body = parameters(plan, action.body, &args).map_err(|why| {
+        let body = live(plan, action.body, Some(&args)).map_err(|why| {
             format!(
                 "an event handler: {}",
                 crate::lowering::refusals(plan, action.body, why)
@@ -463,7 +463,7 @@ impl Active {
                 .enumerate()
                 .filter(|(id, _)| crate::derive::may_need_root_guard(plan, *id))
                 .filter_map(|(id, d)| {
-                    let body = parameters(plan, d.body, &[]).ok()?;
+                    let body = live(plan, d.body, Some(&[])).ok()?;
                     let numeric = numeric(plan, d.ty) && body.value.arithmetic();
                     if !numeric && !body.temporaries {
                         return None;
@@ -571,7 +571,8 @@ impl Active {
         let single = buttons
             .next()
             .map(|((id, _), _)| *id)
-            .filter(|_| cold.press && !cold.reader && !cold.submit && buttons.next().is_none());
+            .filter(|_| cold.press && !cold.reader && !cold.submit && !cold.media)
+            .filter(|_| buttons.next().is_none());
         if single.is_none() {
             js.push_str(&cold.activation());
         }
@@ -625,6 +626,7 @@ impl Active {
                 plan,
                 plan.multiple_handlers(),
                 false,
+                cold.sent(),
             ));
         }
         let mut attribute_writer = "";
@@ -1297,9 +1299,7 @@ fn reach(plan: &Plan) -> Reached {
 
 /// Inputs driven by requests, mutation replies and timers outside the view.
 pub(crate) fn extend_async_inputs(plan: &Plan, codes: &mut Vec<Code>) {
-    for r in &plan.resources {
-        codes.extend(resource_inputs(plan, r));
-    }
+    codes.extend(plan.all_resource_inputs());
     codes.extend(plan.mutation_actions().map(|id| plan.action(id).body));
     codes.extend(plan.all_timer_codes());
 }
@@ -1369,26 +1369,26 @@ pub(crate) fn depends(plan: &Plan, code: Code) -> bool {
 pub(crate) fn changing_regions(plan: &Plan) -> bool {
     // The resource runtime already observes its gates and arguments. Only local
     // reads in the region itself or a derive require the transaction runtime.
-    let mut pending: Vec<_> = plan
+    let roots = plan
         .regions
         .iter()
         .filter(|r| plan.baked_path(r.arm))
         .flat_map(|r| [r.subject, r.key])
         .collect();
-    let mut seen = BTreeSet::new();
-    while let Some(code) = pending.pop() {
-        for op in exact_plan::bytecode::instructions(plan.code(code)).map(Result::unwrap) {
+    let mut changes = false;
+    visit_bodies(plan, roots, |ops, _, pending| {
+        changes = ops.iter().any(|op| {
             let id = op.args[0] as u32;
-            match op.op {
-                Opcode::LoadDerive if seen.insert(id) => {
-                    pending.push(plan.derives[id as usize].body)
-                }
-                Opcode::LoadSlot if changing_slot(plan, id) => return true,
-                _ => {}
+            if op.op == Opcode::LoadDerive {
+                pending.push(plan.derives[id as usize].body);
             }
+            op.op == Opcode::LoadSlot && changing_slot(plan, id)
+        });
+        if changes {
+            pending.clear();
         }
-    }
-    false
+    });
+    changes
 }
 pub(crate) fn reads_state(plan: &Plan, code: Code) -> bool {
     access(plan, code, Opcode::LoadSlot)
@@ -1425,19 +1425,18 @@ pub(crate) fn focus_placement(plan: &Plan) -> bool {
         return false;
     }
     let mut changes = false;
-    view_inputs(plan, placement(plan), false, |op, id| match op {
+    view_inputs(plan, placement(plan).collect(), false, |op, id| match op {
         Opcode::LoadSlot => changes |= !crate::bindings::fixed_slot(plan, id),
         op => changes |= reads_request_state(op),
     });
     changes
 }
 
-pub(crate) fn placement(plan: &Plan) -> Vec<Code> {
+pub(crate) fn placement<'a>(plan: &'a Plan) -> impl Iterator<Item = Code> + 'a {
     plan.regions
         .iter()
         .filter(|r| crate::regions::included(plan, r.parent, r.arm))
         .flat_map(|r| [r.subject, r.key])
-        .collect()
 }
 
 pub(crate) fn view_inputs(

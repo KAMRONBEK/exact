@@ -278,7 +278,8 @@ fn emit(
         ])
         .arg(format!("--target={TARGET_ECMASCRIPT_EDITION}"))
         .env_remove("NODE_PATH")
-        .output()?;
+        .output()
+        .map_err(|error| crate::cannot_start(Path::new(bundler.get_program()), error))?;
     if !out.status.success() {
         return Err(bundle_error(String::from_utf8_lossy(&out.stderr).trim()));
     }

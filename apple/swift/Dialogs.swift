@@ -963,8 +963,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     }
     return found
   }
-  func returnFocus(_ view: UIView?) { focusSheet("close", view) }
-  private func focusSheet(_ phase: String, _ target: UIView?) {
+  func returnFocus(_ element: NSObject?) { focusSheet("close", element) }
+  private func focusSheet(_ phase: String, _ target: NSObject?) {
     UIAccessibility.post(notification: .screenChanged, argument: target)
     auditDialogFocus(phase, target?.accessibilityLabel.map { [$0] } ?? [])
   }

@@ -34,6 +34,41 @@ fn unused_tables_leave_the_page_byte_identical() {
 }
 
 #[test]
+fn only_a_live_standalone_document_can_save_a_language() {
+    let source = r#"routes nav:
+  home "/" render=build
+component App:
+  action choose:
+    setLocale("de")
+  view:
+    button "Deutsch" press=choose
+"#;
+    let (_temp, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    install_tables(&request.app);
+    let embedded = crate::build_embed(&request, &Default::default());
+    request.fragment = Some("guest".into());
+    request.out = request.out.with_file_name("fragment");
+    let fragment = crate::build(&request);
+    request.fragment = None;
+    request.out = request.out.with_file_name("snapshot");
+    fs::write(
+        request.app.join("app.json"),
+        r#"{"name":"Test","app":{"id":"dev.exact.test","name":"Test"},"web":{"url_states":["/"],"snapshots":{}}}"#,
+    )
+    .unwrap();
+    for result in [embedded, fragment, crate::build(&request)] {
+        assert!(
+            result.findings.iter().any(|f| f
+                .message
+                .contains("setLocale needs a live standalone document")),
+            "{:?}",
+            result.findings
+        );
+    }
+}
+
+#[test]
 fn localized_text_byte_row_and_separate_translation_assets() {
     let app = crate::expr_tests::repository().join("apps/web-fixture/texts");
     let source = fs::read_to_string(app.join("app.contract")).unwrap();
@@ -49,6 +84,7 @@ fn localized_text_byte_row_and_separate_translation_assets() {
             assert!(failures.is_empty(), "{}", failures.join("\n"));
         }
         assert!(!html.contains("Dinge") && !html.contains("Sachen"));
+        assert!(!html.contains("localStorage") && !html.contains("setLocale"));
         let asset =
             |locale| fs::read_to_string(request.out.join(format!("exact-texts/{locale}.json")));
         assert_eq!(

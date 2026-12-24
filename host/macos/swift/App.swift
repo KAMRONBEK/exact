@@ -60,6 +60,18 @@ extension ExactWindow {
   }
 }
 
+extension NSWindow {
+  /// Puts the top edge back after the title bar changed around the same content, unless that makes
+  /// a window that fitted the screen leave it.
+  func keepTop(of before: NSRect) {
+    let settled = frame.offsetBy(dx: 0, dy: before.maxY - frame.maxY)
+    guard settled != frame, let visible = (screen ?? .main)?.visibleFrame,
+      visible.contains(settled) || !visible.contains(before)
+    else { return }
+    setFrame(settled, display: false)
+  }
+}
+
 @main
 final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   private var window: ExactWindow?
@@ -206,7 +218,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   }
 
   @MainActor private func installStandardMenuBar() {
-    let mainMenu = NSMenu()
+    let mainMenu = AppMenuBar()
     func section(_ name: String) -> NSMenu {
       let item = macMenuSection(name, title: macMenuTitle(name))
       mainMenu.addItem(item)

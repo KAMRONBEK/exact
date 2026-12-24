@@ -307,6 +307,7 @@ pub type RegionShape = fn(
         crate::AdmissionHost,
         StyleUnit,
         exact_core::keyed::tree::StyleOf<Value>,
+        Option<crate::StyleColumn>,
     )>,
     Option<&'static crate::ColumnLink>,
 ) -> Result<(), &'static str>;

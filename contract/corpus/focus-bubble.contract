@@ -30,3 +30,10 @@ component FocusBubble:
         column focusin=stopped focusout=stopped:
           input id="stopA" testId="stopA" aria-label="Stop A"
           input id="stopB" testId="stopB" aria-label="Stop B"
+      for paneId in ["folder", "note"] key=paneId:
+        Pane(paneId=paneId, entered=entered, left=left)
+
+component Pane(paneId: string, entered: action(FocusEvent), left: action(FocusEvent)):
+  view:
+    column focusin=entered focusout=left:
+      button paneId id=paneId tabindex=0 testId=paneId

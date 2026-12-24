@@ -252,11 +252,9 @@ impl SwiftHooks {
         swift_sources! { out;
             chrome && menus => ["@MainActor @inline(__always) func settleBarSelection(_ host: SessionView, _ accepted: Bool) { BarPop.settle(host, accepted) }\n"];
             chrome && !menus => ["@MainActor @inline(__always) func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMenu? { nil }\n"];
-            menus => [
-                "@MainActor func menuSymbol(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) -> UIImage? {\n",
-                swift(contexts && images, "var ids = [id] + scene.children(id)\nreturn host.buttonSymbol(scene, &ids)?.1\n", "return nil\n"),
-                "}\n"
-            ] else "@inline(__always) func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n";
+            menus && images => [include_str!("../../../swift/MenuSymbol.swift")];
+            menus && !images => ["@MainActor func menuSymbol(_ host: SessionView, _ scene: Snapshot, _ id: UInt32, render: Bool) -> (key: String?, image: UIImage?) { (nil, nil) }\n"];
+            !menus => ["@inline(__always) func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n"];
             !(menus && contexts) => ["@inline(__always) func bindLinkMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n"];
         }
     }
@@ -300,7 +298,7 @@ pub(super) struct LayoutPan {
     selection: bool,
 }
 
-pub(super) fn layout_pan(plan: &exact_plan::Plan, reloadable: bool) -> Option<LayoutPan> {
+pub(super) fn layout_pan(plan: &exact_plan::Plan) -> Option<LayoutPan> {
     use exact_core_plan::presentation::{hears_pan, resolve};
     use exact_core_plan::{handles, mount_parents, node_bindings, selection_binding};
     // A region, component or slot can add children beyond the static node tree.
@@ -315,8 +313,7 @@ pub(super) fn layout_pan(plan: &exact_plan::Plan, reloadable: bool) -> Option<La
     hears_pan(plan).then(|| LayoutPan {
         // The pan handler (bit 2) and explicit axis (bit 1) must share a row.
         axis: resolve(plan).iter().any(|(_, row)| row.touch & 6 == 6),
-        selection: reloadable
-            || exact_core_plan::uses_text_selection(plan) && candidates.any(under_pan),
+        selection: exact_core_plan::uses_text_selection(plan) && candidates.any(under_pan),
     })
 }
 

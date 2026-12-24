@@ -184,7 +184,8 @@ export function invoke(op:string,args:unknown) {
             "--tsconfig-raw={}",
         ])
         .env_remove("NODE_PATH")
-        .output()?;
+        .output()
+        .map_err(|error| crate::cannot_start(tools.bundler(), error))?;
     if !out.status.success() {
         return Err(bundle_error(String::from_utf8_lossy(&out.stderr).trim()));
     }

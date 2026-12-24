@@ -120,6 +120,7 @@ helpers! {
         "queueMicrotask(()=>{if(!handled)reportError(e)});throw e;}"
     ),
     Finite => include_str!("finite.js"),
+    FiniteParts => include_str!("finite-parts.js"),
     Data => include_str!("dataset.js"),
     Date => include_str!("format-date.js"),
     Day => include_str!("format-day.js"),

@@ -850,7 +850,8 @@ final class MacEditorWait {
   @inline(__always) func resume(_ host: SessionView) {}
 }
 "#);
-    if selected.opening_keys {
+    let replay_keys = selected.opening_keys || selected.ordered_keys;
+    if replay_keys {
         swift_sources!(swift; selected.field => [r#"// A replayed sendEvent bypasses AppKit's Edit menu. Keep the original event
 // until focus settles, then validate the standard item against this window's editor.
 @MainActor private func macStandardEdit(_ event: NSEvent) -> NSMenuItem? {
@@ -869,11 +870,15 @@ final class MacEditorWait {
 extension ExactWindow {
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     if super.performKeyEquivalent(with: event) { return true }
-    guard let host = sessionView, host.openingKeys.isOpening || host.shortcutInput.hasPendingKey,
+    guard let host = sessionView, "#,
+            optional(selected.opening_keys, "host.openingKeys.isOpening || "),
+            r#"host.shortcutInput.hasPendingKey,
       let session = host.session, !host.retired, host.isWindowKey,
       event.window == nil || event.window === self, macStandardEdit(event) != nil
     else { return false }
-    return host.openingKeys.hold(event, host) || host.shortcutInput.hold(event, session)
+    return "#,
+            optional(selected.opening_keys, "host.openingKeys.hold(event, host) || "),
+            r#"host.shortcutInput.hold(event, session)
   }
 }
 
@@ -896,6 +901,10 @@ extension ExactWindow {
     swift_sources!(swift; selected.ordered_keys => [include_str!("../swift/WorkerShortcut.swift")]
         else r#"struct AppShortcutInput {
   var hasPendingKey: Bool { false }
+  @inline(__always) func waitingForFocus(_ session: UnsafeMutableRawPointer) -> Bool { false }
+  @inline(__always) func postFocus(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot, _ kind: UInt32) -> Bool {
+    postAppNativeEvent(session, target, kind, "", snapshot)
+  }
   @inline(__always) func cancel() {}
   @inline(__always) func hold(_ event: NSEvent, _ session: UnsafeMutableRawPointer) -> Bool { false }
   @inline(__always) func postKey(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot, _ event: NSEvent, composing: Bool = false) -> Bool {
@@ -934,8 +943,7 @@ struct MacPointerInput {
 @inline(__always) func applyMacPointerTarget(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32) {}
 "#);
     swift.push_str("extension ExactWindow {\n  override func sendEvent(_ event: NSEvent) {\n");
-    let routing =
-        selected.opening_keys || selected.editor_keys || selected.pointer || selected.shortcuts;
+    let routing = replay_keys || selected.editor_keys || selected.pointer || selected.shortcuts;
     swift_sources!(swift; routing => [
         "    if let host = sessionView, let session = host.session {\n",
         optional(selected.opening_keys, "      if host.openingKeys.hold(event, host) { return }\n"),

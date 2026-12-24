@@ -72,6 +72,11 @@ where
         writes: Vec<Write>,
         arrival: Option<Arrival>,
     ) -> Verdict {
+        #[cfg(exact_mac_focus)]
+        let (verdict, writes) = {
+            let mut writes = writes;
+            (self.flush_removed_focus(verdict, &mut writes), writes)
+        };
         #[cfg(exact_engine_development)]
         let (verdict, writes) = {
             let mut writes = writes;

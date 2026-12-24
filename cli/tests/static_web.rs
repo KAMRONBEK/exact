@@ -347,3 +347,127 @@ fn exact_build_web_writes_site_and_artifacts_and_refuses_missing_app() {
         .unwrap();
     assert_ne!(refused.status.code(), Some(0), "missing app must refuse");
 }
+
+#[test]
+fn seeded_typescript_tools_that_cannot_install_or_start_are_no_fault_of_the_app() {
+    use exact_toolchain::{component_entry, Component, AIRGAPPED_ORIGIN, TARGET};
+    use std::{fs, path::Path};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let write = |name: &str, bytes: &[u8]| {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    };
+    let copy = |from: &str, to: &str, names: &[&str]| {
+        let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../apps")
+            .join(from);
+        for name in names {
+            write(&format!("{to}/{name}"), &fs::read(from.join(name)).unwrap());
+        }
+    };
+    let trusted = |app: &str| {
+        let path = root.join(app).join("app.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        manifest["modules"] = serde_json::json!(["app-sources"]);
+        fs::write(path, manifest.to_string()).unwrap();
+    };
+    let data = ["app.contract", "app.json", "app.ts"];
+    // app.ts is checked, bundled as a browser module, or linked to a local module.
+    copy("web-fixture/data", "checked", &data);
+    copy("web-fixture/data", "bundled", &data);
+    trusted("bundled");
+    copy("process-identity", "local", &data);
+    let module = [
+        "modules/diagnostics/module.contract",
+        "modules/diagnostics/web/index.mjs",
+    ];
+    copy("process-identity", "local", &module);
+    // Without app.ts, only the module itself needs the bundler.
+    let provider = [
+        "modules/item-code/module.contract",
+        "modules/item-code/web/index.mjs",
+    ];
+    copy("shop", "provider", &provider);
+    write(
+        "provider/app.contract",
+        b"use normalize from \"local/item-code\"\ncomponent App:\n  state code = \"a\"\n  mutation answer as shape string then finish\n  action look:\n    send answer = normalize(value=code)\n  action finish:\n    code = \"b\"\n  view:\n    button \"Look\" press=look\n",
+    );
+    write(
+        "provider/app.json",
+        br#"{"name": "Provider", "app": {"name": "Provider", "id": "com.example.provider"}, "packages": ["local/item-code"]}"#,
+    );
+    // A page account bundles app.ts, or its own web entry.
+    let contract = "type Account = { state: string, subject: string, error: string, }\ncomponent App:\n  state draft = \"sample\"\n  resource session = exactAccount() as shape Account\n  resource points = rate(draft) as shape number else empty()\n  view:\n    text `${points}`\n";
+    for app in ["account", "entry"] {
+        write(&format!("{app}/app.contract"), contract.as_bytes());
+        write(
+            &format!("{app}/app.json"),
+            include_bytes!("../../web/tests/auth-cookie/app.json"),
+        );
+        write(
+            &format!("{app}/app.ts"),
+            b"export function rate(s: string): number { return s.length }",
+        );
+    }
+    trusted("entry");
+    write(
+        "entry/modules/web/index.mjs",
+        b"export function implementation() { return { rate: () => 1 }; }",
+    );
+
+    fs::create_dir(root.join("origin")).unwrap();
+    let core = |parts: serde_json::Value| {
+        let entry = component_entry(Component::Core, TARGET);
+        let manifest = serde_json::json!({
+            "version": 2, "commit": "a".repeat(40), "component": "core", "target": TARGET,
+            "files": {(entry): {"sha256": "b".repeat(64), "bytes": 1, "executable": true}},
+            "parts": parts
+        });
+        write("cache/core/manifest.json", manifest.to_string().as_bytes());
+    };
+    let run = |app: &str, tools: &str, args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(root.join(app))
+            .args(args)
+            .arg("--json")
+            .env_remove("EXACT_TOOLCHAIN_APP")
+            .env("EXACT_TS_TOOLS_DIR", root.join(tools))
+            .env("EXACT_TOOLCHAIN_ROOT", root.join("cache/core"))
+            .env("EXACT_TOOLCHAIN_ORIGIN", root.join("origin"))
+            .env(AIRGAPPED_ORIGIN, root.join("origin"))
+            .output()
+            .unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        (output.status.code(), report["findings"][0]["id"].clone())
+    };
+    let refused = |tools: &str, id: &str| {
+        let expected = (Some(3), serde_json::json!(id));
+        for app in [
+            "checked", "bundled", "local", "provider", "account", "entry",
+        ] {
+            let publish = ["--static-web", "build", ".", "--out", "../site"];
+            assert_eq!(run(app, tools, &publish), expected, "{app}");
+            assert!(!root.join("site").exists(), "{app}");
+        }
+        assert_eq!(run("checked", tools, &["check", "web"]), expected);
+    };
+
+    core(serde_json::json!({}));
+    let skipped = (Some(0), serde_json::json!("web.ts-check-skipped"));
+    assert_eq!(run("checked", "absent", &["check", "web"]), skipped);
+    for name in ["broken/bin/esbuild", "broken/lib/tsc"] {
+        write(
+            &format!("{name}{}", std::env::consts::EXE_SUFFIX),
+            b"no program",
+        );
+    }
+    refused("broken", "toolchain.execute");
+    // The origin holds no archive for the tools that this core pins.
+    core(serde_json::json!({
+        "typescript": {"sha256": "c".repeat(64), "archive_bytes": 1}
+    }));
+    refused("absent", "toolchain.archive-unavailable");
+}

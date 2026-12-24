@@ -26,6 +26,9 @@ component App:
   state draft = ""
   state locked = false
   state visits = 0
+  state entries = 0
+  action visit:
+    entries = entries + 1
   state sidebar = true
   action toggle:
     sidebar = !sidebar
@@ -52,8 +55,9 @@ component App:
               input bind=query aria-label="Filter" testId="filter"
               input bind=filter aria-label="Fixed Filter" testId="fixed" width=160 height=28 focus=entered disabled=locked
               input value=draft change=save aria-label="Draft" testId="draft" width=160 height=28
-              row:
-                button "Open" press=open testId="open"
+              row focusin=visit:
+                button "Open" press=open testId="open" tabindex=0
+                text `${entries}` testId="entries"
                 button "Preview" press=preview testId="preview"
                 text `${visits}` testId="visits"
                 text (splitCollapsed(nav, "home") ? "List" : "Shortcuts") testId="layout"

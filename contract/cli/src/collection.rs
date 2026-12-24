@@ -129,7 +129,11 @@ pub(crate) fn compile_in(
     )?;
     let map = map.expect("a mapped compile has a map");
     if let Some(target) = target {
-        map.check_host_support(target)?;
+        let plan = match &lowered {
+            contract_lower::LoweredPlan::Ordinary(plan) => plan,
+            contract_lower::LoweredPlan::Collection(plan, _) => plan.plan(),
+        };
+        map.check_host_support(target, plan)?;
     }
     Ok(match lowered {
         contract_lower::LoweredPlan::Ordinary(plan) => PortCompiled::Ordinary(plan, map),

@@ -21,6 +21,8 @@ pub(crate) enum Carried {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Attachment {
     Listener,
+    /// A listener of what an image, a frame, a video or a sound reports. It can report before the page's script runs.
+    Media,
     Capture,
     Hover,
     Pointer,
@@ -81,7 +83,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Blur => Disposition::Lowered(Lowered { dom: "blur", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
         E::Key => Disposition::Lowered(Lowered { dom: "keydown", inline: false, carried: Carried::Key, attachment: Attachment::Listener }),
         E::Submit => Disposition::Lowered(Lowered { dom: "submit", inline: false, carried: Carried::None, attachment: Attachment::Form }),
-        E::Load => Disposition::Lowered(Lowered { dom: "load", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
+        E::Load => Disposition::Lowered(Lowered { dom: "load", inline: false, carried: Carried::None, attachment: Attachment::Media }),
         E::Message => Disposition::Lowered(Lowered { dom: "message", inline: false, carried: Carried::Fixed(&["e.data==null?'':String(e.data)"]), attachment: Attachment::Listener }),
         E::Contextmenu => Disposition::Lowered(Lowered { dom: "contextmenu", inline: false, carried: Carried::Fixed(POINTER_ARGS), attachment: Attachment::Listener }),
         E::Dblclick => Disposition::Lowered(Lowered { dom: "dblclick", inline: false, carried: Carried::None, attachment: Attachment::Gesture }),
@@ -94,20 +96,20 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Reorderdrop => Disposition::Lowered(Lowered { dom: "reorderdrop", inline: false, carried: Carried::Fixed(&["e.item", "e.before", "[e.from,e.to]"]), attachment: Attachment::Reorder }),
         E::Reachstart => Disposition::Lowered(Lowered { dom: "reachstart", inline: false, carried: Carried::None, attachment: Attachment::Edge }),
         E::Reachend => Disposition::Lowered(Lowered { dom: "reachend", inline: false, carried: Carried::None, attachment: Attachment::Edge }),
-        E::Loadedmetadata => Disposition::Lowered(Lowered { dom: "loadedmetadata", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
-        E::Durationchange => Disposition::Lowered(Lowered { dom: "durationchange", inline: false, carried: Carried::Fixed(MEDIA_DURATION_ARGS), attachment: Attachment::Listener }),
-        E::Timeupdate => Disposition::Lowered(Lowered { dom: "timeupdate", inline: false, carried: Carried::Fixed(MEDIA_TIME_ARGS), attachment: Attachment::Listener }),
-        E::Play => Disposition::Lowered(Lowered { dom: "play", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
-        E::Playing => Disposition::Lowered(Lowered { dom: "playing", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
-        E::Pause => Disposition::Lowered(Lowered { dom: "pause", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
-        E::Ended => Disposition::Lowered(Lowered { dom: "ended", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
-        E::Waiting => Disposition::Lowered(Lowered { dom: "waiting", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
-        E::Seeking => Disposition::Lowered(Lowered { dom: "seeking", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
-        E::Seeked => Disposition::Lowered(Lowered { dom: "seeked", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
-        E::Ratechange => Disposition::Lowered(Lowered { dom: "ratechange", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
-        E::Volumechange => Disposition::Lowered(Lowered { dom: "volumechange", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
-        E::Error => Disposition::Lowered(Lowered { dom: "error", inline: false, carried: Carried::Fixed(MEDIA_ERROR_ARGS), attachment: Attachment::Listener }),
-        E::Canplay => Disposition::Lowered(Lowered { dom: "canplay", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
+        E::Loadedmetadata => Disposition::Lowered(Lowered { dom: "loadedmetadata", inline: false, carried: Carried::None, attachment: Attachment::Media }),
+        E::Durationchange => Disposition::Lowered(Lowered { dom: "durationchange", inline: false, carried: Carried::Fixed(MEDIA_DURATION_ARGS), attachment: Attachment::Media }),
+        E::Timeupdate => Disposition::Lowered(Lowered { dom: "timeupdate", inline: false, carried: Carried::Fixed(MEDIA_TIME_ARGS), attachment: Attachment::Media }),
+        E::Play => Disposition::Lowered(Lowered { dom: "play", inline: false, carried: Carried::None, attachment: Attachment::Media }),
+        E::Playing => Disposition::Lowered(Lowered { dom: "playing", inline: false, carried: Carried::None, attachment: Attachment::Media }),
+        E::Pause => Disposition::Lowered(Lowered { dom: "pause", inline: false, carried: Carried::None, attachment: Attachment::Media }),
+        E::Ended => Disposition::Lowered(Lowered { dom: "ended", inline: false, carried: Carried::None, attachment: Attachment::Media }),
+        E::Waiting => Disposition::Lowered(Lowered { dom: "waiting", inline: false, carried: Carried::None, attachment: Attachment::Media }),
+        E::Seeking => Disposition::Lowered(Lowered { dom: "seeking", inline: false, carried: Carried::None, attachment: Attachment::Media }),
+        E::Seeked => Disposition::Lowered(Lowered { dom: "seeked", inline: false, carried: Carried::None, attachment: Attachment::Media }),
+        E::Ratechange => Disposition::Lowered(Lowered { dom: "ratechange", inline: false, carried: Carried::None, attachment: Attachment::Media }),
+        E::Volumechange => Disposition::Lowered(Lowered { dom: "volumechange", inline: false, carried: Carried::None, attachment: Attachment::Media }),
+        E::Error => Disposition::Lowered(Lowered { dom: "error", inline: false, carried: Carried::Fixed(MEDIA_ERROR_ARGS), attachment: Attachment::Media }),
+        E::Canplay => Disposition::Lowered(Lowered { dom: "canplay", inline: false, carried: Carried::None, attachment: Attachment::Media }),
         E::Pancancel => Disposition::Lowered(Lowered { dom: "pancancel", inline: false, carried: Carried::None, attachment: Attachment::LayoutPan }),
         E::Pan => Disposition::Lowered(Lowered { dom: "pan", inline: false, carried: Carried::Fixed(PAN_RELEASE_ARGS), attachment: Attachment::LayoutPan }),
         E::Select => Disposition::Lowered(Lowered { dom: "select", inline: false, carried: Carried::Selection, attachment: Attachment::Listener }),
@@ -357,6 +359,20 @@ pub(crate) fn extended_events(
 pub(crate) fn kinds(plan: &Plan) -> Vec<EventKind> {
     plan.handlers.iter().map(|handler| handler.event).collect()
 }
+/// The names of the media events that the document sends to `node`. The events of a native view
+/// and of a canvas come from their modules.
+pub(crate) fn media(plan: &Plan, node: &NodesRow) -> Vec<&'static str> {
+    use exact_kernel_style::NodeType::{Canvas, NativeView};
+    if [NativeView as u8, Canvas as u8].contains(&node.node_type) {
+        return vec![];
+    }
+    node.handlers
+        .iter()
+        .filter_map(|id| admit_for(plan.handler(id).event, true).ok())
+        .filter(|row| row.attachment == Attachment::Media)
+        .map(|row| row.dom)
+        .collect()
+}
 
 pub(crate) fn source_selection(plan: &Plan, node: &NodesRow) -> bool {
     use exact_kernel_style::NodeType;
@@ -468,7 +484,7 @@ pub(crate) fn direct_form_runtime() -> String {
         &RowHooks::plain(),
     )
 }
-pub(crate) fn runtime_for_plan(plan: &Plan, multi: bool, input: bool) -> String {
+pub(crate) fn runtime_for_plan(plan: &Plan, multi: bool, input: bool, early: String) -> String {
     runtime_for(
         &kinds(plan),
         multi,
@@ -482,6 +498,7 @@ pub(crate) fn runtime_for_plan(plan: &Plan, multi: bool, input: bool) -> String 
             layout_pan: layout_pan(plan),
             source_selection: selects_source(plan),
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
+            early_media: early,
             settle_cancelled_input: plan.router.is_none(),
             ..RowHooks::plain()
         },
@@ -602,11 +619,14 @@ fn runtime_for(
         out.push_str("if(row.event[1]==='Form'){n._submitRun=row.press;n.setAttribute('data-submit','');return;}");
     }
     if has(Attachment::Navigation) {
-        out.push_str(if hooks.retain_events {
-            "if(row.event[1]==='Navigation'){n._navigateRun=row.press;if(n.dataset.routeNavigate!=='')n.dataset.routeNavigate='';return;}"
-        } else {
-            "if(row.event[1]==='Navigation'){n._navigateRun=row.press;n.setAttribute('data-route-navigate','');return;}"
-        });
+        let mark = choose(
+            hooks.retain_events,
+            "if(n.dataset.routeNavigate!=='')n.dataset.routeNavigate='';",
+            "n.setAttribute('data-route-navigate','');",
+        );
+        out.push_str("if(row.event[1]==='Navigation'){n._navigateRun=row.press;");
+        out.push_str(mark);
+        out.push_str("return;}");
     }
     if has(Attachment::Edge) {
         let edge = reach::runtime(
@@ -619,11 +639,9 @@ fn runtime_for(
             hooks.window_margin.1,
         );
         out = edge + &out;
-        out.push_str(if multi {
-            "if(row.event[1]==='Edge'){n._eventRun=row.press;listEdge(n,row);return;}"
-        } else {
-            "if(row.event[1]==='Edge'){listEdge(n,row);return;}"
-        });
+        out.push_str("if(row.event[1]==='Edge'){");
+        out.push_if(multi, "n._eventRun=row.press;");
+        out.push_str("listEdge(n,row);return;}");
     }
     let attach = choose(
         multi,
@@ -805,11 +823,11 @@ fn runtime_for(
         ));
         out.push_str(ROOT_CAPTURE);
     }
-    out.push_str(if hooks.text_input {
-        "n.addEventListener(row.event[0],run,row.event[1]==='Capture');}"
-    } else {
-        "n.addEventListener(row.event[0],e=>{run(e)},row.event[1]==='Capture');}"
-    });
+    // The attachments finish first.
+    out.push_str(&hooks.early_media);
+    out.push_str("n.addEventListener(row.event[0],");
+    out.push_str(choose(hooks.text_input, "run", "e=>{run(e)}"));
+    out.push_str(",row.event[1]==='Capture');}");
     removal + &out
 }
 pub(crate) fn picture_lifecycle(kinds: &[EventKind]) -> bool {
@@ -865,8 +883,9 @@ pub(crate) fn wire(
     multi: bool,
     runtime: &str,
     anchor: &str,
+    early: String,
 ) -> Result<String, String> {
-    let helper = runtime_for_plan(plan, multi, true);
+    let helper = runtime_for_plan(plan, multi, true, early);
     if helper.is_empty() {
         return Ok(runtime.into());
     }
@@ -874,18 +893,15 @@ pub(crate) fn wire(
 }
 
 fn attachment(multi: bool, click: &str, retain_events: bool, native_views: bool) -> String {
-    if multi {
-        let clear = if native_views {
-            "if(!row.nativeView&&node.onclick)node.onclick=null;"
-        } else if retain_events {
-            "if(node.onclick)node.onclick=null;"
-        } else {
-            "node.onclick=null;"
-        };
-        format!("if(row.events){{for(const event of row.events)attachEvent(node,event);{clear}node._press=null;}}else if(row.event)attachEvent(node,row);else{{{click}}}")
-    } else {
-        format!("if(row.event)attachEvent(node,row);else{{{click}}}")
-    }
+    let clear = match (native_views, retain_events) {
+        (true, _) => "if(!row.nativeView&&node.onclick)",
+        (_, true) => "if(node.onclick)",
+        _ => "",
+    };
+    let events = optional(multi, || {
+        format!("if(row.events){{for(const event of row.events)attachEvent(node,event);{clear}node.onclick=null;node._press=null;}}else ")
+    });
+    format!("{events}if(row.event)attachEvent(node,row);else{{{click}}}")
 }
 
 pub(crate) fn row_wire(
@@ -898,17 +914,13 @@ pub(crate) fn row_wire(
     routed: bool,
 ) -> Result<(String, String), String> {
     let helper = runtime_for(kinds, multi, false, cold, routed, rows);
-    let press = if rows.native_views {
-        "if(!row.nativeView)node.onclick=row.press?node._door:null;"
-    } else {
-        "node.onclick=row.press?node._door:null;"
-    };
     let mut click = rows.click.to_owned();
     click.push_if(
         rows.retain_events,
         "if(node.onclick!==(row.press?node._door:null))",
     );
-    click.push_str(press);
+    click.push_if(rows.native_views, "if(!row.nativeView)");
+    click.push_str("node.onclick=row.press?node._door:null;");
     if rows.native_views || rows.file_input || kinds.iter().any(|kind| multi || extended(*kind)) {
         click = attachment(multi, &click, rows.retain_events, rows.native_views);
     }

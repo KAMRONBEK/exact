@@ -883,8 +883,8 @@ def check_packed_typescript(root, release, record, origin, env):
     (cache / tools["hash"] / "lib/tsc").unlink()
     damaged = run(*check)
     error, = json.loads(damaged.stdout)["findings"]
-    assert damaged.returncode == 3 and error["id"] == "web.environment", damaged
-    assert "lib/tsc" in error["message"], error
+    assert damaged.returncode == 3 and error["id"] == "toolchain.manifest-mismatch", damaged
+    assert "lib/tsc" in error["message"] and "exact check web" in error["message"], error
 
 
 class Prebuilt(unittest.TestCase):

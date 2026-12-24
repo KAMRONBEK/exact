@@ -1,50 +1,57 @@
 use super::isolated;
 
 use exact_windows::{run_with_calls, Answer, Calls, Sources};
-use std::time::{Duration, Instant};
+use std::{
+    os::windows::io::AsRawHandle,
+    thread::JoinHandle,
+    time::{Duration, Instant},
+};
 use windows::Win32::{
-    System::{
-        Com::*,
-        StationsAndDesktops::*,
-        Threading::{GetCurrentProcessId, GetCurrentThreadId},
-        Variant::VARIANT,
-    },
+    System::{Com::*, StationsAndDesktops::*, Threading::GetCurrentThreadId, Variant::VARIANT},
     UI::Accessibility::*,
 };
 use windows_sys::{
     core::w,
     Win32::{
         Foundation::HWND,
+        System::Threading::GetThreadId,
         UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
 };
 
-struct App<const MODIFIED: bool, const GRANTED: bool>;
+const BARE: usize = 0;
+const MODIFIED: usize = 1;
+const NO_GRANT: usize = 2;
+const CUSTOM_TITLE: usize = 3;
 
-impl<const M: bool, const G: bool> Calls for App<M, G> {
+struct App<const CASE: usize>;
+
+impl<const CASE: usize> Calls for App<CASE> {
     fn call(&mut self, _: &str, _: &[exact_plan::Value], _: Answer) {
         unreachable!()
     }
 }
 
-impl<const M: bool, const G: bool> Sources for App<M, G> {
+impl<const CASE: usize> Sources for App<CASE> {
     const NAMES: &'static [&'static str] = &[];
     const COMMAND_BUTTONS: bool = true;
-    const MANIFEST: Option<&'static str> = if G {
+    const MANIFEST: Option<&'static str> = if matches!(CASE, BARE | MODIFIED) {
         Some(r#"{"grants":["device.global-shortcuts"]}"#)
     } else {
         None
     };
-    const GLOBAL_SHORTCUT: Option<&'static str> = Some(if M {
-        "Control+Shift+PrintScreen"
-    } else {
-        "PrintScreen"
-    });
+    #[cfg(feature = "titlebar")]
+    const TITLE_BAR: bool = CASE == CUSTOM_TITLE;
+    const GLOBAL_SHORTCUT: Option<&'static str> = match CASE {
+        CUSTOM_TITLE => None,
+        MODIFIED => Some("Control+Shift+PrintScreen"),
+        _ => Some("PrintScreen"),
+    };
 }
 
-fn run<const M: bool, const G: bool>() -> Result<(), String> {
+fn run<const CASE: usize>() -> Result<(), String> {
     // Each registration must pick its own name. The other one would add 100.
-    let (key, other) = if M {
+    let (key, other) = if CASE == MODIFIED {
         ("Control+Shift+PrintScreen", "PrintScreen")
     } else {
         ("PrintScreen", "Control+Shift+PrintScreen")
@@ -68,38 +75,28 @@ fn run<const M: bool, const G: bool>() -> Result<(), String> {
         button "Other" press=add aria-keyshortcuts="{key}"
 "#
     );
-    run_with_calls(contract::compile(&source).unwrap(), App::<M, G>)
+    run_with_calls(contract::compile(&source).unwrap(), App::<CASE>)
 }
 
 #[track_caller]
-fn wait<T>(mut check: impl FnMut() -> Option<T>) -> T {
+fn wait<T>(check: impl FnMut() -> Option<T>) -> T {
+    poll(check).expect("private window did not settle")
+}
+
+fn poll<T>(mut check: impl FnMut() -> Option<T>) -> Option<T> {
     let until = Instant::now() + Duration::from_secs(15);
     loop {
         if let Some(value) = check() {
-            return value;
+            return Some(value);
         }
-        assert!(Instant::now() < until, "private window did not settle");
+        if Instant::now() >= until {
+            return None;
+        }
         std::thread::sleep(Duration::from_millis(50));
     }
 }
 
 const MODIFIERS: u32 = MOD_CONTROL | MOD_SHIFT;
-
-/// This process's window with `title`, never another Exact window.
-unsafe fn titled(title: *const u16) -> Option<HWND> {
-    let mut hwnd = std::ptr::null_mut();
-    loop {
-        hwnd = FindWindowExW(std::ptr::null_mut(), hwnd, w!("ExactWindow"), title);
-        if hwnd.is_null() {
-            return None;
-        }
-        let mut owner = 0;
-        GetWindowThreadProcessId(hwnd, &mut owner);
-        if owner == GetCurrentProcessId() {
-            return Some(hwnd);
-        }
-    }
-}
 
 /// Wait until the window's title shows `expected`.
 #[track_caller]
@@ -117,36 +114,96 @@ unsafe fn shown(hwnd: HWND, expected: &str) {
     }
 }
 
-unsafe fn reserve(modifiers: u32) -> bool {
-    RegisterHotKey(std::ptr::null_mut(), 2, modifiers, VK_SNAPSHOT.into()) != 0
-}
+struct Reservation(i32);
 
-unsafe fn release() {
-    assert_ne!(UnregisterHotKey(std::ptr::null_mut(), 2), 0);
-}
-
-fn launch<const M: bool, const G: bool>() -> std::thread::JoinHandle<Result<(), String>> {
-    unsafe {
-        let owner = GetCurrentThreadId();
-        std::thread::spawn(move || {
-            SetThreadDesktop(GetThreadDesktop(owner).unwrap()).unwrap();
-            run::<M, G>()
-        })
+impl Reservation {
+    unsafe fn take(id: i32, modifiers: u32, key: u16) -> Option<Self> {
+        (RegisterHotKey(std::ptr::null_mut(), id, modifiers, key.into()) != 0).then(|| Self(id))
     }
 }
 
-fn refusal<const M: bool, const G: bool>() -> String {
-    let worker = launch::<M, G>();
-    wait(|| worker.is_finished().then_some(()));
-    worker.join().unwrap().unwrap_err()
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        let freed = unsafe { UnregisterHotKey(std::ptr::null_mut(), self.0) };
+        if !std::thread::panicking() {
+            assert_ne!(freed, 0);
+        }
+    }
 }
 
-fn background<const MODIFIED: bool>() {
-    let modifiers = if MODIFIED { MODIFIERS } else { 0 };
-    let worker = launch::<MODIFIED, true>();
+struct Worker(Option<JoinHandle<Result<(), String>>>);
+
+impl Worker {
+    unsafe fn window(&self) -> HWND {
+        let worker = self.0.as_ref().unwrap();
+        let thread = GetThreadId(worker.as_raw_handle());
+        wait(|| {
+            assert!(
+                !worker.is_finished(),
+                "window closed before its first frame"
+            );
+            let mut hwnd = std::ptr::null_mut();
+            loop {
+                hwnd = FindWindowExW(std::ptr::null_mut(), hwnd, w!("ExactWindow"), w!("Count 0"));
+                if hwnd.is_null() {
+                    return None;
+                }
+                if GetWindowThreadProcessId(hwnd, std::ptr::null_mut()) == thread {
+                    return Some(hwnd);
+                }
+            }
+        })
+    }
+
+    fn finish(mut self) -> Result<(), String> {
+        wait(|| self.0.as_ref().unwrap().is_finished().then_some(()));
+        self.0.take().unwrap().join().unwrap()
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        // Even a failed title check must release the chord and the process-wide class.
+        let Some(worker) = self.0.take() else { return };
+        let thread = unsafe { GetThreadId(worker.as_raw_handle()) };
+        let mut posted = false;
+        let stopped = poll(|| {
+            if !posted && !worker.is_finished() {
+                posted = unsafe { PostThreadMessageW(thread, WM_QUIT, 0, 0) } != 0;
+            }
+            worker.is_finished().then_some(())
+        });
+        if stopped.is_some() {
+            let _ = worker.join();
+        } else if !std::thread::panicking() {
+            panic!("window did not close");
+        }
+    }
+}
+
+fn launch<const CASE: usize>() -> Worker {
     unsafe {
-        let hwnd = wait(|| titled(w!("Count 0")));
-        assert!(!reserve(modifiers), "the window holds its chord");
+        let owner = GetCurrentThreadId();
+        Worker(Some(std::thread::spawn(move || {
+            SetThreadDesktop(GetThreadDesktop(owner).unwrap()).unwrap();
+            run::<CASE>()
+        })))
+    }
+}
+
+fn refusal<const CASE: usize>() -> String {
+    launch::<CASE>().finish().unwrap_err()
+}
+
+fn background<const CASE: usize>() {
+    let modifiers = if CASE == MODIFIED { MODIFIERS } else { 0 };
+    let worker = launch::<CASE>();
+    unsafe {
+        let hwnd = worker.window();
+        assert!(
+            Reservation::take(2, modifiers, VK_SNAPSHOT).is_none(),
+            "the window holds its chord"
+        );
         ShowWindowAsync(hwnd, SW_HIDE);
         wait(|| (IsWindowVisible(hwnd) == 0 && GetForegroundWindow() != hwnd).then_some(()));
         let chord = (VK_SNAPSHOT as isize) << 16 | modifiers as isize;
@@ -173,10 +230,8 @@ fn background<const MODIFIED: bool>() {
         EnableWindow(hwnd, 1);
         assert_eq!(IsWindowVisible(hwnd), 0);
         post(WM_CLOSE, 0, 0);
-        wait(|| worker.is_finished().then_some(()));
-        worker.join().unwrap().unwrap();
-        assert!(reserve(modifiers), "a closed window frees its chord");
-        release();
+        worker.finish().unwrap();
+        Reservation::take(2, modifiers, VK_SNAPSHOT).expect("a closed window frees its chord");
     }
 }
 
@@ -184,7 +239,7 @@ fn background<const MODIFIED: bool>() {
 #[ignore = "requires a Windows session for private desktop hotkey registration"]
 fn seeded_global_print_screen_belongs_to_one_background_window() {
     let _desktop = isolated::enter().unwrap();
-    let missing = refusal::<false, false>();
+    let missing = refusal::<NO_GRANT>();
     assert!(missing.contains("device.global-shortcuts"), "{missing}");
     use windows_sys::Win32::System::Registry::*;
     let mut enabled = 1u32;
@@ -200,16 +255,20 @@ fn seeded_global_print_screen_belongs_to_one_background_window() {
         )
     };
     if status == 0 && enabled == 0 {
-        background::<false>();
+        background::<BARE>();
     } else {
-        let reserved = refusal::<false, true>();
+        let reserved = refusal::<BARE>();
         assert!(reserved.contains("screen capture"), "{reserved}");
     }
-    background::<true>();
+    // Abandon an open window as a failed assertion would. The next launch
+    // needs both the same window class and the same chord.
+    let abandoned = launch::<MODIFIED>();
+    unsafe { abandoned.window() };
+    drop(abandoned);
+    background::<MODIFIED>();
     unsafe {
-        assert!(reserve(MODIFIERS));
-        let conflict = refusal::<true, true>();
-        release();
+        let _held = Reservation::take(2, MODIFIERS, VK_SNAPSHOT).unwrap();
+        let conflict = refusal::<MODIFIED>();
         assert!(conflict.contains("Control+Shift+PrintScreen"), "{conflict}");
     }
 }
@@ -229,17 +288,36 @@ impl IUIAutomationPropertyChangedEventHandler_Impl for Enabled_Impl {
     }
 }
 
-/// The shortcut already watches the buttons when a reader arrives.
+struct Apartment;
+
+impl Drop for Apartment {
+    fn drop(&mut self) {
+        unsafe { CoUninitialize() };
+    }
+}
+
 #[test]
 #[ignore = "requires a signed-in Windows session for UI Automation"]
 fn seeded_a_reader_hears_the_first_change_in_a_window_with_a_shortcut() {
+    first_change::<MODIFIED>();
+}
+
+#[cfg(all(feature = "titlebar", not(feature = "warp")))]
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn seeded_a_reader_hears_the_first_change_with_a_title_bar_and_no_shortcut() {
+    first_change::<CUSTOM_TITLE>();
+}
+
+fn first_change<const CASE: usize>() {
     let _desktop = isolated::enter().unwrap();
-    let worker = launch::<true, true>();
+    let worker = launch::<CASE>();
     unsafe {
-        let hwnd = wait(|| titled(w!("Count 0")));
+        let hwnd = worker.window();
         assert_ne!(PostMessageW(hwnd, WM_KEYDOWN, VK_F5.into(), 0), 0);
         shown(hwnd, "Count 10");
         CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
+        let _apartment = Apartment;
         let client: IUIAutomation =
             CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).unwrap();
         let window = windows::Win32::Foundation::HWND(hwnd);
@@ -259,18 +337,22 @@ fn seeded_a_reader_hears_the_first_change_in_a_window_with_a_shortcut() {
                 &[UIA_IsEnabledPropertyId],
             )
             .unwrap();
-        let chord = (VK_SNAPSHOT as isize) << 16 | MODIFIERS as isize;
-        assert_ne!(PostMessageW(hwnd, WM_HOTKEY, 1, chord), 0);
+        if CASE == CUSTOM_TITLE {
+            let invoke: IUIAutomationInvokePattern =
+                add.GetCurrentPatternAs(UIA_InvokePatternId).unwrap();
+            invoke.Invoke().unwrap();
+        } else {
+            let chord = (VK_SNAPSHOT as isize) << 16 | MODIFIERS as isize;
+            assert_ne!(PostMessageW(hwnd, WM_HOTKEY, 1, chord), 0);
+        }
         shown(hwnd, "Count 11");
         let change = changes.recv_timeout(Duration::from_secs(8));
         client
             .RemovePropertyChangedEventHandler(&add, &handler)
             .unwrap();
-        PostMessageW(hwnd, WM_CLOSE, 0, 0);
-        worker.join().unwrap().unwrap();
+        assert_ne!(PostMessageW(hwnd, WM_CLOSE, 0, 0), 0);
+        worker.finish().unwrap();
         assert_eq!(change, Ok(false));
-        drop((add, root, client));
-        CoUninitialize();
     }
 }
 
@@ -285,7 +367,10 @@ unsafe fn send(vk: u16, flags: u32) {
             },
         },
     };
-    assert_eq!(SendInput(1, &input, std::mem::size_of::<INPUT>() as i32), 1);
+    let sent = SendInput(1, &input, std::mem::size_of::<INPUT>() as i32);
+    if !std::thread::panicking() {
+        assert_eq!(sent, 1);
+    }
 }
 
 /// Releases the keys even when the test fails.
@@ -293,7 +378,7 @@ struct Keys;
 
 impl Drop for Keys {
     fn drop(&mut self) {
-        for vk in [VK_SNAPSHOT, VK_SHIFT, VK_CONTROL] {
+        for vk in [VK_F24, VK_SNAPSHOT, VK_SHIFT, VK_CONTROL] {
             unsafe { send(vk, KEYEVENTF_KEYUP) };
         }
     }
@@ -302,15 +387,12 @@ impl Drop for Keys {
 #[test]
 #[ignore = "requires a signed-in, unlocked desktop and sends Control+Shift+PrintScreen"]
 fn seeded_a_held_global_chord_runs_its_command_once_behind_other_windows() {
-    let worker = launch::<true, true>();
+    let worker = launch::<MODIFIED>();
     unsafe {
-        let hwnd = wait(|| titled(w!("Count 0")));
+        let hwnd = worker.window();
         ShowWindowAsync(hwnd, SW_HIDE);
         wait(|| (IsWindowVisible(hwnd) == 0 && GetForegroundWindow() != hwnd).then_some(()));
-        assert_ne!(
-            RegisterHotKey(std::ptr::null_mut(), 3, MODIFIERS, VK_F24.into()),
-            0
-        );
+        let barrier_key = Reservation::take(3, MODIFIERS, VK_F24).unwrap();
         let keys = Keys;
         for vk in [VK_CONTROL, VK_SHIFT, VK_SNAPSHOT] {
             send(vk, 0);
@@ -326,11 +408,11 @@ fn seeded_a_held_global_chord_runs_its_command_once_behind_other_windows() {
             let found = PeekMessageW(&mut barrier, std::ptr::null_mut(), WM_HOTKEY, WM_HOTKEY, 1);
             (found != 0).then_some(())
         });
-        UnregisterHotKey(std::ptr::null_mut(), 3);
+        drop(barrier_key);
         drop(keys);
         assert_ne!(PostMessageW(hwnd, WM_KEYDOWN, VK_F5.into(), 0), 0);
         shown(hwnd, "Count 11");
-        PostMessageW(hwnd, WM_CLOSE, 0, 0);
-        worker.join().unwrap().unwrap();
+        assert_ne!(PostMessageW(hwnd, WM_CLOSE, 0, 0), 0);
+        worker.finish().unwrap();
     }
 }

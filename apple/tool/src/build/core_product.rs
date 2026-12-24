@@ -629,7 +629,7 @@ pub fn select_code(links: &mut String, updates: bool, ibc: Option<&[u8]>) {
     if updates {
         exact_core_link::enable_plan_updates(links);
     } else if let Some(ibc) = ibc {
-        links.push_str(exact_js_ibex::links::for_module(ibc));
+        links.push_str(&exact_js_ibex::links::for_module(ibc));
     }
 }
 
@@ -765,6 +765,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.modal_blur, "exact_modal_blur"),
             (plan.key_routes, "exact_key_routes"),
             (plan.bar_menus, "exact_bar_menus"),
+            (plan.leading_titles, "exact_leading_titles"),
             (plan.shortcut_rows, "exact_shortcuts"),
             (plan.invokers, "exact_invokers"),
             (plan.arrangement, "exact_arrangement"),
@@ -810,6 +811,7 @@ fn dynamic_recipe(
         (true, DYNAMIC),
         (true, "exact_selection_events"),
         (true, "exact_bar_menus"),
+        (ios, "exact_leading_titles"),
         (true, "exact_arrangement"),
         (true, "exact_date_input"),
         (true, "exact_field_length"),
@@ -915,6 +917,7 @@ pub struct CoreArchivePlan {
     pub composition: bool,
     pub field_length: bool,
     pub mac_replacements: bool,
+    pub mac_focus: bool,
     pub mac_text_export: bool,
     pub mac_export_check: bool,
     pub markdown_runs: bool,
@@ -938,6 +941,7 @@ pub struct CoreArchivePlan {
     pub orientationlock: bool,
     pub audio: bool,
     pub bar_menus: bool,
+    pub leading_titles: bool,
     pub shortcut_rows: bool,
     pub button_hints: bool,
     pub invokers: bool,
@@ -1090,6 +1094,7 @@ fn host_cfgs(
         (plan.composition, "exact_composition"),
         (mac && plan.selection_events, "exact_mac_selection"),
         (mac && plan.mac_paste, "exact_mac_paste"),
+        (mac && plan.mac_focus, "exact_mac_focus"),
         (mac && plan.mac_replacements, "exact_mac_replacements"),
         (mac && plan.mac_text_export, "exact_mac_text_export"),
         (mac && plan.mac_export_check, "exact_mac_export_check"),
@@ -1120,6 +1125,7 @@ pub fn build_target_dynamic_core_archive(
             "exact_host_appkit",
             "exact_mac_selection",
             "exact_interest",
+            "exact_mac_focus",
             "exact_geometry_observers",
         ]);
     }

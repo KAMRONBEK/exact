@@ -486,8 +486,7 @@ final class MacDialogHost {
     if let panel = macGlassPanel(self, dialogId, snapshot, frame) {
       sheetWin = panel
     } else {
-      sheetWin = NSWindow(
-        contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: background)
+      sheetWin = macDialogWindow(host, frame, background)
       (sheetWin.isOpaque, sheetWin.backgroundColor) = (true, NSColor.windowBackgroundColor)
     }
     (sheetWin.isReleasedWhenClosed, sheetWin.title) = (false, spec.title)

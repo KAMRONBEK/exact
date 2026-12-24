@@ -1427,7 +1427,7 @@ if (visits.join() !== '0,1,2,3') throw Error('order');
 const $rangeLimit={limit},$range={helper}}};
 function sheet(p0) {{
     let s0;
-    const write=(id,v)=>{{if(id!==0)throw Error('slot');s0=v;}},finite=v=>v;
+    const write=(id,v)=>{{if(id!==0)throw Error('slot');s0=v;}},finite=v=>v,$finite=finite;
     {rows}
     return s0;
 }}

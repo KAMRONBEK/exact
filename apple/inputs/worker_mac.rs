@@ -341,6 +341,10 @@ impl WorkerCore {
                     NativeEvent::Activate if request.is_some_and(|r| r >> 32 != 0) => {
                         self.requests.shortcut = request.map(|r| r >> 32);
                     }
+                    #[cfg(exact_mac_focus)]
+                    NativeEvent::Focus | NativeEvent::Blur if request.is_some() => {
+                        self.requests.shortcut = request;
+                    }
                     // Even a stale listener must release the following key.
                     NativeEvent::Key if request.is_some() => self.requests.shortcut = request,
                     _ => {}
