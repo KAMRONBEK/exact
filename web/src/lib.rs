@@ -638,6 +638,7 @@ fn prepare_inner(
         });
     }
     let standalone = options.fragment.is_none() && census.embed.is_none();
+    routes::slide::admit(&plan, standalone)?;
     let collected = assets::collect(
         &plan,
         app,

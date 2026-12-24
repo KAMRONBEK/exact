@@ -590,6 +590,9 @@ pub(super) fn route_turn(
         ("gates();", "routeGates();")
     };
     let commit = crate::routes::commit_body(plan, true);
+    if plan.facts.route_options.slide {
+        runtime.before("const saved=snapshot();", "slideFlush();")?;
+    }
     let blur = plan.facts.route_blur.get();
     let paint = pick(blur, "function routePaint(){patch(r,prepared);}");
     runtime.patch(prepare_hook, gates)?;

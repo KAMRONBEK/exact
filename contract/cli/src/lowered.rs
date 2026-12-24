@@ -395,6 +395,11 @@ fn compile_loaded_lowered_with_holes(
     if sources.allow_web_options {
         manifest::admit_external_paths(&mut file, &manifest.json)
             .map_err(|message| invalid_manifest(message, &app_root.join("app.json")))?;
+    } else if host.is_some() && manifest.json["web_routes"].get("transition").is_some() {
+        return Err(invalid_manifest(
+            "web_routes.transition requires the web publisher. Remove it from this target's app.json.".into(),
+            &app_root.join("app.json"),
+        ));
     }
     if manifest.json.get("ndjson_posts").is_some() {
         return Err(vec![CompileError {
